@@ -670,6 +670,7 @@ final class APIClient: @unchecked Sendable {
     private static let relayForwardedHeaders: Set<String> = [
         "accept", "content-type", "if-none-match", "if-modified-since",
         "last-event-id", "x-request-id",
+        "x-allternit-device-id", "x-allternit-device-platform",
         // D16: a person's own act (plan approval); cloud-api forwards it.
         "x-allternit-human-proof",
         // Start anywhere: a retried session-start returns the first start

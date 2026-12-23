@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Allternit
 
 /// The computer chip above the composer (phone calm pass step 20, contract
@@ -123,5 +124,94 @@ final class ComputerChipTests: XCTestCase {
         XCTAssertEqual(computerChipFixture("waking")?.kind, .waking)
         XCTAssertEqual(computerChipFixture("gate")?.kind, .gate)
         XCTAssertNil(computerChipFixture("bogus"))
+    }
+}
+
+/// The paired screen must use the same runtime as the successful REST calls.
+final class ComputerScreenRoutingTests: XCTestCase {
+    func testDirectAndRelayAreDistinctAndUnavailableDoesNotFallBack() throws {
+        XCTAssertNil(try ComputerScreenTarget.runtime(for: .direct))
+        let proxy = AppConfig.runtimeProxyURL(runtimeId: "rt_Mac-1")
+        XCTAssertEqual(try ComputerScreenTarget.runtime(for: .relay(proxyURL: proxy)), "rt_Mac-1")
+        XCTAssertThrowsError(try ComputerScreenTarget.runtime(for: .unavailable(reason: "offline")))
+        XCTAssertThrowsError(try ComputerScreenTarget.runtime(for: .relay(proxyURL: proxy.appendingPathComponent("other"))))
+    }
+
+    func testTicketPathIsComputerBoundAndEscapedExactlyOnce() throws {
+        let status = ComputerViewStatus(id: "c1", status: "running", name: nil, ws: .init(vnc: "/ws/computers/c1/vnc"))
+        let path = try ComputerScreenTarget.path(status: status, id: "c1", token: "ab+c&d=?")
+        XCTAssertEqual(path, "/ws/computers/c1/vnc?token=ab%2Bc%26d%3D%3F")
+        XCTAssertThrowsError(try ComputerScreenTarget.path(status: status, id: "c2", token: "test"))
+        let other = ComputerViewStatus(id: "c1", status: "running", name: nil, ws: .init(vnc: "/ws/computers/c2/vnc"))
+        XCTAssertThrowsError(try ComputerScreenTarget.path(status: other, id: "c1", token: "test"))
+    }
+}
+
+final class ComputerScreenInteractionTests: XCTestCase {
+    private let desktop = CGSize(width: 1920, height: 1080)
+
+    func testFitPreservesAspectAndIgnoresLetterboxTaps() throws {
+        for size in [CGSize(width: 402, height: 720), CGSize(width: 830, height: 300), CGSize(width: 375, height: 210)] {
+            let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: 1, pan: CGSize(width: 500, height: 500))
+            XCTAssertEqual(map.offset.width, 0, accuracy: 0.001)
+            XCTAssertEqual(map.offset.height, 0, accuracy: 0.001)
+            XCTAssertEqual(map.rect.width / map.rect.height, 16.0 / 9.0, accuracy: 0.0001)
+            XCTAssertLessThanOrEqual(map.rect.width, size.width + 0.001)
+            XCTAssertLessThanOrEqual(map.rect.height, size.height + 0.001)
+            let center = try XCTUnwrap(map.pixel(CGPoint(x: size.width / 2, y: size.height / 2)))
+            XCTAssertEqual(center.x, 960, accuracy: 1)
+            XCTAssertEqual(center.y, 540, accuracy: 1)
+            XCTAssertNil(map.pixel(.zero))
+        }
+    }
+
+    func testZoomCannotLoseDesktopAndDragReleasesAtLastPixel() {
+        let size = CGSize(width: 360, height: 200)
+        let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: 4, pan: CGSize(width: -9000, height: -9000))
+        XCTAssertEqual(map.rect.maxX, size.width, accuracy: 0.001)
+        XCTAssertEqual(map.rect.maxY, size.height, accuracy: 0.001)
+        let outside = CGPoint(x: 800, y: 600)
+        XCTAssertNil(map.pixel(outside))
+        XCTAssertEqual(map.pixel(outside, clamp: true), CGPoint(x: 1919, y: 1079))
+        XCTAssertNil(ComputerViewportTransform(framebuffer: .zero, viewport: size, zoom: 1, pan: .zero).pixel(.zero))
+    }
+
+    func testClickEncodesPressThenReleaseAtExactlyTheSamePixel() {
+        for mask in [UInt8(1), 4, 8, 16] {
+            XCTAssertEqual(Array(ScreenInput.click(x: 513, y: 258, mask: mask)),
+                           [5, mask, 2, 1, 1, 2, 5, 0, 2, 1, 1, 2])
+        }
+    }
+
+    func testFillCoversBothAxesAndPreservesTheDesktopCenter() throws {
+        for size in [CGSize(width: 390, height: 700), CGSize(width: 780, height: 350)] {
+            let zoom = ComputerViewportTransform.fillZoom(framebuffer: desktop, viewport: size)
+            let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: zoom, pan: .zero)
+            XCTAssertGreaterThanOrEqual(map.rect.width, size.width - 0.001)
+            XCTAssertGreaterThanOrEqual(map.rect.height, size.height - 0.001)
+            let pixel = try XCTUnwrap(map.pixel(CGPoint(x: size.width / 2, y: size.height / 2)))
+            XCTAssertEqual(pixel.x, 960, accuracy: 1)
+            XCTAssertEqual(pixel.y, 540, accuracy: 1)
+        }
+    }
+
+    func testPinchAnchorKeepsTheSamePixelUnderTheFinger() {
+        let size = CGSize(width: 320, height: 180)
+        let anchor = UnitPoint(x: 0.25, y: 0.75)
+        let pan = ComputerViewportTransform.anchoredPan(.zero, viewport: size, anchor: anchor, ratio: 2)
+        let map = ComputerViewportTransform(framebuffer: desktop, viewport: size, zoom: 2, pan: pan)
+        XCTAssertEqual(map.pixel(CGPoint(x: 80, y: 135)), CGPoint(x: 480, y: 810))
+    }
+
+    func testBriefPictureCannotResetTheRetryBudget() {
+        XCTAssertFalse(BotDesktopSession.sustainedPicture(.milliseconds(500)))
+        XCTAssertTrue(BotDesktopSession.sustainedPicture(.seconds(10)))
+    }
+
+    func testOldRuntimeDoesNotAdvertiseGuardedRenewal() throws {
+        let data = Data(#"{"control":null,"handoffs":[]}"#.utf8)
+        let state = try JSONDecoder().decode(ComputerControlState.self, from: data)
+        XCTAssertNil(state.guarded_renewal)
+        XCTAssertNil(state.guarded_release)
     }
 }

@@ -17,6 +17,78 @@ import Foundation
 // which owns the latest BotDesktopStatus.ControlState.
 // -----------------------------------------------------------------------------
 
+/// Freeze the computer and account, never a signed URL. Both presentations
+/// use the same session and each reconnect obtains a new grant.
+struct ComputerScreenTarget: Sendable {
+    let id: String
+    let readOnly: Bool
+    let account: NativeAccountSessionIdentity
+    let runtimeId: String?
+
+    @MainActor init(id: String, readOnly: Bool) throws {
+        self.id = id
+        self.readOnly = readOnly
+        self.account = .current
+        self.runtimeId = try Self.runtime(for: EnvironmentStore.shared.apiRoute())
+    }
+
+    static func runtime(for route: APIRoute) throws -> String? {
+        switch route {
+        case .direct: return nil
+        case .unavailable: throw RuntimeRelayError.noComputer
+        case .relay(let proxy):
+            let id = proxy.deletingLastPathComponent().lastPathComponent
+            guard !id.isEmpty, proxy == AppConfig.runtimeProxyURL(runtimeId: id) else {
+                throw RuntimeRelayError.noComputer
+            }
+            return id
+        }
+    }
+
+    @MainActor func checkSelection() throws {
+        try Task.checkCancellation()
+        guard account == .current,
+              try Self.runtime(for: EnvironmentStore.shared.apiRoute()) == runtimeId else {
+            throw RuntimeRelayError.socketUnavailable("Account or computer changed. Reopen Computers.")
+        }
+    }
+
+    static func path(status: ComputerViewStatus, id: String, token: String) throws -> String {
+        let expected = "/ws/computers/\(BotModeClient.escape(id))/vnc"
+        guard status.id == id, status.ws.vnc == expected, !id.contains("/"), !id.isEmpty else {
+            throw APIError.invalidResponse
+        }
+        return expected + "?token=" + BotModeClient.query(token)
+    }
+
+    @MainActor func boundClient() async throws -> BotModeClient {
+        try checkSelection()
+        let client = BotModeClient(client: await APIClient.shared.pinned())
+        try checkSelection()
+        return client
+    }
+
+    @MainActor func freshPath(progress: (String) -> Void) async throws -> String {
+        let client = try await boundClient()
+        progress("Checking the computer…")
+        let status = try await client.viewStatus(computerId: id)
+        try checkSelection()
+        progress("Requesting screen access…")
+        let token = try await client.vncToken(computerId: id, readOnly: readOnly)
+        try checkSelection()
+        return try Self.path(status: status, id: id, token: token)
+    }
+}
+
+/// A click travels in one ordered binary message, even if the user taps rapidly.
+enum ScreenInput {
+    static func click(x: UInt16, y: UInt16, mask: UInt8) -> Data {
+        var data = RFBClientMessage.pointerEvent(buttonMask: mask, x: x, y: y)
+        data.append(RFBClientMessage.pointerEvent(buttonMask: 0, x: x, y: y))
+        return data
+    }
+}
+
 /// The protocol client: an actor owning the WebSocket, the incremental
 /// parser and the framebuffer. The receive loop suspends the actor at
 /// `socket.receive()`, so `sendPointer`/`sendKey` interleave with parsing
@@ -33,6 +105,7 @@ actor RFBClient {
         /// close, transport error, or protocol failure (`Error` nil on a
         /// clean peer close).
         var disconnected: @Sendable (Error?) -> Void
+        var progress: @Sendable (String) -> Void = { _ in }
     }
 
     private let handlers: Handlers
@@ -73,9 +146,21 @@ actor RFBClient {
     /// SetPixelFormat / SetEncodings / the initial full-screen
     /// FramebufferUpdateRequest. Throws a typed `RFBError` on any protocol
     /// violation; the caller (BotDesktopSession) owns retry.
-    func connect(wsPath: String, credentials: RFBCredentials? = nil) async throws {
+    func connect(wsPath: String, credentials: RFBCredentials? = nil, target: ComputerScreenTarget? = nil) async throws {
+        if let target, let runtimeId = target.runtimeId {
+            try await target.checkSelection()
+            let task = try await RuntimeRelayClient.shared.webSocket(path: wsPath, runtimeId: runtimeId)
+            do { try await target.checkSelection() } catch {
+                task.cancel(with: .goingAway, reason: nil)
+                throw error
+            }
+            // The relay already consumed its readiness frame and resumed the task.
+            socket = task
+            try await performHandshake(credentials: credentials)
+            return
+        }
         guard let url = Self.webSocketURL(wsPath: wsPath) else {
-            throw RFBError.invalidURL(wsPath)
+            throw RFBError.invalidURL("screen")
         }
         var request = URLRequest(url: url)
         // The upgrade goes through the same auth middleware as REST — the
@@ -94,6 +179,8 @@ actor RFBClient {
             }
         }
         #endif
+        try await target?.checkSelection()
+        try Task.checkCancellation()
         let task = URLSession.shared.webSocketTask(with: request)
         socket = task
         task.resume()
@@ -141,15 +228,9 @@ actor RFBClient {
         }
     }
 
-    /// RFB PointerEvent. Callable whenever connected — the VIEW-ONLY gate
-    /// lives in BotDesktopSession (see the file header).
-    func sendPointer(x: UInt16, y: UInt16, buttonMask: UInt8) async throws {
-        try await send(RFBClientMessage.pointerEvent(buttonMask: buttonMask, x: x, y: y))
-    }
-
-    /// RFB KeyEvent (down and up are separate messages).
-    func sendKey(keysym: UInt32, down: Bool) async throws {
-        try await send(RFBClientMessage.keyEvent(keysym: keysym, down: down))
+    func sendInput(_ packet: Data) async throws {
+        try Task.checkCancellation()
+        try await send(packet)
     }
 
     /// User-initiated close: no reconnect, no `disconnected` callback.
@@ -162,6 +243,7 @@ actor RFBClient {
     // MARK: - Handshake
 
     private func performHandshake(credentials: RFBCredentials?) async throws {
+        handlers.progress("Waiting for Screen Sharing…")
         let versionMessage = try await nextMessage()
         guard case .protocolVersion(let line) = versionMessage else {
             throw RFBError.unexpectedMessage("expected ProtocolVersion, got \(versionMessage)")
@@ -169,6 +251,7 @@ actor RFBClient {
         try validateProtocolVersion(line)
         try await send(RFBClientMessage.protocolVersion())
 
+        handlers.progress("Checking screen sign-in…")
         let securityMessage = try await nextMessage()
         switch securityMessage {
         case .securityFailure(let reason):
@@ -183,6 +266,7 @@ actor RFBClient {
         }
         try await send(RFBClientMessage.clientInit())
 
+        handlers.progress("Reading display size…")
         let initMessage = try await nextMessage()
         guard case .serverInit(let info) = initMessage else {
             throw RFBError.unexpectedMessage("expected ServerInit, got \(initMessage)")
@@ -333,6 +417,9 @@ final class BotDesktopSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .connecting
+    @Published private(set) var connectionStep = "Connecting…"
+    private var firstPicture: ContinuousClock.Instant?
+    nonisolated static func sustainedPicture(_ duration: Duration) -> Bool { duration >= .seconds(10) }
     /// Latest framebuffer snapshot; nil until the first FramebufferUpdate.
     @Published private(set) var frame: CGImage? = nil
     /// ServerInit desktop name (x11vnc's X display name) for the toolbar.
@@ -351,7 +438,15 @@ final class BotDesktopSession: ObservableObject {
     static let maxReconnectAttempts = 8
 
     private let wsPath: String
+    private let screenTarget: ComputerScreenTarget?
+    var retryLimit: Int { screenTarget == nil ? Self.maxReconnectAttempts : 2 }
     private var client: RFBClient?
+    private var generation = 0
+    private var handshakeTask: Task<Void, Never>?
+    private var firstFrameTask: Task<Void, Never>?
+    private var displayTask: Task<Void, Never>?
+    private var inputTask: Task<Void, Never>?
+    private var pendingInput: [(data: Data, sentAt: ContinuousClock.Instant)] = []
     private var runTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
@@ -361,8 +456,24 @@ final class BotDesktopSession: ObservableObject {
     private var credentials: RFBCredentials?
 
     init(wsPath: String, controlState: BotDesktopStatus.ControlState) {
+        self.screenTarget = nil
         self.wsPath = wsPath
         self.controlState = controlState
+    }
+
+    init(screenTarget: ComputerScreenTarget) {
+        self.screenTarget = screenTarget
+        self.wsPath = ""
+        self.controlState = screenTarget.readOnly ? .humanObserving : .humanControls
+    }
+
+    /// A change of control needs a new socket, but it is still the same
+    /// visible computer. Never transfer credentials across routes or accounts.
+    func inheritScreenSignIn(from previous: BotDesktopSession) {
+        guard let screenTarget, let other = previous.screenTarget,
+              screenTarget.id == other.id, screenTarget.account == other.account,
+              screenTarget.runtimeId == other.runtimeId else { return }
+        credentials = previous.credentials
     }
 
     /// Connects (idempotent while a client exists). Called from the view's
@@ -377,8 +488,20 @@ final class BotDesktopSession: ObservableObject {
     /// Tears down without reconnecting (sheet dismissed).
     func stop() {
         intentionalClose = true
+        credentials = nil
+        frame = nil
+        generation += 1
+        handshakeTask?.cancel()
+        handshakeTask = nil
         reconnectTask?.cancel()
         reconnectTask = nil
+        displayTask?.cancel()
+        displayTask = nil
+        firstFrameTask?.cancel()
+        firstFrameTask = nil
+        inputTask?.cancel()
+        inputTask = nil
+        pendingInput.removeAll()
         runTask?.cancel()
         runTask = nil
         let client = self.client
@@ -390,7 +513,9 @@ final class BotDesktopSession: ObservableObject {
 
     /// Manual retry from the failed overlay: full reset + reconnect.
     func retry() {
+        let currentCredentials = credentials
         stop()
+        credentials = currentCredentials
         intentionalClose = false
         reconnectAttempt = 0
         state = .connecting
@@ -405,71 +530,141 @@ final class BotDesktopSession: ObservableObject {
 
     // MARK: - Input (gated — see file header)
 
-    /// RFB PointerEvent; `buttonMask` bit 0 = left, 1 = middle, 2 = right.
-    /// No-op while observing or before the stream is live.
+    private func enqueue(_ packet: Data) {
+        guard allowsInput, state == .live, frame != nil, let client else { return }
+        // Never replay a backlog of stale actions after a network stall.
+        guard pendingInput.count < 128 else {
+            stop()
+            state = .failed("Input stopped responding. Check the computer before retrying.")
+            return
+        }
+        pendingInput.append((packet, .now))
+        guard inputTask == nil else { return }
+        inputTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.client === client {
+                    self.inputTask = nil
+                    self.pendingInput.removeAll()
+                }
+            }
+            while !Task.isCancelled, self.client === client, self.allowsInput,
+                  self.state == .live, !self.pendingInput.isEmpty {
+                let next = self.pendingInput.removeFirst()
+                do {
+                    guard self.screenTarget == nil || next.sentAt.duration(to: .now) < .milliseconds(500) else {
+                        self.stop()
+                        self.state = .failed("Input fell behind. Check the last action before retrying.")
+                        return
+                    }
+                    try self.screenTarget?.checkSelection()
+                    try await client.sendInput(next.data)
+                } catch {
+                    guard self.client === client, !Task.isCancelled else { return }
+                    self.handleStreamFailure(error)
+                    return
+                }
+            }
+        }
+    }
+
     func sendPointer(x: Int, y: Int, buttonMask: UInt8) {
-        guard allowsInput, state == .live, let client else { return }
-        let x = UInt16(clamping: x), y = UInt16(clamping: y)
-        Task { [weak self] in
-            do {
-                try await client.sendPointer(x: x, y: y, buttonMask: buttonMask)
-            } catch {
-                self?.handleStreamFailure(error)
-            }
-        }
+        enqueue(RFBClientMessage.pointerEvent(buttonMask: buttonMask, x: UInt16(clamping: x), y: UInt16(clamping: y)))
     }
 
-    /// RFB KeyEvent (down and up sent separately by the caller).
     func sendKey(keysym: UInt32, down: Bool) {
-        guard allowsInput, state == .live, let client else { return }
-        Task { [weak self] in
-            do {
-                try await client.sendKey(keysym: keysym, down: down)
-            } catch {
-                self?.handleStreamFailure(error)
-            }
-        }
+        enqueue(RFBClientMessage.keyEvent(keysym: keysym, down: down))
     }
 
-    /// Tap convenience: full press (down+up) of one button at a point.
     func tap(x: Int, y: Int, buttonMask: UInt8) {
-        sendPointer(x: x, y: y, buttonMask: buttonMask)
-        sendPointer(x: x, y: y, buttonMask: 0)
+        enqueue(ScreenInput.click(x: UInt16(clamping: x), y: UInt16(clamping: y), mask: buttonMask))
     }
 
     // MARK: - Connection lifecycle
 
     private func connect() {
         state = reconnectAttempt > 0 ? .reconnecting(attempt: reconnectAttempt) : .connecting
+        generation += 1
+        let attempt = generation
+        firstPicture = nil
+        connectionStep = "Connecting…"
+        // Each snapshot already contains every applied RFB rectangle. Keep
+        // decoding deltas in order, but don't queue obsolete images behind UI work.
+        let (pictures, sink) = AsyncStream<CGImage>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        displayTask = Task { @MainActor [weak self] in
+            for await image in pictures {
+                guard !Task.isCancelled, let self, self.generation == attempt else { return }
+                self.firstFrameTask?.cancel()
+                self.firstFrameTask = nil
+                if self.firstPicture == nil { self.firstPicture = .now }
+                self.frame = image
+            }
+        }
         let client = RFBClient(handlers: RFBClient.Handlers(
-            frame: { [weak self] image in
-                Task { @MainActor in self?.frame = image }
-            },
+            frame: { image in sink.yield(image) },
             serverInit: { [weak self] name, width, height in
                 Task { @MainActor in
+                    guard self?.generation == attempt else { return }
                     self?.desktopName = name
                     self?.framebufferSize = CGSize(width: width, height: height)
                 }
             },
             disconnected: { [weak self] error in
                 Task { @MainActor in
+                    guard self?.generation == attempt else { return }
                     self?.handleStreamFailure(error ?? RFBError.notConnected)
+                }
+            },
+            progress: { [weak self] step in
+                Task { @MainActor in
+                    guard self?.generation == attempt else { return }
+                    self?.connectionStep = step
                 }
             }
         ))
         self.client = client
         let wsPath = self.wsPath
+        let target = screenTarget
         let credentials = self.credentials
-        Task { [weak self] in
+        handshakeTask = Task { [weak self] in
+            let deadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self, self.client === client else { return }
+                self.stop()
+                self.state = .failed("Timed out at: \(self.connectionStep) Check that the computer is awake and retry.")
+            }
+            defer { deadline.cancel() }
             do {
-                try await client.connect(wsPath: wsPath, credentials: credentials)
-                guard let self, !Task.isCancelled, !self.intentionalClose else { return }
-                self.reconnectAttempt = 0
+                let path: String
+                if let target {
+                    path = try await target.freshPath { [weak self] step in
+                        guard self?.generation == attempt else { return }
+                        self?.connectionStep = step
+                    }
+                    guard self?.generation == attempt, !Task.isCancelled else { return }
+                    self?.connectionStep = target.runtimeId == nil ? "Opening the screen…" : "Connecting through the relay…"
+                } else {
+                    path = wsPath
+                }
+                try await client.connect(wsPath: path, credentials: credentials, target: target)
+                try await target?.checkSelection()
+                guard let self, !Task.isCancelled, self.client === client else { return }
+                if target == nil { self.reconnectAttempt = 0 }
                 self.state = .live
+                if target != nil {
+                    self.firstFrameTask = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(8))
+                        guard !Task.isCancelled, let self, self.client === client, self.frame == nil else { return }
+                        self.stop()
+                        self.state = .failed("Connected, but no picture arrived. Check Screen Sharing and retry.")
+                    }
+                }
                 self.runTask = Task { await client.run() }
             } catch is CancellationError {
-                // Sheet dismissed mid-handshake — stop() owns the teardown.
+                guard self?.client === client, !Task.isCancelled else { return }
+                self?.handleStreamFailure(RuntimeRelayError.socketUnavailable("Screen connection cancelled. Reopen Computers."))
             } catch {
+                guard self?.client === client, !Task.isCancelled else { return }
                 self?.handleStreamFailure(error)
             }
         }
@@ -481,8 +676,21 @@ final class BotDesktopSession: ObservableObject {
     /// here — `disconnect()` suppresses the client's callback.
     private func handleStreamFailure(_ error: Error) {
         guard !intentionalClose else { return }
+        generation += 1
+        displayTask?.cancel()
+        displayTask = nil
+        firstFrameTask?.cancel()
+        firstFrameTask = nil
+        inputTask?.cancel()
+        inputTask = nil
+        pendingInput.removeAll()
         runTask?.cancel()
         runTask = nil
+        if screenTarget != nil {
+            if let firstPicture, Self.sustainedPicture(firstPicture.duration(to: .now)) { reconnectAttempt = 0 }
+            if frame != nil { connectionStep = "Streaming the desktop" }
+            frame = nil
+        }
         let oldClient = client
         client = nil
         if let oldClient {
@@ -501,8 +709,18 @@ final class BotDesktopSession: ObservableObject {
         default:
             break
         }
-        guard reconnectAttempt < Self.maxReconnectAttempts else {
-            state = .failed(error.localizedDescription)
+        if screenTarget != nil {
+            if let api = error as? APIError, case .httpError(let status, _) = api, [401, 403, 404].contains(status) {
+                state = .failed("Screen access changed. Reopen Computers and check the selected account.")
+                return
+            }
+            if let relay = error as? RuntimeRelayError {
+                state = .failed(relay.localizedDescription)
+                return
+            }
+        }
+        guard reconnectAttempt < retryLimit else {
+            state = .failed(screenTarget == nil ? error.localizedDescription : "Stopped at: \(connectionStep) Check Screen Sharing on the computer and retry.")
             return
         }
         reconnectAttempt += 1

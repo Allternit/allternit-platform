@@ -6027,6 +6027,23 @@
       ],
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/routes/computers_console.rs",
+        "allternit/cmd/allternit-api/src/computer_routes.rs",
+        "allternit/cmd/allternit-api/src/computer_control_lease.rs",
+        "allternit/cmd/allternit-api/src/computer_ws.rs",
+        "allternit/cmd/allternit-api/src/computer_embed.rs",
+        "allternit/cmd/allternit-api/src/vnc_readonly.rs",
+        "allternit/cmd/allternit-api/src/bot_desktop_stream.rs",
+        "allternit-ai/src/lib/computers-control.ts",
+        "allternit-ai/src/lib/control",
+        "allternit-ai/src/lib/fetch-interceptor.ts",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/APIClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/RuntimeRelayClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotModeClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/ComputerDriveViews.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Onboarding/Setup/SetupPanels.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/Desktop/RFBClient.swift",
+        "allternit/surfaces/allternit-mobile/android/core/rfb/src/main/java/com/allternit/core/rfb/RfbClient.kt",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/remote/remote.tsx",
         "allternit/cmd/allternit-cloud-api/src/routes/computer_machines.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/runtime_pairing.rs",
         "allternit/cmd/allternit-cloud-api/migrations_pg/206_runtime_version_report.sql",
@@ -6040,6 +6057,10 @@
         "allternit/surfaces/docs/dev/computer-pairing.mdx"
       ],
       "decisions": [
+        {
+          "on": "2026-12-20",
+          "note": "Lane C local draft adds RFB attempt stages and lease checks within Allternit. Hold consolidation until signed-in phone traces and input tests pass."
+        },
         {
           "on": "2026-11-23",
           "note": "Pairing review: explicit machine IDs override weak identity evidence; ambiguous or generic legacy names do not merge; unavailable unpair routes do not imply a successful removal. Builds and surface verification remain with the train."

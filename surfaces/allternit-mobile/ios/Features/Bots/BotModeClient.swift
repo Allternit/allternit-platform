@@ -230,8 +230,10 @@ struct ComputerControlLease: Decodable, Hashable, Sendable {
     let computerId: String
     let holder: ComputerControlHolder
     let expiresAt: String?
+    let acquiredAt: String?
 
     enum CodingKeys: String, CodingKey {
+        case acquiredAt = "acquired_at"
         case holder
         case computerId = "computer_id"
         case expiresAt = "expires_at"
@@ -240,6 +242,8 @@ struct ComputerControlLease: Decodable, Hashable, Sendable {
 
 struct ComputerControlState: Decodable, Sendable {
     let control: ComputerControlLease?
+    let guarded_renewal: Bool?
+    let guarded_release: Bool?
 }
 
 private struct ComputerControlTakeResponse: Decodable {
@@ -248,6 +252,8 @@ private struct ComputerControlTakeResponse: Decodable {
 
 private struct ComputerWSTokenResponse: Decodable {
     let token: String
+    let computer_id: String?
+    let read_only: Bool?
 }
 
 // MARK: - Client
@@ -510,28 +516,46 @@ final class BotModeClient: @unchecked Sendable {
     /// Takes the control lease for this device. The device id header is what
     /// the web interceptor adds so control lands on this device
     /// (computer_routes.rs `user_holder`).
-    func takeControl(computerId: String) async throws {
+    func takeControl(computerId: String, renewing acquisition: String? = nil) async throws {
+        let query = acquisition.map { "?renew=" + Self.query($0) } ?? ""
         var request = try await client.authorizedRequest(
-            path: "computers/\(Self.escape(computerId))/control/take", method: "POST"
+            path: "computers/\(Self.escape(computerId))/control/take" + query, method: "POST"
         )
         request.httpBody = Data("{}".utf8)
         request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")
-                request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
+        request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
         let (data, response) = try await client.send(request)
         try client.validate(response, data: data)
     }
 
-    func releaseControl(computerId: String) async throws {
-        try await client.post(path: "computers/\(Self.escape(computerId))/control/release", body: EmptyBody())
+    func releaseControl(computerId: String, acquiredAt: String? = nil) async throws {
+        let query = acquiredAt.map { "?acquired_at=" + Self.query($0) } ?? ""
+        var request = try await client.authorizedRequest(
+            path: "computers/\(Self.escape(computerId))/control/release" + query, method: "POST"
+        )
+        request.httpBody = Data("{}".utf8)
+        request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")
+        let (data, response) = try await client.send(request)
+        try client.validate(response, data: data)
     }
 
     /// Mints a short-lived VNC token. Full control is only granted to the
     /// lease holder; everyone else watches read-only (server-enforced).
     func vncToken(computerId: String, readOnly: Bool) async throws -> String {
-        let response: ComputerWSTokenResponse = try await client.post(
-            path: "computers/\(Self.escape(computerId))/ws-token",
-            body: WSTokenBody(purpose: "vnc", read_only: readOnly)
+        var request = try await client.authorizedRequest(
+            path: "computers/\(Self.escape(computerId))/ws-token", method: "POST"
         )
+        request.httpBody = try JSONEncoder().encode(WSTokenBody(purpose: "vnc", read_only: readOnly))
+        request.setValue(Self.deviceId, forHTTPHeaderField: "x-allternit-device-id")
+        request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
+        let (data, http) = try await client.send(request)
+        try client.validate(http, data: data)
+        let response = try JSONDecoder().decode(ComputerWSTokenResponse.self, from: data)
+        guard response.computer_id == nil || response.computer_id == computerId,
+              !response.token.isEmpty else { throw APIError.invalidResponse }
+        if !readOnly && response.read_only == true {
+            throw APIError.httpError(statusCode: 403, message: "Control changed. Reopen the screen to watch.")
+        }
         return response.token
     }
 

@@ -27,9 +27,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, warn, Instrument};
 
 use crate::auth::AuthUser;
+use crate::bot_desktop_stream::{ViewerAttempt, ViewerLease};
 use crate::computer_routes::{fetch_computer, ApprovalQuery, ComputerResponse, ComputerStatus};
 use crate::AppState;
 use allternit_driver_interface::{CommandSpec, DriverError, ExecutionDriver, ExecutionHandle};
@@ -378,13 +379,13 @@ fn resolve_vnc_access(
 ///   The computer is fetched without ownership scoping; possessing a valid,
 ///   unexpired, computer-bound embed token is the authorization.
 ///
-/// Both purposes still require a running computer and a configured driver.
+/// Only driver-backed computers require a VM driver. All targets must be running.
 async fn validate_vnc_ws_request(
     state: &Arc<AppState>,
     user: Option<&AuthUser>,
     id: &str,
     token: &str,
-) -> Result<(ComputerResponse, bool), Response> {
+) -> Result<(ComputerResponse, bool, crate::bot_desktop_stream::DesktopTokenClaims), Response> {
     let secret = crate::bot_desktop_stream::desktop_ws_secret(state).ok_or_else(|| {
         warn!("desktop ws secret not configured");
         crate::computer_routes::error_response(
@@ -433,9 +434,26 @@ async fn validate_vnc_ws_request(
             "computer is not running",
         ));
     }
-    require_driver(state)?;
+    if let Some(viewer) = &claims.viewer {
+        if viewer.owner_type != computer.owner_type || viewer.owner_id != computer.owner_id
+            || claims.sandbox_id != computer.native_id.as_deref().unwrap_or(&computer.id)
+        {
+            return Err(crate::computer_routes::error_response(StatusCode::FORBIDDEN, "Screen target changed"));
+        }
+    }
+    if driver_sandbox_id(&computer).is_some() {
+        require_driver(state)?;
+    }
+    if let Some(expected) = claims.viewer.as_ref().and_then(|v| v.lease.as_ref()) {
+        if viewer_lease(state, id, &claims.user_id).await.as_ref() != Some(expected) {
+            return Err(crate::computer_routes::error_response(StatusCode::FORBIDDEN, "Control changed. Reconnect to watch."));
+        }
+    }
     let read_only = read_only_unless_controller(state, &computer.id, &claims.user_id, read_only).await;
-    Ok((computer, read_only))
+    if read_only && !claims.read_only && claims.viewer.is_some() {
+        return Err(crate::computer_routes::error_response(StatusCode::FORBIDDEN, "Control changed. Reconnect to watch."));
+    }
+    Ok((computer, read_only, claims))
 }
 
 /// Map a driver error for the proxy surface: unsupported substrate → 501,
@@ -756,26 +774,37 @@ async fn computer_vnc_ws_handler(
     Query(query): Query<ComputerWsQuery>,
 ) -> impl IntoResponse {
     match validate_vnc_ws_request(&state, user.as_ref().map(|e| &e.0), &id, &query.token).await {
-        Ok((computer, read_only)) => {
-            let (viewer_user, kind) = vnc_viewer_identity(&state, &query.token);
+        Ok((computer, read_only, claims)) => {
+            let (viewer_user, kind) = if claims.purpose.as_deref() == Some("vnc") {
+                (Some(claims.user_id), VIEWER_SCREEN)
+            } else {
+                (None, VIEWER_EMBED)
+            };
             ws.on_upgrade(move |socket| async move {
                 // Listed in `GET /computers/{id}/session` while the socket is open.
                 let _viewer = register_viewer(&computer.id, kind, viewer_user.as_deref(), read_only);
-                handle_vnc_socket(socket, state, computer, read_only).await
+                let mut lease = None;
+                let span = tracing::info_span!("screen", attempt = claims.viewer.as_ref().map(|v| v.id.as_str()).unwrap_or("legacy"));
+                if let Some(viewer) = claims.viewer {
+                    info!(attempt = %viewer.id, read_only, "Screen socket accepted");
+                    if let (Some(expected), Some(user)) = (viewer.lease, viewer_user) {
+                        let db = state.db.clone();
+                        let Ok(Ok(conn)) = tokio::task::spawn_blocking(move || db.connect()).await else {
+                            close_with_json_reason(socket, json!({"error": "control_unavailable"})).await;
+                            return;
+                        };
+                        lease = Some(Arc::new(LeaseGuard {
+                            conn: std::sync::Mutex::new(conn),
+                            computer: computer.id.clone(),
+                            user,
+                            expected,
+                        }));
+                    }
+                }
+                handle_vnc_socket(socket, state, computer, read_only, lease).instrument(span).await
             })
         }
         Err(response) => response.into_response(),
-    }
-}
-
-/// Who a validated VNC token is for, and how they watch: `screen` for a
-/// person's viewer (purpose `vnc`), `embed` for an anonymous embed.
-fn vnc_viewer_identity(state: &AppState, token: &str) -> (Option<String>, &'static str) {
-    let claims = crate::bot_desktop_stream::desktop_ws_secret(state)
-        .and_then(|secret| crate::bot_desktop_stream::verify_desktop_token(&secret, token).ok());
-    match claims {
-        Some(c) if c.purpose.as_deref() == Some("vnc") => (Some(c.user_id), VIEWER_SCREEN),
-        _ => (None, VIEWER_EMBED),
     }
 }
 
@@ -877,12 +906,9 @@ pub fn open_viewers_on_this_device(computer_id: &str) -> Vec<OpenViewer> {
 /// through an RFB-aware filter (`crate::vnc_readonly`): the handshake and
 /// display-related messages still reach the server so the viewer can connect
 /// and receive frames, but input messages (KeyEvent, PointerEvent,
-/// ClientCutText) are consumed without forwarding. If the client picks a
-/// security mechanism the filter does not understand, the filter degrades to
-/// unfiltered passthrough (flagged via `RfbReadOnlyFilter::unfilterable` and
-/// logged) since read-only can no longer be enforced there. Approval/ACI
-/// gating on the control surfaces is untouched — this route is
-/// view-or-control streaming only.
+/// ClientCutText) are consumed without forwarding. Unsupported framing
+/// closes the watched stream before it can forward unclassified input.
+///
 /// Where a computer's VNC server is, and the guest password the proxy
 /// answers for (None = transparent pipe; the viewer handles auth).
 ///
@@ -992,18 +1018,38 @@ async fn resolve_vnc_target_inner(state: &Arc<AppState>, computer: &ComputerResp
     Ok(Some((tcp_addr, endpoint.token.clone().filter(|t| !t.is_empty()))))
 }
 
-/// True when this user (on any device) holds the computer's control lease.
-async fn holds_control(state: &Arc<AppState>, computer_id: &str, user_id: &str) -> bool {
+fn current_viewer_lease(conn: &rusqlite::Connection, id: &str, uid: &str) -> Option<ViewerLease> {
+    let lease = crate::computer_control_lease::current(conn, id, chrono::Utc::now().timestamp()).ok()??;
+    if lease.holder.kind != crate::computer_control_lease::HolderKind::User || lease.holder.id != uid {
+        return None;
+    }
+    Some(ViewerLease { acquired_at: lease.acquired_at, device_id: lease.holder.device_id })
+}
+
+async fn viewer_lease(state: &AppState, id: &str, uid: &str) -> Option<ViewerLease> {
     let db = state.db.clone();
-    let (id, uid) = (computer_id.to_string(), user_id.to_string());
-    tokio::task::spawn_blocking(move || {
-        db.connect()
-            .ok()
-            .and_then(|conn| crate::computer_control_lease::current(&conn, &id, chrono::Utc::now().timestamp()).ok().flatten())
-            .is_some_and(|lease| lease.holder.kind == crate::computer_control_lease::HolderKind::User && lease.holder.id == uid)
-    })
-    .await
-    .unwrap_or(false)
+    let (id, uid) = (id.to_string(), uid.to_string());
+    tokio::task::spawn_blocking(move || current_viewer_lease(&db.connect().ok()?, &id, &uid))
+        .await.ok().flatten()
+}
+
+// Reuse one connection per controlled stream. Check before every client
+// write, including after idle periods, without opening SQLite per frame.
+struct LeaseGuard {
+    conn: std::sync::Mutex<rusqlite::Connection>,
+    computer: String,
+    user: String,
+    expected: ViewerLease,
+}
+
+impl LeaseGuard {
+    async fn valid(self: &Arc<Self>) -> bool {
+        let guard = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let Ok(conn) = guard.conn.lock() else { return false };
+            current_viewer_lease(&conn, &guard.computer, &guard.user).as_ref() == Some(&guard.expected)
+        }).await.unwrap_or(false)
+    }
 }
 
 /// One controller per computer: a viewer who doesn't hold control (someone
@@ -1015,15 +1061,15 @@ pub(crate) async fn read_only_unless_controller(state: &Arc<AppState>, computer_
     let db = state.db.clone();
     let (id, uid) = (computer_id.to_string(), user_id.to_string());
     let lease = tokio::task::spawn_blocking(move || {
-        db.connect()
-            .ok()
-            .and_then(|conn| crate::computer_control_lease::current(&conn, &id, chrono::Utc::now().timestamp()).ok().flatten())
-            .map(|lease| !(lease.holder.kind == crate::computer_control_lease::HolderKind::User && lease.holder.id == uid))
+        let conn = db.connect().ok()?;
+        let current = crate::computer_control_lease::current(&conn, &id, chrono::Utc::now().timestamp()).ok()?;
+        // No active lease permits an explicitly approved session. A failed lookup never does.
+        Some(current.is_some_and(|lease| !(lease.holder.kind == crate::computer_control_lease::HolderKind::User && lease.holder.id == uid)))
     })
     .await
     .ok()
     .flatten();
-    lease.unwrap_or(false)
+    lease.unwrap_or(true)
 }
 
 async fn handle_vnc_socket(
@@ -1031,8 +1077,18 @@ async fn handle_vnc_socket(
     state: Arc<AppState>,
     computer: ComputerResponse,
     read_only: bool,
+    lease: Option<Arc<LeaseGuard>>,
 ) {
-    let (tcp_addr, vnc_password) = match resolve_vnc_target(&state, &computer).await {
+    let started = std::time::Instant::now();
+    let Ok(target) = tokio::time::timeout(
+        std::time::Duration::from_secs(8), resolve_vnc_target(&state, &computer),
+    ).await else {
+        warn!("Screen target timed out");
+        close_with_json_reason(socket, json!({"error": "screen_target_timeout"})).await;
+        return;
+    };
+    debug!(elapsed_ms = started.elapsed().as_millis() as u64, "Screen target lookup complete");
+    let (tcp_addr, vnc_password) = match target {
         VncTarget::Found(addr, password) => (addr, password),
         VncTarget::Gone => {
             close_with_json_reason(socket, json!({ "error": "computer_gone" })).await;
@@ -1044,7 +1100,7 @@ async fn handle_vnc_socket(
         }
     };
 
-    pump_vnc(socket, &computer.id, &tcp_addr, vnc_password, read_only).await;
+    pump_vnc_guarded(socket, &computer.id, &tcp_addr, vnc_password, read_only, lease).await;
 }
 
 /// The binary WS <-> TCP pump behind [`handle_vnc_socket`], split out so a
@@ -1057,16 +1113,30 @@ pub(crate) async fn pump_vnc(
     vnc_password: Option<String>,
     read_only: bool,
 ) {
-    info!(%computer_id, %tcp_addr, read_only, "Opening VNC WebSocket proxy");
+    pump_vnc_guarded(socket, computer_id, tcp_addr, vnc_password, read_only, None).await;
+}
 
-    let tcp = match TcpStream::connect(tcp_addr).await {
-        Ok(stream) => stream,
-        Err(e) => {
-            error!(error = %e, %tcp_addr, "failed to connect to VNC endpoint");
-            let _ = socket.close().await;
+async fn pump_vnc_guarded(
+    socket: WebSocket,
+    computer_id: &str,
+    tcp_addr: &str,
+    vnc_password: Option<String>,
+    read_only: bool,
+    lease: Option<Arc<LeaseGuard>>,
+) {
+    let started = std::time::Instant::now();
+    let tcp = match tokio::time::timeout(
+        std::time::Duration::from_secs(5), TcpStream::connect(tcp_addr),
+    ).await {
+        Ok(Ok(stream)) => stream,
+        result => {
+            let reason = if result.is_err() { "screen_dial_timeout" } else { "screen_dial_failed" };
+            warn!(reason, "Screen host unavailable");
+            close_with_json_reason(socket, json!({"error": reason})).await;
             return;
         }
     };
+    debug!(elapsed_ms = started.elapsed().as_millis() as u64, "Screen host connected");
 
     // Shared-guest-password interception: guests run x11vnc with a password the
     // driver knows (endpoint.token); the browser viewer must never see it, so
@@ -1100,7 +1170,6 @@ pub(crate) async fn pump_vnc(
     // Channel for messages that need to go to the browser.
     let (ws_tx, mut ws_rx) = mpsc::channel::<Message>(128);
     let ws_tx2 = ws_tx.clone();
-    let computer_id_for_filter = computer_id.to_string();
 
     // Forward channel -> WebSocket sender.
     let mut forward_to_ws = tokio::spawn(async move {
@@ -1118,13 +1187,30 @@ pub(crate) async fn pump_vnc(
     // (KeyEvent, PointerEvent, ClientCutText) are consumed without forwarding.
     // Control frames (ping/pong/close) are still honored so the connection
     // stays healthy.
-    let mut unfilterable_warned = false;
     let codec_ws_to_tcp = codec.clone();
     let tcp_write_ws_to_tcp = tcp_write.clone();
     let mut ws_to_tcp = tokio::spawn(async move {
-        while let Some(msg) = ws_receiver.next().await {
+        loop {
+            let msg = tokio::select! {
+                message = ws_receiver.next() => match message {
+                    Some(message) => message,
+                    None => break,
+                },
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)), if lease.is_some() => {
+                    if let Some(guard) = &lease {
+                        if !guard.valid().await { break; }
+                    }
+                    continue;
+                }
+            };
             match msg {
                 Ok(Message::Binary(data)) => {
+                    if let Some(guard) = &lease {
+                        if !guard.valid().await {
+                            warn!("Screen control expired or changed");
+                            break;
+                        }
+                    }
                     let write_result = {
                         let mut codec = codec_ws_to_tcp.lock().unwrap();
                         let after_auth = match codec.auth.as_mut() {
@@ -1140,12 +1226,9 @@ pub(crate) async fn pump_vnc(
                         match codec.ro_filter.as_mut() {
                             Some(f) => {
                                 let filtered = f.feed(&after_auth);
-                                if f.unfilterable() && !unfilterable_warned {
-                                    unfilterable_warned = true;
-                                    warn!(
-                                        computer_id = %computer_id_for_filter,
-                                        "read-only degraded to unfiltered passthrough: unknown VNC security/version bytes; input can no longer be blocked"
-                                    );
+                                if f.unfilterable() {
+                                    warn!("Closing screen because watch-only framing is unsupported");
+                                    break;
                                 }
                                 filtered
                             }
@@ -1207,7 +1290,12 @@ pub(crate) async fn pump_vnc(
                                 // The filter reads ARD's key length from the
                                 // server's side of the handshake.
                                 f.observe_server(&buf[..n]);
-                                f.feed(&pipe.to_server)
+                                let filtered = f.feed(&pipe.to_server);
+                                if f.unfilterable() {
+                                    warn!("Closing screen because watch-only framing is unsupported");
+                                    break;
+                                }
+                                filtered
                             }
                             None => pipe.to_server,
                         };
@@ -1485,6 +1573,12 @@ pub struct IssueWsTokenRequest {
 
 #[derive(Debug, Serialize)]
 pub struct IssueWsTokenResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempt_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    computer_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_only: Option<bool>,
     token: String,
     expires_in: u64,
 }
@@ -1503,6 +1597,7 @@ async fn issue_ws_token(
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     Query(approval): Query<ApprovalQuery>,
+    headers: HeaderMap,
     Json(body): Json<IssueWsTokenRequest>,
 ) -> impl IntoResponse {
     if body.purpose != "pty" && body.purpose != "events" && body.purpose != "vnc" {
@@ -1524,7 +1619,16 @@ async fn issue_ws_token(
     // Holding the control lease is itself the explicit "I'm driving" act
     // (Take control / an accepted hand-off), so a controller's full-control
     // token needs no second confirmation. Anyone else still goes through it.
-    if body.purpose == "vnc" && !read_only && !holds_control(&state, &computer.id, &user.user_id).await {
+    let lease = if body.purpose == "vnc" && !read_only {
+        viewer_lease(&state, &computer.id, &user.user_id).await
+    } else { None };
+    if let Some(active) = &lease {
+        let device = headers.get(crate::cowork_devices_routes::DEVICE_ID_HEADER).and_then(|id| id.to_str().ok());
+        if active.device_id.as_deref() != device {
+            return crate::computer_routes::error_response(StatusCode::FORBIDDEN, "Control belongs to another device");
+        }
+    }
+    if body.purpose == "vnc" && !read_only && lease.is_none() {
         let descriptor = json!({
             "computer_id": computer.id,
             "purpose": "vnc",
@@ -1554,7 +1658,13 @@ async fn issue_ws_token(
         .native_id
         .clone()
         .unwrap_or_else(|| computer.id.clone());
-    let token = crate::bot_desktop_stream::sign_computer_token(
+    let viewer = (body.purpose == "vnc").then(|| ViewerAttempt {
+        owner_type: computer.owner_type.clone(),
+        owner_id: computer.owner_id.clone(),
+        id: uuid::Uuid::new_v4().to_string(),
+        lease,
+    });
+    let token = crate::bot_desktop_stream::sign_computer_attempt(
         &secret,
         &computer.id,
         &sandbox_id,
@@ -1562,6 +1672,7 @@ async fn issue_ws_token(
         WS_TOKEN_TTL_SECONDS,
         &body.purpose,
         read_only,
+        viewer.clone(),
     );
     crate::computer_audit::log_computer_access(
         &state.db,
@@ -1571,6 +1682,9 @@ async fn issue_ws_token(
         &format!("purpose={} read_only={read_only}", body.purpose),
     );
     Json(IssueWsTokenResponse {
+        read_only: viewer.as_ref().map(|_| read_only),
+        computer_id: viewer.as_ref().map(|_| computer.id.clone()),
+        attempt_id: viewer.map(|v| v.id),
         token,
         expires_in: WS_TOKEN_TTL_SECONDS,
     })
@@ -1602,7 +1716,7 @@ async fn issue_agents_ws_token(State(state): State<Arc<AppState>>, Extension(use
         AGENTS_TOKEN_PURPOSE,
         true,
     );
-    Json(IssueWsTokenResponse { token, expires_in: WS_TOKEN_TTL_SECONDS }).into_response()
+    Json(IssueWsTokenResponse { token, expires_in: WS_TOKEN_TTL_SECONDS, attempt_id: None, computer_id: None, read_only: None }).into_response()
 }
 
 /// Check a purpose "agents" token for the signed-in caller (the Agents wall
@@ -2327,6 +2441,26 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn vnc_requires_a_vm_driver_only_for_driver_backed_computers() {
+        handler_test_secret();
+        let state = state_with_computer(None).await;
+        let token = crate::bot_desktop_stream::sign_computer_token(
+            TEST_SECRET, "computer-1", "sandbox-1", "user-1", 60, "vnc", true,
+        );
+        assert!(matches!(
+            validate_vnc_ws_request(&state, None, "computer-1", &token).await,
+            Err(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE
+        ));
+        for provider in [crate::computer_routes::THIS_DEVICE_PROVIDER, crate::mesh_bridge::FABRIC_PROVIDER] {
+            state.db.connect().unwrap().execute(
+                "UPDATE computers SET kind = 'local', provider = ?1 WHERE id = 'computer-1'", [provider],
+            ).unwrap();
+            let (_, watch, _) = validate_vnc_ws_request(&state, None, "computer-1", &token).await.unwrap();
+            assert!(watch);
+        }
+    }
+
+    #[tokio::test]
     async fn vnc_embed_token_needs_no_auth_user() {
         // The public VNC route exists for anonymous iframe viewers: an embed
         // token (HMAC, computer-bound, expiring, forced read-only) is the
@@ -2336,7 +2470,7 @@ pub(crate) mod tests {
         let token = crate::bot_desktop_stream::sign_computer_token(
             TEST_SECRET, "computer-1", "sandbox-1", "user-1", 60, "embed", true,
         );
-        let (computer, read_only) =
+        let (computer, read_only, _) =
             validate_vnc_ws_request(&state, None, "computer-1", &token)
                 .await
                 .expect("embed token validates without an AuthUser");
@@ -2356,7 +2490,7 @@ pub(crate) mod tests {
         let token = crate::bot_desktop_stream::sign_computer_token(
             TEST_SECRET, "computer-1", "sandbox-1", "user-1", 60, "vnc", false,
         );
-        let (computer, read_only) =
+        let (computer, read_only, _) =
             validate_vnc_ws_request(&state, None, "computer-1", &token)
                 .await
                 .expect("vnc token validates without a session on the public mount");
@@ -2432,6 +2566,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: None }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: None }),
         )
         .await
@@ -2448,6 +2583,9 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(claims.purpose.as_deref(), Some("vnc"));
         assert!(claims.read_only, "vnc ws tokens must default to read-only");
+        assert_eq!(value["read_only"], true);
+        assert_eq!(value["computer_id"], "computer-1");
+        assert!(uuid::Uuid::parse_str(value["attempt_id"].as_str().unwrap()).is_ok());
     }
 
     #[tokio::test]
@@ -2459,6 +2597,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: None }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: Some(false) }),
         )
         .await
@@ -2474,7 +2613,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn ws_token_full_control_vnc_for_the_controller_needs_no_approval() {
         handler_test_secret();
-        let state = state_with_computer(None).await;
+        let state = state_with_computer(Some(Arc::new(StubDriver(None)))).await;
         let me = crate::computer_control_lease::Holder {
             kind: crate::computer_control_lease::HolderKind::User,
             id: "user-1".into(),
@@ -2483,11 +2622,14 @@ pub(crate) mod tests {
         };
         let conn = state.db.connect().unwrap();
         crate::computer_control_lease::take(&conn, "computer-1", &me, chrono::Utc::now().timestamp()).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(crate::cowork_devices_routes::DEVICE_ID_HEADER, "mac-1".parse().unwrap());
         let response = issue_ws_token(
             State(state.clone()),
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: None }),
+            headers,
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: Some(false) }),
         )
         .await
@@ -2497,6 +2639,14 @@ pub(crate) mod tests {
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let claims = crate::bot_desktop_stream::verify_desktop_token(TEST_SECRET, value["token"].as_str().unwrap()).unwrap();
         assert!(!claims.read_only, "the controller gets a full-control token");
+        let expected = claims.viewer.unwrap().lease.unwrap();
+        assert_eq!(current_viewer_lease(&conn, "computer-1", "user-1").as_ref(), Some(&expected));
+        let other = crate::computer_control_lease::Holder { device_id: Some("mac-2".into()), ..me };
+        crate::computer_control_lease::take(&conn, "computer-1", &other, chrono::Utc::now().timestamp()).unwrap();
+        assert_ne!(current_viewer_lease(&conn, "computer-1", "user-1").as_ref(), Some(&expected));
+        let token = value["token"].as_str().unwrap();
+        let rejected = validate_vnc_ws_request(&state, None, "computer-1", token).await.unwrap_err();
+        assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -2512,6 +2662,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: None }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: Some(false) }),
         )
         .await
@@ -2528,6 +2679,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: Some(approval_id.clone()) }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: Some(false) }),
         )
         .await
@@ -2541,6 +2693,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: Some(approval_id.clone()) }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: Some(false) }),
         )
         .await
@@ -2553,6 +2706,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: Some(approval_id) }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "vnc".into(), read_only: Some(false) }),
         )
         .await
@@ -2569,6 +2723,7 @@ pub(crate) mod tests {
             Extension(auth_user("user-1")),
             Path("computer-1".to_string()),
             Query(crate::computer_routes::ApprovalQuery { approval_id: None }),
+            HeaderMap::new(),
             Json(IssueWsTokenRequest { purpose: "bogus".into(), read_only: None }),
         )
         .await

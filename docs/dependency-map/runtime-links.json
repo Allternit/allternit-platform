@@ -1151,6 +1151,8 @@
       "target": "allternit/cmd/allternit-api",
       "kind": "operator HTTP (/api)",
       "evidence": [
+        "allternit-ai/src/lib/computers-control.ts",
+        "allternit/cmd/allternit-api/src/computer_ws.rs",
         "allternit-ai/src/lib/fetch-interceptor.ts"
       ]
     },

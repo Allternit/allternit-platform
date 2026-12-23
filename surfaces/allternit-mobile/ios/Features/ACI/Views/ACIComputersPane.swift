@@ -805,7 +805,7 @@ struct ACIComputerDesktopCover: View {
 
     var body: some View {
         NavigationStack {
-            ComputerDriveView(computer: computer)
+            ComputerDriveView(computer: computer, closeCover: { dismiss() })
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { dismiss() } label: {
