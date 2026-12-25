@@ -3466,7 +3466,7 @@
       "label": "Team roster of teammates' live sessions",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "People in the caller's Clerk organization, their computers and their live sessions and bots, with status, doing line, tier and unread/held counts, on Desktop, the ai.allternit.com phone layout and the m PWA (Bots launchpad), plus `gizzi team`. Sending relays signed through the cloud to the teammate's runtime.",
+      "description": "People in the caller's Clerk organization, their computers and their live sessions and bots, with status, doing line, tier and unread/held counts, on Desktop, the ai.allternit.com phone layout and the m PWA (Bots launchpad), plus `gizzi team`. Sending relays signed through the cloud to the teammate's runtime. A message to a computer that is off is kept for 7 days (see Agent rooms and kept messages).",
       "touches": [
         "allternit/cmd/allternit-cloud-api",
         "allternit-ai/src/views/bots",
@@ -3478,6 +3478,31 @@
         "allternit/cmd/allternit-cloud-api/src/routes/runtime_presence.rs",
         "allternit-ai/src/views/team",
         "allternit/cmd/gizzi-code/src/cli/commands/team.ts"
+      ]
+    },
+    {
+      "id": "feature:agent-rooms",
+      "label": "Agent rooms and kept messages",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Rooms where people of one organization bring their own live agents and one post reaches every agent, with a receipt and its history per agent, catch-up after being away, and a pause when agents keep waking each other. Messages to a computer that is off are sealed, kept for 7 days, listed, cancellable and delivered in order at its next heartbeat; a send can carry the sending session's address so the receiver can answer. Contract in contracts/agent-rooms. The older group chats stay as they are; rooms are added next to them.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api",
+        "allternit/contracts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Rooms extend group chats and never replace, migrate or rename them (Eoj). Still open for Eoj, built as defaults: 7 days for kept messages, 30 days of room history, an agent's post wakes only the agents it names."
+        }
+      ],
+      "evidence": [
+        "allternit/contracts/agent-rooms",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_rooms.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/team.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/kept_messages.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/room_outbox.rs",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/208_agent_messages.sql"
       ]
     },
     {
