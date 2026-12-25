@@ -20,6 +20,8 @@ struct BotsDrawerRail: View {
     var onOpenAci: (() -> Void)? = nil
     /// Opens a Big preview's view (the drawer's section opener; closes the drawer).
     var onOpenView: ((String) -> Void)? = nil
+    /// Height of the drawer's bottom tabs, which sit above Group chats in the footer.
+    var bottomInset: CGFloat = 0
 
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
@@ -135,7 +137,7 @@ struct BotsDrawerRail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let onOpenView {
-                        ForEach(railViews.views(for: .bots), id: \.self) { id in
+                        ForEach(railViews.tabs(for: .bots).top, id: \.self) { id in
                             Button { onOpenView(id) } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: RailViewMeta.symbol(id)).frame(width: 22)
@@ -165,7 +167,7 @@ struct BotsDrawerRail: View {
             }
             .scrollBounceBehavior(.always)
             // Group chats + ACI are pinned by the drawer's footer block (same height as Home/Code).
-            Color.clear.frame(height: 84 + 48 + 44)
+            Color.clear.frame(height: 84 + 48 + 44 + bottomInset)
         }
         .task {
             await store.refreshAll()

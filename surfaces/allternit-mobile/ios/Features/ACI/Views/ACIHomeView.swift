@@ -286,7 +286,7 @@ struct ACIHomeView: View {
         .overlay(alignment: .bottom) { bottomBar }
         .task { await live.refresh() }
         .sheet(isPresented: $editing) {
-            EditRailSheet(chats: [], startTab: .widgets)
+            EditRailSheet()
                 .environmentObject(modeStore)
         }
         .aciViewSheets($viewSheet)
@@ -587,7 +587,8 @@ struct ACIDrawerViewList: View {
 
     var body: some View {
         // Tab order stays independent of the two widget slots below the tabs.
-        let rest = store.visible
+        // Bottom tabs are drawn in the drawer's footer.
+        let rest = store.tabs.top
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 Text("Views")
