@@ -1209,6 +1209,8 @@ async fn main() {
         .merge(allternit_api::floor_routes::floor_router())
         .merge(allternit_api::thread_routes::thread_router())
         .merge(allternit_api::bot_routing::bot_routing_router())
+        .merge(allternit_api::room_delivery::room_delivery_router())
+        .merge(allternit_api::agent_rooms_proxy::agent_rooms_router())
         .merge(allternit_api::bot_suggestions::bot_suggestions_router())
         .merge(allternit_api::thread_bot_tools::thread_bot_tools_router())
         .merge(allternit_api::thread_read_tools::thread_read_tools_router())
@@ -1703,6 +1705,7 @@ async fn main() {
     allternit_api::drive_mounts::spawn(state.clone());
     allternit_api::routine_local_scheduler::spawn(state.clone());
     allternit_api::netops::spawn(state.clone());
+    allternit_api::room_delivery::spawn(state.clone());
     // gizzi enforces bots' spend limits; bring its copy up to date (P8.1).
     allternit_api::spend_limits::spawn_sync(state.clone());
     // Bots' saved memory is tidied weekly on their own model (P7.4).

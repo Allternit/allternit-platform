@@ -7,11 +7,12 @@
 //! ancestor with the same text) and records it as `stored`, or as `held` with a
 //! `loop_guard` attention item. [`advance`] moves the receipt
 //! `stored → pushed → delivered → read → answered` (or `failed`). A replayed idempotency
-//! key returns the earlier hop. [`timeline`] folds `bot_events` and the hops of a
+//! key returns the earlier hop; one still at `stored` after a crash is taken up
+//! again under the same id ([`reclaim`]). [`timeline`] folds `bot_events` and the hops of a
 //! thread's traces into a span tree; it works with OTel off.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::{
     extract::{Extension, Path, State},
@@ -34,6 +35,8 @@ pub const PAIR_LIMIT: i64 = 12;
 pub const PAIR_WINDOW_MINS: i64 = 10;
 /// Deepest hand-off chain on one trace.
 pub const MAX_DEPTH: i64 = 8;
+/// A replayed hop still `stored` this long after its last attempt is delivered again.
+pub const REPLAY_STORED_AFTER_SECS: i64 = 60;
 
 /// A parsed W3C trace context.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +309,100 @@ pub fn admit_capped(conn: &Connection, hop: &HopIn, depth_cap: i64) -> Admit {
     Admit::Go { hop_id, trace, depth }
 }
 
+/// What [`admit_batch`] decided.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BatchAdmit {
+    Hop(Admit),
+    /// The pair is at [`PAIR_LIMIT`]: nothing was recorded, so the same key goes
+    /// through once this many seconds have passed.
+    Wait(i64),
+}
+
+/// [`admit`] for a batch from the cloud, which must be delayed and never dropped: a full
+/// pair answers [`BatchAdmit::Wait`] instead of a `held` hop that would burn the key.
+/// Call it inside a write transaction, so two batches can't both take the last place.
+pub fn admit_batch(conn: &Connection, hop: &HopIn) -> BatchAdmit {
+    if let Some(prev) = hop.idempotency_key.as_deref().and_then(|k| find_by_key(conn, &hop.owner, k)) {
+        return BatchAdmit::Hop(prev);
+    }
+    let now = Utc::now();
+    let since = (now - Duration::minutes(PAIR_WINDOW_MINS)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    // The hop whose leaving the window makes room for one more.
+    let blocker: Option<String> = conn
+        .query_row(
+            "SELECT created_at FROM agent_hops WHERE owner = ?1 AND state != 'held' AND created_at >= ?4
+               AND ((from_id = ?2 AND to_bot_id = ?3) OR (from_id = ?3 AND to_bot_id = ?2))
+             ORDER BY created_at DESC LIMIT 1 OFFSET ?5",
+            params![hop.owner, hop.from_id, hop.to_bot_id, since, PAIR_LIMIT - 1],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(at) = blocker {
+        let age = DateTime::parse_from_rfc3339(&at).map_or(0, |t| (now - t.with_timezone(&Utc)).num_seconds());
+        return BatchAdmit::Wait((PAIR_WINDOW_MINS * 60 - age).max(0) + 1);
+    }
+    BatchAdmit::Hop(admit(conn, hop))
+}
+
+fn running() -> &'static Mutex<HashSet<String>> {
+    static RUNNING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+/// Held while this process delivers a hop, so a replay can't deliver it a second time.
+pub struct InFlight(String);
+
+impl InFlight {
+    pub fn new(hop_id: &str) -> Self {
+        running().lock().unwrap_or_else(|e| e.into_inner()).insert(hop_id.to_string());
+        Self(hop_id.to_string())
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        running().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// True when `hop_id` was admitted but its delivery never finished (the process died):
+/// still `stored` with no result [`REPLAY_STORED_AFTER_SECS`] after the last attempt, and
+/// not being delivered right now. A message queued for a session is also `stored`, but it
+/// carries a result.
+pub fn stalled(conn: &Connection, hop_id: &str) -> bool {
+    if running().lock().unwrap_or_else(|e| e.into_inner()).contains(hop_id) {
+        return false;
+    }
+    let before = (Utc::now() - Duration::seconds(REPLAY_STORED_AFTER_SECS)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    conn.query_row(
+        "SELECT 1 FROM agent_hops WHERE id = ?1 AND state = 'stored' AND result_json IS NULL AND COALESCE(attempted_at, created_at) <= ?2",
+        params![hop_id, before],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+/// Take up a [`stalled`] hop again. `true` = the caller owns the new attempt, under the
+/// same hop id; of two callers only one gets it.
+pub fn reclaim(conn: &Connection, hop_id: &str) -> bool {
+    stalled(conn, hop_id)
+        && conn
+            .execute(
+                "UPDATE agent_hops SET attempted_at = ?2 WHERE id = ?1 AND state = 'stored' AND result_json IS NULL
+                   AND COALESCE(attempted_at, created_at) <= ?3",
+                params![hop_id, now_ts(), (Utc::now() - Duration::seconds(REPLAY_STORED_AFTER_SECS)).to_rfc3339_opts(SecondsFormat::Millis, true)],
+            )
+            .is_ok_and(|n| n == 1)
+}
+
+/// Let the cloud send a batch again under the same key: the hop failed for a passing
+/// reason (the bot was busy) and must not answer the retry.
+pub fn release_key(conn: &Connection, hop_id: &str) {
+    let _ = conn.execute("UPDATE agent_hops SET idempotency_key = NULL WHERE id = ?1", params![hop_id]);
+}
+
 fn rank(state: &str) -> i32 {
     match state {
         "stored" => 1,
@@ -522,6 +619,7 @@ mod tests {
         )
         .unwrap();
         c.execute_batch(include_str!("../../migrations/V260__agent_hops_trace.sql")).unwrap();
+        c.execute_batch(include_str!("../../migrations/V349__message_batches.sql")).unwrap();
         c
     }
 
@@ -606,6 +704,38 @@ mod tests {
         }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM agent_hops", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn a_hop_that_died_at_stored_is_reclaimed_once_and_a_queued_one_never() {
+        let c = conn();
+        let Admit::Go { hop_id, .. } = admit(&c, &hop("a", "b", "x", Some("k"), None)) else { panic!() };
+        assert!(!reclaim(&c, &hop_id), "too young: it may still be running");
+        c.execute("UPDATE agent_hops SET created_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+        let busy = InFlight::new(&hop_id);
+        assert!(!reclaim(&c, &hop_id), "this process is delivering it");
+        drop(busy);
+        assert!(reclaim(&c, &hop_id));
+        assert!(!reclaim(&c, &hop_id), "the new attempt has its own 60 s");
+        // Queued in the session's inbox: also `stored`, but the delivery finished.
+        c.execute("UPDATE agent_hops SET attempted_at = NULL", []).unwrap();
+        advance(&c, &hop_id, "stored", None, None, Some(&json!({ "state": "queued" })));
+        assert!(!reclaim(&c, &hop_id));
+    }
+
+    #[test]
+    fn a_batch_past_the_pair_limit_waits_and_its_key_still_works_later() {
+        let c = conn();
+        for i in 0..PAIR_LIMIT {
+            assert!(matches!(admit_batch(&c, &hop("room:r", "s", &format!("m{i}"), Some(&format!("k{i}")), None)), BatchAdmit::Hop(Admit::Go { .. })), "{i}");
+        }
+        let late = hop("room:r", "s", "late", Some("late"), None);
+        let BatchAdmit::Wait(secs) = admit_batch(&c, &late) else { panic!("not delayed") };
+        assert!((590..=601).contains(&secs), "{secs}");
+        // A replay of one that went is answered, not delayed.
+        assert!(matches!(admit_batch(&c, &hop("room:r", "s", "m0", Some("k0"), None)), BatchAdmit::Hop(Admit::Replay { .. })));
+        c.execute("UPDATE agent_hops SET created_at = '2026-01-01T00:00:00.000Z' WHERE idempotency_key = 'k0'", []).unwrap();
+        assert!(matches!(admit_batch(&c, &late), BatchAdmit::Hop(Admit::Go { .. })));
     }
 
     #[test]
