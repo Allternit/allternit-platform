@@ -58,7 +58,6 @@ struct CodeModeView: View {
     @State private var actionError: String? = nil
     @State private var folder: CodeFolderInfo? = nil
     @ObservedObject private var backdrops = StageBackdropStore.shared
-    @State private var isBackgroundPresented = false
     /// The title menu's Share (the read-only share link), Send to my
     /// devices (the app link in the system share sheet), Edit environment
     /// and Delete (confirmed).
@@ -204,9 +203,6 @@ struct CodeModeView: View {
         .lookOnGlass(showsLook)
         .lookScreen(lookPage)
         .publishesRailBackdrop(showsBackdrop && !showsLook ? RailBackdropStore.Look(colors: [], variant: codeBackdrop, mode: .code) : nil)
-        .sheet(isPresented: $isBackgroundPresented) {
-            LookSheet(screen: lookPage, startsOnScreen: true)
-        }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
@@ -496,7 +492,6 @@ struct CodeModeView: View {
                 Label(terminalLook ? "View: Terminal" : "View: Code",
                       systemImage: terminalLook ? "terminal" : "chevron.left.forwardslash.chevron.right")
             }
-            Button { isBackgroundPresented = true } label: { Label("Look", systemImage: "paintbrush") }
             Button { isEnvironmentPresented = true } label: { Label("Edit environment", systemImage: "desktopcomputer") }
             Button(action: archiveActive) { Label("Archive", systemImage: "archivebox") }
         }

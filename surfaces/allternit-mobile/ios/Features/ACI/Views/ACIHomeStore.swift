@@ -32,6 +32,8 @@ final class ACIHomeStore: ObservableObject {
     @Published private(set) var dock: [String]
 
     static let widgetIds = ["computers", "needs-you", "usage", "next-task"]
+    /// A phone draws two, so Next task starts off here (it stays in the shared default).
+    static let defaultWidgets = ShellIA.aciDefaultWidgets.filter { $0 != "next-task" }
 
     private let defaults: UserDefaults
     /// `allternit:aci:views` as read, so a save keeps what this build does not know.
@@ -64,7 +66,7 @@ final class ACIHomeStore: ObservableObject {
         if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciWidgets)) as? [Any] {
             widgets = saved.compactMap { $0 as? String }.filter(Self.widgetIds.contains)
         } else {
-            widgets = ShellIA.aciDefaultWidgets
+            widgets = Self.defaultWidgets
         }
         if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciDock)) as? [Any] {
             dock = Self.idList(saved)
@@ -87,8 +89,8 @@ final class ACIHomeStore: ObservableObject {
     func big(for mode: ShellMode) -> [String] { bigOverrides[mode.rawValue] ?? big }
     func isBig(_ id: String, in mode: ShellMode) -> Bool { big(for: mode).contains(id) }
     func hasOverride(_ mode: ShellMode) -> Bool { bigOverrides[mode.rawValue] != nil }
-    /// The list the editor shows for a scope (nil = all modes).
-    func bigList(scope mode: ShellMode?) -> [String] { mode.map(big(for:)) ?? big }
+    /// `mode`'s list, or the shared one for nil.
+    private func bigList(scope mode: ShellMode?) -> [String] { mode.map(big(for:)) ?? big }
     /// Back to the shared previews for `mode`.
     func clearOverride(_ mode: ShellMode) {
         guard bigOverrides[mode.rawValue] != nil else { return }
@@ -174,6 +176,13 @@ final class ACIHomeStore: ObservableObject {
 
     func resetBig(for mode: ShellMode) { writeBig(ShellIA.aciDefaultBig, mode: mode) }
 
+    /// ACI home's widgets and dock back to the shipped ones (Customize > ACI).
+    func resetHome() {
+        widgets = Self.defaultWidgets
+        dock = ShellIA.aciDockDefaultPins
+        save()
+    }
+
     /// Reset the ACI drawer without erasing other modes' widget choices.
     func resetAciLayout() {
         order = ShellIA.aciItemIds
@@ -192,7 +201,7 @@ final class ACIHomeStore: ObservableObject {
         big = ShellIA.aciDefaultBig
         bigOverrides = [:]
         layout = OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
-        widgets = ShellIA.aciDefaultWidgets
+        widgets = Self.defaultWidgets
         dock = ShellIA.aciDockDefaultPins
         save()
     }

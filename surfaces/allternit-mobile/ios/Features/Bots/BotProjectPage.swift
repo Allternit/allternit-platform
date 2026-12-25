@@ -13,7 +13,6 @@ struct BotProjectPage: View {
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
     @ObservedObject private var backdrops = StageBackdropStore.shared
-    @ObservedObject private var botColors = BotColorStore.shared
     @EnvironmentObject private var navigator: BotNavigator
     @EnvironmentObject private var modeStore: AppModeStore
     @EnvironmentObject private var agentModeStore: AgentModeStore
@@ -55,7 +54,7 @@ struct BotProjectPage: View {
     @State private var folderAppearance: Appearance? = nil
 
     private enum PageSheet: Identifiable {
-        case customize, padEdit, settings, edit, template, graph, memory, needsYou, addBot, statusPage
+        case customize, padEdit, details, sessions, edit, template, graph, memory, needsYou, addBot, statusPage
         case artifact(ArtifactV2Summary)
         /// The Team map sheet opened on this bot's node (flag `team.map`).
         case teamMap(botId: String)
@@ -64,7 +63,8 @@ struct BotProjectPage: View {
             switch self {
             case .customize: return "customize"
             case .padEdit: return "padEdit"
-            case .settings: return "settings"
+            case .details: return "details"
+            case .sessions: return "sessions"
             case .edit: return "edit"
             case .template: return "template"
             case .graph: return "graph"
@@ -93,6 +93,7 @@ struct BotProjectPage: View {
         _botIds = State(initialValue: project.botIds)
     }
 
+    private var customizing: Bool { sheet?.id == PageSheet.customize.id }
     private var context: ProjectPaneContext { ProjectPaneContext(id: projectId, title: title, botIds: botIds) }
     private var team: [AgentRecord] { botIds.compactMap { store.bot($0) } }
     private var otherBots: [AgentRecord] { store.bots.filter { !botIds.contains($0.id) } }
@@ -192,10 +193,10 @@ struct BotProjectPage: View {
         } message: {
             Text("Delete \"\(title)\"? Supported projects and captured children move to Recently deleted for up to 30 days. Older runtimes may delete permanently after the cancellation window.")
         }
-        .fullScreenCover(isPresented: Binding(get: { sheet?.id == PageSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
-            sheetContent(.customize)
-        }
-        .sheet(item: Binding(get: { sheet?.id == PageSheet.customize.id ? nil : sheet }, set: { sheet = $0 })) { which in
+        .projectCustomize(isPresented: Binding(get: { customizing }, set: { if !$0, customizing { sheet = nil } }), project: CustomizeProject(
+            title: title, mode: "bot", key: AppearanceClient.projectKey(mode: "bot", id: projectId), screen: lookPage, pad: padStore),
+                          cover: $folderAppearance)
+        .sheet(item: Binding(get: { customizing ? nil : sheet }, set: { sheet = $0 })) { which in
             sheetContent(which)
         }
     }
@@ -251,16 +252,12 @@ struct BotProjectPage: View {
         HStack(spacing: 2) {
             ProjectIconButton(systemName: favorite ? "pin.fill" : "pin",
                               label: favorite ? "Unpin project" : "Pin project") { toggleFavorite() }
-            Button { sheet = .customize } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color("BgPanel")))
-                    .contentShape(Circle())
+            ProjectMoreMenu(onCustomize: { sheet = .customize }, onDetails: { sheet = .details }) {
+                Button { sheet = .sessions } label: { Label("Project sessions", systemImage: "bubble.left.and.bubble.right") }
+                Button { toggleArchived() } label: { Label(archived ? "Unarchive" : "Archive", systemImage: "archivebox") }
+                Button { sheet = .template } label: { Label("Save as template", systemImage: "square.on.square") }
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Catalog")
         }
     }
 
@@ -566,27 +563,28 @@ struct BotProjectPage: View {
     private func sheetContent(_ which: PageSheet) -> some View {
         switch which {
         case .customize:
-            ProjectCustomizeView(
-                title: title, mode: "bot",
-                key: AppearanceClient.projectKey(mode: "bot", id: projectId),
-                initial: folderAppearance,
-                screen: lookPage, pad: padStore,
-                onSaved: { folderAppearance = $0 }
-            ) {
-                NativeProjectDetailsView(projectId: projectId, title: title, description: details ?? "") { Task { await reloadLists() } }
-            } manage: {
-                ProjectMembershipView(projectId: projectId, onOpen: openNativeProjectSession)
-                Button(archived ? "Unarchive" : "Archive") { toggleArchived() }.frame(minHeight: 44)
-                Button("Save as template") { sheet = .template }.frame(minHeight: 44)
-                Button("Delete", role: .destructive) { sheet = nil; confirmDelete = true }.frame(minHeight: 44)
+            EmptyView() // Has a sheet of its own (projectCustomize).
+        case .details:
+            NativeProjectDetailsView(projectId: projectId, title: title, description: details ?? "") {
+                Task {
+                    await loadSummary()
+                    await reloadLists()
+                }
+            }
+        case .sessions:
+            NavigationStack {
+                ScrollView {
+                    ProjectMembershipView(projectId: projectId) { session in
+                        sheet = nil
+                        openNativeProjectSession(session)
+                    }
+                    .padding(16)
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
             }
         case .padEdit:
             PadEditSheet(store: padStore, templates: padTemplates, isStyle: padStore.pad.layout.style != nil)
-        case .settings:
-            ProjectSettingsSheet(projectId: projectId, screen: lookPage,
-                                 colors: botIds.map { botColors.hex(for: store.bot($0)) },
-                                 note: "Appearance is saved on this device. Instructions are saved with the project. Al and its threads run on the team bots' own models, so there are no model or permission settings here.",
-                                 placeholder: "How should Al manage this project?")
         case .edit:
             ProjectEditDetailsSheet(title: title, details: details ?? "") { newTitle, newDetails in
                 try await BotProjectClient.shared.saveDetails(projectId: projectId, title: newTitle, description: newDetails)

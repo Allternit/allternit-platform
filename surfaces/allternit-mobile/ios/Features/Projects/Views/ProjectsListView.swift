@@ -268,9 +268,7 @@ struct ProjectsListView: View {
             DesignProjectCanvasView(project: project, createdHere: project.id == newDesignProjectId)
         }
         .sheet(item: $editing) { project in
-            EditProjectDetailsSheet(project: project, onCoverAndPad: project.cowork.map { cowork in
-                { detailProject = cowork; openLookProjectId = cowork.id }
-            }) { title, description in
+            EditProjectDetailsSheet(project: project) { title, description in
                 try await library.updateDetails(project, title: title, description: description)
             }
         }
@@ -1189,8 +1187,6 @@ private struct SharedProjectSheet: View {
 /// EditProjectDetailsDialog: name and description.
 private struct EditProjectDetailsSheet: View {
     let project: LibraryProject
-    /// Nil for projects without a pad (code, design, bot).
-    let onCoverAndPad: (() -> Void)?
     let onSave: (String, String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1199,9 +1195,8 @@ private struct EditProjectDetailsSheet: View {
     @State private var saving = false
     @State private var error: String? = nil
 
-    init(project: LibraryProject, onCoverAndPad: (() -> Void)? = nil, onSave: @escaping (String, String) async throws -> Void) {
+    init(project: LibraryProject, onSave: @escaping (String, String) async throws -> Void) {
         self.project = project
-        self.onCoverAndPad = onCoverAndPad
         self.onSave = onSave
         _title = State(initialValue: project.title)
         _details = State(initialValue: project.description ?? "")
@@ -1220,23 +1215,6 @@ private struct EditProjectDetailsSheet: View {
                         Spacer()
                     }
                     .listRowBackground(Color.clear)
-                }
-                if let onCoverAndPad {
-                    Section {
-                        Button {
-                            Haptics.light()
-                            dismiss()
-                            onCoverAndPad()
-                        } label: {
-                            HStack {
-                                Text("Cover and pad")
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                            }
-                            .frame(minHeight: 44)
-                        }
-                        .foregroundColor(Color("TextPrimary"))
-                    }
                 }
                 Section("Name") {
                     TextField("Project name", text: $title)

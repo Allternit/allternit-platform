@@ -526,7 +526,7 @@ struct GroupChatView: View {
     @State private var isAddingMembers = false
     /// The members have flown off the stage into the header pill.
     @State private var docked = false
-    @State private var isBackgroundPresented = false
+    @State private var isCustomizePresented = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
     @ObservedObject private var botColors = BotColorStore.shared
     @ReducedMotion private var reduceMotion
@@ -577,8 +577,8 @@ struct GroupChatView: View {
                 ToolbarItem(placement: .principal) { header(group) }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
-                        Button { isBackgroundPresented = true } label: { Image(systemName: "paintbrush") }
-                            .accessibilityLabel("Look")
+                        Button { isCustomizePresented = true } label: { Image(systemName: "paintbrush") }
+                            .accessibilityLabel("Customize")
                         Button { isAddingMembers = true } label: { Image(systemName: "person.badge.plus") }
                             .disabled(isRunning)
                             .accessibilityLabel("Add members")
@@ -588,8 +588,8 @@ struct GroupChatView: View {
             .sheet(isPresented: $isAddingMembers) {
                 AddGroupMembersSheet(group: group)
             }
-            .sheet(isPresented: $isBackgroundPresented) {
-                LookSheet(screen: lookPage(group), startsOnScreen: true)
+            .sheet(isPresented: $isCustomizePresented) {
+                CustomizePanel(target: .group(lookPage(group), title: group.name), tab: .this)
             }
             .onChange(of: groupId) { _, _ in docked = false }
             .onAppear { GroupReadMarks.markRead(groupId) }

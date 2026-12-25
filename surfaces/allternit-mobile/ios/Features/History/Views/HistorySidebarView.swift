@@ -276,10 +276,7 @@ struct HistorySidebarView: View {
     @State private var isPhonesPresented = false
     @State private var isMeetingsPresented = false
     @State private var isFilesPresented = false
-    /// The ACI list's "Views ⋯": the ACI home edit sheet (one store).
-    @State private var isAciEditPresented = false
     @State private var isCustomizePresented = false
-    @State private var isEditRailPresented = false
     /// The drawer's height and what its bottom tabs take of it.
     @State private var drawerHeight: CGFloat = 800
     @State private var bottomTabsHeight: CGFloat = 0
@@ -316,7 +313,7 @@ struct HistorySidebarView: View {
                     header
                     NativeWorkspaceSwitcher { go(.projects) }
 
-                    if isCustomizing && hasSections {
+                    if isArranging {
                         RailCustomizeBanner(
                             hint: customizeHint,
                             onCancelHint: { pendingSectionSessionId = nil },
@@ -420,16 +417,8 @@ struct HistorySidebarView: View {
                     }
             }
         }
-        .sheet(isPresented: $isAciEditPresented) {
-            EditRailSheet()
-                .environmentObject(modeStore)
-        }
         .sheet(isPresented: $isCustomizePresented) {
             CustomizeSheet()
-        }
-        .sheet(isPresented: $isEditRailPresented) {
-            EditRailSheet()
-                .environmentObject(modeStore)
         }
         .sheet(isPresented: $isConnectorsPresented) {
             ConnectorsListView()
@@ -607,26 +596,6 @@ struct HistorySidebarView: View {
         RailPullSearchButton(pull: pull) { isSearchPresented = true }
     }
 
-    /// 40pt glass circle (GlassCircleButton), red count top-right.
-    private func roundButton(systemName: String, label: String, id: String, badge: Int = 0, action: @escaping () -> Void) -> some View {
-        GlassCircleButton(systemImage: systemName, label: label, size: 40, action: action)
-            .overlay(alignment: .topTrailing) {
-                if badge > 0 {
-                    Text(badge > 99 ? "99+" : "\(badge)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 16, minHeight: 16)
-                        .background(Capsule().fill(Theme.statusError))
-                        .offset(x: 4, y: -4)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .accessibilityIdentifier(id)
-    }
-
-
     // MARK: - Home / Code / ACI list
 
     private var railList: some View {
@@ -641,7 +610,8 @@ struct HistorySidebarView: View {
             .listRowBackground(Color.clear)
             .accessibilityHidden(true)
 
-            if let owner = shortcutOwner, owner == authManager.currentUserId, !appShortcuts.isEmpty,
+            // Arranging shows only sections and chats; tabs are edited in Customize.
+            if !isArranging, let owner = shortcutOwner, owner == authManager.currentUserId, !appShortcuts.isEmpty,
                modeStore.shellMode == .home || modeStore.shellMode == .aci {
                 sectionLabel("Pinned apps")
                 ForEach(appShortcuts) { row in
@@ -660,11 +630,11 @@ struct HistorySidebarView: View {
             }
             if modeStore.shellMode == .aci {
                 // ACI has no sessions: one ordered tab list, then the selected widgets.
-                ACIDrawerViewList(onOpen: openSectionView, onEdit: { isAciEditPresented = true })
+                ACIDrawerViewList(onOpen: openSectionView)
                     .drawerRow()
             } else {
                 // Tabs at the top (Customize > Sidebar): plain rows, one per view (Eoj 12-07: not a folder).
-                ForEach(railViewRows.tabs(for: modeStore.shellMode).top, id: \.self) { id in
+                ForEach(isArranging ? [] : railViewRows.tabs(for: modeStore.shellMode).top, id: \.self) { id in
                     Button {
                         Haptics.light()
                         openSectionView(id)
@@ -689,8 +659,10 @@ struct HistorySidebarView: View {
                     .accessibilityIdentifier("railViewRow-\(id)")
                 }
 
-                RailBigPreviews(onOpen: openSectionView)
-                    .drawerRow()
+                if !isArranging {
+                    RailBigPreviews(onOpen: openSectionView)
+                        .drawerRow()
+                }
 
                 if !pinnedSessions.isEmpty {
                     sectionLabel("Pinned")
@@ -737,7 +709,7 @@ struct HistorySidebarView: View {
                 seeAllRow
             }
 
-            if modeStore.shellMode == .code { onThisComputerGroup }
+            if modeStore.shellMode == .code, !isArranging { onThisComputerGroup }
 
             // Room for the floating footer (bottom tabs, ACI row and footer line).
             Color.clear.frame(height: 140 + bottomTabsHeight).drawerRow()
@@ -1212,16 +1184,12 @@ struct HistorySidebarView: View {
         VStack(spacing: 0) {
             // The stack stays when there are no bottom tabs, so their height goes back to 0.
             VStack(spacing: 0) {
-                DrawerBottomTabs(drawerHeight: drawerHeight, onOpen: openSectionView)
+                if !isArranging { DrawerBottomTabs(drawerHeight: drawerHeight, onOpen: openSectionView) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomTabsHeight = $0 }
-            moreRow
+            if !isArranging { moreRow }
             HStack(spacing: 10) {
                 accountAvatar
-                roundButton(systemName: "slider.horizontal.3", label: "Edit drawer", id: "drawerEdit") {
-                    Haptics.light()
-                    isEditRailPresented = true
-                }
                 // The pull-to-search button, now the footer's Search icon.
                 pullSearchButton
                 Spacer(minLength: 0)
@@ -1543,6 +1511,9 @@ struct HistorySidebarView: View {
         renamingSectionId = id
     }
 
+    /// Customize > Sidebar > Put chats into sections is on.
+    private var isArranging: Bool { isCustomizing && hasSections }
+
     private func endCustomizing() {
         isCustomizing = false
         pendingSectionSessionId = nil
@@ -1742,7 +1713,7 @@ extension Notification {
     }
 }
 
-// MARK: - Edit rail
+// MARK: - Sidebar settings
 
 /// Recents choices for the drawer (Desktop rail-model recentsCount / recentsMore / recentsSeeAll,
 /// per device).
@@ -1754,25 +1725,6 @@ enum RailRecentsPrefs {
     static let defaultCount = 10
     /// How many rows one "Show more" opens.
     static let moreStep = 10
-}
-
-/// The sidebar editor on its own.
-struct EditRailSheet: View {
-    @EnvironmentObject private var modeStore: AppModeStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var mode: ShellMode?
-
-    var body: some View {
-        NavigationStack {
-            SidebarEditor(mode: Binding(get: { mode ?? modeStore.shellMode }, set: { mode = $0 }), onArrange: {
-                dismiss()
-                NotificationCenter.default.post(name: .shellArrangeSections, object: nil)
-            }, onOpenAci: { dismiss() })
-            .navigationTitle("Sidebar")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
 }
 
 /// Customize > Sidebar > Pinned chats: tap a chat to pin it to the top of the drawer (or unpin it).

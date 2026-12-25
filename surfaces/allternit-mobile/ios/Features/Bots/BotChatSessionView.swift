@@ -41,7 +41,7 @@ struct BotChatSessionView: View {
     @State private var lookChoice: String? = nil
     @State private var viewSaveError: String? = nil
     @EnvironmentObject private var navigator: BotNavigator
-    @State private var isBackgroundPresented = false
+    @State private var isCustomizePresented = false
     @State private var isEditFormPresented = false
     @State private var isDetailsPresented = false
     @State private var threadEnvironment: ThreadEnvironment? = nil
@@ -209,8 +209,8 @@ struct BotChatSessionView: View {
             } message: {
                 Text(deleteError ?? "")
             }
-            .sheet(isPresented: $isBackgroundPresented) {
-                LookSheet(screen: lookPage, startsOnScreen: true)
+            .sheet(isPresented: $isCustomizePresented) {
+                CustomizePanel(target: .bot(id: bot.id, screen: lookPage), tab: .this)
             }
             .background(KeepsSwipeBack())
             #if DEBUG
@@ -218,10 +218,10 @@ struct BotChatSessionView: View {
                 ScrollView { BotAccentPicker(accent: debugAccent) { debugAccent = $0 }.padding(16) }
                     .presentationDetents([.medium])
             }
-            // `-open-bot-look 1` / `-open-bot-edit 1`: open the Look sheet or the edit form (screenshots).
+            // `-open-bot-look 1` / `-open-bot-edit 1`: open Customize or the edit form (screenshots).
             .task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if UserDefaults.standard.string(forKey: "open-bot-look") != nil { isBackgroundPresented = true }
+                if UserDefaults.standard.string(forKey: "open-bot-look") != nil { isCustomizePresented = true }
                 if UserDefaults.standard.string(forKey: "open-bot-edit") != nil { isEditFormPresented = true }
                 if UserDefaults.standard.string(forKey: "open-bot-accent") != nil { isAccentDebugPresented = true }
             }
@@ -839,8 +839,8 @@ struct BotChatSessionView: View {
                 // Runs on, Tools and Resolve live in Details, not the header (Shell IA D3).
                 Button { isDetailsPresented = true } label: { Label("Details", systemImage: "info.circle") }
             }
-            Button { isBackgroundPresented = true } label: {
-                Label("Look", systemImage: "paintbrush")
+            Button { isCustomizePresented = true } label: {
+                Label("Customize", systemImage: "paintbrush")
             }
             Button { isEditFormPresented = true } label: {
                 Label("Edit bot", systemImage: "pencil")

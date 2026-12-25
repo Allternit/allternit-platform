@@ -77,10 +77,11 @@ final class BotLookStore: ObservableObject {
     /// Saves this bot's drawn look, or with nil makes its screen follow All screens again.
     /// `.deviceOnly`: the account does not have it yet; it stays on this device and is sent again
     /// with the next Look sync. The old device keys are never written.
-    func save(bot: AgentRecord, look: BotLook?) async -> SaveResult {
+    /// `onlyWallpaper`: with no look, the glass and logo the screen has of its own stay.
+    func save(bot: AgentRecord, look: BotLook?, onlyWallpaper: Bool = false) async -> SaveResult {
         let stage = BotStage(variant: look?.variant, color: look?.color)
         // Take the bot's own photo off, or on Reset everything the screen kept for itself.
-        if look == nil {
+        if look == nil, !onlyWallpaper {
             LookStore.shared.resetScreen(.bot(bot.id))
         } else if LookStore.shared.storedDoc?.screen(.bot(bot.id))?["wallpaper"] != nil {
             LookStore.shared.setScreen(.bot(bot.id), .followWallpaper)

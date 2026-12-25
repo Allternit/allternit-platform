@@ -20,7 +20,6 @@ struct BotPageView: View {
     @State private var channelNames: [String]? = nil
     @StateObject private var summary = BotSummaryModel()
     @State private var isEditFormPresented = false
-    @State private var isLookPresented = false
 
     @ObservedObject private var looks = BotLookStore.shared
 
@@ -44,20 +43,15 @@ struct BotPageView: View {
                 DockingTitleScrollView(title: bot.botDisplayName, centered: true) { pageColumn }
             }
         }
-        // The page wears the bot's wash (the phone bot page's tint); the
-        // drawer follows while it is open.
-        .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea() }
+        // The page wears its banner colour, else the bot's own (web BotHomeView
+        // pageColor); the drawer follows the bot while it is open.
+        .background { BotWashedBackground(color: .some(bot.botBannerColor ?? colors.hex(for: bot))).ignoresSafeArea() }
         .background { if !embedded { LookPageBackground(today: .clear) } }
         .lookOnGlass()
         .lookScreen(lookPage)
         .claimsBotTint(bot.id)
         .sheet(isPresented: $isEditFormPresented) {
             EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
-        }
-        // The hub's Look row: the same Look sheet as ⋯ › Look (banner colour lives there).
-        .sheet(isPresented: $isLookPresented) {
-            LookSheet(screen: LookScreen(surface: .bot, scope: .bot(bot.id), colors: [colors.hex(for: bot)].compactMap { $0 }),
-                      startsOnScreen: true)
         }
         .task {
             desktop.fetchStatusIfNeeded(botId: bot.id)
@@ -80,9 +74,7 @@ struct BotPageView: View {
             BotSummaryTiles(bot: bot, model: summary)
             rows
             // The bot settings hub rows (Shell IA M1): tiles lead, rows follow.
-            BotSettingsHubCard(bot: bot, memoryValue: summary.summary?.memory?.count.map { "\($0) saved" }) {
-                isLookPresented = true
-            }
+            BotSettingsHubCard(bot: bot, memoryValue: summary.summary?.memory?.count.map { "\($0) saved" })
             .id("bot-settings-hub")
             BotReportCardSection(bot: bot)
             recentActivity

@@ -19,7 +19,6 @@ struct ChatView: View {
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
-    @State private var isLookPresented = false
     @Environment(\.activeLook) private var activeLook
     @State private var isBrainCapturePresented = false
     @State private var isSaveTestCasePresented = false
@@ -68,7 +67,7 @@ struct ChatView: View {
                 .padding(.trailing, 10)
             }
             .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
-                ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false }, onLook: openLook)
+                ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
                     .presentationCompactAdaptation(.popover)
             }
 
@@ -83,7 +82,6 @@ struct ChatView: View {
         }
         .background(activeLook == nil ? Color("BgPrimary") : Color.clear)
         .lookOnGlass()
-        .sheet(isPresented: $isLookPresented) { LookSheet(screen: LookShell.shared.screen) }
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(sessionId: viewModel.currentSessionId, title: title.isEmpty ? "Allternit" : title, messages: viewModel.messages)
         }
@@ -167,15 +165,6 @@ struct ChatView: View {
         viewModel.startNewSession()
     }
 
-    private func openLook() {
-        isChatMenuOpen = false
-        Task { @MainActor in
-            // Let the popover finish closing before a sheet comes up.
-            try? await Task.sleep(for: .milliseconds(300))
-            isLookPresented = true
-        }
-    }
-
     private func selectMenuItem(_ item: ChatMenuItem) {
         switch item {
         case .runOnPhone, .captureToBrain, .shareLink, .saveTestCase:
@@ -219,7 +208,6 @@ private struct ChatMenuPopover: View {
     let items: [ChatMenuItem]
     let onSelect: (ChatMenuItem) -> Void
     let onClose: () -> Void
-    let onLook: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -246,23 +234,6 @@ private struct ChatMenuPopover: View {
                     .buttonStyle(.plain)
                 }
             }
-            Button(action: onLook) {
-                HStack(spacing: 12) {
-                    Image(systemName: "paintbrush")
-                        .font(.system(size: 16))
-                        .foregroundColor(Color("TextPrimary"))
-                        .frame(width: 24)
-                        .accessibilityHidden(true)
-                    Text("Look")
-                        .font(.system(size: 15))
-                        .foregroundColor(Color("TextPrimary"))
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
         .padding(8)
         .frame(width: 300)

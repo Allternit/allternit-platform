@@ -2,8 +2,8 @@ import SwiftUI
 
 // Shell IA 2026-12-04 (I5; DECISIONS "ACI = More", "ACI home cards = live
 // view previews"): ACI home, the default screen of ACI. Header: ☰, the
-// dot-word ACI title that docks on scroll with the status line under it, and
-// [List·Grid·Deck, ✎ Edit] (no +; Computers has its own). Then the console
+// dot-word ACI title that docks on scroll with the status line under it (tabs,
+// widgets and dock are edited in Customize). Then the console
 // widgets (Computers online, Needs you, Next task) and every view in the
 // user's order, drawn by the app's own OverviewCards (Big spans both Grid
 // columns). Bottom: the floating mode orb and an address bar that opens the
@@ -219,7 +219,6 @@ enum ACIViewLine {
 // MARK: - ACI home
 
 struct ACIHomeView: View {
-    @EnvironmentObject private var modeStore: AppModeStore
     var onMenu: () -> Void
     /// Opens a view (ACIViewRoute; the caller presents Meetings and Phones).
     var onOpenView: (String) -> Void
@@ -233,11 +232,9 @@ struct ACIHomeView: View {
     @ObservedObject private var artifacts = ArtifactLibraryStore.shared
     @ObservedObject private var meetings = MeetingsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editing = false
     @State private var viewSheet: ACIViewRoute.LocalSheet?
     @State private var orbOpen = false
     @State private var orbLineId = UUID()
-
 
     var body: some View {
         // No NavigationStack here: the live previews bring their own, and a stack
@@ -259,7 +256,7 @@ struct ACIHomeView: View {
                         .padding(.horizontal, 2)
                 }
                 if store.visible.isEmpty {
-                    Text("Every view is hidden. Use ✎ Edit to show them again.")
+                    Text("Every view is hidden. Add one in Settings, Customize, Sidebar.")
                         .font(.system(size: 14))
                         .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity)
@@ -285,10 +282,6 @@ struct ACIHomeView: View {
         .overlay(alignment: .top) { header }
         .overlay(alignment: .bottom) { bottomBar }
         .task { await live.refresh() }
-        .sheet(isPresented: $editing) {
-            EditRailSheet()
-                .environmentObject(modeStore)
-        }
         .aciViewSheets($viewSheet)
         .accessibilityIdentifier("aciHome")
     }
@@ -298,16 +291,12 @@ struct ACIHomeView: View {
         if let sheet = ACIViewRoute.localSheet(for: id) { viewSheet = sheet } else { onOpenView(id) }
     }
 
-    /// ☰ and the capsule [List·Grid·Deck, ✎ Edit]. No bar fill: the docked
+    /// ☰ alone. No bar fill: the docked
     /// title is drawn behind this row.
     private var header: some View {
         HStack(spacing: 8) {
             PhoneMenuButton(round: true, onOpen: onMenu)
             Spacer(minLength: 0)
-            PhoneHeaderCapsule {
-                PhoneCapsuleIcon(systemName: "pencil", label: "Edit") { editing = true }
-                    .accessibilityIdentifier("aciHomeEdit")
-            }
         }
         .padding(.horizontal, 12)
         .frame(height: PhoneHeaderMetrics.barHeight)
@@ -558,13 +547,11 @@ struct ACIHomeWidgets: View {
 
 // MARK: - ACI drawer list
 
-/// The ACI drawer's list (web AciRailViews): "Views ⋯", the Big views as cards
-/// on top (two per row), then every other view in the user's order, the one
-/// on screen lit. ⋯ opens the same edit sheet as ACI home, on the same store.
+/// The ACI drawer's list (web AciRailViews): "Views", the tabs at the top in the
+/// user's order with the one on screen lit, then the widgets.
 /// One List row, so the drawer's List keeps its own rows around it.
 struct ACIDrawerViewList: View {
     var onOpen: (String) -> Void
-    var onEdit: () -> Void
 
     @EnvironmentObject private var modeStore: AppModeStore
     @ObservedObject private var store = ACIHomeStore.shared
@@ -590,28 +577,12 @@ struct ACIDrawerViewList: View {
         // Bottom tabs are drawn in the drawer's footer.
         let rest = store.tabs.top
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                Text("Views")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color.lookTertiary)
-                Spacer(minLength: 0)
-                Button {
-                    Haptics.light()
-                    onEdit()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color.lookTertiary)
-                        .frame(width: 44, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edit views")
-                .accessibilityHint("Hide, show, mark Big and reorder ACI views")
-                .accessibilityIdentifier("aciDrawerEditViews")
-            }
-            .padding(.leading, 12)
-            .padding(.top, 10)
+            Text("Views")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Color.lookTertiary)
+                .padding(.leading, 12)
+                .padding(.top, 10)
+                .frame(minHeight: 42)
 
             ForEach(rest, id: \.self) { id in
                 Button {

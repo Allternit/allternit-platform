@@ -1,11 +1,11 @@
 import SwiftUI
 
-// Shell IA 2026-12-04 (I3): the parts of the drawer's customize mode, started
-// from the ⋯ beside More (same rules as web W3, allternit-ai #1652). Every
+// Shell IA 2026-12-04 (I3): the parts of the drawer's arrange mode, started
+// from Customize > Sidebar > Put chats into sections (same rules as web W3, allternit-ai #1652). Every
 // action is a tap: the grip opens Move up / Move down, + opens the picker,
 // − asks before it deletes, × removes an item.
 
-/// "Customizing your rail · Done". While a chat waits for a section the line
+/// "Tap a chat, then a section · Done". While a chat waits for a section the line
 /// becomes the hint, with Cancel.
 struct RailCustomizeBanner: View {
     /// "Tap a section to add …" while a chat is picked, else nil.
@@ -18,7 +18,7 @@ struct RailCustomizeBanner: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 13, weight: .medium))
                 .accessibilityHidden(true)
-            Text(hint ?? "Customizing your rail")
+            Text(hint ?? "Tap a chat, then a section")
                 .font(.system(size: 14))
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)

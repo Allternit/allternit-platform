@@ -19,6 +19,9 @@ struct CodeProjectDetailView: View {
     @State private var didAskForFolder = false
     @State private var folderError: String? = nil
     @State private var customizing = false
+    @State private var editingPad = false
+    @State private var showsDetails = false
+    @State private var managing = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
     @Environment(\.activeLook) private var activeLook
     private var lookPage: LookScreen {
@@ -59,12 +62,11 @@ struct CodeProjectDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     FolderCoverView(title: live.title, mode: "code", appearance: appearance, width: 100, flat: true)
                     hero
-                    Button("Customize") { customizing = true }.frame(minHeight: 44)
                     ProjectPadCard(store: pad, looks: looks, data: board, threads: sessions.map { session in
                         PadThread(id: session.id, title: session.displayTitle, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
                     }, title: live.title,
                                    modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
-                                   onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
+                                   onEdit: { editingPad = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
                                    alContent: AnyView(VStack(alignment: .leading, spacing: 12) { NativeProjectStatusTable(data: board); NativeProjectCoordinatorView(projectId: live.id) }),
                                    threadsContent: AnyView(NativeWorkspaceThreadsView(projectId: live.id, extra: AnyView(VStack(alignment: .leading, spacing: 14) {
                                        ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
@@ -108,14 +110,16 @@ struct CodeProjectDetailView: View {
             ProjectStatusSheet(projectId: live.id) {}
         }
         .onDisappear { Task { await pad.flush() } }
-        .fullScreenCover(isPresented: $customizing) {
-            ProjectCustomizeView(title: live.title, mode: "code", key: AppearanceClient.projectKey(mode: "code", id: project.nativeId),
-                                 initial: appearance, screen: lookPage, pad: pad, onSaved: { appearance = $0 }) {
-                NativeProjectDetailsView(projectId: live.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
-            } manage: {
-                ProjectRecordManageView(projectId: live.id) { customizing = false; dismiss() }
-                ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
-            }
+        .projectCustomize(isPresented: $customizing, project: CustomizeProject(
+            title: live.title, mode: "code", key: AppearanceClient.projectKey(mode: "code", id: project.nativeId), screen: lookPage, pad: pad), cover: $appearance)
+        .sheet(isPresented: $editingPad) {
+            PadEditSheet(store: pad, templates: PadTemplatesStore.shared, isStyle: pad.pad.layout.style != nil)
+        }
+        .sheet(isPresented: $showsDetails) {
+            NativeProjectDetailsView(projectId: live.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
+        }
+        .sheet(isPresented: $managing) {
+            ProjectManageSheet(projectId: live.id) { managing = false; dismiss() }
         }
         .task {
             pad.load()
@@ -167,6 +171,9 @@ struct CodeProjectDetailView: View {
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
             Spacer(minLength: 0)
+            ProjectMoreMenu(onCustomize: { customizing = true }, onDetails: { showsDetails = true }) {
+                Button { managing = true } label: { Label("Manage project", systemImage: "archivebox") }
+            }
         }
         .font(.system(size: 14))
         .padding(.horizontal, 16)

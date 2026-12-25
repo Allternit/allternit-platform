@@ -88,7 +88,7 @@ struct ProjectDetailView: View {
     }
 
     private enum DetailSheet: String, Identifiable {
-        case customize, settings, edit, memory, status, padEdit
+        case customize, details, edit, memory, status, padEdit
         var id: String { rawValue }
     }
 
@@ -183,10 +183,10 @@ struct ProjectDetailView: View {
         .lookOnGlass()
         .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
-        .fullScreenCover(isPresented: Binding(get: { sheet?.id == DetailSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
-            sheetContent(.customize)
-        }
-        .sheet(item: Binding(get: { sheet?.id == DetailSheet.customize.id ? nil : sheet }, set: { sheet = $0 })) { which in
+        .projectCustomize(isPresented: Binding(get: { sheet == .customize }, set: { if !$0, sheet == .customize { sheet = nil } }), project: CustomizeProject(
+            title: liveProject.title, mode: "chat", key: AppearanceClient.projectKey(mode: "cowork", id: project.id), screen: lookPage, pad: padStore),
+                          cover: $folderAppearance)
+        .sheet(item: Binding(get: { sheet == .customize ? nil : sheet }, set: { sheet = $0 })) { which in
             sheetContent(which)
         }
         .onChange(of: dictation.transcript) { _, transcript in
@@ -251,30 +251,15 @@ struct ProjectDetailView: View {
     private func sheetContent(_ which: DetailSheet) -> some View {
         switch which {
         case .customize:
-            ProjectCustomizeView(
-                title: liveProject.title, mode: "chat",
-                key: AppearanceClient.projectKey(mode: "cowork", id: project.id),
-                initial: folderAppearance,
-                screen: lookPage, pad: padStore,
-                onSaved: { folderAppearance = $0 }
-            ) {
-                NativeProjectDetailsView(projectId: project.id, title: liveProject.title, description: liveProject.description ?? "") { projectStore.fetchProjectsIfNeeded(force: true) }
-            } manage: {
-                if let libraryRow {
-                    Button(libraryRow.isArchived ? "Unarchive" : "Archive") { library.toggleArchive(libraryRow) }.frame(minHeight: 44)
-                }
-                Button("Delete", role: .destructive) { sheet = nil; isDeleteConfirmPresented = true }.frame(minHeight: 44)
+            EmptyView() // Has a sheet of its own (projectCustomize).
+        case .details:
+            NativeProjectDetailsView(projectId: project.id, title: liveProject.title, description: liveProject.description ?? "") {
+                projectStore.fetchProjectsIfNeeded(force: true)
             }
-        case .settings:
-            ProjectSettingsSheet(projectId: project.id, screen: lookPage, colors: StageBackdrops.sampleColors,
-                                 note: "Appearance is saved on this device. Instructions are saved with the project.",
-                                 placeholder: "How should the coordinator manage this project?")
-                .onDisappear { projectStore.fetchProjectsIfNeeded(force: true) }
         case .edit:
             ProjectDetailSettingsSheet(
                 title: liveProject.title, details: liveProject.description ?? "",
-                appearance: folderAppearance,
-                onCoverAndPad: { sheet = .customize }
+                appearance: folderAppearance
             ) { title, details in
                 try await BotProjectClient.shared.saveDetails(projectId: project.id, title: title, description: details)
                 projectStore.fetchProjectsIfNeeded(force: true)
@@ -386,7 +371,7 @@ struct ProjectDetailView: View {
         }
     }
 
-    /// Customize appearance · settings · pin · ⋮ (BaseProjectView headerActions).
+    /// Pin and ⋯ (BaseProjectView headerActions).
     private var actionsRow: some View {
         HStack(spacing: 2) {
             Spacer(minLength: 4)
@@ -396,16 +381,14 @@ struct ProjectDetailView: View {
                     library.toggleFavorite(libraryRow)
                 }
             }
-            Button { sheet = .customize } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color("BgPanel")))
-                    .contentShape(Circle())
+            ProjectMoreMenu(onCustomize: { sheet = .customize }, onDetails: { sheet = .details }) {
+                if let libraryRow {
+                    Button { library.toggleArchive(libraryRow) } label: {
+                        Label(libraryRow.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox")
+                    }
+                }
+                Button(role: .destructive) { isDeleteConfirmPresented = true } label: { Label("Delete", systemImage: "trash") }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Catalog")
         }
     }
 
@@ -1057,11 +1040,9 @@ struct ProjectDetailView: View {
 
 // MARK: - Project settings sheet (phone calm step 27)
 
-/// Name and description with the folder cover on top, ✕ left / ✓ right, and a
-/// "Cover and pad" row that opens the existing cover and pad editor.
+/// Name and description with the folder cover on top, ✕ left / ✓ right.
 private struct ProjectDetailSettingsSheet: View {
     let appearance: Appearance?
-    let onCoverAndPad: () -> Void
     let onSave: @MainActor (String, String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1071,10 +1052,8 @@ private struct ProjectDetailSettingsSheet: View {
     @State private var error: String?
 
     init(title: String, details: String, appearance: Appearance?,
-         onCoverAndPad: @escaping () -> Void,
          onSave: @escaping @MainActor (String, String) async throws -> Void) {
         self.appearance = appearance
-        self.onCoverAndPad = onCoverAndPad
         self.onSave = onSave
         _title = State(initialValue: title)
         _details = State(initialValue: details)
@@ -1095,20 +1074,6 @@ private struct ProjectDetailSettingsSheet: View {
                         Spacer()
                     }
                     .listRowBackground(Color.clear)
-                }
-                Section {
-                    Button {
-                        Haptics.light()
-                        onCoverAndPad()
-                    } label: {
-                        HStack {
-                            Text("Cover and pad")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .foregroundColor(Color("TextPrimary"))
                 }
                 Section("Name") {
                     TextField("Name this project", text: $title)

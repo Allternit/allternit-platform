@@ -129,7 +129,6 @@ struct BotSettingsHubCard: View {
     let bot: AgentRecord
     /// The Memory tile's count ("n saved"), from the bot summary.
     let memoryValue: String?
-    let onLook: () -> Void
 
     @EnvironmentObject private var navigator: BotNavigator
     @ObservedObject private var desktop = BotDesktopStore.shared
@@ -149,8 +148,7 @@ struct BotSettingsHubCard: View {
                 row("Triggers", icon: "bolt", value: triggersValue) { navigator.open(.botSettings(bot.id, .triggers)) }
                 row("Knowledge and files", icon: "folder", value: nil) { navigator.open(.settings(bot.id)) }
                 row("Limits", icon: "checkmark.shield", value: abilities.value?.permissionLevel.label) { navigator.open(.botSettings(bot.id, .limits)) }
-                row("Runs on", icon: "cpu", value: runsOnValue) { navigator.open(.botSettings(bot.id, .runsOn)) }
-                row("Look", icon: "paintpalette", value: nil, last: true, action: onLook)
+                row("Runs on", icon: "cpu", value: runsOnValue, last: true) { navigator.open(.botSettings(bot.id, .runsOn)) }
             }
             .background(Color("BgPanel"))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

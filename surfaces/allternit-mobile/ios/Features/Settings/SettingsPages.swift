@@ -426,7 +426,8 @@ struct ResponseStyleSettingsPage: View {
 struct GeneralSettingsPage: View {
     @ObservedObject private var appearance = AppearanceStore.shared
     @ObservedObject private var settings = SettingsStore.shared
-    @State private var showsLook = false
+    @EnvironmentObject private var modeStore: AppModeStore
+    @State private var showsCustomize = false
 
     var body: some View {
         PhoneSettingsPage(title: "General") {
@@ -466,13 +467,12 @@ struct GeneralSettingsPage: View {
                               detail: "Turn off animation in streaming responses and other interface elements",
                               isOn: $appearance.reduceMotion)
 
-            // Wallpaper, glass and logo for all screens. A look picked on a
-            // bot, a room, a project or a Code workspace stays there.
-            SettingsLabeledRow(title: "Look", detail: "Wallpaper, glass and logo") {
-                Button("Change") { showsLook = true }
+            // The Customize sheet: Look, Sidebar, and the page behind Settings.
+            SettingsLabeledRow(title: "Customize", detail: "Wallpaper, sidebar and the open page") {
+                Button("Open") { showsCustomize = true }
                     .font(.system(size: 15))
                     .foregroundColor(Color("TextPrimary"))
-                    .accessibilityLabel("Change Look")
+                    .accessibilityLabel("Open Customize")
             }
 
             SettingsSectionHeading(text: "Composer")
@@ -481,7 +481,7 @@ struct GeneralSettingsPage: View {
                               detail: "Automatically save your work",
                               isOn: $settings.autoSave)
         }
-        .sheet(isPresented: $showsLook) { LookSheet(screen: LookShell.shared.screen) }
+        .sheet(isPresented: $showsCustomize) { CustomizePanel(target: .front(modeStore.shellMode)) }
     }
 }
 

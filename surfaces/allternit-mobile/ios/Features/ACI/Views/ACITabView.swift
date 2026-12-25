@@ -380,7 +380,7 @@ struct ACIBrowserLanding: View {
 
                 HStack {
                     Spacer()
-                    Button(editMode ? "Done" : "Customize") { editMode.toggle() }
+                    Button(editMode ? "Done" : "Edit") { editMode.toggle() }
                         .font(.system(size: 12))
                         .foregroundColor(editMode ? Color("TextPrimary") : Color.lookSecondary)
                         .underline()

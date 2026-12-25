@@ -97,6 +97,28 @@ struct ProjectIconButton: View {
     }
 }
 
+/// A project's own ⋯ menu: Customize, Details, then what the page adds.
+struct ProjectMoreMenu<Items: View>: View {
+    let onCustomize: () -> Void
+    let onDetails: () -> Void
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu {
+            Button(action: onCustomize) { Label("Customize", systemImage: "paintbrush") }
+            Button(action: onDetails) { Label("Details", systemImage: "info.circle") }
+            items()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(Color.lookSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Project options")
+    }
+}
+
 struct ProjectInlineError: View {
     let text: String
     let retry: () -> Void

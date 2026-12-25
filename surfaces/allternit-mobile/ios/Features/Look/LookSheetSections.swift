@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - Controls
 
 /// Chips that wrap onto more lines; none is ever wider than the row.
-private struct LookFlow: Layout {
+struct LookFlow: Layout {
     var spacing: CGFloat = 8
 
     private func frames(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
@@ -67,21 +67,7 @@ struct LookSegments<T: Hashable>: View {
         LookFlow {
             ForEach(options, id: \.0) { option in
                 let on = option.0 == value
-                Button { if !on { set(option.0) } } label: {
-                    Text(option.1)
-                        .fontWeight(on ? .semibold : .regular)
-                        .foregroundColor(Color("TextPrimary"))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 44)
-                        .background(Color("FillNeutral"), in: Capsule())
-                        .overlay(Capsule().strokeBorder(on ? Color("TextPrimary") : Color.clear, lineWidth: 2))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityAddTraits(on ? .isSelected : [])
+                LookChip(option.1, on: on) { if !on { set(option.0) } }
             }
         }
         .accessibilityElement(children: .contain)
@@ -89,7 +75,49 @@ struct LookSegments<T: Hashable>: View {
     }
 }
 
-private struct LookSlider: View {
+/// One wrapping chip; `icon` sits before the words.
+struct LookChip<Icon: View>: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    let icon: Icon
+
+    init(_ title: String, on: Bool, action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) {
+        self.title = title
+        self.on = on
+        self.action = action
+        self.icon = icon()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                icon
+                Text(title)
+                    .fontWeight(on ? .semibold : .regular)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundColor(Color("TextPrimary"))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(Color("FillNeutral"), in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? Color("TextPrimary") : Color.clear, lineWidth: 2))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+extension LookChip where Icon == EmptyView {
+    init(_ title: String, on: Bool, action: @escaping () -> Void) {
+        self.init(title, on: on, action: action) { EmptyView() }
+    }
+}
+
+struct LookSlider: View {
     let label: String
     let value: Double
     var range: ClosedRange<Double> = 0...100
@@ -103,7 +131,7 @@ private struct LookSlider: View {
 
     private var current: Double { draft ?? value }
     private var shown: String {
-        step < 1 ? current.formatted(.number.precision(.fractionLength(1))) : "\(Int(current.rounded()))"
+        step < 1 ? current.formatted(.number.precision(.fractionLength(step < 0.1 ? 2 : 1))) : "\(Int(current.rounded()))"
     }
 
     /// A slider can snap an off-step value by itself; less than a step is no choice.
@@ -145,7 +173,7 @@ private struct LookSlider: View {
     }
 }
 
-private struct LookChoice<T: Hashable>: View {
+struct LookChoice<T: Hashable>: View {
     let label: String
     let value: T
     let options: [(T, String)]
@@ -162,7 +190,7 @@ private struct LookChoice<T: Hashable>: View {
 }
 
 /// Colour circles, and a well for any colour. nil is "no own colour".
-private struct LookSwatches: View {
+struct LookSwatches: View {
     let label: String
     let value: String?
     let options: [(hex: String?, name: String)]
@@ -213,6 +241,7 @@ struct LookWallpaperSections: View {
     @State private var picked: PhotosPickerItem?
     @State private var busy = false
     @State private var error: String?
+    @State private var asciiOpen = false
 
     private static let colours: [(hex: String?, name: String)] = [
         (nil, "Theme"), ("#F3F4F6", "Mist"), ("#E8EEF9", "Sky"), ("#E6F2EC", "Mint"), ("#F6EAE4", "Blush"), ("#EFE8F5", "Lilac"),
@@ -249,13 +278,15 @@ struct LookWallpaperSections: View {
         } footer: {
             if source != .photo { Text("Still draws one frame. Reduce motion always wins.") }
         }
-        if source == .ascii { ascii }
         if source == .classic {
-            Section("Background colour") {
+            Section {
                 LookSwatches(label: "Background colour", value: look.wallpaper.baseColor, options: Self.colours) { editor.pickColor($0) }
+            } header: {
+                CustomizeHeader("Background colour")
             }
         }
-        showOn
+        if source == .ascii { ascii }
+        if editor.scope == nil { showOn }
     }
 
     private func setSource(_ next: Source) {
@@ -366,7 +397,7 @@ struct LookWallpaperSections: View {
     }
 
     private var ascii: some View {
-        Section {
+        CustomizeFold(title: "ASCII details", note: "5 settings", open: $asciiOpen) {
             LookChoice(label: "Colours", value: look.art.colour, options: [(.scene, "As designed"), (.accent, "Bot's colour"), (.mono, "Mono")]) {
                 editor.patch(.colour($0))
             }
@@ -380,30 +411,25 @@ struct LookWallpaperSections: View {
                 editor.patch(.density(($0 * 10).rounded() / 10))
             }
             LookSlider(label: "Veil behind messages", value: look.art.veil, range: 20...70, step: 2, hold: !editor.showing) { editor.patch(.veil($0)) }
-        } footer: {
-            Text("The veil is a soft fade behind messages.")
         }
     }
 
     // MARK: Show on
 
-    @ViewBuilder
     private var showOn: some View {
-        if editor.scope != nil {
-            Section {} footer: { Text("\u{201C}Show on\u{201D} is set under All screens.") }
-        } else {
-            Section {
+        Section {
+            LookFlow {
                 ForEach(LookSurface.allCases) { surface in
-                    Toggle(Self.surfaceName(surface), isOn: Binding(
-                        get: { look.surfaces[surface] ?? true },
-                        set: { editor.patch(.showOn(surface, $0)) }
-                    ))
+                    let on = look.surfaces[surface] ?? true
+                    LookChip(Self.surfaceName(surface), on: on) { editor.patch(.showOn(surface, !on)) }
                 }
-            } header: {
-                Text("Show on")
-            } footer: {
-                Text("Off shows the plain app colour there.")
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Show on")
+        } header: {
+            CustomizeHeader("Show on")
+        } footer: {
+            Text("Off shows the plain app colour there.")
         }
     }
 
@@ -494,15 +520,6 @@ struct LookGlassSections: View {
 struct LookLogoSections: View {
     let editor: LookEditor
 
-    /// Applied when typing is finished, so the first letter does not turn Look on.
-    @State private var draft: String?
-    @FocusState private var typing: Bool
-
-    private func applyGreeting() {
-        if let draft, draft != editor.look.greeting { editor.patch(.greeting(draft)) }
-        draft = nil
-    }
-
     private static let styles: [(LookLogoStyle, String)] = [
         (.original, "Original"), (.ink, "Ink"), (.ghost, "Ghost"), (.golden, "Golden"), (.terminal, "Terminal"), (.coral, "Coral"),
     ]
@@ -513,44 +530,29 @@ struct LookLogoSections: View {
 
     var body: some View {
         let logo = editor.look.logo
-        Section("Style") {
-            ForEach(Self.styles, id: \.0) { style, name in
-                Button {
-                    // Picking a style drops a custom colour, so the style shows as named.
-                    editor.patch(LookPatch(json: ["logo": .object(["style": .string(style.rawValue), "color": .null])]))
-                } label: {
-                    HStack {
-                        Text(name).foregroundColor(Color("TextPrimary"))
-                        Spacer()
-                        if logo.style == style { Image(systemName: "checkmark") }
+        Section {
+            LookFlow {
+                ForEach(Self.styles, id: \.0) { style, name in
+                    LookChip(name, on: logo.style == style) {
+                        // Picking a style drops a custom colour, so the style shows as named.
+                        editor.patch(LookPatch(json: ["logo": .object(["style": .string(style.rawValue), "color": .null])]))
                     }
                 }
-                .accessibilityAddTraits(logo.style == style ? .isSelected : [])
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Logo style")
+        } header: {
+            CustomizeHeader("Style")
         }
-        Section("Colour") {
+        Section {
             LookSwatches(label: "Logo colour", value: logo.color, options: Self.colours) { editor.patch(.logoColor($0)) }
+        } header: {
+            CustomizeHeader("Colour")
         }
         Section {
             LookSlider(label: "Opacity", value: logo.opacity, hold: !editor.showing) { editor.patch(.logoOpacity($0)) }
-        }
-        if editor.scope == nil {
-            Section {
-                TextField("Greeting", text: Binding(
-                    get: { draft ?? editor.look.greeting },
-                    set: { if $0 != (draft ?? editor.look.greeting) { draft = String($0.prefix(LookLimits.greeting)) } }
-                ))
-                .focused($typing)
-                .onSubmit { applyGreeting() }
-                .onChange(of: typing) { _, now in if !now { applyGreeting() } }
-                .onDisappear { applyGreeting() }
-            } header: {
-                Text("Greeting")
-            } footer: {
-                Text("Empty changes with the day.")
-            }
-        } else {
-            Section {} footer: { Text("The greeting is set under All screens.") }
+        } footer: {
+            Text("Your greeting is under Home.")
         }
     }
 }

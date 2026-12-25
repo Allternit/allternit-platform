@@ -1,164 +1,5 @@
 import SwiftUI
 
-/// The Look sheet (allternit-ai LookPanel.tsx): wallpaper, glass and logo for
-/// all screens or for the one it was opened from. Every change applies at once.
-struct LookSheet: View {
-    /// The screen "This screen" edits; nil or no scope: All screens only.
-    let screen: LookScreen?
-
-    enum Target: Hashable { case all, screen }
-    private enum Tab: Hashable { case wallpaper, glass, logo }
-
-    @ObservedObject private var store = LookStore.shared
-    @ObservedObject private var sync = LookSync.shared
-    @ObservedObject private var bots = BotLookStore.shared
-    @StateObject private var botSaver = LookBotSaver()
-    @Environment(\.dismiss) private var dismiss
-    @State private var target: Target
-    @State private var tab = Tab.wallpaper
-    @State private var undo: LookUndo?
-
-    init(screen: LookScreen?, startsOnScreen: Bool = false) {
-        self.screen = screen
-        _target = State(initialValue: startsOnScreen && screen?.scope != nil ? .screen : .all)
-    }
-
-    private var scope: LookScope? { screen?.scope }
-
-    private var editor: LookEditor {
-        let own = target == .screen ? scope : nil
-        let bot: AgentRecord? = own.flatMap { own in
-            own.isBot ? AgentHubStore.shared.agent(withId: String(own.raw.dropFirst("bot:".count))) : nil
-        }
-        let doc = store.doc
-        var look = Look(json: doc.all)
-        var showing = look.on
-        var photo = look.wallpaper.photoId.flatMap { id in doc.photos.first { $0.id == id } }
-        if let own, let screen {
-            let resolved = store.resolved(own, surface: screen.surface, botStage: bot.flatMap { bots.stage(for: $0) })
-            look = resolved.look
-            photo = resolved.photo
-            showing = resolved.show
-        }
-        return LookEditor(scope: own, bot: bot, look: look, photo: look.wallpaper.kind == .photo ? photo : nil,
-                          photos: doc.photos, colors: screen?.colors ?? [], saver: botSaver, showing: showing,
-                          offer: { next in if undo?.key != next.key { undo = next } })
-    }
-
-    var body: some View {
-        let editor = self.editor
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle(editor.scope == nil ? "Look on all screens" : "Look on this screen",
-                           isOn: Binding(get: { editor.showing }, set: { turn($0, editor) }))
-                    LookSegments(label: "Apply to", value: scope == nil ? .all : target,
-                                 options: [(Target.all, "All screens"), (.screen, "This screen")]) { target = $0 }
-                        .disabled(scope == nil)
-                    LookSegments(label: "Look settings", value: tab,
-                                 options: [(Tab.wallpaper, "Wallpaper"), (.glass, "Glass"), (.logo, "Logo")]) { tab = $0 }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if !editor.showing { Text("Pick anything to turn Look on.") }
-                        if scope == nil { Text("This screen has no look of its own. It follows All screens.") }
-                    }
-                }
-                switch tab {
-                case .wallpaper: LookWallpaperSections(editor: editor).id(editor.scope?.raw)
-                case .glass: LookGlassSections(editor: editor)
-                case .logo: LookLogoSections(editor: editor)
-                }
-                Section {
-                    Button("Reset") { reset(editor) }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if botSaver.deviceOnly { Text("Saved on this device. It syncs once your account keeps it.") }
-                        Text(sync.state.note ?? "Saved")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if let undo { undoBar(undo) }
-            }
-            .navigationTitle("Look")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-        }
-        .lookSolid()
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .onDisappear { botSaver.flush() }
-    }
-
-    /// The switch acts on the chosen target.
-    private func turn(_ on: Bool, _ editor: LookEditor) {
-        undo = nil
-        if let scope = editor.scope {
-            store.setScreenOn(scope, on)
-        } else {
-            store.setAll(.on(on))
-        }
-    }
-
-    /// Offered after the choice that turned Look on.
-    private func undoBar(_ undo: LookUndo) -> some View {
-        let message = Text(undo.key == "all" ? "Look is now on for all screens." : "Look is now on for that screen only.")
-            .font(.footnote)
-            .fixedSize(horizontal: false, vertical: true)
-        let button = Button("Undo") { undoTurnOn(undo) }
-            .buttonStyle(.bordered)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                message.lineLimit(1)
-                Spacer(minLength: 0)
-                button
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                message
-                button
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-    }
-
-    private func undoTurnOn(_ last: LookUndo) {
-        undo = nil
-        // A drawn look still waiting to be saved is dropped.
-        botSaver.cancel()
-        last.restore()
-        guard let bot = last.bot else { return }
-        Task {
-            await botSaver.idle()
-            let fresh = AgentHubStore.shared.agent(withId: bot.id) ?? bot
-            guard bots.stage(for: fresh) != last.stage else { return }
-            await botSaver.restore(fresh, last.stage)
-            // Saving a bot's look also edits its screen entry, so that is put back again.
-            last.restore()
-        }
-    }
-
-    private func reset(_ editor: LookEditor) {
-        if let scope = editor.scope {
-            if let bot = editor.bot {
-                botSaver.reset(bot)
-            } else {
-                store.resetScreen(scope)
-            }
-            return
-        }
-        // The switch, the chosen wallpaper and "Show on" stay.
-        var json = Look().json.filter { ["tune", "art", "glass", "text", "readable", "logo", "greeting"].contains($0.key) }
-        json["wallpaper"] = .object(["baseColor": .null])
-        store.setAll(LookPatch(json: json))
-    }
-}
-
 /// The way back from the choice that turned Look on.
 struct LookUndo {
     /// "all", or the screen's id.
@@ -169,7 +10,7 @@ struct LookUndo {
     let stage: BotStage?
 }
 
-/// What the tabs edit: All screens (`scope` nil), or one screen.
+/// What the Look controls edit: All screens (`scope` nil), or one screen.
 @MainActor
 struct LookEditor {
     let scope: LookScope?
@@ -183,6 +24,23 @@ struct LookEditor {
     /// Look is on for what is edited. No control waits for it.
     let showing: Bool
     let offer: (LookUndo) -> Void
+
+    /// Reads what is edited now: every screen's look, or with `own` that screen's.
+    static func reading(_ own: LookScreen?, colors: [String], saver: LookBotSaver, offer: @escaping (LookUndo) -> Void) -> LookEditor {
+        let store = LookStore.shared
+        let doc = store.doc
+        guard let own, let scope = own.scope else {
+            let look = Look(json: doc.all)
+            let photo = look.wallpaper.photoId.flatMap { id in doc.photos.first { $0.id == id } }
+            return LookEditor(scope: nil, bot: nil, look: look, photo: look.wallpaper.kind == .photo ? photo : nil,
+                              photos: doc.photos, colors: colors, saver: saver, showing: look.on, offer: offer)
+        }
+        let bot = scope.isBot ? AgentHubStore.shared.agent(withId: String(scope.raw.dropFirst("bot:".count))) : nil
+        let resolved = store.resolved(scope, surface: own.surface, botStage: bot.flatMap { BotLookStore.shared.stage(for: $0) })
+        return LookEditor(scope: scope, bot: bot, look: resolved.look,
+                          photo: resolved.look.wallpaper.kind == .photo ? resolved.photo : nil,
+                          photos: doc.photos, colors: colors, saver: saver, showing: resolved.show, offer: offer)
+    }
 
     private func offerUndo() {
         offer(LookUndo(key: scope?.raw ?? "all", restore: LookStore.shared.snapshot(scope), bot: bot,
@@ -243,6 +101,8 @@ final class LookBotSaver: ObservableObject {
     private var timer: Task<Void, Never>?
     /// Every save already on its way.
     private var running: Task<Void, Never>?
+    /// The last save of the bot's name or colours. A look is saved after it: both write the whole profile.
+    private var profile: Task<Void, Never>?
 
     func save(_ bot: AgentRecord, _ look: BotLook, after delay: Duration = .zero) {
         timer?.cancel()
@@ -280,17 +140,31 @@ final class LookBotSaver: ObservableObject {
         await idle()
     }
 
-    func reset(_ bot: AgentRecord) {
+    /// `onlyWallpaper` keeps the glass and logo the screen has of its own.
+    func reset(_ bot: AgentRecord, onlyWallpaper: Bool = false) {
         timer?.cancel()
         pending = nil
         BotLookStore.shared.clearDraft(botId: bot.id)
-        send(bot, nil)
+        send(bot, nil, onlyWallpaper: onlyWallpaper)
     }
 
-    private func send(_ bot: AgentRecord, _ look: BotLook?) {
-        let fresh = AgentHubStore.shared.agent(withId: bot.id) ?? bot
+    /// Runs a save of the bot's name or colours after every save already on its way.
+    func saveProfile(_ work: @escaping @MainActor () async -> Void) {
+        let earlier = running
+        let next = Task { @MainActor in
+            await earlier?.value
+            await work()
+        }
+        profile = next
+        running = next
+    }
+
+    private func send(_ bot: AgentRecord, _ look: BotLook?, onlyWallpaper: Bool = false) {
+        let before = profile
         let save = Task {
-            deviceOnly = await BotLookStore.shared.save(bot: fresh, look: look) == .deviceOnly && look != nil
+            await before?.value
+            let fresh = AgentHubStore.shared.agent(withId: bot.id) ?? bot
+            deviceOnly = await BotLookStore.shared.save(bot: fresh, look: look, onlyWallpaper: onlyWallpaper) == .deviceOnly && look != nil
         }
         let earlier = running
         running = Task {
