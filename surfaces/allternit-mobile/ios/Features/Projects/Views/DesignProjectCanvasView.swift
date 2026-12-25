@@ -99,7 +99,7 @@ struct DesignProjectCanvasView: View {
             } else {
                 ZStack {
                     Color("BgPrimary").ignoresSafeArea()
-                    StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+                    StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id), shared: lookPage.scope), colors: StageBackdrops.sampleColors)
                 }
             }
         }

@@ -41,8 +41,6 @@ final class LookStore: ObservableObject {
     /// Called after that; LookSync starts over.
     var onUserChange: (@MainActor () -> Void)?
     private var accountWatch: AnyCancellable?
-    /// Old setting name to shared id, where the two differ (Code, Code and Design projects).
-    private var aliases: [String: String] = [:]
 
     init(defaults: UserDefaults, files: LookPhotoFiles) {
         self.defaults = defaults
@@ -116,25 +114,20 @@ final class LookStore: ObservableObject {
 
     /// The look of one screen. `botStage` is `botProfile.stage` for a bot screen.
     func resolved(_ scope: LookScope?, surface: LookSurface, botStage: BotStage? = nil) -> ResolvedLook {
-        if let scope, scope.raw != scope.oldRaw, aliases[scope.oldRaw] != scope.raw {
-            aliases[scope.oldRaw] = scope.raw
-            // Views that draw the old background ask by the old name; not while a view is updating.
-            Task { @MainActor [weak self] in self?.onChange?() }
-        }
-        return doc.resolve(scope, surface: surface, botStage: botStage, old: scope.map { oldLook($0) } ?? OldScreenLook())
+        doc.resolve(scope, surface: surface, botStage: botStage, old: scope.map { oldLook($0) } ?? OldScreenLook())
     }
 
-    /// The stored document while Look is on for the screen with this old name
-    /// (nil: All screens), else nil: the views' own backgrounds then ignore it
-    /// and draw from the old settings, as before Look.
+    /// The stored document while Look is on for the screen with this name
+    /// (shared id or old name; nil: All screens), else nil: the views' own
+    /// backgrounds then ignore it and draw from the old settings, as before Look.
     func docOn(oldRaw: String?) -> LookDoc? {
-        guard let doc = storedDoc, doc.isOn(oldRaw: oldRaw.map { aliases[$0] ?? $0 }) else { return nil }
+        guard let doc = storedDoc, doc.isOn(oldRaw: oldRaw) else { return nil }
         return doc
     }
 
     /// The saved wallpaper of that screen while Look is on for it.
     func wallpaperOn(oldRaw: String) -> LookJSON? {
-        docOn(oldRaw: oldRaw)?.wallpaper(oldRaw: aliases[oldRaw] ?? oldRaw)
+        docOn(oldRaw: oldRaw)?.wallpaper(oldRaw: oldRaw)
     }
 
     // MARK: Changing it

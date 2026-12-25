@@ -1412,6 +1412,8 @@ struct ChatLaunchGreeting: View {
                     .lineSpacing(2)
                     .foregroundColor(Color("TextPrimary"))
                     .multilineTextAlignment(.center)
+                    // The person's own greeting runs long at large sizes: wrap, never cut.
+                    .fixedSize(horizontal: false, vertical: true)
                     .opacity(revealed ? 1 : 0)
                     .offset(y: revealed ? 0 : 8)
                     .blur(radius: revealed ? 0 : 6)
