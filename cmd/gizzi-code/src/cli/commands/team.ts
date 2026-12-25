@@ -59,7 +59,8 @@ export async function call<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE
       code = j?.code ?? (typeof e === "string" ? e : e?.data?.code ?? e?.code)
       msg = j?.message ?? (typeof e === "string" && e !== code ? e : e?.message ?? "")
     } catch {}
-    throw new Error(teamErrorMessage(res.status, code, msg || `HTTP ${res.status}${text ? `: ${text}` : ""}`))
+    const message = teamErrorMessage(res.status, code, msg || `HTTP ${res.status}${text ? `: ${text}` : ""}`)
+    throw Object.assign(new Error(message), { status: res.status })
   }
   return (await res.json()) as T
 }

@@ -5,6 +5,7 @@
  *   gizzi room invite <room> <person> | accept <room> | uninvite <room> <person> | leave <room>
  *   gizzi room add <room> <address> | remove <room> <agent>
  *   gizzi room post <room> <message..> [--mention <agent>] | read <room> | unsend <room> <postId> | resume <room>
+ *   gizzi room cancel <room> <postId> <agent>   cancel one agent's kept copy; the post stays
  *
  * Talks to cloud-api /api/v1/agent-rooms as the signed-in person (contracts/agent-rooms).
  * Agent sessions use the room tools of `gizzi team-mcp` instead.
@@ -220,6 +221,27 @@ const Unsend = cmd({
   },
 })
 
+const Cancel = cmd({
+  command: "cancel <room> <postId> <agent>",
+  describe: "cancel one agent's kept copy of a post that isn't being delivered yet",
+  builder: (y: Argv) =>
+    withRoom(y)
+      .positional("postId", { type: "string", demandOption: true, describe: "see `gizzi room read`" })
+      .positional("agent", { type: "string", demandOption: true, describe: "name, address or member id" })
+      .option("json", { type: "boolean", describe: "print raw JSON" }),
+  async handler(args) {
+    const room = await open(args.room)
+    const member = findMember(String(args.agent), room.members)
+    const path = `/posts/${encodeURIComponent(String(args.postId))}/receipts/${encodeURIComponent(member.memberId)}`
+    const receipt = await call<Receipt>("DELETE", at(room.roomId, path)).catch((e: Error & { status?: number }) => {
+      if (e.status !== 409) throw e
+      throw new Error(`It was already being delivered to ${member.display} (or has finished), so it can't be cancelled.`)
+    })
+    if (args.json) return UI.println(JSON.stringify(receipt, null, 2))
+    UI.println(`Cancelled the copy for ${member.display}. The post and the other copies stay.`)
+  },
+})
+
 const Resume = cmd({
   command: "resume <room>",
   describe: "let agents wake each other again after a room paused",
@@ -249,6 +271,7 @@ export const RoomCommand = cmd({
       .command(PostCommand)
       .command(Read)
       .command(Unsend)
+      .command(Cancel)
       .command(Resume)
       .demandCommand(),
   async handler() {},
