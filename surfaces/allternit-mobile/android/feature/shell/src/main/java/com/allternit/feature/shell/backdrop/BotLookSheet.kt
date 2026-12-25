@@ -53,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.LocalLookChrome
+import com.allternit.core.design.LookScreen
+import com.allternit.core.design.LookSurface
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
@@ -60,6 +63,7 @@ import com.allternit.feature.bots.BotAccentPalette
 import com.allternit.feature.bots.BotRecord
 import com.allternit.feature.bots.BotsApi
 import com.allternit.feature.bots.BotsResult
+import com.allternit.feature.shell.look.PublishLookScreen
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -107,6 +111,10 @@ internal object BotLookStore {
         return BotStageLook(backdrops.variantFor(BackdropSurface.Bot, BackdropScope.bot(bot.id)), localColor(context, bot.id))
     }
 
+    /** The bot's own look for the Look panel: the open draft, else the synced `botProfile.stage`; null while it has neither. */
+    fun stage(bot: BotRecord): BotStageLook? =
+        drafts[bot.id] ?: bot.stageVariant?.takeIf { StageBackdrops.isVariant(it) }?.let { BotStageLook(it, BotAccentPalette.normalize(bot.stageColor)) }
+
     enum class SaveResult { Synced, DeviceOnly }
 
     /**
@@ -116,6 +124,15 @@ internal object BotLookStore {
     suspend fun save(context: Context, bot: BotRecord, look: BotStageLook?): SaveResult {
         StageBackdropStore.get(context).setOwn(BackdropScope.bot(bot.id), look?.variant)
         setLocalColor(context, bot.id, look?.color)
+        return saveStage(bot, look)
+    }
+
+    /**
+     * Saves (or, with null, clears) `botProfile.stage` only, for the Look panel: the old device keys
+     * are never written there. [SaveResult.DeviceOnly] then means the account did not confirm it, and
+     * nothing on this phone holds it: say so and let the person try again.
+     */
+    suspend fun saveStage(bot: BotRecord, look: BotStageLook?): SaveResult {
         try {
             val base = bot.profile ?: JsonObject(mapOf("displayName" to JsonPrimitive(bot.displayName)))
             val stage = if (look == null) JsonNull else buildJsonObject {
@@ -138,6 +155,10 @@ internal object BotLookStore {
 /** The bot chat's backdrop (iOS BotChatSessionView background): the look's colour is the page, the look draws over it. */
 @Composable
 internal fun BotLookBackdrop(bot: BotRecord) {
+    val stage = BotLookStore.stage(bot)
+    PublishLookScreen(LookScreen(LookSurface.Bot, "bot:${bot.id}", listOf(bot.accentHex), botVariant = stage?.variant, botColor = stage?.color))
+    // The Look draws its wallpaper behind the whole shell instead.
+    if (LocalLookChrome.current.active) return
     val context = LocalContext.current
     val backdrops = remember(context) { StageBackdropStore.get(context) }
     val look = BotLookStore.resolve(context, backdrops, bot)
