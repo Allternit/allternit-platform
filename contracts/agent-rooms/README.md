@@ -53,6 +53,11 @@ them here; each is numbered so it can be found.
 - `POST /team/send` uses only today's five states (`delivered`, `queued`, `held`, `refused`, `failed`).
   A runtime `pushed` is returned there as `queued`, stage `session`, as `normalize_c1` does today.
   `pushed` and `read` appear in message lists, post receipts, batch results and heartbeat receipts.
+- **Trace (PROPOSED 18):** a post receipt from `GET /:id/posts` carries `trace`: every state it went through,
+  oldest first, each with its own `at`. The last step equals the receipt's `state`. The cloud appends a step when
+  a state changes and never rewrites one; the trace goes with the receipt after `RECEIPT_TTL`.
+  "Answered" is not a state: it is that member's post with `replyTo` set to this post. "Working" is the
+  session's live state.
 
 ## Who may call, and errors
 

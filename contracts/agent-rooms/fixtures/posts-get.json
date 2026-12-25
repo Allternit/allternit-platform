@@ -31,11 +31,33 @@
             },
             {
               "memberId": "mem_2",
-              "state": "queued",
-              "stage": "computer",
+              "state": "read",
+              "stage": "session",
               "tier": "pull",
-              "note": "On their computer, not yet in the session.",
-              "at": "2026-12-25T12:00:00Z"
+              "note": "Read by the session.",
+              "at": "2026-12-25T12:00:09Z",
+              "trace": [
+                {
+                  "state": "queued",
+                  "stage": "cloud",
+                  "at": "2026-12-25T12:00:00Z"
+                },
+                {
+                  "state": "queued",
+                  "stage": "computer",
+                  "at": "2026-12-25T12:00:02Z"
+                },
+                {
+                  "state": "delivered",
+                  "stage": "session",
+                  "at": "2026-12-25T12:00:05Z"
+                },
+                {
+                  "state": "read",
+                  "stage": "session",
+                  "at": "2026-12-25T12:00:09Z"
+                }
+              ]
             }
           ]
         },

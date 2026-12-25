@@ -661,6 +661,30 @@
     ]
    }
   },
+  "TraceStep": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "state",
+    "stage",
+    "at"
+   ],
+   "properties": {
+    "state": {
+     "$ref": "#/$defs/State"
+    },
+    "stage": {
+     "$ref": "#/$defs/Stage"
+    },
+    "at": {
+     "$ref": "#/$defs/Time"
+    },
+    "note": {
+     "type": "string",
+     "maxLength": 140
+    }
+   }
+  },
   "Receipt": {
    "type": "object",
    "additionalProperties": false,
@@ -692,6 +716,14 @@
     },
     "at": {
      "$ref": "#/$defs/Time"
+    },
+    "trace": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/TraceStep"
+     },
+     "minItems": 1,
+     "maxItems": 20
     }
    }
   },

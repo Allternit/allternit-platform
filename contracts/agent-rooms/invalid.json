@@ -65,6 +65,14 @@
         "text": "t",
         "createdAt": "2026-12-25T12:00:00Z"
       }
+    },
+    {
+      "name": "trace step without a time",
+      "schema": "TraceStep",
+      "body": {
+        "state": "read",
+        "stage": "session"
+      }
     }
   ]
 }
