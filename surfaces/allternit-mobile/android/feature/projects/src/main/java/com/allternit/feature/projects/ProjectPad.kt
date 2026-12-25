@@ -162,11 +162,38 @@ val builtInPadTemplates = listOf(
 )
 
 /** Default template per mode (chat research, code build, design client, bot launchpad). */
-fun defaultPad(mode: ProjectMode): ProjectPad {
+internal fun builtInDefault(mode: ProjectMode): PadTemplate {
     val id = when (mode) { ProjectMode.Chat -> "research"; ProjectMode.Code -> "build"; ProjectMode.Design -> "client"; ProjectMode.Bot -> "launchpad" }
-    val tpl = builtInPadTemplates.first { it.id == id }
+    return builtInPadTemplates.first { it.id == id }
+}
+
+/** What a new project shows; [tpl] is the person's own choice for the mode. */
+fun defaultPad(mode: ProjectMode, tpl: PadTemplate = builtInDefault(mode)): ProjectPad {
     return ProjectPad(template = tpl.id, tiles = tpl.tiles, actions = tpl.actions)
 }
+
+/** The tiles for a description (allternit-ai tilesForPrompt with `pad: true`). Vague words get the main four. */
+internal fun tilesForPrompt(words: String): List<PadTileId> {
+    val text = words.lowercase()
+    return PROMPT_RULES.filter { (_, rule) -> rule.containsMatchIn(text) }.map { it.first }
+        .ifEmpty { listOf(PadTileId.Decision, PadTileId.Countdown, PadTileId.Progress, PadTileId.Schedule) }
+}
+
+private val PROMPT_RULES = listOf(
+    PadTileId.Decision to Regex("decision|decide|needs? me|needs? you|approv|blocker|waiting"),
+    PadTileId.Countdown to Regex("countdown|deadline|due|launch|days? left"),
+    PadTileId.Schedule to Regex("date|schedule|calendar|deadline|upcoming|coming up|routine"),
+    PadTileId.Progress to Regex("progress|steps?|percent|how far|done"),
+    PadTileId.Team to Regex("team|bots?|who|people|crew"),
+    PadTileId.Chart to Regex("chart|graph|activity|numbers?|trend"),
+    PadTileId.Files to Regex("files?|made|artifacts?|documents?|docs?|assets?"),
+    PadTileId.Activity to Regex("changes?|log|latest|feed|stream|history"),
+    PadTileId.Actions to Regex("quick actions?|\\bactions?\\b|\\bbuttons?\\b|shortcuts?"),
+    PadTileId.Links to Regex("\\blinks?\\b|\\burls?\\b|bookmarks?|websites?|\\bsites?\\b"),
+    PadTileId.Notes to Regex("\\bnotes?\\b|\\bmemos?\\b|\\bjot|scratch ?pad|write ?down"),
+    PadTileId.Checklist to Regex("check ?list|to-?dos?\\b|\\btasks?\\b|tick off"),
+    PadTileId.Threads to Regex("\\bthreads?\\b|\\bchats?\\b|conversations?|messages?"),
+)
 
 /** iOS ProjectColorSet: the six presets and their main colour. */
 val padColorSets = listOf(
@@ -233,7 +260,16 @@ class ProjectPadStore(private val context: Context, private val scope: String, p
                     if (remote != null) { pad = remote; writeLocal(remote); status = null; error = null }
                     else error = "The runtime sent a pad this app could not read."
                 } else if (r.value.obj?.get("pad") != null && r.value.obj?.get("pad") !is JsonNull) error = "The runtime sent a pad this app could not read."
-                else put(pad) // Never upload an unbound legacy cache into a different account/runtime.
+                else {
+                    // A new project starts with the template picked for its kind in Customize.
+                    if (localRaw == null) {
+                        val mine = PadTemplatesClient().also { it.load() }.defaultTemplate(mode)
+                        if (!currentContext()) return
+                        // A change made while that was read stays.
+                        if (cached(localKey) == null) pad = defaultPad(mode, mine).copy(view = pad.view)
+                    }
+                    put(pad)
+                } // Never upload an unbound legacy cache into a different account/runtime.
             }
             is ApiResult.HttpError -> if (currentContext()) setStatus(r.status, loading = true)
             else -> if (currentContext()) status = "Saved on this device only. Connect a computer to sync."
@@ -571,7 +607,15 @@ internal class PadTemplatesClient {
     var saving by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var message by mutableStateOf<String?>(null); private set
-    private var doc: JsonObject = JsonObject(emptyMap())
+    /** Why the last "New projects start with" pick did not save. */
+    var defaultsProblem by mutableStateOf<String?>(null); private set
+    private var doc: JsonObject by mutableStateOf(JsonObject(emptyMap()))
+
+    /** What a new project of [mode] starts with: the person's choice, else the built-in one. */
+    fun defaultTemplate(mode: ProjectMode): PadTemplate {
+        val id = doc.child("modeDefaults").str(mode.raw)
+        return (builtInPadTemplates + templates).firstOrNull { it.id == id } ?: builtInDefault(mode)
+    }
 
     private val url get() = LibraryNet.config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/account/pad-templates").build()
 
@@ -593,9 +637,15 @@ internal class PadTemplatesClient {
         loading = false
     }
 
-    suspend fun save(name: String, tiles: List<PadTile>, actions: List<PadAction>) {
-        saving = true
+    /** What shows is what is saved, so a refusal only needs saying. */
+    suspend fun setDefault(mode: ProjectMode, id: String) {
+        val defaults = JsonObject(ProjectMode.entries.associate { it.raw to kotlinx.serialization.json.JsonPrimitive(if (it == mode) id else defaultTemplate(it).id) })
+        put(JsonObject(doc + ("modeDefaults" to defaults)), done = null, failed = "That did not save. Try again.")
+        defaultsProblem = message
         message = null
+    }
+
+    suspend fun save(name: String, tiles: List<PadTile>, actions: List<PadAction>) {
         val entry = buildJsonObject {
             put("id", "user-" + java.util.UUID.randomUUID().toString().lowercase())
             put("name", name.take(40))
@@ -605,10 +655,17 @@ internal class PadTemplatesClient {
         }
         val list = listOf<kotlinx.serialization.json.JsonElement>(entry) + (doc["templates"] as? kotlinx.serialization.json.JsonArray).orEmpty()
         val next = JsonObject(doc + ("templates" to kotlinx.serialization.json.JsonArray(list.take(24))))
+        put(next, done = "Saved \"$name\".", failed = "Couldn't save the template. Try again.")
+    }
+
+    private suspend fun put(next: JsonObject, done: String?, failed: String) {
+        saving = true
+        message = null
+        defaultsProblem = null
         when (val r = com.allternit.core.api.ApiCall.execute(LibraryNet.okHttp, ApiJson.default, com.allternit.core.api.ApiCall.request("PUT", url, next.toString()), JsonObject.serializer())) {
-            is ApiResult.Ok -> { doc = r.value; templates = parse(r.value); message = "Saved \"$name\"." }
-            is ApiResult.Decode -> { doc = next; templates = parse(next); message = "Saved \"$name\"." }
-            is ApiResult.HttpError -> message = if (r.status == 401 || r.status == 403) "Sign in to save templates to your account." else "Couldn't save the template. Try again."
+            is ApiResult.Ok -> { doc = r.value; templates = parse(r.value); message = done }
+            is ApiResult.Decode -> { doc = next; templates = parse(next); message = done }
+            is ApiResult.HttpError -> message = if (r.status == 401 || r.status == 403) "Sign in to save templates to your account." else failed
             is ApiResult.Network -> message = "You're offline. Check your connection and try again."
         }
         saving = false

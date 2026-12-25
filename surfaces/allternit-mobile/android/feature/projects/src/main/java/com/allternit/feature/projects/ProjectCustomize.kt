@@ -22,6 +22,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -173,10 +176,19 @@ class ProjectCustomizing(project: LibraryProject, val pad: ProjectPadStore, priv
         sending = false
     }
 
-    /** The dashboard's arrangement as a new project has it. Notes, links, the checklist and quick actions stay. */
+    /** A dashboard change that replaces the tiles, held until the person says yes. */
+    internal class Replacement(val title: String, val done: () -> Unit = {}, val change: (ProjectPad) -> ProjectPad)
+
+    internal var replacement: Replacement? by mutableStateOf(null)
+    /** What a new project of this kind starts with; the dashboard part keeps it up to date. */
+    internal var startsWith: PadTemplate by mutableStateOf(builtInDefault(project.mode))
+
+    /** Asks, then puts back the arrangement a new project has. Notes, links, the checklist and quick actions stay. */
     fun resetDashboard() {
-        val d = defaultPad(project.mode)
-        pad.save(pad.pad.copy(layout = d.layout, colors = d.colors, template = d.template, tiles = d.tiles, extra = JsonObject(pad.pad.extra - "hidden")), scope)
+        val d = defaultPad(project.mode, startsWith)
+        replacement = Replacement("Back to the first dashboard?") {
+            it.copy(layout = d.layout, colors = d.colors, template = d.template, tiles = d.tiles, extra = JsonObject(it.extra - "hidden"))
+        }
     }
 
     companion object {
@@ -321,8 +333,9 @@ private fun ProjectPad.withHidden(ids: List<String>) = copy(extra = JsonObject(e
 /** Shows or hides a tile: a style keeps a list of hidden tiles, the free pad a list of tiles. */
 internal fun ProjectPad.toggled(id: PadTileId): ProjectPad = when {
     isStyle -> withHidden(if (id.raw in hidden) hidden - id.raw else hidden + id.raw)
-    tiles.any { it.id == id } -> copy(tiles = tiles.filter { it.id != id })
-    tiles.size < 24 -> copy(tiles = tiles + PadTile(id, id.defaultSize))
+    // No longer the template it came from, so that one can be picked again.
+    tiles.any { it.id == id } -> copy(template = null, tiles = tiles.filter { it.id != id })
+    tiles.size < 24 -> copy(template = null, tiles = tiles + PadTile(id, id.defaultSize))
     else -> this
 }
 
@@ -333,14 +346,23 @@ fun ProjectDashboardControls(state: ProjectCustomizing, locked: Boolean) {
     val store = state.pad
     val pad = store.pad
     val enabled = !locked && store.canEdit
-    var replaceWith by remember { mutableStateOf<PadTemplate?>(null) }
+    var words by remember { mutableStateOf("") }
     var naming by remember { mutableStateOf(false) }
     var templateName by remember { mutableStateOf("") }
     // The account's saved templates (cloud-api account/pad-templates).
     val yours = remember { PadTemplatesClient() }
     LaunchedEffect(locked) { if (!locked && !yours.loaded) yours.load() }
+    val startsWith = yours.defaultTemplate(state.project.mode)
+    LaunchedEffect(startsWith) { state.startsWith = startsWith }
+    // A question left open does not come back with the next visit.
+    DisposableEffect(state) { onDispose { state.replacement = null } }
 
     fun save(next: ProjectPad) = store.save(next, state.scope)
+    fun apply(tpl: PadTemplate) {
+        state.replacement = ProjectCustomizing.Replacement("Use ${tpl.name}?") {
+            it.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles, actions = tpl.actions.ifEmpty { it.actions }, extra = JsonObject(it.extra - "hidden"))
+        }
+    }
 
     if (!locked) (store.error ?: store.status)?.let { note ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -349,7 +371,7 @@ fun ProjectDashboardControls(state: ProjectCustomizing, locked: Boolean) {
         }
     }
     CustomizeLabel("Templates")
-    TemplateGrid(builtInPadTemplates, pad, enabled) { replaceWith = it }
+    TemplateGrid(builtInPadTemplates, pad, enabled, ::apply)
     CustomizeLabel("Your templates")
     when {
         locked -> CustomizeHint("Templates you save show here.")
@@ -359,7 +381,7 @@ fun ProjectDashboardControls(state: ProjectCustomizing, locked: Boolean) {
             CustomizeTextAction("Retry", "padYourTemplatesRetry") { scope.launch { yours.load() } }
         }
         yours.templates.isEmpty() -> CustomizeHint("Templates you save show here.")
-        else -> TemplateGrid(yours.templates, pad, enabled) { replaceWith = it }
+        else -> TemplateGrid(yours.templates, pad, enabled, ::apply)
     }
     CustomizeTextAction(if (yours.saving) "Saving…" else "Save this one as a template", "padSaveTemplate", enabled = enabled && yours.loaded && !yours.saving && pad.tiles.isNotEmpty()) {
         templateName = ""
@@ -385,6 +407,27 @@ fun ProjectDashboardControls(state: ProjectCustomizing, locked: Boolean) {
     CustomizeLabel("Full page styles")
     CustomizeChips(listOf("pad" to "Free pad") + projectStyles.map { it.id to it.name }, { it == pad.layout }, "padStyle", single = true, enabled = enabled) { save(pad.copy(layout = it)) }
 
+    CustomizeFold("Describe one", "Built for you", "padDescribe") {
+        OutlinedTextField(
+            words, { words = it.take(400) }, enabled = enabled, minLines = 2, maxLines = 5,
+            placeholder = { Text("Just decisions, notes and links") },
+            modifier = Modifier.fillMaxWidth().testTag("padDescribeWords").semantics { contentDescription = "Describe your dashboard" },
+        )
+        CustomizeTextAction("Build it", "padDescribeBuild", enabled = enabled && words.isNotBlank()) {
+            val tiles = tilesForPrompt(words).map { PadTile(it, it.defaultSize) }
+            // The words stay until then, so Cancel leaves them to change.
+            state.replacement = ProjectCustomizing.Replacement("Use this dashboard?", done = { words = "" }) { it.copy(layout = "pad", template = null, tiles = tiles) }
+        }
+    }
+    CustomizeFold("New projects start with", "By kind", "padDefaults") {
+        ProjectMode.entries.forEach { mode ->
+            DefaultRow(mode, yours.defaultTemplate(mode), builtInPadTemplates + yours.templates, enabled && yours.loaded && !yours.saving) { id ->
+                scope.launch { yours.setDefault(mode, id) }
+            }
+        }
+        yours.defaultsProblem?.let { CustomizeHint(it) }
+    }
+
     if (naming) AlertDialog(
         onDismissRequest = { naming = false },
         title = { Text("Save as template") },
@@ -397,20 +440,43 @@ fun ProjectDashboardControls(state: ProjectCustomizing, locked: Boolean) {
         },
         dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
     )
-    replaceWith?.let { tpl ->
+    state.replacement?.let { next ->
         AlertDialog(
-            onDismissRequest = { replaceWith = null },
-            title = { Text("Use ${tpl.name}?") },
-            text = { Text("Replaces the tiles. Notes, links and the checklist stay.") },
+            onDismissRequest = { state.replacement = null },
+            title = { Text(next.title) },
+            text = { Text("This replaces the tiles. Your notes, links and checklist stay.") },
             confirmButton = {
                 TextButton(onClick = {
-                    val now = store.pad
-                    save(now.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles, actions = tpl.actions.ifEmpty { now.actions }, extra = JsonObject(now.extra - "hidden")))
-                    replaceWith = null
+                    if (enabled) {
+                        save(next.change(store.pad))
+                        next.done()
+                    }
+                    state.replacement = null
                 }) { Text("Replace tiles") }
             },
-            dismissButton = { TextButton(onClick = { replaceWith = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { state.replacement = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** What new projects of one kind start with. */
+@Composable
+private fun DefaultRow(mode: ProjectMode, current: PadTemplate, options: List<PadTemplate>, enabled: Boolean, onPick: (String) -> Unit) {
+    val c = AllternitTheme.colors
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.DropdownList) { open = true }.testTag("padDefault${mode.raw}"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(mode.label, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Box {
+            Text(current.name, color = if (enabled) c.textPrimary else c.textTertiary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEach { tpl ->
+                    DropdownMenuItem(text = { Text(tpl.name) }, onClick = { open = false; if (tpl.id != current.id) onPick(tpl.id) }, modifier = Modifier.testTag("padDefault${mode.raw}_${tpl.id}"))
+                }
+            }
+        }
     }
 }
 

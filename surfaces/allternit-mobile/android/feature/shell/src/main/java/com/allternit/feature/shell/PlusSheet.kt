@@ -94,8 +94,6 @@ internal fun PlusSheet(
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var githubOpen by remember { mutableStateOf(false) }
     var driveOpen by remember { mutableStateOf(false) }
-    val look = com.allternit.core.design.LocalLookChrome.current
-    val groupRoom = remember(context) { com.allternit.feature.shell.look.LookRuntime.get(context).screens }.current.surface == com.allternit.core.design.LookSurface.Group
     if (driveOpen) androidx.compose.ui.window.Dialog(onDismissRequest = { driveOpen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         androidx.compose.material3.Surface(Modifier.fillMaxWidth()) {
             com.allternit.feature.artifacts.DriveMountScreen(targetKind = if (driveSessionId != null) "session" else "library", targetId = driveSessionId ?: "library", onBack = { driveOpen = false }, onAttach = { name, bytes ->
@@ -256,13 +254,6 @@ internal fun PlusSheet(
                 PlusGroup {
                     PlusRow(com.allternit.core.design.R.drawable.ph_lightning, "Connectors", chevron = true, testTag = "plusSheetConnectors") {
                         onOpenSection(RailRow("connectors", "Connectors", com.allternit.core.design.R.drawable.ph_lightning))
-                    }
-                    // A group room's header has no menu, so Customize is reached from here.
-                    if (groupRoom) {
-                        PlusRow(com.allternit.core.design.R.drawable.ph_paint_brush, "Customize", chevron = true, testTag = "plusSheetCustomize") {
-                            onDismiss()
-                            look.openCustomize(com.allternit.core.design.CustomizeRequest(com.allternit.core.design.CustomizeTab.This))
-                        }
                     }
                     if (showWatch) {
                         PlusDivider()
