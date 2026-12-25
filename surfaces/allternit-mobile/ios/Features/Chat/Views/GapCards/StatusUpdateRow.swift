@@ -14,13 +14,13 @@ struct StatusUpdateRow: View {
                 Image(systemName: "clock")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Status")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             if let at = gap.at {
                 Text(Date(timeIntervalSince1970: at > 1e11 ? at / 1000 : at), style: .time)
                     .font(.caption2)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             if !line.isEmpty {
                 Text(line)

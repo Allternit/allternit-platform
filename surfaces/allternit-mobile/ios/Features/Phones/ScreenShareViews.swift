@@ -84,7 +84,7 @@ struct ScreenSharePromptSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Not now")
@@ -92,7 +92,7 @@ struct ScreenSharePromptSheet: View {
 
             Text("Sharing sends what's on this iPhone's screen, and app sound, to \(phone.credentials?.runtimeName ?? "your Desktop") until you stop. The microphone is never sent. iOS shows a red indicator the whole time, and you can stop from the banner at the top of Allternit or from Control Center.")
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             ScreenShareButton()

@@ -24,7 +24,7 @@ struct GroupRowLabel: View {
                 Text(group.log.last.map { $0.from == "bot" ? "\($0.displayName ?? "Bot"): \($0.text)" : $0.text }
                      ?? "No messages yet.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
         }
@@ -183,7 +183,7 @@ struct GroupsListView: View {
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 14)
@@ -278,7 +278,7 @@ struct NewGroupChatSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         BlockText("NEW GROUP", height: 24, isHeader: true)
                         Text("A channel where bots collaborate in bounded rounds.")
-                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     }
                     field("Channel name") {
                         TextField("e.g. Engineering standup", text: $name)
@@ -287,7 +287,7 @@ struct NewGroupChatSheet: View {
                     membersSection
                     HStack {
                         Text("Default responder").font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Spacer()
                         Menu {
                             Picker("Default responder", selection: $responderId) {
@@ -298,7 +298,7 @@ struct NewGroupChatSheet: View {
                             HStack(spacing: 8) {
                                 Text(responderLabel).lineLimit(1)
                                 Image(systemName: "chevron.down").font(.system(size: 11))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
                             .padding(.horizontal, 12).frame(height: 36)
@@ -329,7 +329,7 @@ struct NewGroupChatSheet: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                    .font(.system(size: 15)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 15)).foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 16).frame(height: 40)
                 Button { create() } label: {
                     Text(isSaving ? "Creating\u{2026}" : "Create group")
@@ -350,13 +350,13 @@ struct NewGroupChatSheet: View {
     private var membersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Members").font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                Text("Members").font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookSecondary)
                 Spacer()
                 Text(selected.isEmpty ? "Pick at least two" : "\(selected.count) selected")
-                    .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             }
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Color.lookTertiary)
                 TextField("Search bots", text: $query).font(.system(size: 15))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
@@ -367,7 +367,7 @@ struct NewGroupChatSheet: View {
                     ForEach(visibleBots) { bot in memberRow(bot) }
                     if visibleBots.isEmpty {
                         Text(query.isEmpty ? "No bots available. Create a bot first." : "No bots match your search.")
-                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
@@ -393,11 +393,11 @@ struct NewGroupChatSheet: View {
                     BotNameText(bot.botDisplayName, size: 14).font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text("@\(BotModeStore.slugify(bot.botDisplayName))").font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary")).lineLimit(1)
+                        .foregroundColor(Color.lookTertiary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if let vendor = vendors[bot.id] {
-                    Text("via \(vendor)").font(.system(size: 10)).foregroundColor(Color("TextSecondary"))
+                    Text("via \(vendor)").font(.system(size: 10)).foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Capsule().fill(Color("FillNeutral")))
                 }
@@ -420,7 +420,7 @@ struct NewGroupChatSheet: View {
 
     private func field<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookSecondary)
             content()
         }
     }
@@ -466,7 +466,7 @@ private struct TopicChips: View {
                 let on = selected == t
                 Button { Haptics.light(); onTap(t) } label: {
                     Text(t).font(.system(size: 12))
-                        .foregroundColor(on ? Color("BgPrimary") : Color("TextSecondary"))
+                        .foregroundColor(on ? Color("BgPrimary") : Color.lookSecondary)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(on ? Color("TextPrimary") : Color.clear))
                         .overlay(Capsule().stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: 1))
@@ -526,10 +526,15 @@ struct GroupChatView: View {
     @State private var isAddingMembers = false
     /// The members have flown off the stage into the header pill.
     @State private var docked = false
-    @State private var isBackgroundPresented = false
+    @State private var isCustomizePresented = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
     @ObservedObject private var botColors = BotColorStore.shared
     @ReducedMotion private var reduceMotion
+    @Environment(\.activeLook) private var activeLook
+
+    private func lookPage(_ group: BotGroupChat) -> LookScreen {
+        LookScreen(surface: .group, scope: .group(groupId), colors: memberColors(group).compactMap { $0 })
+    }
 
     /// The room's background: its own look, else Settings (Plain when off).
     private var backdropVariant: String { backdrops.variant(for: .group, scope: .group(groupId)) }
@@ -555,19 +560,25 @@ struct GroupChatView: View {
                 composer(group)
             }
             .background {
-                StageBackdropView(variant: backdropVariant, colors: memberColors(group)).ignoresSafeArea()
+                if activeLook != nil {
+                    LookPageBackground(today: .clear)
+                } else {
+                    StageBackdropView(variant: backdropVariant, colors: memberColors(group)).ignoresSafeArea()
+                }
             }
             .backdropTouches(backdropVariant != "plain")
-            .environment(\.backdropUnderneath, backdropVariant != "plain")
-            .publishesRailBackdrop(backdropVariant == "plain" ? nil : RailBackdropStore.Look(
+            .environment(\.backdropUnderneath, activeLook != nil || backdropVariant != "plain")
+            .lookOnGlass()
+            .lookScreen(lookPage(group))
+            .publishesRailBackdrop(activeLook != nil || backdropVariant == "plain" ? nil : RailBackdropStore.Look(
                 colors: memberColors(group).compactMap { $0 }, variant: backdropVariant, mode: .bots))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { header(group) }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
-                        Button { isBackgroundPresented = true } label: { Image(systemName: "paintbrush") }
-                            .accessibilityLabel("Background")
+                        Button { isCustomizePresented = true } label: { Image(systemName: "paintbrush") }
+                            .accessibilityLabel("Customize")
                         Button { isAddingMembers = true } label: { Image(systemName: "person.badge.plus") }
                             .disabled(isRunning)
                             .accessibilityLabel("Add members")
@@ -577,9 +588,8 @@ struct GroupChatView: View {
             .sheet(isPresented: $isAddingMembers) {
                 AddGroupMembersSheet(group: group)
             }
-            .sheet(isPresented: $isBackgroundPresented) {
-                StageBackdropScopeSheet(scope: .group(groupId), title: "# \(group.name) background",
-                                        colors: memberColors(group))
+            .sheet(isPresented: $isCustomizePresented) {
+                CustomizePanel(target: .group(lookPage(group), title: group.name), tab: .this)
             }
             .onChange(of: groupId) { _, _ in docked = false }
             .onAppear { GroupReadMarks.markRead(groupId) }
@@ -627,7 +637,7 @@ struct GroupChatView: View {
                     }
                     Text("\(count) \(count == 1 ? "bot" : "bots") · you")
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
@@ -646,7 +656,7 @@ struct GroupChatView: View {
                     if group.log.isEmpty && docked {
                         Text("Say hi. Everyone answers, or @mention one of them.")
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 24)
                     }
@@ -658,7 +668,7 @@ struct GroupChatView: View {
                             BotAvatarView(bot: bot, size: 22, live: true)
                             BotNameText("\(bot.botDisplayName) is typing…", size: 13)
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                     if let runError {
@@ -798,7 +808,7 @@ struct GroupMessageRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(message.displayName ?? "Bot")
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text(LocalizedStringKey(message.text))
                         .foregroundColor(Color("TextPrimary"))
                         .textSelection(.enabled)
@@ -876,7 +886,7 @@ struct GroupStageView: View {
                     Capsule().fill(color(index, member.botId).opacity(0.35)).frame(width: size * 0.5, height: 3)
                     Text(member.displayName)
                         .font(.system(size: 11, weight: speaking ? .semibold : .regular))
-                        .foregroundColor(speaking ? Color("TextPrimary") : Color("TextSecondary"))
+                        .foregroundColor(speaking ? Color("TextPrimary") : Color.lookSecondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
@@ -901,7 +911,7 @@ struct GroupStageView: View {
             } else {
                 Text("Everyone answers, or @mention one of them.")
                     .font(.system(size: 13.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             HStack(spacing: 6) {
                 ForEach(group.log.isEmpty ? ["Introduce yourselves", "What can this room do?"] : ["Catch me up", "What's next?"], id: \.self) { text in
@@ -1144,11 +1154,11 @@ struct AddGroupMembersSheet: View {
                 if candidates.isEmpty {
                     Text("Every bot is already in this room.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else if room == 0 {
                     Text("This room is full (6 members).")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else {
                     Section {
                         ForEach(candidates) { bot in
@@ -1163,7 +1173,7 @@ struct AddGroupMembersSheet: View {
                                         if let vendor = vendors[bot.id] {
                                             Text("Runs on \(vendor)")
                                                 .font(.caption)
-                                                .foregroundColor(Color("TextSecondary"))
+                                                .foregroundColor(Color.lookSecondary)
                                         }
                                     }
                                     Spacer()

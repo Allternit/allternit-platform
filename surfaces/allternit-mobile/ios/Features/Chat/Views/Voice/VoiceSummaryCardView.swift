@@ -63,7 +63,7 @@ struct VoiceSummaryCardView: View {
 
                 Text("The conversation continues below")
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
 
             Spacer()
@@ -92,7 +92,7 @@ struct VoiceSummaryCardView: View {
         }) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
@@ -133,7 +133,7 @@ struct LiveResultCardView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let app = result.appName {
-                        Text(app).font(.caption2).foregroundColor(Color("TextSecondary"))
+                        Text(app).font(.caption2).foregroundColor(Color.lookSecondary)
                     }
                     Text(result.title)
                         .font(.subheadline.weight(.semibold))
@@ -145,11 +145,11 @@ struct LiveResultCardView: View {
                 }
             }
             if let detail = result.detail, !detail.isEmpty {
-                Text(detail).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(detail).font(.caption).foregroundColor(Color.lookSecondary)
             }
             ForEach(Array(result.rows.enumerated()), id: \.offset) { _, row in
                 HStack {
-                    Text(row.label).font(.caption).foregroundColor(Color("TextSecondary"))
+                    Text(row.label).font(.caption).foregroundColor(Color.lookSecondary)
                     Spacer(minLength: 8)
                     Text(row.value).font(.caption).foregroundColor(Color("TextPrimary"))
                 }

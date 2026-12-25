@@ -56,7 +56,7 @@ struct MeetingRecapView: View {
                 MeetingPlatformMark(platform: meeting.platform, size: 16)
                 Text(subtitle)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if let session { MeetingStateChip(status: session.status, session: session).padding(.top, 4) }
         }
@@ -129,7 +129,7 @@ struct MeetingRecapView: View {
                 ForEach(transcript) { s in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(s.speaker ?? "Someone").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                        Text(s.text).font(.system(size: 15)).foregroundColor(Color("TextSecondary"))
+                        Text(s.text).font(.system(size: 15)).foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -148,7 +148,7 @@ struct MeetingRecapView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 20)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
@@ -157,7 +157,7 @@ struct MeetingRecapView: View {
                     .foregroundColor(Color("TextPrimary"))
                     .fixedSize(horizontal: false, vertical: true)
                 if let detail, !detail.isEmpty {
-                    Text(detail).font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    Text(detail).font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
             }
             Spacer(minLength: 0)

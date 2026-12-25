@@ -49,7 +49,7 @@ struct MiniAppRuntimeView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text("Native Allternit capabilities")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
 
                     Spacer()

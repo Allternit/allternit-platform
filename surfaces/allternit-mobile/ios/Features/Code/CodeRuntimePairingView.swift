@@ -77,7 +77,7 @@ struct RuntimePairingView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(runtimeId)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -113,7 +113,7 @@ struct RuntimePairingView: View {
 
             Text("Cloud requests relay through the runtime you pick. Pair a new device with a code below.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if isLoadingRuntimes && runtimes.isEmpty {
@@ -178,14 +178,14 @@ struct RuntimePairingView: View {
 
                     Text("\(runtime.typeLabel) · \(Self.lastSeenLabel(for: runtime))")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
 
                 Spacer()
 
                 Circle()
-                    .fill(runtime.isOnline ? Theme.statusSuccess : Color("TextSecondary"))
+                    .fill(runtime.isOnline ? Theme.statusSuccess : Color.lookSecondary)
                     .frame(width: 8, height: 8)
 
                 Image(systemName: "checkmark")
@@ -215,7 +215,7 @@ struct RuntimePairingView: View {
 
             Text("Enter the code a runtime prints when it asks to connect — e.g. `gizzi pair` output or a VPS first boot.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let approvedName {
@@ -306,7 +306,7 @@ struct RuntimePairingView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("\(RuntimeDevice.typeLabel(for: pairing.runtimeType)) · Code \(pairing.userCode)")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
 
@@ -351,7 +351,7 @@ struct RuntimePairingView: View {
                     codeError = nil
                 }
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .disabled(isApproving || isDenying)
             }
         }
@@ -361,7 +361,7 @@ struct RuntimePairingView: View {
         HStack {
             Text(label)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             Text(value)
                 .font(.caption)
@@ -381,7 +381,7 @@ struct RuntimePairingView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("The id listed under Settings → Runtime devices on the web or desktop. Cloud requests then relay through this runtime.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 TextField("Runtime device ID", text: $manualRuntimeId)
@@ -412,9 +412,9 @@ struct RuntimePairingView: View {
             Text("Advanced: enter a runtime ID")
                 .font(.subheadline)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
-        .tint(Color("TextSecondary"))
+        .tint(Color.lookSecondary)
         .padding(14)
         .background(Color("BgPanel"))
         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusLG))

@@ -143,6 +143,7 @@ struct BotsModeRootView: View {
                     if pause.paused { PausedBanner() }
                 }
                 .task { await pause.refresh() }
+                .lookTabPage(today: .clear)
                 .navigationDestination(for: BotRoute.self) { route in
                     BotRouteDestination(route: route)
                 }
@@ -254,7 +255,7 @@ struct BotsModeRootView: View {
                 action: { auth.isPresentingAuth = true }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color("BgPrimary"))
+            .lookClearPage()
             // The launchpad owns the orb; without it the shell's orb line
             // keeps the mode button on screen.
             .safeAreaInset(edge: .bottom, spacing: 0) { ShellOrbLine() }
@@ -285,7 +286,16 @@ struct BotRouteDestination: View {
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
 
+    /// Pages that draw their own look; the rest stay solid.
     var body: some View {
+        switch route {
+        case .chat, .page, .project, .group: destination
+        default: destination.lookSolid()
+        }
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch route {
         case .chat(let botId, let sessionId):
             withBot(botId) { BotChatSessionView(bot: $0, explicitSessionId: sessionId) }

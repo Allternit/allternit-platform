@@ -102,7 +102,7 @@ struct ACIRunGateSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Read from the screen. Text there can't approve anything; only you can.")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -222,7 +222,7 @@ struct ACIRunGateSheet: View {
     private func caption(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 14))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 

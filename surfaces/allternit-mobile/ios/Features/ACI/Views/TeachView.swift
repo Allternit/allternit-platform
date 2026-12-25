@@ -257,7 +257,7 @@ struct TeachView: View {
             if loading && skills.isEmpty {
                 Text("Loading skills…")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
             }
@@ -282,11 +282,11 @@ struct TeachView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(skill.title)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                    .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                     .lineLimit(1)
                 Text(skill.subtitle)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
                 if skill.skillPath != nil || skill.routineId != nil {
                     HStack(spacing: 4) {
@@ -320,11 +320,11 @@ struct TeachView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(contract.domain)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                    .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                     .lineLimit(1)
                 Text("Not analyzed\(contract.endpoints.isEmpty ? "" : " · \(contract.endpoints.count)")")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
@@ -350,7 +350,7 @@ struct TeachView: View {
                 ProgressView()
                 Text(relay.isWaking ? "Waking your computer…" : "Loading…")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         } else {
             emptyTeach
@@ -370,7 +370,7 @@ struct TeachView: View {
                 .padding(.bottom, 4)
             Text("Teach skills and recordings are saved on your computer. Open Allternit Desktop or start your cloud computer, then try again.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .frame(maxWidth: 340)
@@ -401,7 +401,7 @@ struct TeachView: View {
                 .padding(.bottom, 4)
             Text("Click through the flow once in Allternit Desktop or the Allternit browser extension. We record the path and save it as a skill the agent can replay.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .frame(maxWidth: 340)
@@ -429,7 +429,7 @@ struct TeachView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Check what will be sent, then Analyze turns it into a skill.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("What will be sent")
@@ -444,7 +444,7 @@ struct TeachView: View {
                     }
                 }
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
@@ -458,7 +458,7 @@ struct TeachView: View {
                     if !(review?.events.isEmpty ?? true) {
                         Text("Use × to leave an action out.")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     TeachTimeline(
                         events: TeachEvent.list(review?.events ?? []),
@@ -711,7 +711,7 @@ private struct TeachSkillEditor: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("\(base.workflowStepCount) recorded step\(base.workflowStepCount == 1 ? "" : "s"). Run plays them back exactly, without the model; if a step doesn’t match, the agent takes over in the session.")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Button { onRun(current) } label: {
                             Label("Run", systemImage: "play.fill")
@@ -781,7 +781,7 @@ private struct TeachSkillEditor: View {
                 Text(parts.joined(separator: " · ")).lineLimit(2)
             }
             .font(.system(size: 12))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             if base.skillPath != nil || base.routineId != nil {
                 HStack(spacing: 4) {
                     if base.skillPath != nil { TeachBadge(icon: "check-circle-fill", text: "Skill saved") }
@@ -820,7 +820,7 @@ private struct TeachSkillEditor: View {
                 .buttonStyle(TeachSecondaryButton())
             Button(action: onDelete) {
                 PhIcon("trash", size: 14)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
@@ -868,7 +868,7 @@ private struct TeachSkillEditor: View {
         return HStack(alignment: .top, spacing: 8) {
             Text("\(index + 1)")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(Color("FillNeutral")))
                 .padding(.top, 6)
@@ -921,7 +921,7 @@ private struct TeachSkillEditor: View {
                             if step.kind == "api", !step.target.isEmpty {
                                 Text(step.target)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
@@ -955,12 +955,12 @@ private struct TeachSkillEditor: View {
     private func stepLine(_ step: TeachDraft.Step) -> AttributedString {
         var line = AttributedString(TeachDraft.stepKindLabel(step.kind).uppercased() + "  ")
         line.font = Font.system(size: 10, weight: .bold)
-        line.foregroundColor = Color("TextTertiary")
+        line.foregroundColor = Color.lookTertiary
         let text = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             var empty = AttributedString("Empty step. Write it here.")
             empty.font = Font.system(size: 13)
-            empty.foregroundColor = Color("TextTertiary")
+            empty.foregroundColor = Color.lookTertiary
             return line + empty
         }
         for part in TeachPlaceholders.split(step.text) {
@@ -1012,7 +1012,7 @@ private struct TeachSkillEditor: View {
     private func iconButton(_ icon: String, label: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             PhIcon(icon, size: 13)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }
@@ -1070,7 +1070,7 @@ private struct TeachSkillEditor: View {
                     if input.isSecret {
                         Text("No example for secrets")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     } else {
                         TextField("Example", text: $input.example)
                             .font(.system(size: 14))
@@ -1099,11 +1099,11 @@ private struct TeachSkillEditor: View {
         let value = input.wrappedValue
         Toggle("Required", isOn: input.required)
             .font(.system(size: 12))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .tint(Color(hex: "#3B82F6"))
         if value.hasFormat {
             HStack(spacing: 8) {
-                Text("Format").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                Text("Format").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                 TextField(value.type == "number" ? "en-US" : "MM/DD/YYYY", text: input.format)
                     .font(.system(size: 12, design: .monospaced))
                     .textInputAutocapitalization(.never)
@@ -1116,7 +1116,7 @@ private struct TeachSkillEditor: View {
                 } label: {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                 }
                 .accessibilityLabel("Pick a format")
@@ -1124,7 +1124,7 @@ private struct TeachSkillEditor: View {
         }
         if value.hasRoot {
             HStack(spacing: 8) {
-                Text("Root").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                Text("Root").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                 TextField("{{profile.reports_root}} or /Users/me/Reports", text: input.root)
                     .font(.system(size: 12, design: .monospaced))
                     .textInputAutocapitalization(.never)
@@ -1134,7 +1134,7 @@ private struct TeachSkillEditor: View {
         }
         if value.isSecret {
             HStack(spacing: 8) {
-                Text("Saved login").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                Text("Saved login").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                 TextField("Credential id (optional)", text: input.secretRef)
                     .font(.system(size: 12, design: .monospaced))
                     .textInputAutocapitalization(.never)
@@ -1144,7 +1144,7 @@ private struct TeachSkillEditor: View {
         }
         if value.type == "choice" {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Choices (one per line)").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                Text("Choices (one per line)").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                 TextField("", text: input.choices, axis: .vertical)
                     .lineLimit(3...8)
                     .font(.system(size: 13))
@@ -1155,7 +1155,7 @@ private struct TeachSkillEditor: View {
         }
         Text(Self.typeHelp(value.type))
             .font(.system(size: 11))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -1199,7 +1199,7 @@ private struct TeachSkillEditor: View {
         HStack(spacing: 10) {
             Text(status)
                 .font(.system(size: 12))
-                .foregroundColor(blocked || problem != nil || saveFailed ? Theme.statusError : Color("TextTertiary"))
+                .foregroundColor(blocked || problem != nil || saveFailed ? Theme.statusError : Color.lookTertiary)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if dirty {
@@ -1262,7 +1262,7 @@ private struct TeachReplaySheet: View {
                 Section {
                     Text("Fill in the values for this run. The agent asks before any step that submits, pays, sends or deletes.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Section("Inputs") {
                     ForEach(skill.inputs) { input in
@@ -1308,7 +1308,7 @@ private struct TeachInputField: View {
             } else if input.isSecret {
                 Text("Not saved: the run stops and asks you when a step needs it.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             } else {
                 TextField(input.example.isEmpty ? input.name : input.example, text: $value)
                     .textInputAutocapitalization(.never)
@@ -1364,7 +1364,7 @@ private struct TeachScheduleSheet: View {
                 Section {
                     Text("Runs “\(skill.title)” as a turn in a bot’s chat, on this computer. You’ll find it in Automation Tasks.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Section("Runs as") {
                     Picker("Bot", selection: $botId) {
@@ -1449,7 +1449,7 @@ private struct TeachBadge: View {
             Text(text)
         }
         .font(.system(size: 11))
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
         .background(Capsule().fill(Color("FillNeutral")))
@@ -1520,7 +1520,7 @@ private struct TeachBanner: View {
                     .accessibilityLabel("Dismiss")
             }
         }
-        .foregroundColor(tone == .error ? Theme.statusError : Color("TextSecondary"))
+        .foregroundColor(tone == .error ? Theme.statusError : Color.lookSecondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous)

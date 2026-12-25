@@ -59,7 +59,7 @@ struct ArtifactsLibraryView: View {
     private var recentSearchesList: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Recent").font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
+                Text("Recent").font(.caption.weight(.semibold)).foregroundColor(Color.lookSecondary)
                 Spacer()
                 Button("Clear") { recentSearchesRaw = "" }.font(.caption.weight(.semibold))
             }
@@ -67,7 +67,7 @@ struct ArtifactsLibraryView: View {
             ForEach(recentSearches, id: \.self) { term in
                 Button { searchDraft = term } label: {
                     HStack {
-                        Image(systemName: "clock.arrow.circlepath").foregroundColor(Color("TextTertiary"))
+                        Image(systemName: "clock.arrow.circlepath").foregroundColor(Color.lookTertiary)
                         Text(term).foregroundColor(Color("TextPrimary"))
                         Spacer()
                     }
@@ -109,7 +109,7 @@ struct ArtifactsLibraryView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await store.reload() }
-                .background(Color("BgPrimary").ignoresSafeArea())
+                .lookTabPage()
                 .phoneTopSearch(active: $searching, query: $searchDraft, placeholder: "Search artifacts")
                 // The docked title sits between ☰ and the three-icon capsule.
                 .phoneToolbarDock(icons: 3)
@@ -337,7 +337,7 @@ struct ArtifactsLibraryView: View {
             Button(action: { notice = nil }) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
@@ -351,7 +351,7 @@ struct ArtifactsLibraryView: View {
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 13, weight: .medium))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
     }
 
     // MARK: - Make something new
@@ -629,7 +629,7 @@ struct ArtifactsLibraryView: View {
                 HStack(spacing: 8) {
                     Text("Showing \([store.archived ? "Archive" : nil, filterLabel].compactMap { $0 }.joined(separator: " · "))")
                         .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Button("Clear") {
                         store.archived = false
                         store.scope = .all
@@ -694,12 +694,12 @@ struct ArtifactsLibraryView: View {
                             .lineLimit(1)
                         Text(session.kind.label)
                             .font(.system(size: 12.5))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     Spacer(minLength: 0)
                     Text(libraryShortAgo(session.startedAt))
                         .font(.system(size: 12).monospacedDigit())
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 .padding(.leading, 12)
                 .frame(minHeight: 60)
@@ -711,7 +711,7 @@ struct ArtifactsLibraryView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -775,7 +775,7 @@ struct ArtifactsLibraryView: View {
             if store.isLoadingMore {
                 Text("Loading…")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -942,14 +942,14 @@ struct ArtifactsLibraryView: View {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 20))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             Text(title)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundColor(Color("TextPrimary"))
             Text(body)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             if let action {
                 Button(action: { action.1() }) {
@@ -1070,7 +1070,7 @@ private struct ArtifactLibraryCard: View {
         Menu { menuItems } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(Color("BgPanel").opacity(layout == .list ? 0 : 0.92)))
         }
@@ -1086,7 +1086,7 @@ private struct ArtifactLibraryCard: View {
     private var badge: some View {
         Text(kindLabel)
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color("BgPanel").opacity(0.92)))
@@ -1098,7 +1098,7 @@ private struct ArtifactLibraryCard: View {
             let name = summary.owner.name
             Text(String((name ?? "?").prefix(1)).uppercased())
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(Color("BorderSubtle")))
                 .accessibilityLabel(name.map { "Shared by \($0)" } ?? "Shared with you")
@@ -1117,7 +1117,7 @@ private struct ArtifactLibraryCard: View {
                     .lineLimit(2)
                 Text(ArtifactTileFilter.subtitle(kindLabel: kindLabel, edited: edited))
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -1151,7 +1151,7 @@ private struct ArtifactLibraryCard: View {
                 }
                 Text(edited)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
             }
             .padding(10)
@@ -1178,13 +1178,13 @@ struct ArtifactLibraryRow: View {
                     .lineLimit(1)
                 Text(metadata)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 58)
@@ -1280,7 +1280,7 @@ private struct ArtifactsIntroHero: View {
                             .overlay(thumb(i, progress: 1).padding(6))
                             .frame(height: 46)
                         Text(item.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(PolishTokens.ink).lineLimit(1)
-                        Text("\(item.1) · just now").font(.system(size: 9)).foregroundStyle(Color("TextTertiary")).lineLimit(1)
+                        Text("\(item.1) · just now").font(.system(size: 9)).foregroundStyle(Color.lookTertiary).lineLimit(1)
                     }
                     .opacity(shown > i ? 1 : 0)
                     .offset(y: shown > i ? 0 : 12)
@@ -1296,9 +1296,9 @@ private struct ArtifactsIntroHero: View {
 
     private func label(_ text: String, trailing: String?) -> some View {
         HStack {
-            Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(Color("TextSecondary"))
+            Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.lookSecondary)
             Spacer()
-            if let trailing { Text(trailing).font(.system(size: 10)).foregroundStyle(Color("TextSecondary")) }
+            if let trailing { Text(trailing).font(.system(size: 10)).foregroundStyle(Color.lookSecondary) }
         }
     }
 

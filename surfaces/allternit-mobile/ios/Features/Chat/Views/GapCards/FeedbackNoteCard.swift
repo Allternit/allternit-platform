@@ -31,7 +31,7 @@ struct FeedbackNoteCard: View {
                 Image(systemName: "note.text")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Feedback note")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             if !line.isEmpty {

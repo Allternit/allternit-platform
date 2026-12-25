@@ -29,7 +29,7 @@ struct DictationPanel: View {
             HStack(spacing: 10) {
                 Button("Cancel", action: onCancel)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(minHeight: 44)
                     .buttonStyle(.plain)
                 Spacer()

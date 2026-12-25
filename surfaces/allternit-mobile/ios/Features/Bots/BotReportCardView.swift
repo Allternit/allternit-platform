@@ -109,7 +109,7 @@ struct BotReportCardSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Report card · last \(days) days")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 14)
                 VStack(alignment: .leading, spacing: 0) { card }
                     .padding(14)
@@ -132,7 +132,7 @@ struct BotReportCardSection: View {
             HStack {
                 Text("Could not load the report card.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer(minLength: 8)
                 Button("Retry") { Task { await model.load(botId: bot.id, days: days) } }
                     .font(.system(size: 13, weight: .medium))
@@ -142,7 +142,7 @@ struct BotReportCardSection: View {
         case .ready(let data) where data.prs.opened == 0:
             Text("No pull requests yet. Bots that open PRs show their numbers here.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         case .ready(let data):
             statGrid([
                 ("PRs opened", String(data.prs.opened)),
@@ -166,7 +166,7 @@ struct BotReportCardSection: View {
                         Spacer(minLength: 8)
                         Text(BotReportCardRules.stateLabel(pr.state))
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color("BgPanel")))
@@ -189,7 +189,7 @@ struct BotReportCardSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stat.0.uppercased())
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     Text(stat.1)
                         .font(.system(size: 15, weight: .medium))
                         .monospacedDigit()

@@ -22,10 +22,10 @@ struct SecondOpinionCard: View {
                 Image(systemName: "checkmark.seal")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Second opinion")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 if let kind = gap.kind {
                     Text(kind == "plan" ? "on plan" : "on diff")
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 0)
                 if let verdictText {

@@ -21,7 +21,7 @@ struct VoiceControlRow: View {
                 Image(systemName: "waveform")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Voice")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             if !line.isEmpty {

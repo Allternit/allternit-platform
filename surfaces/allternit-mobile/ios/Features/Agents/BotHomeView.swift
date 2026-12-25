@@ -228,7 +228,7 @@ struct BotHomeView: View {
 
                 Text(tagline)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
             }
 
@@ -364,7 +364,7 @@ struct BotHomeView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(sessionsError)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Button("Retry") {
                             Task { await loadSessions() }
                         }
@@ -393,13 +393,13 @@ struct BotHomeView: View {
         VStack(spacing: 8) {
             Image(systemName: "message")
                 .font(.system(size: 28))
-                .foregroundColor(Color("TextSecondary").opacity(0.6))
+                .foregroundColor(Color.lookSecondary.opacity(0.6))
             Text("No tasks yet")
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(Color("TextPrimary"))
             Text("Delegate a task to this bot and it will run in its workspace or sandbox.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             Button {
                 isTaskComposerPresented = true
@@ -423,7 +423,7 @@ struct BotHomeView: View {
         case "waiting": return .orange
         case "working": return .blue
         case "resolved": return .green
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 
@@ -443,18 +443,18 @@ struct BotHomeView: View {
                         .lineLimit(1)
                     Text([thread.statusLine ?? thread.status, relativeTime(thread.lastActivityAt)].joined(separator: " · "))
                         .font(.caption)
-                        .foregroundColor(thread.group == "waiting" ? .orange : Color("TextSecondary"))
+                        .foregroundColor(thread.group == "waiting" ? .orange : Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 if let p = thread.progressLabel {
                     Text(p)
                         .font(.caption.monospacedDigit())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.vertical, 10)
             .contentShape(Rectangle())
@@ -484,14 +484,14 @@ struct BotHomeView: View {
 
                     Text("\(session.messageCount) message\(session.messageCount == 1 ? "" : "s") · \(relativeTime(session.updatedAt))")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
 
                 Spacer()
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.vertical, 10)
             .contentShape(Rectangle())
@@ -507,7 +507,7 @@ struct BotHomeView: View {
                 HStack {
                     Text("\(botArtifacts.count) saved")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Spacer()
                     if !botArtifacts.isEmpty {
                         Button("View library") {
@@ -522,7 +522,7 @@ struct BotHomeView: View {
                 if botArtifacts.isEmpty {
                     Text("Artifacts produced by this bot in chat will appear here.")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 4)
                 } else {
                     VStack(spacing: 0) {
@@ -546,14 +546,14 @@ struct BotHomeView: View {
                                             .lineLimit(1)
                                         Text(saved.record.fileType.uppercased())
                                             .font(.caption)
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                     }
 
                                     Spacer()
 
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                                 .padding(.vertical, 10)
                                 .contentShape(Rectangle())
@@ -584,7 +584,7 @@ struct BotHomeView: View {
                     } else {
                         Text("\(automationTotal) scheduled")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     Button("View all") {
@@ -598,7 +598,7 @@ struct BotHomeView: View {
                 if automationTotal == 0 && !automationLoading {
                     Text("No cron jobs, routines, or loops for this bot yet.")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 4)
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -621,7 +621,7 @@ struct BotHomeView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .textCase(.uppercase)
                 .tracking(0.5)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
@@ -656,7 +656,7 @@ struct BotHomeView: View {
                 if agent.connectorBindings.isEmpty {
                     Text("None")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
 
@@ -689,7 +689,7 @@ struct BotHomeView: View {
             if agent.secretRefs.isEmpty {
                 Text("No secrets declared.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             } else {
                 VStack(spacing: 6) {
                     ForEach(agent.secretRefs) { secret in
@@ -701,11 +701,11 @@ struct BotHomeView: View {
                             if secret.vaultRef != nil {
                                 Text(masked(secret.vaultRef!))
                                     .font(.caption.monospaced())
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             } else {
                                 Text(secret.required ? "Required" : "Not set")
                                     .font(.caption)
-                                    .foregroundColor(secret.required ? Theme.statusWarning : Color("TextSecondary"))
+                                    .foregroundColor(secret.required ? Theme.statusWarning : Color.lookSecondary)
                             }
                         }
                     }
@@ -727,7 +727,7 @@ struct BotHomeView: View {
                 } else {
                     Text("\(webhookCount)")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
 
@@ -738,11 +738,11 @@ struct BotHomeView: View {
                 HStack {
                     Text(webhookCount == 0 ? "No org subscriptions" : "Manage org subscriptions")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .buttonStyle(.plain)
@@ -758,7 +758,7 @@ struct BotHomeView: View {
                 Spacer()
                 Text(agent.vmOperator?.enabled == true ? "Enabled" : "Disabled")
                     .font(.caption)
-                    .foregroundColor(agent.vmOperator?.enabled == true ? Theme.statusSuccess : Color("TextSecondary"))
+                    .foregroundColor(agent.vmOperator?.enabled == true ? Theme.statusSuccess : Color.lookSecondary)
             }
 
             if let vm = agent.vmOperator, vm.enabled {
@@ -783,12 +783,12 @@ struct BotHomeView: View {
                 if let resources = resourcesLabel(vm.resources) {
                     Text(resources)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             } else {
                 Text("Enable a virtual computer to let this bot run tasks inside an isolated sandbox.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -835,12 +835,12 @@ struct BotHomeView: View {
                              ? "VNC is enabled, but no viewer URL was returned by the runtime."
                              : "The virtual computer is enabled. VNC preview is turned off.")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 } else {
                     Text("Turn on the virtual computer in Runtime to stream the bot's desktop.")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }
@@ -941,12 +941,12 @@ struct BotHomeView: View {
 
             Text(value)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
 
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
@@ -988,7 +988,7 @@ struct BotHomeView: View {
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.trailing)
         }
     }
@@ -1009,7 +1009,7 @@ struct BotHomeView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Quick start")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         FlowLayout(spacing: 8) {
                             ForEach(starterPrompts, id: \.self) { prompt in
                                 Button(action: {
@@ -1046,7 +1046,7 @@ struct BotHomeView: View {
                     if taskInput.isEmpty {
                         Text("Describe the task you want this bot to run…")
                             .font(.body)
-                            .foregroundColor(Color("TextSecondary").opacity(0.7))
+                            .foregroundColor(Color.lookSecondary.opacity(0.7))
                             .padding(20)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -1280,7 +1280,7 @@ struct StatTile: View {
                     .font(.system(size: 10, weight: .semibold))
                     .textCase(.uppercase)
                     .tracking(0.5)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Text("\(value)")
                     .font(.system(size: 24, weight: .medium))
                     .foregroundColor(warning ? Theme.statusWarning : Color("TextPrimary"))
@@ -1342,7 +1342,7 @@ struct BotBadge: View {
         case .filled:
             return color ?? Color("AccentPrimary")
         case .subdued:
-            return Color("TextSecondary")
+            return Color.lookSecondary
         case .accent:
             return Color("AccentPrimary")
         case .warning:

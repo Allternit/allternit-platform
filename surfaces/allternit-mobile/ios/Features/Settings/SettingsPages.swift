@@ -426,6 +426,8 @@ struct ResponseStyleSettingsPage: View {
 struct GeneralSettingsPage: View {
     @ObservedObject private var appearance = AppearanceStore.shared
     @ObservedObject private var settings = SettingsStore.shared
+    @EnvironmentObject private var modeStore: AppModeStore
+    @State private var showsCustomize = false
 
     var body: some View {
         PhoneSettingsPage(title: "General") {
@@ -465,12 +467,13 @@ struct GeneralSettingsPage: View {
                               detail: "Turn off animation in streaming responses and other interface elements",
                               isOn: $appearance.reduceMotion)
 
-            // Behind bot chats, group chats and (when on) Code mode. A look
-            // picked on a bot, a room or a Code workspace stays there.
-            SettingsSectionHeading(text: "Background")
-                .padding(.top, 16)
-            StageBackgroundSettingsSection()
-                .padding(.bottom, 8)
+            // The Customize sheet: Look, Sidebar, and the page behind Settings.
+            SettingsLabeledRow(title: "Customize", detail: "Wallpaper, sidebar and the open page") {
+                Button("Open") { showsCustomize = true }
+                    .font(.system(size: 15))
+                    .foregroundColor(Color("TextPrimary"))
+                    .accessibilityLabel("Open Customize")
+            }
 
             SettingsSectionHeading(text: "Composer")
                 .padding(.top, 16)
@@ -478,6 +481,7 @@ struct GeneralSettingsPage: View {
                               detail: "Automatically save your work",
                               isOn: $settings.autoSave)
         }
+        .sheet(isPresented: $showsCustomize) { CustomizePanel(target: .front(modeStore.shellMode)) }
     }
 }
 

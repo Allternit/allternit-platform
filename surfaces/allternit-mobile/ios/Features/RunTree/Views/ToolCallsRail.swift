@@ -114,7 +114,7 @@ struct ToolCallsRail: View {
                     if window.count < shown.count {
                         Text("+\(shown.count - window.count) earlier")
                             .font(.caption2)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .padding(.leading, 18)
                             .padding(.vertical, 2)
                     }
@@ -160,17 +160,17 @@ struct ToolCallsRail: View {
             if #available(iOS 17, *) {
                 Image(systemName: symbol)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .symbolEffect(.pulse, options: .repeating, isActive: running)
             } else {
                 Image(systemName: symbol)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if done && !running {
                 Image(systemName: "checkmark")
                     .font(.system(size: 7, weight: .bold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
     }
@@ -188,13 +188,13 @@ struct ToolCallsRail: View {
 
             Text(headerText(count: count, failed: failed, waiting: waiting, elapsed: elapsed))
                 .font(.caption.weight(.medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
 
             if !isStreaming {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
         }
@@ -241,12 +241,12 @@ struct ToolCallsRail: View {
                     if let elapsed = call.elapsed(now: now), call.state != .running || elapsed >= 1 {
                         Text(RunFormat.duration(elapsed))
                             .font(.caption2.monospacedDigit())
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     if let receipt = call.receiptLabel {
                         Text(receipt)
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Capsule().fill(Color("FillNeutral")))
                             .accessibilityLabel("Delivery: \(receipt)")
@@ -312,7 +312,7 @@ struct ToolCallsRail: View {
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(width: 18, height: 18)
@@ -322,7 +322,7 @@ struct ToolCallsRail: View {
     private func rowWords(_ summary: ToolDescription) -> some View {
         (Text(summary.verb).foregroundColor(Color("TextPrimary"))
          + Text(summary.detail.isEmpty ? "" : (summary.subagent != nil ? " · " : " ") + summary.detail)
-            .foregroundColor(Color("TextSecondary")))
+            .foregroundColor(Color.lookSecondary))
             .font(.caption)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -338,7 +338,7 @@ struct ToolCallsRail: View {
         case .done:
             Image(systemName: "checkmark")
                 .font(.system(size: 10, weight: .bold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 14, height: 14)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
@@ -356,18 +356,18 @@ struct ToolCallsRail: View {
             .prefix(6)
         return VStack(alignment: .leading, spacing: 2) {
             if let title = call.title, !title.isEmpty {
-                Text(title).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(title).font(.caption).foregroundColor(Color.lookSecondary)
             }
             ForEach(Array(fields), id: \.key) { field in
                 Text("\(field.key): \(field.value)")
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(3)
             }
             if fields.isEmpty && (call.title ?? "").isEmpty {
                 Text(call.toolName)
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .padding(8)
@@ -397,7 +397,7 @@ struct ToolCallsRail: View {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }

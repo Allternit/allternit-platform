@@ -613,7 +613,7 @@ private struct MadeList: View {
                     Button { m.open?() } label: {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(m.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(m.kind).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                            Text(m.kind).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                         }
                         .foregroundColor(Color("TextPrimary"))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -1057,7 +1057,7 @@ struct ProjectDashboardView: View {
                             Button { w.open?() } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(w.title).font(.system(size: 14, weight: .semibold)).multilineTextAlignment(.leading)
-                                    if let owner = w.owner { Text(owner).font(.system(size: 12.5)).foregroundColor(Color("TextSecondary")) }
+                                    if let owner = w.owner { Text(owner).font(.system(size: 12.5)).foregroundColor(Color.lookSecondary) }
                                 }
                                 .foregroundColor(Color("TextPrimary"))
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

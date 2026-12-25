@@ -45,7 +45,7 @@ struct BadgePop: View {
 
     private var onColor: Color { tone == .success ? Theme.statusSuccess : Color("AccentPrimary") }
     private var markColor: Color { tone == .success ? .white : Color("BgPrimary") }
-    private var grey: Color { Color("TextTertiary").opacity(0.35) }
+    private var grey: Color { Color.lookTertiary.opacity(0.35) }
 
     // MARK: Geometry
 

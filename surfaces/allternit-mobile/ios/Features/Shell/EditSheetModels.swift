@@ -1,22 +1,10 @@
 import SwiftUI
 
-/// One Edit sheet (Eoj 12-07; web `EditSheet` in allternit-ai). The tab an entry point opens on.
-enum EditTab: String, CaseIterable, Identifiable {
-    case rail, widgets, dock, modes, recents
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .rail: return "Rail"
-        case .widgets: return "Widgets"
-        case .dock: return "Dock"
-        case .modes: return "Modes"
-        case .recents: return "Recents"
-        }
-    }
-}
-
 /// Views added straight to the drawer as plain rows (not into a section). Same key and JSON as web
 /// `SHELL_KEYS.railViews` (`allternit:rail:views`), device-local.
+///
+/// Each mode's own layout is a web `ModeLayout` in `allternit:rail:mode-layouts`. `views` holds every tab,
+/// top ones first; `bottom` says which of them sit at the bottom. Fields this build does not know stay as saved.
 @MainActor
 final class RailViewsStore: ObservableObject {
     static let shared = RailViewsStore()
@@ -46,15 +34,16 @@ final class RailViewsStore: ObservableObject {
         if let list = layouts[Self.scope(mode)]?["views"] as? [String] { return Self.validViews(list) }
         return mode == .bots ? [] : views
     }
-    func toggle(_ id: String, in mode: ShellMode) {
-        guard ShellIA.aciViewIds.contains(id) else { return }
-        let now = views(for: mode)
-        set("views", now.contains(id) ? now.filter { $0 != id } : now + [id], in: mode)
+    /// A mode's tabs in their two groups (Home, Code and Bots; ACI's are ACIHomeStore.tabs).
+    func tabs(for mode: ShellMode) -> SidebarTabs {
+        SidebarTabs(views(for: mode), bottom: layouts[Self.scope(mode)]?["bottom"] as? [String] ?? [])
     }
-    func move(fromOffsets source: IndexSet, toOffset destination: Int, in mode: ShellMode) {
-        var ids = views(for: mode)
-        ids.move(fromOffsets: source, toOffset: destination)
-        set("views", ids, in: mode)
+    func setTabs(_ tabs: SidebarTabs, in mode: ShellMode) {
+        var layout = layouts[Self.scope(mode)] ?? [:]
+        layout["views"] = Self.validViews(tabs.all)
+        layout["bottom"] = tabs.bottom.isEmpty ? nil : tabs.bottom
+        layouts[Self.scope(mode)] = layout
+        saveLayouts()
     }
     func recentsCount(for mode: ShellMode) -> Int {
         let value = layouts[Self.scope(mode)]?["recentsCount"] as? Int
@@ -76,6 +65,7 @@ final class RailViewsStore: ObservableObject {
     func reset(_ mode: ShellMode) {
         var layout = layouts[Self.scope(mode)] ?? [:]
         layout["views"] = [String]()
+        layout["bottom"] = nil
         layout["recentsCount"] = RailRecentsPrefs.defaultCount
         layout["recentsMore"] = true
         layout["recentsSeeAll"] = true
@@ -103,9 +93,51 @@ final class RailViewsStore: ObservableObject {
     }
 }
 
+/// The tabs of one drawer: a top group and a bottom one (web `splitTabs`, `moveTab`, `addTab`, `removeTab`).
+struct SidebarTabs: Equatable {
+    var top: [String]
+    var bottom: [String]
+
+    /// `bottom` ids that are not visible tabs are ignored.
+    init(_ visible: [String], bottom saved: [String]) {
+        top = visible.filter { !saved.contains($0) }
+        bottom = visible.filter(saved.contains)
+    }
+
+    /// Every tab in order, top ones first. The ACI dock and ACI home follow it.
+    var all: [String] { top + bottom }
+
+    /// A new tab goes to the end of the top group.
+    mutating func add(_ id: String) { if !all.contains(id) { top.append(id) } }
+    mutating func remove(_ id: String) {
+        top.removeAll { $0 == id }
+        bottom.removeAll { $0 == id }
+    }
+    /// To the end of the other group.
+    mutating func flip(_ id: String) {
+        guard all.contains(id) else { return }
+        let low = bottom.contains(id)
+        remove(id)
+        if low { top.append(id) } else { bottom.append(id) }
+    }
+
+    /// The row between the two groups in the editor's one list.
+    static let split = "|"
+    var rows: [String] { top + [Self.split] + bottom }
+    /// A drag in that list; dropped past the split, a tab changes group.
+    mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var list = rows
+        list.move(fromOffsets: source, toOffset: destination)
+        guard let at = list.firstIndex(of: Self.split) else { return }
+        top = Array(list[..<at])
+        bottom = Array(list[(at + 1)...])
+    }
+}
+
 /// The mode switcher: order, hidden modes, and where it shows. Same key and JSON as web
 /// `SHELL_KEYS.modes` (`allternit:rail:modes`, ids `chat` / `code` / `bot` / `browser`). Default: rail on, composer off.
-/// One place always stays on and the last mode cannot be hidden.
+/// One place always stays on and the last mode cannot be hidden. `hidden` counts only with `hideSet: true`, which
+/// the hide control writes; a list saved before that control is ignored. Unknown fields stay as saved.
 @MainActor
 final class ModesPrefs: ObservableObject {
     static let shared = ModesPrefs()
@@ -118,6 +150,9 @@ final class ModesPrefs: ObservableObject {
     @Published private(set) var inRail: Bool
     /// The orb on the composer line and ACI home's bottom bar.
     @Published private(set) var inComposer: Bool
+    private var hideSet: Bool
+    /// As read, so a save keeps what this build does not know.
+    private var saved: [String: Any]
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -128,9 +163,12 @@ final class ModesPrefs: ObservableObject {
             var seen = Set<ShellMode>()
             return ((v as? [String]) ?? []).compactMap(Self.mode(web:)).filter { seen.insert($0).inserted }
         }
-        let saved = modes(obj["order"])
-        order = saved + Self.all.filter { !saved.contains($0) }
-        hidden = [] // All four modes stay reachable; the editor changes placement only.
+        saved = obj
+        let kept = modes(obj["order"])
+        order = kept + Self.all.filter { !kept.contains($0) }
+        hideSet = (obj["hideSet"] as? Bool) == true
+        let off = hideSet ? modes(obj["hidden"]) : []
+        hidden = off.count < Self.all.count ? off : []
         let rail = (obj["inRail"] as? Bool) ?? true
         let composer = (obj["inComposer"] as? Bool) ?? false
         inRail = rail || !composer
@@ -140,12 +178,23 @@ final class ModesPrefs: ObservableObject {
     var shown: [ShellMode] { order.filter { !hidden.contains($0) } }
     func shows(inRail rail: Bool) -> Bool { rail ? inRail : inComposer }
 
-    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
-        order.move(fromOffsets: source, toOffset: destination)
+    /// True when `m` can be hidden: the last shown mode cannot.
+    func canHide(_ m: ShellMode) -> Bool { shown != [m] }
+    func toggleHidden(_ m: ShellMode) {
+        if let i = hidden.firstIndex(of: m) {
+            hidden.remove(at: i)
+        } else {
+            guard shown.count > 1 else { return }
+            hidden.append(m)
+        }
+        hideSet = true
         save()
     }
-    func toggleHidden(_ m: ShellMode) {
-        if let i = hidden.firstIndex(of: m) { hidden.remove(at: i) } else if shown.count > 1 { hidden.append(m) }
+    /// To the place of `other` in the switcher.
+    func move(_ m: ShellMode, to other: ShellMode) {
+        guard m != other, let from = order.firstIndex(of: m), let to = order.firstIndex(of: other) else { return }
+        order.remove(at: from)
+        order.insert(m, at: to)
         save()
     }
     func setInRail(_ on: Bool) { guard on || inComposer else { return }; inRail = on; save() }
@@ -155,7 +204,13 @@ final class ModesPrefs: ObservableObject {
     private static func mode(web id: String) -> ShellMode? { ["chat": ShellMode.home, "code": .code, "bot": .bots, "browser": .aci][id] }
     private static func web(_ m: ShellMode) -> String { m == .home ? "chat" : m == .bots ? "bot" : m == .aci ? "browser" : m.rawValue }
     private func save() {
-        let obj: [String: Any] = ["order": order.map(Self.web), "hidden": hidden.map(Self.web), "inRail": inRail, "inComposer": inComposer]
+        var obj = saved
+        obj["order"] = order.map(Self.web)
+        obj["hidden"] = hidden.map(Self.web)
+        obj["inRail"] = inRail
+        obj["inComposer"] = inComposer
+        if hideSet { obj["hideSet"] = true }
+        saved = obj
         if let data = try? JSONSerialization.data(withJSONObject: obj), let text = String(data: data, encoding: .utf8) {
             defaults.set(text, forKey: Self.key)
         }

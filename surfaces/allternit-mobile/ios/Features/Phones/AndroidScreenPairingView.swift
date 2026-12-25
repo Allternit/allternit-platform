@@ -162,7 +162,7 @@ struct AndroidScreenPairingView: View {
                     .accessibilityAddTraits(.isHeader)
                 Text("See and tap your Android from any device.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 content
             }
             .padding(20)
@@ -183,12 +183,12 @@ struct AndroidScreenPairingView: View {
     @ViewBuilder private var content: some View {
         switch lane {
         case .checking:
-            HStack(spacing: 8) { ProgressView(); Text("Checking your computer…").font(.system(size: 14)).foregroundColor(Color("TextSecondary")) }
+            HStack(spacing: 8) { ProgressView(); Text("Checking your computer…").font(.system(size: 14)).foregroundColor(Color.lookSecondary) }
         case .ready(let runtimeId, let runtimeName):
             steps(runtimeId: runtimeId, runtimeName: runtimeName)
         default:
             VStack(alignment: .leading, spacing: 10) {
-                Text(laneText).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text(laneText).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 if lane != .signedOut { ACIPillButton(title: "Check again") { Task { await check() } } }
             }
         }
@@ -371,6 +371,6 @@ struct AndroidScreenPairingView: View {
 
 private extension Text {
     func bodyText() -> some View {
-        self.font(.system(size: 13)).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+        self.font(.system(size: 13)).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -78,7 +78,7 @@ struct CoworkSessionWorkspaceView: View {
             Button(action: { dismiss() }) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())
@@ -93,7 +93,7 @@ struct CoworkSessionWorkspaceView: View {
 
                 Text("Cowork")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
 
             Spacer()
@@ -101,7 +101,7 @@ struct CoworkSessionWorkspaceView: View {
             Button(action: { withAnimation { isProgressPanelVisible.toggle() } }) {
                 Image(systemName: isProgressPanelVisible ? "sidebar.right" : "sidebar.right.fill")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())

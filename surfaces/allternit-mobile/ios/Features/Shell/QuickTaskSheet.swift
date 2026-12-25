@@ -36,7 +36,7 @@ struct QuickTaskSheet: View {
                         .accessibilityIdentifier("quickTaskInput")
                     Text("Starts a new chat in the background. You can keep doing what you were doing.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -76,17 +76,17 @@ struct QuickTaskSheet: View {
                 switch run.status {
                 case .starting:
                     ProgressView().controlSize(.small)
-                    Text("Starting…").foregroundColor(Color("TextSecondary"))
+                    Text("Starting…").foregroundColor(Color.lookSecondary)
                 case .running:
                     ProgressView().controlSize(.small)
-                    Text("Working").foregroundColor(Color("TextSecondary"))
+                    Text("Working").foregroundColor(Color.lookSecondary)
                 case .finished:
                     Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.statusSuccess)
-                    Text("Done").foregroundColor(Color("TextSecondary"))
+                    Text("Done").foregroundColor(Color.lookSecondary)
                 case .failed(let message):
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.statusError)
                     Text(FriendlyErrorMessage.from(message))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(3)
                 }
             }

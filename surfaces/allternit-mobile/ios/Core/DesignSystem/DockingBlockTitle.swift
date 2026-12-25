@@ -330,6 +330,10 @@ struct DockingTitleScrollView<Content: View>: View {
     fileprivate var listGrouped = false
     @ViewBuilder var content: () -> Content
 
+    /// A tab's first page with a Look drawn: the wallpaper shows through.
+    @Environment(\.lookTabRoot) private var lookTabRoot
+    @Environment(\.activeLook) private var activeLook
+    private var showsBackdrop: Bool { options.showsBackdrop || (lookTabRoot && activeLook != nil) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
     @State private var baseline: CGFloat?
@@ -478,7 +482,7 @@ struct DockingTitleScrollView<Content: View>: View {
                         }
                     }
                     .modifier(DockBackdropFade(
-                        enabled: options.showsBackdrop,
+                        enabled: showsBackdrop,
                         clearEnd: backdropClearEnd(f: f, safeTop: safeTop, layerTop: geo.frame(in: .global).minY - safeTop),
                         fade: backdropFadeHeight(f: f)))
 
@@ -487,7 +491,7 @@ struct DockingTitleScrollView<Content: View>: View {
                 restRow(width: geo.size.width, safeTop: safeTop,
                         layerTop: geo.frame(in: .global).minY - safeTop)
             }
-            .background((options.showsBackdrop ? Color.clear : Color("BgPrimary")).ignoresSafeArea())
+            .background((showsBackdrop ? Color.clear : Color("BgPrimary")).ignoresSafeArea())
             .preference(key: ScrollOffsetKey.self, value: max(0, offset))
         }
         .onChange(of: dockingStarted) { _, started in options.onDocking?(started) }
@@ -534,7 +538,7 @@ struct DockingTitleScrollView<Content: View>: View {
             if let line = description ?? subtitle {
                 Text(line)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .lineSpacing(3)
                     .padding(.bottom, 14)
                     .dockDescription(frame: f)
@@ -673,7 +677,7 @@ struct DockingTitleScrollView<Content: View>: View {
         ZStack(alignment: .topLeading) {
             // Over a backdrop (`DockPageOptions.showsBackdrop`) the page is
             // faded under the bar and the band instead (DockBackdropFade).
-            if !options.showsBackdrop {
+            if !showsBackdrop {
                 // The bar's fill: content scrolling under the (transparent) bar
                 // stays hidden behind the docked title. An overlay header (‹ and
                 // the capsule, drawn above the page) gets the same fill over the
@@ -717,7 +721,7 @@ struct DockingTitleScrollView<Content: View>: View {
                 let dx = DockMath.dockX(leadEnd: leadEndForMath)
                 Text(sub)
                     .font(.system(size: PolishTokens.dockSubSize))
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .lineLimit(1)
                     .fixedSize()
                     .padding(rtl ? .trailing : .leading, dx)

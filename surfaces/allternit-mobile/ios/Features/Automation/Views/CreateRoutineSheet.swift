@@ -44,7 +44,7 @@ struct CreateRoutineSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -92,7 +92,7 @@ struct CreateRoutineSheet: View {
                         .onSubmit { if canCreate { create() } }
                         Text("A routine can also be run manually — trigger and schedule are both optional.")
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
 
                     // Day-of-week toggles supplementing the cron expression —
@@ -104,7 +104,7 @@ struct CreateRoutineSheet: View {
                         Text("Days of week")
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         DayOfWeekSelector(
                             selectedDays: CronDays.parseCronDays(schedule),
                             onChange: { days in
@@ -116,7 +116,7 @@ struct CreateRoutineSheet: View {
                     Button(action: create) {
                         Text("Create routine")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextSecondary"))
+                            .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 48)
                             .background(canCreate ? Color("AccentPrimary") : Color("BgSecondary"))
@@ -143,7 +143,7 @@ struct CreateRoutineSheet: View {
             Text("Steps (optional)")
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             ForEach(stepCommands.indices, id: \.self) { index in
                 HStack(spacing: 8) {
@@ -171,7 +171,7 @@ struct CreateRoutineSheet: View {
                         Button(action: { removeStep(at: index) }) {
                             Image(systemName: "minus.circle.fill")
                                 .font(.system(size: 18))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
@@ -220,7 +220,7 @@ struct CreateRoutineSheet: View {
             Text(label)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField(placeholder, text: text)
                 .font(.subheadline)
                 .foregroundColor(Color("TextPrimary"))

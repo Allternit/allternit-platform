@@ -99,13 +99,13 @@ struct VendorConnectView: View {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(p.name).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary"))
-                                    Text(p.offers).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                                    Text(p.offers).font(.caption).foregroundColor(Color.lookSecondary).lineLimit(2)
                                     Text(p.isConnected ? "Connected · \(p.bots.count) bot\(p.bots.count == 1 ? "" : "s")" : p.signInText)
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundColor(p.isConnected ? Theme.statusSuccess : Color("TextSecondary"))
+                                        .foregroundColor(p.isConnected ? Theme.statusSuccess : Color.lookSecondary)
                                 }
                                 Spacer(minLength: 8)
-                                Image(systemName: "chevron.right").font(.caption).foregroundColor(Color("TextSecondary"))
+                                Image(systemName: "chevron.right").font(.caption).foregroundColor(Color.lookSecondary)
                             }
                             .contentShape(Rectangle())
                         }
@@ -117,7 +117,7 @@ struct VendorConnectView: View {
             } else {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Loading…").foregroundColor(Color("TextSecondary"))
+                    Text("Loading…").foregroundColor(Color.lookSecondary)
                 }
             }
         }
@@ -170,10 +170,10 @@ struct VendorProductView: View {
     var body: some View {
         List {
             Section {
-                Text(product.offers).font(.subheadline).foregroundColor(Color("TextSecondary"))
+                Text(product.offers).font(.subheadline).foregroundColor(Color.lookSecondary)
                 if !product.verifiedLive {
                     Label("Not yet verified live — no real account has been run through this connection yet.", systemImage: "info.circle")
-                        .font(.caption).foregroundColor(Color("TextSecondary"))
+                        .font(.caption).foregroundColor(Color.lookSecondary)
                 }
             }
             if let r = model.result {
@@ -187,18 +187,18 @@ struct VendorProductView: View {
                         Text(r.status == "needs_sign_in"
                              ? "A \(product.name) window is open on your computer. Sign in there; this checks again on its own."
                              : r.message)
-                            .font(.footnote).foregroundColor(Color("TextSecondary"))
+                            .font(.footnote).foregroundColor(Color.lookSecondary)
                     }
                     if r.status != "ready" {
                         ForEach(Array(r.steps.enumerated()), id: \.offset) { i, s in
-                            Text("\(i + 1). \(s)").font(.footnote).foregroundColor(Color("TextSecondary"))
+                            Text("\(i + 1). \(s)").font(.footnote).foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
             }
             if let consent = model.consent {
                 Section("Before you connect") {
-                    Text(consent).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(consent).font(.footnote).foregroundColor(Color.lookSecondary)
                 }
             }
             if !model.extras.isEmpty {
@@ -216,7 +216,7 @@ struct VendorProductView: View {
             if !model.bots.isEmpty {
                 Section("Bots") {
                     ForEach(model.bots, id: \.botId) { b in Label(b.name, systemImage: "person.crop.circle") }
-                    if let mainNote { Text(mainNote).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                    if let mainNote { Text(mainNote).font(.footnote).foregroundColor(Color.lookSecondary) }
                 }
             }
             if offerMain && !model.connected {

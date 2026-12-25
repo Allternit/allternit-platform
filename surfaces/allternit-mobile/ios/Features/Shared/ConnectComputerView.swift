@@ -52,7 +52,7 @@ struct ConnectComputerSheet: View {
                     } else {
                         Text("Open Allternit Desktop on your Mac or PC and sign in with this account, or start your Allternit cloud computer. It shows up here when it's online.")
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .listRowBackground(Color("BgPanel"))
                     }
                 }
@@ -63,7 +63,7 @@ struct ConnectComputerSheet: View {
                     if relay.isLoading && relay.devices.isEmpty && relay.availability == .unknown {
                         HStack {
                             ProgressView()
-                            Text("Loading…").foregroundColor(Color("TextSecondary"))
+                            Text("Loading…").foregroundColor(Color.lookSecondary)
                         }
                         .listRowBackground(Color("BgPanel"))
                     } else if let error = relay.lastError, relay.devices.isEmpty {
@@ -72,14 +72,14 @@ struct ConnectComputerSheet: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text(error)
                                 .font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .listRowBackground(Color("BgPanel"))
                     } else if relay.devices.isEmpty {
                         VStack(spacing: 8) {
                             EmptyArt(kind: .connectScene, size: .panel)
                             Text("No computers yet.")
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color("BgPanel"))
@@ -121,7 +121,7 @@ struct ConnectComputerSheet: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text(relay.activeDevice.map { "Using \($0.displayName)" } ?? "Your default computer, else the first online one")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer()
                 if relay.selectedRuntimeId == nil {
@@ -138,7 +138,7 @@ struct ConnectComputerSheet: View {
         Button(action: { relay.select(device.id) }) {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(device.isOnline ? Theme.statusSuccess : (device.isWakeable ? Theme.statusWarning : Color("TextSecondary").opacity(0.4)))
+                    .fill(device.isOnline ? Theme.statusSuccess : (device.isWakeable ? Theme.statusWarning : Color.lookSecondary.opacity(0.4)))
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -146,7 +146,7 @@ struct ConnectComputerSheet: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text(statusLine(device))
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer()
                 if relay.selectedRuntimeId == device.id {
@@ -264,7 +264,7 @@ struct ComputerConnectPanel: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Open Allternit Desktop on your computer and sign in with this account. Signing in pairs it, so there is no code to type.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Link(destination: ComputerPairing.desktopDownloadURL) {
                         HStack(spacing: 4) {
@@ -282,7 +282,7 @@ struct ComputerConnectPanel: View {
 
             Text("or")
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(maxWidth: .infinity)
 
             VStack(alignment: .leading, spacing: 8) {
@@ -292,7 +292,7 @@ struct ComputerConnectPanel: View {
                 terminalCard
                 (Text("In a terminal on your computer, run ") + Text(command).font(.system(size: 12, design: .monospaced)).foregroundColor(Color("TextPrimary")))
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
             }
@@ -302,7 +302,7 @@ struct ComputerConnectPanel: View {
                     ProgressView().controlSize(.small)
                     Text("Waiting for your computer…")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .frame(maxWidth: .infinity)
             }

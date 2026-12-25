@@ -45,7 +45,7 @@ struct ModelsTabView: View {
                         OnThisIPhoneView(onBrowse: { segment = .catalog }, onRun: openChat, top: AnyView(segmentPicker))
                     }
                 }
-                .background(Color("BgPrimary").ignoresSafeArea())
+                .lookTabPage()
                 // The docked title sits between the menu button and the three-icon capsule.
                 .phoneToolbarDock(icons: 3)
                 .toolbar {
@@ -230,7 +230,7 @@ struct FreeweightsCatalogView: View {
             more(total: ids.count, shown: shown.count)
             if let age = store.staleAge {
                 Text("Offline copy from \(FreeweightsSection.ageText(age)). Pull to refresh.")
-                    .font(.caption).foregroundColor(Color("TextSecondary"))
+                    .font(.caption).foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -238,7 +238,7 @@ struct FreeweightsCatalogView: View {
     private var budgetLine: some View {
         Text("This iPhone can give a model up to \(FwText.deviceSize(rt.budget.fastBytes)) of memory.")
             .font(.system(size: 12))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
     }
 
     private func faceModel(_ id: String, _ fit: FitResult) -> FwFaceModel {
@@ -287,11 +287,11 @@ struct FreeweightsCatalogView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(m.name).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text([FwText.params(m.params).map { "\($0) params" }, id.split(separator: "/").first.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color.lookSecondary).lineLimit(1)
                     FitLabel(fit: fit)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(Color.lookTertiary)
             }
             .padding(.vertical, 8)
             .contentShape(Rectangle())
@@ -360,7 +360,7 @@ struct OnThisIPhoneView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(l.install.map { short($0.modelId) } ?? "Apple Intelligence").font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
-                        Text(runningDetail(l)).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        Text(runningDetail(l)).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     Button("Stop") { Task { await rt.unload(reason: "stopped by user") } }.buttonStyle(.borderless)
@@ -373,7 +373,7 @@ struct OnThisIPhoneView: View {
                 Text(rt.loaded == nil
                      ? "Nothing is loaded. Allternit can give a model up to \(FwText.deviceSize(rt.budget.fastBytes)) of memory on this iPhone."
                      : "\(FwText.deviceSize(used)) of \(FwText.deviceSize(rt.budget.fastBytes)) this app can use for models")
-                    .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 2)
@@ -396,11 +396,11 @@ struct OnThisIPhoneView: View {
         Section("Engines") {
             ForEach(rt.runtimes) { r in
                 HStack {
-                    Circle().fill(r.state == .ready ? Theme.statusSuccess : r.state == .off ? Theme.statusWarning : Color("TextTertiary"))
+                    Circle().fill(r.state == .ready ? Theme.statusSuccess : r.state == .off ? Theme.statusWarning : Color.lookTertiary)
                         .frame(width: 7, height: 7)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(r)).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
-                        Text(r.note ?? engineDetail(r)).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        Text(r.note ?? engineDetail(r)).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     if r.id == .appleFM, r.state == .ready {
@@ -444,7 +444,7 @@ struct OnThisIPhoneView: View {
                         } else {
                             ProgressView(value: p?.fraction ?? 0).tint(Color("TextPrimary"))
                             Text(p.map { $0.totalBytes > 0 ? "\(Int(($0.fraction * 100).rounded()))% · \(FwText.deviceSize(Double($0.receivedBytes))) of \(FwText.deviceSize(Double($0.totalBytes))) · background" : "Checking the signed manifest…" } ?? "Starting…")
-                                .font(.system(size: 12).monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 12).monospacedDigit()).foregroundColor(Color.lookSecondary)
                         }
                     }
                     Spacer()
@@ -473,7 +473,7 @@ struct OnThisIPhoneView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(short(i.modelId)).font(.system(size: 15)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                             Text("\(i.quant) · \(i.engine == .mlx ? "MLX" : "llama.cpp") · \(FwText.deviceSize(Double(i.sizeBytes)))\(i.verified ? " · checked" : "")")
-                                .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                         }
                         Spacer()
                         Button("Remove") { confirmRemove = i }

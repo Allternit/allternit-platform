@@ -53,10 +53,10 @@ struct TeamNodeDetailView: View {
                         .foregroundStyle(Color("TextPrimary"))
                     Text(node.subtitle)
                         .font(.subheadline)
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                     Text(map.stateText(node))
                         .font(.footnote)
-                        .foregroundStyle(map.waitingOn(node.id) != nil ? TeamMapPalette.waiting : Color("TextSecondary"))
+                        .foregroundStyle(map.waitingOn(node.id) != nil ? TeamMapPalette.waiting : Color.lookSecondary)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -82,7 +82,7 @@ struct TeamNodeDetailView: View {
             if grants.isEmpty {
                 Text("No apps yet. Give this bot an app from its settings.")
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             ForEach(grants) { grant in
                 TeamLevelPicker(store: store, grant: grant, canEdit: map.canEditLevels(of: node.id),
@@ -150,7 +150,7 @@ struct TeamNodeDetailView: View {
             if list.isEmpty {
                 Text("No rules about \(node.id == map.me ? "you" : node.name) yet.")
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             ForEach(list) { rule in
                 TeamRuleRow(rule: rule,
@@ -238,14 +238,14 @@ struct TeamLevelPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "square.grid.2x2").foregroundStyle(Color("TextSecondary")).accessibilityHidden(true)
+                Image(systemName: "square.grid.2x2").foregroundStyle(Color.lookSecondary).accessibilityHidden(true)
                 Text(grant.app.displayName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color("TextPrimary"))
                 Spacer()
                 Text(TeamLevel.label(grant.level))
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             .accessibilityElement(children: .combine)
             HStack(spacing: 6) {
@@ -256,13 +256,13 @@ struct TeamLevelPicker: View {
             if let reason = ceilingReason {
                 Text(reason)
                     .font(.caption)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !canEdit {
                 Text("Only the bot's owner or an admin can change its level.")
                     .font(.caption)
-                    .foregroundStyle(Color("TextTertiary"))
+                    .foregroundStyle(Color.lookTertiary)
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -317,7 +317,7 @@ struct TeamLevelPicker: View {
                 if !ok { Image(systemName: "lock.fill").font(.caption2) }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(on ? Color("OnAccent") : (ok ? Color("TextPrimary") : Color("TextTertiary")))
+            .foregroundStyle(on ? Color("OnAccent") : (ok ? Color("TextPrimary") : Color.lookTertiary))
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(on ? Color("AccentPrimary") : Color("FillNeutral")))
             .contentShape(Rectangle())

@@ -9,6 +9,7 @@ import SwiftUI
 struct GizziCodeWordmark: View {
     var height: CGFloat = 15
     var withMark = true
+    var ink: Color = Color("TextPrimary")
 
     static let coral = Color(hex: "#D97757")
 
@@ -27,7 +28,7 @@ struct GizziCodeWordmark: View {
         Canvas { context, size in
             let scale = size.height / viewHeight
             context.scaleBy(x: scale, y: scale)
-            let ink = GraphicsContext.Shading.color(Color("TextPrimary"))
+            let ink = GraphicsContext.Shading.color(self.ink)
             if withMark { drawMark(in: context, ink: ink) }
             var word = context
             word.translateBy(x: withMark ? 70 : 0, y: withMark ? 2 : 0)
@@ -124,7 +125,7 @@ struct CodeWhatsNewButton: View {
                 Text("What's new")
                     .font(.system(size: 12, weight: .semibold))
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background(Color("FillNeutral"))
@@ -183,7 +184,7 @@ private struct CodeWhatsNewSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 32, height: 32)
                 }
                 .accessibilityLabel("Close what's new")
@@ -199,7 +200,7 @@ private struct CodeWhatsNewSheet: View {
                         if releases.isEmpty, let loadError {
                             Text(loadError)
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         } else if releases.isEmpty {
                             ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                         }
@@ -230,7 +231,7 @@ private struct CodeWhatsNewSheet: View {
                 }
             }
             .font(.system(size: 10.5))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .overlay(alignment: .top) { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
@@ -249,7 +250,7 @@ private struct CodeWhatsNewSheet: View {
     private func tabButton<Label: View>(_ id: Tab, @ViewBuilder label: () -> Label) -> some View {
         Button(action: { tab = id }) {
             label()
-                .foregroundColor(tab == id ? Color("TextPrimary") : Color("TextTertiary"))
+                .foregroundColor(tab == id ? Color("TextPrimary") : Color.lookTertiary)
                 .padding(.horizontal, 8)
                 .frame(height: 24)
                 .background(tab == id ? Color("TextPrimary").opacity(0.09) : .clear)
@@ -264,12 +265,12 @@ private struct CodeWhatsNewSheet: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(unreleased ? "Unreleased · on main" : "v\(release.version)")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundColor(unreleased ? Color("TextSecondary") : Color("TextPrimary"))
+                    .foregroundColor(unreleased ? Color.lookSecondary : Color("TextPrimary"))
                 Spacer()
                 if let date = release.date {
                     Text(Self.formatDate(date))
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
             }
             if let summary = release.summary {
@@ -304,7 +305,7 @@ private struct CodeWhatsNewSheet: View {
                 Spacer()
                 Text(Self.formatDate(entry.date))
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             ForEach(entry.items, id: \.self) { item in
                 bullet(item, color: Color("AccentPrimary"))
@@ -317,7 +318,7 @@ private struct CodeWhatsNewSheet: View {
             Circle().fill(color).frame(width: 4, height: 4).padding(.top, 7)
             Text(Self.inline(text))
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -467,7 +468,7 @@ struct CodeUsageDashboard: View {
                         Button(action: { range = item }) {
                             Text(item.rawValue)
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(range == item ? Color("TextPrimary") : Color("TextTertiary"))
+                                .foregroundColor(range == item ? Color("TextPrimary") : Color.lookTertiary)
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
                                 .background(range == item ? Color("BgPrimary") : .clear)
@@ -484,7 +485,7 @@ struct CodeUsageDashboard: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 28, height: 28)
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color("BorderSubtle"), lineWidth: 1))
                 }
@@ -514,7 +515,7 @@ struct CodeUsageDashboard: View {
                     if metrics.modelRows.isEmpty {
                         Text("No model usage in this period.")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     } else {
@@ -524,7 +525,7 @@ struct CodeUsageDashboard: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "brain")
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                 Text(Self.modelName(model))
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundColor(Color("TextPrimary"))
@@ -540,7 +541,7 @@ struct CodeUsageDashboard: View {
                                 .frame(height: 6)
                                 Text("\(Self.compact(count)) msgs")
                                     .font(.system(size: 11))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .frame(width: 56, alignment: .trailing)
                             }
                         }
@@ -561,7 +562,7 @@ struct CodeUsageDashboard: View {
         Button(action: { tab = id }) {
             Text(label)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(tab == id ? Color("TextPrimary") : Color("TextTertiary"))
+                .foregroundColor(tab == id ? Color("TextPrimary") : Color.lookTertiary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(tab == id ? Color("TextPrimary").opacity(0.07) : .clear)
@@ -579,7 +580,7 @@ struct CodeUsageDashboard: View {
                     .tracking(0.6)
                     .lineLimit(1)
             }
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             Text(value)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Color("TextPrimary"))
@@ -614,7 +615,7 @@ struct CodeUsageDashboard: View {
                 Spacer()
                 Text("Last 12 weeks").font(.system(size: 10))
             }
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             HStack(alignment: .top, spacing: 3) {
                 ForEach(weeks.indices, id: \.self) { index in
                     VStack(spacing: 3) {

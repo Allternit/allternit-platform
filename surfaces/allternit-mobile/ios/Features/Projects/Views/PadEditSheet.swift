@@ -9,7 +9,6 @@ struct PadEditSheet: View {
     /// The project still draws an old Style: its tiles can't be edited, but
     /// picking a template turns it into a pad.
     let isStyle: Bool
-    var section: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var pendingTemplate: PadTemplate?
@@ -29,49 +28,45 @@ struct PadEditSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if section == nil || section == "Styles" {
-                    Section("Styles") {
-                        Button("Free pad") { store.save { $0.layout = .pad } }
-                        ForEach(ProjectLayoutKind.builtIn) { style in
-                            Button {
-                                store.save { $0.layout = PadLayout(style) }
-                            } label: {
-                                HStack {
-                                    Text(style.name)
-                                    Spacer()
-                                    if store.pad.layout == PadLayout(style) { Image(systemName: "checkmark") }
-                                }.frame(minHeight: 44)
-                            }
-                            .accessibilityAddTraits(store.pad.layout == PadLayout(style) ? .isSelected : [])
+                Section("Styles") {
+                    Button("Free pad") { store.save { $0.layout = .pad } }
+                    ForEach(ProjectLayoutKind.builtIn) { style in
+                        Button {
+                            store.save { $0.layout = PadLayout(style) }
+                        } label: {
+                            HStack {
+                                Text(style.name)
+                                Spacer()
+                                if store.pad.layout == PadLayout(style) { Image(systemName: "checkmark") }
+                            }.frame(minHeight: 44)
                         }
+                        .accessibilityAddTraits(store.pad.layout == PadLayout(style) ? .isSelected : [])
                     }
                 }
-                if section == nil || section == "Tiles" {
-                    if !isStyle { tilesSection }
-                    else {
-                        Section("Style tiles") {
-                            ForEach(ProjectTile.allCases) { tile in
-                                Toggle(tile.rawValue.capitalized, isOn: Binding(
-                                    get: { !store.pad.hidden.contains(where: { $0.rawValue == tile.rawValue }) },
-                                    set: { enabled in store.save { pad in
-                                        guard let id = PadTileID(rawValue: tile.rawValue) else { return }
-                                        pad.hidden.removeAll { $0 == id }
-                                        if !enabled { pad.hidden.append(id) }
-                                    } }
-                                ))
-                            }
-                            Button("Edit free pad tiles") { store.save { $0.layout = .pad } }
+                if !isStyle { tilesSection }
+                else {
+                    Section("Style tiles") {
+                        ForEach(ProjectTile.allCases) { tile in
+                            Toggle(tile.rawValue.capitalized, isOn: Binding(
+                                get: { !store.pad.hidden.contains(where: { $0.rawValue == tile.rawValue }) },
+                                set: { enabled in store.save { pad in
+                                    guard let id = PadTileID(rawValue: tile.rawValue) else { return }
+                                    pad.hidden.removeAll { $0 == id }
+                                    if !enabled { pad.hidden.append(id) }
+                                } }
+                            ))
                         }
+                        Button("Edit free pad tiles") { store.save { $0.layout = .pad } }
                     }
                 }
-                if section == nil || section == "Colors" { colorsSection }
-                if section == nil || section == "Templates" { templatesSection }
+                colorsSection
+                templatesSection
                 if let line = store.statusMessage ?? store.error {
-                    Section { Text(line).font(.footnote).foregroundColor(Color("TextTertiary")) }
+                    Section { Text(line).font(.footnote).foregroundColor(Color.lookTertiary) }
                 }
             }
-            .environment(\.editMode, .constant(!isStyle && (section == nil || section == "Tiles") ? .active : .inactive))
-            .navigationTitle(section ?? (isStyle ? "Choose a pad" : "Edit pad"))
+            .environment(\.editMode, .constant(isStyle ? .inactive : .active))
+            .navigationTitle(isStyle ? "Choose a pad" : "Edit pad")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -256,12 +251,12 @@ struct PadEditSheet: View {
                     HStack(spacing: 8) { ProgressView(); Text("Loading your templates").font(.subheadline) }
                         .frame(minHeight: 44)
                 } else if let error = templates.error {
-                    Text(error).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(error).font(.footnote).foregroundColor(Color.lookSecondary)
                     Button("Retry") { templates.retry() }
                         .frame(minHeight: 44)
                         .accessibilityLabel("Retry loading your templates")
                 } else if templates.userTemplates.isEmpty {
-                    Text("Templates you save show here.").font(.subheadline).foregroundColor(Color("TextTertiary"))
+                    Text("Templates you save show here.").font(.subheadline).foregroundColor(Color.lookTertiary)
                 } else {
                     ForEach(templates.userTemplates) { templateRow($0) }
                 }
@@ -277,7 +272,7 @@ struct PadEditSheet: View {
                     .accessibilityLabel("Save as template")
                 }
                 if let templateMessage {
-                    Text(templateMessage).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(templateMessage).font(.footnote).foregroundColor(Color.lookSecondary)
                 }
             } header: {
                 Text("Your templates")
@@ -291,7 +286,7 @@ struct PadEditSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(template.name).font(.body).foregroundColor(Color("TextPrimary"))
                     if let blurb = template.blurb, !blurb.isEmpty {
-                        Text(blurb).font(.caption).foregroundColor(Color("TextTertiary"))
+                        Text(blurb).font(.caption).foregroundColor(Color.lookTertiary)
                     }
                 }
                 Spacer(minLength: 4)

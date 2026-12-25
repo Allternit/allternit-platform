@@ -51,7 +51,7 @@ struct PDFTemplateSheet: View {
                          ? "This artifact has no JSON data, so the template's sample is used. Edit the data on the web or Desktop."
                          : "Uses the data in this artifact.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 if let errorText {
                     Section { Text(errorText).font(.footnote).foregroundColor(.red) }

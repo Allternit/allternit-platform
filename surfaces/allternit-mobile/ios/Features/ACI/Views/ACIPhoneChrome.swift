@@ -58,7 +58,7 @@ struct ACIViewHeader: View {
             if let subtitle {
                 Text(subtitle)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,7 +109,7 @@ struct ACIBarIcon: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 17))
-                .foregroundColor(isOn ? Color("TextPrimary") : Color("TextSecondary"))
+                .foregroundColor(isOn ? Color("TextPrimary") : Color.lookSecondary)
                 .frame(width: 36, height: 36)
                 .background(isOn ? Color("FillNeutral") : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -130,7 +130,7 @@ struct ACIBarChip: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(isOn ? Color("OnAccent") : Color("TextSecondary"))
+                .foregroundColor(isOn ? Color("OnAccent") : Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
                 .background(isOn ? Color("AccentPrimary") : Color.clear)
@@ -289,7 +289,7 @@ struct ACINudgeCard: View {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 17))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 40, height: 40)
                             .background(Color("BgPrimary"))
                             .clipShape(Circle())
@@ -306,7 +306,7 @@ struct ACINudgeCard: View {
             Text(message)
                 .font(.system(size: 17))
                 .lineSpacing(4)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             ACIPrimaryButton(title: actionTitle, action: onAction)
         }

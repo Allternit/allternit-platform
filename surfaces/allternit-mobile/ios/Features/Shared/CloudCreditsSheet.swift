@@ -635,7 +635,7 @@ private struct TrailingIconLabelStyle: LabelStyle {
             Color("BgSecondary")
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
-                    Text("Fixture gallery · \(page)").font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary")).padding(.top, 60)
+                    Text("Fixture gallery · \(page)").font(.caption.weight(.semibold)).foregroundColor(Color.lookSecondary).padding(.top, 60)
                 }
                 .sheet(isPresented: $shown) {
                     if page == "picker" {

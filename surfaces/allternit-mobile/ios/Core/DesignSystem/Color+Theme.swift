@@ -38,7 +38,7 @@ struct Theme {
     static let bgSecondary = Color("BgSecondary")
     static let accentPrimary = Color("AccentPrimary")
     static let textPrimary = Color("TextPrimary")
-    static let textSecondary = Color("TextSecondary")
+    static let textSecondary = Color.lookSecondary
     static let borderSubtle = Color("BorderSubtle")
 
     /// `--bg-elevated` — cards and sheets.
@@ -85,6 +85,6 @@ extension Color {
     static var themeBgPanel: Color { Color("BgPanel") }
     static var themeAccentPrimary: Color { Color("AccentPrimary") }
     static var themeTextPrimary: Color { Color("TextPrimary") }
-    static var themeTextSecondary: Color { Color("TextSecondary") }
+    static var themeTextSecondary: Color { Color.lookSecondary }
     static var themeBorderSubtle: Color { Color("BorderSubtle") }
 }

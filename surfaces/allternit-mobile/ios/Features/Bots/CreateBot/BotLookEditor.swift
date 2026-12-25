@@ -145,13 +145,13 @@ struct BotLookEditor: View {
             case .loading:
                 VStack(spacing: 8) {
                     ProgressView()
-                    Text("Loading looks…").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text("Loading looks…").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
             case .failed:
                 VStack(spacing: 8) {
                     Text("Couldn’t load the looks. The bot keeps the default Gizzi look until they load.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .multilineTextAlignment(.center)
                     Button("Try again") { model.retry() }
                         .font(.system(size: 14, weight: .medium))

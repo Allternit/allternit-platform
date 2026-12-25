@@ -115,7 +115,7 @@ struct ModeHubSheet: View {
         HStack {
             Text("\(shownMode.hubLabel) \u{203A} \(selected?.label ?? "")")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .id(shownMode.rawValue + (selected?.id ?? ""))
                 .transition(.opacity)
             Spacer()
@@ -123,7 +123,7 @@ struct ModeHubSheet: View {
                 Button { open(s, nil) } label: {
                     Text("\(s.more) \u{203A}")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .contentShape(Capsule())
                 }
@@ -142,12 +142,12 @@ struct ModeHubSheet: View {
                     HStack(spacing: 10) {
                         Image(systemName: it.symbol ?? selected?.symbol ?? "circle")
                             .font(.system(size: 14))
-                            .foregroundStyle(Color("TextSecondary"))
+                            .foregroundStyle(Color.lookSecondary)
                             .frame(width: 22)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(it.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color("TextPrimary")).lineLimit(1)
                             if let sub = it.subtitle {
-                                Text(sub).font(.system(size: 11)).foregroundStyle(Color("TextTertiary")).lineLimit(1)
+                                Text(sub).font(.system(size: 11)).foregroundStyle(Color.lookTertiary).lineLimit(1)
                             }
                         }
                         Spacer(minLength: 0)
@@ -193,9 +193,9 @@ struct ModeHubSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Image(systemName: s.symbol).font(.system(size: 14, weight: on ? .semibold : .regular))
                 Text(s.short).font(.system(size: 12, weight: on ? .semibold : .medium)).lineLimit(1)
-                Text(first?.title ?? " ").font(.system(size: 10.5)).foregroundStyle(Color("TextTertiary")).lineLimit(1)
+                Text(first?.title ?? " ").font(.system(size: 10.5)).foregroundStyle(Color.lookTertiary).lineLimit(1)
             }
-            .foregroundStyle(on ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundStyle(on ? Color("TextPrimary") : Color.lookSecondary)
             .padding(10)
             .frame(width: 104, alignment: .leading)
             .background {
@@ -229,7 +229,7 @@ struct ModeHubSheet: View {
                         ModeGlyphView(kind: m.glyph, size: 18, weight: on ? .semibold : .regular, play: on ? shownPlay : 0)
                         Text(m.hubLabel).font(.system(size: 12, weight: on ? .semibold : .medium))
                     }
-                    .foregroundStyle(on ? Color("TextPrimary") : Color("TextSecondary"))
+                    .foregroundStyle(on ? Color("TextPrimary") : Color.lookSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     // The mode switcher's glass lens (item 56), sliding on the

@@ -299,12 +299,13 @@ struct AutomationTasksPhoneView: View {
                         // Web: the same panel shows under the list while search is empty.
                         if activeTab != .templates, activeTab != .events, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("Start from a template").font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary")).padding(.top, 14)
+                                .foregroundColor(Color.lookSecondary).padding(.top, 14)
                             templatesList
                         }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .lookTabPage()
                 .refreshable { await loadAll() }
                 .phoneTopSearch(active: $searching, query: $searchQuery, placeholder: "Search automation tasks")
                 // The docked title sits between ☰ and the three-icon capsule.
@@ -450,7 +451,7 @@ struct AutomationTasksPhoneView: View {
             choosingNew = false
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 24).foregroundColor(Color("TextSecondary"))
+                Image(systemName: icon).frame(width: 24).foregroundColor(Color.lookSecondary)
                 Text(title).font(.system(size: 16))
                 Spacer(minLength: 0)
             }
@@ -587,7 +588,7 @@ struct AutomationTasksPhoneView: View {
                     if !unassigned.isEmpty {
                         Text("Not assigned to an agent")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         LazyVStack(spacing: 20) {
                             ForEach(unassigned, id: \.key) { task in
                                 AutomationTaskCard(
@@ -624,7 +625,7 @@ struct AutomationTasksPhoneView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("When something happens")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 eventRowsBlock(eventRows)
             }
         }
@@ -639,7 +640,7 @@ struct AutomationTasksPhoneView: View {
                 Text("Loading events…")
             }
             .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
         case .failed:
@@ -697,12 +698,12 @@ struct AutomationTasksPhoneView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: starter.icon).font(.system(size: 16))
-                                .foregroundColor(Color("TextSecondary")).frame(width: 28)
+                                .foregroundColor(Color.lookSecondary).frame(width: 28)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(starter.name).font(.system(size: 15, weight: .semibold))
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(starter.summary).font(.system(size: 13))
-                                    .foregroundColor(Color("TextSecondary")).lineLimit(2)
+                                    .foregroundColor(Color.lookSecondary).lineLimit(2)
                             }
                             Spacer(minLength: 0)
                         }
@@ -778,7 +779,7 @@ struct AutomationTasksPhoneView: View {
                 Text("Loading automation tasks…")
             }
             .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
         } else if !(activeTab == .all && statusTab == .all && !eventRows.isEmpty) {
@@ -1075,7 +1076,7 @@ struct AutomationTaskCard: View {
                         if task.type != .goal {
                             Text(task.frequency)
                                 .font(.system(size: 11))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .lineLimit(1)
                                 .layoutPriority(-1)
                         }
@@ -1086,7 +1087,7 @@ struct AutomationTaskCard: View {
                             .font(.system(size: 11, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
-                            .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
+                            .foregroundColor(task.isActive ? Color(hex: "#059669") : Color.lookTertiary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
                             .background(RoundedRectangle(cornerRadius: 6).fill(task.isActive ? Color(hex: "#10B981").opacity(0.1) : Color(hex: "#71717A").opacity(0.1)))
@@ -1096,7 +1097,7 @@ struct AutomationTaskCard: View {
                                 Group {
                                     if isRunning { ProgressView().controlSize(.mini) } else { Image(systemName: "play").font(.system(size: 12)) }
                                 }
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 28, height: 28)
                                 .background(RoundedRectangle(cornerRadius: 8).fill(Color("BgPanel")))
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color("BorderStrong"), lineWidth: 1))
@@ -1117,7 +1118,7 @@ struct AutomationTaskCard: View {
                     .padding(.bottom, 6)
                 Text(task.description.isEmpty ? "No description provided." : task.description)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineSpacing(5)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1140,7 +1141,7 @@ struct AutomationTaskCard: View {
                     Text(task.targetLine).lineLimit(1)
                 }
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .padding(.top, 12)
             }
             .padding(24)
@@ -1229,7 +1230,7 @@ struct AutomationTaskDetailSheet: View {
                         if task.type != .goal, task.isActive, let next = libraryParseDate(task.nextRun) {
                             Text("Next run: \(AutomationScheduleLogic.when(next))")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .lineLimit(1)
                         }
                     }
@@ -1238,7 +1239,7 @@ struct AutomationTaskDetailSheet: View {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1265,7 +1266,7 @@ struct AutomationTaskDetailSheet: View {
             HStack {
                 Text("Status (\(active ? "Active" : "Paused"))")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
                 AutomationToggleSwitch(isOn: $active, label: "Status")
             }
@@ -1308,7 +1309,7 @@ struct AutomationTaskDetailSheet: View {
         Text(title.uppercased())
             .font(.system(size: 10, weight: .bold))
             .tracking(0.5)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
     }
 
     /// DetailItem: a small upper-case label over its value.
@@ -1322,7 +1323,7 @@ struct AutomationTaskDetailSheet: View {
                     .lineSpacing(5)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1334,7 +1335,7 @@ struct AutomationTaskDetailSheet: View {
                 if busy { ProgressView().controlSize(.mini) } else { Image(systemName: icon).font(.system(size: 13)) }
                 Text(title).font(.system(size: 12, weight: .semibold))
             }
-            .foregroundColor(busy ? Color("TextTertiary") : (primary ? Color("BgPanel") : Color("TextSecondary")))
+            .foregroundColor(busy ? Color.lookTertiary : (primary ? Color("BgPanel") : Color.lookSecondary))
             .frame(maxWidth: .infinity, minHeight: 36)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(busy ? Color(hex: "#71717A").opacity(0.1) : (primary ? Color("TextPrimary") : Color("BgPanel"))))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(primary || busy ? Color.clear : Color("BorderStrong"), lineWidth: 1))
@@ -1357,7 +1358,7 @@ struct AutomationToggleSwitch: View {
                 .frame(width: 40, height: 22)
                 .overlay(alignment: isOn ? .trailing : .leading) {
                     Circle()
-                        .fill(isOn ? Color(hex: "#059669") : Color("TextTertiary"))
+                        .fill(isOn ? Color(hex: "#059669") : Color.lookTertiary)
                         .frame(width: 16, height: 16)
                         .padding(.horizontal, 3)
                 }
@@ -1399,7 +1400,7 @@ private struct AutomationRunHistoryCard: View {
                     .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.1)))
                 Spacer(minLength: 0)
                 if let trailing {
-                    Text(trailing).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                    Text(trailing).foregroundColor(Color.lookTertiary).lineLimit(1)
                 }
                 if let onStop {
                     Button("Stop", action: onStop)
@@ -1409,10 +1410,10 @@ private struct AutomationRunHistoryCard: View {
                         .buttonStyle(.plain)
                 }
             }
-            Text(date).foregroundColor(Color("TextSecondary"))
+            Text(date).foregroundColor(Color.lookSecondary)
             if let detail, !detail.isEmpty {
                 Text(detail)
-                    .foregroundColor(detailIsError ? Theme.statusError : Color("TextTertiary"))
+                    .foregroundColor(detailIsError ? Theme.statusError : Color.lookTertiary)
                     .lineLimit(3)
             }
         }
@@ -1586,7 +1587,7 @@ private struct AutomationIntroHero: View {
             }
             Text("Your tasks")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .padding(.top, 9)
                 .padding(.bottom, 5)
             VStack(spacing: 5) {
@@ -1621,7 +1622,7 @@ private struct AutomationIntroHero: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white))
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(PolishTokens.ink)
-                Text(row.note).font(.system(size: 9.5)).foregroundStyle(Color("TextSecondary"))
+                Text(row.note).font(.system(size: 9.5)).foregroundStyle(Color.lookSecondary)
                 if row.bar {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -1636,7 +1637,7 @@ private struct AutomationIntroHero: View {
             }
             Spacer(minLength: 0)
             if let trailing = row.trailing {
-                Text(trailing).font(.system(size: 9.5)).foregroundStyle(Color("TextSecondary"))
+                Text(trailing).font(.system(size: 9.5)).foregroundStyle(Color.lookSecondary)
             }
             if row.loop {
                 if current == "loops" {
@@ -1647,7 +1648,7 @@ private struct AutomationIntroHero: View {
                     .foregroundStyle(Color(hex: "#16A34A"))
                     .transition(.scale.combined(with: .opacity))
                 } else {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 10)).foregroundStyle(Color("TextSecondary"))
+                    Image(systemName: "arrow.clockwise").font(.system(size: 10)).foregroundStyle(Color.lookSecondary)
                 }
             }
         }
@@ -1677,8 +1678,8 @@ private struct AutomationDeckCard: View {
 
     private func line(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundColor(Color("TextTertiary"))
-            Text(value).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundColor(Color.lookTertiary)
+            Text(value).font(.system(size: 13)).foregroundColor(Color.lookSecondary).lineLimit(1)
         }
     }
 
@@ -1695,7 +1696,7 @@ private struct AutomationDeckCard: View {
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
                     .fixedSize()
-                    .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
+                    .foregroundColor(task.isActive ? Color(hex: "#059669") : Color.lookTertiary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 6).fill(task.isActive ? Color(hex: "#10B981").opacity(0.1) : Color(hex: "#71717A").opacity(0.1)))

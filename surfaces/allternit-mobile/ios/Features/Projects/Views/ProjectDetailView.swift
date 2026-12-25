@@ -23,8 +23,6 @@ struct ProjectDetailView: View {
     let onNewChat: (CoworkProject) -> Void
     /// Tapping a chat row opens it in Home.
     let onOpenChat: (AgentSession) -> Void
-    /// A new project made with "Cover and pad": opens the cover editor on arrival.
-    var opensLook = false
 
     @StateObject private var projectStore = ProjectStore.shared
     @ObservedObject private var library = ProjectsLibraryStore.shared
@@ -88,7 +86,7 @@ struct ProjectDetailView: View {
     }
 
     private enum DetailSheet: String, Identifiable {
-        case customize, settings, edit, memory, status, padEdit
+        case customize, details, edit, memory, status, padEdit
         var id: String { rawValue }
     }
 
@@ -97,10 +95,8 @@ struct ProjectDetailView: View {
 
     init(project: CoworkProject,
          onNewChat: @escaping (CoworkProject) -> Void,
-         onOpenChat: @escaping (AgentSession) -> Void,
-         opensLook: Bool = false) {
+         onOpenChat: @escaping (AgentSession) -> Void) {
         self.project = project
-        self.opensLook = opensLook
         _looks = StateObject(wrappedValue: ProjectLookStore(scope: "project:chat:\(project.id)"))
         // Chat projects are the web's cowork projects (`project:cowork:<id>`);
         // a look an older build saved under `project:chat:<id>` is converted once.
@@ -125,6 +121,10 @@ struct ProjectDetailView: View {
         library.projects(from: [liveProject]).first { $0.mode == .chat && $0.nativeId == project.id }
     }
     private var scope: BackdropScope { .project(project.id) }
+    @Environment(\.activeLook) private var activeLook
+    private var lookPage: LookScreen {
+        LookScreen(surface: .project, scope: .project(mode: "cowork", id: project.id))
+    }
     private var workspaceKey: String { "chat-\(project.id)" }
     private var memorySessionIds: Set<String> {
         Set(chats.map(\.id)).union(serverThreads.compactMap(\.currentSessionId))
@@ -166,7 +166,9 @@ struct ProjectDetailView: View {
         }
         .background {
             let variant = backdrops.variant(for: .project, scope: scope)
-            if variant == "plain" {
+            if activeLook != nil {
+                LookPageBackground(today: .clear)
+            } else if variant == "plain" {
                 Color("BgPrimary").edgesIgnoringSafeArea(.all)
             } else {
                 StageBackdropView(variant: variant, colors: StageBackdrops.sampleColors)
@@ -174,11 +176,13 @@ struct ProjectDetailView: View {
                     .allowsHitTesting(false)
             }
         }
+        .lookOnGlass()
+        .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
-        .fullScreenCover(isPresented: Binding(get: { sheet?.id == DetailSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
-            sheetContent(.customize)
-        }
-        .sheet(item: Binding(get: { sheet?.id == DetailSheet.customize.id ? nil : sheet }, set: { sheet = $0 })) { which in
+        .projectCustomize(isPresented: Binding(get: { sheet == .customize }, set: { if !$0, sheet == .customize { sheet = nil } }), project: CustomizeProject(
+            title: liveProject.title, mode: "chat", key: AppearanceClient.projectKey(mode: "cowork", id: project.id), screen: lookPage, pad: padStore),
+                          cover: $folderAppearance)
+        .sheet(item: Binding(get: { sheet == .customize ? nil : sheet }, set: { sheet = $0 })) { which in
             sheetContent(which)
         }
         .onChange(of: dictation.transcript) { _, transcript in
@@ -217,7 +221,6 @@ struct ProjectDetailView: View {
         }
         .task {
             padStore.load()
-            if opensLook, sheet == nil { Haptics.light(); sheet = .customize }
             if !padTemplates.loaded && !padTemplates.loading { padTemplates.load() }
             folderAppearance = try? await AppearanceClient(client: .shared).appearance(key: AppearanceClient.projectKey(mode: "cowork", id: project.id))
         }
@@ -243,30 +246,15 @@ struct ProjectDetailView: View {
     private func sheetContent(_ which: DetailSheet) -> some View {
         switch which {
         case .customize:
-            ProjectCustomizeView(
-                title: liveProject.title, mode: "chat",
-                key: AppearanceClient.projectKey(mode: "cowork", id: project.id),
-                initial: folderAppearance,
-                scope: scope, pad: padStore,
-                onSaved: { folderAppearance = $0 }
-            ) {
-                NativeProjectDetailsView(projectId: project.id, title: liveProject.title, description: liveProject.description ?? "") { projectStore.fetchProjectsIfNeeded(force: true) }
-            } manage: {
-                if let libraryRow {
-                    Button(libraryRow.isArchived ? "Unarchive" : "Archive") { library.toggleArchive(libraryRow) }.frame(minHeight: 44)
-                }
-                Button("Delete", role: .destructive) { sheet = nil; isDeleteConfirmPresented = true }.frame(minHeight: 44)
+            EmptyView() // Has a sheet of its own (projectCustomize).
+        case .details:
+            NativeProjectDetailsView(projectId: project.id, title: liveProject.title, description: liveProject.description ?? "") {
+                projectStore.fetchProjectsIfNeeded(force: true)
             }
-        case .settings:
-            ProjectSettingsSheet(projectId: project.id, scope: scope, colors: StageBackdrops.sampleColors,
-                                 note: "Appearance is saved on this device. Instructions are saved with the project.",
-                                 placeholder: "How should the coordinator manage this project?")
-                .onDisappear { projectStore.fetchProjectsIfNeeded(force: true) }
         case .edit:
             ProjectDetailSettingsSheet(
                 title: liveProject.title, details: liveProject.description ?? "",
-                appearance: folderAppearance,
-                onCoverAndPad: { sheet = .customize }
+                appearance: folderAppearance
             ) { title, details in
                 try await BotProjectClient.shared.saveDetails(projectId: project.id, title: title, description: details)
                 projectStore.fetchProjectsIfNeeded(force: true)
@@ -290,13 +278,13 @@ struct ProjectDetailView: View {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     Text("Projects")
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Projects")
-            Text("/").foregroundColor(Color("TextTertiary"))
+            Text("/").foregroundColor(Color.lookTertiary)
             Text(liveProject.title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -304,7 +292,7 @@ struct ProjectDetailView: View {
         }
         .font(.system(size: 14))
         .padding(.horizontal, 16)
-        .background(Color("BgPrimary"))
+        .background(activeLook == nil ? Color("BgPrimary") : Color.clear)
     }
 
     /// The hero band: folder mark, serif name, description, section tabs.
@@ -327,7 +315,7 @@ struct ProjectDetailView: View {
                     if let description = liveProject.description, !description.isEmpty {
                         Text(description)
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -342,7 +330,7 @@ struct ProjectDetailView: View {
                             Text(tab.label)
                         }
                         .font(.system(size: 13, weight: on ? .medium : .regular))
-                        .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                        .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                         .padding(.horizontal, 8)
                         .frame(minHeight: 44)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color("BgPanel").opacity(0.7) : Color.clear).padding(.vertical, 6))
@@ -358,7 +346,9 @@ struct ProjectDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             // The project's own look when it has one, else a quiet band in the theme.
-            if let own = backdrops.own(scope) {
+            if activeLook != nil {
+                Color.clear
+            } else if let own = backdrops.own(scope) {
                 StageBackdropView(variant: own, colors: [], size: .compact)
                     .allowsHitTesting(false)
                     .clipped()
@@ -376,7 +366,7 @@ struct ProjectDetailView: View {
         }
     }
 
-    /// Customize appearance · settings · pin · ⋮ (BaseProjectView headerActions).
+    /// Pin and ⋯ (BaseProjectView headerActions).
     private var actionsRow: some View {
         HStack(spacing: 2) {
             Spacer(minLength: 4)
@@ -386,16 +376,14 @@ struct ProjectDetailView: View {
                     library.toggleFavorite(libraryRow)
                 }
             }
-            Button { sheet = .customize } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(Color("TextPrimary"))
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color("BgPanel")))
-                    .contentShape(Circle())
+            ProjectMoreMenu(onCustomize: { sheet = .customize }, onDetails: { sheet = .details }) {
+                if let libraryRow {
+                    Button { library.toggleArchive(libraryRow) } label: {
+                        Label(libraryRow.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox")
+                    }
+                }
+                Button(role: .destructive) { isDeleteConfirmPresented = true } label: { Label("Delete", systemImage: "trash") }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Catalog")
         }
     }
 
@@ -489,11 +477,11 @@ struct ProjectDetailView: View {
             if let description = liveProject.description, !description.isEmpty {
                 Text(description)
                     .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Text("Keep goals, decisions, and updates here with your project coordinator. Open a thread alongside this conversation for a specific task.")
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button { onNewChat(liveProject) } label: {
                 HStack(spacing: 8) {
@@ -501,7 +489,7 @@ struct ProjectDetailView: View {
                     Text("Start a thread")
                 }
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.leading, 12)
                 .frame(height: 36)
                 .contentShape(Rectangle())
@@ -546,7 +534,7 @@ struct ProjectDetailView: View {
                 } label: {
                     Text("Threads (\(chats.count + serverThreads.count))")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -567,7 +555,7 @@ struct ProjectDetailView: View {
             .allowsHitTesting(false)
         }
         .background(alignment: .bottom) {
-            Color("BgPrimary").frame(height: 52).ignoresSafeArea(edges: .bottom)
+            (activeLook == nil ? Color("BgPrimary") : Color.clear).frame(height: 52).ignoresSafeArea(edges: .bottom)
         }
     }
 
@@ -724,7 +712,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Instructions")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if isEditingInstructions {
                 TextEditor(text: $instructions)
@@ -758,7 +746,7 @@ struct ProjectDetailView: View {
                             isEditingInstructions = false
                         }
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     }
                 }
             } else {
@@ -789,7 +777,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Files")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if let filesError {
                 FriendlyInlineStateView(
@@ -833,14 +821,14 @@ struct ProjectDetailView: View {
                 if let mediaType = file.mediaType {
                     Text(mediaType)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer()
             Button(holdRole: .destructive, action: { deleteFile(file) }) {
                 Image(systemName: "trash")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
             }
         }
@@ -869,7 +857,7 @@ struct ProjectDetailView: View {
             HStack {
                 Text("Threads (\(chats.count))")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
                 Button(action: {
                     Haptics.light()
@@ -909,7 +897,7 @@ struct ProjectDetailView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "bubble.left")
                                     .font(.subheadline)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                 Text(session.displayTitle)
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundColor(Color("TextPrimary"))
@@ -917,7 +905,7 @@ struct ProjectDetailView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .padding(.horizontal, 14)
                             .frame(height: 48)
@@ -1047,11 +1035,9 @@ struct ProjectDetailView: View {
 
 // MARK: - Project settings sheet (phone calm step 27)
 
-/// Name and description with the folder cover on top, ✕ left / ✓ right, and a
-/// "Cover and pad" row that opens the existing cover and pad editor.
+/// Name and description with the folder cover on top, ✕ left / ✓ right.
 private struct ProjectDetailSettingsSheet: View {
     let appearance: Appearance?
-    let onCoverAndPad: () -> Void
     let onSave: @MainActor (String, String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1061,10 +1047,8 @@ private struct ProjectDetailSettingsSheet: View {
     @State private var error: String?
 
     init(title: String, details: String, appearance: Appearance?,
-         onCoverAndPad: @escaping () -> Void,
          onSave: @escaping @MainActor (String, String) async throws -> Void) {
         self.appearance = appearance
-        self.onCoverAndPad = onCoverAndPad
         self.onSave = onSave
         _title = State(initialValue: title)
         _details = State(initialValue: details)
@@ -1085,20 +1069,6 @@ private struct ProjectDetailSettingsSheet: View {
                         Spacer()
                     }
                     .listRowBackground(Color.clear)
-                }
-                Section {
-                    Button {
-                        Haptics.light()
-                        onCoverAndPad()
-                    } label: {
-                        HStack {
-                            Text("Cover and pad")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .foregroundColor(Color("TextPrimary"))
                 }
                 Section("Name") {
                     TextField("Name this project", text: $title)

@@ -15,6 +15,7 @@ struct PixelWordmark: View {
     var markLead: Bool = false
     /// Ink for the blocks (the A core stays coral).
     var ink: Color = Color("TextPrimary")
+    var core: Color = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
 
     private static let cell: CGFloat = 10
     private static let block: CGFloat = 8.5
@@ -62,7 +63,7 @@ struct PixelWordmark: View {
             var inked = Path()
             for c in (bare ? [] : Self.markCells) + letters { inked.addPath(rect(c)) }
             context.fill(inked, with: .color(ink))
-            if !bare { context.fill(rect(Self.coreCell), with: .color(Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255))) }
+            if !bare { context.fill(rect(Self.coreCell), with: .color(core)) }
         }
         .frame(width: width, height: height)
         .accessibilityElement()
@@ -133,6 +134,7 @@ struct BotNameText: View {
     var size: CGFloat = 15
     var ink = "TextPrimary"
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.lookGlassText) private var glass
 
     init(_ text: String, size: CGFloat = 15, ink: String = "TextPrimary") {
         self.text = text
@@ -141,8 +143,10 @@ struct BotNameText: View {
     }
 
     var body: some View {
-        let color = (UIColor(named: ink) ?? .label)
-            .resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+        let color = UIColor.lookNamed(ink).resolvedColor(with: UITraitCollection { traits in
+            traits.userInterfaceStyle = scheme == .dark ? .dark : .light
+            traits[LookGlassTrait.self] = glass
+        })
         let parts = text.components(separatedBy: "A://")
         var out = Text(parts[0])
         for part in parts.dropFirst() {

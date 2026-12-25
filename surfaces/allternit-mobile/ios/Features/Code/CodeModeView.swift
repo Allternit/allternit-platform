@@ -58,7 +58,6 @@ struct CodeModeView: View {
     @State private var actionError: String? = nil
     @State private var folder: CodeFolderInfo? = nil
     @ObservedObject private var backdrops = StageBackdropStore.shared
-    @State private var isBackgroundPresented = false
     /// The title menu's Share (the read-only share link), Send to my
     /// devices (the app link in the system share sheet), Edit environment
     /// and Delete (confirmed).
@@ -128,8 +127,15 @@ struct CodeModeView: View {
     /// This workspace's background: its own look, else Settings (Code mode is
     /// off there until switched on). The shell keeps its plain terminal.
     private var backdropScope: BackdropScope { .code(folder?.directory) }
-    private var codeBackdrop: String { backdrops.variant(for: .code, scope: backdropScope) }
+    private var codeBackdrop: String { backdrops.variant(for: .code, scope: backdropScope, shared: lookPage.scope) }
     private var showsBackdrop: Bool { codeBackdrop != "plain" && !shellOpen && !terminalLook }
+    @Environment(\.activeLook) private var activeLook
+    /// A Look wallpaper is behind this view (never behind the shell or a terminal).
+    private var showsLook: Bool { activeLook != nil && !darkChrome }
+    private var lookPage: LookScreen {
+        let workspace = sessions.first { $0.id == activeSessionId }?.workspaceId
+        return LookScreen(surface: .code, scope: .code(workspace, oldId: folder?.directory), solid: darkChrome)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -163,7 +169,9 @@ struct CodeModeView: View {
             }
         }
         .background {
-            if showsBackdrop {
+            if showsLook {
+                Color.clear
+            } else if showsBackdrop {
                 // No glass panels in Code: the veil covers the whole view, at least 55%.
                 StageBackdropView(variant: codeBackdrop, minVeil: 55,
                                   veilColor: terminalLook ? TerminalPalette.background : Color("BgPrimary"),
@@ -190,12 +198,11 @@ struct CodeModeView: View {
             sessionsViewContent(sessionsView ?? CodeSessionsOpening())
                 .modifier(CodeSessionsZoomDestination(namespace: sessionsZoom))
         }
-        .backdropTouches(showsBackdrop)
-        .environment(\.backdropUnderneath, showsBackdrop)
-        .publishesRailBackdrop(showsBackdrop ? RailBackdropStore.Look(colors: [], variant: codeBackdrop, mode: .code) : nil)
-        .sheet(isPresented: $isBackgroundPresented) {
-            StageBackdropScopeSheet(scope: backdropScope, title: "\(folder?.name ?? "Code") background")
-        }
+        .backdropTouches(showsBackdrop && !showsLook)
+        .environment(\.backdropUnderneath, showsLook || showsBackdrop)
+        .lookOnGlass(showsLook)
+        .lookScreen(lookPage)
+        .publishesRailBackdrop(showsBackdrop && !showsLook ? RailBackdropStore.Look(colors: [], variant: codeBackdrop, mode: .code) : nil)
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
         }
@@ -359,7 +366,7 @@ struct CodeModeView: View {
         }
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
-        .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
+        .background((darkChrome ? TerminalPalette.background : (showsLook ? Color.clear : Color("BgPrimary"))).ignoresSafeArea(edges: .top))
         // Above the page so the button shadows fade out with no edge.
         .zIndex(1)
     }
@@ -485,7 +492,6 @@ struct CodeModeView: View {
                 Label(terminalLook ? "View: Terminal" : "View: Code",
                       systemImage: terminalLook ? "terminal" : "chevron.left.forwardslash.chevron.right")
             }
-            Button { isBackgroundPresented = true } label: { Label("Background", systemImage: "paintbrush") }
             Button { isEnvironmentPresented = true } label: { Label("Edit environment", systemImage: "desktopcomputer") }
             Button(action: archiveActive) { Label("Archive", systemImage: "archivebox") }
         }
@@ -627,7 +633,7 @@ struct CodeModeView: View {
                     Text("Run a command or describe a task to start coding.")
                         .font(.system(size: 14))
                         .lineSpacing(3)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 8)
 
                     if showUsage {

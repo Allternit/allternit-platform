@@ -284,7 +284,7 @@ struct RuntimeLookView: View {
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)

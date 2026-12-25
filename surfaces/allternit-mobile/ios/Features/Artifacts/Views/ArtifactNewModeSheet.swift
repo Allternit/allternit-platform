@@ -63,7 +63,7 @@ struct ArtifactNewModeSheet: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundColor(Color("TextPrimary"))
             if let detail = mode.detail {
-                Text(detail).font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                Text(detail).font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             }
             Spacer(minLength: 0)
         }
@@ -76,7 +76,7 @@ struct ArtifactNewModeSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
                     .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 28, height: 28)
                 Text(title).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
                 Spacer(minLength: 0)
@@ -104,7 +104,7 @@ struct ArtifactEmptyKinds: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Pick a kind to start, or ask for one in any chat.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(modes) { mode in

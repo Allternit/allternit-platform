@@ -248,11 +248,11 @@ private struct StudioJobRow: View {
             }
             Text("\(engineName) · \(StudioJobsFormat.methodLabel(job.spec.method))")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if job.spec.outputs?.mlx == true {
                 Text("Also makes an MLX model")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .padding(.vertical, 2)
@@ -292,9 +292,9 @@ struct StudioJobDetailView: View {
                     row("Base model", current.spec.base.name)
                     row("Engine", engineName)
                     if let line = StudioJobsFormat.backendLine(fit, jobBackend: current.backend) {
-                        Text(line).font(.caption).foregroundColor(Color("TextSecondary"))
+                        Text(line).font(.caption).foregroundColor(Color.lookSecondary)
                         if StudioJobsFormat.isUntested(fit) {
-                            Text(StudioJobsFormat.untestedLine).font(.caption).foregroundColor(Color("TextSecondary"))
+                            Text(StudioJobsFormat.untestedLine).font(.caption).foregroundColor(Color.lookSecondary)
                         }
                     }
                     if let warning = fit?.warning, !warning.isEmpty {
@@ -361,7 +361,7 @@ struct StudioJobDetailView: View {
 
     private func row(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).foregroundColor(Color("TextSecondary"))
+            Text(label).foregroundColor(Color.lookSecondary)
             Spacer()
             Text(value).foregroundColor(Color("TextPrimary")).multilineTextAlignment(.trailing)
         }

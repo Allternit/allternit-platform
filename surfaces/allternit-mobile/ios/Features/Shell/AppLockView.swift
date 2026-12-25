@@ -35,7 +35,7 @@ struct AppLockView: View {
                     if let message = store.lockMessage {
                         Text(message)
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .multilineTextAlignment(.center)
                             .padding(.top, 12)
                     }

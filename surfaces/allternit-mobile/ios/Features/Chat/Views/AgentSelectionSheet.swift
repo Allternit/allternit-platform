@@ -27,7 +27,7 @@ struct AgentSelectionSheet: View {
                             .accessibilityIdentifier("agentSheetTitle")
                             .font(.system(size: 11, weight: .bold))
                             .tracking(1)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Spacer()
                     }
                     .padding(.horizontal, 4)
@@ -121,7 +121,7 @@ struct AgentSelectionSheet: View {
                     }
                     Text(agent?.description ?? "The platform's built-in agent")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
 
@@ -136,7 +136,7 @@ struct AgentSelectionSheet: View {
                     if let agent, !agent.model.isEmpty {
                         Text(agent.model)
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2.5)
@@ -177,7 +177,7 @@ struct AgentSelectionSheet: View {
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.horizontal, 14)
             .frame(height: 52)

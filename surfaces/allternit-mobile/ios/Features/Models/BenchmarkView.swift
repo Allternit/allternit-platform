@@ -58,7 +58,7 @@ struct BenchmarkView: View {
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -157,11 +157,11 @@ private struct BenchmarkResultRow: View {
                 Spacer()
                 Text(Self.dateFormatter.string(from: result.ranAt))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Text(String(format: "%.2fs to first token · ~%.0f tok/s", result.timeToFirstToken, result.approxTokensPerSecond))
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(.vertical, 2)
     }

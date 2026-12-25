@@ -15,7 +15,7 @@ struct BotTemplateDetailView: View {
         if case .bundled(let t) = template { return t }
         return nil
     }
-    private var tint: Color { bundled?.accent ?? Color("TextSecondary") }
+    private var tint: Color { bundled?.accent ?? Color.lookSecondary }
 
     var body: some View {
         NavigationStack {
@@ -40,7 +40,7 @@ struct BotTemplateDetailView: View {
                                     if let when = r.scheduleLabel {
                                         Text(when)
                                             .font(.system(size: 12))
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +57,7 @@ struct BotTemplateDetailView: View {
                                 ForEach(prompts, id: \.self) { p in
                                     Text(p)
                                         .font(.system(size: 14))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(12)
                                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))
@@ -119,12 +119,12 @@ struct BotTemplateDetailView: View {
                 .multilineTextAlignment(.center)
             Text(template.line)
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             if !template.category.isEmpty {
                 Text(template.category.capitalized)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 9).padding(.vertical, 3)
                     .background(Capsule().fill(Color("FillNeutral")))
             }
@@ -137,7 +137,7 @@ struct BotTemplateDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             content()
         }
     }

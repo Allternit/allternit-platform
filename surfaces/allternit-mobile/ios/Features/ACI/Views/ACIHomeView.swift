@@ -2,8 +2,8 @@ import SwiftUI
 
 // Shell IA 2026-12-04 (I5; DECISIONS "ACI = More", "ACI home cards = live
 // view previews"): ACI home, the default screen of ACI. Header: ☰, the
-// dot-word ACI title that docks on scroll with the status line under it, and
-// [List·Grid·Deck, ✎ Edit] (no +; Computers has its own). Then the console
+// dot-word ACI title that docks on scroll with the status line under it (tabs,
+// widgets and dock are edited in Customize). Then the console
 // widgets (Computers online, Needs you, Next task) and every view in the
 // user's order, drawn by the app's own OverviewCards (Big spans both Grid
 // columns). Bottom: the floating mode orb and an address bar that opens the
@@ -219,7 +219,6 @@ enum ACIViewLine {
 // MARK: - ACI home
 
 struct ACIHomeView: View {
-    @EnvironmentObject private var modeStore: AppModeStore
     var onMenu: () -> Void
     /// Opens a view (ACIViewRoute; the caller presents Meetings and Phones).
     var onOpenView: (String) -> Void
@@ -233,11 +232,9 @@ struct ACIHomeView: View {
     @ObservedObject private var artifacts = ArtifactLibraryStore.shared
     @ObservedObject private var meetings = MeetingsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editing = false
     @State private var viewSheet: ACIViewRoute.LocalSheet?
     @State private var orbOpen = false
     @State private var orbLineId = UUID()
-
 
     var body: some View {
         // No NavigationStack here: the live previews bring their own, and a stack
@@ -259,9 +256,9 @@ struct ACIHomeView: View {
                         .padding(.horizontal, 2)
                 }
                 if store.visible.isEmpty {
-                    Text("Every view is hidden. Use ✎ Edit to show them again.")
+                    Text("Every view is hidden. Add one in Settings, Customize, Sidebar.")
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
                 } else {
@@ -285,10 +282,6 @@ struct ACIHomeView: View {
         .overlay(alignment: .top) { header }
         .overlay(alignment: .bottom) { bottomBar }
         .task { await live.refresh() }
-        .sheet(isPresented: $editing) {
-            EditRailSheet(chats: [], startTab: .widgets)
-                .environmentObject(modeStore)
-        }
         .aciViewSheets($viewSheet)
         .accessibilityIdentifier("aciHome")
     }
@@ -298,16 +291,12 @@ struct ACIHomeView: View {
         if let sheet = ACIViewRoute.localSheet(for: id) { viewSheet = sheet } else { onOpenView(id) }
     }
 
-    /// ☰ and the capsule [List·Grid·Deck, ✎ Edit]. No bar fill: the docked
+    /// ☰ alone. No bar fill: the docked
     /// title is drawn behind this row.
     private var header: some View {
         HStack(spacing: 8) {
             PhoneMenuButton(round: true, onOpen: onMenu)
             Spacer(minLength: 0)
-            PhoneHeaderCapsule {
-                PhoneCapsuleIcon(systemName: "pencil", label: "Edit") { editing = true }
-                    .accessibilityIdentifier("aciHomeEdit")
-            }
         }
         .padding(.horizontal, 12)
         .frame(height: PhoneHeaderMetrics.barHeight)
@@ -411,8 +400,8 @@ struct ACIHomeWidgets: View {
                 let online = rows.filter(ACIHomeLive.isOnline).count
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text("\(online)").font(.system(size: 28).monospacedDigit()).foregroundColor(Color("TextPrimary"))
-                    Text("/\(rows.count)").font(.system(size: 15).monospacedDigit()).foregroundColor(Color("TextSecondary"))
-                    Text("ONLINE").font(.system(size: 10, design: .monospaced)).tracking(0.8).foregroundColor(Color("TextTertiary"))
+                    Text("/\(rows.count)").font(.system(size: 15).monospacedDigit()).foregroundColor(Color.lookSecondary)
+                    Text("ONLINE").font(.system(size: 10, design: .monospaced)).tracking(0.8).foregroundColor(Color.lookTertiary)
                 }
                 if rows.isEmpty {
                     sub("No computers yet. Add one in Computers.", lines: 3)
@@ -477,7 +466,7 @@ struct ACIHomeWidgets: View {
                     HStack(alignment: .bottom, spacing: 4) {
                         ForEach(week.days) { day in
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(day.requests > 0 ? Color("TextSecondary") : Color("FillNeutral"))
+                                .fill(day.requests > 0 ? Color.lookSecondary : Color("FillNeutral"))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: max(3, 34 * CGFloat(day.requests) / CGFloat(peak)))
                         }
@@ -525,7 +514,7 @@ struct ACIHomeWidgets: View {
                 Text(label.uppercased())
                     .font(.system(size: 10, design: .monospaced))
                     .tracking(0.8)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 content()
                 Spacer(minLength: 0)
             }
@@ -542,7 +531,7 @@ struct ACIHomeWidgets: View {
     private func sub(_ text: String, lines: Int) -> some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .lineLimit(lines)
             .multilineTextAlignment(.leading)
     }
@@ -558,13 +547,11 @@ struct ACIHomeWidgets: View {
 
 // MARK: - ACI drawer list
 
-/// The ACI drawer's list (web AciRailViews): "Views ⋯", the Big views as cards
-/// on top (two per row), then every other view in the user's order, the one
-/// on screen lit. ⋯ opens the same edit sheet as ACI home, on the same store.
+/// The ACI drawer's list (web AciRailViews): "Views", the tabs at the top in the
+/// user's order with the one on screen lit, then the widgets.
 /// One List row, so the drawer's List keeps its own rows around it.
 struct ACIDrawerViewList: View {
     var onOpen: (String) -> Void
-    var onEdit: () -> Void
 
     @EnvironmentObject private var modeStore: AppModeStore
     @ObservedObject private var store = ACIHomeStore.shared
@@ -587,30 +574,15 @@ struct ACIDrawerViewList: View {
 
     var body: some View {
         // Tab order stays independent of the two widget slots below the tabs.
-        let rest = store.visible
+        // Bottom tabs are drawn in the drawer's footer.
+        let rest = store.tabs.top
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                Text("Views")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color("TextTertiary"))
-                Spacer(minLength: 0)
-                Button {
-                    Haptics.light()
-                    onEdit()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
-                        .frame(width: 44, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edit views")
-                .accessibilityHint("Hide, show, mark Big and reorder ACI views")
-                .accessibilityIdentifier("aciDrawerEditViews")
-            }
-            .padding(.leading, 12)
-            .padding(.top, 10)
+            Text("Views")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Color.lookTertiary)
+                .padding(.leading, 12)
+                .padding(.top, 10)
+                .frame(minHeight: 42)
 
             ForEach(rest, id: \.self) { id in
                 Button {

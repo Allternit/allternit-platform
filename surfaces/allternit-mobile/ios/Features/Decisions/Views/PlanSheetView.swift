@@ -34,18 +34,18 @@ struct PlanSheetView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Plan · \(plan.steps.count) \(plan.steps.count == 1 ? "step" : "steps")")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
 
                     Text("STEPS")
                         .font(.caption2.weight(.medium).monospaced())
                         .tracking(1.2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 16)
                     ForEach(Array(plan.steps.enumerated()), id: \.offset) { i, step in
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(i + 1)")
                                 .font(.footnote.monospacedDigit())
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 22, alignment: .leading)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(step.title)
@@ -54,7 +54,7 @@ struct PlanSheetView: View {
                                 if let d = step.detail, !d.isEmpty {
                                     Text(d)
                                         .font(.footnote)
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                             }
                             .fixedSize(horizontal: false, vertical: true)

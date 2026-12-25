@@ -184,7 +184,7 @@ struct BotMemoryPage: View {
                     .lineLimit(1)
                 Group {
                     if let value {
-                        Text(value).foregroundColor(Color("TextTertiary"))
+                        Text(value).foregroundColor(Color.lookTertiary)
                     } else {
                         RoundedRectangle(cornerRadius: 4).fill(Color("FillNeutral")).frame(width: 64, height: 10)
                     }
@@ -222,7 +222,7 @@ struct BotMemoryPage: View {
                     } label: {
                         Image(systemName: "person.2")
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .frame(width: 32, height: 32)
                             .contentShape(Circle())
                     }

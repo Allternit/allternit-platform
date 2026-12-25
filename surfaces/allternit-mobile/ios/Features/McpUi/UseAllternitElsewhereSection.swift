@@ -49,16 +49,16 @@ struct UseAllternitElsewhereSection: View {
             Text(Self.steps.first { $0.0 == client }?.1 ?? "").font(.footnote)
             Text("Connected apps").font(.subheadline.weight(.semibold)).padding(.top, 4)
             if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
-            if loaded && apps.isEmpty { Text("No apps connected.").font(.footnote).foregroundColor(Color("TextSecondary")) }
+            if loaded && apps.isEmpty { Text("No apps connected.").font(.footnote).foregroundColor(Color.lookSecondary) }
             ForEach(apps) { app in
                 HStack(spacing: 8) {
                     Image(systemName: "app.connected.to.app.below.fill")
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.clientName).font(.subheadline)
-                        Text(subtitle(app)).font(.caption).foregroundColor(Color("TextSecondary"))
+                        Text(subtitle(app)).font(.caption).foregroundColor(Color.lookSecondary)
                         if !app.tools.isEmpty {
                             Text("Can use: \(app.tools.joined(separator: ", "))").font(.caption)
-                                .foregroundColor(Color("TextSecondary")).lineLimit(2)
+                                .foregroundColor(Color.lookSecondary).lineLimit(2)
                         }
                     }
                     Spacer(minLength: 4)

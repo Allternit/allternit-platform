@@ -400,7 +400,7 @@ struct BotPhoneView: View {
                         if number.isPendingRegistration {
                             Text("Texts out are pending carrier registration — replies send once it's approved.")
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
@@ -441,7 +441,7 @@ struct BotPhoneView: View {
         HStack(spacing: 12) {
             Image(systemName: BotPhoneAPI.providerIcon(conversation.provider))
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(Color("BgSecondary")))
             VStack(alignment: .leading, spacing: 2) {
@@ -454,13 +454,13 @@ struct BotPhoneView: View {
                     if let date = conversation.updatedAt {
                         Text(date, style: .relative)
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                     }
                 }
                 Text(conversation.lastText ?? conversation.channelLabel)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             if openingId == conversation.id {

@@ -29,7 +29,7 @@ struct AutomationTaskMark: View {
         } else {
             Image(systemName: kind.icon)
                 .font(.system(size: (size * 0.6).rounded()))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color("FillNeutral")))
         }
@@ -90,7 +90,7 @@ private struct UpcomingCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
             if isEmpty {
@@ -227,7 +227,7 @@ struct AutomationTasksCalendar: View {
                 SchedulerWrapLayout {
                     Text("Not on the calendar:")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     ForEach(placed.unplaced, id: \.key) { t in
                         unplacedChip(t)
                     }
@@ -263,7 +263,7 @@ struct AutomationTasksCalendar: View {
                         .lineLimit(1)
                     Text("\(whenText) · \(o.task.type.label)")
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -365,7 +365,7 @@ struct AutomationTaskDetailsSheet: View {
                     if !task.isActive, task.type != .goal { Text("· \(failed ? "Stopped" : "Paused")") }
                 }
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
@@ -382,15 +382,15 @@ struct AutomationTaskDetailsSheet: View {
                     if let words {
                         Text(words)
                             .font(.system(size: 12.5, weight: time == nil ? .medium : .regular))
-                            .foregroundColor(time == nil ? Color("TextPrimary") : Color("TextSecondary"))
+                            .foregroundColor(time == nil ? Color("TextPrimary") : Color.lookSecondary)
                     }
                     Text(AutomationScheduleLogic.scheduleLine(task))
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 row(icon: "cpu") {
                     HStack(spacing: 6) {
-                        Text("Runs as").foregroundColor(Color("TextTertiary"))
+                        Text("Runs as").foregroundColor(Color.lookTertiary)
                         if let agentId = task.agentId, let bot = bots.bot(agentId) {
                             BotAvatarView(bot: bot, size: 16)
                         }
@@ -406,7 +406,7 @@ struct AutomationTaskDetailsSheet: View {
                     }
                     Text(AutomationScheduleLogic.lastRunLine(task.lastRun))
                         .font(.system(size: 12.5))
-                        .foregroundColor(failed ? Color("TextSecondary") : Color("TextPrimary"))
+                        .foregroundColor(failed ? Color.lookSecondary : Color("TextPrimary"))
                 }
             }
 
@@ -431,7 +431,7 @@ struct AutomationTaskDetailsSheet: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 13))
-                .foregroundColor(danger ? Theme.statusError : Color("TextTertiary"))
+                .foregroundColor(danger ? Theme.statusError : Color.lookTertiary)
             VStack(alignment: .leading, spacing: 1) { content() }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -549,12 +549,12 @@ struct AutomationRoutinesCalendar: View {
                 SchedulerWrapLayout {
                     Text("Not on the calendar:")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     ForEach(placed.unplaced) { r in
                         Button { selection = Selection(id: r.id) } label: {
                             Text("\(AutomationScheduleLogic.displayName(r.name)) · \(r.scheduleLabel)")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
                                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color("FillNeutral")))
@@ -580,7 +580,7 @@ struct AutomationRoutinesCalendar: View {
                         .lineLimit(1)
                     Text("\(AutomationScheduleLogic.when(o.at)) · \(o.routine.scheduleLabel)")
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -633,14 +633,14 @@ struct AutomationRoutineDetailsSheet: View {
                         statusChip(r)
                         Text(r.scheduleLabel)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 Spacer(minLength: 0)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -722,7 +722,7 @@ struct AutomationRoutineDetailsSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             content()
         }
     }
@@ -730,7 +730,7 @@ struct AutomationRoutineDetailsSheet: View {
     private func statusChip(_ r: AutomationRoutine) -> some View {
         Text(r.isEnabled ? "Active" : "Paused")
             .font(.system(size: 11, weight: .medium))
-            .foregroundColor(r.isEnabled ? Theme.statusSuccess : Color("TextTertiary"))
+            .foregroundColor(r.isEnabled ? Theme.statusSuccess : Color.lookTertiary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(
@@ -774,13 +774,13 @@ struct AutomationRoutineDetailsSheet: View {
                             )
                         Text(day.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.system(size: 10.5, weight: i == 0 ? .semibold : .regular))
-                            .foregroundColor(i == 0 ? Color("AccentPrimary") : Color("TextTertiary"))
+                            .foregroundColor(i == 0 ? Color("AccentPrimary") : Color.lookTertiary)
                     }
                 }
             }
             Text(nextLine)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -822,7 +822,7 @@ struct AutomationRoutineDetailsSheet: View {
                 .accessibilityLabel(ok ? "Succeeded" : run.status)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: startedText + skipped)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 if !ok, let reason = run.reason, !reason.isEmpty {
                     Text(reason).foregroundColor(Theme.statusError)
                 }
@@ -831,7 +831,7 @@ struct AutomationRoutineDetailsSheet: View {
             if let text = shownDuration {
                 Text(text)
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .font(.system(size: 12))

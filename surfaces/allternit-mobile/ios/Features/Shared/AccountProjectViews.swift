@@ -29,11 +29,11 @@ struct NeedsComputerLine: View {
         HStack(spacing: 10) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .accessibilityHidden(true)
             Text(text)
                 .font(.system(size: 14))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             GlassPill(title: "Connect") { isConnectPresented = true }
@@ -56,14 +56,14 @@ struct NeedsComputerLine: View {
         HStack(spacing: 6) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .accessibilityHidden(true)
             Text(text)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             Text("·")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .accessibilityHidden(true)
             Button {
                 Haptics.light()
@@ -125,12 +125,12 @@ struct AccountBotsStrip: View {
             } else if let hubError, !hasBots {
                 Text("Couldn't load your bots. \(FriendlyErrorMessage.from(hubError))")
                     .font(.system(size: 11.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             if let createError {
                 Text(createError)
                     .font(.system(size: 11.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .sheet(isPresented: $isNewPresented) {
@@ -146,7 +146,7 @@ struct AccountBotsStrip: View {
             HStack(spacing: 10) {
                 Text(String(bot.title.prefix(1)).uppercased())
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Color("BgSecondary")))
                     .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -157,7 +157,7 @@ struct AccountBotsStrip: View {
                         .lineLimit(1)
                     Text(ProjectsLibraryStore.accountCountLine(bot))
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)

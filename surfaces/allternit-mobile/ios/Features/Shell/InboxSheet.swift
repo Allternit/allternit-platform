@@ -342,7 +342,7 @@ struct InboxSheet: View {
     private var alreadyHandledNote: some View {
         Text(NotificationStrings.alreadyHandled)
             .font(.footnote)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(maxWidth: .infinity, alignment: .center)
             .listRowBackground(Color("BgPrimary"))
             .listRowSeparator(.hidden)
@@ -405,7 +405,7 @@ private struct ReadyInboxRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(item.person.map { "\(item.botName) · \($0)" } ?? item.botName)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if let card = item.answerCard {
                 AnswerCardView(card: card)
                     .environment(\.answerCardHost, host)
@@ -459,15 +459,15 @@ private struct InboxRow: View {
                       : item.isPhoneAction ? "Approval · Phone" : Self.words[item.kind] ?? item.kind).uppercased()
                      + (item.isCritical ? " · URGENT" : ""))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(item.isCritical ? .red : Color("TextSecondary"))
+                    .foregroundColor(item.isCritical ? .red : Color.lookSecondary)
                 Text(item.botName + (item.person.map { " · \($0)" } ?? ""))
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(Self.ago(item.at))
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Text(AutomationScheduleLogic.displayName(item.summary))
                 .font(.subheadline)
@@ -475,7 +475,7 @@ private struct InboxRow: View {
             if item.isPeerHeld, let text = item.text, !text.isEmpty {
                 Text(text)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) {
                         Rectangle().fill(Color("BorderSubtle")).frame(width: 2)
@@ -484,7 +484,7 @@ private struct InboxRow: View {
             if let why = whyLine {
                 Text(why)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if let failure = store.failures[item.id] {
                 Text(failure)
@@ -625,18 +625,18 @@ private struct KernelApprovalRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("APPROVAL · \(KernelText.classLabel(k.actionClass).uppercased())")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     if let who = k.assignee, !who.isEmpty {
                         Text(who)
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     if let left = KernelText.timeLeft(k.deadline) {
                         Text(left)
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 Text(k.actionSummary ?? "An action is waiting for your answer.")
@@ -648,7 +648,7 @@ private struct KernelApprovalRow: View {
                     if k.humanOnly {
                         Label("Only you can approve", systemImage: "person.fill.checkmark")
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     Spacer(minLength: 4)
                     Text("Review")
@@ -699,7 +699,7 @@ private struct KernelApprovalSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Exactly what will happen")
                         .font(.footnote.weight(.semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text(k.actionSummary ?? "No description came with this request. Deny it unless you know what it is.")
                         .font(.body)
                         .foregroundColor(Color("TextPrimary"))
@@ -715,7 +715,7 @@ private struct KernelApprovalSheet: View {
                     if k.humanOnly {
                         Label("Only you can approve this. An agent cannot approve it for you.", systemImage: "person.fill.checkmark")
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     if let failure {
                         Text(failure)
@@ -730,22 +730,22 @@ private struct KernelApprovalSheet: View {
                     if !stillPending && !approved && working == nil {
                         Text(NotificationStrings.alreadyHandled)
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     if stillPending && !appLock.deviceSecure {
                         Text(KernelApproveAuth.noPasscode)
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .accessibilityIdentifier("kernel-no-passcode")
                     } else if stillPending && authCancelled {
                         Text(KernelApproveAuth.cancelled)
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .accessibilityIdentifier("kernel-auth-cancelled")
                     }
                     if let host = k.trustHost, !host.isEmpty, trustTarget != nil, !approved {
                         Text(TrustedHostsClient.askFirstNote)
-                            .font(.footnote).foregroundColor(Color("TextSecondary"))
+                            .font(.footnote).foregroundColor(Color.lookSecondary)
                         Button("Approve and trust \(host)") { answer(approve: true, trust: true) }
                             .buttonStyle(.bordered)
                             .disabled(working != nil || !stillPending || !appLock.deviceSecure)
@@ -784,7 +784,7 @@ private struct KernelApprovalSheet: View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 76, alignment: .leading)
             Text(value)
                 .font(.footnote)

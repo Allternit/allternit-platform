@@ -287,7 +287,7 @@ struct BotDesktopView: View {
         ToolbarItem(placement: .principal) {
             Text(connectionStateLabel)
                 .font(.caption2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if session.allowsInput {

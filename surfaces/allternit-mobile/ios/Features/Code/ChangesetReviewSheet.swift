@@ -71,7 +71,7 @@ struct ChangesetReviewSheet: View {
             if let path = request.patterns.first {
                 Text(path)
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -98,7 +98,7 @@ struct ChangesetReviewSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("No diff preview for this permission.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             ForEach(request.patterns, id: \.self) { pattern in
                 Text(pattern)
                     .font(.system(.caption, design: .monospaced))
