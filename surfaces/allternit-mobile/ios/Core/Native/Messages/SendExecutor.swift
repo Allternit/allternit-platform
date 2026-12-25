@@ -102,6 +102,10 @@ struct QueuedText: Sendable, Equatable {
     let recipient: String
     let body: String
     let idempotencyKey: String
+    let expiresAt: Date
+    /// Set as the text is handed out. A text is handed out once, so running the
+    /// shortcut twice cannot send it twice.
+    var handedOut = false
 }
 
 /// What the send shortcut said it did.
@@ -203,7 +207,11 @@ final class SendExecutor: MessagesSendHandling {
         // 5. Shortcut first when it is set up; the compose sheet otherwise (D10).
         var handled = false
         if shortcutQueueInstalled, isShortcutKnown() {
-            handled = await sendViaShortcut(&job, recipient: recipient, body: body)
+            handled = await sendViaShortcut(&job, recipient: recipient, body: body, expiresAt: expiresAt)
+            if !handled, now() >= expiresAt {
+                removeJob(job.jobId)
+                throw AppPhoneRPCError(code: "expired", message: "This text's approval ran out of time. Nothing was sent.")
+            }
         }
         if !handled {
             await sendViaComposeSheet(&job, recipient: recipient, body: body)
@@ -250,12 +258,15 @@ final class SendExecutor: MessagesSendHandling {
     // MARK: - Routes
 
     /// True when the shortcut route settled the job (sent, failed, cancelled
-    /// or unknown); false when it never ran, so the compose sheet goes next.
-    private func sendViaShortcut(_ job: inout SendJobRecord, recipient: String, body: String) async -> Bool {
-        let text = QueuedText(id: job.jobId, recipient: recipient, body: body, idempotencyKey: job.idempotencyKey)
+    /// or unknown); false when it never picked the text up, so the compose
+    /// sheet goes next.
+    private func sendViaShortcut(_ job: inout SendJobRecord, recipient: String, body: String, expiresAt: Date) async -> Bool {
+        let text = QueuedText(id: job.jobId, recipient: recipient, body: body, idempotencyKey: job.idempotencyKey,
+                              expiresAt: expiresAt)
         queued.append(text)
         job.route = .shortcut
-        let envelope = await runShortcut(Self.sendShortcutName, 90)
+        _ = await runShortcut(Self.sendShortcutName, 90)
+        let handedOut = queued.contains { $0.id == text.id && $0.handedOut }
         queued.removeAll { $0.id == text.id }
         let reported = queueResults.removeValue(forKey: text.id)
         switch reported {
@@ -270,14 +281,14 @@ final class SendExecutor: MessagesSendHandling {
             job.outcome = .cancelled
             job.finishedAt = now()
         case nil:
-            let code = (envelope["error"] as? [String: Any])?["code"] as? String ?? (envelope["error"] as? String)
-            if envelope["ok"] as? Bool != true, code == "shortcut_not_installed" || code == "shortcuts_unavailable"
-                || code == "busy" || code == "timeout" {
-                // It never ran (or never picked the text up): nothing went out.
+            // Never handed out, and no longer in the queue: nothing went out and
+            // nothing can, whatever the run answered.
+            guard handedOut else {
                 job.route = nil
                 return false
             }
-            // It ran and said nothing about this text: it may or may not have gone.
+            // Handed out with no report, a timeout included: it may have gone, so
+            // the compose sheet must not offer it a second time.
             job.outcome = .unknown
             job.failure = "shortcut_no_report"
         }
@@ -307,8 +318,17 @@ final class SendExecutor: MessagesSendHandling {
 
     // MARK: - I3 queue (the send shortcut drains it)
 
-    /// Approved texts waiting for the send shortcut, oldest first.
-    func pendingTexts() -> [QueuedText] { queued }
+    /// Approved texts for the send shortcut, oldest first. Each is marked as it
+    /// is handed out and never handed out again; an expired one stays here.
+    func takeTexts() -> [QueuedText] {
+        let time = now()
+        var out: [QueuedText] = []
+        for i in queued.indices where !queued[i].handedOut && time < queued[i].expiresAt {
+            queued[i].handedOut = true
+            out.append(queued[i])
+        }
+        return out
+    }
 
     /// What the send shortcut did for one text. `detail` is never kept or logged.
     func completeText(id: String, result: QueuedTextResult) {
@@ -531,7 +551,7 @@ final class MessagesActivityLog: ObservableObject {
 
 extension SendExecutor: MessagesSendQueue {
     func pendingSends() async throws -> [PendingSend] {
-        pendingTexts().map {
+        takeTexts().map {
             PendingSend(id: $0.id, recipient: $0.recipient, body: $0.body, idempotencyKey: $0.idempotencyKey)
         }
     }

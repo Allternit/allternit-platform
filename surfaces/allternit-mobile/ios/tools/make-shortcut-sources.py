@@ -74,8 +74,16 @@ class Shortcut:
     # Dispatch
 
     def start(self):
-        d = self.add(A + "detect.dictionary", "Dictionary", WFInput=attach(INPUT))
-        self.request = self.get(d, "request_id")
+        """Any web page or app can run a shortcut with an input of its own. So the only thing
+        taken from the input is request_id, and what to do comes from the app, which answers
+        once and only for a run it started. No answer: stop, with no result."""
+        self.request = self.get(self.add(A + "detect.dictionary", "Dictionary", WFInput=attach(INPUT)), "request_id")
+        self.input = self.app_intent("GetShortcutRequestIntent", BUNDLE, "Allternit", TEAM,
+                                     {"requestId": text(self.request), "shortcut": self.name})
+        # A match, because an empty text may still count as a value.
+        with self.when(self.match(r"\S", self.input), EMPTY):
+            self.add(A + "exit")
+        d = self.add(A + "detect.dictionary", "Dictionary", WFInput=attach(self.input))
         # Through a Text action, so the comparisons below are always text against text.
         self.action = self.add(A + "gettext", "Text", WFTextActionText=text(self.get(d, "action")))
         self.params = self.get(d, "params")
@@ -183,7 +191,7 @@ def on_off(s, act):
     """Runs act(True) or act(False) for the `on` input. It is read from the raw JSON: a
     true/false that went through Shortcuts comes out as a word in the phone's language."""
     for value, words in ((True, "true|1|\"(on|true|yes|1)\""), (False, "false|0|\"(off|false|no|0)\"")):
-        with s.when(s.match(r'"on"\s*:\s*(' + words + r")\s*[,}]", INPUT), HAS_VALUE):
+        with s.when(s.match(r'"on"\s*:\s*(' + words + r")\s*[,}]", s.input), HAS_VALUE):
             act(value)
             s.ok()
     s.fail("bad_params", "This action needs \"on\": true or false.", missing=["on"])
@@ -475,8 +483,13 @@ def app_shortcut(app, facts):
 
 def messages_import():
     s = Shortcut("Allternit Messages Import")
-    # UNVERIFIED: this id is not in the macOS 27.2 action list, which names Find Messages
-    # com.apple.MobileSMS.MessageEntity.
+    # DOES NOT WORK YET. This id is not in the macOS 27.2 action list or in iOS 26.4's
+    # ActionKit and WorkflowKit. The listed action is com.apple.MobileSMS.MessageEntity, but
+    # its id alone does not help: ImportMessagesIntent needs JSON rows, and
+    # - MessageEntity has no sent-or-received property (from_me);
+    # - sender and conversation are nested entities, and how a saved shortcut stores a read
+    #   of an entity's property is not in the action list.
+    # A Find Messages shortcut built by hand on an iPhone and exported would show both.
     found = s.add(A + "searchmessages", "Messages", WFContentItemSortProperty="Date",
                   WFContentItemSortOrder="Latest First", WFContentItemLimitEnabled=False)
     s.app_intent("ImportMessagesIntent", BUNDLE, "Allternit", TEAM, {"text": text(found)})

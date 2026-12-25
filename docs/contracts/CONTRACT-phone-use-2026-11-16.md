@@ -90,7 +90,7 @@ Result `detail`:
 { "type":"object","required":["name"],"properties":{
   "serial":{"$ref":"#/$defs/Serial"},
   "name":{"type":"string","maxLength":200},
-  "input":{"type":["string","object","array","number","boolean","null"],"description":"Passed as the shortcut input; objects are sent as JSON text"},
+  "input":{"type":["string","object","array","number","boolean","null"],"description":"Passed as the shortcut input; objects are sent as JSON text. A name starting \"Allternit \" gets only request_id and fetches the input from the app, once"},
   "timeout_s":{"type":"integer","minimum":1,"maximum":120,"default":30}},
   "additionalProperties":false }
 ```
@@ -112,7 +112,7 @@ Result `detail`: `{ "apps": [ { "id","name","category","actions":[ActionEntry] }
   "timeout_s":{"type":"integer","minimum":1,"maximum":120,"default":30}},
   "additionalProperties":false }
 ```
-Result `detail`: `{ "output": object|null, "dispatched_as": "framework"|"actions_shortcut"|"app_shortcut"|"app_intent" }`. Unknown app or action: `ok:false, detail.error:"unknown_action"`. Params failing the action's `params` list: `detail.error:"bad_params"` with `detail.missing: string[]`. The built-in "Allternit Actions" shortcut dispatches on a JSON `action` field. Desktop checks `app` and `action` against `device.describe`'s action lists, then sends `device.shortcuts.run` with the app's shortcut name and the input `{ "action", "params" }` (there is no separate `device.actions.run` message).
+Result `detail`: `{ "output": object|null, "dispatched_as": "framework"|"actions_shortcut"|"app_shortcut"|"app_intent" }`. Unknown app or action: `ok:false, detail.error:"unknown_action"`. Params failing the action's `params` list: `detail.error:"bad_params"` with `detail.missing: string[]`. The built-in "Allternit Actions" shortcut dispatches on the `action` field of the JSON it fetches from the app (never from its own input). Desktop checks `app` and `action` against `device.describe`'s action lists, then sends `device.shortcuts.run` with the app's shortcut name and the input `{ "action", "params" }` (there is no separate `device.actions.run` message).
 
 `phone.home.list`: `{ serial?, kind?: "light"|"switch"|"lock"|"thermostat"|"garage"|"sensor"|"scene" }`. `detail`: `{ "devices":[{ "id","name","room","kind","state":object }], "scenes":[{ "id","name" }] }`. Read only, never guarded.
 

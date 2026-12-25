@@ -27,8 +27,14 @@ xcodegen generate                                                # when a shortc
 
 ## Input and answer
 
-Allternit Actions and the app shortcuts read JSON text, `{"action", "params", "request_id"}`, and run
-the branch named by `action`. Every way through ends with Return Result to Allternit
+Any web page or app can open `shortcuts://run-shortcut` with an input of its own, so the shortcuts do
+not trust their input. Allternit Actions and the app shortcuts take only `request_id` from it and get
+the rest from the app with Get Request from Allternit (`GetShortcutRequestIntent`, which also takes the
+shortcut's own name). The app answers once, for a run it started that has not timed out. An empty answer
+stops the shortcut with no action and no result. `check-shortcuts.py` fails if any other step reads the
+input.
+
+The answer is JSON text, `{"action", "params"}`, and the branch named by `action` runs. Every other way through ends with Return Result to Allternit
 (`ReturnShortcutResultIntent`) with the `request_id`, then stops:
 
 - `{"ok": true, "action": "…", "result": "…"}`; `result` is the action's output as text, if it has one.
@@ -51,7 +57,12 @@ If Apple's action itself fails, the shortcut stops and Shortcuts sends the x-err
 | Allternit Send Texts | Get Texts to Send > Repeat with each > Send Message (Show When Run off) > Mark Text Sent |
 
 A text is approved only on the in-app review screen, never from a shortcut. Send Texts only sends
-what the send lane already approved.
+what the send lane already approved, and gets each text once.
+
+**Messages Import does not work yet.** The importer needs JSON rows with date, sender, conversation, text
+and sent or received. Apple's Find Messages action offers no sent-or-received property, and how a saved
+shortcut reads a message's sender and conversation is not in the Mac's action list. Build a Find Messages
+shortcut by hand on an iPhone and export it to learn the format, then fix `messages_import()`.
 
 Automation trigger (cannot be shipped as a file; the app's guide shows these 3 taps):
 

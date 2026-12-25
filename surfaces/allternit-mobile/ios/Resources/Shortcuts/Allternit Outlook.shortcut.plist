@@ -50,11 +50,169 @@
 		</dict>
 		<dict>
 			<key>WFWorkflowActionIdentifier</key>
+			<string>com.allternit.mobile.GetShortcutRequestIntent</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>AppIntentDescriptor</key>
+				<dict>
+					<key>AppIntentIdentifier</key>
+					<string>GetShortcutRequestIntent</string>
+					<key>BundleIdentifier</key>
+					<string>com.allternit.mobile</string>
+					<key>Name</key>
+					<string>Allternit</string>
+					<key>TeamIdentifier</key>
+					<string>MQ85968PQP</string>
+				</dict>
+				<key>UUID</key>
+				<string>5C32B339-5ECC-5E96-9D6F-A66E164F3150</string>
+				<key>requestId</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>attachmentsByRange</key>
+						<dict>
+							<key>{0, 1}</key>
+							<dict>
+								<key>OutputName</key>
+								<string>Dictionary Value</string>
+								<key>OutputUUID</key>
+								<string>04428FD6-B76C-5C4D-A1CE-EF3102B5A68D</string>
+								<key>Type</key>
+								<string>ActionOutput</string>
+							</dict>
+						</dict>
+						<key>string</key>
+						<string>￼</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenString</string>
+				</dict>
+				<key>shortcut</key>
+				<string>Allternit Outlook</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.text.match</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>UUID</key>
+				<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+				<key>WFMatchTextCaseSensitive</key>
+				<false/>
+				<key>WFMatchTextPattern</key>
+				<string>\S</string>
+				<key>text</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>attachmentsByRange</key>
+						<dict>
+							<key>{0, 1}</key>
+							<dict>
+								<key>OutputName</key>
+								<string>Value</string>
+								<key>OutputUUID</key>
+								<string>5C32B339-5ECC-5E96-9D6F-A66E164F3150</string>
+								<key>Type</key>
+								<string>ActionOutput</string>
+							</dict>
+						</dict>
+						<key>string</key>
+						<string>￼</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenString</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.conditional</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>GroupingIdentifier</key>
+				<string>06A28B24-4000-58B4-B059-771EBDF97064</string>
+				<key>UUID</key>
+				<string>936B4EB9-8B6D-51F2-8558-9153789C24BB</string>
+				<key>WFCondition</key>
+				<integer>101</integer>
+				<key>WFControlFlowMode</key>
+				<integer>0</integer>
+				<key>WFInput</key>
+				<dict>
+					<key>Type</key>
+					<string>Variable</string>
+					<key>Variable</key>
+					<dict>
+						<key>Value</key>
+						<dict>
+							<key>OutputName</key>
+							<string>Matches</string>
+							<key>OutputUUID</key>
+							<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+							<key>Type</key>
+							<string>ActionOutput</string>
+						</dict>
+						<key>WFSerializationType</key>
+						<string>WFTextTokenAttachment</string>
+					</dict>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.exit</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>UUID</key>
+				<string>DBB81CDB-51E0-510C-A610-DF8E39385B0C</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.conditional</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>GroupingIdentifier</key>
+				<string>06A28B24-4000-58B4-B059-771EBDF97064</string>
+				<key>UUID</key>
+				<string>BE406D6E-818F-5E14-B538-746F36C233F1</string>
+				<key>WFControlFlowMode</key>
+				<integer>2</integer>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.detect.dictionary</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>UUID</key>
+				<string>1CF78E8A-1E17-59DD-8F1A-6EC9D81AF683</string>
+				<key>WFInput</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>OutputName</key>
+						<string>Value</string>
+						<key>OutputUUID</key>
+						<string>5C32B339-5ECC-5E96-9D6F-A66E164F3150</string>
+						<key>Type</key>
+						<string>ActionOutput</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenAttachment</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
 			<string>is.workflow.actions.getvalueforkey</string>
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>5C32B339-5ECC-5E96-9D6F-A66E164F3150</string>
+				<string>B1C89232-32CC-520A-9F96-6534A601E8EF</string>
 				<key>WFDictionaryKey</key>
 				<string>action</string>
 				<key>WFInput</key>
@@ -64,7 +222,7 @@
 						<key>OutputName</key>
 						<string>Dictionary</string>
 						<key>OutputUUID</key>
-						<string>A68C2F32-1194-577A-B8FE-4736901BBB59</string>
+						<string>1CF78E8A-1E17-59DD-8F1A-6EC9D81AF683</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -79,7 +237,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+				<string>E5FDDC90-1F32-53ED-A4D6-2FF1ECBCCD72</string>
 				<key>WFTextActionText</key>
 				<dict>
 					<key>Value</key>
@@ -91,7 +249,7 @@
 								<key>OutputName</key>
 								<string>Dictionary Value</string>
 								<key>OutputUUID</key>
-								<string>5C32B339-5ECC-5E96-9D6F-A66E164F3150</string>
+								<string>B1C89232-32CC-520A-9F96-6534A601E8EF</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>
@@ -110,7 +268,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>06A28B24-4000-58B4-B059-771EBDF97064</string>
+				<string>E95D95DB-5E23-5661-A03F-41182D3AA254</string>
 				<key>WFDictionaryKey</key>
 				<string>params</string>
 				<key>WFInput</key>
@@ -120,7 +278,7 @@
 						<key>OutputName</key>
 						<string>Dictionary</string>
 						<key>OutputUUID</key>
-						<string>A68C2F32-1194-577A-B8FE-4736901BBB59</string>
+						<string>1CF78E8A-1E17-59DD-8F1A-6EC9D81AF683</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -155,7 +313,7 @@
 							<key>OutputName</key>
 							<string>Text</string>
 							<key>OutputUUID</key>
-							<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+							<string>E5FDDC90-1F32-53ED-A4D6-2FF1ECBCCD72</string>
 							<key>Type</key>
 							<string>ActionOutput</string>
 						</dict>
@@ -406,7 +564,7 @@
 							<key>OutputName</key>
 							<string>Text</string>
 							<key>OutputUUID</key>
-							<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+							<string>E5FDDC90-1F32-53ED-A4D6-2FF1ECBCCD72</string>
 							<key>Type</key>
 							<string>ActionOutput</string>
 						</dict>
@@ -657,7 +815,7 @@
 							<key>OutputName</key>
 							<string>Text</string>
 							<key>OutputUUID</key>
-							<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+							<string>E5FDDC90-1F32-53ED-A4D6-2FF1ECBCCD72</string>
 							<key>Type</key>
 							<string>ActionOutput</string>
 						</dict>
@@ -683,7 +841,7 @@
 						<key>OutputName</key>
 						<string>Dictionary Value</string>
 						<key>OutputUUID</key>
-						<string>06A28B24-4000-58B4-B059-771EBDF97064</string>
+						<string>E95D95DB-5E23-5661-A03F-41182D3AA254</string>
 						<key>Type</key>
 						<string>ActionOutput</string>
 					</dict>
@@ -1065,7 +1223,7 @@
 							<key>OutputName</key>
 							<string>Text</string>
 							<key>OutputUUID</key>
-							<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+							<string>E5FDDC90-1F32-53ED-A4D6-2FF1ECBCCD72</string>
 							<key>Type</key>
 							<string>ActionOutput</string>
 						</dict>
@@ -1316,7 +1474,7 @@
 							<key>OutputName</key>
 							<string>Text</string>
 							<key>OutputUUID</key>
-							<string>6D3AD001-5BA2-595C-A71F-A25B8810698D</string>
+							<string>E5FDDC90-1F32-53ED-A4D6-2FF1ECBCCD72</string>
 							<key>Type</key>
 							<string>ActionOutput</string>
 						</dict>
