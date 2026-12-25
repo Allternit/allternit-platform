@@ -181,7 +181,7 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 | `frozen` | `expired` | approval not answered in `stopAfterHours` with `ifNoAnswer: "stop"` |
 | `approved` | `sending` | one atomic update (`UPDATE … WHERE state='approved' AND hash=? AND now < decidedAt+24h`). No row, no send |
 | `approved` | `cancelled`, `expired` | stop/delete; 24 hours after `decidedAt` |
-| `sending` | `approved` | only a failure to connect before anything was sent |
+| `sending` | `approved` | only a failure to connect before anything was sent, or an own-phone job that expired before it was handed to the phone |
 | `sending` | `sent`, `failed`, `result_unknown` | answer, refusal, or lost contact/crash/timeout |
 | `result_unknown` | `sent`, `failed` | the person says whether it went out (route `resolve-unknown`) |
 
@@ -205,7 +205,7 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 
 **Text, bot number.** `no_consent` (the person never texted or called the number; checked before asking where possible; never retried), `opted_out` (replied STOP; no override), `sms_not_active` (number not registered for US texts).
 
-**Text, own phone.** Existing rules stay: shared chats only, 5 texts per conversation per hour, 4000 characters, one approval per text (one review screen covers the set). The step may wait; the existing 30-minute phone job is created only when the review screen is opened (route `prepare`), or when a queued decision is applied. If the job expires unsent the effect is `failed` `phone_offline` and sending again needs a new review. The `ALLTERNIT_NATIVE_BRIDGE_ENABLED` switch MUST be on by default in this release; no surface hides the option.
+**Text, own phone.** Existing rules stay: shared chats only, 5 texts per conversation per hour, 4000 characters, one approval per text (one review screen covers the set). The step may wait; the existing 30-minute phone job is created only when the review screen is opened (route `prepare`), or when a queued decision is applied. The approval, not the job, sets how long a yes lasts: when a job expires **before it was handed to the phone**, the effect goes back to `approved`, the step shows `waiting` `phone_offline`, and allternit-api makes a new job with the same action hash when the phone reconnects, until `decidedAt` + 24 h. Then the effect is `expired` and a new review is needed. A job that was handed to the phone and got no answer is `result_unknown` and is never made again. The `ALLTERNIT_NATIVE_BRIDGE_ENABLED` switch MUST be on by default in this release; no surface hides the option.
 
 **Draft.** Stored by allternit-api (`flow_drafts`). No expiry.
 
@@ -253,7 +253,8 @@ Every `recipients[].address` and the full `body`, `subject` or `args` MUST be on
 
 ### 6.2 Required wording
 
-- Any approval with a send: `"If your computer is off, this yes is kept for 24 hours and it still goes out."`
+- Any approval with a text, call, email or post: `"If your computer is off, this yes is kept for 24 hours and it still goes out."`
+- Any other approval: `"If your computer is off, this yes is kept for 24 hours and it still happens."`
 - A call with `tries: 2`: `"Up to 2 tries. The second only if nobody answers."`
 - Any call: `"If a machine answers, it leaves a short message."`
 
