@@ -136,8 +136,37 @@ internal class LookStore(
         onEdit()
     }
 
-    /** Change All screens. Only the given settings change. */
-    fun setAll(patch: JsonObject) = edit { it.copy(all = mergePatch(it.all, patch)) }
+    /** Change All screens. Only the given settings change. Off also takes off every screen that was turned on by itself. */
+    fun setAll(patch: JsonObject) = edit { doc ->
+        val screens = if (patch["on"] != JsonPrimitive(false)) doc.screens else doc.screens.entries.mapNotNull { (scope, had) ->
+            val next = if (had["on"] == JsonPrimitive(true)) JsonObject(had - "on") else had
+            if (next === had || next.isNotEmpty()) scope to next else null
+        }.toMap()
+        doc.copy(all = mergePatch(doc.all, patch), screens = screens)
+    }
+
+    /** The on/off switch for one screen. Its other choices are kept. */
+    fun setScreenOn(scope: String, on: Boolean) = edit { doc ->
+        val rest = doc.screens[scope].orEmpty() - "on"
+        // Off needs saying only while All screens is on.
+        val next = JsonObject(if (on || doc.allLook.on) rest + ("on" to JsonPrimitive(on)) else rest)
+        if (next.isEmpty()) doc.copy(screens = doc.screens - scope) else doc.withScreen(scope, next)
+    }
+
+    /**
+     * Remember the look as it is now. The result puts it back: one screen's patch, or with null
+     * All screens and every screen's patch. Photos stay in the list.
+     */
+    fun snapshot(scope: String?): () -> Unit {
+        val before = doc
+        return {
+            edit { now ->
+                if (scope == null) return@edit now.copy(all = before.all, screens = before.screens)
+                val patch = before.screens[scope]
+                if (patch != null) now.withScreen(scope, patch) else now.copy(screens = now.screens - scope)
+            }
+        }
+    }
 
     /** Back to the defaults (Look off) for All screens. Photos and screens with their own look stay. */
     fun resetAll() = edit { doc -> doc.copy(all = JsonObject(doc.all + DEFAULT_ALL)) }

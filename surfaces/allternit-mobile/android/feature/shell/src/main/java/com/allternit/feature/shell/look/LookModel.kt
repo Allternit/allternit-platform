@@ -357,7 +357,8 @@ internal fun resolveLook(doc: LookDoc, screen: LookScreen, legacy: Map<String, *
             "wallpaper" to JsonObject(
                 buildMap {
                     if (oldVariant != null) { put("kind", JsonPrimitive("look")); put("variant", JsonPrimitive(oldVariant)) }
-                    if (oldColor != null) put("baseColor", JsonPrimitive(oldColor))
+                    // A colour chosen before Look is a drawn look too, so All screens' photo does not cover it.
+                    if (oldColor != null) { put("kind", JsonPrimitive("look")); put("baseColor", JsonPrimitive(oldColor)) }
                 },
             ),
         ),
