@@ -329,11 +329,18 @@ struct LookDoc: Codable, Equatable, Sendable {
 
     /// The saved wallpaper of a screen named the old iOS way (`project:<id>`
     /// has no mode). Present, even empty, means the old device key is off.
-    func wallpaper(oldRaw: String) -> LookJSON? {
-        if let own = json["screens"]?.at(oldRaw)?.at("wallpaper")?.jObject { return own }
+    func wallpaper(oldRaw: String) -> LookJSON? { value("wallpaper", oldRaw: oldRaw)?.jObject }
+
+    /// Whether Look is on for a screen named that way (nil: All screens): its own `on`, else All screens'.
+    func isOn(oldRaw: String?) -> Bool {
+        oldRaw.flatMap { value("on", oldRaw: $0)?.jBool } ?? all["on"]?.jBool ?? false
+    }
+
+    private func value(_ key: String, oldRaw: String) -> JSONValue? {
+        if let own = json["screens"]?.at(oldRaw)?.at(key) { return own }
         guard oldRaw.hasPrefix("project:") else { return nil }
         let suffix = ":" + oldRaw.dropFirst("project:".count)
-        return screens.first { $0.key.hasPrefix("project:") && $0.key.hasSuffix(suffix) }?.value["wallpaper"]?.jObject
+        return screens.first { $0.key.hasPrefix("project:") && $0.key.hasSuffix(suffix) && $0.value[key] != nil }?.value[key]
     }
 }
 
@@ -476,7 +483,11 @@ extension LookDoc {
                 oldWallpaper["kind"] = .string("look")
                 oldWallpaper["variant"] = .string(variant)
             }
-            if isBot, let color = old.color, LookRules.isHex(color) { oldWallpaper["baseColor"] = .string(color) }
+            // A colour chosen before Look is a drawn look too, so All screens' photo does not cover it.
+            if isBot, let color = old.color, LookRules.isHex(color) {
+                oldWallpaper["kind"] = .string("look")
+                oldWallpaper["baseColor"] = .string(color)
+            }
         }
 
         var stage: LookJSON?

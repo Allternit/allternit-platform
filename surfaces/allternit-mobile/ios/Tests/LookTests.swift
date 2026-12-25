@@ -104,6 +104,52 @@ final class LookTests: XCTestCase {
         XCTAssertEqual(Look(json: merged.all).tune, Look.Tune(blur: 9, dim: 40, light: 60))
     }
 
+    func testAScreenTurnsOnByItselfAndAllOffTurnsItOff() throws {
+        let (store, _) = try store()
+        store.setUser(.signedIn("user_a"))
+        store.setScreen(.view("home"), LookPatch(json: ["on": .bool(true)]))
+        XCTAssertTrue(store.resolved(.view("home"), surface: .home).show)
+        XCTAssertFalse(store.resolved(nil, surface: .home).show)
+        XCTAssertNotNil(store.docOn(oldRaw: "view:home"))
+        XCTAssertNil(store.docOn(oldRaw: nil))
+
+        // All screens off removes every screen's `on: true` and keeps its `on: false`.
+        store.setAll(.on(true))
+        store.setScreenOn(.view("library"), false)
+        XCTAssertNil(store.docOn(oldRaw: "view:library"))
+        store.setAll(.on(false))
+        XCTAssertNil(store.storedDoc?.screen(.view("home")))
+        XCTAssertEqual(store.storedDoc?.screen(.view("library"))?["on"], .bool(false))
+
+        // With All screens off, a screen switched off needs no entry.
+        store.setScreenOn(.view("home"), false)
+        XCTAssertNil(store.storedDoc?.screen(.view("home")))
+    }
+
+    func testUndoPutsBackTheLookBeforeItTurnedOn() throws {
+        let (store, _) = try store()
+        store.setUser(.signedIn("user_a"))
+        let screen = store.snapshot(.view("home"))
+        store.setScreen(.view("home"), LookPatch(json: ["on": .bool(true), "tune": .object(["dim": .number(40)])]))
+        screen()
+        XCTAssertNil(store.storedDoc?.screen(.view("home")))
+
+        let everywhere = store.snapshot(nil)
+        store.setAll(LookPatch(json: ["on": .bool(true), "tune": .object(["dim": .number(40)])]))
+        everywhere()
+        XCTAssertFalse(store.resolved(nil, surface: .home).look.on)
+        XCTAssertEqual(store.resolved(nil, surface: .home).look.tune.dim, 12)
+    }
+
+    func testAnOldBotColourStaysDrawnUnderAPhotoOnAllScreens() throws {
+        var look = Look()
+        look.wallpaper.kind = .photo
+        look.wallpaper.photoId = photo
+        let bot = LookDoc(all: look).resolve(.bot("a"), surface: .bot, old: OldScreenLook(color: "#112233"))
+        XCTAssertEqual(bot.look.wallpaper.kind, .look)
+        XCTAssertEqual(bot.look.wallpaper.baseColor, "#112233")
+    }
+
     func testReadableGlassKeepsMutedTextAtFourPointFive() {
         var look = Look()
         look.glass = LookGlassPreset.glass.values

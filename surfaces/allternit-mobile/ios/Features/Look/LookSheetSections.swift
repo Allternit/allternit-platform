@@ -3,29 +3,145 @@ import SwiftUI
 
 // MARK: - Controls
 
+/// Chips that wrap onto more lines; none is ever wider than the row.
+private struct LookFlow: Layout {
+    var spacing: CGFloat = 8
+
+    private func frames(_ width: CGFloat, _ subviews: Subviews) -> [CGRect] {
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0
+        return subviews.map { view in
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > width { size = view.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if x > 0, x + size.width > width {
+                x = 0
+                y += line + spacing
+                line = 0
+            }
+            let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            x += size.width + spacing
+            line = max(line, size.height)
+            return frame
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let all = frames(proposal.width ?? .infinity, subviews)
+        return CGSize(width: proposal.width ?? all.map(\.maxX).max() ?? 0, height: all.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(bounds.width, subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+/// A segmented picker while every label fits in it, else wrapping chips. Its
+/// text does not grow with the text size, so large sizes always get chips.
+/// A nil value selects nothing.
+struct LookSegments<T: Hashable>: View {
+    let label: String
+    let value: T?
+    let options: [(T, String)]
+    let set: (T) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            chips
+        } else {
+            ViewThatFits(in: .horizontal) {
+                Picker(label, selection: Binding(get: { value }, set: { next in
+                    if let next, next != value { set(next) }
+                })) {
+                    ForEach(options, id: \.0) { Text($0.1).tag(T?.some($0.0)) }
+                }
+                .pickerStyle(.segmented)
+                chips
+            }
+        }
+    }
+
+    private var chips: some View {
+        LookFlow {
+            ForEach(options, id: \.0) { option in
+                let on = option.0 == value
+                Button { if !on { set(option.0) } } label: {
+                    Text(option.1)
+                        .fontWeight(on ? .semibold : .regular)
+                        .foregroundColor(Color("TextPrimary"))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                        .background(Color("FillNeutral"), in: Capsule())
+                        .overlay(Capsule().strokeBorder(on ? Color("TextPrimary") : Color.clear, lineWidth: 2))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+
 private struct LookSlider: View {
     let label: String
     let value: Double
     var range: ClosedRange<Double> = 0...100
     var step = 1.0
+    /// While Look is off a slider applies on release: one dragged away and back turns nothing on.
+    let hold: Bool
     let set: (Double) -> Void
 
+    @State private var dragging = false
+    @State private var draft: Double?
+
+    private var current: Double { draft ?? value }
     private var shown: String {
-        step < 1 ? value.formatted(.number.precision(.fractionLength(1))) : "\(Int(value.rounded()))"
+        step < 1 ? current.formatted(.number.precision(.fractionLength(1))) : "\(Int(current.rounded()))"
     }
+
+    /// A slider can snap an off-step value by itself; less than a step is no choice.
+    private func moved(_ next: Double) -> Bool { abs(next - value) >= step * 0.99 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                Spacer()
-                Text(shown).foregroundColor(Color.lookSecondary).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(label).lineLimit(1)
+                    Spacer()
+                    number
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).fixedSize(horizontal: false, vertical: true)
+                    number
+                }
             }
             .accessibilityHidden(true)
-            Slider(value: Binding(get: { value }, set: { set($0) }), in: range, step: step)
-                .accessibilityLabel(label)
-                .accessibilityValue(shown)
+            Slider(value: Binding(get: { current }, set: { next in
+                if dragging, hold {
+                    draft = next
+                } else if dragging ? next != value : moved(next) {
+                    set(next)
+                }
+            }), in: range, step: step, onEditingChanged: { editing in
+                dragging = editing
+                guard !editing, let next = draft else { return }
+                draft = nil
+                if moved(next) { set(next) }
+            })
+            .accessibilityLabel(label)
+            .accessibilityValue(shown)
         }
+    }
+
+    private var number: some View {
+        Text(shown).foregroundColor(Color.lookSecondary).monospacedDigit()
     }
 }
 
@@ -37,11 +153,10 @@ private struct LookChoice<T: Hashable>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).accessibilityHidden(true)
-            Picker(label, selection: Binding(get: { value }, set: { set($0) })) {
-                ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            .pickerStyle(.segmented)
+            Text(label)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            LookSegments(label: label, value: value, options: options, set: set)
         }
     }
 }
@@ -76,7 +191,8 @@ private struct LookSwatches: View {
                 get: { Color(hex: value ?? "#FFFFFF") },
                 set: {
                     let hex = BotAccentPalette.hex($0)
-                    if hex.uppercased() != value?.uppercased() { set(hex) }
+                    // The well writes its starting colour back; that is no choice.
+                    if hex.uppercased() != (value?.uppercased() ?? "#FFFFFF") { set(hex) }
                 }
             ), supportsOpacity: false)
         }
@@ -92,8 +208,8 @@ struct LookWallpaperSections: View {
 
     private enum Source: Hashable { case photo, ascii, classic }
 
-    /// Photo chosen with no photo yet.
-    @State private var emptyPhoto = false
+    /// A type being looked through: nothing to select in it yet, or Look is off.
+    @State private var browse: Source?
     @State private var picked: PhotosPickerItem?
     @State private var busy = false
     @State private var error: String?
@@ -105,29 +221,26 @@ struct LookWallpaperSections: View {
 
     private var look: Look { editor.look }
     private var drawn: Source { StageBackdrops.isAscii(look.wallpaper.variant) ? .ascii : .classic }
-    private var source: Source {
-        look.wallpaper.kind == .photo || (emptyPhoto && editor.photos.isEmpty) ? .photo : drawn
-    }
+    private var source: Source { browse ?? (look.wallpaper.kind == .photo ? .photo : drawn) }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Section {
-            Picker("Wallpaper type", selection: Binding(get: { source }, set: { setSource($0) })) {
-                Text("Photo").tag(Source.photo)
-                Text("ASCII").tag(Source.ascii)
-                Text("Classic").tag(Source.classic)
-            }
-            .pickerStyle(.segmented)
+            LookSegments(label: "Wallpaper type", value: source,
+                         options: [(Source.photo, "Photo"), (.ascii, "ASCII"), (.classic, "Classic")]) { setSource($0) }
             if source == .photo { photos } else { tiles }
         }
+        .onChange(of: "\(look.wallpaper.kind.rawValue) \(look.wallpaper.variant)") { _, _ in browse = nil }
         .onChange(of: picked) { _, item in
             guard let item else { return }
             picked = nil
             add(item)
         }
         Section {
-            LookSlider(label: "Blur", value: look.tune.blur) { editor.patch(.blur($0)) }
-            LookSlider(label: "Dim", value: look.tune.dim) { editor.patch(.dim($0)) }
-            LookSlider(label: source == .photo ? "Moving light" : "Movement", value: look.tune.light) { editor.patch(.light($0)) }
+            LookSlider(label: "Blur", value: look.tune.blur, hold: !editor.showing) { editor.patch(.blur($0)) }
+            LookSlider(label: "Dim", value: look.tune.dim, hold: !editor.showing) { editor.patch(.dim($0)) }
+            LookSlider(label: source == .photo ? "Moving light" : "Movement", value: look.tune.light, hold: !editor.showing) { editor.patch(.light($0)) }
             if source != .photo {
                 LookChoice(label: "Speed", value: look.art.motion, options: [(.still, "Still"), (.slow, "Slow"), (.normal, "Normal")]) {
                     editor.patch(.motion($0))
@@ -147,7 +260,9 @@ struct LookWallpaperSections: View {
 
     private func setSource(_ next: Source) {
         guard next != source else { return }
-        emptyPhoto = next == .photo
+        browse = next
+        // Looking is not choosing: with Look off, only a pick turns it on.
+        guard editor.showing else { return }
         if next == .photo {
             if let id = editor.photos.first(where: { $0.id == look.wallpaper.photoId })?.id ?? editor.photos.last?.id {
                 editor.pickPhoto(id)
@@ -222,21 +337,23 @@ struct LookWallpaperSections: View {
     private var tiles: some View {
         let colors: [String?] = editor.colors.isEmpty ? StageBackdrops.sampleColors : editor.colors
         let page = look.wallpaper.baseColor.map { Color(hex: $0) } ?? Color("BgPrimary")
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 12) {
+        let width: CGFloat = typeSize.isAccessibilitySize ? 200 : 92
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 10, alignment: .top)], spacing: 12) {
             ForEach(StageBackdrops.list(source == .ascii ? .ascii : .classic)) { option in
                 let on = look.wallpaper.kind == .look && option.id == look.wallpaper.variant
                 Button { editor.pickDrawn(option.id) } label: {
                     VStack(spacing: 6) {
-                        StageBackdropView(variant: option.id, colors: colors, size: .tile, still: !on, veil: false, veilColor: page)
+                        StageBackdropView(variant: option.id, colors: colors, size: .tile, still: !on, veil: false, veilColor: page, art: look.art)
                             .frame(height: 64)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: on ? 2 : 1))
+                                .strokeBorder(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: on ? 2 : 1))
                         Text(option.name)
                             .font(.caption)
                             .fontWeight(on ? .semibold : .regular)
                             .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
-                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .buttonStyle(.borderless)
@@ -259,10 +376,10 @@ struct LookWallpaperSections: View {
             LookChoice(label: "Character size", value: look.art.charSize, options: [(.small, "Small"), (.medium, "Medium"), (.large, "Large")]) {
                 editor.patch(.charSize($0))
             }
-            LookSlider(label: "Density", value: look.art.density, range: 0.4...1.6, step: 0.1) {
+            LookSlider(label: "Density", value: look.art.density, range: 0.4...1.6, step: 0.1, hold: !editor.showing) {
                 editor.patch(.density(($0 * 10).rounded() / 10))
             }
-            LookSlider(label: "Veil behind messages", value: look.art.veil, range: 20...70, step: 2) { editor.patch(.veil($0)) }
+            LookSlider(label: "Veil behind messages", value: look.art.veil, range: 20...70, step: 2, hold: !editor.showing) { editor.patch(.veil($0)) }
         } footer: {
             Text("The veil is a soft fade behind messages.")
         }
@@ -316,7 +433,7 @@ private struct LookThumb: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: on ? 2 : 1))
+                .strokeBorder(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: on ? 2 : 1))
             .task(id: id) {
                 guard let data = await LookSync.shared.photoData(id), let full = UIImage(data: data) else { return }
                 let height = 240 * full.size.height / max(1, full.size.width)
@@ -350,18 +467,13 @@ struct LookGlassSections: View {
 
     var body: some View {
         Section {
-            Picker("Glass preset", selection: Binding(
-                get: { LookGlassPreset.matching(editor.look.glass) },
-                set: { if let preset = $0 { editor.patch(.glass(preset)) } }
-            )) {
-                Text("Subtle").tag(LookGlassPreset?.some(.subtle))
-                Text("Balanced").tag(LookGlassPreset?.some(.balanced))
-                Text("Glass").tag(LookGlassPreset?.some(.glass))
-                Text("Solid").tag(LookGlassPreset?.some(.solid))
+            // With Look off the person has none of these yet.
+            LookSegments(label: "Glass preset", value: editor.showing ? LookGlassPreset.matching(editor.look.glass) : nil,
+                         options: [(LookGlassPreset.subtle, "Subtle"), (.balanced, "Balanced"), (.glass, "Glass"), (.solid, "Solid")]) {
+                editor.patch(.glass($0))
             }
-            .pickerStyle(.segmented)
             ForEach(LookGlassPart.allCases) { part in
-                LookSlider(label: Self.name(part), value: editor.look.glass[part] ?? 0) { editor.patch(.glass(part, $0)) }
+                LookSlider(label: Self.name(part), value: editor.look.glass[part] ?? 0, hold: !editor.showing) { editor.patch(.glass(part, $0)) }
             }
         } footer: {
             Text("Higher shows more of the wallpaper.")
@@ -381,6 +493,15 @@ struct LookGlassSections: View {
 
 struct LookLogoSections: View {
     let editor: LookEditor
+
+    /// Applied when typing is finished, so the first letter does not turn Look on.
+    @State private var draft: String?
+    @FocusState private var typing: Bool
+
+    private func applyGreeting() {
+        if let draft, draft != editor.look.greeting { editor.patch(.greeting(draft)) }
+        draft = nil
+    }
 
     private static let styles: [(LookLogoStyle, String)] = [
         (.original, "Original"), (.ink, "Ink"), (.ghost, "Ghost"), (.golden, "Golden"), (.terminal, "Terminal"), (.coral, "Coral"),
@@ -411,15 +532,22 @@ struct LookLogoSections: View {
             LookSwatches(label: "Logo colour", value: logo.color, options: Self.colours) { editor.patch(.logoColor($0)) }
         }
         Section {
-            LookSlider(label: "Opacity", value: logo.opacity) { editor.patch(.logoOpacity($0)) }
+            LookSlider(label: "Opacity", value: logo.opacity, hold: !editor.showing) { editor.patch(.logoOpacity($0)) }
         }
         if editor.scope == nil {
-            Section("Greeting") {
-                TextField("Changes with the day", text: Binding(
-                    get: { editor.look.greeting },
-                    set: { editor.patch(.greeting($0)) }
+            Section {
+                TextField("Greeting", text: Binding(
+                    get: { draft ?? editor.look.greeting },
+                    set: { if $0 != (draft ?? editor.look.greeting) { draft = String($0.prefix(LookLimits.greeting)) } }
                 ))
-                .accessibilityLabel("Greeting")
+                .focused($typing)
+                .onSubmit { applyGreeting() }
+                .onChange(of: typing) { _, now in if !now { applyGreeting() } }
+                .onDisappear { applyGreeting() }
+            } header: {
+                Text("Greeting")
+            } footer: {
+                Text("Empty changes with the day.")
             }
         } else {
             Section {} footer: { Text("The greeting is set under All screens.") }

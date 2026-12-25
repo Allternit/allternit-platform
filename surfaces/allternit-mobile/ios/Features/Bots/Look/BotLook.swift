@@ -56,9 +56,9 @@ final class BotLookStore: ObservableObject {
         return StageBackdrops.isVariant(stage?.variant) ? stage : nil
     }
 
-    /// The old device colour, unless the bot's screen has a saved Look.
+    /// The old device colour, unless Look is on for the bot and its screen has a saved Look.
     private func localColor(_ botId: String) -> String? {
-        if LookStore.shared.storedDoc?.wallpaper(oldRaw: "bot:" + botId) != nil { return nil }
+        if LookStore.shared.wallpaperOn(oldRaw: "bot:" + botId) != nil { return nil }
         return LookStore.shared.oldLook(.bot(botId)).color
     }
 
