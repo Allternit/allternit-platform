@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A9E1C0DE0000000000000200 /* RoomModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000100 /* RoomModels.swift */; };
+		A9E1C0DE0000000000000201 /* RoomsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000101 /* RoomsClient.swift */; };
+		A9E1C0DE0000000000000202 /* RoomsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000102 /* RoomsStore.swift */; };
+		A9E1C0DE0000000000000203 /* RoomListViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000103 /* RoomListViews.swift */; };
+		A9E1C0DE0000000000000204 /* RoomReceiptViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000104 /* RoomReceiptViews.swift */; };
+		A9E1C0DE0000000000000205 /* RoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000105 /* RoomView.swift */; };
+		A9E1C0DE0000000000000206 /* RoomTraceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000106 /* RoomTraceSheet.swift */; };
+		A9E1C0DE0000000000000207 /* RoomPickerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9E1C0DE0000000000000107 /* RoomPickerViews.swift */; };
 		003C9CE96A759EB1EC94861D /* BYOCStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E833C0D51467E65C4A3040EC /* BYOCStore.swift */; };
 		00798A3522A4D670733D87BA /* BrainGitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EF8244489CC0664EF5D30B3 /* BrainGitClient.swift */; };
 		0079E98776F0118F9A4104B4 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879AEECFFCCDD7AD3D79A2CA /* AppGroupStore.swift */; };
@@ -1389,6 +1397,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A9E1C0DE0000000000000100 /* RoomModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomModels.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000101 /* RoomsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomsClient.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000102 /* RoomsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomsStore.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000103 /* RoomListViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomListViews.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000104 /* RoomReceiptViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomReceiptViews.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000105 /* RoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomView.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000106 /* RoomTraceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomTraceSheet.swift; sourceTree = "<group>"; };
+		A9E1C0DE0000000000000107 /* RoomPickerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomPickerViews.swift; sourceTree = "<group>"; };
 		0024821EF27E7A461509D10C /* MeetingActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingActivityAttributes.swift; sourceTree = "<group>"; };
 		016D2B4BBA74B1288077A913 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		01952C2C099D7536A35E0A3D /* OnYourComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourComputer.swift; sourceTree = "<group>"; };
@@ -2655,6 +2671,21 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A9E1C0DE0000000000000300 /* Rooms */ = {
+			isa = PBXGroup;
+			children = (
+				A9E1C0DE0000000000000100 /* RoomModels.swift */,
+				A9E1C0DE0000000000000101 /* RoomsClient.swift */,
+				A9E1C0DE0000000000000102 /* RoomsStore.swift */,
+				A9E1C0DE0000000000000103 /* RoomListViews.swift */,
+				A9E1C0DE0000000000000104 /* RoomReceiptViews.swift */,
+				A9E1C0DE0000000000000105 /* RoomView.swift */,
+				A9E1C0DE0000000000000106 /* RoomTraceSheet.swift */,
+				A9E1C0DE0000000000000107 /* RoomPickerViews.swift */,
+			);
+			path = Rooms;
+			sourceTree = "<group>";
+		};
 		043FE374BFF2397B563A1CFB /* AgentActivity */ = {
 			isa = PBXGroup;
 			children = (
@@ -2824,6 +2855,7 @@
 				478E03D6A6E59FBC0AF664FE /* ComputerDriveViews.swift */,
 				ECCEA99864D51547B1FB3E2D /* EventRoutineSupport.swift */,
 				7E5FAEBCB7DE380608EE0AAA /* GroupChatViews.swift */,
+				A9E1C0DE0000000000000300 /* Rooms */,
 				DA96AABEE5F2FA1A61A5217C /* VendorGroupTurn.swift */,
 				B0EC1FBB82D99499B31954CB /* CreateBot */,
 				0A709BD119F373BDE0447A49 /* Look */,
@@ -6100,6 +6132,14 @@
 				497516206D37828ED0A90B11 /* GlassCategoryPicker.swift in Sources */,
 				E8A27615A6B604DCAC75E467 /* GlassSurface.swift in Sources */,
 				21CBF60759C7C51441514BBC /* GroupChatViews.swift in Sources */,
+				A9E1C0DE0000000000000200 /* RoomModels.swift in Sources */,
+				A9E1C0DE0000000000000201 /* RoomsClient.swift in Sources */,
+				A9E1C0DE0000000000000202 /* RoomsStore.swift in Sources */,
+				A9E1C0DE0000000000000203 /* RoomListViews.swift in Sources */,
+				A9E1C0DE0000000000000204 /* RoomReceiptViews.swift in Sources */,
+				A9E1C0DE0000000000000205 /* RoomView.swift in Sources */,
+				A9E1C0DE0000000000000206 /* RoomTraceSheet.swift in Sources */,
+				A9E1C0DE0000000000000207 /* RoomPickerViews.swift in Sources */,
 				BA48CD5C36DD88174C6D2859 /* GuidanceClient.swift in Sources */,
 				A6C391F0CA6F3270CDF268CB /* Haptics.swift in Sources */,
 				872AF2B49557734CB68B452F /* HermesClient.swift in Sources */,
