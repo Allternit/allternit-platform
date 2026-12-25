@@ -3,6 +3,15 @@ package com.allternit.feature.bots
 import com.allternit.feature.artifacts.LibraryNewPill
 import com.allternit.core.api.gen.AttachmentRef
 import android.content.Context
+import com.allternit.feature.bots.rooms.AgentPick
+import com.allternit.feature.bots.rooms.RoomAgentsSection
+import com.allternit.feature.bots.rooms.RoomCards
+import com.allternit.feature.bots.rooms.RoomDefaults
+import com.allternit.feature.bots.rooms.RoomResult
+import com.allternit.feature.bots.rooms.RoomRowsAfter
+import com.allternit.feature.bots.rooms.RoomRowsBefore
+import com.allternit.feature.bots.rooms.RoomsStore
+import com.allternit.feature.bots.rooms.matchingRooms
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
@@ -590,6 +599,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
         loading = false
     }
     LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { RoomsStore.refresh() }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
     var botFilter by remember { mutableStateOf<String?>(null) }
@@ -598,6 +608,9 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
     val q = query.trim().lowercase()
     val shown = store.groups.filter { (q.isEmpty() || it.name.lowercase().contains(q)) && (botFilter == null || botFilter in it.memberIds) }
     val scroll = rememberScrollState()
+    val rooms = matchingRooms(q, botFilter)
+    val groupTimes = shown.map { it.updatedAt }
+    val none = store.groups.isEmpty() && RoomsStore.rooms.isEmpty()
     Box(Modifier.fillMaxSize()) {
     ProvideDockScroll(scroll) {
     BotScreen("Group chats", nav, testTag = "groupsListScreen", trailing = {
@@ -620,9 +633,9 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                 Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", query, "Search group chats", "groupsSearch") { query = it } }
                 Gap(8.dp)
             }
-            if (store.groups.isEmpty() && !loading && error == null) {
+            if (none && !loading && error == null) {
                 EmptyBox("No group chats yet.", "Pick two or more bots and start a room.", Modifier.padding(horizontal = 16.dp).testTag("groupsEmptyNew"), onClick = { creating = true }, art = com.allternit.core.design.EmptyArtKind.Envelope)
-            } else if (!ListState(loading && store.groups.isEmpty(), error, store.groups.isEmpty(), "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {
+            } else if (!ListState(loading && none, error, none, "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {
                 if (layout == RosterLayout.Grid) {
                     shown.chunked(2).forEach { pair ->
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -636,8 +649,10 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                             if (pair.size == 1) Box(Modifier.weight(1f))
                         }
                     }
+                    RoomCards(rooms, nav)
                 } else Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(20.dp))) {
                     shown.forEachIndexed { i, g ->
+                        RoomRowsBefore(rooms, groupTimes, i, nav)
                         SwipeDeleteRow("groupRow${g.id}", onDelete = { confirmDelete = g }) {
                             Row(Modifier.fillMaxWidth().observedPressScale(0.98f).clickable { nav.open(BotRoute.Group(g.id)) }.testTag("groupRow${g.id}").padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GroupFaces(store, g.memberIds, 26.dp)
@@ -650,6 +665,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                         }
                         if (i < shown.lastIndex) Hairline()
                     }
+                    RoomRowsAfter(rooms, groupTimes, nav)
                 }
             }
         }
@@ -657,7 +673,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
     }
     LibraryNewPill("New group chat", "groupsNewPill", hidden = false) { creating = true }
     }
-    if (creating) NewGroupChatSheet(store, onDismiss = { creating = false }) { room -> creating = false; nav.open(BotRoute.Group(room.id)) }
+    if (creating) NewGroupChatSheet(store, onDismiss = { creating = false }, onCreatedRoom = { creating = false; nav.open(BotRoute.AgentRoom(it)) }) { room -> creating = false; nav.open(BotRoute.Group(room.id)) }
     confirmDelete?.let { g ->
         ConfirmSheet("Delete # ${g.name}?", "The room and its messages are deleted on every device. The bots stay.", "Delete", "groupDeleteConfirm", onDismiss = { confirmDelete = null }) {
             confirmDelete = null
@@ -738,7 +754,7 @@ private val GROUP_TOPICS = listOf("Daily standup", "Research and findings", "Con
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCreated: (GroupRoom) -> Unit) {
+internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCreatedRoom: ((String) -> Unit)? = null, onCreated: (GroupRoom) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -754,8 +770,29 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
     var nameError by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(store.bots.size) { vendors = VendorGroupTurn.labels(store.bots.map { it.id }) }
+    // Coding agents picked: the chat is a room. Bots join it by their session.
+    val agents = remember { mutableStateListOf<AgentPick>() }
+    LaunchedEffect(Unit) { if (onCreatedRoom != null) RoomsStore.refresh() }
+    fun createRoom() {
+        val picks = agents.toMutableList()
+        store.bots.filter { it.id in selected }.forEach { b ->
+            picks.add(RoomsStore.pick(b.id) ?: run { error = "${b.displayName} isn't running on your computer, so it can't join a chat with coding agents."; return })
+        }
+        saving = true
+        scope.launch {
+            when (val r = RoomsStore.create(name.trim(), picks)) {
+                is RoomResult.Ok -> r.value.let { (id, problem) ->
+                    if (problem != null) android.widget.Toast.makeText(ctx, problem, android.widget.Toast.LENGTH_LONG).show()
+                    onCreatedRoom?.invoke(id)
+                }
+                is RoomResult.Failed -> error = r.message
+            }
+            saving = false
+        }
+    }
     fun create() {
         if (name.isBlank()) { nameError = true; return }
+        if (agents.isNotEmpty()) { createRoom(); return }
         if (selected.size < 2) { error = "Pick at least two bots."; return }
         saving = true
         scope.launch {
@@ -806,7 +843,11 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
                     if (i < shown.lastIndex) Hairline()
                 }
             }
-            Text(if (selected.size < 2) "Pick at least two" else "${selected.size} selected", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("newGroupCount"))
+            Text(if (selected.size < 2 && agents.isEmpty()) "Pick at least two" else "${selected.size} selected", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("newGroupCount"))
+            if (onCreatedRoom != null && RoomsStore.available) RoomAgentsSection(agents)
+            // Today's group settings; a chat with coding agents has none of them.
+            if (agents.isNotEmpty()) Text(RoomDefaults.WAKE_RULE, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            else {
             SectionHeader("Default responder")
             Box(Modifier.padding(horizontal = 16.dp)) {
                 val label = store.bots.firstOrNull { it.id == responder && it.id in selected }?.displayName ?: "First available"
@@ -832,6 +873,7 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
             }
             SectionHeader("Working folder")
             Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", folder, "None chosen", "newGroupFolder") { folder = it } }
+            }
             error?.let { ErrorLine(it) }
         }
     }
