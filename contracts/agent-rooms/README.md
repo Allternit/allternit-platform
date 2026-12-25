@@ -9,8 +9,8 @@ iOS and Android all build against this folder.
   `$defs` name it must match. `invalid.json`: bodies that must be rejected.
 - **Check:** `python3 contracts/agent-rooms/validate.py` (needs `jsonschema`).
 
-Rules marked **(PROPOSED n)** are not in the approved plan. Build to them; they are listed under
-"Open points" so they can be changed in one place.
+Rules marked **(PROPOSED n)** are not in the approved plan. Build to them until a reviewer changes
+them here; each is numbered so it can be found.
 
 ## Limits
 
