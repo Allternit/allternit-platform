@@ -116,6 +116,8 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.withStyle
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.LocalLookChrome
+import com.allternit.core.design.LookPart
 import com.allternit.core.design.Haptics
 import com.allternit.core.design.R as DesignR
 import kotlinx.coroutines.delay
@@ -353,6 +355,7 @@ internal fun Composer(
     gizziCommands: GizziCommandSource? = null,
 ) {
     val c = AllternitTheme.colors
+    val look = LocalLookChrome.current
     val context = LocalContext.current
     val view = LocalView.current
     val prefs = remember { context.getSharedPreferences("allternit_shell", Context.MODE_PRIVATE) }
@@ -772,8 +775,9 @@ internal fun Composer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(if (deckOpen || topDeck != null) 0.dp else 2.dp, cardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
-                .background(c.bgPanel, cardShape)
+                // A shadow would show through glass as a grey box.
+                .shadow(if (look.active || deckOpen || topDeck != null) 0.dp else 2.dp, cardShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.04f), spotColor = Color.Black.copy(alpha = 0.04f))
+                .background(look.fill(LookPart.Composer, c.bgPanel), cardShape)
                 .border(BorderStroke(1.dp, cardBorderColor), cardShape)
                 .zIndex(1f)
                 .testTag("composerCard"),

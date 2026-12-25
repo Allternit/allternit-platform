@@ -20,7 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.LocalLookChrome
+import com.allternit.core.design.LookPanelTab
+import com.allternit.core.design.LookPanelTarget
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatAttachmentInput
 import com.allternit.feature.chat.ChatBackend
@@ -109,6 +113,7 @@ internal fun ChatPage(
     codeSessionBar: (@Composable (title: String) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
+    val look = LocalLookChrome.current
     var editingId by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
     var pickerRequest by remember { mutableIntStateOf(0) }
@@ -230,6 +235,10 @@ internal fun ChatPage(
                         pins = if (pinned) pins - sid else pins + sid
                         RailPinPrefs.set(pageContext, pins)
                     }
+                    MenuRow(icon = com.allternit.core.design.R.drawable.ph_paint_brush, title = "Wallpaper & look", testTag = "chatMenuLook") {
+                        dismiss()
+                        look.openPanel(LookPanelTab.Wallpaper, LookPanelTarget.Screen)
+                    }
                     MenuRow(icon = DesignR.drawable.ph_archive, title = "Archive", testTag = "chatMenuArchive") {
                         dismiss()
                         pageScope.launch { if (store.setArchived(sid, true) == null) onDeleted() }
@@ -261,7 +270,8 @@ internal fun ChatPage(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
             com.allternit.feature.chat.GuidanceControl(chat)
-            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
+            // A terminal stays solid over the wallpaper.
+            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f).background(c.bgPrimary))
         } else ChatScreen(
             subscriptionInComposer = true,
             viewModel = chat,
