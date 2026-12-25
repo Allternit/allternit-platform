@@ -60,7 +60,7 @@ All requests must include a valid bearer token in the `Authorization` header. Se
 | `avatar` | string \| null | Avatar URL or identifier. |
 | `identity_key` | string \| null | Bound public identity key. |
 | `trust_tier` | string | Trust tier, e.g. `standard`. |
-| `harness_config` | object \| null | Harness `mode` (`byok`, `cloud`, `local`, `subprocess`), base URLs and command. Provider keys, cloud tokens and `subprocess.env` values are never returned; `saved` lists the ones that are stored, for example `["byok.openai.apiKey", "cloud.accessToken"]`. |
+| `harness_config` | object \| null | Harness `mode` (`byok`, `cloud`, `local`, `subprocess`), base URLs and command. Provider keys, cloud tokens and `subprocess.env` values are never returned. A saved provider key reads as a fixed mask, and `saved` lists the ones that are stored, for example `["byok.openai.apiKey", "cloud.accessToken"]`. |
 | `enabled_modes` | array | Surfaces the agent may run on (`chat`, `cowork`, `code`, `browser`, `design`). |
 | `character_json` | object \| null | Character metadata. |
 | `allowed_skills` | array \| null | Allowed skill IDs. |

@@ -757,6 +757,11 @@ pub(crate) fn without_secret_values(mut config: serde_json::Value) -> serde_json
 /// (`photon_routes::stored_bot_keys`) and are written only by `save_harness`.
 pub(crate) const HARNESS_KEY_PREFIX: &str = "harness:";
 
+/// What a saved provider key reads as. Web builds before 2026-12-25 pick a
+/// bot's provider by which `byok.<provider>.apiKey` is set, so it can't be
+/// missing; the mask holds nothing of the key and means "keep" when sent back.
+const SAVED_KEY_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+
 /// A blank or masked value from a client means "keep what is saved".
 fn is_blank_or_masked(value: &str) -> bool {
     let v = value.trim();
@@ -842,14 +847,25 @@ fn name_saved(harness: &mut serde_json::Value, saved: Vec<String>) {
     }
 }
 
-/// A harness as its owner may read it: no values, and `saved` naming the
-/// fields that have one in the secret store.
+/// A harness as its owner may read it: no values, `saved` naming the fields
+/// that have one in the secret store, and `SAVED_KEY_MASK` for provider keys.
 fn without_harness_secrets(mut harness: serde_json::Value) -> serde_json::Value {
     let mut saved: Vec<String> = as_array(harness.get("saved")).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
     for (path, value) in take_harness_secrets(&mut harness) {
         if value.is_some() && !saved.contains(&path) {
             saved.push(path);
         }
+    }
+    for provider in saved.iter().filter_map(|path| path.strip_prefix("byok.")?.strip_suffix(".apiKey")) {
+        let Some(map) = harness.as_object_mut() else { break };
+        let byok = map.entry("byok").or_insert_with(|| json!({}));
+        if !byok.is_object() {
+            *byok = json!({});
+        }
+        if !byok[provider].is_object() {
+            byok[provider] = json!({});
+        }
+        byok[provider]["apiKey"] = json!(SAVED_KEY_MASK);
     }
     name_saved(&mut harness, saved);
     harness
@@ -5976,7 +5992,10 @@ mod tests {
             one["agent"]["harness_config"],
             json!({
                 "mode": "byok",
-                "byok": { "openai": { "baseURL": "https://openai.example" } },
+                "byok": {
+                    "openai": { "apiKey": SAVED_KEY_MASK, "baseURL": "https://openai.example" },
+                    "google": { "apiKey": SAVED_KEY_MASK },
+                },
                 "cloud": { "baseURL": "https://cloud.example" },
                 "subprocess": { "command": "python bot.py" },
                 "saved": HARNESS_FIELDS,
@@ -6018,6 +6037,7 @@ mod tests {
             full_harness("   "),
             full_harness("sk-\u{2022}\u{2022}\u{2022}\u{2022}1234"),
             full_harness("********"),
+            full_harness(SAVED_KEY_MASK),
         ] {
             let (status, payload) = send_json(&router, "PATCH", &path, &json!({ "harness_config": harness }), "user-a").await;
             assert_eq!(status, StatusCode::OK, "{payload}");
