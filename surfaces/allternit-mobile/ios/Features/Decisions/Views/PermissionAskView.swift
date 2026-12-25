@@ -27,14 +27,14 @@ struct PermissionAskView: View {
                     Text("Waiting for approval")
                         .font(.caption.weight(.semibold))
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 Text(ask.actionLabel)
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(Color("TextPrimary"))
                 if let detail = ask.detail {
                     Text(detail)
                         .font(.system(.footnote, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(3)
                 }
                 if ask.isComputerAccess {
@@ -44,23 +44,23 @@ struct PermissionAskView: View {
                     }
                     if !ask.tiers.isEmpty {
                         Text("Access: " + ask.tiers.joined(separator: ", "))
-                            .font(.caption).foregroundColor(Color("TextSecondary"))
+                            .font(.caption).foregroundColor(Color.lookSecondary)
                     }
                     if let r = ask.accessReason, !r.isEmpty {
-                        Text(r).font(.caption).foregroundColor(Color("TextSecondary"))
+                        Text(r).font(.caption).foregroundColor(Color.lookSecondary)
                     }
                 } else if ask.isFolderAccess {
                     ForEach(ask.paths, id: \.self) { p in
                         Text(p)
                             .font(.system(.footnote, design: .monospaced))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(2)
                     }
                 }
                 if let line = ask.reviewLine {
                     Text(line)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 if ask.permission.lowercased() == "run_code" {
                     RunCodeScript(code: ask.code ?? "", files: ask.files)
@@ -145,7 +145,7 @@ private struct RunCodeScript: View {
             if !files.isEmpty {
                 Text("Files: " + files.joined(separator: ", "))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if !code.isEmpty {
                 ScrollView([.horizontal, .vertical]) {
@@ -166,7 +166,7 @@ private struct RunCodeScript: View {
                         withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
                     }
                     .font(.caption.weight(.medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 }
             }
         }

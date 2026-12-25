@@ -73,7 +73,7 @@ struct FeaturePluginDetailView: View {
                             Text([item.feature.map { "v\($0.version)" }, item.author.map { "from \($0)" }, "Built in"]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                         Spacer(minLength: 0)
                         Toggle("", isOn: $enabled)
@@ -82,18 +82,18 @@ struct FeaturePluginDetailView: View {
                     }
                     Text(item.description)
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     if let category = item.category {
                         Text(CustomizeScreen.titleCase(category))
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Color("FillNeutral")))
                     }
                     Text("On or off for this device only, like the web app.")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 .padding(24)
             }
@@ -141,7 +141,7 @@ struct FeaturePluginMark: View {
                     .overlay(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
             } else {
                 PhIcon("puzzle-piece", size: size * 0.45)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: size, height: size)
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
             }

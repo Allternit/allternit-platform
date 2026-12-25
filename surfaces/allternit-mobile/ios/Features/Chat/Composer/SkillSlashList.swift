@@ -29,7 +29,7 @@ struct SkillSlashList: View {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "sparkles")
                                     .font(.system(size: 14))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .padding(.top, 2)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("/\(skill.id)")
@@ -38,14 +38,14 @@ struct SkillSlashList: View {
                                     if !skill.description.isEmpty {
                                         Text(skill.description)
                                             .font(.system(size: 12))
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                             .lineLimit(2)
                                     }
                                 }
                                 Spacer(minLength: 8)
                                 Text(skill.from)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 14)

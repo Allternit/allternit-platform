@@ -60,16 +60,16 @@ struct ComputerRowLabel: View {
         HStack(spacing: 10) {
             Image(systemName: computer.os?.lowercased().contains("mac") == true ? "laptopcomputer" : "desktopcomputer")
                 .frame(width: 26)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(computer.name).lineLimit(1)
                 Text([computer.kindLabel, computer.os].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer()
             Circle()
-                .fill(computer.isRunning ? Theme.statusSuccess : Color("TextTertiary"))
+                .fill(computer.isRunning ? Theme.statusSuccess : Color.lookTertiary)
                 .frame(width: 8, height: 8)
                 .accessibilityLabel(computer.isRunning ? "Running" : computer.status)
         }
@@ -158,10 +158,10 @@ struct ComputerDriveView: View {
     private var controlBar: some View {
         HStack(spacing: 10) {
             Image(systemName: holdsControl ? "hand.point.up.left.fill" : "eye")
-                .foregroundColor(holdsControl ? Color("AccentPrimary") : Color("TextSecondary"))
+                .foregroundColor(holdsControl ? Color("AccentPrimary") : Color.lookSecondary)
             Text(controlLabel)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
             Spacer()
             if running {
@@ -435,7 +435,7 @@ struct BotComputerView: View {
                         Spacer()
                         Text(status.controlState.label)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     if status.wsURL != nil {
                         Button("View desktop") { viewing = status }
@@ -451,7 +451,7 @@ struct BotComputerView: View {
                     }
                 } else {
                     BotNameText("\(bot.botDisplayName) has no desktop running.", size: 15, ink: "TextSecondary")
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Button(entry?.isProvisioning == true ? "Starting…" : "Start a desktop") {
                         Task { await desktop.provision(botId: bot.id) }
                     }

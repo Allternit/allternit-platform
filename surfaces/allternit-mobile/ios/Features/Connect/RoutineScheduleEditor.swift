@@ -273,7 +273,7 @@ struct RoutineScheduleEditor: View {
                         }
                 }
                 Section {
-                    Text(rule.label).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(rule.label).font(.footnote).foregroundColor(Color.lookSecondary)
                     if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
                 }
                 if let onDelete {

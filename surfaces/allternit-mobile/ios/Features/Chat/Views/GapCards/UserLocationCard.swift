@@ -21,7 +21,7 @@ struct UserLocationCard: View {
                 Image(systemName: "location")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Location")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             if !line.isEmpty {
@@ -40,7 +40,7 @@ struct UserLocationCard: View {
                 .disabled(sharing)
                 .accessibilityHint(gap.precision == "precise" ? "Shares your precise location" : "Shares your approximate location")
                 if let shareError {
-                    Text(shareError).font(.caption).foregroundColor(Color("TextSecondary"))
+                    Text(shareError).font(.caption).foregroundColor(Color.lookSecondary)
                 }
             }
         }

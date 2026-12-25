@@ -175,7 +175,7 @@ struct FwIdentityFace: View {
             HStack(alignment: .center, spacing: 8) {
                 Text(FwText.params(model.params).map { "\($0) params" } ?? (model.family ?? ""))
                     .font(.system(size: compact ? 10 : 11, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let logo = model.logo {
@@ -196,7 +196,7 @@ struct FwIdentityFace: View {
             if size.unit.isEmpty {
                 Text("Size not checked")
                     .font(.system(size: compact ? 12 : 15, weight: .semibold, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(minHeight: compact ? smallSize : bigSize, alignment: .bottomLeading)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -206,7 +206,7 @@ struct FwIdentityFace: View {
                         .monospacedDigit()
                     Text(size.unit)
                         .font(.system(size: compact ? 11 : 13, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -228,7 +228,7 @@ struct FwIdentityFace: View {
                     Text(FwText.licenseNames[model.licenseClass ?? ""] ?? model.licenseClass ?? "see card")
                 }
                 .font(.system(size: compact ? 9.5 : 10.5, design: .monospaced))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .lineLimit(1)
             }
         }
@@ -261,7 +261,7 @@ enum FitTone {
         case .slow: return Theme.statusWarning
         case .stream: return Theme.statusInfo
         case .no: return Theme.statusError
-        case .na, .unknown: return Color("TextTertiary")
+        case .na, .unknown: return Color.lookTertiary
         }
     }
 }
@@ -278,7 +278,7 @@ struct FitLabel: View {
             Circle().fill(FitTone.color(fit.k)).frame(width: 7, height: 7)
             Text(text)
                 .font(font)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(2)
         }
         .accessibilityElement(children: .combine)

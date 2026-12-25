@@ -69,7 +69,7 @@ struct VoiceSettingsSheet: View {
                     ProgressView().scaleEffect(0.7)
                     Text("Loading voices…")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 20)
             } else {
@@ -108,7 +108,7 @@ struct VoiceSettingsSheet: View {
             HStack(spacing: 6) {
                 ForEach(voices) { voice in
                     Circle()
-                        .fill(voice.id == centeredID ? Color("AccentPrimary") : Color("TextSecondary").opacity(0.3))
+                        .fill(voice.id == centeredID ? Color("AccentPrimary") : Color.lookSecondary.opacity(0.3))
                         .frame(width: 6, height: 6)
                 }
             }
@@ -155,7 +155,7 @@ struct VoiceSettingsSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: "waveform")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(isSelected ? Color("AccentPrimary") : Color("TextSecondary"))
+                    .foregroundColor(isSelected ? Color("AccentPrimary") : Color.lookSecondary)
 
                 Spacer()
 
@@ -167,7 +167,7 @@ struct VoiceSettingsSheet: View {
 
                 Text(voice.detail)
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             .padding(12)
@@ -209,7 +209,7 @@ struct VoiceSettingsSheet: View {
                 EmptyView()
             }
             .pickerStyle(.menu)
-            .tint(Color("TextSecondary"))
+            .tint(Color.lookSecondary)
         }
     }
 
@@ -248,7 +248,7 @@ struct VoiceSettingsSheet: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(detail)
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             control()
         }

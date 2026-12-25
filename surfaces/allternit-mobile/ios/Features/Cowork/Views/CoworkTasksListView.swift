@@ -40,7 +40,7 @@ struct CoworkTasksListView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 32, height: 32)
                 .background(Color("BgPanel"))
                 .clipShape(Circle())
@@ -68,7 +68,7 @@ struct CoworkTasksListView: View {
                     }) {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .background(Color("BgPanel"))
                             .clipShape(Circle())
@@ -77,7 +77,7 @@ struct CoworkTasksListView: View {
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .background(Color("BgPanel"))
                             .clipShape(Circle())
@@ -199,14 +199,14 @@ struct CoworkTasksListView: View {
                         if task.priority != 0 {
                             Text("P\(task.priority)")
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 64)
@@ -239,7 +239,7 @@ struct CoworkTasksListView: View {
     /// (Theme.statusSuccess/Warning/Info, Color+Theme.swift:72-74).
     static func statusColor(_ status: CoworkTaskStatus) -> Color {
         switch status {
-        case .backlog, .todo: return Color("TextSecondary")
+        case .backlog, .todo: return Color.lookSecondary
         case .inProgress: return Theme.statusInfo
         case .inReview: return Theme.statusWarning
         case .done: return Theme.statusSuccess

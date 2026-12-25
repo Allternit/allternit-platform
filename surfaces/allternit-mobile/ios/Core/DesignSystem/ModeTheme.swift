@@ -270,7 +270,7 @@ enum TerminalTheme {
     /// Primary text.
     static let text = Color("TextPrimary")
     /// Dimmed text (prompts, placeholders, inactive icons).
-    static let dim = Color("TextSecondary")
+    static let dim = Color.lookSecondary
     /// Prompt glyph / accents — the code mode accent green.
     static let accent = Theme.accentCode
 }

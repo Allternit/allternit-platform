@@ -73,7 +73,7 @@ struct TextSendReviewView: View {
         VStack(spacing: 4) {
             Text(summaryLine)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             countdown
@@ -97,7 +97,7 @@ struct TextSendReviewView: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(TextSendReview.timeLeft(until: deadline, now: context.date))
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -108,14 +108,14 @@ struct TextSendReviewView: View {
                 if !earlier.isEmpty {
                     Text("Earlier in this chat")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     ForEach(earlier, id: \.id) { message in
                         bubble(message.body, mine: message.fromMe)
                     }
                 }
                 Text("\(item.botName)'s draft")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, earlier.isEmpty ? 0 : 6)
                 if let text {
                     // The draft: a sent-style bubble inside a dashed ring, so it reads as not sent yet.
@@ -136,7 +136,7 @@ struct TextSendReviewView: View {
                 } else {
                     Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't Send.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -200,7 +200,7 @@ struct TextSendReviewView: View {
         case .changed:
             outcome("arrow.triangle.2.circlepath", .orange, TextSendApproveError.changed.errorDescription ?? "")
         case .expired:
-            outcome("clock.badge.xmark", Color("TextSecondary"), TextSendApproveError.expired.errorDescription ?? "")
+            outcome("clock.badge.xmark", Color.lookSecondary, TextSendApproveError.expired.errorDescription ?? "")
         case .reviewRequired:
             outcome("exclamationmark.triangle", .orange, TextSendApproveError.reviewRequired.errorDescription ?? "")
         case .rateLimited:
@@ -209,7 +209,7 @@ struct TextSendReviewView: View {
                 buttons
             }
         case .alreadyHandled:
-            outcome("checkmark.circle", Color("TextSecondary"), TextSendApproveError.alreadyHandled.errorDescription ?? "")
+            outcome("checkmark.circle", Color.lookSecondary, TextSendApproveError.alreadyHandled.errorDescription ?? "")
         }
     }
 

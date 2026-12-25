@@ -114,7 +114,7 @@ struct VoiceModeView: View {
             VStack(spacing: 0) {
                 Text("Talking with \(bot.botDisplayName)")
                     .font(.subheadline.weight(.medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, 12)
                     .opacity(stageOpacity)
                 Spacer(minLength: 0)
@@ -129,11 +129,11 @@ struct VoiceModeView: View {
                     Text(statusLabel.uppercased())
                         .font(.system(size: 12, weight: .semibold))
                         .tracking(1.6)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 8)
                         .accessibilityLabel(statusLabel)
                     if let engine = viewModel.engineLabel {
-                        Text(engine).font(.caption2).foregroundColor(Color("TextSecondary")).padding(.top, 6)
+                        Text(engine).font(.caption2).foregroundColor(Color.lookSecondary).padding(.top, 6)
                     }
                     if let statusLine = viewModel.statusLine {
                         Text(statusLine)
@@ -206,7 +206,7 @@ struct VoiceModeView: View {
                 if let engine = viewModel.engineLabel {
                     Text(engine)
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.bottom, 4)
                 }
 
@@ -378,7 +378,7 @@ struct VoiceModeView: View {
         } else {
             Text(statusLabel)
                 .font(.system(size: 22, weight: .medium, design: .serif))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
                 .contentShape(Rectangle())
@@ -393,7 +393,7 @@ struct VoiceModeView: View {
                 Text("Tap to interrupt")
                     .font(.caption)
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
@@ -469,7 +469,7 @@ struct VoiceModeView: View {
 
             Image(systemName: viewModel.isMuted ? "mic.slash.fill" : "mic.fill")
                 .font(.system(size: 26, weight: .medium))
-                .foregroundColor(viewModel.isMuted ? Color("TextSecondary") : .black)
+                .foregroundColor(viewModel.isMuted ? Color.lookSecondary : .black)
                 .symbolEffect(.pulse, isActive: listening && !viewModel.isMuted)
         }
         .contentShape(Circle())
@@ -564,7 +564,7 @@ struct LiveRunDeck: View {
                 if let line = viewModel.toolLine, !run.isTerminal {
                     Text(line)
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .accessibilityIdentifier("liveRunToolLine")
                 }
                 ForEach(run.needsYou) { ask in askRow(ask) }
@@ -608,7 +608,7 @@ struct LiveRunDeck: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(ask.title).font(.subheadline).foregroundColor(Color("TextPrimary"))
             if let detail = ask.detail, !detail.isEmpty {
-                Text(detail).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(detail).font(.caption).foregroundColor(Color.lookSecondary)
             }
             if viewModel.editingAskId == ask.id {
                 TextField("Change it", text: $editText, axis: .vertical)

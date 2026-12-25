@@ -80,7 +80,7 @@ struct RuntimeBrainChip: View {
             if let computerName {
                 Image(systemName: computerIcon)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Text(computerName)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
@@ -90,7 +90,7 @@ struct RuntimeBrainChip: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text("·")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             ModelProviderMark(providerId: runtimeId, size: 16)
             Text(runtimeName)
@@ -103,13 +103,13 @@ struct RuntimeBrainChip: View {
                     .frame(width: 1, height: 12)
                 Text(brainText)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if warning != nil {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 10))

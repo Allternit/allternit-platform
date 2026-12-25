@@ -13,24 +13,24 @@ struct SkillChecklistCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Skill \u{00B7} \(name) \u{00B7} \(result.from)")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 ForEach(Array(result.steps.enumerated()), id: \.offset) { index, step in
                     let done = (ticks?.indices.contains(index) ?? false) && (ticks?[index] ?? false)
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if ticks == nil {
                             Text("\(index + 1).")
                                 .font(.system(size: 13).monospacedDigit())
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(minWidth: 20, alignment: .trailing)
                         } else {
                             Image(systemName: done ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 13))
-                                .foregroundColor(done ? Color("TextPrimary") : Color("TextSecondary"))
+                                .foregroundColor(done ? Color("TextPrimary") : Color.lookSecondary)
                         }
                         Text(step)
                             .font(.system(size: 13))
-                            .foregroundColor(done ? Color("TextSecondary") : Color("TextPrimary"))
-                            .strikethrough(done, color: Color("TextSecondary"))
+                            .foregroundColor(done ? Color.lookSecondary : Color("TextPrimary"))
+                            .strikethrough(done, color: Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)

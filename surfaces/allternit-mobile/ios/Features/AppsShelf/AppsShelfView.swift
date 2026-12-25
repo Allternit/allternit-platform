@@ -97,7 +97,7 @@ struct AppsShelfView: View {
                         Text(notice).font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Dismiss") { model.notice = nil }
-                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary")).underline()
+                            .font(.system(size: 13)).foregroundColor(Color.lookSecondary).underline()
                             .frame(minHeight: 44)
                     }
                     .padding(12)
@@ -128,7 +128,7 @@ struct AppsShelfView: View {
 
     private func section(_ title: String, rows: [AppsShelfRow], art: EmptyArtKind, emptyTitle: String, empty: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
                 .accessibilityAddTraits(.isHeader)
             if rows.isEmpty {
                 EmptyRowCard(art: art, title: emptyTitle, hint: empty)
@@ -149,10 +149,10 @@ struct AppsShelfView: View {
 
     private var shareList: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Your links").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+            Text("Your links").font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
                 .accessibilityAddTraits(.isHeader)
             if let failure = model.linksFailure, model.links.isEmpty {
-                Text("Couldn’t load your links. \(failure)").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Text("Couldn’t load your links. \(failure)").font(.system(size: 14)).foregroundColor(Color.lookTertiary)
             } else if model.links.isEmpty {
                 EmptyRowCard(art: .flow, title: "No links yet",
                              hint: "Share an app from Desktop and its link shows up here.")
@@ -178,7 +178,7 @@ struct AppsShelfView: View {
                     .font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary")).frame(minHeight: 44)
             }
             Button("Dismiss") { OutboxStore.deliveryDraftNotice = nil; draftNotice = nil }
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary")).underline().frame(minHeight: 44)
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary).underline().frame(minHeight: 44)
         }
         .padding(12)
         .background(Color("FillNeutral"))
@@ -218,7 +218,7 @@ private struct AppsShelfRowView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text([row.provenanceLabel, row.appTier.label].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        .font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if busy { ProgressView() }
@@ -281,9 +281,9 @@ private struct AppsShareLinkRow: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(link.title).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                    Text(status).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    Text(status).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     if let url = link.url {
-                        Text(url).font(.system(size: 12)).foregroundColor(Color("TextTertiary")).lineLimit(1).truncationMode(.middle)
+                        Text(url).font(.system(size: 12)).foregroundColor(Color.lookTertiary).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 0)
@@ -342,17 +342,17 @@ struct AppsConsentSheet: View {
                     ForEach(AppsTier.allCases, id: \.self) { tier in
                         Text(tier.label)
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(tier == request.tier ? Color("OnAccent") : Color("TextSecondary"))
+                            .foregroundColor(tier == request.tier ? Color("OnAccent") : Color.lookSecondary)
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(tier == request.tier ? Color("AccentPrimary") : Color("FillNeutral"))
                             .clipShape(Capsule())
                     }
                 }
-                Text(request.tier.detail).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text(request.tier.detail).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
             if !request.added.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("New access").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+                    Text("New access").font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
                     ForEach(request.added, id: \.self) { name in
                         Text("• \(name)").font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
                     }
@@ -401,7 +401,7 @@ struct AppsOpenedView: View {
                 AppScreenWebView(url: app.url, scrolls: true, reloadToken: reload, onMessage: { _ in }, onFail: { failed = true })
                 if failed {
                     VStack(spacing: 8) {
-                        Text("Couldn’t load \(app.name).").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                        Text("Couldn’t load \(app.name).").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                         Button("Try again") { failed = false; reload += 1 }
                             .font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary")).frame(minHeight: 44)
                     }

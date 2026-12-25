@@ -133,7 +133,7 @@ struct HeartbeatAgentPicker: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Configure periodic tasks that agents execute automatically. Heartbeat tasks are stored in each agent's workspace and synced with the scheduler.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20)
@@ -155,7 +155,7 @@ struct HeartbeatAgentPicker: View {
                 Text("Loading agents…")
             }
             .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
         } else if let error = hub.loadError, hub.agents.isEmpty {
@@ -199,19 +199,19 @@ struct HeartbeatAgentPicker: View {
                             .foregroundColor(Color("TextPrimary"))
                             .lineLimit(1)
                         Circle()
-                            .fill(agent.status == "running" ? Theme.statusSuccess : Color("TextTertiary"))
+                            .fill(agent.status == "running" ? Theme.statusSuccess : Color.lookTertiary)
                             .frame(width: 8, height: 8)
                             .accessibilityLabel(agent.status == "running" ? "Running" : "Not running")
                     }
                     Text((agent.description ?? "").isEmpty ? "No description" : (agent.description ?? ""))
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 12) {
                         Text(agent.type)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
@@ -340,10 +340,10 @@ struct HeartbeatSchedulerView: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Text("Heartbeat tasks are stored in .allternit/governance/HEARTBEAT.md and synced with the Cron scheduler.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 16)
@@ -374,13 +374,13 @@ struct HeartbeatSchedulerView: View {
                     .lineLimit(1)
                 Text("Managing heartbeat tasks")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             Spacer(minLength: 8)
             Button(action: onClose) {
                 Text("Change Agent")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 36)
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
@@ -399,7 +399,7 @@ struct HeartbeatSchedulerView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("\(rows.count) task\(rows.count == 1 ? "" : "s") configured • \(synced) synced")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 8)
             Button { Task { await load() } } label: {
@@ -407,7 +407,7 @@ struct HeartbeatSchedulerView: View {
                     if isLoading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
                 }
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             }
@@ -435,13 +435,13 @@ struct HeartbeatSchedulerView: View {
         VStack(spacing: 8) {
             Image(systemName: "clock")
                 .font(.system(size: 36, weight: .light))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             Text("No heartbeat tasks configured")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text("Add tasks to schedule periodic actions for your agent")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -474,7 +474,7 @@ struct HeartbeatSchedulerView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .padding(.top, 4)
                         VStack(alignment: .leading, spacing: 3) {
@@ -484,12 +484,12 @@ struct HeartbeatSchedulerView: View {
                                 .lineLimit(1)
                             Text(statusLine(row))
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .lineLimit(1)
                             if !row.description.isEmpty {
                                 Text(row.description)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .lineLimit(1)
                             }
                         }
@@ -557,7 +557,7 @@ struct HeartbeatSchedulerView: View {
             Group {
                 if busy { ProgressView().controlSize(.mini) } else { Image(systemName: icon).font(.system(size: 13)) }
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(width: 32, height: 32)
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
             .contentShape(Rectangle().inset(by: -6))
@@ -758,7 +758,7 @@ private struct HeartbeatAddForm: View {
                     .font(.system(size: 14))
                 Text("Runs every day at this time.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             field("Description / Actions") {
                 TextField("What should the agent do?", text: $description, axis: .vertical)
@@ -799,7 +799,7 @@ private struct HeartbeatAddForm: View {
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            Text(title).font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             content()
         }
     }
@@ -855,7 +855,7 @@ private struct HeartbeatRowEditor: View {
             HStack {
                 Text("A time like 09:00, hourly, daily, weekly, or a cron.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button {
@@ -881,7 +881,7 @@ private struct HeartbeatRowEditor: View {
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            Text(title).font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             content()
         }
     }

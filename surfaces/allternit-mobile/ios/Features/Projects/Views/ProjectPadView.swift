@@ -155,7 +155,7 @@ private struct EmptyStatePadNote: View {
             if let art { EmptyArt(kind: art, size: .inline) }
             Text(text)
                 .font(.footnote)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -172,7 +172,7 @@ private struct PadCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityAddTraits(.isHeader)
             content()
         }
@@ -193,7 +193,7 @@ private struct PadIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -281,7 +281,7 @@ private struct PadNotesTile: View {
             } else {
                 Text(notes)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
@@ -297,7 +297,7 @@ private struct PadNotesTile: View {
                         if draft.isEmpty {
                             Text("No notes yet. Write anything this project should remember.")
                                 .font(.subheadline)
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .padding(.horizontal, 12).padding(.vertical, 14)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
@@ -317,7 +317,7 @@ private struct PadNotesTile: View {
                     .onChange(of: focused) { _, isFocused in if !isFocused { flush() } }
                 let left = PadLimits.notes - draft.unicodeScalars.count
                 if left <= 400 {
-                    Text("\(left) characters left").font(.caption2).foregroundColor(Color("TextTertiary"))
+                    Text("\(left) characters left").font(.caption2).foregroundColor(Color.lookTertiary)
                 }
             }
             .onAppear { draft = notes }
@@ -370,10 +370,10 @@ private struct PadLinksTile: View {
                 HStack(spacing: 4) {
                     Link(destination: url) {
                         HStack(spacing: 6) {
-                            Image(systemName: "arrow.up.right.square").font(.footnote).foregroundColor(Color("TextTertiary"))
+                            Image(systemName: "arrow.up.right.square").font(.footnote).foregroundColor(Color.lookTertiary)
                             Text(link.title).font(.subheadline).lineLimit(1).foregroundColor(Color("TextPrimary"))
                             Spacer(minLength: 4)
-                            Text(padHost(link.url)).font(.caption).lineLimit(1).foregroundColor(Color("TextTertiary"))
+                            Text(padHost(link.url)).font(.caption).lineLimit(1).foregroundColor(Color.lookTertiary)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -394,7 +394,7 @@ private struct PadLinksTile: View {
             }
             if canEdit {
                 if links.count >= PadLimits.links {
-                    Text("Up to \(PadLimits.links) links.").font(.caption).foregroundColor(Color("TextTertiary"))
+                    Text("Up to \(PadLimits.links) links.").font(.caption).foregroundColor(Color.lookTertiary)
                 } else if !adding {
                     PadTextButton(title: "Add link", systemImage: "plus") { adding = true }
                 }
@@ -454,7 +454,7 @@ private struct PadChecklistTile: View {
                 EmptyStatePadNote(text: "Nothing on the list yet.", art: .sheets)
             } else {
                 Text("\(items.filter(\.done).count) of \(items.count) done")
-                    .font(.caption).foregroundColor(Color("TextTertiary"))
+                    .font(.caption).foregroundColor(Color.lookTertiary)
                 ForEach(items) { item in
                     HStack(spacing: 4) {
                         Button {
@@ -464,11 +464,11 @@ private struct PadChecklistTile: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(item.done ? Color("TextPrimary") : Color("TextTertiary"))
+                                    .foregroundColor(item.done ? Color("TextPrimary") : Color.lookTertiary)
                                 Text(item.text)
                                     .font(.subheadline)
                                     .strikethrough(item.done)
-                                    .foregroundColor(item.done ? Color("TextTertiary") : Color("TextPrimary"))
+                                    .foregroundColor(item.done ? Color.lookTertiary : Color("TextPrimary"))
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
@@ -493,7 +493,7 @@ private struct PadChecklistTile: View {
             }
             if canEdit {
                 if items.count >= PadLimits.checklist {
-                    Text("Up to \(PadLimits.checklist) items.").font(.caption).foregroundColor(Color("TextTertiary"))
+                    Text("Up to \(PadLimits.checklist) items.").font(.caption).foregroundColor(Color.lookTertiary)
                 } else {
                     HStack(spacing: 8) {
                         TextField("Add an item", text: $text)
@@ -552,7 +552,7 @@ private struct PadActionsTile: View {
             }
             if canEdit {
                 if actions.count >= PadLimits.actions {
-                    Text("Up to \(PadLimits.actions) actions.").font(.caption).foregroundColor(Color("TextTertiary"))
+                    Text("Up to \(PadLimits.actions) actions.").font(.caption).foregroundColor(Color.lookTertiary)
                 } else if !adding {
                     PadTextButton(title: "Add action", systemImage: "plus") {
                         kind = threads.isEmpty ? .link : .thread
@@ -668,7 +668,7 @@ private struct PadThreadsTile: View {
                         HStack(spacing: 8) {
                             Text(thread.title).font(.subheadline).lineLimit(1).foregroundColor(Color("TextPrimary"))
                             Spacer(minLength: 4)
-                            Text(padRelative(thread.at)).font(.caption).foregroundColor(Color("TextTertiary"))
+                            Text(padRelative(thread.at)).font(.caption).foregroundColor(Color.lookTertiary)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -726,7 +726,7 @@ struct ProjectPadListView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityAddTraits(.isHeader)
             if rows.isEmpty {
                 EmptyStatePadNote(text: empty, art: art).padding(.vertical, 8)
@@ -734,15 +734,15 @@ struct ProjectPadListView: View {
                 ForEach(rows) { row in
                     Button { row.open?() } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: icon).font(.footnote).foregroundColor(Color("TextSecondary"))
+                            Image(systemName: icon).font(.footnote).foregroundColor(Color.lookSecondary)
                             Text(row.name).font(.subheadline).lineLimit(2).foregroundColor(Color("TextPrimary"))
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 4)
                             if !row.meta.isEmpty {
-                                Text(row.meta).font(.caption).lineLimit(1).foregroundColor(Color("TextTertiary"))
+                                Text(row.meta).font(.caption).lineLimit(1).foregroundColor(Color.lookTertiary)
                             }
                             if row.open != nil {
-                                Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color("TextTertiary"))
+                                Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color.lookTertiary)
                             }
                         }
                         .frame(minHeight: 44)
@@ -793,7 +793,7 @@ struct ProjectTabCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(title).font(.footnote.weight(.medium)).lineLimit(1).foregroundColor(Color("TextPrimary"))
-                Text(modeLabel).font(.caption).lineLimit(1).foregroundColor(Color("TextTertiary"))
+                Text(modeLabel).font(.caption).lineLimit(1).foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
@@ -811,9 +811,9 @@ struct ProjectTabCard<Content: View>: View {
                     Button(action: onNeeds) {
                         HStack(spacing: 8) {
                             Text("Needs you · \(needsCount)").font(.caption.weight(.medium)).foregroundColor(Color("TextPrimary"))
-                            Text(needsText).font(.footnote).lineLimit(1).foregroundColor(Color("TextSecondary"))
+                            Text(needsText).font(.footnote).lineLimit(1).foregroundColor(Color.lookSecondary)
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color("TextTertiary"))
+                            Image(systemName: "chevron.right").font(.caption2).foregroundColor(Color.lookTertiary)
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44)
@@ -852,7 +852,7 @@ struct ProjectTabCard<Content: View>: View {
                 if let statusLine {
                     Text(statusLine)
                         .font(.caption)
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(2)
                         .accessibilityLabel(statusLine)
                 }

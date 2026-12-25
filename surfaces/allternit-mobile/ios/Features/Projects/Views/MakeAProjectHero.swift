@@ -106,7 +106,7 @@ struct MakeAProjectHero: View {
                         .matchedGeometryEffect(id: "title", in: ns)
                     Text("One folder for its files, chats, tasks and artifacts.")
                         .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -149,7 +149,7 @@ struct MakeAProjectHero: View {
             HStack(spacing: 8) {
                 HeroPixelMorph(cells: [], coreTo: (2, 2), cols: 15, rows: 5, dy: 0, reduce: true, staticMark: true)
                     .frame(width: 27, height: 9)
-                (Text(name.isEmpty ? " " : name) + Text(reduceMotion ? "" : "|").foregroundColor(Color("TextTertiary")))
+                (Text(name.isEmpty ? " " : name) + Text(reduceMotion ? "" : "|").foregroundColor(Color.lookTertiary))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1)
@@ -163,7 +163,7 @@ struct MakeAProjectHero: View {
                         Image(systemName: part.icon).font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
                         Text(part.name).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
                         Spacer(minLength: 4)
-                        Text(part.empty).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+                        Text(part.empty).font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color("BgPanel")))
@@ -231,7 +231,7 @@ struct MakeAProjectHero: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Start from a template")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(Array(PadTemplate.builtIns.enumerated()), id: \.element.id) { i, tpl in
                     templateCard(tpl, index: i)
@@ -252,9 +252,9 @@ struct MakeAProjectHero: View {
                 PadMini(tiles: tpl.tiles, delay: 0.9 + Double(index) * 0.08, reduce: reduceMotion)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tpl.name).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
-                    Text(tpl.blurb ?? "").font(.system(size: 11.5)).foregroundColor(Color("TextSecondary"))
+                    Text(tpl.blurb ?? "").font(.system(size: 11.5)).foregroundColor(Color.lookSecondary)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    Text("\(tpl.tiles.count) tiles\(mode)").font(.system(size: 11)).foregroundColor(Color("TextTertiary")).padding(.top, 2)
+                    Text("\(tpl.tiles.count) tiles\(mode)").font(.system(size: 11)).foregroundColor(Color.lookTertiary).padding(.top, 2)
                 }
                 .padding(.horizontal, 4)
                 Spacer(minLength: 0)

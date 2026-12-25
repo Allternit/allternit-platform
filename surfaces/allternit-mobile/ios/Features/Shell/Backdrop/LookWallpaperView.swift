@@ -180,7 +180,7 @@ private struct LookHost: ViewModifier {
 
 private struct LookEnvironment: ViewModifier {
     @ObservedObject private var shell = LookShell.shared
-    func body(content: Content) -> some View { content.environment(\.activeLook, shell.active) }
+    func body(content: Content) -> some View { content.lookOnGlass().environment(\.activeLook, shell.active) }
 }
 
 extension View {

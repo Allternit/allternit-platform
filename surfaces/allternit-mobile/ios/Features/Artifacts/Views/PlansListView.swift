@@ -78,7 +78,7 @@ struct PlansListView: View {
                 Image(systemName: "info.circle")
             }
             .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,14 +91,14 @@ struct PlansListView: View {
         case .loading:
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Loading plans…").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text("Loading plans…").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
             .padding(.vertical, 24)
             .accessibilityElement(children: .combine)
         case .failed:
             VStack(spacing: 10) {
                 Text("Couldn't load your plans.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 Button("Retry") { Task { await model.load() } }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
@@ -110,7 +110,7 @@ struct PlansListView: View {
         case .loaded:
             if model.plans.isEmpty {
                 Text("No plans yet. Plans the agent writes show up here.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity).multilineTextAlignment(.center)
                     .padding(.vertical, 24)
             } else {
@@ -125,7 +125,7 @@ struct PlansListView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(group.project).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                Text("\(group.plans.count)").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Text("\(group.plans.count)").font(.system(size: 14)).foregroundColor(Color.lookTertiary)
             }
             .accessibilityElement(children: .combine)
             VStack(spacing: 0) {
@@ -145,12 +145,12 @@ struct PlansListView: View {
                 Text(plan.title).font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     .lineLimit(2)
                 if let chat = PlansGrouping.chat(plan) {
-                    Text("Chat: \(chat)").font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text("Chat: \(chat)").font(.system(size: 13)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
                 HStack(spacing: 8) {
                     PlanStatusPill(status: plan.plan?.status)
-                    Text("v\(plan.currentVersion)").font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
-                    Text(PlansGrouping.relative(plan.updatedDate)).font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                    Text("v\(plan.currentVersion)").font(.system(size: 13)).foregroundColor(Color.lookTertiary)
+                    Text(PlansGrouping.relative(plan.updatedDate)).font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                 }
                 .padding(.top, 3)
             }
@@ -176,7 +176,7 @@ struct PlanStatusPill: View {
     private var spec: (label: String, fg: Color, bg: Color) {
         switch status {
         case "approved": return ("Approved", Color(red: 0.10, green: 0.50, blue: 0.27), Color(red: 0.89, green: 0.95, blue: 0.91))
-        case "done": return ("Done", Color("TextSecondary"), Color("FillNeutral"))
+        case "done": return ("Done", Color.lookSecondary, Color("FillNeutral"))
         default: return ("Open", Color(red: 0.11, green: 0.31, blue: 0.85), Color(red: 0.91, green: 0.94, blue: 1.0))
         }
     }

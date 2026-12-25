@@ -29,7 +29,7 @@ struct FilesRowLabel: View {
         HStack(spacing: 12) {
             Image(systemName: systemImage)
                 .font(.system(size: 18))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -40,7 +40,7 @@ struct FilesRowLabel: View {
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
             }
@@ -68,10 +68,10 @@ struct FilesAsleepBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "moon.fill").foregroundColor(Color("TextSecondary"))
+            Image(systemName: "moon.fill").foregroundColor(Color.lookSecondary)
             Text(model.stateLine)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             if model.wakeSetting != .never {
                 Button("Wake", action: onWake)
@@ -190,7 +190,7 @@ struct FilesRootsScreen: View {
             }
             if let message = model.wholeDiskOffMessage {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text(message).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     if let open = model.openSettings { ACIPillButton(title: "Open Settings", action: open) }
                 }
             }

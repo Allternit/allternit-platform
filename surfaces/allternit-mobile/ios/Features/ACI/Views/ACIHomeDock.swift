@@ -80,7 +80,7 @@ struct ACIHomeIconGrid: View {
                             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                         Text(ACIViewMeta.label(id))
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }

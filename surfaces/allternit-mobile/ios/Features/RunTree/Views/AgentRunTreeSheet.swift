@@ -79,7 +79,7 @@ struct AgentRunTreeSheet: View {
                     if let note = tasksStore.loadError, tree.children.isEmpty {
                         Text(note)
                             .font(.caption)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                 }
                 .padding(16)
@@ -123,7 +123,7 @@ struct AgentRunTreeSheet: View {
         if let money = RunFormat.spend(cost: totals.cost, tokens: totals.tokens) { parts.append(money) }
         return Text(parts.joined(separator: " · "))
             .font(.footnote)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
     }
 
     @ViewBuilder
@@ -139,7 +139,7 @@ struct AgentRunTreeSheet: View {
             }
         }
         .font(.subheadline)
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
     }
@@ -206,7 +206,7 @@ private struct RunNodeCard: View {
                                 .rotationEffect(.degrees(isOpen ? 0 : -90))
                         }
                         .font(.caption2.weight(.semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(minWidth: 32, minHeight: 32)
                     }
                     .buttonStyle(.plain)
@@ -219,13 +219,13 @@ private struct RunNodeCard: View {
                 HStack(spacing: 6) {
                     Text(path)
                         .font(.caption.monospaced())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .truncationMode(.head)
                     if node.runs > 1 {
                         Text("\(node.runs) runs")
                             .font(.caption)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -234,12 +234,12 @@ private struct RunNodeCard: View {
             if let model = node.model {
                 Text(model)
                     .font(.caption)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             if !node.task.isEmpty {
                 Text(node.task)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -266,7 +266,7 @@ private struct RunNodeCard: View {
                 Circle().fill(Color("BgSecondary"))
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(width: 24, height: 24)
             .accessibilityHidden(true)
@@ -320,10 +320,10 @@ private struct RunNodeCard: View {
     private var statusColor: Color {
         switch node.status {
         case .running, .queued: return Color("AccentPrimary")
-        case .done: return Color("TextSecondary")
+        case .done: return Color.lookSecondary
         case .failed: return .orange
-        case .stopped: return Color("TextTertiary")
-        case .interrupted: return Color("TextSecondary")
+        case .stopped: return Color.lookTertiary
+        case .interrupted: return Color.lookSecondary
         }
     }
 
@@ -390,7 +390,7 @@ private struct RunNodeCard: View {
                 if let elapsed { Text(elapsed).monospacedDigit() }
             }
             .font(.caption)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
         }
     }
 

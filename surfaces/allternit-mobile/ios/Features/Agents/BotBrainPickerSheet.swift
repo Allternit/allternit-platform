@@ -231,7 +231,7 @@ struct BotBrainPickerSheet: View {
                     .lineLimit(1)
                 Text(locked ? "Connected bot · \(connectedVendor ?? "")" : "Allternit bot")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
@@ -270,7 +270,7 @@ struct BotBrainPickerSheet: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .accessibilityHidden(true)
                 TextField("Search", text: $query)
                     .font(.system(size: 15))
@@ -279,7 +279,7 @@ struct BotBrainPickerSheet: View {
                     .accessibilityLabel("Search runtimes and brains")
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundColor(Color("TextTertiary"))
+                        Image(systemName: "xmark.circle.fill").foregroundColor(Color.lookTertiary)
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
@@ -304,7 +304,7 @@ struct BotBrainPickerSheet: View {
                 railDot(filled: true)
                 Text("Allternit control layer · policy, tool approvals, memory, provenance, billing")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             }
@@ -382,11 +382,11 @@ struct BotBrainPickerSheet: View {
             }
             Text(chipText(layer))
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color(layerLocked(layer) ? "TextSecondary" : "TextPrimary"))
+                .foregroundColor(Color.lookNamed(layerLocked(layer) ? "TextSecondary" : "TextPrimary"))
                 .lineLimit(1)
             Image(systemName: layerLocked(layer) ? "lock.fill" : (open ? "chevron.up" : "chevron.down"))
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -607,7 +607,7 @@ struct BotBrainPickerSheet: View {
             markView(item.mark, size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                Text(item.detail).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                Text(item.detail).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
             }
             Spacer(minLength: 6)
             if let first = item.badges.first { badge(first) }
@@ -638,7 +638,7 @@ struct BotBrainPickerSheet: View {
                 .lineLimit(1)
             Text(item.detail)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -658,7 +658,7 @@ struct BotBrainPickerSheet: View {
     private func badge(_ b: Badge) -> some View {
         let tint: Color = {
             switch b.tone {
-            case .plain: return Color("TextSecondary")
+            case .plain: return Color.lookSecondary
             case .warn: return Theme.statusWarning
             case .live: return Theme.statusSuccess
             case .access(let a):
@@ -702,7 +702,7 @@ struct BotBrainPickerSheet: View {
                 .foregroundColor(Color("TextPrimary"))
                 .frame(minHeight: 44)
         }
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .accessibilityElement(children: .contain)
     }
 
@@ -711,7 +711,7 @@ struct BotBrainPickerSheet: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
-    private func noteLine(_ text: String, icon: String, tone: Color = Color("TextSecondary")) -> some View {
+    private func noteLine(_ text: String, icon: String, tone: Color = Color.lookSecondary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: icon).font(.system(size: 13)).accessibilityHidden(true)
             Text(text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)

@@ -936,7 +936,7 @@ private struct RuntimeSlashSheet: View {
                                 Text(row.entry.name).font(.system(size: 15, weight: .medium))
                                 Text(row.installed ? "Runtime" : "Set up")
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             Spacer()
                             if startingId == row.entry.id { ProgressView() }

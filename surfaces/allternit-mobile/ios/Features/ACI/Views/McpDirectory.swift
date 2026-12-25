@@ -340,7 +340,7 @@ struct DirectoryNameMark: View {
         if entry.official {
             VerifiedMark(size: size + 1)
         } else {
-            PhIcon("seal-check", size: size).foregroundColor(Color("TextTertiary"))
+            PhIcon("seal-check", size: size).foregroundColor(Color.lookTertiary)
         }
     }
 }
@@ -374,7 +374,7 @@ struct DirectorySectionHead: View {
             if let count {
                 Text(count.formatted())
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             Spacer()
             if let onShowAll {
@@ -483,7 +483,7 @@ struct DirectoryLanding: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text("\(category.count)")
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .frame(minHeight: 32)
                             .contentShape(Rectangle())
@@ -756,7 +756,7 @@ struct DirectoryBackLink: View {
                 Text(label)
             }
             .font(.system(size: 13))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(minHeight: 36)
             .contentShape(Rectangle())
         }
@@ -796,7 +796,7 @@ struct DirectoryDetailSheet: View {
                             if let maker = AppDirectory.maker(of: entry) {
                                 Text("by \(maker.name)")
                                     .font(.system(size: 13))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             statusLine
                         }
@@ -806,7 +806,7 @@ struct DirectoryDetailSheet: View {
                         Text(entry.description)
                             .font(.system(size: 14))
                             .lineSpacing(4)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let setup = entry.setupMessage { guideNote(setup) }
@@ -821,7 +821,7 @@ struct DirectoryDetailSheet: View {
                     if entry.official {
                         Text("Listed because the vendor publishes a public MCP server. Not a partnership or endorsement.")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -831,7 +831,7 @@ struct DirectoryDetailSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { PhIcon("x", size: 16).foregroundColor(Color("TextSecondary")) }
+                    Button { dismiss() } label: { PhIcon("x", size: 16).foregroundColor(Color.lookSecondary) }
                         .accessibilityLabel("Close")
                 }
             }
@@ -845,7 +845,7 @@ struct DirectoryDetailSheet: View {
             Circle().fill((entry.connected ? PolishStatus.ok : .idle).color).frame(width: 8, height: 8)
             Text(entry.connected ? (entry.account.map { "Connected as \($0)" } ?? "Connected") : "Not connected")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
         }
     }
@@ -866,7 +866,7 @@ struct DirectoryDetailSheet: View {
         } else {
             Text("This one can’t be connected from here yet.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -889,13 +889,13 @@ struct DirectoryDetailSheet: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("· \(entry.toolNames.count)")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             TeachChipFlow(spacing: 6) {
                 ForEach(entry.toolNames.prefix(30), id: \.self) { tool in
                     Text(tool)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(Color("FillNeutral")))

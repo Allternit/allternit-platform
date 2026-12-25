@@ -134,6 +134,7 @@ struct BotNameText: View {
     var size: CGFloat = 15
     var ink = "TextPrimary"
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.lookGlassText) private var glass
 
     init(_ text: String, size: CGFloat = 15, ink: String = "TextPrimary") {
         self.text = text
@@ -142,8 +143,10 @@ struct BotNameText: View {
     }
 
     var body: some View {
-        let color = (UIColor(named: ink) ?? .label)
-            .resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+        let color = UIColor.lookNamed(ink).resolvedColor(with: UITraitCollection { traits in
+            traits.userInterfaceStyle = scheme == .dark ? .dark : .light
+            traits[LookGlassTrait.self] = glass
+        })
         let parts = text.components(separatedBy: "A://")
         var out = Text(parts[0])
         for part in parts.dropFirst() {

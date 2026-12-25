@@ -760,14 +760,14 @@ struct GiveBotPhoneSheet: View {
                                   : "Your computer is offline. Numbers can still be bought; email and messaging apps finish once it’s back.",
                                   systemImage: "desktopcomputer.trianglebadge.exclamationmark")
                                 .font(.footnote)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                     if botId == nil {
                         Section("Which bot?") {
                             if botStore.bots.isEmpty {
                                 Text("You don’t have a bot yet. Pick a way below and you’ll make one first.")
-                                    .font(.footnote).foregroundColor(Color("TextSecondary"))
+                                    .font(.footnote).foregroundColor(Color.lookSecondary)
                             }
                             ForEach(botStore.bots, id: \.id) { bot in
                                 Button {
@@ -799,11 +799,11 @@ struct GiveBotPhoneSheet: View {
                                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("BgSecondary")))
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(provider.label).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary"))
-                                        Text(provider.blurb).font(.caption).foregroundColor(Color("TextSecondary"))
+                                        Text(provider.blurb).font(.caption).foregroundColor(Color.lookSecondary)
                                             .lineLimit(2).multilineTextAlignment(.leading)
                                     }
                                     Spacer(minLength: 8)
-                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(Color("TextTertiary"))
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(Color.lookTertiary)
                                 }
                                 .padding(.vertical, 6)
                                 .frame(minHeight: 56)

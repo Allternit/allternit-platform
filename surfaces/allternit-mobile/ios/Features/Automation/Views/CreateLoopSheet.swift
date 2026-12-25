@@ -44,7 +44,7 @@ struct CreateLoopSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -63,7 +63,7 @@ struct CreateLoopSheet: View {
                         Text("Command")
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         TextField("Command to run each iteration", text: $command)
                             .accessibilityIdentifier("createLoopCommand")
                             .font(.subheadline.monospaced())
@@ -87,7 +87,7 @@ struct CreateLoopSheet: View {
                         Text("Exit condition (optional)")
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         TextField("e.g. exit_code_zero, or text to match in output", text: $exitCondition)
                             .font(.subheadline)
                             .foregroundColor(Color("TextPrimary"))
@@ -106,14 +106,14 @@ struct CreateLoopSheet: View {
                             )
                         Text("Left blank, the loop stops the first time the command exits 0.")
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Max iterations")
                             .font(.caption)
                             .fontWeight(.semibold)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Stepper(value: $maxIterations, in: 1...100) {
                             Text("\(maxIterations)")
                                 .font(.subheadline)
@@ -133,12 +133,12 @@ struct CreateLoopSheet: View {
 
                     Text("A loop starts running the moment it's created — there's no separate Run step.")
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
 
                     Button(action: create) {
                         Text("Create loop")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextSecondary"))
+                            .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 48)
                             .background(canCreate ? Color("AccentPrimary") : Color("BgSecondary"))
@@ -166,10 +166,10 @@ struct CreateLoopSheet: View {
             Text("Loop Card (optional)")
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text("Name the one number to move. Each attempt is measured, kept or reverted, and written to the ledger.")
                 .font(.caption2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField("Instrument command that prints the number", text: $instrument)
                 .font(.subheadline.monospaced())
                 .foregroundColor(Color("TextPrimary"))

@@ -550,8 +550,8 @@ struct CodeInk {
     let terminal: Bool
 
     var primary: Color { terminal ? TerminalPalette.foreground : Color("TextPrimary") }
-    var secondary: Color { terminal ? TerminalPalette.secondary : Color("TextSecondary") }
-    var tertiary: Color { terminal ? TerminalPalette.secondary.opacity(0.7) : Color("TextTertiary") }
+    var secondary: Color { terminal ? TerminalPalette.secondary : Color.lookSecondary }
+    var tertiary: Color { terminal ? TerminalPalette.secondary.opacity(0.7) : Color.lookTertiary }
     var accent: Color { terminal ? GizziCodeWordmark.coral : Color("AccentPrimary") }
     var fill: Color { terminal ? TerminalPalette.key : Color("FillNeutral") }
     var border: Color { terminal ? TerminalPalette.keyBorder : Color("BorderSubtle") }
@@ -684,7 +684,7 @@ struct CodeUsageBlocks: View {
         if let tone { return tone }
         if fraction >= 1 { return Theme.statusError }
         if fraction >= 0.8 { return Theme.statusWarning }
-        return terminal ? TerminalPalette.secondary : Color("TextSecondary")
+        return terminal ? TerminalPalette.secondary : Color.lookSecondary
     }
 
     var body: some View {
@@ -713,7 +713,7 @@ struct CodeContextRows: View {
                 Spacer()
                 Text("\(breakdown.basis == "estimated" ? "~" : "")\(Int((breakdown.utilization * 100).rounded()))%")
                     .font(.system(size: 13, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             ForEach(breakdown.categories.filter { $0.deferred != true }, id: \.id) { row in
                 HStack {
@@ -721,7 +721,7 @@ struct CodeContextRows: View {
                     Spacer()
                     Text(SessionContextBreakdown.format(row.tokens))
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         } header: {
@@ -864,7 +864,7 @@ struct CodeEnvironmentSheet: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 18)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 2) {
@@ -874,14 +874,14 @@ struct CodeEnvironmentSheet: View {
                     if let subtitle {
                         Text(subtitle)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 Spacer()
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .padding(.horizontal, 8)
@@ -913,21 +913,21 @@ private struct CodeFolderSheet: View {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(folder.name)
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(Color("TextPrimary"))
                         Text(folder.directory)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     Spacer()
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 8)
                 .frame(minHeight: 44)
@@ -936,7 +936,7 @@ private struct CodeFolderSheet: View {
             } else {
                 Text("Connect a computer or Allternit Cloud to pick a folder.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 8)
                     .frame(minHeight: 44)
             }
@@ -975,7 +975,7 @@ private struct CodePermissionSheet: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text(mode.description)
                                 .font(.system(size: 11.5))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         Spacer()
                         if active {

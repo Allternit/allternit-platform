@@ -176,7 +176,7 @@ struct ArtifactCommentsSheet: View {
                 }
             }
             .font(.footnote.weight(.medium))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .buttonStyle(.plain)
         }
         .padding(12)
@@ -197,7 +197,7 @@ struct ArtifactCommentsSheet: View {
                 if let date = comment.createdDate {
                     Text(date, format: .relative(presentation: .named, unitsStyle: .abbreviated))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 0)
                 if ArtifactCommentRules.canEditBody(comment, me: me), editing != comment.id {
@@ -215,7 +215,7 @@ struct ArtifactCommentsSheet: View {
                 }
             }
             .font(.footnote)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .buttonStyle(.plain)
 
             if editing == comment.id {

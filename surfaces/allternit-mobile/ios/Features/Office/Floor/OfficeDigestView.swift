@@ -28,13 +28,13 @@ struct OfficeDigestView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text(sinceLine)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 0)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color("FillNeutral")))
                         .frame(width: 44, height: 44)
@@ -86,13 +86,13 @@ struct OfficeDigestView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(items.prefix(Self.perSection)) { item in row(item) }
                 if items.count > Self.perSection {
                     Text("\(items.count - Self.perSection) more")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }

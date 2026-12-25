@@ -48,13 +48,12 @@ struct LookSheet: View {
             Form {
                 Section {
                     Toggle("Look", isOn: Binding(get: { on }, set: { store.setAll(.on($0)) }))
-                    if scope != nil {
-                        Picker("Apply to", selection: $target) {
-                            Text("All screens").tag(Target.all)
-                            Text("This screen").tag(Target.screen)
-                        }
-                        .pickerStyle(.segmented)
+                    Picker("Apply to", selection: $target) {
+                        Text("All screens").tag(Target.all)
+                        Text("This screen").tag(Target.screen)
                     }
+                    .pickerStyle(.segmented)
+                    .disabled(scope == nil)
                     Picker("Look settings", selection: $tab) {
                         Text("Wallpaper").tag(Tab.wallpaper)
                         Text("Glass").tag(Tab.glass)
@@ -62,7 +61,10 @@ struct LookSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } footer: {
-                    if !on { Text("Turn Look on to change it.") }
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !on { Text("Turn Look on to change it.") }
+                        if scope == nil { Text("This screen has no look of its own. It follows All screens.") }
+                    }
                 }
                 Group {
                     switch tab {

@@ -55,7 +55,7 @@ struct LoopsListView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 32, height: 32)
                 .background(Color("BgPanel"))
                 .clipShape(Circle())
@@ -94,7 +94,7 @@ struct LoopsListView: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
 
@@ -108,7 +108,7 @@ struct LoopsListView: View {
                     }) {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .background(Color("BgPanel"))
                             .clipShape(Circle())
@@ -179,8 +179,8 @@ struct LoopsListView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
-                TextField("Search loops", text: $searchText)
+                    .foregroundColor(Color.lookSecondary)
+                TextField("Search loops", text: $searchText, prompt: Text("Search loops").foregroundColor(Color.lookPlaceholder))
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))
                     .textInputAutocapitalization(.never)
@@ -189,7 +189,7 @@ struct LoopsListView: View {
                     Button(action: { searchText = "" }) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -249,14 +249,14 @@ struct LoopsListView: View {
                         .lineLimit(1)
                     Text(Self.subtitleText(loop))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 Self.statusBadge(loop.state)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 64)
@@ -310,7 +310,7 @@ struct LoopsListView: View {
         case "running": return Theme.statusInfo
         case "succeeded": return Theme.statusSuccess
         case "max_iterations": return Theme.statusWarning
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 

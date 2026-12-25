@@ -122,7 +122,7 @@ struct WebhookConnectPanel: View {
     var body: some View {
         Section {
             ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
-                Text("\(i + 1). \(s)").font(.footnote).foregroundColor(Color("TextSecondary"))
+                Text("\(i + 1). \(s)").font(.footnote).foregroundColor(Color.lookSecondary)
             }
         } header: { Text("Connect \(trigger.source == "github" ? "GitHub" : "the sender")") }
         Section {
@@ -133,7 +133,7 @@ struct WebhookConnectPanel: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(addressError ?? "This webhook has no public address yet, so nothing outside this computer can reach it.")
-                        .font(.footnote).foregroundColor(Color("TextSecondary"))
+                        .font(.footnote).foregroundColor(Color.lookSecondary)
                     Button("Retry") { Task { await makeAddress() } }
                 }
             }
@@ -169,7 +169,7 @@ struct WebhookConnectPanel: View {
             copied = title
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(copied == title ? "Copied" : title).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(copied == title ? "Copied" : title).font(.caption).foregroundColor(Color.lookSecondary)
                 Text(value).font(.system(size: 13, design: .monospaced)).foregroundColor(Color("TextPrimary"))
                     .lineLimit(2).truncationMode(.middle)
             }

@@ -257,7 +257,7 @@ struct MeetingRunnerNote: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(runner.text)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if runner.isNone {
                 Button(MeetingRunner.noneAction) {
@@ -293,7 +293,7 @@ struct MeetingLiveCard: View {
                         MeetingPlatformMark(platform: meeting.platform)
                         Text(detail)
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -341,7 +341,7 @@ struct MeetingAgendaRow: View {
                 HStack(spacing: 12) {
                     Text(MeetingFormat.time(meeting.startDate))
                         .font(.system(size: 14).monospacedDigit())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 66, alignment: .leading)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(meeting.displayTitle)
@@ -352,7 +352,7 @@ struct MeetingAgendaRow: View {
                             MeetingPlatformMark(platform: meeting.platform)
                             Text(subtitle)
                                 .font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .lineLimit(1)
                         }
                     }
@@ -392,7 +392,7 @@ struct MeetingPastRow: View {
             HStack(spacing: 12) {
                 Text(MeetingFormat.shortDay(meeting.startDate ?? session?.endedDate))
                     .font(.system(size: 13).monospacedDigit())
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 66, alignment: .leading)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meeting.displayTitle)
@@ -401,7 +401,7 @@ struct MeetingPastRow: View {
                         .lineLimit(1)
                     Text(MeetingFormat.recapLine(meeting: meeting, session: session))
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -439,7 +439,7 @@ private struct MeetingsEmptyUpcoming: View {
                  ? "Calls with a Meet, Zoom or Teams link on your calendar show here."
                  : "Connect a calendar above, or paste a call link to send Gizzi now.")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             Button("Paste a call link", action: onPaste)
                 .buttonStyle(SettingsQuietButtonStyle())
@@ -491,7 +491,7 @@ struct MeetingsPaidPlanCard: View {
             }
             Text("Meetings is part of the Plus, Max and Ultra plans. Gizzi joins your Meet, Zoom and Teams calls, writes the transcript, answers in the chat and sends a recap.")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             // The App Store sheet where it sells plans (with the web link on
             // the US storefront), else the web on the US storefront.
@@ -654,7 +654,7 @@ enum MeetingFormat {
         case .launching, .joining, .waitingAdmit: return Theme.statusWarning
         case .notAdmitted: return Theme.statusError
         case .ended where session?.summary != nil: return Color("BrandAccent")
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 
@@ -749,7 +749,7 @@ struct MeetingPasteLinkSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Paste a Google Meet, Zoom or Microsoft Teams link. Gizzi joins as “Gizzi (Allternit)” and posts a notice in the call chat.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     TextField("https://meet.google.com/abc-defg-hij", text: $link)

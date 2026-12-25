@@ -124,7 +124,7 @@ struct InappCallScreen: View {
             if let detail = detailText(call) {
                 Text(detail)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.top, 12)
                     .padding(.horizontal, 12)
@@ -244,7 +244,7 @@ struct InappCallScreen: View {
                 .multilineTextAlignment(.center)
             Text(status)
                 .font(.subheadline.monospacedDigit())
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .accessibilityAddTraits(.updatesFrequently)
         }
     }
@@ -262,7 +262,7 @@ struct InappCallScreen: View {
             .accessibilityLabel(label)
             Text(caption)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
         }
     }
@@ -281,7 +281,7 @@ struct InappCallScreen: View {
             .accessibilityAddTraits(on ? .isSelected : [])
             Text(caption)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
         }
     }

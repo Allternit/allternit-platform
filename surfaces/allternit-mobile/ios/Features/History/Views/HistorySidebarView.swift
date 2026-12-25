@@ -663,7 +663,7 @@ struct HistorySidebarView: View {
                         HStack(spacing: 10) {
                             Image(systemName: RailViewMeta.symbol(id))
                                 .font(.system(size: 15))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 22)
                             Text(RailViewMeta.label(id))
                                 .font(.system(size: 16))
@@ -766,7 +766,7 @@ struct HistorySidebarView: View {
                                 .lineLimit(1)
                             Text(OnYourComputer.bodyLines(session).first ?? OnYourComputer.harnessName(session.harness))
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .lineLimit(1)
                                 .truncationMode(.head)
                         }
@@ -842,7 +842,7 @@ struct HistorySidebarView: View {
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 40)
                 .contentShape(Rectangle())
@@ -863,7 +863,7 @@ struct HistorySidebarView: View {
             recentsFilterMenu
         }
         .font(.system(size: 14))
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.leading, 20)
         .padding(.trailing, 14)
         .padding(.top, 12)
@@ -963,7 +963,7 @@ struct HistorySidebarView: View {
                 .padding(.top, 20)
             Text(filtered ? "Try another filter." : Self.emptyMessage(for: mode))
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 8)
             Button {
@@ -1014,7 +1014,7 @@ struct HistorySidebarView: View {
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 36, height: 36)
                 .overlay(alignment: .topTrailing) {
                     if filtered { PhoneRoundDot().offset(x: -6, y: 6) }
@@ -1037,7 +1037,7 @@ struct HistorySidebarView: View {
             }
         }
         .font(.system(size: 14))
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.leading, 20)
         .padding(.trailing, 14)
         .padding(.top, 12)
@@ -1908,7 +1908,7 @@ struct EditRailSheet: View {
         Section {
             ForEach(tabIds, id: \.self) { id in
                 HStack(spacing: 12) {
-                    ACIViewIcon(id: id).foregroundColor(Color("TextSecondary")).frame(width: 24)
+                    ACIViewIcon(id: id).foregroundColor(Color.lookSecondary).frame(width: 24)
                     Text(ACIViewMeta.label(id)).foregroundColor(Color("TextPrimary"))
                     Spacer()
                     Button {
@@ -1917,7 +1917,7 @@ struct EditRailSheet: View {
                         else { railViews.toggle(id, in: selectedMode) }
                     } label: {
                         Image(systemName: "minus.circle.fill").font(.system(size: 20))
-                            .foregroundColor(Color("TextTertiary")).frame(width: 36, height: 36)
+                            .foregroundColor(Color.lookTertiary).frame(width: 36, height: 36)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Remove \(ACIViewMeta.label(id)) tab")
@@ -1932,7 +1932,7 @@ struct EditRailSheet: View {
                 HStack {
                     Label(selectedMode == .bots ? "Group chats" : "ACI", systemImage: selectedMode == .bots ? "person.2" : "square.grid.2x2")
                     Spacer()
-                    Image(systemName: "lock.fill").foregroundColor(Color("TextTertiary"))
+                    Image(systemName: "lock.fill").foregroundColor(Color.lookTertiary)
                 }
                 .moveDisabled(true)
                 .accessibilityLabel(selectedMode == .bots ? "Group chats, fixed last tab" : "ACI, fixed last tab")
@@ -1960,7 +1960,7 @@ struct EditRailSheet: View {
                 HStack {
                     Label("Pinned chats", systemImage: "pin")
                     Spacer()
-                    if !pinnedChats.isEmpty { Text("\(pinnedChats.count)").foregroundColor(Color("TextTertiary")) }
+                    if !pinnedChats.isEmpty { Text("\(pinnedChats.count)").foregroundColor(Color.lookTertiary) }
                 }
             }
             .buttonStyle(.borderless)
@@ -2004,7 +2004,7 @@ struct EditRailSheet: View {
             ForEach(aciStore.visible, id: \.self) { id in
                 Toggle(isOn: Binding(get: { aciStore.dock.contains(id) }, set: { _ in Haptics.selection(); aciStore.toggleDock(id) })) {
                     HStack(spacing: 10) {
-                        ACIViewIcon(id: id).foregroundColor(Color("TextSecondary")).frame(width: 24)
+                        ACIViewIcon(id: id).foregroundColor(Color.lookSecondary).frame(width: 24)
                         Text(ACIViewMeta.label(id))
                     }
                 }
@@ -2076,7 +2076,7 @@ struct EditRailSheet: View {
                         .lineLimit(1)
                     Text(section.items.isEmpty ? "Empty" : "\(section.items.count) in this section")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(minHeight: 44)
@@ -2090,7 +2090,7 @@ struct EditRailSheet: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 36, height: 44)
                     .contentShape(Rectangle())
             }
@@ -2108,7 +2108,7 @@ struct EditRailSheet: View {
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(width: 36, height: 44)
                     .contentShape(Rectangle())
             }
@@ -2135,13 +2135,13 @@ struct RailViewsPickerView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: RailViewMeta.symbol(id))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 22)
                             Text(RailViewMeta.label(id))
                                 .foregroundColor(Color("TextPrimary"))
                             Spacer()
                             Image(systemName: isIn ? "checkmark" : "plus")
-                                .foregroundColor(isIn ? Color("AccentPrimary") : Color("TextTertiary"))
+                                .foregroundColor(isIn ? Color("AccentPrimary") : Color.lookTertiary)
                         }
                         .frame(minHeight: 36)
                         .contentShape(Rectangle())
@@ -2167,7 +2167,7 @@ struct RailPinPickerView: View {
             if chats.isEmpty {
                 Text("No chats to pin yet")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
@@ -2180,14 +2180,14 @@ struct RailPinPickerView: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: on ? "pin.fill" : "bubble.left")
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 22)
                         Text(session.displayTitle)
                             .foregroundColor(Color("TextPrimary"))
                             .lineLimit(1)
                         Spacer()
                         Image(systemName: on ? "checkmark" : "plus")
-                            .foregroundColor(on ? Color("AccentPrimary") : Color("TextTertiary"))
+                            .foregroundColor(on ? Color("AccentPrimary") : Color.lookTertiary)
                     }
                     .frame(minHeight: 36)
                     .contentShape(Rectangle())

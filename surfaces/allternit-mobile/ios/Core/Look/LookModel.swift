@@ -34,9 +34,11 @@ struct LookScope: Hashable, Sendable {
 
     static func bot(_ id: String) -> LookScope { LookScope("bot:\(id)") }
     static func group(_ id: String) -> LookScope { LookScope("group:\(id)") }
-    /// Code keeps one look per workspace folder.
-    static func code(_ workspace: String?) -> LookScope {
-        LookScope("code:\((workspace?.isEmpty == false ? workspace : nil) ?? "default")")
+    /// Code keeps one look per workspace. `oldId` is the folder the old iOS
+    /// setting was stored under.
+    static func code(_ workspace: String?, oldId: String? = nil) -> LookScope {
+        func key(_ id: String?) -> String { "code:\((id?.isEmpty == false ? id : nil) ?? "default")" }
+        return LookScope(key(workspace), old: oldId.map { key($0) })
     }
     /// `mode` is chat, code, design, cowork or bot. The old iOS setting left the
     /// mode out, and Code and Design used another id for it (`oldId`).

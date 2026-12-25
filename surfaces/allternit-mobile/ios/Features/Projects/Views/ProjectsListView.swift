@@ -405,7 +405,7 @@ struct ProjectsListView: View {
         if let createError {
             Text(createError)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 12)
                 .padding(.horizontal, 4)
@@ -472,7 +472,7 @@ struct ProjectsListView: View {
                 if !countsDetail.isEmpty {
                     Text(countsDetail)
                         .font(.system(size: 12.5))
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                         .lineLimit(1)
                 }
             }
@@ -484,7 +484,7 @@ struct ProjectsListView: View {
                 } else {
                     Text(searchText.isEmpty ? "No matching projects. Try a different filter." : "No projects match your search.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
                 }
@@ -586,7 +586,7 @@ struct ProjectsListView: View {
             } else {
                 Text("No shared projects match your search.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
             }
@@ -807,14 +807,14 @@ private struct ProjectOverviewCard<Menu: View>: View {
         switch status.state {
         case "at_risk": return ("At risk", Theme.statusWarning)
         case "needs_decision": return ("Needs decision", Theme.statusWarning)
-        case "done": return ("Done", Color("TextTertiary"))
+        case "done": return ("Done", Color.lookTertiary)
         default: return nil
         }
     }
 
     private var tone: (label: String, color: Color)? {
-        if project.isArchived { return ("Archived", Color("TextTertiary")) }
-        if status?.closed == true { return ("Closed", Color("TextTertiary")) }
+        if project.isArchived { return ("Archived", Color.lookTertiary) }
+        if status?.closed == true { return ("Closed", Color.lookTertiary) }
         if status?.state == "blocked" { return ("Blocked", Theme.statusWarning) }
         if project.waiting > 0 { return ("\(project.waiting) waiting", Theme.statusWarning) }
         if project.working > 0 { return ("\(project.working) working", Theme.accentChat) }
@@ -863,7 +863,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
         SwiftUI.Menu { menu() } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: variant == .deck ? 15 : 13, weight: .bold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
@@ -886,13 +886,13 @@ private struct ProjectOverviewCard<Menu: View>: View {
                     Text(visibility == .org ? "Your organization" : "Only you").lineLimit(1)
                 }
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Sharing: \(visibility == .org ? "Your organization" : "Only you")")
             if let visibilityMessage {
-                Text(visibilityMessage).font(.caption2).foregroundColor(Color("TextSecondary"))
+                Text(visibilityMessage).font(.caption2).foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -918,7 +918,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
             }
         }
         .font(.caption)
-        .foregroundColor(Color("TextTertiary"))
+        .foregroundColor(Color.lookTertiary)
     }
 
     @ViewBuilder
@@ -941,7 +941,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
     private var meta: some View {
         Text(libraryShortAgo(project.updatedAt))
             .font(.caption.monospacedDigit())
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
     }
 
     private var row: some View {
@@ -960,7 +960,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
                 note
                 Text(preview)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -999,7 +999,7 @@ private struct ProjectOverviewCard<Menu: View>: View {
             note.padding(.top, 2)
             Text(preview)
                 .font(deck ? .subheadline : .footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(deck ? 6 : 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.top, 4)
@@ -1075,12 +1075,12 @@ private struct OrgProjectCard: View {
                 .lineLimit(1)
             Text("Shared by \(owner)")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
             if let d = project.description, !d.isEmpty {
                 Text(d)
                     .font(.caption)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1110,7 +1110,7 @@ private struct SharedProjectSheet: View {
                     Text("SHARED WITH YOUR ORGANIZATION")
                         .font(.system(size: 11, design: .monospaced))
                         .tracking(1.2)
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .padding(.top, 18)
                     Text(project.title)
                         .font(.title2.weight(.semibold))
@@ -1119,7 +1119,7 @@ private struct SharedProjectSheet: View {
                         .padding(.top, 4)
                     Text("Shared by \(project.ownerName ?? "a teammate")")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 4)
                     if let d = project.description, !d.isEmpty {
                         Text(d)
@@ -1133,7 +1133,7 @@ private struct SharedProjectSheet: View {
                             Text("INSTRUCTIONS")
                                 .font(.caption2.weight(.semibold))
                                 .tracking(0.8)
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                             Text(i)
                                 .font(.subheadline)
                                 .foregroundColor(Color("TextPrimary"))
@@ -1167,11 +1167,11 @@ private struct SharedProjectSheet: View {
                     .padding(.top, 20)
                     Text("Your copy is a new project of your own. The original stays as it is.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                     if let error {
-                        Text(error).font(.footnote).foregroundColor(Color("TextSecondary")).padding(.top, 8)
+                        Text(error).font(.footnote).foregroundColor(Color.lookSecondary).padding(.top, 8)
                     }
                 }
                 .padding(16)
@@ -1352,14 +1352,14 @@ private struct ProjectsIntroHero: View {
             HStack {
                 BlockText("PROJECTS", height: 8, color: PolishTokens.ink)
                 Spacer()
-                Text("3 open").font(.system(size: 10)).foregroundStyle(Color("TextSecondary"))
+                Text("3 open").font(.system(size: 10)).foregroundStyle(Color.lookSecondary)
             }
             .padding(.bottom, 3)
             ForEach(Self.rows) { r in
                 HStack(spacing: 8) {
                     Image(systemName: r.icon)
                         .font(.system(size: 12))
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                         .frame(width: 16)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
@@ -1377,11 +1377,11 @@ private struct ProjectsIntroHero: View {
                         }
                         Text(r.note)
                             .font(.system(size: 10))
-                            .foregroundStyle(Color("TextTertiary"))
+                            .foregroundStyle(Color.lookTertiary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Text(r.ago).font(.system(size: 10)).foregroundStyle(Color("TextTertiary"))
+                    Text(r.ago).font(.system(size: 10)).foregroundStyle(Color.lookTertiary)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
@@ -1397,8 +1397,8 @@ private struct ProjectsIntroHero: View {
     private var board: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
-                Text("\u{2039} Projects").foregroundStyle(Color("TextSecondary"))
-                Text("/").foregroundStyle(Color("TextTertiary"))
+                Text("\u{2039} Projects").foregroundStyle(Color.lookSecondary)
+                Text("/").foregroundStyle(Color.lookTertiary)
                 Text("Launch site").fontWeight(.bold).foregroundStyle(PolishTokens.ink)
             }
             .font(.system(size: 10.5))
@@ -1406,7 +1406,7 @@ private struct ProjectsIntroHero: View {
                 ForEach(["Overview", "Delegate", "Board"], id: \.self) { t in
                     Text(t)
                         .font(.system(size: 11, weight: t == "Board" ? .semibold : .regular))
-                        .foregroundStyle(t == "Board" ? PolishTokens.ink : Color("TextSecondary"))
+                        .foregroundStyle(t == "Board" ? PolishTokens.ink : Color.lookSecondary)
                         .padding(.bottom, 5)
                         .overlay(alignment: .bottom) {
                             if t == "Board" { Capsule().fill(PolishTokens.ink).frame(height: 2) }
@@ -1418,7 +1418,7 @@ private struct ProjectsIntroHero: View {
             HStack(alignment: .top, spacing: 6) {
                 ForEach(columns, id: \.0) { col in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(col.0).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color("TextSecondary"))
+                        Text(col.0).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Color.lookSecondary)
                             .padding(.bottom, 1)
                         ForEach(col.1, id: \.self) { name in
                             HStack(spacing: 3) {

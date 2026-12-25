@@ -59,7 +59,7 @@ struct BotChatStage: View {
             face
             Text(statusLine ?? " ")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.updatesFrequently)
             if let greeting {
@@ -217,12 +217,12 @@ struct BotChatStage: View {
             StageCard(label: "Before I start", accent: accent) {
                 ForEach(files) { file in
                     HStack(spacing: 8) {
-                        Image(systemName: file.fileIcon).foregroundColor(Color("TextSecondary"))
+                        Image(systemName: file.fileIcon).foregroundColor(Color.lookSecondary)
                         Text(file.filename).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                         Button { files.removeAll { $0.id == file.id } } label: {
                             Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
@@ -281,7 +281,7 @@ struct BotChatStage: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                 if let detail {
-                    Text(detail).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text(detail).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -359,7 +359,7 @@ struct StageCard<Content: View>: View {
             Text(label.uppercased())
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.7)
-                .foregroundColor(accent ?? Color("TextTertiary"))
+                .foregroundColor(accent ?? Color.lookTertiary)
             content()
         }
         .padding(.horizontal, 14)

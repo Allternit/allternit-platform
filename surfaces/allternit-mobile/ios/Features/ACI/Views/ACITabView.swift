@@ -308,7 +308,7 @@ private struct ACIAgentTargetPicker: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.horizontal, 16)
             .frame(height: 36)
@@ -366,7 +366,7 @@ struct ACIBrowserLanding: View {
                     Text(tagline.uppercased())
                         .font(.system(size: 14))
                         .tracking(1.1)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Rectangle().fill(Color("BorderStrong")).frame(width: 32, height: 1)
@@ -382,7 +382,7 @@ struct ACIBrowserLanding: View {
                     Spacer()
                     Button(editMode ? "Done" : "Customize") { editMode.toggle() }
                         .font(.system(size: 12))
-                        .foregroundColor(editMode ? Color("TextPrimary") : Color("TextSecondary"))
+                        .foregroundColor(editMode ? Color("TextPrimary") : Color.lookSecondary)
                         .underline()
                         .buttonStyle(.plain)
                         .padding(.horizontal, 4)
@@ -446,7 +446,7 @@ struct ACIBrowserLanding: View {
                 Text("Allternit Computer Agent: \(agentActive ? "Active" : "Off")")
                     .font(.system(size: 12))
             }
-            .foregroundColor(agentActive ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundColor(agentActive ? Color("TextPrimary") : Color.lookSecondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .background(agentActive ? Color("BorderStrong") : Color("FillNeutral"))
@@ -468,7 +468,7 @@ struct ACIBrowserLanding: View {
                         favicon(item)
                         Text(item.label)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
@@ -505,7 +505,7 @@ struct ACIBrowserLanding: View {
                             .frame(height: 48)
                         Text("Add").font(.system(size: 12))
                     }
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
                     .overlay(
@@ -532,7 +532,7 @@ struct ACIBrowserLanding: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                 Button("Cancel") { adding = false }
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 6)
             }
             .buttonStyle(.plain)
@@ -569,7 +569,7 @@ struct ACIBrowserLanding: View {
                 } else {
                     Image(systemName: "globe")
                         .font(.system(size: 18))
-                        .foregroundColor(Color("TextSecondary").opacity(0.5))
+                        .foregroundColor(Color.lookSecondary.opacity(0.5))
                 }
             }
             .frame(width: 28, height: 28)

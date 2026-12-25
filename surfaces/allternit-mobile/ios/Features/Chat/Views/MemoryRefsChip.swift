@@ -17,7 +17,7 @@ struct MemoryRefsChip: View {
                 Text("Used memory (\(refs.count))")
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(Capsule().fill(Color("FillNeutral")))
@@ -90,7 +90,7 @@ private struct MemoryRefsSheet: View {
                     .lineLimit(2)
                 Text(verb(ref.kind))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -126,14 +126,14 @@ private struct MemoryRefsSheet: View {
                 if !date.isEmpty {
                     Text(date)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer(minLength: 0)
             if ref.sessionId != nil {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityHidden(true)
             }
         }

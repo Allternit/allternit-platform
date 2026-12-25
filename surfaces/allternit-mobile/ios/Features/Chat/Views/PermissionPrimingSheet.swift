@@ -97,7 +97,7 @@ struct PermissionPrimingSheet: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(permission.message)
                     .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
                 Button(action: {
                     Haptics.light()
@@ -170,7 +170,7 @@ struct PermissionPrimingSheet: View {
 
                 Text(permission.message)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
             }
@@ -199,7 +199,7 @@ struct PermissionPrimingSheet: View {
                 }) {
                     Text("Not Now")
                         .font(.system(.body, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                 }

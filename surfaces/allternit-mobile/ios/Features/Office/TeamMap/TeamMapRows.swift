@@ -68,7 +68,7 @@ struct TeamRuleRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: rule.locked ? "lock.fill" : "checkmark.shield")
                 .font(.footnote)
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .accessibilityHidden(true)
             sentence
             if let onToggle, !rule.locked {
@@ -81,7 +81,7 @@ struct TeamRuleRow: View {
             } else {
                 Text(statusText)
                     .font(.caption)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             if let onDelete, !rule.locked {
                 Button(holdRole: .destructive, action: onDelete) {
@@ -147,7 +147,7 @@ struct TeamAskRow: View {
             if let summary = ask.summary, !summary.isEmpty {
                 Text(summary)
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let rule = map.rule(ask.ruleId) {
@@ -185,7 +185,7 @@ struct TeamAskRow: View {
             } else if ask.resolve == nil {
                 Text("Decide this on the platform.")
                     .font(.caption)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             if let error {
                 Text(error)
@@ -213,7 +213,7 @@ struct TeamAskRow: View {
     private func detailLine(_ key: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(key)
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .frame(minWidth: 72, alignment: .leading)
             Text(value)
                 .foregroundStyle(Color("TextPrimary"))

@@ -174,7 +174,7 @@ struct CodePaneEmpty: View {
         Text(text)
             .font(.system(size: 13))
             .lineSpacing(3)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 28)
@@ -212,7 +212,7 @@ struct CodeTranscriptPane: View {
                                 Text(message.role.uppercased())
                                     .font(.system(size: 10, weight: .semibold))
                                     .tracking(0.6)
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                 Text(message.content)
                                     .font(.system(size: 12, design: .monospaced))
                                     .foregroundColor(Color("TextPrimary"))
@@ -256,7 +256,7 @@ struct CodeBackgroundTasksPane: View {
             } else if !loaded {
                 Text("Loading tasks…")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .padding(.top, 24)
             } else if tasks.isEmpty {
                 CodePaneEmpty(text: error.map { "Couldn't load tasks: \($0)" }
@@ -288,7 +288,7 @@ struct CodeBackgroundTasksPane: View {
                         .lineLimit(2)
                     Text("\(task.kindLabel) · \(task.status == "interrupted" ? "Paused" : task.status) · \(duration(task))")
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 4)
                 if let sessionId {
@@ -298,7 +298,7 @@ struct CodeBackgroundTasksPane: View {
             if let text = task.error ?? task.output, !text.isEmpty {
                 Text(text)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(task.error != nil ? Theme.statusError : Color("TextSecondary"))
+                    .foregroundColor(task.error != nil ? Theme.statusError : Color.lookSecondary)
                     .lineLimit(expanded.contains(task.id) ? nil : 4)
                     .textSelection(.enabled)
                     .onTapGesture {
@@ -358,11 +358,11 @@ struct CodeBackgroundTasksPane: View {
         case "completed":
             Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.statusSuccess)
         case "interrupted":
-            Image(systemName: "pause.circle").foregroundColor(Color("TextSecondary"))
+            Image(systemName: "pause.circle").foregroundColor(Color.lookSecondary)
         case "failed":
             Image(systemName: "xmark.circle.fill").foregroundColor(Theme.statusError)
         default:
-            Image(systemName: "stop.circle").foregroundColor(Color("TextTertiary"))
+            Image(systemName: "stop.circle").foregroundColor(Color.lookTertiary)
         }
     }
 
@@ -423,7 +423,7 @@ struct CodeMapPane: View {
                                     .truncationMode(.head)
                                 Text("\(file.importers ?? 0) importers · \(file.imports ?? 0) imports")
                                     .font(.system(size: 11))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                     } footer: {
@@ -523,13 +523,13 @@ struct CodeSessionPanel: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(step.title)
                                     .font(.system(size: 13, weight: step.status == .inProgress ? .semibold : .regular))
-                                    .foregroundColor(step.status == .completed || step.stop == .cancelled ? Color("TextSecondary") : Color("TextPrimary"))
-                                    .strikethrough(step.status == .completed || step.stop == .cancelled, color: Color("TextTertiary"))
+                                    .foregroundColor(step.status == .completed || step.stop == .cancelled ? Color.lookSecondary : Color("TextPrimary"))
+                                    .strikethrough(step.status == .completed || step.stop == .cancelled, color: Color.lookTertiary)
                                 if let label = step.stopLabel {
-                                    Text(label).font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                                    Text(label).font(.system(size: 11)).foregroundColor(Color.lookTertiary)
                                 }
                                 if let blocked = CodeProgress.blockedLine(for: step, in: steps) {
-                                    Text(blocked).font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                                    Text(blocked).font(.system(size: 11)).foregroundColor(Color.lookTertiary)
                                 }
                             }
                         }
@@ -563,8 +563,8 @@ struct CodeSessionPanel: View {
                                 HStack(spacing: 8) {
                                     Text("\(pr.repo) #\(pr.number)")
                                         .font(.system(size: 11, design: .monospaced))
-                                        .foregroundColor(Color("TextSecondary"))
-                                        .strikethrough(pr.state == "merged", color: Color("TextTertiary"))
+                                        .foregroundColor(Color.lookSecondary)
+                                        .strikethrough(pr.state == "merged", color: Color.lookTertiary)
                                     if let add = pr.additions, let del = pr.deletions {
                                         Text("+\(add)").font(.system(size: 11, design: .monospaced)).foregroundColor(Theme.statusSuccess)
                                         Text("-\(del)").font(.system(size: 11, design: .monospaced)).foregroundColor(Theme.statusError)
@@ -586,7 +586,7 @@ struct CodeSessionPanel: View {
                 if outputs.isEmpty {
                     Text("Nothing yet. Artifacts, pages and files the session makes show up here.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 } else {
                     ForEach(showAllOutputs ? outputs : Array(outputs.prefix(8))) { output in outputRow(output) }
                     if outputs.count > 8 {
@@ -643,7 +643,7 @@ struct CodeSessionPanel: View {
             } else {
                 Text(treesError.map { "Couldn't read agent trees: \($0)" } ?? "This folder isn't in an agent tree.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             ForEach(trees?.machine?.warnings ?? [], id: \.self) { warning in
                 Label(warning, systemImage: "externaldrive.badge.exclamationmark")
@@ -659,7 +659,7 @@ struct CodeSessionPanel: View {
     private func checkpointRows(_ tree: FactoryTree) -> some View {
         Text("Checkpoints")
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
         if let rewound {
             HStack(spacing: 8) {
                 Text("Rewound to #\(rewound.to) — saved the previous state as #\(rewound.savedAs)")
@@ -679,7 +679,7 @@ struct CodeSessionPanel: View {
         if checkpoints.isEmpty {
             Text("Checkpoints show up here as the agent works.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         } else {
             let visible = showAllCheckpoints ? checkpoints : Array(checkpoints.prefix(Self.checkpointsVisible))
             ForEach(visible) { checkpoint in
@@ -690,7 +690,7 @@ struct CodeSessionPanel: View {
                     showAllCheckpoints.toggle()
                 }
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -702,15 +702,15 @@ struct CodeSessionPanel: View {
         return HStack(spacing: 10) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 2) {
-                (Text("#\(checkpoint.n) ").foregroundColor(Color("TextTertiary"))
+                (Text("#\(checkpoint.n) ").foregroundColor(Color.lookTertiary)
                  + Text(checkpoint.summary.isEmpty ? "Checkpoint" : checkpoint.summary))
                     .font(.system(size: 13))
                     .lineLimit(1)
                 Text(facts)
                     .font(.system(size: 11.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -721,7 +721,7 @@ struct CodeSessionPanel: View {
                         Text("Rewinding")
                     }
                 } else if rewound?.to == checkpoint.n {
-                    Text("Rewound").foregroundColor(Color("TextSecondary"))
+                    Text("Rewound").foregroundColor(Color.lookSecondary)
                 } else {
                     Button("Rewind") { confirmCheckpoint = checkpoint }
                         .buttonStyle(.bordered)
@@ -769,13 +769,13 @@ struct CodeSessionPanel: View {
         let label = HStack(spacing: 10) {
             Image(systemName: outputIcon(output.kind))
             .font(.system(size: 13))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(output.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Text(output.subtitle)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -807,7 +807,7 @@ struct CodeSessionPanel: View {
                 Image(systemName: "circle.dotted.circle").foregroundColor(Color("AccentPrimary"))
                     .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
             case .failed: Image(systemName: "xmark.circle.fill").foregroundColor(Theme.statusError)
-            case .pending: Image(systemName: "circle").foregroundColor(Color("TextTertiary"))
+            case .pending: Image(systemName: "circle").foregroundColor(Color.lookTertiary)
             }
         }
         .font(.system(size: 13))
@@ -819,7 +819,7 @@ struct CodeSessionPanel: View {
             Spacer(minLength: 12)
             Text(value)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -832,7 +832,7 @@ struct CodeSessionPanel: View {
         case "conflict": return Theme.statusWarning
         case "open": return Theme.statusSuccess
         case "closed": return Theme.statusError
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 

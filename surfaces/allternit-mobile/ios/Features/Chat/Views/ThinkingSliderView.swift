@@ -45,14 +45,14 @@ struct ThinkingSliderView: View {
                     // The Default mark: the level the vendor picks for you.
                     Text("Default")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Color("BgPanel"), in: Capsule())
                     Text(thinking.vendorName ?? "")
-                        .font(.system(size: 11)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                        .font(.system(size: 11)).foregroundColor(Color.lookTertiary).lineLimit(1)
                 } else {
                     Text("\(thinking.vendorName ?? "") · default \(thinking.label(thinking.default))")
-                        .font(.system(size: 11)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                        .font(.system(size: 11)).foregroundColor(Color.lookTertiary).lineLimit(1)
                 }
             }
             GeometryReader { proxy in
@@ -77,7 +77,7 @@ struct ThinkingSliderView: View {
                     Button(action: { onChange(level.id) }) {
                         Text(mono ? level.id : level.label)
                             .font(.system(size: thinking.levels.count > 5 ? 10.5 : 11.5, weight: i == index ? .semibold : .regular, design: mono ? .monospaced : .default))
-                            .foregroundColor(i == index ? Self.tint(thinking.vendor) : Color("TextTertiary"))
+                            .foregroundColor(i == index ? Self.tint(thinking.vendor) : Color.lookTertiary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -90,10 +90,10 @@ struct ThinkingSliderView: View {
                     .transition(.opacity)
             }
             if let note = thinking.note, !note.isEmpty {
-                Text(note).font(.system(size: 10.5)).foregroundColor(Color("TextTertiary"))
+                Text(note).font(.system(size: 10.5)).foregroundColor(Color.lookTertiary)
             }
             if let costLine, !costLine.isEmpty {
-                Text(costLine).font(.system(size: 10.5)).foregroundColor(Color("TextTertiary"))
+                Text(costLine).font(.system(size: 10.5)).foregroundColor(Color.lookTertiary)
             }
         }
         .padding(10)
@@ -184,7 +184,7 @@ struct ThinkingChip: View {
     var body: some View {
         Text("\(thinking.term) · \(thinking.levels.count)")
             .font(.system(size: 10))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(ThinkingSliderView.tint(thinking.vendor).opacity(0.5), lineWidth: 1))

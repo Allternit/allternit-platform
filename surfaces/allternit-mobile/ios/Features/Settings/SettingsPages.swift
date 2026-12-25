@@ -481,7 +481,7 @@ struct GeneralSettingsPage: View {
                               detail: "Automatically save your work",
                               isOn: $settings.autoSave)
         }
-        .sheet(isPresented: $showsLook) { LookSheet(screen: nil) }
+        .sheet(isPresented: $showsLook) { LookSheet(screen: LookShell.shared.screen) }
     }
 }
 

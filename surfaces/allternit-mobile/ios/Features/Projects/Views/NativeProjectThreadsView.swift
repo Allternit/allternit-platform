@@ -189,7 +189,7 @@ struct NativeProjectStatusTable: View {
                 Button { item.open?() } label: {
                     HStack(alignment: .firstTextBaseline) {
                         Text(item.title).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(item.column.rawValue).foregroundStyle(item.column == .needsYou ? Theme.statusWarning : Color("TextSecondary"))
+                        Text(item.column.rawValue).foregroundStyle(item.column == .needsYou ? Theme.statusWarning : Color.lookSecondary)
                     }.font(.footnote).frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(item.open == nil)
             }

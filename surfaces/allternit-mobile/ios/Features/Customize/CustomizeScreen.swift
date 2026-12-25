@@ -182,7 +182,7 @@ struct CustomizeScreen: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     Button("Dismiss") { connect.note = nil }
                                         .font(.system(size: 13))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                         .underline()
                                 }
                                 .padding(.vertical, 8)
@@ -428,7 +428,7 @@ struct CustomizeScreen: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14, weight: active ? .medium : .regular))
-                .foregroundColor(active ? Color("TextPrimary") : Color("TextSecondary"))
+                .foregroundColor(active ? Color("TextPrimary") : Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
                 .padding(.bottom, 10)
@@ -690,7 +690,7 @@ struct CustomizeScreen: View {
                     } label: {
                         Text(chip.rawValue)
                             .font(.system(size: 13, weight: on ? .medium : .regular))
-                            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                            .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 30)
                             .background(Capsule().fill(on ? Color("BgPanel") : .clear))
@@ -734,11 +734,11 @@ struct CustomizeScreen: View {
                     if limit != nil && all.count > (limit ?? 0) { connectorChip = .local } else { path.append(MoreSection.mcps) }
                 }
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             }
             Text("MCP servers that give Gizzi new tools, like docs search, repos or a browser. They run on your computer, so there is no sign-in.")
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if localServers == nil {
                 PolishCardSkeletons(count: 2)
@@ -749,7 +749,7 @@ struct CustomizeScreen: View {
             } else if all.isEmpty {
                 Text("No MCP servers on this computer yet. Add one from Manage.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -761,7 +761,7 @@ struct CustomizeScreen: View {
                         Button { path.append(MoreSection.mcps) } label: {
                             HStack(spacing: 12) {
                                 PhIcon("cpu", size: 16)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .frame(width: 36, height: 36)
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                                 VStack(alignment: .leading, spacing: 2) {
@@ -771,13 +771,13 @@ struct CustomizeScreen: View {
                                         .lineLimit(1)
                                     Text(server.userDescription ?? server.url ?? server.command ?? "Local server")
                                         .font(.system(size: 12))
-                                        .foregroundColor(Color("TextTertiary"))
+                                        .foregroundColor(Color.lookTertiary)
                                         .lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .padding(.vertical, 10)
                             .contentShape(Rectangle())
@@ -805,7 +805,7 @@ struct CustomizeScreen: View {
                 Button(action: door.action) {
                     HStack(spacing: 12) {
                         PhIcon(door.icon, size: 17)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 36, height: 36)
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                         VStack(alignment: .leading, spacing: 2) {
@@ -814,13 +814,13 @@ struct CustomizeScreen: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text(door.detail)
                                 .font(.system(size: 12.5))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
@@ -850,7 +850,7 @@ struct CustomizeScreen: View {
                  : which == .commands ? "No slash commands on this computer yet. Add one in Allternit Desktop, then type / in any chat."
                  : "No CLI tools added yet. Add one in Allternit Desktop to pick it as a brain.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 24)
@@ -870,13 +870,13 @@ struct CustomizeScreen: View {
                             if index > 0 { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
                             HStack(spacing: 12) {
                                 PhIcon(icon, size: 16)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .frame(width: 36, height: 36)
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.name).font(.system(size: 14)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                                     Text("from \(entry.author) · \(entry.description)")
-                                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary")).lineLimit(2)
+                                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary).lineLimit(2)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -887,7 +887,7 @@ struct CustomizeScreen: View {
                     let cards = ForEach(shown) { entry in
                         PolishCard(name: entry.name, description: entry.description, footer: "by \(entry.author)",
                                    tileHeight: layout == .deck ? 150 : 88, radius: layout == .deck ? 20 : 18, onOpen: {},
-                                   logo: { PhIcon(icon, size: layout == .deck ? 56 : 36).foregroundColor(Color("TextSecondary")) },
+                                   logo: { PhIcon(icon, size: layout == .deck ? 56 : 36).foregroundColor(Color.lookSecondary) },
                                    action: { EmptyView() })
                     }
                     if layout == .grid {
@@ -1011,7 +1011,7 @@ struct CustomizeScreen: View {
                         .lineLimit(1)
                     Text(entry?.account.map { "Connected as \($0)" } ?? item.description)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1024,7 +1024,7 @@ struct CustomizeScreen: View {
                 Button { Task { await setEnabled(item, false) } } label: { Label("Disconnect", image: "ph-prohibit") }
             } label: {
                 PhIcon("dots-three-vertical", size: 17)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -1047,7 +1047,7 @@ struct CustomizeScreen: View {
             }
         }
         .font(.system(size: 13))
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 24)
@@ -1083,7 +1083,7 @@ struct CustomizeScreen: View {
                         Button { category = key } label: {
                             HStack(spacing: 12) {
                                 PhIcon(section.icon, size: 17)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .frame(width: 36, height: 36)
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
                                 Text(Self.titleCase(key))
@@ -1092,7 +1092,7 @@ struct CustomizeScreen: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 Text("\(counts[key] ?? 0)")
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
@@ -1115,7 +1115,7 @@ struct CustomizeScreen: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("List your connector, skill, or plugin and reach everyone using Allternit.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 6) {
@@ -1233,7 +1233,7 @@ struct CustomizeScreen: View {
                         .lineLimit(1)
                     Text(item.description.isEmpty ? "No description." : item.description)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1257,7 +1257,7 @@ struct CustomizeScreen: View {
             FeaturePluginMark(id: item.id, size: size)
         } else {
             PhIcon(kind.icon, size: 16)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: size, height: size)
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
         }
@@ -1283,7 +1283,7 @@ struct CustomizeScreen: View {
                 } else if FeaturePluginMark.has(item.id) {
                     FeaturePluginMark(id: item.id, size: tileHeight > 100 ? 56 : 40)
                 } else {
-                    PhIcon((kind ?? section).icon, size: tileHeight > 100 ? 56 : 36).foregroundColor(Color("TextSecondary"))
+                    PhIcon((kind ?? section).icon, size: tileHeight > 100 ? 56 : 36).foregroundColor(Color.lookSecondary)
                 }
             },
             action: {
@@ -1305,7 +1305,7 @@ struct CustomizeScreen: View {
                 FeaturePluginMark(id: item.id, size: 36)
             } else {
                 PhIcon(section.icon, size: 16)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 36, height: 36)
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
             }
@@ -1318,7 +1318,7 @@ struct CustomizeScreen: View {
                     Text([item.author.map { "from \($0)" }, item.description.isEmpty ? nil : item.description]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1333,7 +1333,7 @@ struct CustomizeScreen: View {
                 Button { Task { await setEnabled(item, false) } } label: { Label("Turn off", image: "ph-prohibit") }
             } label: {
                 PhIcon("dots-three-vertical", size: 17)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -1710,7 +1710,7 @@ private struct CustomizeIntroHero: View {
                 ForEach(Array(tabs.enumerated()), id: \.element.id) { i, t in
                     Text(t.title)
                         .font(.system(size: 11, weight: i == index ? .semibold : .regular))
-                        .foregroundStyle(i == index ? PolishTokens.ink : Color("TextSecondary"))
+                        .foregroundStyle(i == index ? PolishTokens.ink : Color.lookSecondary)
                         .padding(.bottom, 5)
                         .overlay(alignment: .bottom) {
                             if i == index {
@@ -1724,14 +1724,14 @@ private struct CustomizeIntroHero: View {
             .overlay(alignment: .bottom) { Rectangle().fill(PolishTokens.glassBorder).frame(height: 1) }
             Text("For you")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .padding(.top, 8)
                 .padding(.bottom, 5)
             HStack(spacing: 7) {
                 ForEach(Array(tab.names.enumerated()), id: \.offset) { j, name in
                     VStack(alignment: .leading, spacing: 4) {
                         PhIcon(tab.icon, size: 15)
-                            .foregroundStyle(Color("TextSecondary"))
+                            .foregroundStyle(Color.lookSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 42)
                             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("BgPanel")))

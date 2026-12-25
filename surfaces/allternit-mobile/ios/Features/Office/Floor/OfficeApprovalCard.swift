@@ -108,7 +108,7 @@ struct OfficeApprovalCard: View {
                 Text(kicker)
                     .font(.caption.weight(.semibold))
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
 
             Text(headline)
                 .font(.subheadline.weight(.semibold))
@@ -117,7 +117,7 @@ struct OfficeApprovalCard: View {
             if let detail {
                 Text(detail)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(3)
             }
 

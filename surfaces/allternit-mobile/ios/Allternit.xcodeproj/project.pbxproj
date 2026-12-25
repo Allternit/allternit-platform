@@ -202,6 +202,7 @@
 		24610DD9F40406BD086594AA /* ACIHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9063DE5FC625FC60A49922AA /* ACIHomeView.swift */; };
 		252B971356811BA349A0B20E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ABBB4775FDD12CEECFBA773E /* Assets.xcassets */; };
 		253B4EC5528DF3FEB9F4D53B /* LookShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83825E2673BDCE5DAB06FEB1 /* LookShell.swift */; };
+		2595DCB89CC9923631FEEB4B /* LookInk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A33EF7CA7B655A1CBF6CE5F /* LookInk.swift */; };
 		25DB2E4A5EDA4A707B98B5A9 /* TestCasesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E933DC95A52BC68041619AC0 /* TestCasesView.swift */; };
 		25EAC345E8461C615669CEEC /* NodesManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A56EA2A93A483FB59104108 /* NodesManagerView.swift */; };
 		25F5606B388081ADD3241511 /* IntentServicing.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCD4C07BB308A5214B5D0190 /* IntentServicing.swift */; };
@@ -1449,6 +1450,7 @@
 		0A091815E85F56BF0D2D71C7 /* aci_preview_computers_graphite.mp4 */ = {isa = PBXFileReference; path = aci_preview_computers_graphite.mp4; sourceTree = "<group>"; };
 		0A0D9F0B41BC90D8F71BA867 /* ThreadsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadsClient.swift; sourceTree = "<group>"; };
 		0A17F239438172FF09DE6E0C /* session-start.start.request.path.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "session-start.start.request.path.json"; sourceTree = "<group>"; };
+		0A33EF7CA7B655A1CBF6CE5F /* LookInk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookInk.swift; sourceTree = "<group>"; };
 		0A7346D1B065598AD1A5DA33 /* ActionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionViewController.swift; sourceTree = "<group>"; };
 		0A8EB71EF2B4F953FD79809D /* DeliveryLocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryLocationService.swift; sourceTree = "<group>"; };
 		0AD444127C4286C673A6E09B /* SSHConnectionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHConnectionModels.swift; sourceTree = "<group>"; };
@@ -4951,6 +4953,7 @@
 		F2C71D39391EFF06BB2D645D /* Look */ = {
 			isa = PBXGroup;
 			children = (
+				0A33EF7CA7B655A1CBF6CE5F /* LookInk.swift */,
 				257263CEA949E26D5BFFD6BC /* LookPageStyle.swift */,
 				7A98FC680BBEA99AD1D3D845 /* LookSheet.swift */,
 				67CB57D1BBC210E0B2D5CFF6 /* LookSheetSections.swift */,
@@ -6214,6 +6217,7 @@
 				87500E6DD24BB08CCBC9EA33 /* LocalVoiceBackends.swift in Sources */,
 				DEEBF003BDBEA68DA66D030A /* LocalVoiceEngine.swift in Sources */,
 				D9AEB8927FBC13395375F955 /* LoginArrivalView.swift in Sources */,
+				2595DCB89CC9923631FEEB4B /* LookInk.swift in Sources */,
 				08433A27EC6E805D02444990 /* LookMerge.swift in Sources */,
 				C879C9548B1748945255D35C /* LookModel.swift in Sources */,
 				F2C60CFB8E230A05C0348733 /* LookPageStyle.swift in Sources */,

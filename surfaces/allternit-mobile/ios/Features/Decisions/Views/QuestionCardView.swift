@@ -49,13 +49,13 @@ struct QuestionCardView: View {
             if let sentLabel {
                 Label(sentLabel, systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .transition(.opacity)
             } else {
                 if request.isAsync, let assumption = request.assumption {
                     Text("Assumed: \(assumption)")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 questionBody
@@ -98,7 +98,7 @@ struct QuestionCardView: View {
                         .font(.caption.monospacedDigit())
                 }
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
 
             Text(current.title)
                 .font(.subheadline.weight(.semibold))
@@ -108,13 +108,13 @@ struct QuestionCardView: View {
             if let subtitle = current.subtitle {
                 Text(subtitle)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let context = current.context, !context.isEmpty {
                 Text(context)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color("BgPrimary"))
@@ -130,7 +130,7 @@ struct QuestionCardView: View {
         let t = plan.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return HStack(spacing: 10) {
             Image(systemName: "list.number")
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.isEmpty ? "Untitled plan" : t)
                     .font(.subheadline.weight(.medium))
@@ -138,7 +138,7 @@ struct QuestionCardView: View {
                     .lineLimit(2)
                 Text("Plan · \(n) \(n == 1 ? "step" : "steps")")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 0)
             Button("Open plan") { showPlan = true }
@@ -196,7 +196,7 @@ struct QuestionCardView: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .foregroundColor(risk == "high" ? .red : (risk == "medium" ? .orange : Color("TextSecondary")))
+            .foregroundColor(risk == "high" ? .red : (risk == "medium" ? .orange : Color.lookSecondary))
             .background(Capsule().fill((risk == "high" ? Color.red : (risk == "medium" ? Color.orange : Color.gray)).opacity(0.12)))
     }
 
@@ -248,7 +248,7 @@ struct QuestionCardView: View {
                       ? (isSelected ? "checkmark.square.fill" : "square")
                       : (isSelected ? "largecircle.fill.circle" : "circle"))
                     .font(.body)
-                    .foregroundColor(isSelected ? Color("AccentPrimary") : Color("TextSecondary"))
+                    .foregroundColor(isSelected ? Color("AccentPrimary") : Color.lookSecondary)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(option.label)
@@ -263,7 +263,7 @@ struct QuestionCardView: View {
                     if let description = option.description, !description.isEmpty {
                         Text(description)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let caution = option.caution, !caution.isEmpty {
@@ -277,7 +277,7 @@ struct QuestionCardView: View {
                 if option.then != nil {
                     Image(systemName: "chevron.down")
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .rotationEffect(.degrees(isSelected ? 0 : -90))
                 }
             }
@@ -311,7 +311,7 @@ struct QuestionCardView: View {
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: picked ? "largecircle.fill.circle" : "circle")
-                            .foregroundColor(picked ? Color("AccentPrimary") : Color("TextSecondary"))
+                            .foregroundColor(picked ? Color("AccentPrimary") : Color.lookSecondary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(leaf.label)
                                 .font(.footnote.weight(.medium))
@@ -319,7 +319,7 @@ struct QuestionCardView: View {
                             if let description = leaf.description, !description.isEmpty {
                                 Text(description)
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             if let caution = leaf.caution, !caution.isEmpty {
                                 Text(caution).font(.caption).foregroundColor(.orange)

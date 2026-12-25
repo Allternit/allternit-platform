@@ -154,7 +154,7 @@ struct ACIExtensionsView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Install curated browser capabilities into Allternit.")
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 extensionLayout(ACIExtension.marketplace) { ext in
                     ACIExtensionCard(extension: ext, compact: isGrid, onOpen: { detail = ext }, onToggle: {}, onRemove: {}, onInstall: {
@@ -183,7 +183,7 @@ struct ACIExtensionsView: View {
                     Text("Our SDK allows you to create native ACI extensions that interact with agent context, handle page automation, and surface unique tools.")
                         .font(.system(size: 13))
                         .lineSpacing(3)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .multilineTextAlignment(.center)
                         .padding(.bottom, 12)
                     Button {
@@ -427,7 +427,7 @@ private struct ACIExtensionCard: View {
                         Text(`extension`.category.rawValue.uppercased())
                             .font(.system(size: 10, weight: .semibold))
                             .tracking(0.6)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(Color("FillNeutral"))
@@ -445,19 +445,19 @@ private struct ACIExtensionCard: View {
                     }
                     Text("v\(`extension`.version) · \(`extension`.author)")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .padding(.top, 4)
                     Text(`extension`.description)
                         .font(.system(size: 13))
                         .lineSpacing(4)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                         .padding(.top, 8)
                         .padding(.bottom, 16)
                     Text("View details")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -473,7 +473,7 @@ private struct ACIExtensionCard: View {
                             ACIMiniSwitch(isOn: `extension`.enabled)
                             Text(`extension`.enabled ? "Active" : "Off")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(`extension`.enabled ? Color("TextPrimary") : Color("TextTertiary"))
+                                .foregroundColor(`extension`.enabled ? Color("TextPrimary") : Color.lookTertiary)
                         }
                     }
                     .buttonStyle(.plain)
@@ -482,7 +482,7 @@ private struct ACIExtensionCard: View {
                     Button(holdRole: .destructive, action: onRemove) {
                         Image(systemName: `extension`.owned ? "xmark" : "trash")
                             .font(.system(size: 15))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .frame(width: 32, height: 32)
                     }
                     .buttonStyle(.plain)
@@ -547,7 +547,7 @@ private struct ACIExtensionLogo: View {
             } else {
                 Text(`extension`.icon)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(width: 28, height: 28)
@@ -578,13 +578,13 @@ private struct ACIExtensionDetailSheet: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text("v\(`extension`.version) · \(`extension`.author)")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                     }
                     Text(`extension`.description)
                         .font(.system(size: 14))
                         .lineSpacing(4)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     if !`extension`.permissions.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Permissions")
@@ -593,7 +593,7 @@ private struct ACIExtensionDetailSheet: View {
                             ForEach(`extension`.permissions, id: \.self) { permission in
                                 Text(permission.capitalized)
                                     .font(.system(size: 13))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                     }
@@ -702,7 +702,7 @@ private struct ACIUploadExtensionSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             content()
                 .font(.system(size: 15))
                 .foregroundColor(Color("TextPrimary"))

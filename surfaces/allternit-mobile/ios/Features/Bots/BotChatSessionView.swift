@@ -93,7 +93,7 @@ struct BotChatSessionView: View {
                     Image(systemName: "folder").font(.system(size: 10.5))
                     Text(folder.name).font(.system(size: 11.5)).lineLimit(1)
                 }
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
                 .background(Capsule().fill(Color("BgPanel")))
@@ -164,6 +164,7 @@ struct BotChatSessionView: View {
             .safeAreaInset(edge: .top, spacing: 0) { threadTop }
             .backdropTouches(backdropVariant != "plain")
             .environment(\.backdropUnderneath, activeLook != nil || backdropVariant != "plain")
+            .lookOnGlass()
             .lookScreen(lookPage)
             .publishesRailBackdrop(activeLook != nil || backdropVariant == "plain" ? nil : RailBackdropStore.Look(
                 colors: [colors.hex(for: bot)].compactMap { $0 }, variant: backdropVariant, mode: .bots))
@@ -385,7 +386,7 @@ struct BotChatSessionView: View {
                 ProgressView()
                 BotNameText("Opening \(bot.botDisplayName)…", size: 13, ink: "TextSecondary")
                     .font(.footnote)
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -479,7 +480,7 @@ struct BotChatSessionView: View {
         HStack(spacing: 8) {
             Text(threadRuntime?.name ?? "")
                 .font(.footnote)
-                .foregroundStyle(LookMuted(today: "TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .lineLimit(1)
             Spacer(minLength: 4)
             if viewMode == "runtime", threadLooks.count > 1 {
@@ -582,14 +583,14 @@ struct BotChatSessionView: View {
                 if let meta {
                     Text(meta)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(LookMuted(today: "TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 if let dot {
                     Circle().fill(Theme.statusWarning).frame(width: 6, height: 6)
                         .accessibilityLabel("\(dot) waiting on you")
                 }
             }
-            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             // 26 pt drawn, so the row clears the chip on the card's top
@@ -774,7 +775,7 @@ struct BotChatSessionView: View {
                     .overlay(alignment: .bottomTrailing) {
                         if !compact {
                             Circle()
-                                .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color("TextTertiary"))
+                                .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color.lookTertiary)
                                 .frame(width: 8, height: 8)
                                 .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
                                 .offset(x: 2, y: 2)

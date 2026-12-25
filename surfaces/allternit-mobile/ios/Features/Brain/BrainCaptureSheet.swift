@@ -31,7 +31,7 @@ struct BrainCaptureSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -58,7 +58,7 @@ struct BrainCaptureSheet: View {
                         Spacer()
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -81,7 +81,7 @@ struct BrainCaptureSheet: View {
                     if text.isEmpty {
                         Text("An idea, a pain point, a note to future you…")
                             .font(.body)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 15)
                             .padding(.vertical, 18)
                             .allowsHitTesting(false)

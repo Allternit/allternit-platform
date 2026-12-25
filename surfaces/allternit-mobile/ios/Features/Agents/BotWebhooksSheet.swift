@@ -21,7 +21,7 @@ struct BotWebhooksSheet: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(loadError)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .multilineTextAlignment(.center)
                         Button("Retry") {
                             Task { await load() }
@@ -55,7 +55,7 @@ struct BotWebhooksSheet: View {
 
                                 Text(subscription.events.joined(separator: " · "))
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(1)
                             }
                             .padding(.vertical, 4)

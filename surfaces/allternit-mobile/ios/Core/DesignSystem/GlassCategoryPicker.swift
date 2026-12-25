@@ -50,7 +50,7 @@ struct GlassCategoryPicker: View {
                         .font(.system(size: 15, weight: .medium))
                     Text(selected?.label ?? "All").font(.subheadline.weight(.medium)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                 }
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)

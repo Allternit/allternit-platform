@@ -253,7 +253,7 @@ private struct AtPickerFixtureScreen: View {
                 .frame(maxWidth: 560)
             Text("@")
                 .font(.system(size: 16))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .padding(.horizontal, 20)
                 .background(Color("BgPanel"), in: RoundedRectangle(cornerRadius: 26, style: .continuous))

@@ -490,7 +490,7 @@ struct MainWorkspaceView: View {
                         selectedSessionId = nil
                     }
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(minHeight: 44)
                 }
             }
@@ -564,7 +564,14 @@ struct MainWorkspaceView: View {
         switch modeStore.activeTab {
         case .chats: return .home
         case .code: return LookScreen(surface: .code)
-        case .projects, .artifacts, .agents, .automation, .customize, .tasks, .models: return LookScreen(surface: .other)
+        // The `view:` ids are the web's view types, so a look saved for one shows on every device.
+        case .projects: return LookScreen(surface: .project)
+        case .agents: return LookScreen(surface: .bot)
+        case .artifacts: return .view("library")
+        case .automation: return .view("goals-list")
+        case .customize: return .view("customize")
+        case .tasks: return .view("cowork-tasks")
+        case .models: return .view("model-lab")
         case .aci: return .solidScreen
         }
     }

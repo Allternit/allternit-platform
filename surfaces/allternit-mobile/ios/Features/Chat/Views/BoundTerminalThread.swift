@@ -25,7 +25,7 @@ struct BoundTerminalThread: View {
             HStack(spacing: 8) {
                 Image(systemName: "apple.terminal")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityHidden(true)
                 Text("\(title) on \(binding.deviceName)")
                     .font(.system(size: 13, weight: .medium))
@@ -33,7 +33,7 @@ struct BoundTerminalThread: View {
                     .lineLimit(1)
                 Text(folderName)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -49,7 +49,7 @@ struct BoundTerminalThread: View {
                     ProgressView()
                     Text("Connecting to \(binding.deviceName)…")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .some(true):
@@ -126,7 +126,7 @@ struct BoundEngineApprovals: View {
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right")
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)

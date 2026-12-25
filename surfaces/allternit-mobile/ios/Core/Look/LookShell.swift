@@ -16,6 +16,7 @@ struct LookScreen: Equatable, Sendable {
 
     static let home = LookScreen(surface: .home, scope: .view("home"))
     static let solidScreen = LookScreen(surface: .other, solid: true)
+    static func view(_ name: String) -> LookScreen { LookScreen(surface: .other, scope: .view(name)) }
 }
 
 /// What the shell draws now. nil in the environment means Look is not drawn
@@ -215,6 +216,6 @@ extension View {
     /// For sheets, Settings and other pages that stay solid: their fills no
     /// longer step aside for a wallpaper.
     func lookSolid() -> some View {
-        environment(\.backdropUnderneath, false).environment(\.activeLook, nil)
+        environment(\.backdropUnderneath, false).environment(\.activeLook, nil).environment(\.lookGlassText, false)
     }
 }
