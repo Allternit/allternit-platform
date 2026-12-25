@@ -41,6 +41,8 @@ final class LookStore: ObservableObject {
     /// Called after that; LookSync starts over.
     var onUserChange: (@MainActor () -> Void)?
     private var accountWatch: AnyCancellable?
+    /// Old setting name to shared id, where the two differ (Code, Code and Design projects).
+    private var aliases: [String: String] = [:]
 
     init(defaults: UserDefaults, files: LookPhotoFiles) {
         self.defaults = defaults
@@ -114,14 +116,71 @@ final class LookStore: ObservableObject {
 
     /// The look of one screen. `botStage` is `botProfile.stage` for a bot screen.
     func resolved(_ scope: LookScope?, surface: LookSurface, botStage: BotStage? = nil) -> ResolvedLook {
-        doc.resolve(scope, surface: surface, botStage: botStage, old: scope.map { oldLook($0) } ?? OldScreenLook())
+        if let scope, scope.raw != scope.oldRaw, aliases[scope.oldRaw] != scope.raw {
+            aliases[scope.oldRaw] = scope.raw
+            // Views that draw the old background ask by the old name; not while a view is updating.
+            Task { @MainActor [weak self] in self?.onChange?() }
+        }
+        return doc.resolve(scope, surface: surface, botStage: botStage, old: scope.map { oldLook($0) } ?? OldScreenLook())
+    }
+
+    /// The stored document while Look is on for the screen with this old name
+    /// (nil: All screens), else nil: the views' own backgrounds then ignore it
+    /// and draw from the old settings, as before Look.
+    func docOn(oldRaw: String?) -> LookDoc? {
+        guard let doc = storedDoc, doc.isOn(oldRaw: oldRaw.map { aliases[$0] ?? $0 }) else { return nil }
+        return doc
+    }
+
+    /// The saved wallpaper of that screen while Look is on for it.
+    func wallpaperOn(oldRaw: String) -> LookJSON? {
+        docOn(oldRaw: oldRaw)?.wallpaper(oldRaw: aliases[oldRaw] ?? oldRaw)
     }
 
     // MARK: Changing it
 
     /// Changes All screens. Only the given fields change.
     func setAll(_ patch: LookPatch) {
-        edit { $0.all = LookRules.merge($0.all, patch.json) }
+        edit { doc in
+            doc.all = LookRules.merge(doc.all, patch.json)
+            guard patch.json["on"]?.jBool == false else { return }
+            // Off everywhere: screens turned on by themselves go off too.
+            var screens = doc.screens
+            for (key, screen) in screens where screen["on"]?.jBool == true {
+                var rest = screen
+                rest["on"] = nil
+                screens[key] = rest.isEmpty ? nil : rest
+            }
+            doc.screens = screens
+        }
+    }
+
+    /// The switch for one screen. Its other choices are kept.
+    func setScreenOn(_ scope: LookScope, _ on: Bool) {
+        edit { doc in
+            var next = doc.screens[scope.raw] ?? [:]
+            // Off needs saying only while All screens is on.
+            next["on"] = on || doc.all["on"]?.jBool == true ? JSONValue.bool(on) : nil
+            doc.screens[scope.raw] = next.isEmpty ? nil : next
+        }
+    }
+
+    /// Remembers the look as it is now. The result puts it back: one screen's
+    /// entry, or with nil All screens and every screen's entry. Photos stay.
+    func snapshot(_ scope: LookScope?) -> @MainActor () -> Void {
+        let before = doc
+        let owner = user
+        return { [weak self] in
+            guard let self, self.user == owner else { return }
+            self.edit { doc in
+                if let scope {
+                    doc.screens[scope.raw] = before.screens[scope.raw]
+                } else {
+                    doc.all = before.all
+                    doc.screens = before.screens
+                }
+            }
+        }
     }
 
     /// Back to the defaults (Look off) for All screens. Photos and screens with their own look stay.

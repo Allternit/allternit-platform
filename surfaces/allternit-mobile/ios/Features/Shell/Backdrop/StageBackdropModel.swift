@@ -164,27 +164,22 @@ final class StageBackdropStore: ObservableObject {
         if let value { defaults.set(value, forKey: Self.prefix + key) } else { defaults.removeObject(forKey: Self.prefix + key) }
     }
 
-    /// Once the person has a Look document, what the screens show comes from it
-    /// and the old keys below are only read as fallbacks (web
-    /// stage-backdrop-model.ts). While Look is off, a surface the old setting
-    /// has off (Code by default) stays off: the document turns every surface on
-    /// by default, for Look itself.
-    private var lookDoc: LookDoc? { LookStore.shared.storedDoc }
-
     /// LookStore changed: screens that draw their own background follow it.
+    ///
+    /// While Look is on for a screen, what that screen shows comes from the Look
+    /// document. While it is off, only the old keys here are read (Look never
+    /// writes them), so the person gets exactly what they had before.
     func lookChanged() { objectWillChange.send() }
 
-    /// How the drawn looks are drawn.
+    /// How the drawn looks outside Look are drawn. The Look wallpaper and the
+    /// sheet's tiles pass their own.
     var art: Look.Art {
-        if let lookDoc { return Look(json: lookDoc.all).art }
-        return Look.Art(motion: motion, colour: colour, chars: chars, charSize: charSize, density: density, veil: veil)
+        Look.Art(motion: motion, colour: colour, chars: chars, charSize: charSize, density: density, veil: veil)
     }
 
-    func isOn(_ surface: BackdropSurface) -> Bool {
-        let old = surfaces[surface] ?? surface.defaultOn
-        guard let lookDoc else { return old }
-        let all = Look(json: lookDoc.all)
-        return (LookSurface(rawValue: surface.rawValue).flatMap { all.surfaces[$0] } ?? true) && (all.on || old)
+    func isOn(_ surface: BackdropSurface, scope: BackdropScope? = nil) -> Bool {
+        guard let doc = LookStore.shared.docOn(oldRaw: scope?.raw) else { return surfaces[surface] ?? surface.defaultOn }
+        return LookSurface(rawValue: surface.rawValue).flatMap { Look(json: doc.all).surfaces[$0] } ?? true
     }
 
     func setOn(_ surface: BackdropSurface, _ on: Bool) {
@@ -195,8 +190,8 @@ final class StageBackdropStore: ObservableObject {
     /// This screen's own look, or nil while it follows Settings.
     func own(_ scope: BackdropScope?) -> String? {
         guard let scope else { return nil }
-        // Saved in the document, even as "follow All screens": the old key no longer counts.
-        if let wallpaper = lookDoc?.wallpaper(oldRaw: scope.raw) {
+        // Saved in the document, even as "follow All screens": the old key no longer counts while Look is on.
+        if let wallpaper = LookStore.shared.wallpaperOn(oldRaw: scope.raw) {
             let variant = wallpaper["variant"]?.jString
             return wallpaper["kind"]?.jString == "look" && StageBackdrops.isVariant(variant) ? variant : nil
         }
@@ -215,8 +210,8 @@ final class StageBackdropStore: ObservableObject {
     /// else the Settings default, or Plain when that surface is off.
     func variant(for surface: BackdropSurface, scope: BackdropScope?) -> String {
         if let own = own(scope) { return own }
-        guard isOn(surface) else { return "plain" }
-        return lookDoc.map { Look(json: $0.all).wallpaper.variant } ?? variant
+        guard isOn(surface, scope: scope) else { return "plain" }
+        return LookStore.shared.docOn(oldRaw: scope?.raw).map { Look(json: $0.all).wallpaper.variant } ?? variant
     }
 }
 
