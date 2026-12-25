@@ -342,6 +342,18 @@ pub const ERASE: &[(&str, &str)] = &[
     ("idjag_issuance_log", USER),
     ("user_sessions", USER),
     ("wizard_sessions", USER),
+    // Agent rooms and kept messages (migration 208): messages this person sent
+    // or was sent, then the receipts of their agents, their posts and agents in
+    // anyone's room, their memberships, and the rooms they own (the rest of an
+    // owned room cascades).
+    ("team_messages", "sender_user_id = $1 OR owner_user_id = $1"),
+    ("agent_delivery_log", "from_user_id = $1 OR owner_user_id = $1"),
+    ("team_addresses", USER),
+    ("agent_room_receipts", "member_id IN (SELECT id FROM agent_room_members WHERE owner_user_id = $1)"),
+    ("agent_room_posts", "author_user_id = $1"),
+    ("agent_room_members", OWNER_USER),
+    ("agent_room_people", USER),
+    ("agent_rooms", OWNER_USER),
     ("team_sessions", USER),
     ("team_members_seen", USER),
     ("floor_shares", USER),
@@ -1216,6 +1228,49 @@ mod tests {
 
         drop_db(db, &base, &name).await;
     }
+
+    /// Agent rooms and kept messages (migration 208): what the person sent,
+    /// received or owns goes; someone else's room stays without them.
+    #[tokio::test]
+    async fn erase_removes_kept_messages_and_leaves_other_peoples_rooms() {
+        let Some((db, base, name)) = migrated_db().await else {
+            eprintln!("skipped: TEST_DATABASE_URL must permit creating a database");
+            return;
+        };
+        db.execute(
+            "INSERT INTO users (id, email, name) VALUES ('gone','g@example.test','G'),('stays','s@example.test','S');
+             INSERT INTO team_messages (id, sender_user_id, owner_user_id, runtime_id, address, expires_at) VALUES
+               ('sent','gone','stays','rt_s','s/a',now()),('got','stays','gone','rt_g','g/a',now()),('other','stays','stays','rt_s','s/a',now());
+             INSERT INTO team_addresses (runtime_id, address_key, user_id, address) VALUES ('rt_g','g/a','gone','g/a'),('rt_s','s/a','stays','s/a');
+             INSERT INTO agent_rooms (id, owner_user_id, name) VALUES ('own','gone','Own'),('theirs','stays','Theirs');
+             INSERT INTO agent_room_people (room_id, user_id, role, status) VALUES
+               ('own','gone','owner','joined'),('theirs','stays','owner','joined'),('theirs','gone','member','joined');
+             INSERT INTO agent_room_members (id, room_id, owner_user_id, runtime_id, address, address_key) VALUES
+               ('m_gone','theirs','gone','rt_g','g/a','g/a'),('m_stays','theirs','stays','rt_s','s/a','s/a');
+             INSERT INTO agent_room_posts (id, room_id, seq, author_kind, author_key, author_user_id, body_cipher, idempotency_key) VALUES
+               ('p_gone','theirs',1,'person','gone','gone','x','1'),('p_stays','theirs',2,'person','stays','stays','x','1');
+             INSERT INTO agent_room_receipts (post_id, member_id, room_id, seq) VALUES
+               ('p_gone','m_stays','theirs',1),('p_stays','m_gone','theirs',2),('p_stays','m_stays','theirs',2);",
+        )
+        .await
+        .unwrap();
+        erase_rows(&db, "gone").await.unwrap();
+        for (sql, want) in [
+            ("SELECT count(*) FROM team_messages", 1),
+            ("SELECT count(*) FROM team_addresses", 1),
+            ("SELECT count(*) FROM agent_rooms", 1),
+            ("SELECT count(*) FROM agent_room_people", 1),
+            ("SELECT count(*) FROM agent_room_members WHERE id = 'm_stays'", 1),
+            ("SELECT count(*) FROM agent_room_members", 1),
+            ("SELECT count(*) FROM agent_room_posts WHERE id = 'p_stays'", 1),
+            ("SELECT count(*) FROM agent_room_posts", 1),
+            ("SELECT count(*) FROM agent_room_receipts", 1),
+        ] {
+            assert_eq!(count(&db, sql).await, want, "{sql}");
+        }
+        drop_db(db, &base, &name).await;
+    }
+
     /// Account erase destroys the plan box (box and home volume) and then
     /// removes its row and the disclosure acceptances; someone else's stay.
     #[tokio::test]

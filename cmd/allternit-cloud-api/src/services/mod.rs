@@ -32,6 +32,10 @@ pub mod meeting_calendar;
 pub mod bot_profiles;
 /// Allternit Meetings: one pod per meeting session (docs/meetings/CONTRACT.md).
 pub mod meeting_launcher;
+/// Messages kept while a computer is off, and the drain that delivers them (contracts/agent-rooms).
+pub mod kept_messages;
+/// Room posts on their way to each agent; drained with the kept messages.
+pub mod room_outbox;
 pub mod node_resolution;
 /// Sign in with Allternit: OAuth apps (CONTRACT-oauth-linked-billing-2026-11, Part A).
 pub mod oauth_apps;
