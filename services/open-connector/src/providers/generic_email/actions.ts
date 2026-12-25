@@ -164,7 +164,7 @@ export const genericEmailActions: readonly ActionDefinition[] = [
     id: "generic_email.search_messages",
     service: "generic_email",
     name: "search_messages",
-    description: "Search messages by subject, sender, or body text.",
+    description: "Search messages by subject, sender, recipient, or body text, newest first.",
     requiredScopes: [],
     providerPermissions: [],
     inputSchema: s.object(

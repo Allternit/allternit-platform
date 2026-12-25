@@ -1,5 +1,5 @@
 import type { CredentialValidationResult, CredentialValidators, ProviderExecutors } from "../../core/types.ts";
-import type { ImapFlow, FetchMessageObject } from "imapflow";
+import type { ImapFlow, FetchMessageObject, SearchObject } from "imapflow";
 import type { Transporter } from "nodemailer";
 
 import { optionalRecord, optionalString, requiredString } from "../../core/cast.ts";
@@ -177,48 +177,63 @@ async function listFolders(_input: Record<string, unknown>, context: GenericEmai
   }
 }
 
+/** What a listing needs per message. Never the source. */
+const SUMMARY_FIELDS = { uid: true, envelope: true, flags: true, internalDate: true };
+
+/**
+ * One page of the messages matching `criteria`, newest arrival (highest UID)
+ * first. The page token is the lowest UID already returned: UIDs only grow and
+ * are never reused, so new or removed mail cannot shift the next page.
+ */
+async function messagePage(
+  client: ImapFlow,
+  folder: string,
+  criteria: SearchObject,
+  limit: number,
+  pageToken: string | undefined,
+): Promise<{ messages: Record<string, unknown>[]; nextPageToken?: string }> {
+  const before = pageToken ? Number(pageToken) : undefined;
+  if (before !== undefined && !(Number.isInteger(before) && before > 1)) {
+    return { messages: [] };
+  }
+
+  // SEARCH returns only UIDs; the messages themselves are fetched for this page alone.
+  const found = await client.search(
+    before === undefined ? criteria : { ...criteria, uid: `1:${before - 1}` },
+    { uid: true },
+  );
+  if (!found) {
+    throw new ProviderRequestError(502, "The mail server could not search this folder.");
+  }
+  const newestFirst = [...found].sort((a, b) => b - a);
+  const page = newestFirst.slice(0, limit);
+  if (page.length === 0) {
+    return { messages: [] };
+  }
+
+  const fetched: Array<{ uid: number; summary: Record<string, unknown> }> = [];
+  for await (const msg of client.fetch(page.join(","), SUMMARY_FIELDS, { uid: true })) {
+    fetched.push({ uid: msg.uid, summary: formatMessageSummary(msg as unknown as Record<string, unknown>, folder) });
+  }
+  fetched.sort((a, b) => b.uid - a.uid);
+
+  return {
+    messages: fetched.map((entry) => entry.summary),
+    ...(newestFirst.length > page.length ? { nextPageToken: String(page[page.length - 1]) } : {}),
+  };
+}
+
 async function listMessages(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
   const creds = parseCredentials(context.values);
   const folder = optionalString(input.folder) || "INBOX";
   const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
-  const unseenOnly = input.unseenOnly === true;
-  const pageToken = optionalString(input.pageToken);
 
   let client: ImapFlow | undefined;
   try {
     client = await createImapClient(creds);
-    const mailbox = await client.mailboxOpen(folder, { readOnly: true });
-    const total = mailbox.exists;
-    const startSeq = pageToken ? Number(pageToken) : total;
-    if (!Number.isFinite(startSeq) || startSeq <= 0) {
-      return { messages: [], nextPageToken: undefined };
-    }
-
-    const endSeq = Math.max(startSeq - limit + 1, 1);
-    const searchQuery = unseenOnly ? { unseen: true } : { all: true };
-
-    const messages: Record<string, unknown>[] = [];
-    for await (const msg of client.fetch(searchQuery, {
-      uid: true,
-      envelope: true,
-      flags: true,
-      source: false,
-      bodyStructure: false,
-      internalDate: true,
-      headers: ["message-id"],
-    }, { uid: false })) {
-      messages.push(formatMessageSummary(msg as unknown as Record<string, unknown>, folder));
-      if (messages.length >= limit) break;
-    }
-
-    // Sort newest first by sequence number.
-    messages.sort((a, b) => Number(b.seq) - Number(a.seq));
-    const nextPageToken = endSeq > 1 ? String(endSeq - 1) : undefined;
-
-    return {
-      messages: messages.slice(0, limit),
-      nextPageToken,
-    };
+    await client.mailboxOpen(folder, { readOnly: true });
+    const criteria = input.unseenOnly === true ? { seen: false } : { all: true };
+    return await messagePage(client, folder, criteria, limit, optionalString(input.pageToken));
   } catch (err) {
     throw providerError(err, "list messages");
   } finally {
@@ -237,19 +252,13 @@ async function getMessage(input: Record<string, unknown>, context: GenericEmailC
     await client.mailboxOpen(folder, { readOnly: true });
     const mailparser = await loadMailparser();
 
-    // Prefer numeric UID if possible; otherwise use the id as a Message-ID header.
-    const query = /^\d+$/.test(id) ? { uid: Number(id) } : { header: { "message-id": id } };
-    const fetched: Record<string, unknown>[] = [];
-    for await (const msg of client.fetch(query, { source: true, flags: true })) {
-      const parsed = await mailparser.simpleParser((msg as unknown as Record<string, unknown>).source as Buffer);
-      fetched.push(formatFullMessage(msg as unknown as Record<string, unknown>, parsed, folder));
-      break;
-    }
-
-    if (fetched.length === 0) {
+    const uid = await resolveUid(client, id);
+    const msg = await client.fetchOne(String(uid), { ...SUMMARY_FIELDS, source: true }, { uid: true });
+    if (!msg || !msg.source) {
       throw new ProviderRequestError(404, `Message not found: ${id}`);
     }
-    return { message: fetched[0] };
+    const parsed = await mailparser.simpleParser(msg.source);
+    return { message: formatFullMessage(msg as unknown as Record<string, unknown>, parsed, folder) };
   } catch (err) {
     throw providerError(err, "get message");
   } finally {
@@ -260,27 +269,15 @@ async function getMessage(input: Record<string, unknown>, context: GenericEmailC
 async function searchMessages(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
   const creds = parseCredentials(context.values);
   const folder = optionalString(input.folder) || "INBOX";
-  const q = requiredString(input.q, "q", (m) => new ProviderRequestError(400, m)).toLowerCase();
+  const q = requiredString(input.q, "q", (m) => new ProviderRequestError(400, m));
   const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
 
   let client: ImapFlow | undefined;
   try {
     client = await createImapClient(creds);
     await client.mailboxOpen(folder, { readOnly: true });
-
-    const messages: Record<string, unknown>[] = [];
-    for await (const msg of client.fetch({ all: true }, { uid: true, envelope: true, flags: true, source: false })) {
-      const envelope = optionalRecord((msg as unknown as Record<string, unknown>).envelope);
-      const subject = optionalString(envelope?.subject)?.toLowerCase() ?? "";
-      const from = envelopeAddresses(envelope?.from).join(" ").toLowerCase();
-      const to = envelopeAddresses(envelope?.to).join(" ").toLowerCase();
-      if (subject.includes(q) || from.includes(q) || to.includes(q)) {
-        messages.push(formatMessageSummary(msg as unknown as Record<string, unknown>, folder));
-      }
-      if (messages.length >= limit) break;
-    }
-
-    return { messages };
+    const criteria = { or: [{ subject: q }, { from: q }, { to: q }, { body: q }] };
+    return await messagePage(client, folder, criteria, limit, optionalString(input.pageToken));
   } catch (err) {
     throw providerError(err, "search messages");
   } finally {
@@ -335,28 +332,34 @@ async function replyToMessage(input: Record<string, unknown>, context: GenericEm
     await client.mailboxOpen(folder, { readOnly: true });
     const mailparser = await loadMailparser();
 
-    const query = /^\d+$/.test(id) ? { uid: Number(id) } : { header: { "message-id": id } };
-    let original: Awaited<ReturnType<typeof mailparser.simpleParser>> | undefined;
-    for await (const msg of client.fetch(query, { source: true })) {
-      original = await mailparser.simpleParser((msg as unknown as Record<string, unknown>).source as Buffer);
-      break;
-    }
-
-    if (!original) {
+    const uid = await resolveUid(client, id);
+    const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
+    if (!msg || !msg.source) {
       throw new ProviderRequestError(404, `Message not found: ${id}`);
     }
+    const original = await mailparser.simpleParser(msg.source);
 
-    const subject = original.subject?.startsWith("Re:") ? original.subject : `Re: ${original.subject || ""}`;
-    const originalFrom = normalizeAddressList(original.from);
-    const originalTo = normalizeAddressList(original.to);
-    const toList = replyAll
-      ? [...originalFrom, ...originalTo.filter((a) => a !== creds.email)]
-      : originalFrom;
-    const ccList = replyAll ? normalizeAddressList(original.cc) : [];
+    const subject = /^re:/i.test(original.subject ?? "") ? original.subject : `Re: ${original.subject || ""}`;
+    const replyTo = parsedAddresses(original.replyTo);
+    const sender = replyTo.length > 0 ? replyTo : parsedAddresses(original.from);
+    // Each address once; reply-all never adds the mailbox itself.
+    const seen = new Set<string>();
+    const unseen = (entry: MailAddress) => {
+      const key = entry.address.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    };
+    const notSelf = (entry: MailAddress) => entry.address.toLowerCase() !== creds.email.toLowerCase();
+    const toList = [...sender, ...(replyAll ? parsedAddresses(original.to).filter(notSelf) : [])].filter(unseen);
+    const ccList = replyAll ? parsedAddresses(original.cc).filter(notSelf).filter(unseen) : [];
+    if (toList.length === 0 && ccList.length === 0) {
+      throw new ProviderRequestError(400, "This message has no address to reply to. Nothing was sent.");
+    }
 
-    const references = normalizeAddressList(original.references);
     const inReplyTo = original.messageId ?? undefined;
-    if (inReplyTo) references.push(inReplyTo);
+    const earlier = [original.references ?? original.inReplyTo ?? []].flat().join(" ").split(/\s+/);
+    const references = [...new Set([...earlier, inReplyTo ?? ""].filter(Boolean))];
 
     const transporter = await createSmtpTransporter(creds);
     try {
@@ -482,6 +485,25 @@ async function setMessageState(input: Record<string, unknown>, context: GenericE
   }
 }
 
+interface MailAddress {
+  name: string;
+  address: string;
+}
+
+/** Addresses of a parsed (mailparser) header, including group members. */
+function parsedAddresses(header: unknown): MailAddress[] {
+  type Entry = { name?: string; address?: string; group?: Entry[] };
+  const flatten = (entries: Entry[]): MailAddress[] =>
+    entries.flatMap((entry) =>
+      entry.group
+        ? flatten(entry.group)
+        : entry.address
+          ? [{ name: entry.name ?? "", address: entry.address }]
+          : [],
+    );
+  return [header ?? []].flat().flatMap((object) => flatten((object as { value?: Entry[] }).value ?? []));
+}
+
 /** IMAP envelope addresses are { name, address } objects, not strings. */
 function envelopeAddresses(input: unknown): string[] {
   if (!Array.isArray(input)) return normalizeAddressList(input);
@@ -524,7 +546,7 @@ function formatFullMessage(
   return {
     ...summary,
     text: parsed.text ?? "",
-    html: parsed.html ?? "",
+    html: parsed.html || "",
     attachments: (parsed.attachments ?? []).map((att) => ({
       filename: att.filename ?? "",
       contentType: att.contentType,
