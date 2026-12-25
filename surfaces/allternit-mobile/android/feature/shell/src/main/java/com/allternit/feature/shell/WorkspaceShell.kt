@@ -61,6 +61,10 @@ import com.allternit.core.auth.Account
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.IntroSeenStore
 import com.allternit.core.design.LocalIntroSeenStore
+import com.allternit.core.design.LocalLookChrome
+import com.allternit.core.design.LookPart
+import com.allternit.core.design.LookScreen
+import com.allternit.core.design.LookSurface
 import androidx.compose.foundation.layout.size
 import com.allternit.core.design.PolishHaptic
 import com.allternit.core.design.R as DesignR
@@ -78,6 +82,10 @@ import com.allternit.feature.shell.backdrop.StageBackdrop
 import com.allternit.feature.bots.botsDrawerRail
 import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
+import com.allternit.feature.shell.look.LookBaseScreen
+import com.allternit.feature.shell.look.LookHost
+import com.allternit.feature.shell.look.LookWallpaper
+import com.allternit.feature.shell.look.PublishLookScreen
 import kotlinx.coroutines.flow.first
 import com.allternit.core.api.launchDeleteBound as launch
 
@@ -129,7 +137,13 @@ private sealed interface ShellPage {
  */
 @Composable
 internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = false, launch: ShellLaunch = ShellLaunch()) {
+    LookHost { WorkspaceShellContent(account, openSettingsOnStart, launch) }
+}
+
+@Composable
+private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolean, launch: ShellLaunch) {
     val c = AllternitTheme.colors
+    val look = LocalLookChrome.current
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
@@ -970,9 +984,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         lookSheet = { bot, onSaved, onDismiss -> com.allternit.feature.shell.backdrop.BotLookSheet(bot, onSaved, onDismiss) },
         lookColorHex = { bot ->
             // The look's background colour as drawn (Look sheet draft, synced look, device fallback), for readable chat text.
+            // The Look sets the theme and keeps its glass readable itself.
             val ctx = LocalContext.current
             val stores = remember(ctx) { StageBackdropStore.get(ctx) }
-            com.allternit.feature.shell.backdrop.BotLookStore.resolve(ctx, stores, bot).color
+            if (LocalLookChrome.current.active) null else com.allternit.feature.shell.backdrop.BotLookStore.resolve(ctx, stores, bot).color
         },
         openConnections = { page = ShellPage.Section(RailRow("connectors", "Apps & Extensions", DesignR.drawable.ph_plugs_connected)) },
         openSession = { id -> openSessionId(id) },
@@ -1069,6 +1084,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
             // reaches here and clears focus, which hides the keyboard.
             .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },
     ) {
+        LookBaseScreen(lookScreenOf(mode, page))
+        LookWallpaper(Modifier.fillMaxSize())
         val widthDp = drawerWidth(maxWidth)
         val widthPx = with(density) { widthDp.toPx() }
         LaunchedEffect(widthPx) {
@@ -1104,7 +1121,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         shape = if (p > 0f) RoundedCornerShape((38 * p).dp) else RectangleShape
                         clip = p > 0f
                     }
-                    .background(c.bgPrimary)
+                    .background(look.fill(LookPart.Main, c.bgPrimary))
                     .drawWithContent {
                         drawContent()
                         if (p > 0f) {
@@ -1722,7 +1739,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         // The rail's edge meets the page's edge exactly, so no gap opens while dragging.
                         translationX = (p - 1f) * widthPx
                     }
-                    .background(c.bgPrimary)
+                    .background(look.fill(LookPart.Rail, c.bgPrimary))
                     .testTag("shellDrawer")
                     .then(if (p == 0f) Modifier.clearAndSetSemantics {} else Modifier.semantics { contentDescription = "${mode.label} menu" }),
             ) {
@@ -1946,11 +1963,35 @@ private fun launchSection(tab: String): RailRow? {
 }
 
 /**
+ * The Look screen of a shell page, until the page publishes its own (the same rule as allternit-ai ShellApp lookScreenOf).
+ * Meetings are seen by other people and an artifact is its own page, so neither ever shows the wallpaper.
+ */
+private fun lookScreenOf(mode: ShellMode, page: ShellPage): LookScreen {
+    fun view(id: String, opaque: Boolean = false) = LookScreen(LookSurface.Other, "view:$id", opaque = opaque)
+    return when (page) {
+        ShellPage.Home, is ShellPage.Chat -> when (mode) {
+            ShellMode.Home -> LookScreen(LookSurface.Home, "view:home")
+            ShellMode.Bots -> LookScreen(LookSurface.Bot, null)
+            ShellMode.Code -> LookScreen(LookSurface.Code, null)
+            ShellMode.Aci -> view("aci")
+        }
+        is ShellPage.Section -> view(page.row.id, opaque = page.row.id == "meetings")
+        is ShellPage.Project -> LookScreen(LookSurface.Project, null)
+        is ShellPage.Artifact -> view("artifact", opaque = true)
+        ShellPage.Settings -> view("settings")
+        ShellPage.AllChats -> view("chats")
+        ShellPage.Search -> view("search")
+    }
+}
+
+/**
  * The StageBackdrop behind a project screen (iOS ProjectDetailView: the project's own look, else
  * the Settings default for bot project homes; "plain" draws nothing over the page colour).
  */
 @Composable
 private fun ProjectBackdrop(scopeId: String) {
+    PublishLookScreen(LookScreen(LookSurface.Project, scopeId))
+    if (LocalLookChrome.current.active) return
     val context = LocalContext.current
     val backdrops = remember(context) { StageBackdropStore.get(context) }
     val variant = backdrops.variantFor(BackdropSurface.Project, BackdropScope.project(scopeId))
