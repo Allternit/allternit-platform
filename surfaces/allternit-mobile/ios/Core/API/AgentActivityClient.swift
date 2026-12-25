@@ -77,18 +77,55 @@ final class AgentActivityClient: @unchecked Sendable {
     private struct DecideBody: Encodable {
         let thread: String
         let approve: Bool
+        let surface: String?
+        let contentHash: String?
+    }
+
+    /// The held email behind a thread (`mail:email-out-<id>` is `email:<id>`
+    /// in the Needs you list), or nil for any other thread.
+    static func heldEmailId(threadId: String) -> String? {
+        let prefix = "mail:email-out-"
+        return threadId.hasPrefix(prefix) ? "email:" + threadId.dropFirst(prefix.count) : nil
+    }
+
+    /// `GET /api/v1/inbox?scope=needs_you`, only the item with this id. nil =
+    /// it is no longer waiting.
+    func heldReview(itemId: String) async throws -> HeldSendReview? {
+        struct Lossy: Decodable {
+            let item: HeldSendReview?
+            init(from decoder: Decoder) throws { item = try? HeldSendReview(from: decoder) }
+        }
+        struct Body: Decodable { let needsYou: [Lossy] }
+        let request = try await client.authorizedRequest(path: "inbox?scope=needs_you")
+        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        try client.validate(response, data: data)
+        do {
+            return try JSONDecoder().decode(Body.self, from: data).needsYou.compactMap(\.item).first { $0.id == itemId }
+        } catch {
+            throw APIError.decoding(error)
+        }
     }
 
     /// `POST /api/factory/mail/decide` (`mail_decide`) —
     /// `approve` is strictly boolean server-side (`MailDecideRequest`
     /// resolves it to `"accepted"`/`"rejected"`; there's no N-way decision)
     /// → `{ decided, thread_id }`, discarded.
-    func decide(threadId: String, approve: Bool) async throws {
+    /// A thread that holds an email is approved only with `reviewedHash`, the
+    /// `contentHash` of the full review that was on screen
+    /// (docs/contracts/CONTRACT-need-you.md section 3); without it: 409.
+    func decide(threadId: String, approve: Bool, reviewedHash: String? = nil) async throws {
         var request = try await client.authorizedRequest(
             url: baseURL.appendingPathComponent("mail/decide"), method: "POST"
         )
-        request.httpBody = try JSONEncoder().encode(DecideBody(thread: threadId, approve: approve))
+        request.httpBody = try JSONEncoder().encode(DecideBody(
+            thread: threadId, approve: approve,
+            surface: approve && reviewedHash != nil ? "ios_sheet" : nil,
+            contentHash: approve ? reviewedHash : nil))
         let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let refusal = SendRefusal(rawValue: (APIErrorBody.parse(data).code ?? "").lowercased()) {
+            throw refusal
+        }
         try client.validate(response, data: data)
     }
 
@@ -145,4 +182,77 @@ final class AgentActivityClient: @unchecked Sendable {
     private static func escape(_ threadId: String) -> String {
         threadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? threadId
     }
+}
+
+/// Why an approve was refused (409). Nothing was sent.
+enum SendRefusal: String, LocalizedError {
+    case changed, expired
+    case reviewRequired = "review_required"
+    case fullTextMissing = "full_text_missing"
+
+    var errorDescription: String? {
+        switch self {
+        case .changed: return "This email changed, so nothing was sent. Read it again below."
+        case .expired: return "This ran out of time. Nothing was sent."
+        case .reviewRequired: return "Nothing was sent. Read the full email below, then approve it."
+        case .fullTextMissing: return "The whole email isn't on file, so it can't be sent. Reject it and ask the bot to send it again."
+        }
+    }
+}
+
+/// The review part of a Needs you item (docs/contracts/CONTRACT-need-you.md
+/// section 2): everything a person must read before a text, call or email goes out.
+struct HeldSendReview: Decodable, Equatable, Sendable {
+    struct Party: Decodable, Equatable, Sendable {
+        let role: String?
+        let name: String?
+        let address: String?
+
+        var line: String {
+            let name = name ?? "", address = address ?? ""
+            if !name.isEmpty, !address.isEmpty { return "\(name) <\(address)>" }
+            return !name.isEmpty ? name : !address.isEmpty ? address : "Unknown"
+        }
+    }
+    struct Attachment: Decodable, Equatable, Sendable {
+        let filename: String?
+        let contentType: String?
+        let size: Int64?
+
+        var line: String {
+            [filename ?? "Unnamed file", contentType, size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+    struct Review: Decodable, Equatable, Sendable {
+        let kind: String
+        let from: Party?
+        // Not optional: a review that can't be read whole must not be approvable.
+        let recipients: [Party]
+        let subject: String?
+        let body: String
+        let bodyHtml: String?
+        let purpose: String?
+        let attachments: [Attachment]
+    }
+    struct Unavailable: Decodable, Equatable, Sendable { let message: String? }
+
+    let id: String
+    let contentHash: String?
+    /// nil: the whole message is not on file (or not readable here), so it can only be denied.
+    let review: Review?
+    let reviewUnavailable: Unavailable?
+
+    private enum CodingKeys: String, CodingKey { case id, contentHash, review, reviewUnavailable }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        contentHash = try? c.decodeIfPresent(String.self, forKey: .contentHash)
+        review = try? c.decodeIfPresent(Review.self, forKey: .review)
+        reviewUnavailable = try? c.decodeIfPresent(Unavailable.self, forKey: .reviewUnavailable)
+    }
+
+    /// The hash to send with Approve; nil while Approve must stay off.
+    var approvableHash: String? { review == nil || contentHash?.isEmpty != false ? nil : contentHash }
 }
