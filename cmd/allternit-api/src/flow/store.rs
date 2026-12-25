@@ -310,7 +310,7 @@ pub fn delete(db: &DbHandle, owner: &str, id: &str, version: i64) -> Result<Vec<
         rows
     };
     for run in &asking {
-        cancel_unsent(&tx, run, None)?;
+        cancel_unsent(&tx, run, None, "cancelled")?;
     }
     tx.commit()?;
     changed(owner, &current.definition, true);
@@ -880,20 +880,26 @@ pub fn runs(
 
 // ─── Effects, approvals and drafts: only what the engine itself needs ──────
 
-/// Cancel what has not gone out, and the questions about it, for some steps or the whole run.
-/// Something already `sending` is left alone: it finishes and is recorded.
-pub fn cancel_unsent(tx: &Transaction<'_>, run_id: &str, steps: Option<&[String]>) -> Result<()> {
+/// End what has not gone out, and the questions about it, for some steps or the whole run.
+/// Something already `sending` is left alone: it finishes and is recorded. `to` is `cancelled` or
+/// `expired`.
+pub fn cancel_unsent(
+    tx: &Transaction<'_>,
+    run_id: &str,
+    steps: Option<&[String]>,
+    to: &str,
+) -> Result<()> {
     let now = stamp(Utc::now());
     let run = |step: Option<&str>| -> rusqlite::Result<()> {
         tx.execute(
-            "UPDATE flow_effects SET state = 'cancelled', updated_at = ?3
+            "UPDATE flow_effects SET state = ?4, updated_at = ?3
              WHERE run_id = ?1 AND (?2 IS NULL OR step_id = ?2) AND state IN ('frozen', 'approved')",
-            params![run_id, step, now],
+            params![run_id, step, now, to],
         )?;
         tx.execute(
-            "UPDATE flow_approvals SET state = 'cancelled', decided_at = ?3
+            "UPDATE flow_approvals SET state = ?4, decided_at = ?3
              WHERE run_id = ?1 AND (?2 IS NULL OR step_id = ?2) AND state = 'pending'",
-            params![run_id, step, now],
+            params![run_id, step, now, to],
         )?;
         Ok(())
     };
@@ -901,7 +907,7 @@ pub fn cancel_unsent(tx: &Transaction<'_>, run_id: &str, steps: Option<&[String]
         None => run(None)?,
         Some(steps) => {
             for step in steps {
-                run(Some(step))?;
+                run(Some(step.as_str()))?;
             }
         }
     }
