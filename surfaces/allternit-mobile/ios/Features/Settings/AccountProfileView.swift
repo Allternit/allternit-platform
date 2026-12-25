@@ -17,86 +17,140 @@ struct AccountProfileView: View {
     @State private var errorMessage: String? = nil
     @State private var isDeletePresented = false
     @StateObject private var statusModel = UserStatusModel()
+    /// How far the photo header has collapsed: 0 at rest, 1 once it is gone
+    /// and the name sits in the bar.
+    @State private var collapse: CGFloat = 0
+    @ReducedMotion private var reduced
 
     var body: some View {
-        DockingTitleList(title: "Account") {
-            Section {
-                HStack(spacing: 12) {
-                    AccountAvatar(size: 52)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(authManager.fullName ?? authManager.displayName)
-                            .font(.headline)
-                            .foregroundColor(Color("TextPrimary"))
-                        if let email = authManager.primaryEmail {
-                            Text(email)
-                                .font(.subheadline)
-                                .foregroundColor(Color("TextSecondary"))
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
+        List {
+            photoHeader
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
 
-            if authManager.isSignedIn {
-                Section("Status") {
-                    Picker("Status", selection: Binding(get: { statusModel.status }, set: { statusModel.choose($0) })) {
-                        ForEach(UserStatus.allCases) { item in
-                            VStack(alignment: .leading) {
-                                Text(item.title)
-                                if !item.subline.isEmpty {
-                                    Text(item.subline).font(.caption)
-                                }
-                            }
-                            .tag(item)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
-                .task { await statusModel.load() }
-            }
-
-            if authManager.isSignedIn {
-                accountsSection
-            }
-
-            Section {
-                if authManager.isSignedIn {
-                    Button(role: .destructive, action: { Task { await signOut() } }) {
-                        Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
-                            .font(.subheadline)
-                    }
-                    Button(action: { isDeletePresented = true }) {
-                        Label("Delete account", systemImage: "person.crop.circle.badge.xmark")
-                            .font(.subheadline)
-                            .foregroundColor(Theme.statusError)
-                    }
-                    .accessibilityLabel("Delete account")
-                    .accessibilityIdentifier("delete-account-row")
-                } else {
-                    Button(action: {
-                        onClose()
-                        authManager.signIn()
-                    }) {
-                        Label("Sign in", systemImage: "person.crop.circle")
-                            .font(.subheadline)
-                    }
-                }
-            } footer: {
-                if let errorMessage {
-                    Text(errorMessage).foregroundColor(Theme.statusError)
-                }
-            }
+            Group { sections }
+                .listRowBackground(Color("BgPrimary"))
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
+        .modifier(PhotoHeaderScroll(collapse: $collapse))
         .scrollContentBackground(.hidden)
         .background(Color("BgPrimary"))
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // The name takes over once the photo has gone.
+                Text(authManager.fullName ?? authManager.displayName)
+                    .font(.headline)
+                    .foregroundColor(Color("TextPrimary"))
+                    .lineLimit(1)
+                    .opacity(Double(max(0, (collapse - 0.7) / 0.3)))
+                    .accessibilityHidden(collapse < 1)
+            }
+            if authManager.isSignedIn {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: SettingsPageID.profile) {
+                        Image(systemName: "pencil")
+                    }
+                    .accessibilityLabel("Edit profile")
+                }
+            }
+        }
         .navigationDestination(isPresented: $isDeletePresented) {
             DeleteAccountView(onDeleted: onClose)
         }
         .task { await loadOrganizations() }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
+        if authManager.isSignedIn {
+            Section("Status") {
+                Picker("Status", selection: Binding(get: { statusModel.status }, set: { statusModel.choose($0) })) {
+                    ForEach(UserStatus.allCases) { item in
+                        VStack(alignment: .leading) {
+                            Text(item.title)
+                            if !item.subline.isEmpty {
+                                Text(item.subline).font(.caption)
+                            }
+                        }
+                        .tag(item)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+            .task { await statusModel.load() }
+        }
+
+        if authManager.isSignedIn {
+            accountsSection
+        }
+
+        Section {
+            if authManager.isSignedIn {
+                Button(role: .destructive, action: { Task { await signOut() } }) {
+                    Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(.subheadline)
+                }
+                Button(action: { isDeletePresented = true }) {
+                    Label("Delete account", systemImage: "person.crop.circle.badge.xmark")
+                        .font(.subheadline)
+                        .foregroundColor(Theme.statusError)
+                }
+                .accessibilityLabel("Delete account")
+                .accessibilityIdentifier("delete-account-row")
+            } else {
+                Button(action: {
+                    onClose()
+                    authManager.signIn()
+                }) {
+                    Label("Sign in", systemImage: "person.crop.circle")
+                        .font(.subheadline)
+                }
+            }
+        } footer: {
+            if let errorMessage {
+                Text(errorMessage).foregroundColor(Theme.statusError)
+            }
+        }
+    }
+
+    // MARK: - Photo header
+
+    /// Centred photo, name and which account is active. The photo shrinks and
+    /// fades as the page scrolls; with Reduce Motion it only fades.
+    private var photoHeader: some View {
+        VStack(spacing: 4) {
+            AccountAvatar(size: 84)
+                .scaleEffect(reduced ? 1 : 1 - 0.7 * collapse, anchor: .bottom)
+                .opacity(Double(1 - min(1, max(0, (collapse - 0.35) / 0.4))))
+                .padding(.bottom, 8)
+            Text(authManager.fullName ?? authManager.displayName)
+                .font(.title3.weight(.semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .multilineTextAlignment(.center)
+            Text(accountLine)
+                .font(.subheadline)
+                .foregroundColor(Color("TextSecondary"))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .onAppear { if #unavailable(iOS 18.0) { collapse = 0 } }
+        .onDisappear { if #unavailable(iOS 18.0) { collapse = 1 } }
+    }
+
+    /// "Personal account", or the active organization's name.
+    private var accountLine: String {
+        guard authManager.isSignedIn else { return "Not signed in" }
+        guard let activeOrgId else { return "Personal account" }
+        return memberships.first { $0.organization.id == activeOrgId }?.organization.name ?? "Organization"
     }
 
     // MARK: - Account switcher
@@ -201,6 +255,26 @@ struct AccountProfileView: View {
             onClose()
         } catch {
             errorMessage = "Couldn't log out. \(FriendlyErrorMessage.from(error.localizedDescription))"
+        }
+    }
+}
+
+/// Reports how far a page's photo header has collapsed over the first 110 pt
+/// of scroll. iOS 17 has no scroll geometry: there the header row reports
+/// itself on or off screen (`photoHeader`), so only the bar's name changes.
+private struct PhotoHeaderScroll: ViewModifier {
+    @Binding var collapse: CGFloat
+    private static let distance: CGFloat = 110
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                min(1, max(0, (geometry.contentOffset.y + geometry.contentInsets.top) / Self.distance))
+            } action: { _, value in
+                collapse = value
+            }
+        } else {
+            content
         }
     }
 }
