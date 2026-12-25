@@ -151,7 +151,25 @@
      "type": "string",
      "minLength": 1,
      "maxLength": 200
+    },
+    "fromAddress": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "pattern": "/",
+     "description": "The sending session's own address, so the receiver can answer it. Refused with 403 not_your_address unless it is the caller's."
+    },
+    "fromRuntimeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "Picks the computer when fromAddress exists on two. Needs fromAddress."
     }
+   },
+   "dependentRequired": {
+    "fromRuntimeId": [
+     "fromAddress"
+    ]
    }
   },
   "TeamSendResponse": {
@@ -270,6 +288,12 @@
     },
     "code": {
      "$ref": "#/$defs/FailCode"
+    },
+    "fromAddress": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "pattern": "/"
     }
    }
   },
@@ -644,7 +668,8 @@
      "maxLength": 200
     },
     "address": {
-     "type": "string"
+     "type": "string",
+     "description": "An agent's address. On a person's message: the session it was sent from (fromAddress), to answer. Never changes trust."
     }
    },
    "if": {
@@ -1176,6 +1201,12 @@
       },
       "display": {
        "type": "string"
+      },
+      "address": {
+       "type": "string",
+       "minLength": 3,
+       "maxLength": 200,
+       "pattern": "/"
       }
      }
     },

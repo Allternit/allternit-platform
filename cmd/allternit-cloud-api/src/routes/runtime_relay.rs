@@ -91,6 +91,7 @@ use uuid::Uuid;
 use sha2::{Digest, Sha256};
 
 use super::runtime_pairing::authenticate_runtime_token;
+use crate::services::kept_messages::RelayResult;
 use crate::{ApiError, ApiState};
 
 const RELAY_TIMEOUT: Duration = Duration::from_secs(90);
@@ -1747,19 +1748,71 @@ pub(crate) async fn relay_request_to_runtime_with(
     let connection = match connect {
         RelayConnect::Connected(connection) => connection,
         RelayConnect::Warming => {
-            return Ok((
+            return Ok(relay_made(
+                RelayMade::NotSent,
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({ "error": "runtime_warming", "message": "The runtime is waking up; retry shortly", "retryAfterSeconds": WAKE_WAIT_TIMEOUT.as_secs() })),
-            ).into_response());
+                serde_json::json!({ "error": "runtime_warming", "message": "The runtime is waking up; retry shortly", "retryAfterSeconds": WAKE_WAIT_TIMEOUT.as_secs() }),
+            ));
         }
         RelayConnect::Offline => {
-            return Ok((
+            return Ok(relay_made(
+                RelayMade::NotSent,
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({ "error": "runtime_offline", "message": "The selected runtime is offline" })),
-            ).into_response());
+                serde_json::json!({ "error": "runtime_offline", "message": "The selected runtime is offline" }),
+            ));
         }
     };
     dispatch_relay(connection, runtime_id, request, extra_allowed, trusted).await
+}
+
+/// Put on an answer the relay made itself, so a caller that must know whether
+/// the computer saw the request never mistakes a runtime's own 503 for
+/// "offline". Never sent to clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RelayMade {
+    /// No live connection took the request: the runtime never saw it.
+    NotSent,
+    /// The request went out and no answer came back: it may have run.
+    Unknown,
+}
+
+fn relay_made(made: RelayMade, status: StatusCode, body: serde_json::Value) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    response.extensions_mut().insert(made);
+    response
+}
+
+/// How long a started answer may take to finish. With [`RELAY_TIMEOUT`] this
+/// stays under the 2-minute lease of a kept message.
+const ANSWER_BODY_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_ANSWER_BYTES: usize = 256 * 1024;
+
+/// Read one relayed JSON request to its end as a typed result (contracts/agent-rooms).
+/// A success whose body breaks off or is not JSON counts as [`RelayResult::Unknown`].
+pub(crate) async fn read_relay_answer(result: Result<Response, ApiError>) -> RelayResult {
+    let response = match result {
+        Ok(response) => response,
+        Err(ApiError::Forbidden(_) | ApiError::NotFound(_)) => return RelayResult::Denied,
+        Err(error) => {
+            tracing::warn!("relay: request not attempted: {error}");
+            return RelayResult::Unavailable;
+        }
+    };
+    match response.extensions().get::<RelayMade>() {
+        Some(RelayMade::NotSent) => return RelayResult::NotSent,
+        Some(RelayMade::Unknown) => return RelayResult::Unknown,
+        None => {}
+    }
+    let status = response.status();
+    let bytes = match tokio::time::timeout(ANSWER_BODY_TIMEOUT, axum::body::to_bytes(response.into_body(), MAX_ANSWER_BYTES)).await {
+        Ok(Ok(bytes)) => bytes,
+        _ => Bytes::new(),
+    };
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(body) => RelayResult::Answer { status: status.as_u16(), body },
+        Err(_) if status.is_success() => RelayResult::Unknown,
+        Err(_) => RelayResult::Answer { status: status.as_u16(), body: serde_json::Value::Null },
+    }
 }
 
 /// Outcome of [`relay_request_no_wake`].
@@ -1859,11 +1912,11 @@ async fn dispatch_relay(
     };
     if connection.sender.send(message).is_err() {
         connection.pending.lock().await.remove(&request_id);
-        return Ok((
+        return Ok(relay_made(
+            RelayMade::NotSent,
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({ "error": "runtime_offline" })),
-        )
-            .into_response());
+            serde_json::json!({ "error": "runtime_offline" }),
+        ));
     }
 
     match tokio::time::timeout(response_timeout, head_receiver).await {
@@ -1888,11 +1941,11 @@ async fn dispatch_relay(
         _ => {
             connection.pending.lock().await.remove(&request_id);
             tracing::warn!(runtime_id = %runtime_id, path = %logged_path, "relay: runtime sent no response head before the timeout");
-            Ok((
+            Ok(relay_made(
+                RelayMade::Unknown,
                 StatusCode::GATEWAY_TIMEOUT,
-                Json(serde_json::json!({ "error": "runtime_timeout" })),
-            )
-                .into_response())
+                serde_json::json!({ "error": "runtime_timeout" }),
+            ))
         }
     }
 }
@@ -3008,5 +3061,23 @@ mod tests {
                 .unwrap()
         );
         drop(hub);
+    }
+
+    /// Kept messages: only the relay's own "offline" means the computer never
+    /// saw the request. A runtime's 503 with the same body is its answer.
+    #[tokio::test]
+    async fn only_the_relays_own_offline_reads_as_not_sent() {
+        use super::{read_relay_answer, relay_made, RelayMade, RelayResult};
+        use axum::{body::Body, http::StatusCode, response::IntoResponse, Json};
+        let offline = serde_json::json!({ "error": "runtime_offline" });
+        let relay = relay_made(RelayMade::NotSent, StatusCode::SERVICE_UNAVAILABLE, offline.clone());
+        assert!(matches!(read_relay_answer(Ok(relay)).await, RelayResult::NotSent));
+        let runtime = (StatusCode::SERVICE_UNAVAILABLE, Json(offline)).into_response();
+        assert!(matches!(read_relay_answer(Ok(runtime)).await, RelayResult::Answer { status: 503, .. }));
+        let cut_off = axum::response::Response::new(Body::from("{\"state\":\"deliv"));
+        assert!(matches!(read_relay_answer(Ok(cut_off)).await, RelayResult::Unknown));
+        let timeout = relay_made(RelayMade::Unknown, StatusCode::GATEWAY_TIMEOUT, serde_json::json!({}));
+        assert!(matches!(read_relay_answer(Ok(timeout)).await, RelayResult::Unknown));
+        assert!(matches!(read_relay_answer(Err(crate::ApiError::Forbidden("no".into()))).await, RelayResult::Denied));
     }
 }

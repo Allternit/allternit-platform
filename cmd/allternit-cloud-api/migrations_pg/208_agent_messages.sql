@@ -34,7 +34,8 @@ CREATE INDEX IF NOT EXISTS team_addresses_key_idx ON team_addresses (address_key
 CREATE INDEX IF NOT EXISTS team_addresses_user_idx ON team_addresses (user_id);
 
 -- One row per POST /api/v1/team/send. `pending` = the cloud still has to act;
--- `kept` = waiting in the queue (not a first attempt in flight).
+-- `kept` = waiting in the queue (not a first attempt in flight). from_address =
+-- the sender's own session, checked to be theirs when accepted and at delivery.
 CREATE TABLE IF NOT EXISTS team_messages (
     id               TEXT PRIMARY KEY,
     seq              BIGINT GENERATED ALWAYS AS IDENTITY,
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS team_messages (
     address          TEXT NOT NULL,
     session_id       TEXT NOT NULL DEFAULT '',
     reply_to         TEXT,
+    from_address     TEXT,
+    from_runtime_id  TEXT,
     body_cipher      TEXT,
     body_bytes       INTEGER NOT NULL DEFAULT 0,
     state            TEXT NOT NULL DEFAULT 'queued',

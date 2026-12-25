@@ -65,7 +65,8 @@ Callers: **user** = user token with `compute` scope (as `team/send` today). **ru
 (`x-allternit-runtime-id`, `-ts`, `-sig`) on the same cloud path. **cloud** = relayed to the computer with a
 `runtime:execute` data-plane token.
 
-Cloud errors are today's `ApiError` body `{error, message, code}` (`error` == `code`). No new codes:
+Cloud errors are today's `ApiError` body `{error, message, code}` (`error` == `code`). One new code,
+`not_your_address` 403 (`fromAddress`, below); otherwise:
 `BAD_REQUEST` 400, `UNAUTHORIZED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `CONFLICT` 409, `RATE_LIMITED` 429.
 Runtime-signature 401s use the runtime auth shape `{error}`. Runtime (allternit-api) errors are `{error}`.
 Every endpoint can return 401. A room you are not in (or a runtime with no member or owner in it) is
@@ -79,7 +80,7 @@ A send that reaches `team/send` but cannot be delivered or kept stays **200** wi
 
 | Endpoint | Who | Request | Response | Errors |
 |---|---|---|---|---|
-| `POST /api/v1/team/send` | user | `TeamSendRequest` (adds `idempotencyKey`) | `TeamSendResponse` | 400 (bad address, empty, over 64 KiB), 401 |
+| `POST /api/v1/team/send` | user | `TeamSendRequest` (adds `idempotencyKey`, `fromAddress`, `fromRuntimeId`) | `TeamSendResponse` | 400 (bad address, empty, over 64 KiB), 401, 403 `not_your_address` |
 | `GET /api/v1/team/messages?state=` | user (own sent only) | `state` optional | `TeamMessagesResponse` (no bodies) | 400 unknown state |
 | `DELETE /api/v1/team/messages/:id` | user (sender) | | `TeamMessage`, `cancelled` | 404 not yours, 409 claimed or final |
 
@@ -88,6 +89,12 @@ A send that reaches `team/send` but cannot be delivered or kept stays **200** wi
   cloud holds it and always comes with `state: "queued"`, `messageId`, `expiresAt`, `stage`.
 - `idempotencyKey`: per sender; the same key returns the same message and result **(PROPOSED 4)**. The
   message id is the key the cloud sends to the runtime.
+- `fromAddress` **(PROPOSED 19)**: the sending session, so the receiver can answer it. Accepted only when it is a
+  session or remembered address of the calling user (`fromRuntimeId` picks the computer when it exists on two);
+  otherwise 403 `not_your_address` and nothing is sent. It is kept with the message, checked again at delivery
+  (gone: `refused`, `not_permitted`), returned on `TeamMessage`, and reaches the runtime as the item's
+  `author.address` next to `author.userId` (`kind` stays `person`; a runtime without `batch_v1` gets
+  `from.address`). The envelope shows "from <address> (<person>)". It never changes trust. Absent: as before.
 - Keep only on 503 `runtime_offline`/`runtime_warming` produced by the relay, or 504 / a broken reply
   (unconfirmed, same id on retry). Revoked, forbidden and no capacity fail. No cipher: do not keep.
 - Oldest first per address. A new send joins the queue if older mail waits. Delivery prefers the same

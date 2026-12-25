@@ -3,10 +3,10 @@
 
 use allternit_cloud_core::CredentialCipher;
 use chrono::{DateTime, Utc};
-use serde_json::Value;
+
 use sqlx::PgPool;
 
-use super::kept_messages::Edge;
+use super::kept_messages::{Edge, Receipt};
 
 /// Deliver what is due to the agents on one computer. Call when it is online.
 pub async fn drain_runtime(_db: &PgPool, _cipher: Option<&CredentialCipher>, _edge: &dyn Edge, _owner: &str, _runtime_id: &str) -> Result<(), sqlx::Error> {
@@ -15,7 +15,7 @@ pub async fn drain_runtime(_db: &PgPool, _cipher: Option<&CredentialCipher>, _ed
 
 /// Apply one heartbeat `MessageReceipt` from `runtime_id` to a room post's
 /// receipt. `false` when the id is not a room post for that computer.
-pub async fn apply_receipt(_db: &PgPool, _runtime_id: &str, _receipt: &Value) -> Result<bool, sqlx::Error> {
+pub async fn apply_receipt(_db: &PgPool, _runtime_id: &str, _receipt: &Receipt<'_>) -> Result<bool, sqlx::Error> {
     Ok(false)
 }
 

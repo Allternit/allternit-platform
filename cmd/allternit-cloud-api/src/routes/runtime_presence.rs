@@ -6,6 +6,8 @@
 //!   `{"runtimeId", "nextDue": [{"routineId","title","at"}]}` (≤ 50 entries),
 //!   plus an optional `hostSample` (computers console D4, see
 //!   [`super::computer_metrics`]).
+//!   Also optional: `features` and `messageReceipts` (contracts/agent-rooms).
+//!   An accepted heartbeat starts the drain of messages kept for the computer.
 //! * `GET /api/v1/runtime-presence`: signed-in owner →
 //!   `[{runtimeId, name, online, lastSeen, wakeable, nextDue, remoteStart, kind}]`.
 //!   `remoteStart` (Start anywhere D6) is true while a live relay connection
@@ -44,6 +46,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::{allternit_events, runtime_events};
+use crate::services::kept_messages;
 use crate::{ApiError, ApiState};
 
 pub const HEARTBEAT_PATH: &str = "/api/v1/runtime-presence/heartbeat";
@@ -115,6 +118,14 @@ async fn heartbeat(
         if let Err(e) = super::team::store_sessions(&state.db, &_user, &runtime_id, &parsed).await {
             tracing::warn!("team roster: storing sessions failed: {e}");
         }
+        // Kept messages and rooms (contracts/agent-rooms): what this runtime
+        // can take, and what became of what it was sent. Best effort too.
+        if let Err(e) = kept_messages::store_features(&state.db, &runtime_id, &parsed).await {
+            tracing::warn!("kept messages: storing features failed: {e}");
+        }
+        if let Err(e) = kept_messages::apply_receipts(&state.db, &runtime_id, &parsed).await {
+            tracing::warn!("kept messages: applying receipts failed: {e}");
+        }
         // Files drive storage discovery (SPEC section 15): best effort, and
         // a heartbeat is never activity.
         super::computer_files::store_storage_report(&state.db, &_user, &runtime_id, &parsed).await;
@@ -125,6 +136,8 @@ async fn heartbeat(
     .await;
     match result {
         Ok(failovers) => {
+            // Its sessions are stored, so what waited for them can go. Runs on its own.
+            kept_messages::kick(&state, &runtime_id);
             Json(json!({ "ok": true, "failovers": failovers, "publicIp": public_ip.map(|ip| ip.to_string()) })).into_response()
         }
         Err(e) => {
@@ -520,6 +533,9 @@ async fn resolve_all(db: &PgPool, runtime_id: &str) -> Result<(), sqlx::Error> {
 pub async fn sweep(db: &PgPool, connected: &HashSet<String>, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
     if let Err(e) = super::team::prune(db).await {
         tracing::warn!("team roster: prune failed: {e}");
+    }
+    if let Err(e) = kept_messages::sweep(db, now).await {
+        tracing::warn!("kept messages: sweep failed: {e}");
     }
     // Rows that never sent a presence heartbeat (old phones, desktops from before
     // presence, provisioned computers) are skipped by the loop below, so nothing
