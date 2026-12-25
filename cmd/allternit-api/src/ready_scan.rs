@@ -308,10 +308,16 @@ impl LivePorts {
     }
 
     /// The open-connector sidecar's `/mcp`, as the owner (the same path as
-    /// `/connectors/mcp`).
+    /// `/connectors/mcp`). A mail or calendar read respects the account's agent access level.
     async fn sidecar_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        let out = crate::open_connector_proxy::proxy_mcp(&self.owner, body)
+        let alias = match crate::mail_connector_bridge::mcp_call(&body) {
+            Some(call) => crate::mail_connector_bridge::background_reader(&self.state.db, &self.owner, call.service)
+                .await
+                .map_err(|refusal| refusal.message)?,
+            None => self.owner.clone(),
+        };
+        let out = crate::open_connector_proxy::proxy_mcp(&alias, body)
             .await
             .map_err(|e| e.message)?;
         crate::card_write::rpc_outcome(out)

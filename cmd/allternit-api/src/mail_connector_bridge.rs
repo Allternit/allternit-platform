@@ -31,6 +31,11 @@
 //! The approval is spent *before* the provider is called. It is given back only
 //! when the provider clearly refused ([`Permit::settle`]); after a timeout it
 //! stays spent, because the message may have gone out.
+//!
+//! **Attachments** are approved by name, type, size and SHA-256 ([`shown_args`]);
+//! the approval covers the bytes, but they are never stored or shown.
+//! A person who sends an agent's draft themself closes its ask
+//! ([`close_ask_route`]), and the agent is told not to send it again.
 
 use axum::{
     extract::{Extension, Path, State},
@@ -41,7 +46,9 @@ use axum::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::warn;
 
 use crate::connector_routes::{load_accounts, pick_account, AccountRow};
@@ -57,6 +64,15 @@ pub(crate) const APPROVAL_TTL_MINUTES: i64 = 5;
 pub(crate) const ASK_SOURCE: &str = "mail-send";
 /// Most asks one user can have waiting, so a looping agent cannot flood them.
 const MAX_WAITING: i64 = 25;
+/// Files on one message, together, before base64. The lowest limit the providers document
+/// (Gmail and Outlook.com accounts: 25 MB); the providers check it again.
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+const MAX_ATTACHMENTS: usize = 20;
+/// Body limit of `POST /api/mcp/apps`: the largest attachments as base64, plus the message.
+pub(crate) const MAX_APP_REQUEST_BYTES: usize = MAX_ATTACHMENT_BYTES / 3 * 4 + 2 * 1024 * 1024;
+/// A provider call that carries files needs longer than the proxy's usual 30 seconds.
+const FILE_CALL_TIMEOUT: Duration = Duration::from_secs(180);
+const EVENT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Contents larger than this cannot be shown in full, so they cannot be approved.
 const MAX_REVIEW_BYTES: usize = 512 * 1024;
 /// `:conn_id` in the access route for the connector-wide default.
@@ -105,11 +121,17 @@ const READS: &[(&str, &[&str])] = &[
             "search_threads", "list_threads", "fetch_emails", "get_message", "fetch_message_by_message_id",
             "fetch_message_by_thread_id", "get_profile", "list_drafts", "get_draft", "list_labels", "get_label",
             "list_history", "list_filters", "get_filter", "get_language_settings", "get_vacation_settings",
-            "get_auto_forwarding", "list_forwarding_addresses", "settings_get_imap", "settings_get_pop",
+            "get_auto_forwarding", "list_forwarding_addresses", "settings_get_imap", "settings_get_pop", "get_attachment",
         ],
     ),
-    ("outlook", &["get_profile", "list_mail_folders", "list_messages", "get_message", "get_mailbox_settings", "list_calendars", "list_events", "list_calendar_view", "get_event"]),
-    ("generic_email", &["list_folders", "list_messages", "get_message", "search_messages"]),
+    (
+        "outlook",
+        &[
+            "get_profile", "list_mail_folders", "list_messages", "get_message", "list_attachments", "get_attachment",
+            "get_mailbox_settings", "list_events_all_calendars", "get_event",
+        ],
+    ),
+    ("generic_email", &["list_folders", "list_messages", "get_message", "search_messages", "get_attachment"]),
     (
         "googlecalendar",
         &[
@@ -129,7 +151,7 @@ const REVERSIBLE: &[(&str, &[&str])] = &[
             "move_thread_to_trash", "untrash_thread",
         ],
     ),
-    ("outlook", &["create_draft", "update_draft", "move_message", "set_message_state", "create_event", "update_event", "patch_event", "delete_event"]),
+    ("outlook", &["create_draft", "update_draft", "move_message", "set_message_state", "create_event", "patch_event", "delete_event"]),
     ("generic_email", &["move_message", "set_message_state"]),
     ("googlecalendar", &["create_event", "update_event", "patch_event", "delete_event", "move_event"]),
 ];
@@ -414,6 +436,8 @@ pub(crate) struct MailCall<'a> {
     pub action: &'a str,
     pub class: Class,
     pub args: &'a Value,
+    /// `args` as reviewed and stored ([`shown_args`]).
+    pub shown: &'a Value,
     /// What `send_draft` would send right now: the arguments only name the draft, so its
     /// contents are part of what is approved.
     pub draft: Option<&'a Value>,
@@ -445,6 +469,61 @@ fn level_refusal(level: Level, class: Class, account: &Account) -> Option<Refusa
         _ => ("mail_access_no_send", format!("Agents can read and draft in {label}, not send or delete.")),
     };
     Some(Refusal::new(StatusCode::FORBIDDEN, code, format!("{message} The account's owner can change this in Connections.")))
+}
+
+/// The arguments as the person reviews them: each file by name, type, size and SHA-256 instead of
+/// its bytes. A file this cannot describe exactly is refused, so nothing unseen is approved.
+fn shown_args(service: &str, args: &Value) -> Result<Value, Refusal> {
+    let files = match (service, &args["attachments"]) {
+        ("googlecalendar", _) | (_, Value::Null) => return Ok(args.clone()),
+        (_, files) => files,
+    };
+    let invalid = |why: &str| Refusal::new(StatusCode::BAD_REQUEST, "attachments_invalid", format!("Attachments: {why} Nothing was sent."));
+    let files = files.as_array().ok_or_else(|| invalid("expected a list."))?;
+    if files.len() > MAX_ATTACHMENTS {
+        return Err(invalid(&format!("at most {MAX_ATTACHMENTS} files.")));
+    }
+    let mut total = 0usize;
+    let mut shown = Vec::with_capacity(files.len());
+    for file in files {
+        let fields = file.as_object().ok_or_else(|| invalid("each file must be an object."))?;
+        if let Some(extra) = fields.keys().find(|k| !matches!(k.as_str(), "filename" | "contentType" | "contentBase64")) {
+            return Err(invalid(&format!("unknown field '{}'.", extra.chars().take(40).collect::<String>())));
+        }
+        let filename = fields.get("filename").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).ok_or_else(|| invalid("a file has no filename."))?;
+        let content_type = match fields.get("contentType") {
+            None => "application/octet-stream",
+            Some(v) => v.as_str().ok_or_else(|| invalid("contentType must be text."))?,
+        };
+        let encoded = fields.get("contentBase64").and_then(Value::as_str).filter(|c| !c.is_empty()).ok_or_else(|| invalid("a file has no contentBase64."))?;
+        // Before decoding, so an oversized list is not decoded in full.
+        if total + encoded.len() / 4 * 3 > MAX_ATTACHMENT_BYTES + 2 {
+            return Err(too_large());
+        }
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).map_err(|_| invalid("contentBase64 is not valid base64."))?;
+        total += bytes.len();
+        if total > MAX_ATTACHMENT_BYTES {
+            return Err(too_large());
+        }
+        shown.push(file_line(filename, content_type, &bytes));
+    }
+    let mut out = serde_json::Map::new();
+    for (key, value) in args.as_object().into_iter().flatten() {
+        out.insert(key.clone(), if key == "attachments" { json!(shown) } else { value.clone() });
+    }
+    Ok(Value::Object(out))
+}
+
+fn too_large() -> Refusal {
+    Refusal::new(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "attachments_too_large",
+        format!("Attachments can be {} MB together. Nothing was sent.", MAX_ATTACHMENT_BYTES / (1024 * 1024)),
+    )
+}
+
+fn file_line(filename: &str, content_type: &str, bytes: &[u8]) -> Value {
+    json!({ "filename": filename, "contentType": content_type, "size": bytes.len(), "sha256": hex::encode(Sha256::digest(bytes)) })
 }
 
 /// The gate. `conn` must not be inside a transaction: finding and spending approvals happen in one.
@@ -523,22 +602,27 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     if missing.is_empty() {
         for id in &approved {
             conn.execute(
-                "UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), '$.arguments') WHERE id = ?1",
+                "UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), '$.arguments', '$.draft') WHERE id = ?1",
                 params![id],
             )?;
         }
         return Ok(Verdict::Allow(approved));
     }
 
+    // The person already sent this agent's message themself: a second one must not go out.
+    if call.actor.surface != Surface::App && recently_sent_by_person(conn, call, hash)? {
+        return Ok(Verdict::Refuse(Refusal::new(
+            StatusCode::CONFLICT,
+            "sent_by_person",
+            "The person already sent this themself. Don't send it again.",
+        )));
+    }
     // An agent that was told no gets the same no, not a second card.
     if call.actor.surface != Surface::App && recently_rejected(conn, call, hash)? {
         return Ok(Verdict::Refuse(Refusal::new(StatusCode::FORBIDDEN, "approval_denied", "This was declined. Don't try it again unless the person asks.")));
     }
-    let shown = match call.draft {
-        Some(draft) => json!({ "input": call.args, "draft": draft }),
-        None => call.args.clone(),
-    };
-    if shown.to_string().len() > MAX_REVIEW_BYTES {
+    let size = call.shown.to_string().len() + call.draft.map_or(0, |d| d.to_string().len());
+    if size > MAX_REVIEW_BYTES {
         return Ok(Verdict::Refuse(Refusal::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "too_large_to_review",
@@ -547,7 +631,7 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     }
     let mut asks = Vec::with_capacity(missing.len());
     for need in missing {
-        let Some(id) = open_ask(conn, call, need, &shown, hash)? else {
+        let Some(id) = open_ask(conn, call, need, hash)? else {
             return Ok(Verdict::Refuse(Refusal::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_waiting",
@@ -570,13 +654,17 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     );
     refusal.asks = asks;
     if call.actor.surface == Surface::App {
-        refusal.review = Some(json!({
+        let mut review = json!({
             "connector": account.service,
             "action": call.action,
             "account": { "connectionId": account.connection_id, "label": account.label },
-            "arguments": shown,
+            "arguments": call.shown,
             "approvalMinutes": APPROVAL_TTL_MINUTES,
-        }));
+        });
+        if let Some(draft) = call.draft {
+            review["draft"] = draft.clone();
+        }
+        refusal.review = Some(review);
     }
     Ok(Verdict::Refuse(refusal))
 }
@@ -590,10 +678,11 @@ const SAME_CALL: &str = "source = ?1 AND user_id = ?2 AND approver_user_id = ?3 
 fn find_approved(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str) -> rusqlite::Result<Option<String>> {
     // The person's own approval is short and must be theirs, not an org admin's.
     // A rule's approver decides in their own time, as for every other rule.
-    let window = match need.rule {
-        None => format!("decided_at >= datetime('now', '-{APPROVAL_TTL_MINUTES} minutes') AND json_extract(content, '$.decidedBy') = ?3"),
-        Some(_) => format!("created_at >= datetime('now', '-{} hours')", crate::team_rules::ASK_TTL_HOURS),
-    };
+    // An ask too old to show is too old to approve: its contents are gone.
+    let mut window = format!("created_at >= datetime('now', '-{} hours')", crate::team_rules::ASK_TTL_HOURS);
+    if need.rule.is_none() {
+        window.push_str(&format!(" AND decided_at >= datetime('now', '-{APPROVAL_TTL_MINUTES} minutes') AND json_extract(content, '$.decidedBy') = ?3"));
+    }
     let mut stmt = conn.prepare(&format!(
         "SELECT id FROM cowork_approvals WHERE {SAME_CALL}
            AND decision = 'approved' AND json_extract(content, '$.usedAt') IS NULL AND {window}
@@ -621,8 +710,18 @@ fn recently_rejected(conn: &Connection, call: &MailCall<'_>, hash: &str) -> rusq
     )
 }
 
+fn recently_sent_by_person(conn: &Connection, call: &MailCall<'_>, hash: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cowork_approvals
+                       WHERE source = ?1 AND user_id = ?2 AND json_extract(content, '$.closedAs') = ?3
+                         AND json_extract(content, '$.argsHash') = ?4 AND decided_at >= datetime('now', '-1 day'))",
+        params![ASK_SOURCE, call.actor.user_id, SENT_BY_PERSON, hash],
+        |r| r.get(0),
+    )
+}
+
 /// Open the ask, or return the one already waiting for the same call. `None` = too many waiting.
-fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, shown: &Value, hash: &str) -> rusqlite::Result<Option<String>> {
+fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str) -> rusqlite::Result<Option<String>> {
     let (actor, account) = (call.actor, call.account);
     let rule_id = need.rule.as_ref().map(|(id, _)| id.clone());
     let waiting: Option<String> = conn
@@ -635,24 +734,36 @@ fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, shown: &Value, 
     if waiting.is_some() {
         return Ok(waiting);
     }
+    // Counted per path, so a looping agent cannot use up the person's own sends.
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM cowork_approvals WHERE source = ?1 AND user_id = ?2 AND dismissed = 0",
-        params![ASK_SOURCE, actor.user_id],
+        "SELECT COUNT(*) FROM cowork_approvals
+         WHERE source = ?1 AND user_id = ?2 AND dismissed = 0 AND json_extract(content, '$.origin') = ?3",
+        params![ASK_SOURCE, actor.user_id, actor.surface.as_str()],
         |r| r.get(0),
     )?;
     if count >= MAX_WAITING {
-        return Ok(None);
+        if actor.surface != Surface::App {
+            return Ok(None);
+        }
+        // Reviews left open in an app: the oldest makes room.
+        conn.execute(
+            "UPDATE cowork_approvals SET dismissed = 1 WHERE id IN (
+                 SELECT id FROM cowork_approvals
+                 WHERE source = ?1 AND user_id = ?2 AND dismissed = 0 AND json_extract(content, '$.origin') = ?3
+                 ORDER BY created_at, rowid LIMIT ?4)",
+            params![ASK_SOURCE, actor.user_id, actor.surface.as_str(), count - MAX_WAITING + 1],
+        )?;
     }
     let id = format!("apr_mail_{}", uuid::Uuid::new_v4().simple());
     let app = service_name(account.service);
-    let content = json!({
+    let mut content = json!({
         "kind": "mail_send",
         "title": format!("{app}: {}", call.action.replace('_', " ")),
         "description": need.rule.as_ref().map_or_else(|| format!("From {}. Check the contents before you approve.", account.label), |(_, text)| text.clone()),
         "app": { "kind": AppKind::Connector.as_str(), "ref": account.service, "name": app },
         "tool": call.action,
         "account": { "connectionId": account.connection_id, "label": account.label },
-        "arguments": shown,
+        "arguments": call.shown,
         "argsHash": hash,
         "origin": actor.surface.as_str(),
         "botId": actor.bot_id,
@@ -661,6 +772,9 @@ fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, shown: &Value, 
         "ruleId": rule_id,
         "ruleText": need.rule.as_ref().map(|(_, text)| text),
     });
+    if let Some(draft) = call.draft {
+        content["draft"] = draft.clone();
+    }
     team_store::insert_routed_approval(
         conn,
         &NewRoutedApproval {
@@ -686,8 +800,8 @@ fn drop_old_contents(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
         params![ASK_SOURCE, user_id],
     )?;
     conn.execute(
-        "UPDATE cowork_approvals SET content = json_remove(content, '$.arguments')
-         WHERE source = ?1 AND user_id = ?2 AND dismissed = 1 AND json_type(content, '$.arguments') IS NOT NULL",
+        "UPDATE cowork_approvals SET content = json_remove(content, '$.arguments', '$.draft')
+         WHERE source = ?1 AND user_id = ?2 AND dismissed = 1 AND (json_type(content, '$.arguments') IS NOT NULL OR json_type(content, '$.draft') IS NOT NULL)",
         params![ASK_SOURCE, user_id],
     )?;
     Ok(())
@@ -763,6 +877,7 @@ pub(crate) async fn authorize(
     })
     .await??;
 
+    let shown = shown_args(service, args)?;
     let mut class = first_class;
     let mut draft = None;
     if class == Class::Reversible && EVENT_EDITS.contains(&action) {
@@ -789,7 +904,7 @@ pub(crate) async fn authorize(
     let verdict = blocking(db, move |conn| {
         gate_mail_call(
             conn,
-            &MailCall { actor: &actor, account: &account, action: &action, class, args: &args, draft: draft.as_ref(), approval_ids: &approval_ids },
+            &MailCall { actor: &actor, account: &account, action: &action, class, args: &args, shown: &shown, draft: draft.as_ref(), approval_ids: &approval_ids },
         )
     })
     .await?;
@@ -799,24 +914,82 @@ pub(crate) async fn authorize(
     }
 }
 
-async fn read_data(action_id: &str, alias: &str, input: Value) -> Option<Value> {
-    let data = sidecar::execute(action_id, alias, input).await.ok()?.get("data")?.clone();
+/// Whether a runtime job may read this account for the person (the morning brief, the Ready for
+/// you scan): the sidecar connection to read, or why not. Jobs count as agents, so an account
+/// that is off is not read. They read the default account, as they name none.
+pub(crate) async fn background_reader(db: &DbHandle, user_id: &str, service: &'static str) -> Result<String, Refusal> {
+    let user = user_id.to_string();
+    blocking(db, move |conn| {
+        let account = match resolve_account(conn, &user, service, &Pick::default())? {
+            Ok(account) => account,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let level = level_for(conn, &user, service, &account.connection_id)?;
+        Ok(match level_refusal(level, Class::Read, &account) {
+            Some(refusal) => Err(refusal),
+            None => Ok(account.alias),
+        })
+    })
+    .await?
+}
+
+async fn read_data(action_id: &str, alias: &str, input: Value, timeout: Duration) -> Option<Value> {
+    let data = sidecar::execute_within(action_id, alias, input, timeout).await.ok()?.get("data")?.clone();
     data.is_object().then_some(data)
 }
 
 async fn read_event(service: &str, alias: &str, args: &Value) -> Option<Value> {
-    read_data(&format!("{service}.get_event"), alias, pick_fields(args, &["calendarId", "eventId"])).await
+    read_data(&format!("{service}.get_event"), alias, pick_fields(args, &["calendarId", "eventId"]), EVENT_READ_TIMEOUT).await
 }
 
+/// The draft with its files under `files`, each by name, type, size and SHA-256. `None` when any
+/// part can't be read: what the person can't see, they can't approve.
 async fn read_draft(service: &str, alias: &str, args: &Value) -> Option<Value> {
-    match service {
+    let (mut draft, message_id, listed) = match service {
         "gmail" => {
             let mut input = pick_fields(args, &["draftId"]);
             input["format"] = json!("full");
-            read_data("gmail.get_draft", alias, input).await
+            let draft = read_data("gmail.get_draft", alias, input, FILE_CALL_TIMEOUT).await?;
+            let (id, listed) = (draft["message"]["messageId"].clone(), draft["message"]["attachmentList"].clone());
+            (draft, id, listed)
         }
-        "outlook" => read_data("outlook.get_message", alias, pick_fields(args, &["messageId"])).await,
-        _ => None,
+        "outlook" => {
+            let input = pick_fields(args, &["messageId"]);
+            let draft = read_data("outlook.get_message", alias, input.clone(), FILE_CALL_TIMEOUT).await?;
+            // Always listed: `hasAttachments` leaves out inline files.
+            let listed = read_data("outlook.list_attachments", alias, input, FILE_CALL_TIMEOUT).await?["attachments"].clone();
+            (draft, args["messageId"].clone(), listed)
+        }
+        _ => return None,
+    };
+    let listed = listed.as_array()?;
+    if listed.len() > MAX_ATTACHMENTS {
+        return None;
+    }
+    let mut files = Vec::with_capacity(listed.len());
+    for file in listed {
+        let input = json!({ "messageId": message_id, "attachmentId": file["attachmentId"] });
+        let got = read_data(&format!("{service}.get_attachment"), alias, input, FILE_CALL_TIMEOUT).await?;
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, got["contentBase64"].as_str()?).ok()?;
+        files.push(file_line(got["filename"].as_str()?, got["contentType"].as_str()?, &bytes));
+    }
+    drop_download_tokens(&mut draft);
+    draft["files"] = json!(files);
+    Some(draft)
+}
+
+/// Gmail gives a part a new download token (`body.attachmentId`) on every read. Left in, a draft
+/// with files would never match its own approval. The files are compared by hash instead.
+fn drop_download_tokens(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(body) = map.get_mut("body").and_then(Value::as_object_mut) {
+                body.remove("attachmentId");
+            }
+            map.values_mut().for_each(drop_download_tokens);
+        }
+        Value::Array(list) => list.iter_mut().for_each(drop_download_tokens),
+        _ => {}
     }
 }
 
@@ -946,11 +1119,18 @@ async fn call_tool(
         Err(refusal) if !refusal.asks.is_empty() => return Ok(refusal.to_tool_result()),
         Err(refusal) => return Err(AppsError::new(refusal.status, refusal.code, refusal.message)),
     };
-    let outcome = sidecar::execute(&format!("{service}.{action}"), &permit.alias, arguments).await;
+    let action_id = format!("{service}.{action}");
+    let outcome = if action == "get_attachment" || !arguments["attachments"].is_null() {
+        sidecar::execute_within(&action_id, &permit.alias, arguments, FILE_CALL_TIMEOUT).await
+    } else {
+        sidecar::execute(&action_id, &permit.alias, arguments).await
+    };
     permit.settle(&state.db, &outcome).await;
     let data = outcome.map_err(|e| provider_error(service, &e))?.get("data").cloned().unwrap_or(Value::Null);
     let structured = if data.is_object() { data } else { json!({ "result": data }) };
-    Ok(json!({ "content": [{ "type": "text", "text": structured.to_string() }], "structuredContent": structured }))
+    // A file is sent once, not again as text.
+    let text = if action == "get_attachment" { "The file is in structuredContent.".to_string() } else { structured.to_string() };
+    Ok(json!({ "content": [{ "type": "text", "text": text }], "structuredContent": structured }))
 }
 
 /// An app's one `account` value is a connection id or an email/name.
@@ -990,6 +1170,144 @@ fn provider_error(service: &str, e: &sidecar::ProxyError) -> AppsError {
             body["message"].as_str().map_or_else(|| format!("{} returned an error.", service_name(service)), str::to_string),
         ),
     }
+}
+
+// ── Agents' asks ─────────────────────────────────────────────────────────────
+
+/// How a person can close an agent's ask without approving or declining it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct CloseBody {
+    #[serde(rename = "as")]
+    outcome: CloseAs,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CloseAs {
+    SentByPerson,
+}
+
+const SENT_BY_PERSON: &str = "sent_by_person";
+
+/// Asks by agents that this person decides. An app's own reviews are not among them.
+const MY_ASKS: &str = "source = ?1 AND user_id = ?2 AND approver_user_id = ?2 AND rule_id IS NULL AND json_extract(content, '$.origin') <> 'app'";
+
+fn person_only() -> Refusal {
+    Refusal::new(StatusCode::FORBIDDEN, "person_required", "Only you can do this, signed in to Allternit.")
+}
+
+/// `GET /connectors/mail-asks`: the agents' sends waiting for this person, newest first.
+pub(crate) async fn list_asks_route(
+    State(state): State<Arc<AppState>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
+    headers: HeaderMap,
+) -> Response {
+    let user_id = crate::connector_routes::caller(&headers);
+    if !person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user_id).await {
+        return refuse(person_only());
+    }
+    match blocking(&state.db, move |conn| list_asks(conn, &user_id)).await {
+        Ok(asks) => Json(json!({ "asks": asks })).into_response(),
+        Err(refusal) => refuse(refusal),
+    }
+}
+
+fn list_asks(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, created_at, content FROM cowork_approvals
+         WHERE {MY_ASKS} AND dismissed = 0 AND created_at >= datetime('now', '-{} hours')
+         ORDER BY created_at DESC, rowid DESC",
+        crate::team_rules::ASK_TTL_HOURS
+    ))?;
+    let rows = stmt.query_map(params![ASK_SOURCE, user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    let mut asks = Vec::new();
+    for row in rows {
+        let (id, created_at, content) = row?;
+        let content: Value = serde_json::from_str(&content).unwrap_or(Value::Null);
+        let mut ask = json!({
+            "id": id,
+            "createdAt": created_at,
+            "connector": content["app"]["ref"],
+            "action": content["tool"],
+            "account": content["account"],
+            "arguments": content["arguments"],
+            "botId": content["botId"],
+            "origin": content["origin"],
+        });
+        if content["draft"].is_object() {
+            ask["draft"] = content["draft"].clone();
+        }
+        asks.push(ask);
+    }
+    Ok(asks)
+}
+
+/// `POST /connectors/mail-asks/:ask_id/close` `{"as":"sent_by_person"}`: the person sent this
+/// agent's message themself. The ask closes without an approval, and the same call by an agent is
+/// refused for a day.
+pub(crate) async fn close_ask_route(
+    State(state): State<Arc<AppState>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
+    headers: HeaderMap,
+    Path(ask_id): Path<String>,
+    Json(body): Json<CloseBody>,
+) -> Response {
+    let CloseAs::SentByPerson = body.outcome;
+    let user_id = crate::connector_routes::caller(&headers);
+    if !person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user_id).await {
+        return refuse(person_only());
+    }
+    let (db, id) = (state.db.clone(), ask_id.clone());
+    let closed = blocking(&state.db, move |conn| {
+        let closed = close_ask(conn, &user_id, &id)?;
+        for id in closed.iter().flatten() {
+            crate::authority::adapters::cowork::unlink(&db, id, "sent by the person");
+        }
+        Ok(closed)
+    });
+    match closed.await {
+        Ok(Ok(_)) => Json(json!({ "id": ask_id, "closed": SENT_BY_PERSON })).into_response(),
+        Ok(Err(refusal)) | Err(refusal) => refuse(refusal),
+    }
+}
+
+/// Close the ask and every other open ask for the same call (a team rule's, another bot's).
+fn close_ask(conn: &Connection, user_id: &str, ask_id: &str) -> rusqlite::Result<Result<Vec<String>, Refusal>> {
+    let found: Option<(i64, String)> = conn
+        .query_row(
+            &format!("SELECT dismissed, json_extract(content, '$.argsHash') FROM cowork_approvals WHERE {MY_ASKS} AND id = ?3"),
+            params![ASK_SOURCE, user_id, ask_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((dismissed, hash)) = found else {
+        return Ok(Err(Refusal::new(StatusCode::NOT_FOUND, "ask_not_found", "No such request.")));
+    };
+    // The claim: of two answers at once, only one closes it.
+    if dismissed != 0 || !crate::cowork_routes::withdraw_routed_ask(conn, ask_id, user_id)? {
+        return Ok(Err(Refusal::new(StatusCode::CONFLICT, "ask_closed", "This request was already answered.")));
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id FROM cowork_approvals
+         WHERE source = ?1 AND user_id = ?2 AND dismissed = 0 AND json_extract(content, '$.argsHash') = ?3
+           AND json_extract(content, '$.origin') <> 'app'",
+    )?;
+    let same = stmt.query_map(params![ASK_SOURCE, user_id, hash], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut closed = vec![ask_id.to_string()];
+    for id in same {
+        if crate::cowork_routes::withdraw_routed_ask(conn, &id, user_id)? {
+            closed.push(id);
+        }
+    }
+    for id in &closed {
+        conn.execute(
+            "UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.closedAs', ?2, '$.decidedBy', ?3), '$.arguments', '$.draft') WHERE id = ?1",
+            params![id, SENT_BY_PERSON, user_id],
+        )?;
+    }
+    Ok(Ok(closed))
 }
 
 // ── Access route ─────────────────────────────────────────────────────────────

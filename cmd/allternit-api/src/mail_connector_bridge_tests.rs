@@ -49,7 +49,8 @@ impl World {
     fn gate_draft(&self, actor: &Actor, account: &str, action: &str, args: &Value, draft: Option<&Value>, approvals: &[String]) -> Verdict {
         let account = self.account(account);
         let class = classify("gmail", action, args, None);
-        gate_mail_call(&self.conn(), &MailCall { actor, account: &account, action, class, args, draft, approval_ids: approvals }).unwrap()
+        let shown = shown_args("gmail", args).unwrap();
+        gate_mail_call(&self.conn(), &MailCall { actor, account: &account, action, class, args, shown: &shown, draft, approval_ids: approvals }).unwrap()
     }
 
     /// `POST /cowork/approvals`, the one place an ask is decided.
@@ -70,6 +71,27 @@ impl World {
     async fn approve(&self, id: &str) {
         let proof = self.proof(USER).await;
         assert_eq!(self.decide(USER, Some((crate::subscription_routes::HUMAN_PROOF_HEADER, proof)), id, "approved").await, StatusCode::OK);
+    }
+
+    async fn asks_route(&self, method: &str, path: &str, user: &str, person: bool, body: Value) -> (StatusCode, Value) {
+        let app = crate::connector_routes::connector_router().with_state(self.state.clone());
+        let mut req = Request::builder().method(method).uri(path).header("content-type", "application/json").header("x-allternit-user-id", user);
+        if person {
+            req = req.header(crate::subscription_routes::HUMAN_PROOF_HEADER, self.proof(user).await);
+        }
+        let res = app.oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    async fn close(&self, user: &str, person: bool, id: &str) -> (StatusCode, Value) {
+        self.asks_route("POST", &format!("/connectors/mail-asks/{id}/close"), user, person, json!({ "as": "sent_by_person" })).await
+    }
+
+    fn content(&self, id: &str) -> Value {
+        let text: String = self.conn().query_row("SELECT content FROM cowork_approvals WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        serde_json::from_str(&text).unwrap()
     }
 
     async fn set_level(&self, conn_id: &str, level: &str, person: bool) -> (StatusCode, Value) {
@@ -364,4 +386,185 @@ fn app_tools_carry_the_servers_own_labels() {
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert!(tools[0]["inputSchema"]["properties"]["account"].is_object());
     assert_eq!((&tools[1]["annotations"]["readOnlyHint"], &tools[1]["annotations"]["destructiveHint"]), (&json!(false), &json!(true)));
+}
+
+fn with_file(name: &str, content_base64: &str) -> Value {
+    let mut args = mail("Hi");
+    args["attachments"] = json!([{ "filename": name, "contentType": "text/plain", "contentBase64": content_base64 }]);
+    args
+}
+
+#[test]
+fn calendar_and_file_reads_are_known_and_names_that_do_not_exist_are_sends() {
+    let none = Value::Null;
+    for (service, action) in [
+        ("outlook", "list_events_all_calendars"),
+        ("outlook", "list_attachments"),
+        ("outlook", "get_attachment"),
+        ("gmail", "get_attachment"),
+        ("generic_email", "get_attachment"),
+    ] {
+        assert_eq!(classify(service, action, &none, None), Class::Read, "{service}.{action}");
+    }
+    assert_eq!(classify("outlook", "update_event", &none, None), Class::Send);
+}
+
+#[test]
+fn files_are_shown_by_name_size_and_hash() {
+    // "hello"
+    let shown = shown_args("gmail", &with_file("note.txt", "aGVsbG8=")).unwrap();
+    assert_eq!(
+        shown["attachments"],
+        json!([{ "filename": "note.txt", "contentType": "text/plain", "size": 5,
+                 "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" }])
+    );
+    assert_eq!(shown["subject"], "Lunch");
+    // Without files, and for a calendar event's own attachments field, nothing changes.
+    assert_eq!(shown_args("gmail", &mail("Hi")).unwrap(), mail("Hi"));
+    let event = json!({ "attachments": "as given" });
+    assert_eq!(shown_args("googlecalendar", &event).unwrap(), event);
+}
+
+#[test]
+fn files_the_review_cannot_describe_are_refused() {
+    let list = |files: Value| shown_args("gmail", &json!({ "attachments": files })).unwrap_err().code;
+    for bad in [
+        json!("note.txt"),
+        json!(["note.txt"]),
+        json!([{ "filename": "", "contentBase64": "aGVsbG8=" }]),
+        json!([{ "filename": "a", "contentBase64": "not base64!" }]),
+        json!([{ "filename": "a", "contentBase64": "" }]),
+        json!([{ "filename": "a", "contentBase64": "aGVsbG8=", "path": "/etc/passwd" }]),
+        json!(vec![json!({ "filename": "a", "contentBase64": "aGVsbG8=" }); MAX_ATTACHMENTS + 1]),
+    ] {
+        assert_eq!(list(bad.clone()), "attachments_invalid", "{}", bad.to_string().chars().take(80).collect::<String>());
+    }
+    let half = "A".repeat(MAX_ATTACHMENT_BYTES / 2 / 3 * 4 + 8);
+    let file = json!({ "filename": "a", "contentBase64": half });
+    assert_eq!(list(json!([file, file])), "attachments_too_large");
+    assert!(MAX_APP_REQUEST_BYTES > MAX_ATTACHMENT_BYTES / 3 * 4);
+}
+
+#[tokio::test]
+async fn a_changed_file_needs_a_new_approval_and_its_bytes_are_not_stored() {
+    let w = World::new().await;
+    let args = with_file("note.txt", "aGVsbG8=");
+    let Verdict::Refuse(refusal) = w.gate(&app(true), "c-work", "send_email", &args, &[]) else { panic!("must ask") };
+    assert_eq!(refusal.to_json()["review"]["arguments"]["attachments"][0]["size"], 5);
+    let id = refusal.asks[0].id.clone();
+    assert!(!w.content(&id).to_string().contains("aGVsbG8="), "the bytes are not kept");
+    w.approve(&id).await;
+    // Same name, other bytes ("jello"); then the same bytes under another name.
+    for other in [with_file("note.txt", "amVsbG8="), with_file("other.txt", "aGVsbG8=")] {
+        assert_ne!(asked(w.gate(&app(true), "c-work", "send_email", &other, &[id.clone()])), id);
+    }
+    assert!(allowed(w.gate(&app(true), "c-work", "send_email", &args, &[id.clone()])));
+}
+
+#[test]
+fn a_draft_with_files_matches_itself_on_the_next_read() {
+    let read = |token: &str| {
+        let mut draft = json!({ "id": "d1", "message": {
+            "attachmentList": [{ "attachmentId": "1", "filename": "a.pdf" }],
+            "payload": { "parts": [{ "partId": "1", "filename": "a.pdf", "body": { "attachmentId": token, "size": 5 } }] },
+        } });
+        drop_download_tokens(&mut draft);
+        draft
+    };
+    assert_eq!(read("token-1"), read("token-2"));
+    assert_eq!(read("token-1")["message"]["attachmentList"][0]["attachmentId"], "1");
+}
+
+#[tokio::test]
+async fn a_send_by_the_person_closes_the_agents_ask() {
+    let w = World::new().await;
+    let id = asked(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[]));
+    let review = asked(w.gate(&app(true), "c-work", "send_email", &mail("Mine"), &[]));
+
+    // Listed for the person only, without the app's own review.
+    assert_eq!(w.asks_route("GET", "/connectors/mail-asks", USER, false, json!({})).await.0, StatusCode::FORBIDDEN);
+    let (status, body) = w.asks_route("GET", "/connectors/mail-asks", USER, true, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["asks"].as_array().unwrap().len(), 1, "{body}");
+    let ask = &body["asks"][0];
+    assert_eq!((&ask["id"], &ask["connector"], &ask["action"]), (&json!(id), &json!("gmail"), &json!("send_email")));
+    assert_eq!(ask["arguments"], mail("Hi"));
+    assert_eq!(w.asks_route("GET", "/connectors/mail-asks", "bob", true, json!({})).await.1["asks"], json!([]));
+
+    // Not by an agent, not by someone else, not for an app's review.
+    assert_eq!(w.close(USER, false, &id).await.1["code"], "person_required");
+    assert_eq!(w.close("bob", true, &id).await.1["code"], "ask_not_found");
+    assert_eq!(w.close(USER, true, &review).await.1["code"], "ask_not_found");
+    assert_eq!(asked(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[])), id, "still waiting");
+
+    let (status, body) = w.close(USER, true, &id).await;
+    assert_eq!((status, &body["closed"]), (StatusCode::OK, &json!("sent_by_person")), "{body}");
+    assert_eq!(w.close(USER, true, &id).await.1["code"], "ask_closed");
+    // It is no approval: the agent's call neither runs nor asks again.
+    assert_eq!(refused(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[])), "sent_by_person");
+    assert!(w.content(&id)["arguments"].is_null(), "the message is not kept");
+    // Another message still asks.
+    asked(w.gate(&agent(), "c-work", "send_email", &mail("Next week"), &[]));
+}
+
+#[tokio::test]
+async fn an_agents_asks_do_not_block_the_persons_own_sends() {
+    let w = World::new().await;
+    for i in 0..MAX_WAITING {
+        asked(w.gate(&agent(), "c-work", "send_email", &mail(&format!("spam {i}")), &[]));
+    }
+    assert_eq!(refused(w.gate(&agent(), "c-work", "send_email", &mail("one more"), &[])), "too_many_waiting");
+    // Nor do reviews left open in an app: the oldest is dropped.
+    let first = asked(w.gate(&app(true), "c-work", "send_email", &mail("review"), &[]));
+    for i in 0..MAX_WAITING {
+        asked(w.gate(&app(true), "c-work", "send_email", &mail(&format!("review {i}")), &[]));
+    }
+    assert_ne!(asked(w.gate(&app(true), "c-work", "send_email", &mail("review"), &[])), first);
+}
+
+/// Ann declined. An admin of her organization saying yes later is not Ann's own approval.
+#[tokio::test]
+async fn an_admins_later_yes_is_not_the_persons_approval() {
+    let w = World::new().await;
+    let conn = w.conn();
+    conn.execute("INSERT INTO organizations (id, name) VALUES ('org-1', 'Org')", []).unwrap();
+    for (user, role) in [(USER, "member"), ("admin-1", "admin")] {
+        conn.execute("INSERT OR IGNORE INTO users (id, email) VALUES (?1, ?1 || '@example.invalid')", [user]).unwrap();
+        conn.execute("UPDATE users SET organization_id = 'org-1' WHERE id = ?1", [user]).unwrap();
+        conn.execute("INSERT INTO organization_members (id, organization_id, user_id, role) VALUES ('m-' || ?1, 'org-1', ?1, ?2)", [user, role]).unwrap();
+    }
+    drop(conn);
+    let args = mail("Hi");
+    let id = asked(w.gate(&app(true), "c-work", "send_email", &args, &[]));
+    let ann = Some((crate::subscription_routes::HUMAN_PROOF_HEADER, w.proof(USER).await));
+    assert_eq!(w.decide(USER, ann, &id, "rejected").await, StatusCode::OK);
+    let admin = Some((crate::subscription_routes::HUMAN_PROOF_HEADER, w.proof("admin-1").await));
+    assert_eq!(w.decide("admin-1", admin, &id, "approved").await, StatusCode::OK);
+    assert_eq!(w.content(&id)["decidedBy"], "admin-1");
+    assert_ne!(asked(w.gate(&app(true), "c-work", "send_email", &args, &[id.clone()])), id);
+}
+
+#[tokio::test]
+async fn background_readers_respect_off() {
+    let w = World::new().await;
+    assert_eq!(background_reader(&w.state.db, USER, "gmail").await.unwrap(), "ann:c-work");
+    assert_eq!(w.set_level("c-work", "off", true).await.0, StatusCode::OK);
+    assert_eq!(background_reader(&w.state.db, USER, "gmail").await.unwrap_err().code, "mail_access_off");
+    // No account row: the connector-wide default decides.
+    assert!(background_reader(&w.state.db, USER, "outlook").await.is_ok());
+    let (db, user) = (w.state.db.clone(), USER.to_string());
+    set_access(&db.connect().unwrap(), &user, "outlook", DEFAULT_ACCOUNT, Level::Off, true).unwrap().unwrap();
+    assert_eq!(background_reader(&w.state.db, USER, "outlook").await.unwrap_err().code, "mail_access_off");
+}
+
+/// The Ready for you scan: refused before the sidecar is called.
+#[tokio::test]
+async fn the_scan_does_not_read_an_account_that_is_off() {
+    use crate::ready_scan::ScanPorts;
+    let w = World::new().await;
+    assert_eq!(w.set_level("c-work", "off", true).await.0, StatusCode::OK);
+    let ports = crate::ready_scan::LivePorts { state: w.state.clone(), owner: USER.into(), model: (String::new(), String::new()) };
+    let args = json!({ "actionId": "gmail.fetch_emails", "input": {} });
+    let refused = ports.read("open-connector:read_action", args).await.unwrap_err();
+    assert!(refused.contains("is off"), "{refused}");
 }

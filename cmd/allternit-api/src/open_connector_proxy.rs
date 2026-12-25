@@ -145,11 +145,13 @@ fn runtime_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
 fn client() -> &'static Client {
     static C: OnceLock<Client> = OnceLock::new();
     C.get_or_init(|| {
         Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(CALL_TIMEOUT)
             .user_agent("Allternit-Connector-Proxy/1.0")
             .build()
             .unwrap_or_else(|_| Client::new())
@@ -584,9 +586,15 @@ pub async fn disconnect(service: &str, user_id: &str) -> Result<Value, ProxyErro
 /// the caller maps a connector id + tool name to it. Runtime-scope route, so
 /// this uses the runtime bearer token.
 pub async fn execute(action_id: &str, user_id: &str, input: Value) -> Result<Value, ProxyError> {
+    execute_within(action_id, user_id, input, CALL_TIMEOUT).await
+}
+
+/// [`execute`] with its own time limit, for calls that carry files.
+pub async fn execute_within(action_id: &str, user_id: &str, input: Value, timeout: Duration) -> Result<Value, ProxyError> {
     let url = format!("{}/v1/actions/{}", sidecar_url(), urlencoding(action_id));
     let mut req = client()
         .post(&url)
+        .timeout(timeout)
         .header("x-oo-connector-alias", user_id)
         .json(&json!({ "input": input }));
     if let Some(tok) = runtime_token() {

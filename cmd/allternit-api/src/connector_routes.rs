@@ -103,6 +103,8 @@ pub fn connector_router() -> Router<Arc<AppState>> {
         .route("/connectors", get(list_connectors))
         .route("/connectors/setup-status", get(connectors_setup_status))
         .route("/connectors/mcp", post(mcp_proxy))
+        .route("/connectors/mail-asks", get(crate::mail_connector_bridge::list_asks_route))
+        .route("/connectors/mail-asks/:ask_id/close", post(crate::mail_connector_bridge::close_ask_route))
         .route("/connectors/:id", get(get_connector))
         .route("/connectors/:id/connect", post(connect_connector))
         .route("/connectors/:id/refresh", post(refresh_connector))

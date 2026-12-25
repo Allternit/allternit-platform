@@ -3091,6 +3091,14 @@ async fn decide_approval(
             if updated == 0 {
                 return Ok(DecideOutcome::NotFound);
             }
+            if routed {
+                // The new decision is this person's. Left as it was, an org admin's later yes would
+                // count as the first decider's own (`mail_connector_bridge` checks who approved).
+                conn.execute(
+                    "UPDATE cowork_approvals SET content = json_set(content, '$.decidedBy', ?2) WHERE id = ?1",
+                    params![approval_id, decider],
+                )?;
+            }
             return Ok(DecideOutcome::Decided { relay: None, prepared: false });
         }
         let request_id = extract_gizzi_request_id(content);

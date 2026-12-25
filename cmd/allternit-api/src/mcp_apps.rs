@@ -52,7 +52,13 @@ const MAX_APP_HTML_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn mcp_apps_router() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/mcp/apps", post(app_bridge).get(first_party_apps))
+        .route(
+            "/mcp/apps",
+            // Mail attachments travel in the call (`mail_connector_bridge`).
+            post(app_bridge)
+                .layer(axum::extract::DefaultBodyLimit::max(crate::mail_connector_bridge::MAX_APP_REQUEST_BYTES))
+                .get(first_party_apps),
+        )
         .route("/mcp/sandbox", post(sandbox_page).get(sandbox_status))
 }
 
