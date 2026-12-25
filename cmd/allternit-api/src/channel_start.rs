@@ -844,17 +844,19 @@ pub fn mail_threads(db: &DbHandle, owner: &str, bot: &str, folder: &str) -> Resu
         "needs_ok" | "sent" => {
             let status = if folder == "needs_ok" { "pending_approval" } else { "sent" };
             let mut q = conn
-                .prepare("SELECT thread_id, to_address, subject, snippet, created_at FROM agent_email_outbound WHERE agent_id = ?1 AND user_id = ?2 AND status = ?3 ORDER BY created_at DESC, rowid DESC LIMIT 500")
+                .prepare("SELECT thread_id, to_address, subject, snippet, created_at, id FROM agent_email_outbound WHERE agent_id = ?1 AND user_id = ?2 AND status = ?3 ORDER BY created_at DESC, rowid DESC LIMIT 500")
                 .map_err(internal)?;
-            let rows: Vec<(String, String, Option<String>, Option<String>, String)> = q
-                .query_map(params![bot, owner, status], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, Option<String>>(4)?.unwrap_or_default())))
+            let rows: Vec<(String, String, Option<String>, Option<String>, String, String)> = q
+                .query_map(params![bot, owner, status], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, Option<String>>(4)?.unwrap_or_default(), r.get(5)?)))
                 .map_err(internal)?
                 .filter_map(Result::ok)
                 .collect();
-            for (thread, to, subject, preview, at) in rows {
+            for (thread, to, subject, preview, at, outbound) in rows {
                 let mut t = json!({ "id": thread, "subject": subject.unwrap_or_else(|| "(no subject)".into()), "from": own_address, "to": to, "preview": preview.unwrap_or_default(), "at": rfc3339(&at), "unread": folder == "needs_ok" });
                 if folder == "needs_ok" {
                     t["needsApproval"] = json!(true);
+                    // The Needs you item that carries the whole message (`review`) and its hash.
+                    t["inboxId"] = json!(format!("email:{outbound}"));
                 }
                 threads.push(t);
             }

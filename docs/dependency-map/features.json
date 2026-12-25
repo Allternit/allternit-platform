@@ -7518,6 +7518,33 @@
       ]
     },
     {
+      "id": "feature:review-before-send",
+      "label": "Review a held email, text or call before it goes out",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "A held email, text or call shows every recipient, the full text and the attachment names in Needs you, and is approved only from a full review surface with the contentHash it showed. Both approve paths check it: POST /api/v1/inbox/{id}/approve and POST /api/factory/mail/decide. The whole message is stored while the email waits (V352, agent_email_outbound.message_json) and deleted once decided. An email held before that can only be denied. Deny works anywhere. The Unified Inbox send approval is a separate path that shares the review shape. Server built, not compiled or run; clients follow docs/contracts/CONTRACT-need-you.md.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/send_review.rs",
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/allternit-api/src/agent_email_routes.rs",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/rails/mod.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit/docs/contracts/CONTRACT-need-you.md",
+        "allternit-ai/src/lib/inbox",
+        "allternit-ai/src/components/inbox",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/InboxClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox"
+      ],
+      "decisions": [],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-need-you.md",
+        "allternit/surfaces/docs/api/inbox.mdx",
+        "allternit/surfaces/docs/guides/needs-you-inbox.mdx"
+      ]
+    },
+    {
       "id": "feature:ready-for-you-v2",
       "label": "Ready for you v2",
       "product": "product:ai-allternit",

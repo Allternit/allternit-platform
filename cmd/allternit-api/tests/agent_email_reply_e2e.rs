@@ -27,6 +27,8 @@ use tower::ServiceExt;
 struct Recorded {
     /// Bodies posted to mailflare /api/v1/send.
     sends: Mutex<Vec<Value>>,
+    /// Jobs approved with mailflare (each one is an email that went out).
+    approved: Mutex<Vec<String>>,
     /// POSTs to the fake runtime's session-create endpoint.
     session_creates: Mutex<u32>,
     /// Bodies posted to the fake runtime's turn endpoint.
@@ -65,6 +67,36 @@ async fn post_inbound(state: &Arc<allternit_api::AppState>, data: Value) -> (u16
         .await
         .unwrap();
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// POST as `user` to the inbox or the Factory mail routes.
+async fn post_as(state: &Arc<allternit_api::AppState>, user: &str, path: &str, body: Value) -> (u16, Value) {
+    post_with(state, user, path, body, None).await
+}
+
+async fn post_with(state: &Arc<allternit_api::AppState>, user: &str, path: &str, body: Value, header: Option<(&str, &str)>) -> (u16, Value) {
+    let app = Router::new()
+        .merge(allternit_api::inbox_routes::inbox_router())
+        .nest("/api/factory", allternit_api::rails::factory_core_router())
+        .with_state(state.clone());
+    let user = allternit_api::auth::AuthUser { user_id: user.into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None };
+    let mut request = axum::http::Request::post(path).header("content-type", "application/json").extension(user);
+    if let Some((name, value)) = header {
+        request = request.header(name, value);
+    }
+    let request = request.body(axum::body::Body::from(body.to_string())).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// The held email to `to`: its Needs you item and its review thread.
+fn held_email(state: &Arc<allternit_api::AppState>, to: &str) -> (Value, String) {
+    let conn = state.db.connect().unwrap();
+    let item = allternit_api::inbox_needs::collect(&conn, "user-a", 30).unwrap().into_iter().find(|i| i["kind"] == "email_draft" && i["person"] == to).unwrap();
+    let thread = conn.query_row("SELECT thread_id FROM agent_email_outbound WHERE to_address = ?1", [to], |r| r.get(0)).unwrap();
+    (item, thread)
 }
 
 /// Poll until `sends` holds at least `n` entries; returns the full vec.
@@ -110,7 +142,19 @@ async fn inbound_turns_into_one_threaded_reply_and_guards_hold() {
     // Fake mailflare: records sends; approval-gated unless skipApproval is set.
     let mf_rec = recorded.clone();
     let gw_rec = recorded.clone();
+    let ok_rec = recorded.clone();
     let mailflare = Router::new()
+        .route(
+            "/api/v1/outbound/:job/approve",
+            apost(move |AxumPath(job): AxumPath<String>| {
+                let rec = ok_rec.clone();
+                async move {
+                    rec.approved.lock().unwrap().push(job);
+                    Json(json!({"messageId": "mf-sent"}))
+                }
+            }),
+        )
+        .route("/api/v1/outbound/:job/reject", apost(|| async { Json(json!({"ok": true})) }))
         .route(
             "/api/v1/send",
             apost(move |Json(body): Json<Value>| {
@@ -397,4 +441,72 @@ async fn inbound_turns_into_one_threaded_reply_and_guards_hold() {
     assert_eq!(row.1.as_deref(), Some("disabled"));
     assert_eq!(*recorded.session_creates.lock().unwrap(), 3, "the turn still runs under the kill switch");
     assert_eq!(recorded.sends.lock().unwrap().len(), 2, "the kill switch blocks the reply");
+
+    // Scenario 6 (review before a send): the owner sees the whole message, and neither approve
+    // path sends without a full review surface and the hash it showed.
+    let long = sends[0]["text"].as_str().unwrap().to_string();
+    let (dana, dana_thread) = held_email(&state, "dana@acme.com");
+    assert_eq!(dana["review"]["body"], long.as_str(), "the full text, not a snippet");
+    assert_eq!(dana["review"]["subject"], "Re: H100 pricing");
+    assert_eq!(dana["review"]["recipients"], json!([{ "role": "to", "name": null, "address": "dana@acme.com" }]));
+    assert_eq!((dana["approveInline"].as_bool(), dana["review"]["from"]["address"].as_str()), (Some(false), Some("bot@agents.test")));
+    let (frank, frank_thread) = held_email(&state, "frank@other.com");
+    for (item, thread) in [(&dana, &dana_thread), (&frank, &frank_thread)] {
+        let hash = &item["contentHash"];
+        for (body, error) in [
+            (json!({}), "review_required"),
+            (json!({ "contentHash": hash }), "review_required"),
+            (json!({ "contentHash": hash, "surface": "notification" }), "review_required"),
+            (json!({ "contentHash": hash, "surface": "widget" }), "review_required"),
+            (json!({ "surface": "web_inbox" }), "review_required"),
+            (json!({ "contentHash": "0".repeat(32), "surface": "web_inbox" }), "changed"),
+        ] {
+            let (status, v) = post_as(&state, "user-a", &format!("/inbox/{}/approve", item["id"].as_str().unwrap()), body.clone()).await;
+            assert_eq!((status, v["error"].as_str()), (409, Some(error)), "inbox {body}: {v}");
+            let mut decide = body.clone();
+            decide["thread"] = json!(thread);
+            decide["approve"] = json!(true);
+            let (status, v) = post_as(&state, "user-a", "/api/factory/mail/decide", decide).await;
+            assert_eq!((status, v["error"].as_str()), (409, Some(error)), "mail decide {body}: {v}");
+        }
+    }
+    let approve = |item: &Value| json!({ "surface": "web_inbox", "contentHash": item["contentHash"] });
+    let decide = |item: &Value, thread: &str| json!({ "thread": thread, "decision": "accepted", "surface": "ios_sheet", "contentHash": item["contentHash"] });
+    // Someone else's full review sends nothing either.
+    assert_eq!(post_as(&state, "user-b", "/api/factory/mail/decide", decide(&dana, &dana_thread)).await.0, 404);
+    // Nor does the bot approving its own email with everything a review would send.
+    let agent = Some(("x-allternit-agent-id", "bot-1"));
+    assert_eq!(post_with(&state, "user-a", "/api/factory/mail/decide", decide(&dana, &dana_thread), agent).await.0, 403);
+    assert_eq!(post_with(&state, "user-a", &format!("/inbox/{}/approve", frank["id"].as_str().unwrap()), approve(&frank), agent).await.0, 403);
+    assert!(recorded.approved.lock().unwrap().is_empty(), "nothing went out");
+
+    // A full review sends, once per path, and the stored copy goes.
+    let (status, v) = post_as(&state, "user-a", "/api/factory/mail/decide", decide(&dana, &dana_thread)).await;
+    assert_eq!((status, v["email"]["status"].as_str()), (200, Some("sent")), "{v}");
+    let (status, v) = post_as(&state, "user-a", &format!("/inbox/{}/approve", frank["id"].as_str().unwrap()), approve(&frank)).await;
+    assert_eq!((status, v["result"]["state"].as_str()), (200, Some("sent")), "{v}");
+    assert_eq!(recorded.approved.lock().unwrap().len(), 2);
+    let kept: i64 = state.db.connect().unwrap().query_row("SELECT count(*) FROM agent_email_outbound WHERE message_json IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(kept, 0, "a decided email keeps no body");
+
+    // Scenario 7: held before the whole message was kept. It can't be approved, only denied.
+    state
+        .db
+        .connect()
+        .unwrap()
+        .execute(
+            "INSERT INTO agent_email_outbound (id, agent_id, user_id, thread_id, idempotency_key, job_id, to_address, subject, snippet, status)
+             VALUES ('old-1', 'bot-1', 'user-a', 'mail:email-out-old-1', 'k-old', 'job-old', 'old@x.com', 'Hello', 'Hi there', 'pending_approval')",
+            [],
+        )
+        .unwrap();
+    let (old, old_thread) = held_email(&state, "old@x.com");
+    assert!(old["review"].is_null() && old["reviewUnavailable"]["message"].as_str().unwrap().contains("send it again"));
+    let (status, v) = post_as(&state, "user-a", "/inbox/email:old-1/approve", approve(&old)).await;
+    assert_eq!((status, v["error"].as_str()), (409, Some("full_text_missing")), "{v}");
+    let (status, v) = post_as(&state, "user-a", "/api/factory/mail/decide", decide(&old, &old_thread)).await;
+    assert_eq!((status, v["error"].as_str()), (409, Some("full_text_missing")), "{v}");
+    assert_eq!(recorded.approved.lock().unwrap().len(), 2, "still nothing more went out");
+    let (status, v) = post_as(&state, "user-a", "/inbox/email:old-1/approve", json!({ "decision": "deny", "surface": "notification" })).await;
+    assert_eq!((status, v["result"]["state"].as_str()), (200, Some("rejected")), "{v}");
 }
