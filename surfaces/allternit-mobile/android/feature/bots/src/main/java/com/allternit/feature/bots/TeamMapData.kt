@@ -3,12 +3,15 @@ package com.allternit.feature.bots
 import com.allternit.core.api.ApiCall
 import com.allternit.core.api.ApiJson
 import com.allternit.core.api.ApiResult
+import com.allternit.core.auth.AllternitAuth
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
 import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -329,16 +332,27 @@ object TeamMapClient {
     }
     private fun unit(r: ApiResult<JsonElement>): TeamResult<Unit> = wrap(r) { Unit }
 
+    /**
+     * [LibraryNet.send] with the person's Clerk session as the D16 person proof (web personProofHeaders, iOS
+     * TeamMapClient): without it the runtime refuses a change that gives a bot more (`person_required`).
+     */
+    private suspend fun write(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> {
+        val request = ApiCall.request(method, LibraryNet.url(path), body?.toString() ?: if (method == "DELETE") null else "{}")
+        val token = withContext(Dispatchers.IO) { AllternitAuth.tokenProvider.bearerToken() }
+        val proven = if (token.isNullOrEmpty()) request else request.newBuilder().header("X-Allternit-Human-Proof", token).build()
+        return ApiCall.executeJson(LibraryNet.okHttp, proven)
+    }
+
     suspend fun map(): TeamResult<TeamMap> = wrap(LibraryNet.get("team/map")) { TeamMap.parse(it) }
 
-    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.send("PUT", "team/grants", buildJsonObject {
+    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(write("PUT", "team/grants", buildJsonObject {
         put("bot_kind", grant.botKind); put("bot_id", grant.botId); put("app_kind", grant.app.kind); put("app_ref", grant.app.ref); put("level", level)
     }))
 
     suspend fun setReportsTo(userId: String, managerUserId: String?): TeamResult<Unit> =
-        unit(LibraryNet.send("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
+        unit(write("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
 
-    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.send("POST", "team/rules", input.json()))
+    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(write("POST", "team/rules", input.json()))
 
     /** `GET /team/rules`: every rule with all its fields. */
     suspend fun rules(): TeamResult<List<TeamFullRule>> = wrap(LibraryNet.get("team/rules")) { e ->
@@ -351,20 +365,20 @@ object TeamMapClient {
 
     /** `PATCH /team/rules/:id` (org owner/admin): cleared blanks are sent as null. */
     suspend fun updateRule(id: String, input: TeamRuleInput): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
+        unit(write("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
 
     /** `PATCH /team/rules/:id` with only `enabled` (the row's On/Off). */
     suspend fun setRuleEnabled(id: String, enabled: Boolean): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
+        unit(write("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
 
     /** `DELETE /team/grants?bot_kind&bot_id&app_kind&app_ref` (bot owner, org owner, admin). */
-    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.send(
+    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(write(
         "DELETE",
         "team/grants?bot_kind=${LibraryNet.escape(grant.botKind)}&bot_id=${LibraryNet.escape(grant.botId)}" +
             "&app_kind=${LibraryNet.escape(grant.app.kind)}&app_ref=${LibraryNet.escape(grant.app.ref)}",
     ))
 
-    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.send("DELETE", "team/rules/${LibraryNet.escape(id)}"))
+    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(write("DELETE", "team/rules/${LibraryNet.escape(id)}"))
 
     /** Each store's own route from `ask.resolve`, with `decision` added (no new write path). */
     suspend fun resolve(ask: TeamAsk, approve: Boolean): TeamResult<Unit> {

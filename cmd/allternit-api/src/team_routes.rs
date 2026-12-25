@@ -19,6 +19,11 @@
 //! - `GET|POST /team/rules`, `PATCH|DELETE /team/rules/:rule_id`: writes are
 //!   owner/admin; every member reads.
 //!
+//! Loosening needs the person's own session (`autonomy::by_person`), else 403
+//! `person_required`: the bot runtime holds the owner's token. That is a higher
+//! level, giving back a removed app, removing or weakening a rule, and changing
+//! who someone reports to (it moves `manager` approvals). Tightening is open.
+//!
 //! Visibility: every member sees nodes, edges, levels and counts. Ask details
 //! go only to the approver, the requester and an owner/admin.
 
@@ -26,20 +31,21 @@ use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     extract::{Extension, Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, patch, put},
     Json, Router,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::account_sync::{AccountCloud, SignedAccountCloud};
 use crate::auth::AuthUser;
 use crate::bar_routes::{self, JobState};
+use crate::enterprise_auth::CredentialContext;
 use crate::team_store::{
-    self, AppKind, ApprovalRule, ApproverKind, BotAppGrant, BotKind, GrantLevel, ReportsToOutcome, RuleInput, RuleOp, ScopeKind,
+    self, AppAccess, AppKind, ApprovalRule, ApproverKind, BotAppGrant, BotKind, GrantLevel, ReportsToOutcome, RuleInput, RuleOp, ScopeKind,
 };
 use crate::AppState;
 
@@ -921,6 +927,11 @@ fn owner_or_admin_required() -> Fail {
     Fail::new(StatusCode::FORBIDDEN, "owner_or_admin_required", "Only the org owner or an admin can change this.")
 }
 
+fn person_required(what: &str) -> Fail {
+    tracing::warn!(what, "refused to loosen the team map without a person's session");
+    Fail::new(StatusCode::FORBIDDEN, crate::autonomy::PERSON_REQUIRED, crate::autonomy::PERSON_REQUIRED_MESSAGE)
+}
+
 fn unprocessable(code: &str, message: impl Into<String>) -> Fail {
     Fail::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
 }
@@ -996,11 +1007,28 @@ where
     }
 }
 
+/// [`run_team`] for a write that may loosen something: `f` also learns whether a
+/// signed-in person asked, and runs in one transaction, so the row it compared
+/// is the row it changes.
+async fn run_team_write<F>(state: Arc<AppState>, user: AuthUser, headers: HeaderMap, api_credential: bool, f: F) -> Response
+where
+    F: FnOnce(&Connection, &Viewer, bool) -> WriteResult + Send + 'static,
+{
+    let by_person = crate::autonomy::by_person(&state, &headers, api_credential, &user.user_id).await;
+    run_team(state, user, move |conn, v| {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let body = f(&tx, v, by_person)?;
+        tx.commit()?;
+        Ok(body)
+    })
+    .await
+}
+
 // ------------------------------------------------------------------ people
 
 /// `PUT /team/people/:user_id {reports_to_user_id}` (null = top). Owner/admin.
 /// `200 {user_id, reports_to_user_id}`.
-pub fn put_person(conn: &Connection, v: &Viewer, user_id: &str, body: &Value) -> WriteResult {
+pub fn put_person(conn: &Connection, v: &Viewer, user_id: &str, body: &Value, by_person: bool) -> WriteResult {
     if !v.is_admin {
         return Err(owner_or_admin_required());
     }
@@ -1013,6 +1041,9 @@ pub fn put_person(conn: &Connection, v: &Viewer, user_id: &str, body: &Value) ->
         Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
         Some(_) => return Err(unprocessable("invalid_body", "reports_to_user_id must be a user id or null.")),
     };
+    if !by_person && team_store::get_reports_to(conn, org, user_id)? != manager {
+        return Err(person_required("reports to"));
+    }
     match team_store::set_reports_to(conn, org, user_id, manager.as_deref())? {
         ReportsToOutcome::Set => Ok(json!({ "user_id": user_id, "reports_to_user_id": manager })),
         ReportsToOutcome::NotMember => Err(unprocessable("not_member", "That person is not a member of this organization.")),
@@ -1031,10 +1062,12 @@ pub fn put_person(conn: &Connection, v: &Viewer, user_id: &str, body: &Value) ->
 async fn put_person_route(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(user_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    run_team(state, user, move |conn, v| put_person(conn, v, &user_id, &body)).await
+    run_team_write(state, user, headers, credential.is_some(), move |conn, v, p| put_person(conn, v, &user_id, &body, p)).await
 }
 
 // ------------------------------------------------------------------ grants
@@ -1077,7 +1110,7 @@ fn grant_target(conn: &Connection, v: &Viewer, body: &Value) -> Result<GrantTarg
 /// `PUT /team/grants {bot_kind, bot_id, app_kind, app_ref, level}` → `200 {grant}`.
 /// Ceiling first: 422 `above_ceiling {ceiling}`, 422 `app_not_installed`,
 /// 503 `tier_check_unavailable`.
-pub fn put_grant(conn: &Connection, v: &Viewer, body: &Value, tiers: &TierRead) -> WriteResult {
+pub fn put_grant(conn: &Connection, v: &Viewer, body: &Value, tiers: &TierRead, by_person: bool) -> WriteResult {
     let t = grant_target(conn, v, body)?;
     let level = body["level"]
         .as_str()
@@ -1105,6 +1138,17 @@ pub fn put_grant(conn: &Connection, v: &Viewer, body: &Value, tiers: &TierRead) 
         }
         Ceiling::Max(ceiling) if level > ceiling => return Err(above(ceiling)),
         Ceiling::Max(_) => {}
+    }
+    if !by_person {
+        let tighter = match team_store::app_access(conn, &t.owner, t.bot_kind, &t.bot_id, t.app_kind, &t.app_ref)? {
+            AppAccess::Level(current) => level <= current,
+            // Read-only is the only level shown to be less than today's access.
+            AppAccess::Open => level == GrantLevel::Browser,
+            AppAccess::Refused => false,
+        };
+        if !tighter {
+            return Err(person_required("app access"));
+        }
     }
     let g = team_store::upsert_grant(conn, t.bot_kind, &t.bot_id, t.app_kind, &t.app_ref, level, &v.user_id)?;
     let (grant, _) = grant_json(conn, &g, &t.owner, tiers)?;
@@ -1154,14 +1198,20 @@ async fn list_grants_route(
     run_team(state, user, move |conn, v| list_grants(conn, v, &query, &tiers)).await
 }
 
-async fn put_grant_route(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(body): Json<Value>) -> Response {
+async fn put_grant_route(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     // Only artifact and vendor apps need the cloud install tier.
     let tiers = if body["app_kind"].as_str() == Some("connector") {
         TierRead::skipped()
     } else {
         TierRead::read(&SignedAccountCloud, paired_owner()).await
     };
-    run_team(state, user, move |conn, v| put_grant(conn, v, &body, &tiers)).await
+    run_team_write(state, user, headers, credential.is_some(), move |conn, v, p| put_grant(conn, v, &body, &tiers, p)).await
 }
 
 async fn delete_grant_route(
@@ -1433,7 +1483,41 @@ pub fn list_rules(conn: &Connection, v: &Viewer) -> WriteResult {
     Ok(json!({ "rules": rules.iter().map(|r| rule_json(r, &names)).collect::<Vec<_>>() }))
 }
 
-/// `POST /team/rules` → `{rule}`. Owner/admin.
+/// Could the changed rule let a call through that the stored one stopped? No only
+/// when it is the same rule, switched on, or one that asks at least as often of
+/// the same people. A doubt answers yes.
+fn rule_loosens(old: &ApprovalRule, new: &RuleInput) -> bool {
+    let same_target = old.scope_kind == new.scope_kind
+        && old.scope_ref == new.scope_ref
+        && old.app_kind == new.app_kind
+        && old.app_ref == new.app_ref
+        && old.tool == new.tool
+        && old.approver_kind == new.approver_kind
+        && old.approver_user_id == new.approver_user_id;
+    if !same_target {
+        return true;
+    }
+    if old.op == new.op && old.field == new.field && old.value == new.value && old.unit_label == new.unit_label {
+        return old.enabled && !new.enabled;
+    }
+    if !new.enabled {
+        return true;
+    }
+    if new.op == RuleOp::Always {
+        return false;
+    }
+    if old.op != new.op || old.field != new.field || old.unit_label != new.unit_label {
+        return true;
+    }
+    match (new.op, &old.value, &new.value) {
+        (RuleOp::Gt | RuleOp::Gte, Some(o), Some(n)) => !matches!((o.as_f64(), n.as_f64()), (Some(o), Some(n)) if n <= o),
+        (RuleOp::In, Some(Value::Array(o)), Some(Value::Array(n))) => !o.iter().all(|x| n.contains(x)),
+        _ => true,
+    }
+}
+
+/// `POST /team/rules` → `{rule}`. Owner/admin. A rule only adds asks, so this
+/// needs no person proof.
 pub fn create_rule(conn: &Connection, v: &Viewer, body: &Value) -> WriteResult {
     if !v.is_admin {
         return Err(owner_or_admin_required());
@@ -1447,7 +1531,7 @@ pub fn create_rule(conn: &Connection, v: &Viewer, body: &Value) -> WriteResult {
 
 /// `PATCH /team/rules/:rule_id` → `{rule}`. Owner/admin. The body is merged
 /// into the stored row (null clears a field), validated, then stored whole.
-pub fn patch_rule(conn: &Connection, v: &Viewer, rule_id: &str, body: &Value) -> WriteResult {
+pub fn patch_rule(conn: &Connection, v: &Viewer, rule_id: &str, body: &Value, by_person: bool) -> WriteResult {
     if !v.is_admin {
         return Err(owner_or_admin_required());
     }
@@ -1455,17 +1539,23 @@ pub fn patch_rule(conn: &Connection, v: &Viewer, rule_id: &str, body: &Value) ->
     let mut fields = rule_fields(&existing);
     overlay_rule(&mut fields, body)?;
     let input = rule_input(conn, v, &fields, existing.org_id.clone(), existing.owner_user_id.clone())?;
+    if !by_person && rule_loosens(&existing, &input) {
+        return Err(person_required("team rule"));
+    }
     let rule = team_store::update_rule(conn, rule_id, &input)?
         .ok_or_else(|| Fail::new(StatusCode::NOT_FOUND, "rule_not_found", "That rule was not found."))?;
     one_rule(conn, v, &rule)
 }
 
 /// `DELETE /team/rules/:rule_id` → `{deleted: true}`. Owner/admin.
-pub fn delete_rule(conn: &Connection, v: &Viewer, rule_id: &str) -> WriteResult {
+pub fn delete_rule(conn: &Connection, v: &Viewer, rule_id: &str, by_person: bool) -> WriteResult {
     if !v.is_admin {
         return Err(owner_or_admin_required());
     }
     rule_in_scope(conn, v, rule_id)?;
+    if !by_person {
+        return Err(person_required("team rule removal"));
+    }
     Ok(json!({ "deleted": team_store::delete_rule(conn, rule_id)? }))
 }
 
@@ -1480,18 +1570,22 @@ async fn create_rule_route(State(state): State<Arc<AppState>>, Extension(user): 
 async fn patch_rule_route(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(rule_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    run_team(state, user, move |conn, v| patch_rule(conn, v, &rule_id, &body)).await
+    run_team_write(state, user, headers, credential.is_some(), move |conn, v, p| patch_rule(conn, v, &rule_id, &body, p)).await
 }
 
 async fn delete_rule_route(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(rule_id): Path<String>,
 ) -> Response {
-    run_team(state, user, move |conn, v| delete_rule(conn, v, &rule_id)).await
+    run_team_write(state, user, headers, credential.is_some(), move |conn, v, p| delete_rule(conn, v, &rule_id, p)).await
 }
 
 #[cfg(test)]
@@ -1705,39 +1799,39 @@ mod tests {
         let made = create_rule(&conn, &admin, &body).unwrap();
         let id = made["rule"]["id"].as_str().unwrap().to_string();
         assert_eq!(made["rule"]["text"], "Anyone · send payment · amount over 50000 cents needs the owner");
-        assert_eq!(patch_rule(&conn, &emp, &id, &json!({ "enabled": false })).unwrap_err().status, StatusCode::FORBIDDEN);
-        assert_eq!(delete_rule(&conn, &emp, &id).unwrap_err().status, StatusCode::FORBIDDEN);
+        assert_eq!(patch_rule(&conn, &emp, &id, &json!({ "enabled": false }), true).unwrap_err().status, StatusCode::FORBIDDEN);
+        assert_eq!(delete_rule(&conn, &emp, &id, true).unwrap_err().status, StatusCode::FORBIDDEN);
         assert!(team_store::get_rule(&conn, &id).unwrap().unwrap().enabled);
         // Every member reads them.
         assert_eq!(list_rules(&conn, &emp).unwrap()["rules"].as_array().unwrap().len(), 1);
 
         // PATCH merges, and validation still runs on the merged row.
-        let bad = patch_rule(&conn, &admin, &id, &json!({ "value": "lots" })).unwrap_err();
+        let bad = patch_rule(&conn, &admin, &id, &json!({ "value": "lots" }), true).unwrap_err();
         assert_eq!((bad.status, bad.body["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_rule")));
         conn.execute("INSERT INTO mcp_connectors (id, user_id, name, name_id, url) VALUES ('conn1', 'owner1', 'Stripe', 'stripe', 'https://x')", []).unwrap();
-        let patched = patch_rule(&conn, &admin, &id, &json!({ "app_kind": "connector", "app_ref": "conn1", "value": 1000 })).unwrap();
+        let patched = patch_rule(&conn, &admin, &id, &json!({ "app_kind": "connector", "app_ref": "conn1", "value": 1000 }), true).unwrap();
         assert_eq!(patched["rule"]["value"], 1000);
         assert_eq!(patched["rule"]["field"], "amount");
         assert_eq!(patched["rule"]["text"], "Anyone · Stripe send payment · amount over 1000 cents needs the owner");
-        assert_eq!(delete_rule(&conn, &admin, &id).unwrap()["deleted"], true);
+        assert_eq!(delete_rule(&conn, &admin, &id, true).unwrap()["deleted"], true);
     }
 
     #[test]
     fn team_people_reports_to_cycle_is_rejected() {
         let (conn, admin) = seeded();
         // emp1 already reports to owner1, so owner1 -> emp1 is a loop.
-        let cycle = put_person(&conn, &admin, "owner1", &json!({ "reports_to_user_id": "emp1" })).unwrap_err();
+        let cycle = put_person(&conn, &admin, "owner1", &json!({ "reports_to_user_id": "emp1" }), true).unwrap_err();
         assert_eq!((cycle.status, cycle.body["error"].as_str()), (StatusCode::CONFLICT, Some("reports_to_cycle")));
         assert_eq!(team_store::get_reports_to(&conn, "org1", "owner1").unwrap(), None);
 
-        let stranger = put_person(&conn, &admin, "emp1", &json!({ "reports_to_user_id": "nobody" })).unwrap_err();
+        let stranger = put_person(&conn, &admin, "emp1", &json!({ "reports_to_user_id": "nobody" }), true).unwrap_err();
         assert_eq!((stranger.status, stranger.body["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("manager_not_member")));
-        let not_member = put_person(&conn, &admin, "nobody", &json!({ "reports_to_user_id": null })).unwrap_err();
+        let not_member = put_person(&conn, &admin, "nobody", &json!({ "reports_to_user_id": null }), true).unwrap_err();
         assert_eq!((not_member.status, not_member.body["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("not_member")));
         let emp = member(&admin, "emp1");
-        assert_eq!(put_person(&conn, &emp, "emp1", &json!({ "reports_to_user_id": null })).unwrap_err().status, StatusCode::FORBIDDEN);
+        assert_eq!(put_person(&conn, &emp, "emp1", &json!({ "reports_to_user_id": null }), true).unwrap_err().status, StatusCode::FORBIDDEN);
 
-        let cleared = put_person(&conn, &admin, "emp1", &json!({ "reports_to_user_id": null })).unwrap();
+        let cleared = put_person(&conn, &admin, "emp1", &json!({ "reports_to_user_id": null }), true).unwrap();
         assert_eq!(cleared["reports_to_user_id"], Value::Null);
         assert_eq!(team_store::get_reports_to(&conn, "org1", "emp1").unwrap(), None);
     }
@@ -1754,7 +1848,7 @@ mod tests {
         });
         let tiers = TierRead::read(&ShelfCloud(shelf), Some("emp1".into())).await;
         let put = |v: &Viewer, kind: &str, app: &str, level: &str| {
-            put_grant(&conn, v, &json!({ "bot_kind": "agent", "bot_id": "bot1", "app_kind": kind, "app_ref": app, "level": level }), &tiers)
+            put_grant(&conn, v, &json!({ "bot_kind": "agent", "bot_id": "bot1", "app_kind": kind, "app_ref": app, "level": level }), &tiers, true)
         };
 
         // The owner installed art1 at app, so full is above the ceiling.
@@ -1789,6 +1883,7 @@ mod tests {
             &admin,
             &json!({ "bot_kind": "agent", "bot_id": "bot1", "app_kind": "artifact", "app_ref": "art1", "level": "browser" }),
             &tiers,
+            true,
         )
         .unwrap_err();
         assert_eq!(down.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -1802,10 +1897,87 @@ mod tests {
             &admin,
             &json!({ "bot_kind": "agent", "bot_id": "bot1", "app_kind": "connector", "app_ref": "conn1", "level": "full" }),
             &TierRead::skipped(),
+            true,
         )
         .unwrap();
         assert_eq!(ok["grant"]["ceiling"], "full");
         let map = map_json(&conn, &admin, &Ok(vec![]), &tiers).unwrap();
         assert!(map["partial"].as_array().unwrap().iter().any(|p| p == PARTIAL_APP_TIERS));
+    }
+
+    #[test]
+    fn only_a_person_loosens_app_access() {
+        let (conn, admin) = seeded();
+        for c in ["conn1", "conn2"] {
+            conn.execute("INSERT INTO mcp_connectors (id, user_id, name, name_id, url) VALUES (?1, 'emp1', ?1, ?1, 'https://x')", params![c]).unwrap();
+        }
+        let target = |app: &str| json!({ "bot_kind": "agent", "bot_id": "bot1", "app_kind": "connector", "app_ref": app });
+        let put = |app: &str, level: &str, by_person: bool| {
+            let mut body = target(app);
+            body["level"] = json!(level);
+            put_grant(&conn, &admin, &body, &TierRead::skipped(), by_person)
+        };
+        let refused = |r: WriteResult| {
+            let f = r.unwrap_err();
+            assert_eq!((f.status, f.body["error"].as_str()), (StatusCode::FORBIDDEN, Some("person_required")));
+        };
+        // Nothing set yet: read-only is tighter than today's access, more is not shown to be.
+        refused(put("conn1", "full", false));
+        assert!(put("conn1", "browser", false).is_ok());
+        refused(put("conn1", "app", false));
+        assert!(put("conn1", "full", true).is_ok());
+        assert!(put("conn1", "app", false).is_ok());
+        // Removing is open; giving it back is not, at any level.
+        assert_eq!(delete_grant(&conn, &admin, &target("conn1")).unwrap()["revoked"], true);
+        refused(put("conn1", "browser", false));
+        assert!(put("conn1", "browser", true).is_ok());
+
+        // An owner with older grants: no row is already a refusal, so any level loosens.
+        conn.execute(
+            "INSERT INTO bot_app_grants (id, bot_id, bot_kind, app_kind, app_ref, level, granted_by)
+             VALUES ('bag_0123', 'bot2', 'agent', 'connector', 'conn1', 'full', 'emp1')",
+            [],
+        )
+        .unwrap();
+        refused(put("conn2", "browser", false));
+        assert!(put("conn2", "browser", true).is_ok());
+    }
+
+    #[test]
+    fn only_a_person_loosens_a_rule() {
+        let (conn, admin) = seeded();
+        // Adding a rule only adds asks.
+        let made = create_rule(&conn, &admin, &json!({ "scope_kind": "org", "tool": "pay", "op": "gt", "field": "amount", "value": 100, "approver_kind": "owner" })).unwrap();
+        let id = made["rule"]["id"].as_str().unwrap().to_string();
+        let patch = |body: Value, by_person: bool| patch_rule(&conn, &admin, &id, &body, by_person);
+        for looser in [
+            json!({ "value": 101 }),
+            json!({ "enabled": false }),
+            json!({ "tool": "refund" }),
+            json!({ "op": "eq" }),
+            json!({ "field": "total" }),
+            json!({ "approver_kind": "user", "approver_user_id": "emp1" }),
+            json!({ "scope_kind": "person", "scope_ref": "emp1" }),
+        ] {
+            let f = patch(looser.clone(), false).unwrap_err();
+            assert_eq!((f.status, f.body["error"].as_str()), (StatusCode::FORBIDDEN, Some("person_required")), "{looser}");
+        }
+        assert_eq!(patch(json!({ "value": 50 }), false).unwrap()["rule"]["value"], 50);
+        assert_eq!(patch(json!({ "enabled": false }), true).unwrap()["rule"]["enabled"], false);
+        assert_eq!(patch(json!({ "enabled": true }), false).unwrap()["rule"]["enabled"], true);
+        assert_eq!(patch(json!({ "op": "always", "field": null, "value": null }), false).unwrap()["rule"]["op"], "always");
+
+        assert_eq!(delete_rule(&conn, &admin, &id, false).unwrap_err().body["error"], "person_required");
+        assert!(team_store::get_rule(&conn, &id).unwrap().is_some());
+        assert_eq!(delete_rule(&conn, &admin, &id, true).unwrap()["deleted"], true);
+    }
+
+    #[test]
+    fn only_a_person_changes_who_approves_for_someone() {
+        let (conn, admin) = seeded();
+        let top = json!({ "reports_to_user_id": null });
+        assert_eq!(put_person(&conn, &admin, "emp1", &top, false).unwrap_err().body["error"], "person_required");
+        assert!(put_person(&conn, &admin, "emp1", &json!({ "reports_to_user_id": "owner1" }), false).is_ok(), "no change");
+        assert!(put_person(&conn, &admin, "emp1", &top, true).is_ok());
     }
 }

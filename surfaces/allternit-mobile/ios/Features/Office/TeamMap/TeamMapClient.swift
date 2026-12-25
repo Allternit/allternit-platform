@@ -96,13 +96,24 @@ struct TeamMapClient {
 
     // MARK: Transport
 
+    /// A write is the person's own act, so it carries their Clerk session as
+    /// the D16 person proof (web fetch-interceptor personProofHeaders). Without
+    /// it the runtime refuses a change that gives a bot more (`person_required`).
+    private func personRequest(_ path: String, method: String) async throws -> URLRequest {
+        var request = try await client.authorizedRequest(path: path, method: method)
+        if method != "GET", let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+        }
+        return request
+    }
+
     private func call<T: Decodable>(_ path: String, method: String = "GET") async throws -> T {
-        let request = try await client.authorizedRequest(path: path, method: method)
+        let request = try await personRequest(path, method: method)
         return try decode(try await send(request))
     }
 
     private func call<T: Decodable, B: Encodable>(_ path: String, method: String, body: B) async throws -> T {
-        var request = try await client.authorizedRequest(path: path, method: method)
+        var request = try await personRequest(path, method: method)
         request.httpBody = try JSONEncoder().encode(body)
         return try decode(try await send(request))
     }
