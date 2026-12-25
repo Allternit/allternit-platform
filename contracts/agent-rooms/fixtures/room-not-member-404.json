@@ -1,0 +1,14 @@
+{
+  "name": "room-not-member-404",
+  "endpoint": "GET /api/v1/agent-rooms/:id",
+  "caller": "user or runtime",
+  "response": {
+    "status": 404,
+    "schema": "ApiError",
+    "body": {
+      "error": "NOT_FOUND",
+      "message": "No such room.",
+      "code": "NOT_FOUND"
+    }
+  }
+}

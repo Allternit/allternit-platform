@@ -1,0 +1,1200 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://allternit.com/contracts/agent-rooms/v1/agent-rooms.json",
+ "title": "Agent rooms and kept messages (v1)",
+ "$defs": {
+  "Time": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|\\+00:00)$"
+  },
+  "Tier": {
+   "enum": [
+    "push",
+    "turn",
+    "pull"
+   ]
+  },
+  "Stage": {
+   "enum": [
+    "cloud",
+    "computer",
+    "session"
+   ],
+   "description": "Furthest place the message has reached: held by the cloud, on the computer, in the session."
+  },
+  "State": {
+   "enum": [
+    "queued",
+    "pushed",
+    "delivered",
+    "read",
+    "held",
+    "refused",
+    "failed",
+    "expired",
+    "cancelled"
+   ]
+  },
+  "SendState": {
+   "enum": [
+    "delivered",
+    "queued",
+    "held",
+    "refused",
+    "failed"
+   ],
+   "description": "Unchanged from today's normalize_c1. Older apps rely on exactly these."
+  },
+  "RuntimeState": {
+   "enum": [
+    "queued",
+    "pushed",
+    "delivered",
+    "read",
+    "held",
+    "refused",
+    "failed"
+   ]
+  },
+  "FailCode": {
+   "enum": [
+    "over_cap_address",
+    "over_cap_sender",
+    "over_cap_computer",
+    "session_ended",
+    "session_not_here",
+    "not_found",
+    "not_permitted",
+    "not_kept"
+   ]
+  },
+  "ApiError": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "error",
+    "message",
+    "code"
+   ],
+   "properties": {
+    "error": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "code": {
+     "type": "string"
+    }
+   }
+  },
+  "RuntimeError": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "error"
+   ],
+   "properties": {
+    "error": {
+     "type": "string"
+    }
+   }
+  },
+  "Ok": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "ok"
+   ],
+   "properties": {
+    "ok": {
+     "const": true
+    }
+   }
+  },
+  "Empty": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [],
+   "properties": {}
+  },
+  "TeamSendRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "to",
+    "message"
+   ],
+   "properties": {
+    "to": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "pattern": "/"
+    },
+    "message": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 65536
+    },
+    "replyTo": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    }
+   }
+  },
+  "TeamSendResponse": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "hopId",
+    "state",
+    "tier",
+    "note"
+   ],
+   "properties": {
+    "hopId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "$ref": "#/$defs/SendState"
+    },
+    "tier": {
+     "$ref": "#/$defs/Tier"
+    },
+    "note": {
+     "type": "string"
+    },
+    "kept": {
+     "type": "boolean"
+    },
+    "messageId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "expiresAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "stage": {
+     "$ref": "#/$defs/Stage"
+    },
+    "code": {
+     "$ref": "#/$defs/FailCode"
+    }
+   },
+   "if": {
+    "required": [
+     "kept"
+    ],
+    "properties": {
+     "kept": {
+      "const": true
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "messageId",
+     "expiresAt",
+     "stage"
+    ],
+    "properties": {
+     "state": {
+      "const": "queued"
+     }
+    }
+   }
+  },
+  "TeamMessage": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "messageId",
+    "to",
+    "state",
+    "stage",
+    "tier",
+    "note",
+    "createdAt",
+    "expiresAt",
+    "updatedAt"
+   ],
+   "properties": {
+    "messageId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "to": {
+     "type": "string"
+    },
+    "state": {
+     "$ref": "#/$defs/State"
+    },
+    "stage": {
+     "$ref": "#/$defs/Stage"
+    },
+    "tier": {
+     "$ref": "#/$defs/Tier"
+    },
+    "note": {
+     "type": "string"
+    },
+    "createdAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "expiresAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "updatedAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "code": {
+     "$ref": "#/$defs/FailCode"
+    }
+   }
+  },
+  "TeamMessagesResponse": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "messages"
+   ],
+   "properties": {
+    "messages": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/TeamMessage"
+     }
+    }
+   }
+  },
+  "Paused": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "since",
+    "reason"
+   ],
+   "properties": {
+    "since": {
+     "$ref": "#/$defs/Time"
+    },
+    "reason": {
+     "enum": [
+      "wake_limit"
+     ]
+    }
+   }
+  },
+  "Person": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "userId",
+    "display",
+    "role",
+    "status"
+   ],
+   "properties": {
+    "userId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "display": {
+     "type": "string"
+    },
+    "role": {
+     "enum": [
+      "owner",
+      "member"
+     ]
+    },
+    "status": {
+     "enum": [
+      "invited",
+      "joined"
+     ]
+    }
+   }
+  },
+  "Member": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "memberId",
+    "ownerId",
+    "address",
+    "runtimeId",
+    "harness",
+    "display",
+    "joinedAt",
+    "online",
+    "needsUpdate"
+   ],
+   "properties": {
+    "memberId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "ownerId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "address": {
+     "type": "string",
+     "pattern": "/"
+    },
+    "runtimeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "harness": {
+     "type": "string"
+    },
+    "display": {
+     "type": "string"
+    },
+    "joinedAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "online": {
+     "type": "boolean"
+    },
+    "needsUpdate": {
+     "type": "boolean"
+    },
+    "botId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "note": {
+     "type": "string"
+    }
+   }
+  },
+  "RoomSummary": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "roomId",
+    "name",
+    "ownerId",
+    "status",
+    "paused",
+    "unread",
+    "peopleCount",
+    "memberCount",
+    "updatedAt"
+   ],
+   "properties": {
+    "roomId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "name": {
+     "type": "string"
+    },
+    "ownerId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "status": {
+     "enum": [
+      "invited",
+      "joined"
+     ]
+    },
+    "paused": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Paused"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "unread": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "peopleCount": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 20
+    },
+    "memberCount": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 20
+    },
+    "updatedAt": {
+     "$ref": "#/$defs/Time"
+    }
+   }
+  },
+  "Room": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "roomId",
+    "name",
+    "ownerId",
+    "paused",
+    "people",
+    "members",
+    "createdAt",
+    "unread"
+   ],
+   "properties": {
+    "roomId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "name": {
+     "type": "string"
+    },
+    "ownerId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "paused": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Paused"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "people": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Person"
+     },
+     "maxItems": 20
+    },
+    "members": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Member"
+     },
+     "maxItems": 20
+    },
+    "createdAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "unread": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "RoomList": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "rooms"
+   ],
+   "properties": {
+    "rooms": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RoomSummary"
+     }
+    }
+   }
+  },
+  "RoomName": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 80
+  },
+  "CreateRoomRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ],
+   "properties": {
+    "name": {
+     "$ref": "#/$defs/RoomName"
+    }
+   }
+  },
+  "PatchRoomRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ],
+   "properties": {
+    "name": {
+     "$ref": "#/$defs/RoomName"
+    }
+   }
+  },
+  "AddPersonRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "userId"
+   ],
+   "properties": {
+    "userId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    }
+   }
+  },
+  "AddMemberRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "address"
+   ],
+   "properties": {
+    "address": {
+     "type": "string",
+     "pattern": "/",
+     "maxLength": 200
+    },
+    "runtimeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    }
+   }
+  },
+  "MemberResponse": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "member"
+   ],
+   "properties": {
+    "member": {
+     "$ref": "#/$defs/Member"
+    }
+   }
+  },
+  "Mention": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 200,
+   "description": "A memberId, or the literal 'everyone'."
+  },
+  "Author": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "kind",
+    "userId",
+    "display"
+   ],
+   "properties": {
+    "kind": {
+     "enum": [
+      "person",
+      "agent"
+     ]
+    },
+    "userId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "display": {
+     "type": "string"
+    },
+    "memberId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "address": {
+     "type": "string"
+    }
+   },
+   "if": {
+    "properties": {
+     "kind": {
+      "const": "agent"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "memberId",
+     "address"
+    ]
+   }
+  },
+  "Receipt": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "memberId",
+    "state",
+    "stage",
+    "tier",
+    "note",
+    "at"
+   ],
+   "properties": {
+    "memberId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "state": {
+     "$ref": "#/$defs/State"
+    },
+    "stage": {
+     "$ref": "#/$defs/Stage"
+    },
+    "tier": {
+     "$ref": "#/$defs/Tier"
+    },
+    "note": {
+     "type": "string"
+    },
+    "at": {
+     "$ref": "#/$defs/Time"
+    }
+   }
+  },
+  "Post": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "postId",
+    "seq",
+    "author",
+    "text",
+    "mentions",
+    "replyTo",
+    "depth",
+    "createdAt"
+   ],
+   "properties": {
+    "postId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "author": {
+     "$ref": "#/$defs/Author"
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 65536
+    },
+    "mentions": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Mention"
+     }
+    },
+    "replyTo": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "depth": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "createdAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "receipts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Receipt"
+     },
+     "maxItems": 20
+    }
+   }
+  },
+  "CreatePostRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "text",
+    "mentions",
+    "idempotencyKey"
+   ],
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 65536
+    },
+    "mentions": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Mention"
+     },
+     "maxItems": 21
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "replyTo": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "memberId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    }
+   }
+  },
+  "CreatePostResponse": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "post",
+    "receipts"
+   ],
+   "properties": {
+    "post": {
+     "$ref": "#/$defs/Post"
+    },
+    "receipts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Receipt"
+     },
+     "maxItems": 20
+    }
+   }
+  },
+  "PostsResponse": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "posts",
+    "nextAfter",
+    "olderCount"
+   ],
+   "properties": {
+    "posts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Post"
+     }
+    },
+    "nextAfter": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "olderCount": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "Trust": {
+   "enum": [
+    "owner",
+    "team"
+   ]
+  },
+  "BatchItem": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "kind",
+    "author",
+    "trust",
+    "text",
+    "createdAt"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "kind": {
+     "enum": [
+      "message",
+      "post"
+     ]
+    },
+    "author": {
+     "$ref": "#/$defs/Author"
+    },
+    "trust": {
+     "$ref": "#/$defs/Trust"
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 65536
+    },
+    "createdAt": {
+     "$ref": "#/$defs/Time"
+    },
+    "replyTo": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   }
+  },
+  "DeliverBatchRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "idempotencyKey",
+    "target",
+    "items"
+   ],
+   "properties": {
+    "idempotencyKey": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "target": {
+     "type": "string",
+     "pattern": "/"
+    },
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/BatchItem"
+     },
+     "minItems": 1,
+     "maxItems": 20
+    },
+    "sessionId": {
+     "type": "string"
+    },
+    "room": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "roomId",
+      "name",
+      "memberId",
+      "olderCount"
+     ],
+     "properties": {
+      "roomId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      "name": {
+       "type": "string"
+      },
+      "memberId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      "olderCount": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    }
+   }
+  },
+  "ItemResult": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "state",
+    "tier",
+    "note"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "state": {
+     "$ref": "#/$defs/RuntimeState"
+    },
+    "tier": {
+     "$ref": "#/$defs/Tier"
+    },
+    "note": {
+     "type": "string"
+    },
+    "code": {
+     "enum": [
+      "session_not_here"
+     ]
+    },
+    "replayed": {
+     "type": "boolean"
+    }
+   }
+  },
+  "DeliverBatchResponse": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "hopId",
+    "state",
+    "tier",
+    "note",
+    "items"
+   ],
+   "properties": {
+    "hopId": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "$ref": "#/$defs/RuntimeState"
+    },
+    "tier": {
+     "$ref": "#/$defs/Tier"
+    },
+    "note": {
+     "type": "string"
+    },
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ItemResult"
+     },
+     "maxItems": 20
+    },
+    "code": {
+     "enum": [
+      "session_not_here"
+     ]
+    },
+    "replayed": {
+     "type": "boolean"
+    }
+   }
+  },
+  "MessageReceipt": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "id",
+    "target",
+    "hopId",
+    "state",
+    "stage",
+    "at"
+   ],
+   "properties": {
+    "id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "target": {
+     "type": "string",
+     "pattern": "/"
+    },
+    "hopId": {
+     "type": "string"
+    },
+    "state": {
+     "$ref": "#/$defs/RuntimeState"
+    },
+    "stage": {
+     "$ref": "#/$defs/Stage"
+    },
+    "at": {
+     "$ref": "#/$defs/Time"
+    },
+    "tier": {
+     "$ref": "#/$defs/Tier"
+    },
+    "note": {
+     "type": "string",
+     "maxLength": 140
+    }
+   }
+  },
+  "HeartbeatAdditions": {
+   "type": "object",
+   "additionalProperties": true,
+   "required": [],
+   "properties": {
+    "features": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "messageReceipts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/MessageReceipt"
+     },
+     "maxItems": 100
+    }
+   }
+  },
+  "LegacyMessageRequest": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "from_kind",
+    "trust",
+    "from",
+    "target",
+    "message",
+    "replyTo",
+    "idempotencyKey"
+   ],
+   "properties": {
+    "from_kind": {
+     "const": "team"
+    },
+    "trust": {
+     "const": "team"
+    },
+    "from": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "userId",
+      "display"
+     ],
+     "properties": {
+      "userId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      "display": {
+       "type": "string"
+      }
+     }
+    },
+    "target": {
+     "type": "string",
+     "pattern": "/"
+    },
+    "message": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 65536
+    },
+    "replyTo": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "idempotencyKey": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    }
+   }
+  },
+  "LegacyMessageResponse": {
+   "type": "object",
+   "additionalProperties": true,
+   "required": [
+    "state",
+    "tier"
+   ],
+   "properties": {
+    "state": {
+     "type": "string"
+    },
+    "tier": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Tier"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "batch-bad-400",
+  "endpoint": "POST /api/v1/bot-routing/deliver-batch",
+  "caller": "cloud",
+  "response": {
+    "status": 400,
+    "schema": "RuntimeError",
+    "body": {
+      "error": "A batch holds at most 20 items or 64 KiB."
+    }
+  }
+}

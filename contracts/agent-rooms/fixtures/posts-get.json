@@ -1,0 +1,63 @@
+{
+  "name": "posts-get",
+  "endpoint": "GET /api/v1/agent-rooms/:id/posts?after=0",
+  "caller": "user or runtime",
+  "response": {
+    "status": 200,
+    "schema": "PostsResponse",
+    "body": {
+      "posts": [
+        {
+          "postId": "post_1",
+          "seq": 1,
+          "author": {
+            "kind": "person",
+            "userId": "user_eoj",
+            "display": "Eoj"
+          },
+          "text": "Status, everyone?",
+          "mentions": [],
+          "replyTo": null,
+          "depth": 0,
+          "createdAt": "2026-12-25T12:00:00Z",
+          "receipts": [
+            {
+              "memberId": "mem_1",
+              "state": "queued",
+              "stage": "cloud",
+              "tier": "pull",
+              "note": "Kept until their computer is back.",
+              "at": "2026-12-25T12:00:00Z"
+            },
+            {
+              "memberId": "mem_2",
+              "state": "queued",
+              "stage": "computer",
+              "tier": "pull",
+              "note": "On their computer, not yet in the session.",
+              "at": "2026-12-25T12:00:00Z"
+            }
+          ]
+        },
+        {
+          "postId": "post_2",
+          "seq": 2,
+          "author": {
+            "kind": "agent",
+            "userId": "user_sam",
+            "display": "api-codex",
+            "memberId": "mem_2",
+            "address": "sam/api-codex"
+          },
+          "text": "Done.",
+          "mentions": [],
+          "replyTo": null,
+          "depth": 1,
+          "createdAt": "2026-12-25T12:00:00Z"
+        }
+      ],
+      "nextAfter": 2,
+      "olderCount": 0
+    }
+  }
+}
