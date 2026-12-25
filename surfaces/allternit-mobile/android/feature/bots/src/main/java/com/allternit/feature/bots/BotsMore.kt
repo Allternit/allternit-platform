@@ -62,9 +62,12 @@ import com.allternit.feature.artifacts.PillRow
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.num
+import com.allternit.feature.artifacts.child
+import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
+import com.allternit.feature.chat.RuntimeCall
 import com.allternit.feature.chat.QuestionAsk
 import com.allternit.feature.chat.QuestionCard
 import com.allternit.feature.chat.QuestionItem
@@ -183,6 +186,71 @@ internal fun AgentActivityListScreen(backend: ChatBackend, nav: BotNavigator) {
 private fun Tag(label: String, color: androidx.compose.ui.graphics.Color) =
     Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp))
 
+/**
+ * What a person must read before a bot's text, call or email goes out (docs/contracts/CONTRACT-need-you.md section 2).
+ * [review] null: the whole message is not on file, so it can only be denied; [unavailable] says why.
+ */
+internal data class SendReview(val contentHash: String?, val review: JsonObject?, val unavailable: String?) {
+    /** Off when any part a person must read can't be read here. */
+    val canApprove: Boolean get() = review?.str("body") != null && review["recipients"] is kotlinx.serialization.json.JsonArray && !contentHash.isNullOrEmpty()
+}
+
+/** The held email behind an activity thread. `mail:email-out-<id>` is `email:<id>` in the Needs you list. */
+internal sealed interface HeldEmail {
+    data object Loading : HeldEmail
+    data class Ready(val value: SendReview) : HeldEmail
+    data object Gone : HeldEmail
+    data class Failed(val message: String) : HeldEmail
+}
+
+private const val EMAIL_THREAD = "mail:email-out-"
+
+internal fun heldEmailId(threadId: String): String? = threadId.takeIf { it.startsWith(EMAIL_THREAD) }?.let { "email:" + it.removePrefix(EMAIL_THREAD) }
+
+private suspend fun loadHeldEmail(backend: ChatBackend, id: String): HeldEmail = when (val r = backend.runtimeJson("GET", "/api/v1/inbox?scope=needs_you")) {
+    is RuntimeCall.Ok -> r.body.obj.list("needsYou").firstOrNull { it.str("id") == id }
+        ?.let { HeldEmail.Ready(SendReview(it.str("contentHash"), it.child("review"), it.child("reviewUnavailable").str("message"))) } ?: HeldEmail.Gone
+    RuntimeCall.NoComputer -> HeldEmail.Failed("Connect a computer to read the email.")
+    is RuntimeCall.Http -> HeldEmail.Failed("Your computer couldn't show the email.")
+    is RuntimeCall.Failed -> HeldEmail.Failed(r.message)
+}
+
+/** Everything the person approves: every recipient, the whole body, the HTML as source text, and each file by name. */
+@Composable
+internal fun SendReviewBody(review: JsonObject) {
+    val c = AllternitTheme.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    @Composable fun part(label: String, value: String, mono: Boolean = false) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(value, color = c.textPrimary, fontSize = if (mono) 12.sp else 14.sp, fontFamily = if (mono) androidx.compose.ui.text.font.FontFamily.Monospace else null)
+    }
+    fun who(o: JsonObject?): String {
+        val name = o.str("name")?.takeIf { it.isNotBlank() }
+        val address = o.str("address")?.takeIf { it.isNotBlank() }
+        return if (name != null && address != null) "$name <$address>" else name ?: address ?: "Unknown"
+    }
+    Column(Modifier.fillMaxWidth().testTag("sendReview"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        review.child("from")?.let { part("From", who(it)) }
+        val people = review.list("recipients")
+        listOf("to" to "To", "cc" to "Cc", "bcc" to "Bcc").forEach { (role, label) ->
+            people.filter { it.str("role") == role }.takeIf { it.isNotEmpty() }?.let { list -> part(label, list.joinToString("\n") { who(it) }) }
+        }
+        // A role this app doesn't know is still a recipient.
+        people.filter { it.str("role") !in setOf("to", "cc", "bcc") }.takeIf { it.isNotEmpty() }?.let { list -> part("Also to", list.joinToString("\n") { who(it) }) }
+        review.str("subject")?.let { part("Subject", it.ifEmpty { "(no subject)" }) }
+        review.str("purpose")?.takeIf { it.isNotBlank() }?.let { part("Why", it) }
+        val body = review.str("body").orEmpty()
+        val html = review.str("bodyHtml")
+        if (body.isNotEmpty() && body != html) part(if (review.str("kind") == "call") "What it will say" else "Message", body)
+        if (!html.isNullOrEmpty()) part("What most mail apps show, as source", html, mono = true)
+        val files = review.list("attachments")
+        if (files.isNotEmpty()) part("Attachments", files.joinToString("\n") { f ->
+            val size = (f["size"] as? JsonPrimitive)?.content?.toLongOrNull()?.let { android.text.format.Formatter.formatShortFileSize(context, it) }
+            listOfNotNull(f.str("filename") ?: "Unnamed file", f.str("contentType"), size).joinToString(" · ")
+        })
+    }
+}
+
 /** iOS AgentActivityDetailView: header, guard and reservation activity, the review card, messages, reply. */
 @Composable
 internal fun AgentActivityDetailScreen(thread: AgentActivityThread, backend: ChatBackend, nav: BotNavigator) {
@@ -196,13 +264,45 @@ internal fun AgentActivityDetailScreen(thread: AgentActivityThread, backend: Cha
     var deciding by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     val esc = BotsApi.esc(thread.threadId)
+    val emailId = heldEmailId(thread.threadId)
+    var held by remember { mutableStateOf<HeldEmail>(HeldEmail.Loading) }
+    suspend fun loadHeld() { if (emailId != null) held = loadHeldEmail(backend, emailId) }
     suspend fun load() {
         if (messages.isEmpty()) loading = true
         error = null
         when (val r = backend.runtimeResult("GET", "/api/factory/mail/thread/$esc", doing = "load messages")) { is BotsResult.Ok -> messages = r.value.listUnder("messages"); is BotsResult.Failed -> error = r.message }
         loading = false
     }
-    LaunchedEffect(thread.threadId) { AgentActivityData.viewed.add(thread.threadId); load() }
+    // An email goes out only with the hash of the review on this screen; any other thread keeps the plain answer.
+    suspend fun decide(approve: Boolean) {
+        val shown = (held as? HeldEmail.Ready)?.value
+        val body = buildJsonObject {
+            put("thread", thread.threadId)
+            put("approve", approve)
+            if (approve && emailId != null) {
+                if (shown?.canApprove != true) return
+                put("surface", "android_sheet")
+                put("contentHash", shown.contentHash)
+            }
+        }
+        actionError = null
+        when (val r = backend.runtimeJson("POST", "/api/factory/mail/decide", body.toString())) {
+            is RuntimeCall.Ok -> { AgentActivityData.load(backend); load(); loadHeld() }
+            RuntimeCall.NoComputer -> actionError = "Connect a computer to answer this."
+            is RuntimeCall.Failed -> actionError = "Couldn't record the decision: ${r.message}"
+            is RuntimeCall.Http -> {
+                actionError = when (r.code?.lowercase()) {
+                    "changed" -> "This email changed, so nothing was sent. Read it again below."
+                    "expired" -> "This ran out of time. Nothing was sent."
+                    "full_text_missing" -> "The whole email isn't on file, so it can't be sent. Reject it and ask the bot to send it again."
+                    "review_required" -> "Nothing was sent. Read the full email below, then approve it."
+                    else -> "Couldn't record the decision. Try again."
+                }
+                loadHeld()
+            }
+        }
+    }
+    LaunchedEffect(thread.threadId) { AgentActivityData.viewed.add(thread.threadId); loadHeld(); load() }
     val state = AgentActivityData.states[thread.threadId]
     BotScreen(thread.threadId.take(12), nav, testTag = "agentActivityDetail") {
         Column(Modifier.fillMaxSize().imePadding()) {
@@ -222,18 +322,25 @@ internal fun AgentActivityDetailScreen(thread: AgentActivityThread, backend: Cha
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("REVIEW REQUESTED", color = AllternitStatic.StatusWarning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
-                    Text("Recent ledger activity on this thread includes a review request with no matching decision yet.", color = c.textPrimary, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (emailId == null) Text("Recent ledger activity on this thread includes a review request with no matching decision yet.", color = c.textPrimary, fontSize = 13.sp)
+                    else when (val h = held) {
+                        HeldEmail.Loading -> Text("Loading the full email…", color = c.textSecondary, fontSize = 13.sp)
+                        HeldEmail.Gone -> Text("This email is no longer waiting for you.", color = c.textPrimary, fontSize = 13.sp)
+                        is HeldEmail.Failed -> {
+                            Text("${h.message} Approve turns on when you can read all of it.", color = c.textPrimary, fontSize = 13.sp)
+                            Pill("Try again", "agentActivityReviewRetry") { held = HeldEmail.Loading; scope.launch { loadHeld() } }
+                        }
+                        is HeldEmail.Ready -> h.value.review?.let { SendReviewBody(it) }
+                            ?: Text(h.value.unavailable ?: "The whole email isn't on file, so it can only be rejected.", color = c.textPrimary, fontSize = 13.sp)
+                    }
+                    if (emailId == null || held != HeldEmail.Gone) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val canApprove = emailId == null || (held as? HeldEmail.Ready)?.value?.canApprove == true
                         listOf(true to "Approve", false to "Reject").forEach { (approve, label) ->
-                            Pill(label, "agentActivity$label", primary = approve, enabled = !deciding) {
+                            // No review on file: Reject is the only answer.
+                            if (approve && (held as? HeldEmail.Ready)?.value?.review == null && held is HeldEmail.Ready) return@forEach
+                            Pill(label, "agentActivity$label", primary = approve, enabled = !deciding && (!approve || canApprove)) {
                                 deciding = true
-                                scope.launch {
-                                    when (val r = backend.runtimeResult("POST", "/api/factory/mail/decide", "{\"thread\":${JsonPrimitive(thread.threadId)},\"approve\":$approve}", "record the decision")) {
-                                        is BotsResult.Ok -> { AgentActivityData.load(backend); load() }
-                                        is BotsResult.Failed -> actionError = "Couldn't record the decision: ${r.message}"
-                                    }
-                                    deciding = false
-                                }
+                                scope.launch { decide(approve); deciding = false }
                             }
                         }
                     }
