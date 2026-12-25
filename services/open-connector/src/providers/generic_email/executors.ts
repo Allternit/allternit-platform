@@ -165,7 +165,9 @@ async function listFolders(_input: Record<string, unknown>, context: GenericEmai
       folders: tree.map((entry) => ({
         name: entry.path,
         delimiter: entry.delimiter ?? "",
-        flags: entry.flags ?? [],
+        flags: [...(entry.flags ?? [])],
+        // "\\Archive", "\\Trash" and so on: how a caller finds the folder to move to.
+        ...(entry.specialUse ? { specialUse: entry.specialUse } : {}),
       })),
     };
   } catch (err) {
@@ -270,8 +272,8 @@ async function searchMessages(input: Record<string, unknown>, context: GenericEm
     for await (const msg of client.fetch({ all: true }, { uid: true, envelope: true, flags: true, source: false })) {
       const envelope = optionalRecord((msg as unknown as Record<string, unknown>).envelope);
       const subject = optionalString(envelope?.subject)?.toLowerCase() ?? "";
-      const from = normalizeAddressList(envelope?.from).join(" ").toLowerCase();
-      const to = normalizeAddressList(envelope?.to).join(" ").toLowerCase();
+      const from = envelopeAddresses(envelope?.from).join(" ").toLowerCase();
+      const to = envelopeAddresses(envelope?.to).join(" ").toLowerCase();
       if (subject.includes(q) || from.includes(q) || to.includes(q)) {
         messages.push(formatMessageSummary(msg as unknown as Record<string, unknown>, folder));
       }
@@ -379,20 +381,137 @@ async function replyToMessage(input: Record<string, unknown>, context: GenericEm
   }
 }
 
+/** The UID for an id that is either a UID or a Message-ID header. */
+async function resolveUid(client: ImapFlow, id: string): Promise<number> {
+  const query = /^\d+$/.test(id) ? { uid: id } : { header: { "message-id": id } };
+  const found = await client.search(query, { uid: true });
+  if (!found || found.length === 0) {
+    throw new ProviderRequestError(404, `Message not found: ${id}`);
+  }
+  return Math.max(...found);
+}
+
+async function moveMessage(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
+  const creds = parseCredentials(context.values);
+  const folder = optionalString(input.folder) || "INBOX";
+  const id = requiredString(input.id, "id", (m) => new ProviderRequestError(400, m));
+  const destination = requiredString(input.destination, "destination", (m) => new ProviderRequestError(400, m));
+  if (destination === folder) {
+    throw new ProviderRequestError(400, "destination must differ from the message's folder");
+  }
+
+  let client: ImapFlow | undefined;
+  try {
+    client = await createImapClient(creds);
+    await client.mailboxOpen(folder);
+    const uid = await resolveUid(client, id);
+    const original = await client.fetchOne(String(uid), { envelope: true }, { uid: true });
+    const header = original ? original.envelope?.messageId : undefined;
+    const hasMove = client.capabilities.has("MOVE");
+    const hasUidPlus = client.capabilities.has("UIDPLUS");
+    // Refuse before moving: without UIDPLUS only the Message-ID can find the copy
+    // again, and without MOVE either, expunging would delete other messages too.
+    if (!hasUidPlus && (!hasMove || !header)) {
+      throw new ProviderRequestError(409, "This mail server cannot move this message safely.");
+    }
+
+    let moved;
+    if (hasMove) {
+      moved = await client.messageMove(String(uid), destination, { uid: true });
+    } else {
+      // Not messageMove: its fallback deletes the source even when the copy fails.
+      moved = await client.messageCopy(String(uid), destination, { uid: true });
+      if (moved && !(await client.messageDelete(String(uid), { uid: true }))) {
+        throw new ProviderRequestError(502, `Copied to ${destination}, but the original could not be removed.`);
+      }
+    }
+    if (!moved) {
+      throw new ProviderRequestError(502, `The mail server refused to move the message to ${destination}.`);
+    }
+
+    let newUid = moved.uidMap?.get(uid);
+    if (newUid === undefined && header) {
+      await client.mailboxOpen(destination, { readOnly: true });
+      newUid = await resolveUid(client, header);
+    }
+    if (newUid === undefined) {
+      throw new ProviderRequestError(502, `Moved to ${destination}, but the server did not report the new id.`);
+    }
+    return { id: String(newUid), folder: destination };
+  } catch (err) {
+    throw providerError(err, "move message");
+  } finally {
+    await client?.close();
+  }
+}
+
+async function setMessageState(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
+  const creds = parseCredentials(context.values);
+  const folder = optionalString(input.folder) || "INBOX";
+  const id = requiredString(input.id, "id", (m) => new ProviderRequestError(400, m));
+  const read = typeof input.read === "boolean" ? input.read : undefined;
+  const flagged = typeof input.flagged === "boolean" ? input.flagged : undefined;
+  if (read === undefined && flagged === undefined) {
+    throw new ProviderRequestError(400, "read or flagged is required");
+  }
+
+  let client: ImapFlow | undefined;
+  try {
+    client = await createImapClient(creds);
+    await client.mailboxOpen(folder);
+    const uid = await resolveUid(client, id);
+    for (const [flag, on] of [["\\Seen", read], ["\\Flagged", flagged]] as const) {
+      if (on === undefined) continue;
+      const ok = on
+        ? await client.messageFlagsAdd(String(uid), [flag], { uid: true })
+        : await client.messageFlagsRemove(String(uid), [flag], { uid: true });
+      if (!ok) {
+        throw new ProviderRequestError(502, "The mail server refused to change the message.");
+      }
+    }
+    return {
+      id: String(uid),
+      folder,
+      ...(read === undefined ? {} : { read }),
+      ...(flagged === undefined ? {} : { flagged }),
+    };
+  } catch (err) {
+    throw providerError(err, "set message state");
+  } finally {
+    await client?.close();
+  }
+}
+
+/** IMAP envelope addresses are { name, address } objects, not strings. */
+function envelopeAddresses(input: unknown): string[] {
+  if (!Array.isArray(input)) return normalizeAddressList(input);
+  return input
+    .map((entry) => {
+      if (typeof entry === "string") return entry.trim();
+      const { name, address } = (entry ?? {}) as { name?: string; address?: string };
+      if (!address) return name ?? "";
+      return name ? `${name} <${address}>` : address;
+    })
+    .filter(Boolean);
+}
+
 function formatMessageSummary(msg: Record<string, unknown>, folder: string): Record<string, unknown> {
   const envelope = optionalRecord(msg.envelope) ?? {};
+  // imapflow reports flags as a Set and dates as Date objects.
+  const flags = msg.flags instanceof Set || Array.isArray(msg.flags) ? [...(msg.flags as Iterable<string>)] : [];
+  const date = envelope.date ?? msg.internalDate;
   return {
     id: String(msg.uid ?? msg.seq ?? ""),
     messageId: optionalString(envelope.messageId),
     subject: optionalString(envelope.subject) || "",
-    from: normalizeAddressList(envelope.from)[0] || "",
-    to: normalizeAddressList(envelope.to),
-    cc: normalizeAddressList(envelope.cc),
-    bcc: normalizeAddressList(envelope.bcc),
-    date: optionalString(envelope.date) || optionalString(msg.internalDate),
+    from: envelopeAddresses(envelope.from)[0] || "",
+    to: envelopeAddresses(envelope.to),
+    cc: envelopeAddresses(envelope.cc),
+    bcc: envelopeAddresses(envelope.bcc),
+    date: date instanceof Date ? date.toISOString() : optionalString(date),
     folder,
-    unread: !Array.isArray(msg.flags) || !msg.flags.includes("\\Seen"),
-    flags: Array.isArray(msg.flags) ? msg.flags : [],
+    unread: !flags.includes("\\Seen"),
+    flags,
   };
 }
 
@@ -425,6 +544,8 @@ const actionHandlers: Record<string, (input: Record<string, unknown>, context: G
   list_messages: listMessages,
   get_message: getMessage,
   search_messages: searchMessages,
+  move_message: moveMessage,
+  set_message_state: setMessageState,
   send_message: sendMessage,
   reply_to_message: replyToMessage,
 };

@@ -43,6 +43,12 @@ export const outlookActionHandlers: Record<string, OutlookActionHandler> = {
   get_message(input, deps) {
     return getMessage(input, deps);
   },
+  move_message(input, deps) {
+    return moveMessage(input, deps);
+  },
+  set_message_state(input, deps) {
+    return setMessageState(input, deps);
+  },
   create_draft(input, deps) {
     return createDraft(input, deps);
   },
@@ -321,10 +327,16 @@ async function listMessages(input: Record<string, unknown>, { accessToken, fetch
       : typeof input.mailFolderId === "string"
         ? `me/mailFolders/${encodeURIComponent(input.mailFolderId)}/messages`
         : "me/messages";
+  const search = typeof input.search === "string" ? input.search.trim() : "";
+  if (search && (typeof input.filter === "string" || typeof input.orderby === "string")) {
+    // Microsoft Graph rejects $search combined with $filter or $orderby on messages.
+    throw new ProviderRequestError(400, "search cannot be combined with filter or orderby");
+  }
   const query =
     typeof input.nextLink === "string"
       ? undefined
       : compactObject({
+          $search: search ? `"${search.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : undefined,
           $top: typeof input.top === "number" ? String(input.top) : undefined,
           $filter: typeof input.filter === "string" ? input.filter : undefined,
           $orderby: typeof input.orderby === "string" ? input.orderby : undefined,
@@ -370,6 +382,42 @@ async function getMessage(input: Record<string, unknown>, { accessToken, fetcher
     query,
     headers,
   });
+}
+
+async function moveMessage(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
+  const messageId = requiredString(input.messageId, "messageId");
+  const destinationId = requiredString(input.destinationFolderId, "destinationFolderId");
+  // Graph returns the moved message as a new resource with a new id.
+  const moved = await outlookJsonRequest<{ id?: unknown; parentFolderId?: unknown }>(
+    `me/messages/${encodeURIComponent(messageId)}/move`,
+    { accessToken, fetcher, body: { destinationId } },
+  );
+
+  return compactObject({
+    id: requiredString(moved.id, "moved message id"),
+    parentFolderId: typeof moved.parentFolderId === "string" ? moved.parentFolderId : undefined,
+  });
+}
+
+async function setMessageState(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
+  const messageId = requiredString(input.messageId, "messageId");
+  const read = typeof input.read === "boolean" ? input.read : undefined;
+  const flagged = typeof input.flagged === "boolean" ? input.flagged : undefined;
+  if (read === undefined && flagged === undefined) {
+    throw new ProviderRequestError(400, "read or flagged is required");
+  }
+
+  await outlookRequest(`me/messages/${encodeURIComponent(messageId)}`, {
+    accessToken,
+    fetcher,
+    method: "PATCH",
+    body: compactObject({
+      isRead: read,
+      flag: flagged === undefined ? undefined : { flagStatus: flagged ? "flagged" : "notFlagged" },
+    }),
+  });
+
+  return compactObject({ id: messageId, read, flagged });
 }
 
 async function createDraft(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {

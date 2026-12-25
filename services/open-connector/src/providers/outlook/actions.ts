@@ -161,12 +161,16 @@ const actions: OutlookActionSource[] = [
   ),
   action(
     "list_messages",
-    "List Outlook messages from the mailbox or from a specific mail folder, with support for OData filters, sorting, field selection, and pagination.",
+    "List Outlook messages from the mailbox or from a specific mail folder, with support for full-text search, OData filters, sorting, field selection, and pagination.",
     outlookReadScopes,
     [outlookProviderScopes.mailReadWrite],
     input({
       mailFolderId,
       top: s.integer({ minimum: 1, maximum: 1000, description: "Maximum number of messages to return." }),
+      search: s.string({
+        minLength: 1,
+        description: "Full-text search across sender, recipients, subject and body. Cannot be used with filter or orderby.",
+      }),
       filter: s.string({ description: "OData filter expression for the messages query." }),
       orderby: s.string({ description: "OData orderby expression for the messages query." }),
       select: stringArray("Message fields to request from Microsoft Graph."),
@@ -184,6 +188,48 @@ const actions: OutlookActionSource[] = [
       "messageId",
     ]),
     outlookMessage,
+  ),
+  action(
+    "move_message",
+    "Move an Outlook message to another folder, such as archive, inbox or deleteditems. The moved message gets a new id, which is returned.",
+    outlookWriteScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input(
+      {
+        messageId,
+        destinationFolderId: nonEmptyString("Destination mail folder ID or well-known name (archive, inbox, deleteditems, junkemail)."),
+      },
+      ["messageId", "destinationFolderId"],
+    ),
+    s.object(
+      {
+        id: nonEmptyString("New message ID after the move."),
+        parentFolderId: s.string({ description: "ID of the folder that now holds the message." }),
+      },
+      { required: ["id"], description: "Moved Outlook message." },
+    ),
+  ),
+  action(
+    "set_message_state",
+    "Mark an Outlook message read or unread, or set or clear its flag.",
+    outlookWriteScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input(
+      {
+        messageId,
+        read: s.boolean({ description: "True marks the message read, false marks it unread." }),
+        flagged: s.boolean({ description: "True flags the message, false clears the flag." }),
+      },
+      ["messageId"],
+    ),
+    s.object(
+      {
+        id: messageId,
+        read: s.boolean({ description: "Read state that was set." }),
+        flagged: s.boolean({ description: "Flag state that was set." }),
+      },
+      { required: ["id"], description: "Updated Outlook message state." },
+    ),
   ),
   action(
     "create_draft",
