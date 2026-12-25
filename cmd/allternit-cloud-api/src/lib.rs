@@ -618,6 +618,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Account preferences (project pad templates + per-mode default);
         // Clerk session or `account` API token per-request, never gated on compute.
         .merge(routes::account_prefs::routes())
+        // Look document and wallpaper photos; Clerk session or `account` API
+        // token per-request, never gated on compute.
+        .merge(routes::account_look::routes())
         // Status (online / autopilot / dnd / away); dnd, away and autopilot hold non-urgent pushes.
         .merge(routes::me_status::routes())
         .merge(routes::web_search::routes())

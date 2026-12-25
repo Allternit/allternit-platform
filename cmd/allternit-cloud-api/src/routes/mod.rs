@@ -91,6 +91,8 @@ pub mod account_compute;
 pub mod account_cloud_target;
 /// Account preferences that follow the person: GET/PUT /api/v1/account/pad-templates.
 pub mod account_prefs;
+/// The person's Look: GET/PUT /api/v1/account/look and its wallpaper photos.
+pub mod account_look;
 /// The person's status (online, autopilot, dnd, away): GET/PUT /api/v1/me/status; holds pushes.
 pub mod me_status;
 pub mod web_search;
