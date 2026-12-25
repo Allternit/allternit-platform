@@ -16,3 +16,6 @@ pub mod store;
 pub mod sync;
 pub mod types;
 pub mod validate;
+
+#[cfg(test)]
+mod tests;
