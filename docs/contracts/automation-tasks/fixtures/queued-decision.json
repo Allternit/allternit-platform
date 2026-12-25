@@ -1,0 +1,124 @@
+{
+  "request": {
+    "decision": "approve",
+    "hash": "sha256:b948bdc571c868ea666be6468da9e448f1270891f382e3a041156a22b7fc9476"
+  },
+  "response": {
+    "approval": {
+      "id": "apv_texts00001",
+      "runId": "run_texts00001",
+      "automationId": "atm_chaseinv01",
+      "automationName": "Chase unpaid invoices",
+      "definitionVersion": 3,
+      "runtimeId": "rt_studio01",
+      "stepId": "say_yes",
+      "state": "approved",
+      "test": false,
+      "title": "Send 3 texts",
+      "items": [
+        {
+          "effectId": "eff_text000001",
+          "stepId": "send",
+          "kind": "text",
+          "display": {
+            "fromLabel": "Your Allternit number +1 612 555 0100",
+            "recipients": [
+              {
+                "name": "Maria Lopez",
+                "address": "+16125550141"
+              }
+            ]
+          },
+          "action": {
+            "type": "text",
+            "from": "bot_number",
+            "numberId": "num_studio01",
+            "to": "+16125550141",
+            "body": "Hi Maria, invoice 1041 for $120 is due. Can you pay it this week?"
+          },
+          "actionHash": "sha256:6816d35df0f8194703669a3d44c9b89295688367796dd009db494bc7cb1f5a21"
+        },
+        {
+          "effectId": "eff_text000002",
+          "stepId": "send",
+          "kind": "text",
+          "display": {
+            "fromLabel": "Your Allternit number +1 612 555 0100",
+            "recipients": [
+              {
+                "name": "Sam Ortiz",
+                "address": "+16125550142"
+              }
+            ]
+          },
+          "action": {
+            "type": "text",
+            "from": "bot_number",
+            "numberId": "num_studio01",
+            "to": "+16125550142",
+            "body": "Hi Sam, invoice 1042 for $85 is due. Can you pay it this week?"
+          },
+          "actionHash": "sha256:aaf2ec36cd93d55614ff9fae1c3112f68170720373a2725fa875c0ad8927ad03"
+        },
+        {
+          "effectId": "eff_text000003",
+          "stepId": "send",
+          "kind": "text",
+          "display": {
+            "fromLabel": "Your Allternit number +1 612 555 0100",
+            "recipients": [
+              {
+                "name": "Ana Reyes",
+                "address": "+16125550143"
+              }
+            ]
+          },
+          "action": {
+            "type": "text",
+            "from": "bot_number",
+            "numberId": "num_studio01",
+            "to": "+16125550143",
+            "body": "Hi Ana, invoice 1043 for $240 is due. Can you pay it this week?"
+          },
+          "actionHash": "sha256:232ea6c59b1c3efab5657628773270ce1b124f2b3b53e798a2b0f95fe6751cd4"
+        }
+      ],
+      "notices": [
+        "If your computer is off, this yes is kept for 24 hours and it still goes out."
+      ],
+      "hash": "sha256:b948bdc571c868ea666be6468da9e448f1270891f382e3a041156a22b7fc9476",
+      "createdAt": "2026-12-26T15:01:00Z",
+      "expiresAt": null,
+      "decidedAt": "2026-12-26T22:00:00Z",
+      "validUntil": "2026-12-27T22:00:00Z",
+      "note": null,
+      "canSendBack": true
+    },
+    "queued": {
+      "jti": "dec_queued0001",
+      "validUntil": "2026-12-27T22:00:00Z"
+    }
+  },
+  "tokenHeader": {
+    "alg": "EdDSA",
+    "typ": "allternit-decision+jwt",
+    "kid": "example-kid"
+  },
+  "tokenClaims": {
+    "iss": "allternit-cloud-api",
+    "sub": "user_example01",
+    "aud": "rt_studio01",
+    "typ": "allternit.automation.decision.v1",
+    "jti": "dec_queued0001",
+    "approvalId": "apv_texts00001",
+    "runId": "run_texts00001",
+    "hash": "sha256:b948bdc571c868ea666be6468da9e448f1270891f382e3a041156a22b7fc9476",
+    "decision": "approve",
+    "note": null,
+    "iat": 1798322400,
+    "exp": 1798408800
+  },
+  "deviceResult": {
+    "result": "applied"
+  }
+}

@@ -1,0 +1,520 @@
+# Contract: Automation Tasks (tasks and workflows), format 1
+
+Status: from plan `workflows-2026-12-24/PLAN.md` including "Changes from Eoj" (2026-12-25). Backend, web/Desktop, phone/PWA, iOS, Android, Gizzi Code and docs build against this file. Nothing here has been built or run. `TO CONFIRM (owner step X)` marks what was not verified.
+
+Key words: MUST, MUST NOT, MAY are normative. Fixtures: `automation-tasks/fixtures/`.
+
+One step is a **task**, more steps are a **workflow**. allternit-api runs the steps on one computer (the person's own or cloud computer). cloud-api stores the account copy. The Factory engine is not used. Teach screen, goals, loops and missions gain no features.
+
+## 0. Owner rules (normative)
+
+1. Anything that sends (text, call, email, post) asks every time. There is no "always allow", and no `ask/day/always` access rule, autonomy level or earlier grant skips a send approval.
+2. Texts and calls are approved only on the full review screen: every recipient, every text in full; for calls who, why, longest length, and "up to 2 tries" when `tries` is 2. Never from a notification, widget, Siri, shortcut, list row or API key.
+3. A yes lasts 24 hours if the computer is off, texts and calls included. The screen says so before the tap. The queued decision is signed, one use, bound to the exact-action hash.
+4. One yes covers at most 2 call tries. The second happens only on no answer.
+5. "Text from my iPhone" is visible on every surface.
+6. Start source `iphone` exists under start kind `event`.
+7. All 59 shortcuts (Allternit Actions + 58 apps) ship in the iPhone app. No tested/listed/status label appears in any product surface or public doc.
+8. Adding a text or call step also adds its "You say yes" step.
+9. A plan brain runs automatically only on the person's own or cloud computer.
+
+## 1. Conventions
+
+- JSON is camelCase. Timestamps are RFC 3339 UTC (`2026-12-28T14:00:00Z`). Durations are integers in the unit the field name says.
+- Ids: automation `atm_`, run `run_`, approval `apv_`, effect `eff_`, decision `dec_`, draft `drf_`, replay job `rpj_`, followed by 8 to 40 of `[a-z0-9]`.
+- Phone numbers are E.164. Fixtures use `+1…555 01xx` and `example.com` only.
+- Unknown response fields MUST be ignored. Unknown request fields are rejected (`invalid_definition` or `usage`). An unknown `kind`, `state` or `reason` value renders as a plain row with the `message` text.
+- Error envelope on `/api/v1` (both servers): `{"error":{"code","message","details"?}}`. On cloud-api `/v1` (API keys): `{"error":{"type","code","message","param"}}`, same codes and messages.
+
+## 2. Definition file
+
+The same JSON on disk, in the API, in SQLite and in Postgres.
+
+| Field | Type | Rules |
+|---|---|---|
+| `format` | int | 1 |
+| `id` | string | `atm_…`, server assigned |
+| `name` | string | 1 to 80 characters |
+| `version` | int | from 1, server assigned, +1 on every save |
+| `enabled` | bool | false = no automatic starts; run by hand still works |
+| `runsOn` | string or null | computer id. Only this computer fires and runs it. null until one is chosen |
+| `brain` | string or null | `provider/model` default for steps that think; null = the computer's default |
+| `start` | object | section 2.2 |
+| `inputs` | array | max 10 of `{name, required, default?}`; `name` matches step id rule |
+| `limits` | object | `maxRunsPerDay` 1 to 500 (default 20), `maxStepsPerRun` 1 to 200 (default 100) |
+| `steps` | array | 1 to 50 steps; `trigger` is not a step |
+| `migratedFrom` | string or null | `routine:<id>` when a task moved over |
+
+Whole file max 256 KiB.
+
+### 2.1 Step, common fields
+
+| Field | Rules |
+|---|---|
+| `id` | `^[a-z][a-z0-9_]{0,31}$`, unique in the file, never reused for another meaning |
+| `kind` | one of section 2.3 |
+| `title` | 1 to 80 characters |
+| `after` | ids of steps that must end first; `[]` = first. No cycles |
+| `branch` | optional `{of: <if step id>, is: "yes"|"no"}`; `of` MUST be in `after` |
+| `timeoutMinutes` | 1 to 10080. Default 30; `wait`, `text`, `iphone`, `replay`: 1440. Ignored on `ask` (it uses `stopAfterHours`). A `wait` that times out ends `done` with `timedOut: true` |
+| `onFail` | `{do: "retry"|"ask"|"stop", goTo?, maxTries}`; default `{do:"stop"}`. `maxTries` 1 to 10, default 3. `goTo` only with `retry`, names this step or an ancestor ("repeat until"). Never `retry` on `text`, `call`, or an `app`/`iphone` step that is not read-only |
+
+### 2.2 Starts
+
+Exactly one `start`. Any definition can also be run by hand, whatever its start.
+
+| `start.kind` | `source` | Other fields |
+|---|---|---|
+| `time` | (none) | `schedule: {type: "once"|"interval"|"cron", expression (max 120), timezone}` |
+| `event` | `allternit` | `event`: `call.ended`, `bot.needs_you`, `bot.message_received`, `bot.run_completed`, `task.failed`, `computer.offline`, `spend.alert`, `reminder.due` |
+| `event` | `app` | `connectorId`, `event` (a connector event name), `filter?` |
+| `event` | `github` | `repo` (`owner/name`), `event`, `label?` |
+| `event` | `webhook` | `triggerId` (server assigned) |
+| `event` | `iphone` | `event`: `alarm_stopped`, `arrived`, `left`, `focus_on`, `message_received`, `app_opened`, `nfc_tag`, `carplay_connected`, `charging`; `detail?` (max 80, shown text only) |
+| `ask` | (none) | `phrase?` (max 80). Covers by hand, Siri or Shortcuts, API call |
+
+- There is no `loop` start. Saved loops and heartbeats keep running and appear in the items list (section 9).
+- `event/iphone`: the person creates the automation once in Apple's Shortcuts app; it runs the "Run a Task or Workflow" action with `source: "shortcuts"`. allternit cannot see or create it. The run records `start: {kind:"event", source:"iphone"}` when the definition's start is `iphone`.
+- Time zones: `timezone` is an IANA name, required for `time`. `cron` and `interval` follow the existing routine scheduler (chrono-tz, its DST and missed-run rules). `once` is RFC 3339 with offset; more than 12 hours late = skipped and reported, as routines do today. Clients default to the person's zone and always send it.
+- Trigger data (`{{start.*}}`) is untrusted text.
+
+### 2.3 Step kinds
+
+| `kind` | Fields (required unless `?`) | Result `steps.<id>.*` |
+|---|---|---|
+| `bot` | `botId`, `instructions` (max 8000), `brain?`, `workdir?`, `outputFields?` (max 10 names) | `text`, plus each output field |
+| `code` | same as `bot` | `text`, plus output fields |
+| `app` | `connectorId`, `tool`, `args` (object, max 32 KiB), `forEach?` | `output`; with `forEach`: `items[]` of `{item, output}` |
+| `command` | `command` (max 4000, no references), `env?` (max 20), `workdir?` | `stdout` (last 16 KiB), `exitCode` |
+| `if` | `decide: "gizzi"|"rule"|"me"`, `question` (max 500), `rule?: {path, op, value?}` (required for `rule`), `brain?` | `answer` `"yes"|"no"` |
+| `all` | `pass: "all"|"any"` | `passed` |
+| `wait` | exactly one of `forSeconds` (60 to 604800) or `event: {type: "reply", ofStep} | {type: "github_checks", repo, ref}` | `timedOut`; reply: `replied`, `replies[]` `{to, text, at}`, `unreplied[]` (the `forEach` items with no reply) |
+| `ask` | `covers[]` (step ids, may be empty for a plain question), `sendBackTo?` (an ancestor), `ifNoAnswer: "wait"|"stop"`, `stopAfterHours` 1 to 168 (default 72), `question?` | `answer: "approved"`, `note?` |
+| `text` | `from: "bot_number"|"my_iphone"|"my_android"`, `botId` (bot_number), exactly one of `to` (E.164 or array, max 25) or `chatId` (my_iphone, my_android), `body` (max 1600; 4000 from own phone), `forEach?` | `status`, `sentAt`; with `forEach` or array: `items[]` `{to, status, sentAt}` |
+| `draft` | `for: "text"|"email"|"post"`, `to` (max 320), `body` (max 8000), `subject?` (email, max 200), `forEach?` | `draftId`, `text`; with `forEach`: `items[]` `{item, draftId, to, text}` |
+| `call` | `fromBot`, `to` (E.164), `purpose` (max 500), `maxMinutes` 1 to 30 (default 5), `tries` 1 or 2 (default 1), `forEach?` (max 10) | `outcome`, `summary`, `followUps[]`, `durationSec`, `tries`; with `forEach`: `items[]` of the same |
+| `iphone` | `app` (`"allternit"` or an app id from the actions list), and exactly one of `action` (with `params?`) or `shortcut` (name, max 80) | `output` |
+| `replay` | `source: "teach"|"phone_skill"`, `skillId`, `inputs?` | `vars`, `log[]`, `receiptHash` |
+| `plan` | `goal` (max 2000), `maxHelpers` 1 to 6 (default 6), `maxMinutes` 1 to 120 (default 30), `botId?`, `brain?` | `plan[]`, `result` |
+
+- `forEach` is one reference to an array, max 50 items (`call`: 10). Inside the step `{{item}}` is the element. An empty array ends the step `done` with `items: []` and needs no approval. Over the max fails with `too_many_items`; nothing is sent.
+- `draft` never calls a send route and never asks. "Send" on a draft in the app opens the normal review.
+- `bot`, `code` and `plan` turns get read-only app tools only. Sending belongs in `text`, `call` or `app` steps. A `command` or `code` step can still reach the network; the approval promise covers `app`, `text`, `call` and `iphone` steps, and docs say so.
+- `plan`: one Gizzi Code session writes its plan first, then runs up to `maxHelpers` helpers.
+- `rule.op`: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `exists`, `empty`. `rule.path` is a reference path without braces.
+
+### 2.4 References
+
+```
+reference = "{{" root ("." key)* "}}"
+root      = "steps." stepId | "inputs." name | "start" | "item"
+key       = [A-Za-z0-9_]+            (a number indexes an array)
+```
+
+- Allowed in string values of: `instructions`, `args` (any depth), `env` values, `question`, `to`, `chatId`, `body`, `subject`, `purpose`, `params`, `inputs`, `goal`, `forEach`. Not allowed anywhere else; never inside `command` (pass through `env`).
+- `steps.<id>` MUST be an ancestor through `after`. For a step covered by an `ask`, every referenced step MUST be an ancestor of that `ask`.
+- A string that is only one reference keeps the value's type. Otherwise values are stringified (objects and arrays as compact JSON). No functions, no filters, no nesting, no second pass over the result.
+- A missing value fails the step with `bad_reference` before anything runs.
+
+### 2.5 Validator
+
+Runs on every save and before every run. Rejects with `invalid_definition` and `details.problems: [{stepId?, field, message}]`. It checks sections 2 to 2.4 and:
+
+- every `text` and `call` step is in the `covers` of exactly one `ask` step that is one of its ancestors (`approval_step_missing`). Clients add that `ask` step ("You say yes") in the same edit that adds a `text` or `call` step, and remove it when its `covers` becomes empty by deleting the last covered step. A plain question `ask` (written with `covers: []`) is never removed automatically;
+- `covers` names only `text`, `call`, `app` or `iphone` steps that come after the `ask`;
+- a `command` string holds no reference.
+
+At run time, an `app` step that is not read-only, and an `iphone` step that section 5 says asks, ask for themselves when no `ask` covers them. When every step an `ask` covers has an empty `forEach`, the `ask` ends `done` without asking. `expiresAt` of an approval is `createdAt` + `stopAfterHours` when `ifNoAnswer` is `stop`, else null.
+
+## 3. Versions
+
+- `PUT` sends the `version` it read. If the stored version differs: `409 stale_version` with `details.current` (the full current definition). Nothing is merged.
+- `DELETE` takes `?version=` with the same rule. Deleting stops future starts and cancels unsent effects of active runs.
+- A run stores a full copy of the definition (`definition`, `definitionVersion`). Later edits never change a run in progress.
+- allternit-api keeps a local copy, writes saves through to the account when signed in, and pulls account changes on reconnect and every 60 seconds. Signed out, definitions are local only. Only the `runsOn` computer fires automatic starts.
+
+## 4. Runs, steps and effects
+
+### 4.1 Run states
+
+`queued`, `running`, `waiting`, `needs_you`, `done`, `failed`, `out_of_tries`, `stopped`. There is no run state `result_unknown`: the step has it, and the run is `needs_you` with `needsYou.reason: "result_unknown"`.
+
+| From | To |
+|---|---|
+| `queued` | `running`, `stopped`, `failed` |
+| `running` | `waiting`, `needs_you`, `done`, `failed`, `out_of_tries`, `stopped` |
+| `waiting` | `running`, `needs_you`, `failed`, `out_of_tries`, `stopped` |
+| `needs_you` | `running`, `waiting`, `failed`, `out_of_tries`, `stopped` |
+| `done`, `failed`, `out_of_tries`, `stopped` | final |
+
+With side-by-side steps the run shows the first that applies: any step `needs_you` or `result_unknown` → `needs_you`; else any `running` → `running`; else `waiting`.
+
+### 4.2 Step states
+
+`pending`, `running`, `waiting`, `needs_you`, `done`, `failed`, `skipped`, `stopped`, `result_unknown`.
+
+| From | To |
+|---|---|
+| `pending` | `running`, `waiting`, `needs_you`, `skipped`, `stopped` |
+| `running` | `waiting`, `needs_you`, `done`, `failed`, `stopped`, `result_unknown` |
+| `waiting` | `running`, `needs_you`, `done`, `failed`, `stopped`, `result_unknown` |
+| `needs_you` | `running`, `waiting`, `done`, `failed`, `stopped` |
+| `result_unknown` | `done` (person: it went out), `failed` (person: it did not), `stopped` |
+| `failed` | `pending` (retry or `goTo`; `tries` +1) |
+| `done` | `pending` (only as part of a `goTo` or send-back loop) |
+| `skipped`, `stopped` | final (`skipped` returns to `pending` inside a loop) |
+
+A step runs if at least one step before it finished and none failed; it is `skipped` if all were skipped or its `branch` was not taken. "Repeat until" = `onFail.goTo` + `maxTries`; when used up the run is `out_of_tries`.
+
+`waiting.reason`: `computer_busy`, `phone_offline`, `desktop_closed`, `timer`, `event`, `call`. `needsYou.reason`: `approval`, `question`, `brain`, `sign_in`, `shortcut_missing`, `open_desktop`, `result_unknown`, `interrupted`, `plan_consent`. Both objects carry `stepId` and `message`; `needsYou` adds `approvalId?`, `waiting` adds `until?`.
+
+### 4.3 Effects and never sending twice
+
+One `flow_effects` row per outside action (per recipient, per call, per app write).
+
+`frozen` → `approved` → `sending` → `sent` | `failed` | `result_unknown`
+
+| From | To | When |
+|---|---|---|
+| `frozen` | `approved` | a person's approval with a matching hash |
+| `frozen` | `cancelled` | reject, send back, stop, delete |
+| `frozen` | `expired` | approval not answered in `stopAfterHours` with `ifNoAnswer: "stop"` |
+| `approved` | `sending` | one atomic update (`UPDATE … WHERE state='approved' AND hash=? AND now < decidedAt+24h`). No row, no send |
+| `approved` | `cancelled`, `expired` | stop/delete; 24 hours after `decidedAt` |
+| `sending` | `approved` | only a failure to connect before anything was sent |
+| `sending` | `sent`, `failed`, `result_unknown` | answer, refusal, or lost contact/crash/timeout |
+| `result_unknown` | `sent`, `failed` | the person says whether it went out (route `resolve-unknown`) |
+
+- `result_unknown` is never repeated for sends, calls or create actions.
+- After `failed`, sending again means a new effect and a new approval.
+- At the send point allternit-api recomputes the action hash from the arguments it is about to use. A mismatch cancels the effect (`approval_changed`).
+
+### 4.4 Restart, stop, limits, test runs
+
+- A test run (`test: true`) performs no send, call, or write outside our own stores. Its approvals carry `test: true`; approving performs nothing. Effects end `cancelled` and their step results carry `simulated: true`. Reads and thinking steps run normally.
+- On start every unfinished run is reopened. Finished work is collected before timeouts apply. An interrupted step restarts by itself only if it has no outside effect and is read-only (`if` rule, `all`, `wait`, read-only `app`/`iphone`); `bot`, `code`, `command`, `plan`, `replay` become `needs_you` `interrupted`. Effects in `sending` become `result_unknown`.
+- Stop aborts live sessions and cancels unsent effects. An effect already `sending` finishes and is recorded. A live call is hung up.
+- A duplicate `Idempotency-Key` returns the first run (200). The same event delivered twice starts one run.
+- A busy computer delays a run (`waiting` `computer_busy`), never fails it.
+- 3 failed runs in a row turn the automation off (`enabled: false`, `pausedReason: "failures"`), as routines do.
+- Over `maxRunsPerDay`: `429 daily_limit`. Each computer keeps 200 runs per automation; the account keeps 50 summaries.
+
+## 5. How the sending and device steps behave
+
+**Approval does not depend on autonomy.** For an effect from an automation the approval in section 6 is always raised, even where autonomy would allow. Autonomy `Block`, "Draft only" (`draft_only`), consent, STOP, carrier registration and rate limits still apply and can only refuse. An approved effect MUST NOT raise a second ask in any other inbox.
+
+**Text, bot number.** `no_consent` (the person never texted or called the number; checked before asking where possible; never retried), `opted_out` (replied STOP; no override), `sms_not_active` (number not registered for US texts).
+
+**Text, own phone.** Existing rules stay: shared chats only, 5 texts per conversation per hour, 4000 characters, one approval per text (one review screen covers the set). The step may wait; the existing 30-minute phone job is created only when the review screen is opened (route `prepare`), or when a queued decision is applied. If the job expires unsent the effect is `failed` `phone_offline` and sending again needs a new review. The `ALLTERNIT_NATIVE_BRIDGE_ENABLED` switch MUST be on by default in this release; no surface hides the option.
+
+**Draft.** Stored by allternit-api (`flow_drafts`). No expiry.
+
+**Call.**
+- The review screen shows who, why, "up to N minutes", "up to 2 tries" when `tries` is 2, and "If a machine answers, it leaves a short message."
+- Approval matches the effect's exact action (bot, number, purpose, minutes, tries), not only the number.
+- Ring limit 60 seconds: enforced by the existing call worker (`services/voice/src/call_worker/call.rs`, `DIAL_TIMEOUT_MS`), which hangs up and sends `call.ended {answered:false, reason:"no_answer"}`. allternit-api builds nothing for this.
+- allternit-api hangs up `maxMinutes` after the answer with the existing `hangup` control. If no `call.ended` arrives within `maxMinutes` + 3 minutes of dialing, the effect is `result_unknown`.
+- `outcome` mapping, first match: `call.voicemail.detected` → `voicemail`; `call.ended` `answered:false` → `no_answer`; `reason` `voice_engine_error` or `failed` → `failed`; `reason` `lost` → `unknown`; else `answered`. `declined` is reserved; today's worker reports a declined call as `no_answer`.
+- Second try: only after `no_answer`, 2 minutes later, under the same yes and inside its 24 hours. Never after `voicemail`, `failed`, `unknown`.
+- The step then waits up to 3 minutes for `call.summary`; without it `summary` is `""` and the step is `done`. All outcomes except `failed` and `unknown` end the step `done`; an `if` step branches on `outcome`.
+
+**iPhone action.** Runs through `phone.actions.run` / `phone.shortcuts.run` under the existing phone guard. The phone must be unlocked with Allternit open, else `waiting` `phone_offline` ("Open Allternit on your iPhone") until the timeout, then `onFail`.
+- 25 of the 29 built-in actions are allowed. `messages.send`, `mail.send`, `phone.call`, `facetime.call` are refused at validation (`send_type_not_allowed`).
+- Third-party app actions of kind `send` and the person's own shortcuts ask every time. Actions of kind `read` or `open` do not ask. All others follow the phone guard: they ask when it would hold, and count as not read-only for retry and unknown results.
+- Missing shortcut → `needs_you` `shortcut_missing` with an add button. Lost contact after dispatch of a non-read action → `result_unknown`.
+
+**Replay.** `teach` runs in the Desktop window through a replay job. With Desktop closed, a bot may replay it only if no recorded step is marked unsafe; otherwise `waiting` `desktop_closed`, "Open Allternit Desktop". A skill's "run unsafe steps without asking" setting is ignored: an unsafe step raises an approval (`kind: "app"`, `connectorId: "replay"`). `phone_skill` uses the phone skill replay. Every replay writes a step log and `receiptHash`.
+
+## 6. Approvals
+
+### 6.1 Detail payload
+
+Returned in full by the detail route only; nothing on a review screen is ever cut short. Lists carry `{id, automationName, title, counts, createdAt, state}` and no hash, so a list row cannot approve.
+
+| Field | Meaning |
+|---|---|
+| `id`, `runId`, `automationId`, `automationName`, `definitionVersion`, `runtimeId` | identity |
+| `stepId` | the `ask` step, or the step asking for itself |
+| `state` | `pending`, `approved`, `rejected`, `sent_back`, `expired`, `cancelled` |
+| `test` | true = nothing will be sent |
+| `title` | e.g. "Send 3 texts" |
+| `items[]` | `{effectId, stepId, kind: "text"|"call"|"app", display: {fromLabel, recipients: [{name?, address}]}, action, actionHash}` |
+| `notices[]` | exact lines to show above the buttons (6.2) |
+| `hash` | section 6.3 |
+| `createdAt`, `expiresAt` (null while waiting), `decidedAt?`, `validUntil?` (= `decidedAt` + 24 h), `note?`, `canSendBack` |
+
+`action` is exactly what will be done:
+
+- text: `{type:"text", from, numberId|phoneId, to|chatId, body}`
+- call: `{type:"call", botId, numberId, to, purpose, maxMinutes, tries}`
+- app (email, post, other writes, iPhone, replay): `{type:"app", connectorId, tool, args}`
+
+Every `recipients[].address` and the full `body`, `subject` or `args` MUST be on screen (scrolling is fine, "and 2 more" is not).
+
+### 6.2 Required wording
+
+- Any approval with a send: `"If your computer is off, this yes is kept for 24 hours and it still goes out."`
+- A call with `tries: 2`: `"Up to 2 tries. The second only if nobody answers."`
+- Any call: `"If a machine answers, it leaves a short message."`
+
+The server puts them in `notices[]`; clients show them as received, above Approve.
+
+### 6.3 Hash
+
+`canonical(x)` = JSON with object keys sorted by code point, no spaces, UTF-8, strings escaped only where JSON requires (`"`, `\`, control characters), no `\/`, non-ASCII left as is (RFC 8785). Integers only in hashed data; a non-integer number inside app `args` is encoded in RFC 8785 number form.
+
+```
+actionHash = "sha256:" + hex(sha256(canonical(action)))
+hash       = "sha256:" + hex(sha256(canonical({"v":1,"approvalId":id,"runId":runId,
+               "items":[{"effectId":…,"stepId":…,"actionHash":…}, …in items order]})))
+```
+
+Only allternit-api computes hashes. cloud-api signs and clients echo them unchanged.
+
+### 6.4 Decision
+
+`{decision: "approve"|"reject"|"send_back", hash, note?}`. `note` max 2000, required for `send_back`, which needs `canSendBack`.
+
+- All or nothing: one decision covers all items.
+- `approve` moves each effect `frozen` → `approved` with `decidedAt`.
+- `send_back` cancels the frozen effects, passes `note` to `sendBackTo`, uses one try of it; the next approval is new.
+- `reject` cancels and stops the run.
+- Same decision again on a resolved approval returns it (200). A different one: `409 already_resolved`. Wrong hash: `409 approval_changed`.
+- **Who may decide:** a proven person's session only (`authority::adapters::gate` returning `Person`, in every kernel mode; `Unproven` is refused). Kernel-style Desktop presence proof applies on Desktop. API keys, agent credentials, bot turns, runs, channel replies, notifications, widgets, Siri and Shortcuts get `403 forbidden_caller`. A notification or voice surface may only open the review screen; it MAY offer Don't send (`reject`) only for a signed-in person.
+- Every automation approval (also email, post, app) is decided from this detail screen.
+
+### 6.5 Queued decision (computer off)
+
+`POST /api/v1/account-automations/approvals/:id/decision` (person's account session only). cloud-api checks `hash` against the reported approval, stores one decision per approval and signs it (EdDSA, same JWKS key as data-plane tokens, header `typ: "allternit-decision+jwt"`):
+
+```
+{iss, sub (user id), aud (runtimeId), typ: "allternit.automation.decision.v1",
+ jti (dec_…), approvalId, runId, hash, decision, note, iat, exp = iat + 86400}
+```
+
+- It is **not** the data-plane token in `auth_dp_jwt.rs`: it has no `scope` claim, so that verifier cannot accept it, and the decision verifier rejects any token without this `typ`.
+- The computer pulls it, verifies signature, `typ`, `aud` = itself, `sub` = its paired owner, `exp`, and recomputes every `actionHash` from the frozen effects and the `hash`. It inserts `jti` into `flow_consumed_decisions` (primary key) in the same transaction that resolves the approval. A second use does nothing.
+- `validUntil` = `iat` + 24 h; `approved` → `sending` uses the earlier time. Past it: `expired`, ask again.
+- Result is reported back: `applied`, `expired`, `refused_hash`, `refused_state`.
+
+## 7. Brains and plans
+
+- `brain` = `provider/model`. Steps that think: `bot`, `code`, `plan`, `if` with `decide:"gizzi"`.
+- Plan brains (vendor's own program on that computer, or `chatgpt/…`) are allowed for automatic runs only on the person's own or cloud computer, after the person accepted the disclosure for that vendor. Not accepted: `needs_you` `plan_consent` (saving: `403 plan_consent_required`).
+- `plan/…`, `copilot/…` (`copilot-plan/…`) and `linked/claude/…` (`claude-org/…`) go through our servers and stay chat only: `422 brain_chat_only`.
+- Disclosure, three lines: "Allternit sets up the task. Your {plan} runs it, on your computer." / "Every run counts toward your plan's limits." / "{vendor} has its own rules for automatic use. It can limit or close your account. That risk is yours." Buttons: "I understand, use my plan", "Use Allternit Cloud".
+- `flows/draft` MUST NOT run with a plan model on its own. Only a person's Create tap (`person_turn`) may use one.
+
+| Situation | Behaviour |
+|---|---|
+| No brain | Definitions save and edit; runs without thinking steps work; words-to-definition and runs with thinking steps: `needs_you` `brain` / `409 no_brain`. Clients offer a form instead of the text box |
+| No computer | Create, edit, turn on or off (applies on reconnect), read recent run summaries, answer an approval (queued 24 h). Run now: `503 computer_offline`. No live view, no words-to-definition. Webhooks queue as today |
+| Neither | As "No computer". Note to show: "No computer connected. You can set things up now. They start when one connects." |
+
+## 8. Which tasks remain routines
+
+Stays a routine: exactly one bot step, start `time` (or by hand only), and a computer reachable at save. Created, edited and run through the existing `/api/v1/automation/routines`. All existing routines stay as they are.
+
+Everything else is an automation record: two or more steps, any `event` start, any other step kind, or no computer connected. Adding a step to a routine calls `flows/from-routine/:id`: it creates the record with `migratedFrom`, pauses the routine with `metadata.movedTo: <atm id>` in one transaction, and the items list shows only the new record. A moved routine MUST NOT run again while `movedTo` is set.
+
+## 9. Items list
+
+`GET /api/v1/automation/items?cursor=&limit=` (default 200, max 500). One list for All, Tasks, Workflows, calendar and graph.
+
+| Field | Rules |
+|---|---|
+| `id` | `flow:<atm id>`, `routine:<id>`, `loop:<id>`, `goal:<id>` |
+| `source` | `flow`, `routine`, `loop`, `goal` |
+| `kind` | `task` (one step; an `ask` step added for a text or call does not count), `workflow`, `goal` |
+| `subtype` | `heartbeat` when `config.kind = "heartbeat"` (routine or loop), else null |
+| `name`, `summary` | |
+| `start` | as 2.2; null for goals. Old loops and heartbeats: `{kind:"time", schedule}` |
+| `repeats` | true for every routine/loop/heartbeat with a recurring schedule, and recurring flows |
+| `nextRunAt` | null if none |
+| `dueDate` | goals only: `target_date` as `YYYY-MM-DD`; goals without one are omitted from the calendar, not the list |
+| `progress` | goals only, 0 to 100 |
+| `enabled` | |
+| `status` | `off`, `on`, `running`, `waiting`, `needs_you`, `done` (goals, finished one-shots) |
+| `lastRun` | `{id, state, at}` or null |
+| `runsOn`, `brain`, `stepCount` | `stepCount` counts non-`ask` steps |
+
+Goals are read-only here (made with `/goal` in Gizzi Code). Loops are edited through the existing loop routes.
+
+## 10. Routes
+
+Auth words: **person** = proven person session; **user** = the signed-in owner, including agent credentials and Gizzi Code; **device** = the paired computer's token; **key** = API key with scope `automations`. All are scoped to the owner; another owner's id is `404 not_found`.
+
+### 10.1 allternit-api (prefix `/api/v1/automation`)
+
+| Route | Auth | Request → response |
+|---|---|---|
+| `GET /items` | user | → `{items[], nextCursor}` |
+| `GET /flows` | user | → `{automations:[{definition, updatedAt}]}` |
+| `POST /flows` | user | `{definition}` (no id/version) → 201 `{definition}` |
+| `GET /flows/:id` | user | → `{definition, updatedAt, lastRun}` |
+| `PUT /flows/:id` | user | `{definition}` with `version` → `{definition}` |
+| `DELETE /flows/:id?version=` | user | → 204 |
+| `POST /flows/from-routine/:routineId` | user | `{}` → 201 `{definition}` |
+| `POST /flows/validate` | user | `{definition}` → `{ok, problems[]}` |
+| `POST /flows/draft` | person | `{words, current?: definition, brain?}` → `{definition, changes[] (plain lines), problems[]}`; never saves. One repair attempt, then `422 draft_failed` |
+| `POST /flows/:id/run` | user | header `Idempotency-Key` (required, max 128); `{inputs?, text? (max 2000, → inputs.text), source: "hand"|"shortcuts"|"api", test?}` → 201 `{run}` (200 on replay) |
+| `GET /flows/:id/runs?limit=` | user | → `{runs: RunSummary[]}` |
+| `GET /runs?state=` | user | → `{runs: RunSummary[]}` |
+| `GET /runs/:runId` | user | → `{run}` |
+| `POST /runs/:runId/stop` | user | → `{run}` |
+| `POST /runs/:runId/steps/:stepId/retry` | user | → `{run}`; refused for `result_unknown` sends (`409 not_retryable`) |
+| `POST /runs/:runId/steps/:stepId/resolve-unknown` | person | `{wentOut: bool}` → `{run}` |
+| `POST /runs/:runId/steps/:stepId/answer` | person | `{answer: "yes"|"no"}` (`if` with `decide:"me"`) → `{run}` |
+| `GET /approvals?state=` | user | → `{approvals: ApprovalSummary[]}` |
+| `GET /approvals/:id` | person | → `{approval}` |
+| `POST /approvals/:id/prepare` | person | review screen opened; creates own-phone jobs → `{approval}` |
+| `POST /approvals/:id/decision` | person | 6.4 → `{approval}` |
+| `GET /replay-jobs?state=pending` | user (Desktop) | → `{jobs:[{id, runId, stepId, skillId, inputs, state}]}` |
+| `POST /replay-jobs/:id/claim` | user (Desktop) | `{deviceId}` → `{job, leaseUntil}`; second claim `409 already_claimed` |
+| `POST /replay-jobs/:id/steps` | claimer | `{index, action, ok, detail?, unsafe}` → 204 |
+| `POST /replay-jobs/:id/result` | claimer | `{ok, vars?, receiptHash, error?}` → `{job}` |
+
+The account routes of 10.2 marked "also local" are served by allternit-api from its local copy under the same paths. `/api/v1/workflows*` is unchanged and `/workflows/:id/execute` keeps returning 410.
+
+`RunSummary` = `{id, automationId, automationName, definitionVersion, state, test, start:{kind,source?}, runsOn, createdAt, startedAt, endedAt, needsYou?, waiting?, error?}`. `run` = RunSummary + `{definition, inputs, steps:[{stepId, state, tries, startedAt, endedAt, result, error:{code,message}?}], effects:[{effectId, stepId, state}]}`.
+
+### 10.2 cloud-api
+
+| Route | Auth | Request → response |
+|---|---|---|
+| `GET, POST /api/v1/account-automations` (also local) | person, device | as `/flows` |
+| `GET, PUT, DELETE /api/v1/account-automations/:id` (also local) | person, device | as `/flows/:id` |
+| `GET /api/v1/account-automations/:id/runs` | person | → last 50 RunSummary |
+| `POST /api/v1/account-automations/:id/run` | person | relayed to `runsOn`; same body and header; `503 computer_offline`, `504 computer_timeout` |
+| `POST /api/v1/account-automations/runs/report` | device | `{runs: RunSummary[] (max 100)}` → 204 |
+| `POST /api/v1/account-automations/approvals/report` | device | `{approvals: approval[]}` (full detail) → 204 |
+| `GET /api/v1/account-automations/approvals[/:id]` | person | → list / `{approval}` |
+| `POST /api/v1/account-automations/approvals/:id/decision` | person | 6.4 → 202 `{approval, queued: {jti, validUntil}}` |
+| `GET /api/v1/account-automations/decisions` | device | → `{decisions:[{token}]}` for this runtime |
+| `POST /api/v1/account-automations/decisions/:jti/result` | device | `{result}` → 204 |
+| `GET, PUT /api/v1/account-automations/plan-consents` | person (device: GET) | `{vendor, accepted}` → `{consents:[{vendor, acceptedAt}]}` |
+| `GET /v1/automations` | key | → `{data:[{id, name, enabled}], has_more}` |
+| `POST /v1/automations/:id/run` | key | header `Idempotency-Key`; `{inputs?, text?}` → 202 `{id (run), state}`; relayed; `503 computer_offline` |
+| `GET /v1/automations/:id/runs`, `GET /v1/automations/runs/:runId` | key | → RunSummary with step states, no approval detail, no message text |
+
+A key can start and read runs. It can never create, edit or approve. `automations` is added to `PLATFORM_SCOPES` and `RESOURCE_SCOPES` (platform.allternit.com shows it). Clients on a computer call 10.1; phones and web call 10.1 through the existing relay when the computer is connected and 10.2 when not.
+
+A run cannot create or edit tasks: create/update/run calls from an automation turn get `403 not_from_a_run`.
+
+## 11. Events
+
+On the existing `GET /api/v1/events/stream`, live-only named events (after reconnect, read `/runs` and `/approvals`):
+
+| Event | Data |
+|---|---|
+| `automation.changed` | `{id, version, deleted}` |
+| `automation.run.changed` | `{run: RunSummary}` |
+| `automation.step.changed` | `{runId, step}` |
+| `automation.approval.requested` | `{approvalId, runId, title}` |
+| `automation.approval.resolved` | `{approvalId, runId, state}` |
+
+Approval requested/resolved also write the ledger rows that drive push (`approval.requested` / `approval.resolved`), with title only and no message text. Needs-you inbox rows are `{kind:"automation_approval", id, title, approvalId, actions:["review","reject"]}` with no approve action.
+
+## 12. Storage (additive only; recheck numbers before push)
+
+**allternit-api V351** (V350 belongs to another lane):
+
+| Table / change | Columns |
+|---|---|
+| `flow_definitions` | `id` PK, `owner`, `version`, `definition` JSON, `enabled`, `runs_on`, `paused_reason`, `consecutive_failures`, `next_run_at`, `updated_at`, `deleted_at` |
+| `flow_runs` | `id` PK, `owner`, `automation_id`, `definition_version`, `definition` JSON, `state`, `test`, `start` JSON, `inputs` JSON, `idempotency_key` (unique with owner, automation), `needs_you` JSON, `waiting` JSON, `error` JSON, `created_at`, `started_at`, `ended_at` |
+| `flow_steps` | (`run_id`, `step_id`) PK, `state`, `tries`, `result` JSON, `error` JSON, `started_at`, `ended_at` |
+| `flow_approvals` | `id` PK, `owner`, `run_id`, `step_id`, `state`, `hash`, `detail` JSON, `created_at`, `expires_at`, `decided_at`, `decided_via`, `note` |
+| `flow_effects` | `id` PK, `run_id`, `step_id`, `item_index`, `approval_id`, `state`, `action` JSON, `action_hash`, `external_ref`, `tries`, `updated_at` |
+| `flow_consumed_decisions` | `jti` PK, `approval_id`, `result`, `at` |
+| `flow_drafts` | `id` PK, `owner`, `run_id`, `step_id`, `kind`, `recipient`, `subject`, `body`, `created_at` |
+| `flow_cache` | (`owner`, `key`) PK, `value` JSON, `updated_at` |
+| `webhook_triggers`, `mcp_event_rules` | add nullable `automation_id` |
+
+**cloud-api migrations_pg 209:** `account_automations` (`id`, `user_id`, `version`, `definition` jsonb, `updated_at`, `deleted_at`), `account_automation_versions` (`automation_id`, `version`, `definition`, `created_at`), `account_automation_runs` (`run_id`, `automation_id`, `user_id`, `runtime_id`, `summary` jsonb, `created_at`; last 50), `automation_queued_decisions` (`jti` PK, `approval_id` unique, `user_id`, `runtime_id`, `token`, `approval` jsonb snapshot, `exp`, `result`), `automation_approval_snapshots` (`approval_id` PK, `user_id`, `runtime_id`, `detail` jsonb, `state`, `updated_at`), `automation_plan_consents` (`user_id`, `vendor`, `accepted_at`). Account erase deletes all of them.
+
+## 13. Error codes
+
+| Code | HTTP | Message |
+|---|---|---|
+| `usage` | 400 | That request is missing something. |
+| `invalid_definition` | 422 | Some steps need fixing before this can be saved. |
+| `approval_step_missing` | 422 | A text or call needs a "You say yes" step before it. |
+| `send_type_not_allowed` | 422 | Use a text, call or email step to send. |
+| `draft_failed` | 422 | I couldn't turn that into steps. Say it another way, or add the steps by hand. |
+| `brain_chat_only` | 422 | This plan works in chat only. Pick another brain for tasks. |
+| `bad_reference` | 422 | A step is asking for something an earlier step didn't give. |
+| `too_many_items` | 422 | That's more than 50 items. Nothing was sent. |
+| `plan_consent_required` | 403 | Read and accept how your plan is used first. |
+| `forbidden_caller` | 403 | Approve it yourself in the Allternit app. |
+| `not_from_a_run` | 403 | A running task can't create or change tasks. |
+| `not_found` | 404 | That task or run isn't there. |
+| `stale_version` | 409 | This changed somewhere else. Reload and try again. |
+| `approval_changed` | 409 | This changed since you saw it. Review it again. |
+| `already_resolved` | 409 | This was already answered. |
+| `already_claimed` | 409 | Another computer is already doing this. |
+| `not_retryable` | 409 | This may already have gone out, so it can't be sent again. |
+| `no_brain` | 409 | Connect a brain to do this. |
+| `approval_expired` | 410 | That yes is more than 24 hours old. Review it again. |
+| `daily_limit` | 429 | This has run as often as it can today. |
+| `computer_offline` | 503 | Your computer is off. Turn it on and try again. |
+| `computer_timeout` | 504 | Your computer didn't answer. Check the run before trying again. |
+| `no_consent` | 422 | This person hasn't texted or called that number yet. |
+| `opted_out` | 422 | This person replied STOP. Nothing was sent. |
+| `sms_not_active` | 422 | This number isn't registered for US texts yet. |
+| `draft_only` | 403 | This bot can only draft. The draft is saved. |
+| `phone_offline` | 409 | Open Allternit on your iPhone. |
+| `shortcut_missing` | 409 | Add this shortcut to your iPhone first. |
+| `result_unknown` | 409 | We lost contact, so we can't tell if it happened. Check before doing it again. |
+
+`bad_reference`, `too_many_items` and the codes from `no_consent` down also appear as step `error.code`.
+
+## 14. Older versions
+
+A runtime without this feature answers `GET /api/v1/automation/items` with 404 or 405 **without** an `error.code` body. Clients then show "Update Allternit on your computer", keep listing routines, loops and goals through the existing routes, and hide New workflow. A 404 **with** `error.code: "not_found"` means the object is gone. An older cloud-api (404 on `/api/v1/account-automations`) hides account features the same way. Older apps show routines but not new records.
+
+## 15. Surfaces
+
+- Gizzi Code: `gizzi tasks` (`list`, `show`, `run`, `stop`, `runs`) and `/automations`; `gizzi workflows` keeps its Factory meaning. gizzi's HTTP server already mounts `/automations`; no clash with the slash command. The approval view prints every recipient and full text. TO CONFIRM (owner step G1): whether the terminal session passes the person proof; if not, it shows the full review and says "Approve it in the Allternit app".
+- iOS: action "Run a Task or Workflow" (parameters: task, optional text) takes the Run a Routine phrase slot; the old action keeps working.
+- Actions list: one JSON file feeds iOS, web, Gizzi and docs, with two lists (actions Allternit gives Shortcuts; iPhone actions a step can use). No status field is rendered anywhere.
+
+## 16. Where existing code differs
+
+| Today | Change |
+|---|---|
+| Call approval matches only `call:{to}` (`phone_outbound.rs`) and is consumed per number | Automation calls match the effect's action hash; the autonomy ask is not raised again |
+| Autonomy levels can allow a text or call without asking | Automation sends always raise section 6 |
+| Old `gateway::text_hold` returns `REVIEW_REQUIRED` for held texts | Automation approvals use their own routes |
+| Kernel relay: 32 KiB body, 280-character summary, 100 rows | Not used for automation approvals |
+| Data-plane token: 600 s, no action hash, no replay store | Separate decision token (6.5) |
+| `adapters::gate` lets `Unproven` pass outside enforce mode | Automation decisions require `Person` |
+| Native bridge off unless env switch is set | On by default |
+| Old `workflows` / `workflow_executions` tables (V1) and routes | Untouched |
+| Outbound ring limit | Already 60 s in the call worker; nothing new |
+
+## 17. To confirm
+
+- TO CONFIRM (owner step B4): for bot-number calls the `room` returned by `/phone/calls/outbound` equals the `callId` in `call.ended` (`phone_outbound.rs` assumes it), and one real unanswered call reports `no_answer`.
+- TO CONFIRM (owner step B4): how allternit-api sends the `hangup` control for a call it placed.
+- TO CONFIRM (owner step B4): own-Android texts go through the same `phone-messages` jobs as iPhone.
+- TO CONFIRM (owner step G1): terminal person proof (section 15).
+- TO CONFIRM (owner step B7): which credential the paired computer already uses toward cloud-api for the `device` routes.
+- TO CONFIRM (owner step B9): the provider ids for a vendor's own program on the computer.
+- TO CONFIRM (owner step I3): input types and Team IDs for app shortcuts; how the 11 apps with no App Intent are reached.
+
+## Choices made here
+
+1. Step field is `kind` (the step file carries over from the draft); start is `start.kind`.
+2. References are `{{steps.id.field}}`, no functions.
+3. `forEach` is allowed on `app`, `text`, `draft`, `call`; `wait` reply returns `unreplied[]` so "call only who did not reply" needs no new step kind.
+4. `result_unknown` is a step state only; the run is `needs_you`.
+5. Added tables `flow_definitions`, `flow_approvals`, `flow_consumed_decisions`, `automation_approval_snapshots`, so automation approvals do not reuse the kernel or gateway approval tables.
+6. Email, post and app approvals also happen only on the detail screen (list rows carry no hash).
+7. Own-phone jobs are created by `prepare` (review opened), per the plan.
+8. A machine answering gets the worker's existing short message; no per-step voicemail setting.
+9. Second call try is 2 minutes after the first.
+10. `declined` is reserved and not produced today.
+11. Third-party app `send` intents on iPhone are allowed but ask every time; only the four built-in send actions are refused.
+12. Siri/Shortcuts and iPhone automations share one client source (`shortcuts`); the definition's start decides the label.
+13. Manual run is always available, so `ask` is only the "no automatic start" case.
