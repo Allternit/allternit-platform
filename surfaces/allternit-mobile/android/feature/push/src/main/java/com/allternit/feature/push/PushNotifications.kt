@@ -160,6 +160,7 @@ object PushNotifications {
                 putExtra(NotificationActionReceiver.EXTRA_TAG, tag)
                 putExtra(NotificationActionReceiver.EXTRA_TITLE, title)
                 data.forEach { (k, v) -> if (k in PASSED_KEYS) putExtra("data.$k", v) }
+                if (approvesInline(data)) putExtra("data.approveInline", "true")
             }
             // A reply needs a mutable PendingIntent (the system adds the typed text); the rest stay immutable.
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (reply != null) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE)
@@ -199,8 +200,8 @@ object PushNotifications {
             // MCP app events (C6): Approve needs the phone unlocked (API 31+), Deny runs from the lock screen like iOS.
             McpEventPush.MCP_EVENT, McpEventPush.MCP_WATCH -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
             McpEventPush.MCP_EVENT_APPROVAL -> listOf(background(ACTION_APPROVE, "Approve"), background(ACTION_DENY, "Deny", authRequired = false))
-            APPROVAL_INLINE -> listOf(background(ACTION_APPROVE, "Approve"), background(ACTION_DENY, "Deny"), background(ACTION_REPLY, "Reply", "Message the bot"))
-            APPROVAL_REVIEW -> listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Deny"), background(ACTION_REPLY, "Reply", "Message the bot"))
+            APPROVAL_INLINE, APPROVAL_REVIEW -> if (category == APPROVAL_INLINE && approvesInline(data)) listOf(background(ACTION_APPROVE, "Approve"), background(ACTION_DENY, "Deny"), background(ACTION_REPLY, "Reply", "Message the bot"))
+            else listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Deny"), background(ACTION_REPLY, "Reply", "Message the bot"))
             BOT_REPLY -> listOfNotNull(background(ACTION_REPLY, "Reply", "Message the bot"), foreground(ACTION_OPEN, "Open"))
             AGENT_MESSAGE -> listOfNotNull(background(ACTION_REPLY, "Reply", "Reply to your agent"), foreground(ACTION_OPEN, "Open"))
             RUN_DONE, COMPUTER_ALERT -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
@@ -215,8 +216,16 @@ object PushNotifications {
     /** A push for an outside app asking for Messages (`subkind` or `kind` messages_access). */
     fun isMessagesAccess(data: Map<String, String>): Boolean = data["subkind"] == "messages_access" || data["kind"] == "messages_access"
 
+    /** Approve may be offered only when the computer said `approveInline: true`; missing means no (docs/contracts/CONTRACT-need-you.md section 1). */
+    fun approvesInline(data: Map<String, String>): Boolean {
+        if (isTextHold(data) || isMessagesAccess(data)) return false
+        // A push carries it only inside its `data` JSON; the buttons pass it on as a plain key.
+        return data["approveInline"] == "true" ||
+            runCatching { org.json.JSONObject(data["data"].orEmpty()).opt("approveInline") == true }.getOrDefault(false)
+    }
+
     /** The data keys a button needs (iOS reads them from `userInfo["data"]`). */
-    val PASSED_KEYS = setOf("inboxId", "contentHash", "runtimeId", "sessionId", "threadSessionId", "url", "event", "botId", "computerId",
+    val PASSED_KEYS = setOf("inboxId", "contentHash", "approveInline", "runtimeId", "sessionId", "threadSessionId", "url", "event", "botId", "computerId",
         "run_id", "computer_id", "approval_id", "approval_kind", "kind", "subkind", "requestId",
         // MCP event approvals: the run call needs the category, connector and subscription; runtime_id is the push's own computer.
         "category", "connector", "subscription_id", "runtime_id",

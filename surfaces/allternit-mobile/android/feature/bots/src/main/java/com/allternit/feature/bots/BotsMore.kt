@@ -190,7 +190,7 @@ private fun Tag(label: String, color: androidx.compose.ui.graphics.Color) =
  * What a person must read before a bot's text, call or email goes out (docs/contracts/CONTRACT-need-you.md section 2).
  * [review] null: the whole message is not on file, so it can only be denied; [unavailable] says why.
  */
-internal data class SendReview(val contentHash: String?, val review: JsonObject?, val unavailable: String?) {
+data class SendReview(val contentHash: String?, val review: JsonObject?, val unavailable: String?) {
     /** Off when any part a person must read can't be read here. */
     val canApprove: Boolean get() = review?.str("body") != null && review["recipients"] is kotlinx.serialization.json.JsonArray && !contentHash.isNullOrEmpty()
 }
@@ -217,7 +217,7 @@ private suspend fun loadHeldEmail(backend: ChatBackend, id: String): HeldEmail =
 
 /** Everything the person approves: every recipient, the whole body, the HTML as source text, and each file by name. */
 @Composable
-internal fun SendReviewBody(review: JsonObject) {
+fun SendReviewBody(review: JsonObject) {
     val c = AllternitTheme.colors
     val context = androidx.compose.ui.platform.LocalContext.current
     @Composable fun part(label: String, value: String, mono: Boolean = false) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
