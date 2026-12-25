@@ -3,6 +3,7 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
 import {
+  outlookCalendarScopes,
   outlookProviderScopes,
   outlookReadScopes,
   outlookSendScopes,
@@ -137,6 +138,59 @@ const listFoldersOutput = s.object(
   },
   { required: ["mailFolders", "nextLink"], description: "Outlook mail folder list response." },
 );
+// Calendar shapes match googlecalendar/actions.ts, so a caller can treat both calendars alike.
+const rfc3339 = s.string({ format: "date-time", description: "RFC 3339 timestamp with an offset or Z." });
+const calendarId = nonEmptyString("Outlook calendar ID, or primary for the default calendar.");
+const eventId = nonEmptyString("Outlook event ID.");
+const eventDateTime = s.object(
+  {
+    date: s.date("All-day event date in YYYY-MM-DD format. The end date is exclusive."),
+    dateTime: rfc3339,
+    timeZone: nonEmptyString("IANA time zone of the event time."),
+  },
+  { description: "Event date (all-day) or date-time." },
+);
+const attendee = s.object(
+  {
+    email: nonEmptyString("Attendee email address."),
+    displayName: s.string({ description: "Attendee display name." }),
+    optional: s.boolean({ description: "Whether attendance is optional." }),
+    resource: s.boolean({ description: "Whether the attendee represents a resource." }),
+    responseStatus: s.string({ description: "Attendee response status. Ignored when writing." }),
+  },
+  { required: ["email"], description: "Event attendee." },
+);
+const eventWriteFields = {
+  summary: s.string({ description: "Event title." }),
+  description: s.string({ description: "Event description as plain text." }),
+  location: s.string({ description: "Event location." }),
+  start: eventDateTime,
+  end: eventDateTime,
+  attendees: s.array(attendee, { description: "Event attendees. Outlook emails them. Replaces the current list." }),
+  visibility: s.stringEnum(["default", "public", "private", "confidential"], { description: "Event visibility." }),
+  transparency: s.stringEnum(["opaque", "transparent"], { description: "Whether the event blocks time." }),
+};
+const eventOutputFields = {
+  id: eventId,
+  status: s.stringEnum(["confirmed", "tentative", "cancelled"], { description: "Event status." }),
+  summary: s.string({ description: "Event title." }),
+  description: s.string({ description: "Event description as plain text." }),
+  location: s.string({ description: "Event location." }),
+  htmlLink: s.string({ description: "Outlook web URL." }),
+  created: s.string({ description: "Creation timestamp." }),
+  updated: s.string({ description: "Update timestamp." }),
+  start: eventDateTime,
+  end: eventDateTime,
+  organizer: rawObject,
+  attendees: s.array(attendee, { description: "Event attendees." }),
+  recurringEventId: s.string({ description: "Series ID when the event is an occurrence of a recurring event." }),
+  originalStartTime: eventDateTime,
+  iCalUID: s.string({ description: "iCalendar UID." }),
+  visibility: s.string({ description: "Event visibility." }),
+  transparency: s.string({ description: "Whether the event blocks time." }),
+  conferenceData: rawObject,
+};
+const eventOutput = s.looseObject(eventOutputFields, { required: ["id", "status"], description: "Outlook event." });
 const actions: OutlookActionSource[] = [
   action(
     "get_profile",
@@ -314,6 +368,86 @@ const actions: OutlookActionSource[] = [
       workingHours: rawObject,
     }),
     mailboxSettings,
+  ),
+  action(
+    "list_events_all_calendars",
+    "List Outlook events in a date range across all calendars. Recurring events come back as their occurrences in the range.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input(
+      {
+        calendarIds: s.array(calendarId, { minItems: 1, description: "Calendars to query. Omit for all calendars." }),
+        timeMin: rfc3339,
+        timeMax: rfc3339,
+        timeZone: s.string({ description: "IANA time zone for the returned times. Default UTC." }),
+        singleEvents: s.literal(true, { description: "Recurring events are always expanded." }),
+        maxResultsPerCalendar: s.integer({
+          minimum: 1,
+          maximum: 1000,
+          description: "Maximum events per calendar. Default 250.",
+        }),
+      },
+      ["timeMin", "timeMax"],
+    ),
+    s.object(
+      {
+        events: s.array(s.looseObject({ ...eventOutputFields, sourceCalendar: rawObject }), {
+          description: "Aggregated events, by start.",
+        }),
+        summaryView: s.array(rawObject, { description: "Short form of each event." }),
+        calendarsQueried: s.array(rawObject, { description: "Calendars that were queried." }),
+        errorsByCalendar: s.record(rawObject, { description: "Errors keyed by calendar ID." }),
+      },
+      {
+        required: ["events", "summaryView", "calendarsQueried", "errorsByCalendar"],
+        description: "Aggregated calendar events.",
+      },
+    ),
+  ),
+  action(
+    "get_event",
+    "Get one Outlook calendar event, including its attendees.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input({ calendarId, eventId }, ["calendarId", "eventId"]),
+    eventOutput,
+  ),
+  action(
+    "create_event",
+    "Create an Outlook calendar event. When it has attendees, Outlook emails them an invitation.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input(
+      {
+        calendarId,
+        event: s.object(eventWriteFields, { required: ["start", "end"], description: "Event creation payload." }),
+      },
+      ["calendarId", "event"],
+    ),
+    eventOutput,
+  ),
+  action(
+    "patch_event",
+    "Change fields of an Outlook calendar event; omitted fields stay as they are. When the event has attendees, Outlook can email them an update.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input(
+      {
+        calendarId,
+        eventId,
+        event: s.object(eventWriteFields, { description: "Fields to change. Give start and end together." }),
+      },
+      ["calendarId", "eventId", "event"],
+    ),
+    eventOutput,
+  ),
+  action(
+    "delete_event",
+    "Delete an Outlook calendar event. When it is a meeting you organize, Outlook emails the attendees a cancellation.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input({ calendarId, eventId }, ["calendarId", "eventId"]),
+    success,
   ),
 ];
 
