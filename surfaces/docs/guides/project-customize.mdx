@@ -1,57 +1,46 @@
 ---
 title: Customize a project
-description: Keep your project folder, dashboard and pad while changing their appearance in a workspace pane.
+description: Change a project's dashboard, cover and wallpaper in the Customize panel.
 ---
 
-<Warning>
-This guide describes the Unified Projects changes under implementation review. They are not yet available in a released app.
-</Warning>
+<Note>You see this in the releases of the app and the web that include the Customize panel.</Note>
 
-Open **Customize** on the project dashboard. Customize uses the same workspace pane controls as project threads and files. Your folder, pad and project conversation stay available. The pane can move, resize, expand and close. On a phone, Customize opens full screen with **Back**.
+Choose **Customize** on the project's page, or in the project's **⋯** menu. The [Customize panel](/guides/customize-panel) opens on the project, with three parts: **Dashboard**, **Cover** and **Wallpaper**. Changes show and save as you make them.
 
-## Find a setting
+A project's name, description, archive and delete are not here. They are in the project's own menu and **Details**. **New project** asks only for what it needs to start. Everything about the look is set here afterwards.
 
-On a computer, the settings are grouped down the side. On a phone, choose a section from the picker.
+## Dashboard
 
-| Group | Section | Controls |
-| --- | --- | --- |
-| Dashboard | Templates | Built-in templates, your templates, Make one and starter defaults |
-| Dashboard | Styles | The ten fixed layouts and their live previews |
-| Dashboard | Tiles | Show or hide tiles; use Edit pad to reorder and resize |
-| Appearance | Cover | Folder presets, artwork, symbols, brands, text, image and cover details |
-| Appearance | Colors | Dashboard palettes and your main and accent colors |
-| Appearance | Background | **Open Look**, for this project's wallpaper, glass and logo |
-| Project | Details | The project's saved details and applicable execution settings |
-| Project | Manage | Existing project actions, including templates and lifecycle controls |
+| Control | What it does |
+|---|---|
+| **Templates** | Five starting sets of tiles: **Launch**, **Client work**, **Build**, **Research** and **Launchpad** |
+| **Colours** | **Quiet orange**, **Quiet blue**, **Quiet green**, **Black and white**, **Bright**, **Sunset**, or **Your own** main and accent colours |
+| **Tiles** | Show or hide each tile. Use **Edit** on the dashboard to resize and move them |
+| **Full page styles** | The ten fixed layouts. Pick the one in use again to go back to your tiles |
+| **Describe one** | Type what you want, such as "just decisions, notes and links", and choose **Build it**. It picks from the tiles that exist |
+| **Your templates** | Save the tiles as they are under a name, use a saved one, or delete it |
+| **New projects start with** | The template a new Chat, Code, Design or Bot project opens on |
 
-Closing Customize returns to the project. Changing the view does not delete its saved pad or move its sessions.
+### Before your tiles are replaced
 
-## Templates
+A template, **Build it** and **Reset** all replace the tiles on the dashboard. Each one asks first. **Replace tiles** goes ahead. **Cancel** leaves the dashboard as it was. Your notes, links and checklist stay either way.
 
-The five built-in starting points are **Launch**, **Client work**, **Build**, **Research** and **Launchpad**. They use the same tile definitions as the project pad. Applying one keeps your notes, links and checklist. Review the template's tile preview before applying it.
+See [The project pad](/guides/project-pad) for tile sizes and limits, and [Project dashboards and layouts](/guides/project-layouts) for what each style shows.
 
-**Make one** selects existing tiles from a description. It does not invent a new kind of tile. **Save as template** saves your current arrangement for reuse. Your saved templates belong to your account; a temporary load failure must not remove them. Choose **Retry** if they cannot load.
+## Cover
 
-See [The project pad](/guides/project-pad) for limits, template defaults and editing.
+Pick a preset (**Classic**, **Blueprint**, **Notebook**, **Editorial**, **Circuit** or **Badge**), then a symbol, brand, text or image, and a colour. **Cover style** holds the font, place, pattern, frame, edge, sheets and tab. **Icon and overlay** holds the small folder icon: its colours, overlay, position, size and rotation. **Download PNG** and **Copy image** export the icon.
 
-## Styles and colors
+If the cover cannot be saved, the panel says so and the cover goes back to how it was. See [Project and folder icons](/guides/project-appearance) for every field and the image limits.
 
-The fixed Styles are **Pulse**, **Bento**, **Mission control**, **Scoreboard**, **Cover story**, **Runway**, **Board**, **Crew**, **Orbit** and **Gallery**. They display real project data. An empty project shows an empty state rather than sample activity. Editing the free pad is a separate layout choice.
+The folder is the project's picture in lists. It is separate from a computer folder that gives a bot access to files.
 
-Dashboard palettes are **Quiet orange**, **Quiet blue**, **Quiet green**, **Black and white**, **Bright** and **Sunset**. You can also choose your own main and accent colors. The folder color and dashboard palette are separate preferences. Check both light and dark appearance when choosing custom colors.
+## Wallpaper
 
-See [Project dashboards and layouts](/guides/project-layouts) for what each Style shows.
-
-## Covers and backgrounds
-
-Folder presets are **Classic**, **Blueprint**, **Notebook**, **Editorial**, **Circuit** and **Badge**. Existing artwork and cover controls remain available. A visual project folder is the project's identity in navigation. It is separate from a computer folder that gives an agent access to files.
-
-The background is set in the [Look panel](/guides/look). It uses the same ASCII and Classic looks, or your own photo. A still or reduced-motion preference applies too. The background is a project preference, not an execution permission.
-
-See [Project and folder appearance](/guides/project-appearance) for cover settings.
+The wallpaper, glass and logo for this project only. **Reset** makes the project follow the **Look** tab again.
 
 ## Saving and access
 
-Changes use the existing pad, appearance and template storage. When the runtime cannot sync, the interface reports whether a change is local-only or needs an updated computer. Signed-out defaults are read-only. An error or retry must not reset your previous saved choice.
+The cover, dashboard and templates need you to be signed in. When the dashboard cannot reach your account or computer, the change stays on this device and the project says so.
 
-See [Project appearance contracts](/architecture/project-appearance) for storage keys, validation and compatibility behavior.
+See [Project appearance contracts](/architecture/project-appearance) for storage keys and validation.

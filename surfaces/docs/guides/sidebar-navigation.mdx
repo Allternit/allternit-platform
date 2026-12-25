@@ -9,7 +9,7 @@ The sidebar (the rail) is the same list on Desktop, the web phone layout, the PW
 Prepared for the build train (Shell IA 12-04). Not live until the train ships it.
 </Note>
 
-To change what the rail shows, open the shared **Edit** sheet from the drawer **⋯**. See [Edit your drawer](/guides/edit-sheet).
+To change what the rail shows, open **Customize** from the account menu (**Settings → Customize** on a phone) and choose **Sidebar**. See [Customize](/guides/customize-panel#sidebar).
 
 ## Switcher: Home, Code, Bots and ACI
 
@@ -35,28 +35,21 @@ From the top down:
 4. **Pinned.**
 5. **Your sections** (see below).
 6. **Recents.** Your last 3, 5 or 10 (the default is 10). **See all in Sessions** (Home) or **See all in Code sessions** (Code) opens that mode's Sessions view in List, Grid or Deck. Bot chats show under **Bots**, not in Recents.
-7. **Bottom.** The fixed **ACI** row opens ACI. Desktop also shows **Search** (⌘K). There is no divider; the list fades above these rows.
-8. **Footer.** Your account and the existing search, inbox, phone or New controls. **Edit drawer** is beside the account on Desktop, web phone and iPhone; Android offers it in the account menu. It stays available in Bots.
+7. **Bottom.** The tabs you keep at the bottom, then fixed rows. The fixed **ACI** row opens ACI. Desktop also shows **Search** (⌘K). There is no divider; the list fades above these rows.
+8. **Footer.** Your account and the existing search, inbox, phone or New controls.
 
-## Customize: sections, Add to rail and Recents
+## Customize the rail
 
-Use the pencil beside your account or open the drawer **⋯**, then **Edit**. Four mode orbs select **Home**, **Code**, **ACI** or **Bots** for editing. One scroll contains that mode's tabs, two widget slots and its settings. The workspace mode stays unchanged. Changes save on this device.
+Open **Customize** and choose **Sidebar**. Pick **Home**, **Code**, **Bots** or **ACI** to edit that rail. The workspace mode stays unchanged. Changes save on this device.
 
-- **Tabs:** reorder with the grip, remove with minus, or choose **Add a tab**. Home and Code end with the fixed ACI row. Bots ends with Group chats.
-- **Widgets:** choose up to two cards for the selected mode.
-- **Home and Code:** manage Recents, pinned chats and Sections. ACI shows Dock settings where a dock exists.
-- **Mode switcher:** choose its placement at the end. All four modes remain reachable.
-- The drawer body has tabs and widgets. The former round view shortcut row has been removed. Header and account icons remain.
+- **Tabs** sit in two groups, at the top and at the bottom. Reorder, move to the other group, remove or add them.
+- **Widgets:** up to two cards for each rail.
+- **Recents and Sections** (Home and Code): 3, 5 or 10 chats, and groups you name yourself. There are no sections until you add one.
+- **Mode switcher:** where it shows, the order of the modes, and which ones are in it. At least one stays.
 
-See [Edit your drawer](/guides/edit-sheet) for the full editor.
+**Put chats into sections** opens the rail with only your sections and chats. Drag a chat onto a section on a computer, or tap a chat and then a section on a phone. Fold a section by selecting its heading. **New section** is also in the New menu.
 
-The drawer also has an arrange action for sections:
-
-- **Add to rail** lists every ACI view with a plus or a check. A view you add becomes a plain row under Pinned. Reorder with the grip (or Move up and Move down) and remove with **×**.
-- **Your sections** are groups you make. There are none until you create one. Use **New section** (in the New menu or in customize), then tap its name to rename it. Fill a section with ACI views or chats from the **+** picker. Drag a chat onto a section on Desktop. Fold a section by selecting its heading. Reorder sections and items with the grip, remove an item with **×**, delete a section with the minus button.
-- **Recents** has a 3, 5 or 10 setting.
-
-Touch screens have no drag. On a phone, use the **+** picker, or tap a chat and then **Add**. On Android, reorder with a row's grip or the up and down buttons. Sections and the recents setting are kept on the device.
+See [Customize](/guides/customize-panel#sidebar) for every control.
 
 ## The ACI rail
 
@@ -131,10 +124,6 @@ Point at a session row for about 0.4 seconds and a small card shows its last few
 
 Every row in the Desktop rail uses one size: a 13 px label at weight 500 and a 16 px icon, in the same left column. New, Bots, ACI, Search and any views you add line up. On a phone the drawer keeps its touch size (16.5 px labels, 44 px rows).
 
-## Edit the rail
-
-Customizing now lives in **More ⋯** (see [Customize](#customize-sections-add-to-rail-and-recents)). The old **Edit sidebar** editor and the Home and Code tab rows (Projects, Artifacts, Automation Tasks, Customize) are replaced by the ACI views and **Add to rail**. With the keyboard, **Alt+↑** and **Alt+↓** still move a focused row.
-
 ## Wordmark
 
 The wordmark at the top of the rail spells in letter by letter when you switch mode, and each mode shows its own wordmark. With reduced motion turned on, it appears at once.
@@ -157,7 +146,7 @@ On desktop, drag the sidebar edge to adjust its width. New layouts start at 286 
 
 On ai.allternit.com at phone sizes and in the m.allternit.com PWA, navigation is the menu drawer, with the same rail as above. Tap **New** to open its menu upward. Touch has no drag, so use the **+** picker for sections. Recent conversation and Code session titles can occupy two lines. Rows retain their touch targets and existing actions, including swipe and reorder for conversations. **See all** beside Recents opens the same cards full screen.
 
-The drawer has the same changes as the Desktop rail: Recents **Show more**, **Show less** and **See all**, an **ACI** row under Group chats in the Bots drawer, and **Add to rail**, which opens the Edit rail sheet. The mode switcher lists Home and Code; open ACI from its drawer row.
+The drawer has the same changes as the Desktop rail: Recents **Show more**, **Show less** and **See all**. Your bottom tabs sit above the fixed rows, and Group chats stays last in the Bots drawer.
 
 For implementation details, see [Sidebar layout](/architecture/sidebar-layout). For small windows and the overlay rail, see [Window and panes](/surfaces/desktop#window-and-panes).
 

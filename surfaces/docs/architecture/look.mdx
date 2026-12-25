@@ -3,11 +3,11 @@ title: "Look contracts"
 description: "The Look document, precedence, sync, photo routes, glass and how views take part."
 ---
 
-The user guide is [Look](/guides/look). One document per account holds the wallpaper, glass and logo. Code:
+The user guide is [Customize](/guides/customize-panel). Look is its first tab; the third tab edits one screen. The sidebar editor has its own [contract](/dev/drawer-editor). One document per account holds the wallpaper, glass and logo. Code:
 
 | Client | Where |
 |---|---|
-| Web, Desktop, PWA (allternit-ai) | `src/lib/look/`, `src/components/look/` |
+| Web, Desktop, PWA (allternit-ai) | `src/lib/look/`, `src/components/customize/`, `src/components/look/` |
 | iOS | `surfaces/allternit-mobile/ios/Core/Look/`, `Features/Look/` |
 | Android | `feature/shell/.../look/`, `core/design/.../LookChrome.kt` |
 | Backend | `cmd/allternit-cloud-api/src/routes/account_look.rs`, fixture `contracts/look.example.json` |
@@ -94,7 +94,7 @@ Photo sync is one switch per client, on by default (web: `LOOK_PHOTOS_SYNC` in `
 
 ## Panel placement
 
-On Desktop and the web the panel covers the sidebar (`src/shell/rail/RailLook.tsx`), opened by the brush beside the wordmark. While it is open the rail is at least `LOOK_RAIL_WIDTH` (304 px, in `rail-layout.ts`) when the window has room. That width is worked out on each render and never saved. The controls use container queries, so they also fit at the 224 px minimum. Phones use a bottom sheet.
+On Desktop and the web the Customize panel covers the sidebar, opened from the account menu. Its controls use container queries, so they also fit at the sidebar's 224 px minimum. Phones and narrow or touch windows use a bottom sheet. The AllternitOS desktop stays opaque: the panel opens there without wallpaper, glass or logo controls for ACI.
 
 A screen's saved settings can carry `on`, which overrides the All screens value. Turning All screens off removes every per-screen `on: true`.
 
@@ -107,9 +107,8 @@ At most three areas blur live: the sidebar, the side pane and the message box. O
 ## A view publishes its screen
 
 ```tsx
-const { active, look, openPanel } = useLookScreen({ surface: "bot", scope: `bot:${bot.id}`, colors: [botColor] });
+const { active, look } = useLookScreen({ surface: "bot", scope: `bot:${bot.id}`, colors: [botColor] });
 {active ? null : <StageBackdrop … />}
-<button onClick={() => openPanel({ target: "screen" })}>Look</button>
 ```
 
 - Call it once, in the view that fills the main area. Previews, side panes and embedded copies pass `null`.
