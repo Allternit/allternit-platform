@@ -128,7 +128,7 @@ struct CodeModeView: View {
     /// This workspace's background: its own look, else Settings (Code mode is
     /// off there until switched on). The shell keeps its plain terminal.
     private var backdropScope: BackdropScope { .code(folder?.directory) }
-    private var codeBackdrop: String { backdrops.variant(for: .code, scope: backdropScope) }
+    private var codeBackdrop: String { backdrops.variant(for: .code, scope: backdropScope, shared: lookPage.scope) }
     private var showsBackdrop: Bool { codeBackdrop != "plain" && !shellOpen && !terminalLook }
     @Environment(\.activeLook) private var activeLook
     /// A Look wallpaper is behind this view (never behind the shell or a terminal).
