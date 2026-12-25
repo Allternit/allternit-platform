@@ -73,7 +73,7 @@ The **Chat + threads** tab is the default:
 
 On desktop the main chat and threads sit side by side; on a phone they stack. The other tabs are **Artifacts** (everything the bot made), **Routines**, **Memory** and **Settings**. Settings also holds the bot's **Computer** setup and, folded at the end, **Usage and performance**; old links to the Computer or Performance tab open Settings. Inside a bot's chat, the same view is the **Bot** tab of the [deck above the composer](/guides/bot-threads#the-deck-above-the-composer).
 
-**Banner color.** Use the color control in the bot header to choose a background. A:// starts with a neutral background; its avatar is the living Allternit orb (unless you picked another look for it at setup) and its name uses the A:// wordmark. The Bots home **To:** row starts at **A:// · new project**: what you send becomes a new project, and A:// splits it into threads and picks the bots. Use the **To:** menu, or the **@** beside a bot's name in the team row, to send it to one bot as a single thread; **@** on A:// (or **×** on the chosen bot) goes back to a new project.
+**Banner colour.** Set it in the bot's **Settings → Look**. A:// starts with a neutral background; its avatar is the living Allternit orb (unless you picked another look for it at setup) and its name uses the A:// wordmark. The Bots home **To:** row starts at **A:// · new project**: what you send becomes a new project, and A:// splits it into threads and picks the bots. Use the **To:** menu, or the **@** beside a bot's name in the team row, to send it to one bot as a single thread; **@** on A:// (or **×** on the chosen bot) goes back to a new project.
 
 **Settings → Phone and reach** holds the bot's phone number (texting and voice calls on or off, change number), its phone, its email and channels with connect buttons, and who it can text, call or email without asking you. The rest of the bot's configuration follows below it.
 
@@ -254,7 +254,7 @@ The category field in Create and Edit Bot shows your saved category. Open its gl
 
 ## Stage backgrounds
 
-Bot chats, group chats and bot project homes sit on a moving background behind frosted glass. Code mode can show it too. There are two sets: **ASCII** and **Classic**.
+The [Look panel](/guides/look) puts one wallpaper behind the whole window. It can be your own photo or a drawn look from two sets: **ASCII** and **Classic**, listed here. While Look is off, bot chats, group chats and bot project homes keep the drawn background they had before.
 
 ### ASCII
 
@@ -287,7 +287,7 @@ Clay Contours, Ink Bloom, Spectrum, Event Horizon, Lattice and Ember Blocks borr
 
 ### Classic
 
-Twenty-two looks drawn in the screen's colours, in three groups. The Settings tiles list them in this order; the bot's **Look** sheet groups them (see [Each bot's look](#each-bots-look)).
+Twenty-two looks drawn in the screen's colours, in three groups. The groups are below.
 
 **Soft**
 
@@ -328,7 +328,7 @@ Twenty-two looks drawn in the screen's colours, in three groups. The Settings ti
 
 ### Each bot's look
 
-Open the **⋯** menu at the top right of a bot and choose **Look**. The sheet has a **Background colour** block (a palette and **Pick any colour** with a hex field) and the 22 looks in Soft, Pattern and Scene. Each choice shows at once on the bot's own screen behind the sheet. **Save** keeps it for that bot, **Cancel** puts the screen back, and **Reset to Settings** goes back to the default. The look syncs with the bot's profile, so it follows you to your other devices. On a phone the sheet rises from the bottom. Looks that were picked before on one device stay there until you save the bot's look again.
+Open the **⋯** menu of a bot and choose **Look**, then **This screen** in the [Look panel](/guides/look). Changes apply at once, and **Reset** goes back to All screens. A bot's drawn look and background colour sync with the bot's profile. You cannot change them while Look is off.
 
 ### Accent colour
 
@@ -336,33 +336,11 @@ The accent picker in **Create bot** and **Edit bot** has 24 swatches, **Graphite
 
 ### Choosing and adjusting
 
-**Settings → Appearance → Background** sets the default. Switch between **ASCII** and **Classic** above the tiles. The default applies to every bot chat, group chat and bot project home, and to the banners on a bot's page and on project pages.
+Choose and adjust backgrounds in the [Look panel](/guides/look). Each bot, group chat, project and Code workspace can keep its own look under **This screen**. **Show on** turns the wallpaper off for a kind of screen. Looks you picked before stay, and carry over when you turn Look on.
 
-**Each bot, group chat and Code workspace can keep its own look.** For a bot, the **Look** item in its **⋯** menu opens the full editor. The brush button at the top right of a bot's stage, a group stage or Code's session toolbar lists both sets. A look picked there applies to that screen only: that bot's chat, threads, home and page, that one group chat, or that one Code workspace. Changing the default in Settings later doesn't change it. **Same as Settings**, at the top of the list, goes back to the default. A look picked on a screen also shows there when that surface is switched off under **Show on**. A project picks its own look from its **Customize appearance** icon; see [Project backgrounds](/guides/project-appearance#project-backgrounds).
+The ASCII options are **Colours**, **Characters**, **Character size**, **Density** and **Veil** (a fade behind messages, 20% to 70%, starting at 35%). Classic colours come from the screen: the bot's colour, the group members' colours, or the project's colour, and you can pick a **Background colour**. With reduced motion on, or while the window is hidden, the background holds still. On touch screens, a tap on empty space sends the ASCII pulse.
 
-The chosen background stays behind the whole chat when the bot folds into the top pill, a little softer, so the composer sits on the same background as the rest of the screen. The sidebar beside a bot's chat, its page or a group chat wears the same background under frosted glass, in the same colours (a group's members' colours); on phones the Bots drawer does too. With the background off for group chats, the sidebar stays plain there.
-
-Under the tiles:
-
-| Setting | What it does |
-|---|---|
-| Show on | Bot chats, Group chats, Bot project homes and Code mode, each on or off. Off shows the plain app colour. Code mode starts off |
-| Movement | Still, Slow or Normal, for both sets. Still draws one frame |
-| Colours (ASCII) | As designed, Bot's colour (the screen's colour) or Mono |
-| Characters (ASCII) | As designed, Text, or Tiles (each character on its own tile) |
-| Character size (ASCII) | Small, Medium or Large |
-| Density (ASCII) | How much is drawn |
-| Veil behind messages (ASCII) | A fade behind the conversation so text stays easy to read, from 20% (the least) to 70%. Starts at 35%. On phones it covers the whole screen |
-
-**Text stays readable in light and dark mode.** Each ASCII look has its own sky, dark or light. When the sky is the other tone from the app, a night sky in light mode for example, the look is drawn with its lightness flipped: the same colours, light sky and dark characters. Your messages, which follow the theme, keep their contrast.
-
-Classic colours come from the screen: the bot's own colour, the group members' colours, or the project's colour. With **Reduce motion** on, or while the tab is hidden, the background holds still. Backgrounds that are scrolled off screen stop drawing. Phones and the `m.allternit.com` app get the same backgrounds, smaller. On touch screens, a tap on empty space sends the pulse. The iPhone app has the same backgrounds, per-screen looks and settings; a drag pushes the characters and a tap sends the pulse ([iPhone app → Backgrounds](/guides/iphone-app#backgrounds)).
-
-**The rail matches the screen.** In Bot Mode, the shell rail shows the open bot's background (its own look, or the default) in that bot's colour, behind frosted glass, so the rail and the screen read as one. It follows you from bot to bot: a bot's main chat, its threads, its **Threads** and **Tasks** tabs, its **Bot** tab and its bot page each set the rail to that bot. The **Threads** and **Tasks** tabs keep the bot's background behind them too, not only the main chat. On phones (the `ai.allternit.com` phone layout and the `m.allternit.com` app) the Bots menu drawer shows the same background. A group chat sets the rail to its own look in its members' colours. In Code mode, the rail shows the workspace's background while it plays. With **Plain** chosen, the rail stays its usual colour.
-
-**Opening a bot.** A bot in the row of bots on the Bot Mode home, or in a project's team strip, opens its main chat on its stage, like the Bots rail. Its bot page (banner, Artifacts, Routines, Memory, Settings) is one click away from there.
-
-For developers: `src/components/bots/stage/backdrop/` in allternit-ai (`StageBackdrop.tsx`, `stage-backdrop-model.ts`, `StageBackdropPicker.tsx`). The ASCII set lives in `backdrop/ascii/`: `ascii-engine.ts` (the character grid, the canvas renderer, the cursor push and the click pulse), `ascii-scenes.ts` (the twenty looks; each `make(c, r, rand, density)` returns a per-frame draw) and `AsciiBackdrop.tsx` (one shared ~30 fps loop that skips off-screen looks and hidden tabs). ASCII ids start with `ascii-`. Screens read their look with `useStageBackgroundFor(surface, scope)`: the scope's own look if it has one, else the default, else `plain` when that surface is switched off. Scopes (`BackdropScope`) are `bot:<id>`, `group:<id>` and `code:<workspaceId>` (`codeBackdropScope`); each is stored as `appearance.stageBackground.for.<scope>` (`useScopeBackground`, null = follows Settings). `StageBackdropSwitch scope=…` writes it, and `StageBackdropPanel` is the same list as a page (the phone's Code pane menu → **Background**). The light/dark flip is `AsciiRenderOptions.dark` in `ascii-engine.ts` (`tc()` inverts lightness when the scene's average sky lightness is the other side of 50%). The options are stored as `appearance.background.on.<surface>`, `appearance.background.motion`, `.colour`, `.chars`, `.charSize`, `.density` and `.veil`. The rail passes `veil={false}` because it has its own glass. Code mode mounts the backdrop in `CodeThreadView` (the session view, not the canvas board, and not while Terminal mode is on) with `stage-backdrop--code`, whose veil covers the whole view at 55% or more because Code has no glass panels. Banners use the `stage-backdrop--banner` class; docked chats pass `dim`. The rail's copy lives in `RailBackdrop.tsx`: `BotChatSessionView`, a standalone `BotHomeView`, `GroupChatView` and `CodeThreadView` call `usePublishRailBackdrop(color, variant)` with the screen's own look, and `ShellRail` (Bot and Code modes) and the phone `PhoneDrawer` (Bots and Code) render `<RailBackdrop />` under the `.rail-backdrop-veil` glass. The team strip calls `openBotChatImmediately`. The chosen look is stored as `appearance.stageBackground`. Story: `StageBackdrop.stories.tsx`.
+For developers: the drawn looks live in `src/components/bots/stage/backdrop/` in allternit-ai (`StageBackdrop.tsx`, `stage-backdrop-model.ts`, and the ASCII set in `ascii/`). The window wallpaper, precedence and scopes are in [Look contracts](/architecture/look).
 
 ## Group stage
 
