@@ -239,7 +239,6 @@ async fn what_the_computer_or_the_relay_refuses_is_not_kept() {
         (ok(json!({ "state": "refused", "note": LEGACY_NOT_HERE })), "failed", Some("session_ended")),
         (ok(say("held")), "held", None),
         (ok(say("refused")), "refused", None),
-        (RelayResult::Answer { status: 429, body: json!({ "error": "Held: possible loop." }) }, "held", None),
         // The runtime's own 503 is an answer, not "offline".
         (RelayResult::Answer { status: 503, body: json!({ "error": "runtime_offline" }) }, "failed", None),
     ] {
@@ -252,6 +251,29 @@ async fn what_the_computer_or_the_relay_refuses_is_not_kept() {
     edge.answer(RelayResult::NotSent);
     let v = send(&db, None, &edge, &to_sam("no cipher")).await.unwrap();
     assert_eq!((v["state"].as_str(), v["code"].as_str()), (Some("failed"), Some("not_kept")));
+}
+
+#[tokio::test]
+async fn a_busy_computer_delays_a_message_and_never_ends_it() {
+    let (db, edge) = (world().await, friends());
+    let busy = || RelayResult::Answer { status: 429, body: json!({ "error": "Held: this pair is at its message limit." }) };
+    edge.answer(busy());
+    let v = put(&db, &edge, &to_sam("wait")).await;
+    assert_eq!((v["state"].as_str(), v["kept"].as_bool(), v["note"].as_str()), (Some("queued"), Some(true), Some(NOTE_BUSY)), "{v}");
+    drain(&db, &edge).await;
+    assert_eq!(edge.requests().len(), 1, "not before the retry wait is over");
+    later(&db).await;
+    edge.answer(busy());
+    drain(&db, &edge).await;
+    assert_eq!(bodies_left(&db).await, 1, "still kept after a second 429");
+    later(&db).await;
+    drain(&db, &edge).await;
+    assert_eq!(state_of(&db, v["messageId"].as_str().unwrap()).await.0, "delivered");
+
+    // The older `message` route has recorded it as held by then: that is final.
+    store_features(&db, "rt_studio", &json!({})).await.unwrap();
+    edge.answer(busy());
+    assert_eq!(put(&db, &edge, &to_sam("old")).await["state"], "held");
 }
 
 #[tokio::test]

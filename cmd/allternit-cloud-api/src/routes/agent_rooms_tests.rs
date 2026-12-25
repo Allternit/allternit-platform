@@ -306,6 +306,20 @@ async fn an_unconfirmed_batch_goes_again_exactly_as_it_was() {
 }
 
 #[tokio::test]
+async fn a_busy_computer_delays_a_post_and_never_ends_it() {
+    let t = Test::new().await;
+    let mem = t.join(&person("sam"), "sam/api-codex").await;
+    t.post(&person("eoj"), says("status?", "k1")).await;
+    t.edge.answer(RelayResult::Answer { status: 429, body: json!({ "error": "Scout is still working on the last batch." }) });
+    t.drain("sam", "rt_studio").await;
+    assert_eq!(t.receipts_of(&mem).await, ["queued"]);
+    t.later().await;
+    t.drain("sam", "rt_studio").await;
+    assert_eq!(t.receipts_of(&mem).await, ["delivered"]);
+    assert_eq!(t.edge.requests().len(), 2);
+}
+
+#[tokio::test]
 async fn a_pair_over_its_limit_waits_and_loses_nothing() {
     let t = Test::new().await;
     let b = t.join(&computer("sam", "rt_studio"), "sam/api-codex").await;

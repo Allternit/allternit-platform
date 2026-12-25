@@ -62,6 +62,7 @@ const MESSAGE_PATH: &str = "/api/v1/bot-routing/message";
 const LEGACY_NOT_HERE: &str = "That session isn't running on this computer any more.";
 const EARLIER_SESSION: &str = "Sent to an earlier session in this folder.";
 pub const NOTE_KEPT: &str = "Kept until their computer is back.";
+pub const NOTE_BUSY: &str = "Their computer is busy. It goes in a moment.";
 pub const NOTE_UNCONFIRMED: &str = "Sent, but not confirmed. It will be retried.";
 pub const NOTE_NOT_PERMITTED: &str = "Permission was removed, so it was not delivered.";
 
@@ -204,16 +205,23 @@ pub enum Reading {
     NotHere,
     /// The runtime rejected the call itself (401): nothing was read.
     NotRead,
+    /// `deliver-batch` said 429: a full pair or a busy bot. It recorded
+    /// nothing, so the same items go again later.
+    Wait,
 }
 
 pub fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// Read a runtime's answer (`deliver-batch` or today's `message`) for one item.
-pub fn read_answer(status: u16, body: &Value, item_id: &str) -> Reading {
+/// Read a runtime's answer for one item: from `deliver-batch` (`batch`), or
+/// from today's `message`, whose 429 has already recorded the message as held.
+pub fn read_answer(status: u16, body: &Value, item_id: &str, batch: bool) -> Reading {
     if status == 401 {
         return Reading::NotRead;
+    }
+    if status == 429 && batch {
+        return Reading::Wait;
     }
     let hop_id = body["hopId"].as_str().or_else(|| body["hop_id"].as_str()).map(str::to_string);
     let error = body["error"].as_str().map(|e| clip(e, 300));
@@ -539,6 +547,21 @@ fn batch_body(key: &str, target: &str, session_id: &str, items: Vec<Value>) -> V
     body
 }
 
+/// Keep a first send that no session got. `Some` = a cap is full, so it was
+/// not kept; the same key may try again.
+async fn keep_unsent(db: &PgPool, m: &NewMessage, id: &str, claim: &str, note: &str, wait_secs: i64) -> Result<Option<Value>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    lock_send(&mut tx, m).await?;
+    let full = over_cap(&mut tx, m).await?;
+    if full.is_some() {
+        sqlx::query("DELETE FROM team_messages WHERE id = $1 AND claim_id = $2 AND pending").bind(id).bind(claim).execute(&mut *tx).await?;
+    } else {
+        release(&mut *tx, &[id.to_string()], claim, note, wait_secs).await?;
+    }
+    tx.commit().await?;
+    Ok(full.map(|(code, note)| send_failed(code, note)))
+}
+
 /// Send now, or keep it. Returns `TeamSendResponse`.
 pub async fn send(db: &PgPool, cipher: Option<&CredentialCipher>, edge: &dyn Edge, m: &NewMessage) -> Result<Value, sqlx::Error> {
     if let Some(key) = &m.idempotency_key {
@@ -629,23 +652,22 @@ pub async fn send(db: &PgPool, cipher: Option<&CredentialCipher>, edge: &dyn Edg
         edge.post(&m.owner, &m.runtime_id, MESSAGE_PATH, &item.legacy(&m.address), true).await
     };
     match result {
-        RelayResult::Answer { status, body } => match read_answer(status, &body, &id) {
+        RelayResult::Answer { status, body } => match read_answer(status, &body, &id, via == "batch") {
             Reading::Done(o) => settle(db, &id, &claim, &o, None).await?,
             Reading::NotHere => finish(db, &id, &claim, "failed", "computer", Some("session_ended"), "That session has ended. Their computer is on, so nothing was kept.").await?,
             Reading::NotRead => finish(db, &id, &claim, "failed", "computer", Some("not_kept"), "Their computer did not accept the message.").await?,
+            Reading::Wait if sealed.is_none() => finish(db, &id, &claim, "failed", "computer", Some("not_kept"), "Their computer is busy and this server can't keep messages.").await?,
+            Reading::Wait => {
+                if let Some(full) = keep_unsent(db, m, &id, &claim, NOTE_BUSY, RETRY_SECS).await? {
+                    return Ok(full);
+                }
+            }
         },
         RelayResult::NotSent if sealed.is_none() => finish(db, &id, &claim, "failed", "cloud", Some("not_kept"), "Their computer is off and this server can't keep messages.").await?,
         RelayResult::NotSent => {
-            let mut tx = db.begin().await?;
-            lock_send(&mut tx, m).await?;
-            if let Some((code, note)) = over_cap(&mut tx, m).await? {
-                // Nothing was sent or kept, so the same key may try again.
-                sqlx::query("DELETE FROM team_messages WHERE id = $1 AND claim_id = $2 AND pending").bind(&id).bind(&claim).execute(&mut *tx).await?;
-                tx.commit().await?;
-                return Ok(send_failed(code, note));
+            if let Some(full) = keep_unsent(db, m, &id, &claim, NOTE_KEPT, 0).await? {
+                return Ok(full);
             }
-            release(&mut *tx, &[id.clone()], &claim, NOTE_KEPT, 0).await?;
-            tx.commit().await?;
         }
         // Not capped: it may already be there, and only a retry can tell.
         RelayResult::Unknown if sealed.is_some() => unconfirmed(db, &[id.clone()], &claim).await?,
@@ -1052,13 +1074,14 @@ async fn deliver(db: &PgPool, cipher: &CredentialCipher, edge: &dyn Edge, owner:
     match result {
         RelayResult::Answer { status, body } => {
             for id in &ids {
-                match read_answer(status, &body, id) {
+                match read_answer(status, &body, id, claim.batch) {
                     Reading::Done(o) => {
                         let note = (claim.earlier && o.stage == "session").then_some(EARLIER_SESSION);
                         settle(db, id, &claim.id, &o, note).await?;
                     }
                     Reading::NotHere => release(db, &[id.clone()], &claim.id, "Their computer is on. Waiting for that session.", RETRY_SECS).await?,
                     Reading::NotRead => release(db, &[id.clone()], &claim.id, NOTE_KEPT, RETRY_SECS).await?,
+                    Reading::Wait => release(db, &[id.clone()], &claim.id, NOTE_BUSY, RETRY_SECS).await?,
                 }
             }
             Ok(true)

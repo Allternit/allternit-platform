@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::kept_messages::{
     default_note, forward_sql, live_sessions, lock_runtime, log_batch, may_reach, progress, read_answer, takes_batches, ts, within_limits, Author, Edge, Permit, Reading, Receipt, RelayResult,
-    BATCH_MAX_BYTES, BATCH_MAX_ITEMS, BATCH_PATH, CLAIM_LEASE_SECS, KEPT_TTL_DAYS, NOTE_KEPT, NOTE_NOT_PERMITTED, NOTE_UNCONFIRMED, RECEIPT_TTL_DAYS, RETRY_SECS,
+    BATCH_MAX_BYTES, BATCH_MAX_ITEMS, BATCH_PATH, CLAIM_LEASE_SECS, KEPT_TTL_DAYS, NOTE_BUSY, NOTE_KEPT, NOTE_NOT_PERMITTED, NOTE_UNCONFIRMED, RECEIPT_TTL_DAYS, RETRY_SECS,
 };
 
 /// How long room posts are kept. DEFAULT WAITING FOR EOJ.
@@ -427,7 +427,7 @@ async fn settle(db: &PgPool, claim: &Claim, status: u16, body: &Value) -> Result
     let mut tx = db.begin().await?;
     let mut accepted = false;
     for p in &claim.posts {
-        let Reading::Done(o) = read_answer(status, body, &p.id) else { continue };
+        let Reading::Done(o) = read_answer(status, body, &p.id, true) else { continue };
         if !close(&mut tx, claim, p, o.again).await? {
             continue;
         }
@@ -445,8 +445,9 @@ async fn settle(db: &PgPool, claim: &Claim, status: u16, body: &Value) -> Result
         }
     }
     tx.commit().await?;
-    // Whatever the claim still holds was not taken: the session is not there.
-    release(db, claim, "Its computer is on. Waiting for that session.", RETRY_SECS).await
+    // Whatever the claim still holds was not taken: busy, or the session is not there.
+    let note = if status == 429 { NOTE_BUSY } else { "Its computer is on. Waiting for that session." };
+    release(db, claim, note, RETRY_SECS).await
 }
 
 /// Once a minute: expire old receipts and drop history past its limits.

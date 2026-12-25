@@ -153,7 +153,8 @@ All under `/api/v1/agent-rooms`. "Owner" = the room's creator **(PROPOSED 5)**.
   `team`), fence and handling rules. `text` arrives raw; the runtime fences and defangs it.
 - `sessionId` is the preferred session; `room` is present for posts (`olderCount` = catch-up remainder).
 - 200 for every delivery outcome, including `state: "refused"`, `code: "session_not_here"`. Replay:
-  `replayed: true`. Errors: 400 over `BATCH_MAX` or bad body, 401, 429 loop guard, 502 failed; body `{error}`.
+  `replayed: true`. Errors: 400 over `BATCH_MAX` or bad body, 401, 429 full pair or busy bot, 502 failed; body `{error}`.
+  A 429 records nothing: the cloud keeps every item `queued` and sends it again later. It is delayed, never dropped.
 
 ### Room routes on allternit-api (signed proxy) **(PROPOSED 15)**
 
