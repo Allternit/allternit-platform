@@ -426,6 +426,7 @@ struct ResponseStyleSettingsPage: View {
 struct GeneralSettingsPage: View {
     @ObservedObject private var appearance = AppearanceStore.shared
     @ObservedObject private var settings = SettingsStore.shared
+    @State private var showsLook = false
 
     var body: some View {
         PhoneSettingsPage(title: "General") {
@@ -465,12 +466,14 @@ struct GeneralSettingsPage: View {
                               detail: "Turn off animation in streaming responses and other interface elements",
                               isOn: $appearance.reduceMotion)
 
-            // Behind bot chats, group chats and (when on) Code mode. A look
-            // picked on a bot, a room or a Code workspace stays there.
-            SettingsSectionHeading(text: "Background")
-                .padding(.top, 16)
-            StageBackgroundSettingsSection()
-                .padding(.bottom, 8)
+            // Wallpaper, glass and logo for all screens. A look picked on a
+            // bot, a room, a project or a Code workspace stays there.
+            SettingsLabeledRow(title: "Look", detail: "Wallpaper, glass and logo") {
+                Button("Change") { showsLook = true }
+                    .font(.system(size: 15))
+                    .foregroundColor(Color("TextPrimary"))
+                    .accessibilityLabel("Change Look")
+            }
 
             SettingsSectionHeading(text: "Composer")
                 .padding(.top, 16)
@@ -478,6 +481,7 @@ struct GeneralSettingsPage: View {
                               detail: "Automatically save your work",
                               isOn: $settings.autoSave)
         }
+        .sheet(isPresented: $showsLook) { LookSheet(screen: nil) }
     }
 }
 

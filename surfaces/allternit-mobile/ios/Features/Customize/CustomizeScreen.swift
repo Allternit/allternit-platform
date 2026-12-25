@@ -193,7 +193,7 @@ struct CustomizeScreen: View {
                             .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id(Self.bottomAnchor) }
                             } header: {
                                 header
-                                    .background(Color("BgPrimary").padding(.horizontal, -14))
+                                    .background(LookPinnedFill().padding(.horizontal, -14))
                                     .pinnedRowHeader()
                             }
                         }
@@ -259,7 +259,7 @@ struct CustomizeScreen: View {
                     }
                 }
             }
-            .background(Color("BgPrimary").ignoresSafeArea())
+            .lookTabPage()
             .navigationDestination(for: DirectoryPage.self) { page in
                 switch page {
                 case .sources:

@@ -167,6 +167,7 @@ struct SettingsView: View {
                 #endif
             }
         }
+        .lookSolid()
     }
 
     // MARK: - Header

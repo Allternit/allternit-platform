@@ -19,6 +19,8 @@ struct ChatView: View {
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
+    @State private var isLookPresented = false
+    @Environment(\.activeLook) private var activeLook
     @State private var isBrainCapturePresented = false
     @State private var isSaveTestCasePresented = false
     @State private var isRunOnPhonePresented = false
@@ -66,7 +68,7 @@ struct ChatView: View {
                 .padding(.trailing, 10)
             }
             .popover(isPresented: $isChatMenuOpen, attachmentAnchor: .point(.leading), arrowEdge: .top) {
-                ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false })
+                ChatMenuPopover(items: menuItems, onSelect: selectMenuItem, onClose: { isChatMenuOpen = false }, onLook: openLook)
                     .presentationCompactAdaptation(.popover)
             }
 
@@ -79,7 +81,8 @@ struct ChatView: View {
             )
 
         }
-        .background(Color("BgPrimary"))
+        .background(activeLook == nil ? Color("BgPrimary") : Color.clear)
+        .sheet(isPresented: $isLookPresented) { LookSheet(screen: LookShell.shared.screen) }
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(sessionId: viewModel.currentSessionId, title: title.isEmpty ? "Allternit" : title, messages: viewModel.messages)
         }
@@ -163,6 +166,15 @@ struct ChatView: View {
         viewModel.startNewSession()
     }
 
+    private func openLook() {
+        isChatMenuOpen = false
+        Task { @MainActor in
+            // Let the popover finish closing before a sheet comes up.
+            try? await Task.sleep(for: .milliseconds(300))
+            isLookPresented = true
+        }
+    }
+
     private func selectMenuItem(_ item: ChatMenuItem) {
         switch item {
         case .runOnPhone, .captureToBrain, .shareLink, .saveTestCase:
@@ -206,6 +218,7 @@ private struct ChatMenuPopover: View {
     let items: [ChatMenuItem]
     let onSelect: (ChatMenuItem) -> Void
     let onClose: () -> Void
+    let onLook: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -232,6 +245,23 @@ private struct ChatMenuPopover: View {
                     .buttonStyle(.plain)
                 }
             }
+            Button(action: onLook) {
+                HStack(spacing: 12) {
+                    Image(systemName: "paintbrush")
+                        .font(.system(size: 16))
+                        .foregroundColor(Color("TextPrimary"))
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    Text("Look")
+                        .font(.system(size: 15))
+                        .foregroundColor(Color("TextPrimary"))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .padding(8)
         .frame(width: 300)
@@ -1285,6 +1315,8 @@ struct ChatLaunchGreeting: View {
     @Environment(\.chatBot) private var bot
     /// The bot stands on its stage above this chat: no second face here.
     @Environment(\.chatBotOnStage) private var botOnStage
+    /// The person's own greeting, while their Look is drawn.
+    @Environment(\.activeLook) private var activeLook
     @State private var revealed = false
     /// First launch only: the A:// mark stands where the title will be, then
     /// blurs into it (the logo-to-greeting hand-off).
@@ -1355,6 +1387,11 @@ struct ChatLaunchGreeting: View {
         }
     }
 
+    private var titleText: String {
+        if bot == nil, let own = activeLook?.look.greeting.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }
+        return Self.sessionTitle()
+    }
+
     private var greeting: some View {
         VStack(spacing: 10) {
             Group {
@@ -1368,7 +1405,7 @@ struct ChatLaunchGreeting: View {
             }
             .accessibilityHidden(true)
             ZStack {
-                Text(Self.sessionTitle())
+                Text(titleText)
                     .font(.system(size: 33, design: .serif))
                     .tracking(-0.4)
                     .lineSpacing(2)

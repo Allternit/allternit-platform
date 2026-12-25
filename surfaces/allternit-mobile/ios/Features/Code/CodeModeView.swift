@@ -130,6 +130,12 @@ struct CodeModeView: View {
     private var backdropScope: BackdropScope { .code(folder?.directory) }
     private var codeBackdrop: String { backdrops.variant(for: .code, scope: backdropScope) }
     private var showsBackdrop: Bool { codeBackdrop != "plain" && !shellOpen && !terminalLook }
+    @Environment(\.activeLook) private var activeLook
+    /// A Look wallpaper is behind this view (never behind the shell or a terminal).
+    private var showsLook: Bool { activeLook != nil && !darkChrome }
+    private var lookPage: LookScreen {
+        LookScreen(surface: .code, scope: .code(folder?.directory), solid: darkChrome)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -163,7 +169,9 @@ struct CodeModeView: View {
             }
         }
         .background {
-            if showsBackdrop {
+            if showsLook {
+                Color.clear
+            } else if showsBackdrop {
                 // No glass panels in Code: the veil covers the whole view, at least 55%.
                 StageBackdropView(variant: codeBackdrop, minVeil: 55,
                                   veilColor: terminalLook ? TerminalPalette.background : Color("BgPrimary"),
@@ -190,11 +198,12 @@ struct CodeModeView: View {
             sessionsViewContent(sessionsView ?? CodeSessionsOpening())
                 .modifier(CodeSessionsZoomDestination(namespace: sessionsZoom))
         }
-        .backdropTouches(showsBackdrop)
-        .environment(\.backdropUnderneath, showsBackdrop)
-        .publishesRailBackdrop(showsBackdrop ? RailBackdropStore.Look(colors: [], variant: codeBackdrop, mode: .code) : nil)
+        .backdropTouches(showsBackdrop && !showsLook)
+        .environment(\.backdropUnderneath, showsLook || showsBackdrop)
+        .lookScreen(lookPage)
+        .publishesRailBackdrop(showsBackdrop && !showsLook ? RailBackdropStore.Look(colors: [], variant: codeBackdrop, mode: .code) : nil)
         .sheet(isPresented: $isBackgroundPresented) {
-            StageBackdropScopeSheet(scope: backdropScope, title: "\(folder?.name ?? "Code") background")
+            LookSheet(screen: lookPage, startsOnScreen: true)
         }
         .sheet(item: $shareTarget) { target in
             ThreadShareSheet(sessionId: target.id, title: target.title, messages: target.messages)
@@ -359,7 +368,7 @@ struct CodeModeView: View {
         }
         .padding(.horizontal, 6)
         .frame(height: PhoneHeaderMetrics.barHeight)
-        .background((darkChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea(edges: .top))
+        .background((darkChrome ? TerminalPalette.background : (showsLook ? Color.clear : Color("BgPrimary"))).ignoresSafeArea(edges: .top))
         // Above the page so the button shadows fade out with no edge.
         .zIndex(1)
     }
@@ -485,7 +494,7 @@ struct CodeModeView: View {
                 Label(terminalLook ? "View: Terminal" : "View: Code",
                       systemImage: terminalLook ? "terminal" : "chevron.left.forwardslash.chevron.right")
             }
-            Button { isBackgroundPresented = true } label: { Label("Background", systemImage: "paintbrush") }
+            Button { isBackgroundPresented = true } label: { Label("Look", systemImage: "paintbrush") }
             Button { isEnvironmentPresented = true } label: { Label("Edit environment", systemImage: "desktopcomputer") }
             Button(action: archiveActive) { Label("Archive", systemImage: "archivebox") }
         }

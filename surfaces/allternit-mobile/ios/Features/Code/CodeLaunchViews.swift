@@ -9,6 +9,7 @@ import SwiftUI
 struct GizziCodeWordmark: View {
     var height: CGFloat = 15
     var withMark = true
+    var ink: Color = Color("TextPrimary")
 
     static let coral = Color(hex: "#D97757")
 
@@ -27,7 +28,7 @@ struct GizziCodeWordmark: View {
         Canvas { context, size in
             let scale = size.height / viewHeight
             context.scaleBy(x: scale, y: scale)
-            let ink = GraphicsContext.Shading.color(Color("TextPrimary"))
+            let ink = GraphicsContext.Shading.color(self.ink)
             if withMark { drawMark(in: context, ink: ink) }
             var word = context
             word.translateBy(x: withMark ? 70 : 0, y: withMark ? 2 : 0)

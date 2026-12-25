@@ -15,6 +15,7 @@ struct PixelWordmark: View {
     var markLead: Bool = false
     /// Ink for the blocks (the A core stays coral).
     var ink: Color = Color("TextPrimary")
+    var core: Color = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
 
     private static let cell: CGFloat = 10
     private static let block: CGFloat = 8.5
@@ -62,7 +63,7 @@ struct PixelWordmark: View {
             var inked = Path()
             for c in (bare ? [] : Self.markCells) + letters { inked.addPath(rect(c)) }
             context.fill(inked, with: .color(ink))
-            if !bare { context.fill(rect(Self.coreCell), with: .color(Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255))) }
+            if !bare { context.fill(rect(Self.coreCell), with: .color(core)) }
         }
         .frame(width: width, height: height)
         .accessibilityElement()

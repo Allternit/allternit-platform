@@ -6,22 +6,6 @@ struct BotLook: Equatable {
     var color: String?
 }
 
-/// The three groups in the Look sheet (allternit-ai LOOK_GROUPS): all 22 Classic looks.
-enum BotLookGroups {
-    static let groups: [(label: String, ids: [String])] = [
-        ("Soft", ["plain", "dusk", "aurora", "mesh", "spotlight", "horizon", "sunrise", "silk", "prism", "lava"]),
-        ("Pattern", ["paper", "grid", "dots", "contours", "stripes", "linen", "checker"]),
-        ("Scene", ["night", "constellation", "fireflies", "bokeh", "rain"]),
-    ]
-
-    /// Background colours offered in the colour block; the first, Theme, is no colour of its own.
-    static let colours: [(hex: String?, name: String)] = [
-        (nil, "Theme"), ("#F3F4F6", "Mist"), ("#E8EEF9", "Sky"), ("#E6F2EC", "Mint"), ("#F6EAE4", "Blush"),
-        ("#EFE8F5", "Lilac"), ("#F7F1D8", "Butter"), ("#DCE9F7", "Ice"), ("#1F1F1E", "Graphite"),
-        ("#23283A", "Midnight"), ("#1D2A24", "Pine"),
-    ]
-}
-
 /// Reads and saves a bot's look. Precedence (same as web): the open sheet's draft, a save the
 /// account has not taken yet, the synced `botProfile.stage`, then the device-local copy kept
 /// before the profile carried it (read only; a saved Look for the bot switches it off).

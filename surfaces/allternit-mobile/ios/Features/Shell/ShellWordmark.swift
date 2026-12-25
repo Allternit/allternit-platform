@@ -6,6 +6,8 @@ struct ShellWordmark: View {
     let mode: ShellMode
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The logo style of the drawn Look; nil look paints it as usual.
+    @Environment(\.activeLook) private var activeLook
     /// Letters revealed so far; spells in on every mode switch (about 35 ms per letter, ease-out).
     @State private var shown: Double = 1
     @State private var spellTask: Task<Void, Never>?
@@ -32,18 +34,19 @@ struct ShellWordmark: View {
     }
 
     var body: some View {
-        Group {
+        let paint = LookLogoPaint(activeLook?.look.logo)
+        return Group {
             if mode == .code {
                 // The pixel GIZZI CODE lockup the web drawer shows.
-                GizziCodeWordmark(height: 15)
+                GizziCodeWordmark(height: 15, ink: paint.ink)
             } else if mode == .bots, let suffix = mode.wordmarkSuffix {
                 // The Bots rail reads A://BOTS: the pixel A:// mark, then the word (Shell IA 12-04).
-                PixelWordmark(height: 16, suffix: suffix, markLead: true)
+                PixelWordmark(height: 16, suffix: suffix, markLead: true, ink: paint.ink, core: paint.core)
             } else if let suffix = mode.wordmarkSuffix {
                 // ACI shows its word alone (no Allternit in front; Eoj 2026-11-24).
-                PixelWordmark(height: 16, suffix: suffix, wordOnly: true)
+                PixelWordmark(height: 16, suffix: suffix, wordOnly: true, ink: paint.ink, core: paint.core)
             } else {
-                PixelWordmark(height: 16)
+                PixelWordmark(height: 16, ink: paint.ink, core: paint.core)
             }
         }
         .lineLimit(1)
@@ -52,7 +55,8 @@ struct ShellWordmark: View {
                 Rectangle().frame(width: geo.size.width * shown)
             }
         }
-        .opacity(shown > 0 ? 1 : 0)
+        .opacity(shown > 0 ? paint.opacity : 0)
+        .shadow(color: paint.glow, radius: paint.glow == .clear ? 0 : 6)
         .onAppear { spell() }
         .onChange(of: mode) { _ in spell() }
         .onDisappear { spellTask?.cancel() }
