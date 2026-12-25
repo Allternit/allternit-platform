@@ -437,7 +437,10 @@ pub fn evaluate_ctx(db: &DbHandle, a: &Action<'_>, explicit_only: bool, ctx: &Ct
         None => (default_level(a.channel).to_string(), default_limits(a.channel), "default", None),
     };
     let hold = |reason: String| Verdict::Hold { reason };
-    let verdict = if a.action == "payment" {
+    let verdict = if level == "block" {
+        // Only peer_agent rules can hold this level (see put_h). A task grant never lifts it.
+        Verdict::Block { reason: format!("Messages on {} are blocked by your rule.", a.channel) }
+    } else if a.action == "payment" {
         // Payments never go out on their own: Draft stays a draft, everything else asks.
         if level == "draft" {
             Verdict::Draft { reason: "Payments are never sent automatically.".into() }
@@ -822,6 +825,15 @@ mod tests {
         assert_eq!(v("call"), Verdict::Send { tell: true });
         assert_eq!(v("telegram"), Verdict::Send { tell: false });
         assert!(evaluate(&st.db, &act("email", &[], "message"), true).is_none(), "email keeps its own gate when no policy is set");
+    }
+
+    #[tokio::test]
+    async fn a_block_rule_stops_messages_between_bots_on_this_computer() {
+        let st = setup("peer-block").await;
+        set(&st, "bot-1", "peer_agent", "bot-2", "block", json!({}));
+        let v = |who: &str| evaluate(&st.db, &act("peer_agent", &[who], "message"), true).map(|e| e.verdict);
+        assert!(matches!(v("bot-2"), Some(Verdict::Block { .. })), "a blocked bot is refused, not sent to");
+        assert_eq!(v("bot-3"), None, "other bots keep the default");
     }
 
     #[tokio::test]
