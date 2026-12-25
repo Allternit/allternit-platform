@@ -11,7 +11,7 @@ use axum::{
     Router,
 };
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 use tracing::info;
 
 use crate::gizzi_chat_stream::stream_chat_through_gizzi;
@@ -35,8 +35,8 @@ pub struct ChatRequest {
     #[serde(rename = "agentName")]
     pub agent_name: Option<String>,
     pub harness: Option<serde_json::Value>,
-    #[serde(rename = "runtimeEnv")]
-    pub runtime_env: Option<HashMap<String, String>>,
+    // `runtimeEnv` from older clients can carry key values. It is not read:
+    // the server looks up a bot's keys itself (`photon_routes::bot_tool_secrets`).
     #[serde(flatten)]
     pub context: serde_json::Value,
 }
@@ -83,7 +83,6 @@ async fn handle_agent_chat(
         request.agent_model.as_deref(),
         request.agent_name.as_deref(),
         request.harness.as_ref(),
-        request.runtime_env.as_ref(),
         request.context.get("attachments"),
     )
     .await
@@ -94,7 +93,7 @@ async fn handle_chat_action(
     State(_state): State<Arc<AppState>>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    info!("Received chat action: {:?}", body);
+    info!(action = body.get("action").and_then(|v| v.as_str()).unwrap_or(""), "Received chat action");
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")

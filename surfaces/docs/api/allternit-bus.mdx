@@ -45,8 +45,8 @@ All authenticated routes require a valid bearer token in the `Authorization` hea
 | `POST` | `/api/v1/photon/outbound/:id/approve` | Owner approves a held Photon text; it is sent once. |
 | `POST` | `/api/v1/photon/outbound/:id/reject` | Owner rejects a held Photon text; nothing is sent. |
 | `PUT` | `/api/v1/agents/:agent_id/secrets/:key` | Set or update an encrypted agent secret. |
-| `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Resolve one or more agent secrets by reference. |
-| `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Resolve connector credentials for an agent. |
+| `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Check which agent secrets are ready. Returns names, never values. |
+| `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Check which connectors an agent can use. Returns names, never tokens. |
 | `GET` | `/api/v1/agents/:agent_id/identity` | Get an agent's identity channels. |
 | `POST` | `/api/v1/agents/:agent_id/identity/email` | Provision an email address for an agent. |
 | `DELETE` | `/api/v1/agents/:agent_id/identity/email` | Give up the agent's address so a new one can be provisioned. |
@@ -177,7 +177,7 @@ The body is Photon's public event JSON. A `message.received` event is routed to 
 PUT /api/v1/agents/:agent_id/secrets/:key
 ```
 
-Stores an encrypted secret value for the agent. Values are sealed at rest via `token_crypto`. If a secret with the same key already exists, it is overwritten.
+Stores an encrypted secret value for the agent. Values are sealed at rest via `token_crypto`. If a secret with the same key already exists, its value is replaced; `name`, `description` and `required` keep their stored values when left out. `POST` to the same path does the same, for older clients.
 
 #### Request body
 
@@ -214,7 +214,21 @@ curl -X PUT http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/PHOTON
 POST /api/v1/agents/:agent_id/secrets/resolve
 ```
 
-Decrypts and returns values for the requested secret references. Required secrets that are missing or cannot be decrypted are reported in `missing` and `errors`.
+Reports which of the requested secrets are stored and usable. The response has key names only and never a value.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `secrets` | array | Always empty. Kept so older clients still parse the response. |
+| `ready` | array of string | Keys that are stored and usable. |
+| `held` | array | Keys waiting for the owner's approval: `{ key, approval_id }`. Empty for now. |
+| `missing` | array of string | Required keys that are not stored or cannot be decrypted. |
+| `errors` | array of string | Problems by key name. |
+
+#### Bots do not receive their keys yet
+
+A stored key is encrypted and kept, but no bot can use it: its commands run without it. Text from outside, such as a web page or an email, could otherwise make a command send a key out. Delivery is switched off in the server (`BOT_KEY_DELIVERY`) until access rules exist that ask the owner before a bot uses a key. `ready` means a key is stored and usable, not that the bot has it.
+
+When delivery is on, the server will pass the keys to the commands the bot runs with the `bash` tool, only on turns the bot's owner sends. The values are not given to the model, and nothing a client sends can add or change them.
 
 #### Request body
 
@@ -247,13 +261,9 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
 
 ```json
 {
-  "secrets": [
-    {
-      "key": "PHOTON_API_KEY",
-      "value": "sk_live_...",
-      "source": "vault"
-    }
-  ],
+  "secrets": [],
+  "ready": ["PHOTON_API_KEY"],
+  "held": [],
   "missing": [],
   "errors": []
 }
@@ -267,7 +277,7 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
 POST /api/v1/agents/:agent_id/connectors/resolve
 ```
 
-Resolves live credentials for the requested connector bindings. The route first looks up a connected `connector_connections` row for the caller, then falls back to legacy `allternit_vault_credentials` that belong to the agent and user.
+Reports which of the requested connector bindings have a stored, usable credential. The response names each credential and never carries a token: connector calls run on the server, so no client needs one. The route first looks up a connected `connector_connections` row for the caller, then falls back to legacy `allternit_vault_credentials` that belong to the agent and user.
 
 #### Request body
 
@@ -313,10 +323,10 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../connectors/re
       "connector_id": "conn_4d5e...",
       "provider": "photon",
       "key": "PHOTON_ACCESS_TOKEN",
-      "value": "sk_live_...",
       "source": "connector_connections"
     }
   ],
+  "connections": [],
   "missing": [],
   "errors": []
 }
@@ -463,7 +473,7 @@ POST /api/v1/agent-email/send
 | `text` | string | One of text/html | Plain-text body. |
 | `html` | string | One of text/html | HTML body. |
 
-The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A human approves or rejects via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true|false }`; approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
+The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A person approves or rejects it in [Needs you](/api/inbox#review-before-a-send), or via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true, "surface": "web_inbox", "contentHash": "<from the inbox item>" }`. An approve without a full review surface and the matching hash answers `409` and sends nothing; `{ "thread", "approve": false }` always rejects. Approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
 
 ```json
 {
