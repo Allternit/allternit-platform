@@ -129,8 +129,8 @@ struct ResolveSecretsResponse {
     /// Always empty. Kept so older clients, which read values from here, still
     /// parse the response and simply find none.
     secrets: Vec<Value>,
-    /// Keys that are stored and usable; the server hands them to the bot's
-    /// tool processes itself (`bot_tool_secrets`).
+    /// Keys that are stored and usable. Bots do not receive them yet
+    /// (`BOT_KEY_DELIVERY`).
     ready: Vec<String>,
     /// Keys waiting on the person: `{ key, approval_id }`. Empty until bot
     /// access rules exist.
@@ -139,11 +139,30 @@ struct ResolveSecretsResponse {
     errors: Vec<String>,
 }
 
+/// Whether a bot's commands get its stored keys. OFF: text from outside (a web
+/// page, an email, a file) that reaches a conversation could make a command
+/// send a key out, and nothing asks the owner first. Turn it on only together
+/// with the Vault access rules (step V3: ask by default), and check them here.
+const BOT_KEY_DELIVERY: bool = false;
+
+/// The keys a turn hands to the bot's tool processes. Every turn that delivers
+/// keys calls this, so `BOT_KEY_DELIVERY` decides for all of them.
+pub(crate) fn bot_tool_secrets(
+    db: &crate::db::DbHandle,
+    user_id: &str,
+    agent_id: &str,
+) -> serde_json::Map<String, Value> {
+    if !BOT_KEY_DELIVERY {
+        return serde_json::Map::new();
+    }
+    stored_bot_keys(db, user_id, agent_id)
+}
+
 /// The bot's stored keys (`KEY` to value) for its own tool processes, or an
 /// empty map unless `user_id` owns the bot. The result goes only into the
 /// turn's in-memory `toolSecrets` field for gizzi: never into a response, a
 /// session bag, `system`, `metadata` or a log line.
-pub(crate) fn bot_tool_secrets(
+fn stored_bot_keys(
     db: &crate::db::DbHandle,
     user_id: &str,
     agent_id: &str,
@@ -581,11 +600,20 @@ mod secret_value_tests {
     }
 
     #[tokio::test]
+    async fn no_turn_gets_the_keys_while_delivery_is_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_key(temp.path()).await;
+        assert!(!BOT_KEY_DELIVERY, "needs the Vault access rules (V3) first");
+        assert!(bot_tool_secrets(&state.db, "u1", "b1").is_empty());
+    }
+
+    /// The lookup behind the switch.
+    #[tokio::test]
     async fn only_the_owner_turn_gets_the_keys() {
         let temp = tempfile::tempdir().unwrap();
         let state = state_with_key(temp.path()).await;
-        assert_eq!(bot_tool_secrets(&state.db, "u1", "b1")["DEMO_API_KEY"], VALUE);
-        assert!(bot_tool_secrets(&state.db, "u2", "b1").is_empty());
-        assert!(bot_tool_secrets(&state.db, "u1", "other").is_empty());
+        assert_eq!(stored_bot_keys(&state.db, "u1", "b1")["DEMO_API_KEY"], VALUE);
+        assert!(stored_bot_keys(&state.db, "u2", "b1").is_empty());
+        assert!(stored_bot_keys(&state.db, "u1", "other").is_empty());
     }
 }

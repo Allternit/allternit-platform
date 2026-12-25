@@ -1997,6 +1997,7 @@ async fn send_message(
             metadata.remove("image_prompt");
         }
     }
+    // Empty while `photon_routes::BOT_KEY_DELIVERY` is off.
     // The bot's keys, for its own tool processes: looked up here, only for the
     // signed-in owner of that bot, and held in gizzi's memory for the turn.
     if let (Some(user), Some(bot)) = (user.as_ref(), payload["bot"]["id"].as_str().map(str::to_string)) {

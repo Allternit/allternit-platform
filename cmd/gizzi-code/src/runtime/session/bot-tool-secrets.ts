@@ -1,7 +1,10 @@
 /**
  * A bot's own keys for the turn now running (`PromptInput.toolSecrets`).
  *
- * allternit-api looks the keys up after checking that the signed-in person
+ * allternit-api sends none yet: its `BOT_KEY_DELIVERY` switch is off until the
+ * Vault access rules exist, so every turn runs without keys.
+ *
+ * When it does, allternit-api looks the keys up after checking that the signed-in person
  * owns the bot, and sends them beside the message. They reach the bash tool's
  * child process as environment variables and nothing else: they are never put
  * in `metadata`, `system` or the `bot` marker (all stored on the user

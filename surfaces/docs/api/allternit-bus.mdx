@@ -224,13 +224,11 @@ Reports which of the requested secrets are stored and usable. The response has k
 | `missing` | array of string | Required keys that are not stored or cannot be decrypted. |
 | `errors` | array of string | Problems by key name. |
 
-#### How a bot uses its keys
+#### Bots do not receive their keys yet
 
-When the bot's owner sends it a message, the server looks up the bot's keys and passes them to the commands the bot runs with the `bash` tool, as environment variables. Nothing a client sends can add or change them. The values are held in memory for that turn, are not given to the model, and are replaced in command output.
+A stored key is encrypted and kept, but no bot can use it: its commands run without it. Text from outside, such as a web page or an email, could otherwise make a command send a key out. Delivery is switched off in the server (`BOT_KEY_DELIVERY`) until access rules exist that ask the owner before a bot uses a key. `ready` means a key is stored and usable, not that the bot has it.
 
-- Turns the owner did not send (routines, messages from other people, background work the server starts) run without the keys.
-- Subagents do not get them, and neither do bots whose brain is a separate command-line app such as Claude Code, because those run their own tools.
-- Names that would change how a command runs, such as `PATH` or `LD_PRELOAD`, are skipped.
+When delivery is on, the server will pass the keys to the commands the bot runs with the `bash` tool, only on turns the bot's owner sends. The values are not given to the model, and nothing a client sends can add or change them.
 
 #### Request body
 
@@ -475,7 +473,7 @@ POST /api/v1/agent-email/send
 | `text` | string | One of text/html | Plain-text body. |
 | `html` | string | One of text/html | HTML body. |
 
-The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A human approves or rejects via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true|false }`; approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
+The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A person approves or rejects it in [Needs you](/api/inbox#review-before-a-send), or via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true, "surface": "web_inbox", "contentHash": "<from the inbox item>" }`. An approve without a full review surface and the matching hash answers `409` and sends nothing; `{ "thread", "approve": false }` always rejects. Approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
 
 ```json
 {
