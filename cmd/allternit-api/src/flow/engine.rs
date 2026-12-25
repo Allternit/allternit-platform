@@ -261,9 +261,10 @@ impl Engine {
     /// Pick up what a restart left behind, then look every few seconds for steps whose time has
     /// come. Call once, at boot.
     pub fn start(&self) -> tokio::task::JoinHandle<()> {
+        // Before this returns, so no request can start a step that then looks cut off.
+        self.recover();
         let engine = self.clone();
         tokio::spawn(async move {
-            engine.recover();
             loop {
                 tokio::time::sleep(TICK).await;
                 if std::panic::catch_unwind(AssertUnwindSafe(|| engine.tick())).is_err() {
@@ -278,7 +279,7 @@ impl Engine {
         let now = store::stamp(Utc::now());
         for (owner, run_id) in self.unfinished(Some(&now)) {
             if let Err(e) = self.advance(&owner, &run_id) {
-                tracing::warn!(run_id, code = e.code, "could not move an automation run on");
+                tracing::warn!(%run_id, code = e.code, "could not move an automation run on");
             }
         }
     }
@@ -503,7 +504,8 @@ impl Engine {
                     .as_deref()
                     .and_then(store::read_stamp)
                     .is_some_and(|t| t <= now);
-                match w.steps[i].state {
+                let state = w.steps[i].state;
+                match state {
                     StepState::Pending => match ready(w, i) {
                         Some(true) => self.begin(tx, w, i, m)?,
                         Some(false) => close(&mut w.steps[i], StepState::Skipped),
@@ -636,6 +638,8 @@ impl Engine {
                 let mut detail = json!({ "reason": reason, "message": message });
                 if let Some(id) = approval_id {
                     detail["approvalId"] = json!(id);
+                } else {
+                    keep_yes(row, &mut detail);
                 }
                 row.wake_at = expiry(&step, row).map(store::stamp);
                 row.state = StepState::NeedsYou;
@@ -659,10 +663,7 @@ impl Engine {
                 if let Some(partial) = partial {
                     detail["partial"] = partial;
                 }
-                if has_yes(row) {
-                    detail["approvalId"] = json!(approval_of(row));
-                    detail["approved"] = json!(true);
-                }
+                keep_yes(row, &mut detail);
                 if reason == BUSY {
                     give_back(row);
                 }
@@ -671,6 +672,7 @@ impl Engine {
                 row.wake_at = Some(store::stamp(wake));
             }
             Outcome::Unknown => {
+                store::lose_sending(tx, &w.run.id, &step.id)?;
                 row.state = StepState::ResultUnknown;
                 row.detail = None;
                 row.error = Some(json!({
@@ -760,12 +762,13 @@ impl Engine {
         m: &mut Moves,
     ) -> Result<bool> {
         let mut ids = w.def.with_descendants(target);
-        while let Some(asker) = ids
-            .iter()
-            .filter_map(|id| w.def.asker_of(id))
-            .map(|a| a.id.clone())
-            .find(|a| !ids.contains(a))
-        {
+        loop {
+            let asker = ids
+                .iter()
+                .filter_map(|id| w.def.asker_of(id))
+                .map(|a| a.id.clone())
+                .find(|a| !ids.contains(a));
+            let Some(asker) = asker else { break };
             for id in w.def.with_descendants(&asker) {
                 if !ids.contains(&id) {
                     ids.push(id);
@@ -880,7 +883,7 @@ impl Engine {
             Some(Ok(outcome)) => outcome,
             _ if maybe_sent => Outcome::Unknown,
             Some(Err(_)) => {
-                tracing::error!(run_id = job.run_id, "an automation step panicked");
+                tracing::error!(run_id = %job.run_id, "an automation step panicked");
                 Outcome::failed("internal", true)
             }
             None => Outcome::failed("timed_out", true),
@@ -892,7 +895,7 @@ impl Engine {
                 Ok(()) => break,
                 Err(e) => {
                     tracing::warn!(
-                        run_id = job.run_id,
+                        run_id = %job.run_id,
                         code = e.code,
                         "could not save a step result"
                     )
@@ -1081,7 +1084,7 @@ impl Engine {
                 Ok(())
             });
             if let Err(e) = done {
-                tracing::warn!(run_id, code = e.code, "could not reopen an automation run");
+                tracing::warn!(%run_id, code = e.code, "could not reopen an automation run");
             }
         }
     }
@@ -1096,8 +1099,17 @@ impl Engine {
         if store::lose_sending(tx, &w.run.id, &w.steps[i].step_id)? {
             return self.apply(tx, w, i, Outcome::Unknown, m);
         }
+        let kind = w.def.steps[i].kind.clone();
+        if !job(w, i).approved {
+            // It may have been about to ask; the next go asks afresh.
+            let mut ids = vec![w.steps[i].step_id.clone()];
+            if let Kind::Ask(ask) = &kind {
+                ids.extend(ask.covers.iter().cloned());
+            }
+            store::cancel_unsent(tx, &w.run.id, Some(&ids), "cancelled")?;
+        }
         let session = w.steps[i].session_id.clone();
-        match (&w.def.steps[i].kind, session) {
+        match (&kind, session) {
             (Kind::Bot(step) | Kind::Code(step), Some(session_id)) => {
                 let step = step.clone();
                 m.launch.push(Launch {
@@ -1140,6 +1152,13 @@ fn has_yes(row: &StepRow) -> bool {
     row.detail.as_ref().is_some_and(|d| d["approved"] == true)
 }
 
+fn keep_yes(row: &StepRow, detail: &mut Value) {
+    if has_yes(row) {
+        detail["approvalId"] = json!(approval_of(row));
+        detail["approved"] = json!(true);
+    }
+}
+
 fn close(row: &mut StepRow, state: StepState) {
     row.state = state;
     row.detail = None;
@@ -1179,22 +1198,19 @@ fn give_back(row: &mut StepRow) {
     row.tries = (row.tries - 1).max(0);
 }
 
-/// Not begun: the computer has enough to do.
+/// Not begun: this computer has enough to do.
 fn hold(row: &mut StepRow) {
-    let mut detail =
-        json!({ "reason": BUSY, "message": "Your computer is busy. This starts soon." });
-    if has_yes(row) {
-        detail["approvalId"] = json!(approval_of(row));
-        detail["approved"] = json!(true);
-    }
+    let message = "Your computer is busy. This starts soon.";
     row.state = StepState::Waiting;
-    row.detail = Some(detail);
+    row.detail = Some(json!({ "reason": BUSY, "message": message }));
     row.wake_at = Some(after(BUSY_RETRY));
 }
 
 /// List a step's work to be ended, if it has any.
 fn halt(row: &mut StepRow, m: &mut Moves) {
     if row.state == StepState::Running || row.session_id.is_some() {
+        // It may have been lined up in this same change.
+        m.launch.retain(|l| l.job.step_id != row.step_id);
         // A finished step's session has nothing left to end.
         let session = row.session_id.take();
         m.halt.push(Halt {
@@ -1441,7 +1457,11 @@ fn show(w: &mut Work) {
     let told = |i: usize| {
         let row = &w.steps[i];
         let mut out = json!({ "stepId": row.step_id });
+        let asks = reason(row) == Some("approval");
         for key in ["reason", "message", "approvalId", "until"] {
+            if key == "approvalId" && !asks {
+                continue;
+            }
             if let Some(value) = row.detail.as_ref().and_then(|d| d.get(key)) {
                 out[key] = value.clone();
             }
@@ -1510,7 +1530,7 @@ fn expand(kind: &Kind, ctx: &Ctx) -> std::result::Result<Vec<Item>, Outcome> {
     }
     values
         .into_iter()
-        .map(|value| {
+        .map(|value| -> std::result::Result<Item, Outcome> {
             Ok(Item {
                 kind: filled(kind, &ctx.with_item(value.clone()))?,
                 value: Some(value),
@@ -1524,7 +1544,7 @@ fn fill_map(
     ctx: &Ctx,
 ) -> std::result::Result<Map<String, Value>, Missing> {
     map.iter()
-        .map(|(key, value)| Ok((key.clone(), refs::fill(value, ctx)?)))
+        .map(|(key, value)| refs::fill(value, ctx).map(|v| (key.clone(), v)))
         .collect()
 }
 
