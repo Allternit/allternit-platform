@@ -94,7 +94,9 @@ Photo sync is one switch per client, on by default (web: `LOOK_PHOTOS_SYNC` in `
 
 ## Panel placement
 
-The desktop placement is one constant, `LOOK_PANEL_PLACEMENT = "floating-top-right"` in `look-model.ts`. It sets the button position through `LOOK_BUTTON_PLACE` in `ShellApp.tsx`. Phones use a bottom sheet.
+On Desktop and the web the panel covers the sidebar (`src/shell/rail/RailLook.tsx`), opened by the brush beside the wordmark. While it is open the rail is at least `LOOK_RAIL_WIDTH` (304 px, in `rail-layout.ts`) when the window has room. That width is worked out on each render and never saved. The controls use container queries, so they also fit at the 224 px minimum. Phones use a bottom sheet.
+
+A screen's saved settings can carry `on`, which overrides the All screens value. Turning All screens off removes every per-screen `on: true`.
 
 ## Glass and the contrast floor
 
