@@ -190,12 +190,12 @@ struct AutopilotSheet: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(levelLine(rule))
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
         }
         .frame(minHeight: 44)

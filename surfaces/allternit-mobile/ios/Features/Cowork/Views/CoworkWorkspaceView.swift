@@ -49,7 +49,7 @@ struct CoworkWorkspaceView: View {
             Button(action: { isFabricTransportPresented = true }) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())
@@ -59,7 +59,7 @@ struct CoworkWorkspaceView: View {
             Button(action: { dismiss() }) {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())
@@ -114,14 +114,14 @@ struct CoworkWorkspaceView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text("Plan, build, and review with an agent.")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
 
                     Spacer()
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
@@ -185,14 +185,14 @@ struct CoworkWorkspaceView: View {
 
                                         Text(session.createdAt)
                                             .font(.caption)
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                     }
 
                                     Spacer()
 
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                             }
                             .buttonStyle(.plain)

@@ -111,13 +111,13 @@ private struct BotFormSheet: View {
                         if !auth.isSignedIn {
                             Text(model.isEditing ? "Sign in to edit this bot." : "Sign in to make a bot.")
                                 .font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         if !model.isEditing, auth.isSignedIn, BotFormModel.savesToAccount {
                             // No computer: Create saves the bot to the account (BotFormModel.createOnAccount).
                             Text("No computer yet. The bot is saved to your account and runs when a computer connects.")
                                 .font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         if let bannerError { errorBanner(bannerError) }
                         if model.loading {
@@ -280,7 +280,7 @@ private struct BotFormSheet: View {
             if model.isEditing {
                 Text(model.handle.isEmpty ? "" : "Handle: @\(model.handle)")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
     }
@@ -293,13 +293,13 @@ private struct BotFormSheet: View {
                 moreOpen.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    Text("More options").foregroundColor(Color("TextSecondary"))
+                    Text("More options").foregroundColor(Color.lookSecondary)
                     Text("· accent, role, brain, computer")
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .rotationEffect(.degrees(moreOpen ? 180 : 0))
                 }
                 .font(.system(size: 13.5))
@@ -361,7 +361,7 @@ private struct BotFormSheet: View {
                     Button { model.pick(template: template) } label: {
                         Text(template.name)
                             .font(.system(size: 12))
-                            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                            .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 32)
                             .overlay(Capsule().stroke(on ? Color("TextPrimary") : Color("BorderSubtle")))
@@ -380,7 +380,7 @@ private struct BotFormSheet: View {
                     Text(model.describing ? "Drafting…" : "Draft instructions from this")
                 }
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 10)
                 .frame(minHeight: 32)
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle")))
@@ -409,7 +409,7 @@ private struct BotFormSheet: View {
                         Text(model.refining ? "Working…" : "Refine from my description")
                     }
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
@@ -432,7 +432,7 @@ private struct BotFormSheet: View {
                             Text(tool.label)
                         }
                         .font(.system(size: 12))
-                        .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                        .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 32)
                         .background(Capsule().fill(on ? Color("FillNeutral") : .clear))
@@ -460,7 +460,7 @@ private struct BotFormSheet: View {
                     Text("Persistent desktop").font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary"))
                     Text("Provisioned when you create the bot, bound to it by id. The same computer is reused every time you open the bot.")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .padding(12)
@@ -475,7 +475,7 @@ private struct BotFormSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(preset.label).font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                                    Text(preset.detail).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                                    Text(preset.detail).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                                 }
                                 Spacer()
                                 if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundColor(Color("TextPrimary")) }
@@ -516,7 +516,7 @@ private struct BotFormSheet: View {
                 // N16: neutral until Create is tapped with nothing picked.
                 Text(model.brainMode.isEmpty ? "Pick a runtime and brain to create this bot" : "Pick a brain to create this bot")
                     .font(.system(size: 12))
-                    .foregroundColor(model.brainErrorShown ? Theme.statusError : Color("TextSecondary"))
+                    .foregroundColor(model.brainErrorShown ? Theme.statusError : Color.lookSecondary)
             }
             if model.brainMode == "native_harness" {
                 label("Native session id")
@@ -538,7 +538,7 @@ private struct BotFormSheet: View {
                 // N17: a secondary one-line caption, not a state view.
                 Text("No Gizzi knowledge brains found. The bot uses the brain picked above.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             } else {
@@ -565,12 +565,12 @@ private struct BotFormSheet: View {
                 ModelProviderMark(providerId: model.runtimeId.isEmpty ? "allternit" : model.runtimeId, size: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(layersTitle).font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                    Text(layersDetail).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                    Text(layersDetail).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(2)
                 }
                 Spacer()
                 Image(systemName: model.connectedVendor == nil ? "chevron.right" : "lock.fill")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 56)
@@ -608,7 +608,7 @@ private struct BotFormSheet: View {
                     Image(systemName: advancedOpen ? "chevron.down" : "chevron.right").font(.system(size: 12))
                     Text("Advanced").font(.system(size: 13, weight: .medium))
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -624,7 +624,7 @@ private struct BotFormSheet: View {
                 Toggle(isOn: $model.voiceEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Enable voice").font(.system(size: 14, weight: .medium))
-                        Text("Speak responses with text-to-speech.").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        Text("Speak responses with text-to-speech.").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     }
                 }
                 if model.voiceEnabled {
@@ -691,7 +691,7 @@ private struct BotFormSheet: View {
                         Text(suggestion)
                             .font(.system(size: 12))
                             .lineLimit(1)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 32)
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BorderSubtle")))
@@ -741,7 +741,7 @@ private struct BotFormSheet: View {
                     Button { remove(item) } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .contentShape(Rectangle())
                     }
@@ -777,18 +777,18 @@ private struct BotFormSheet: View {
     private func sectionTitle(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            Text(detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            Text(detail).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         }
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).font(.system(size: 12.5, weight: .medium)).foregroundColor(Color("TextSecondary"))
+        Text(text).font(.system(size: 12.5, weight: .medium)).foregroundColor(Color.lookSecondary)
     }
 
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -817,7 +817,7 @@ private struct BotFormSheet: View {
             HStack {
                 Text(value).font(.system(size: 14)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)

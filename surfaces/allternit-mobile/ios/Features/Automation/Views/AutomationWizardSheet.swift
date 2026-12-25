@@ -530,7 +530,7 @@ struct AutomationWizardSheet: View {
         } else if routineBots.isEmpty {
             Text("You don't have a bot yet. Create one first; routines run as a bot's turn.")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         } else {
             Picker("Bot", selection: $agentId) {
                 if agentId == nil { Text("Choose a bot…").tag(String?.none) }
@@ -551,7 +551,7 @@ struct AutomationWizardSheet: View {
         } else if hub.agents.isEmpty {
             Text("Create an agent first, or use the Default Model.")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         } else {
             Picker("Agent", selection: $agentId) {
                 Text("Select agent...").tag(String?.none)
@@ -648,7 +648,7 @@ struct AutomationWizardSheet: View {
                 if !hub.isLoading, routineBots.isEmpty {
                     Text("You don't have a bot yet. Create one first; routines run as a bot's turn.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }

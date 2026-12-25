@@ -323,7 +323,7 @@ struct ComposerPlusSheet: View {
                         }) {
                             Text("Photos")
                                 .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
@@ -364,7 +364,7 @@ struct ComposerPlusSheet: View {
             if attachBlocked {
                 Text(RuntimeTextOnly.hint)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("plusSheetAttachBlocked")
             }
@@ -534,7 +534,7 @@ struct ComposerPlusSheet: View {
             .background(Color("BgPrimary"), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             Text("Paste a GitHub file URL to fetch its raw contents as an attachment.")
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
@@ -587,7 +587,7 @@ struct ComposerPlusSheet: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(option.description)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 8)
@@ -608,7 +608,7 @@ struct ComposerPlusSheet: View {
             }
             Text(computerDefaultMode != nil ? "A change here is for this chat only." : sessionId == nil ? "Applies when this chat starts." : "Applies to this chat.")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 6)
             // The defaults page stays reachable ("Permission settings").
             Button(action: {
@@ -618,7 +618,7 @@ struct ComposerPlusSheet: View {
                 Text("Permission settings")
                     .font(.system(size: 13))
                     .underline()
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -636,7 +636,7 @@ struct ComposerPlusSheet: View {
                     HStack(spacing: 12) {
                         Image(systemName: "desktopcomputer")
                             .font(.system(size: 16))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 24)
                             .accessibilityHidden(true)
                         Text(state.text)
@@ -681,7 +681,7 @@ struct ComposerPlusSheet: View {
             }
             Text("Open Allternit Desktop and sign in with this account, or run `gizzi pair` in a terminal.")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 6)
         }
         .onAppear {
@@ -743,7 +743,7 @@ struct ComposerPlusSheet: View {
             if let runtimeId, let error = startStore.optionsError[runtimeId], folders.isEmpty {
                 Text(error)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 6)
             }
             PlusGroup {
@@ -781,7 +781,7 @@ struct ComposerPlusSheet: View {
             }
             Text("Recent folders on \(startStore.name(of: runtimeId) ?? "this computer").")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 6)
         }
         .task {
@@ -1022,11 +1022,11 @@ struct PlusGroupHeader: View {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .tracking(0.6)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if let note {
                 Text("\u{00B7} \(note)")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .padding(.horizontal, 4)
@@ -1085,14 +1085,14 @@ struct PlusRow: View {
                 if let value {
                     Text(value)
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 if chevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .opacity(0.7)
                 }
             }
@@ -1149,7 +1149,7 @@ struct PlusPickRow: View {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.system(size: 16))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1160,7 +1160,7 @@ struct PlusPickRow: View {
                     if let subtitle {
                         Text(subtitle)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(2)
                     }
                 }
@@ -1301,7 +1301,7 @@ private struct RecentPhotosStrip: View {
                             Text(RecentPhotosLoader.hasAccess ? "Photos" : "Allow photos")
                                 .font(.system(size: 12, weight: .medium))
                         }
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 112, height: 78)
                         .background(Color("FillNeutral"))
                         .contentShape(Rectangle())
@@ -1366,7 +1366,7 @@ private struct PermissionDefaultsSheet: View {
                                         .foregroundColor(Color("TextPrimary"))
                                     Text(option.description)
                                         .font(.system(size: 12))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                                 Spacer()
                                 if store.mode(for: sessionId) == option {
@@ -1483,7 +1483,7 @@ private struct PlusUsePickerSheet: View {
             List {
                 if rows.isEmpty {
                     Text(search.isEmpty ? "Nothing here yet" : "No match for “\(search)”")
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 ForEach(rows) { item in
                     Button { onPick(item) } label: { MentionPickerRow(item: item) }

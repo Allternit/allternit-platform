@@ -65,7 +65,7 @@ struct BotSettingsLoadState<T>: View {
             Text(title).font(.body.weight(.semibold)).foregroundColor(Color("TextPrimary"))
             Text(message)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let action {
@@ -92,15 +92,15 @@ private struct BotSettingsRowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
                 if let sub, !sub.isEmpty {
-                    Text(sub).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                    Text(sub).font(.footnote).foregroundColor(Color.lookSecondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 8)
             if let value {
-                Text(value).font(.system(size: 14)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                Text(value).font(.system(size: 14)).foregroundColor(Color.lookTertiary).lineLimit(1)
             }
             if chevron {
-                Image(systemName: "chevron.right").font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "chevron.right").font(.system(size: 13)).foregroundColor(Color.lookTertiary)
             }
         }
         .frame(minHeight: 44)
@@ -116,7 +116,7 @@ private struct BotSettingsInlineEmpty: View {
     var body: some View {
         HStack(spacing: 12) {
             EmptyArt(kind: kind, size: .inline, paper: Color("BgPanel"))
-            Text(text).font(.footnote).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.footnote).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
@@ -140,7 +140,7 @@ struct BotSettingsHubCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Settings")
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 28)
             VStack(spacing: 0) {
                 row("Behavior", icon: "text.bubble", value: nil) { navigator.open(.botSettings(bot.id, .behavior)) }
@@ -261,7 +261,7 @@ struct BotBehaviorPage: View {
                     if let error {
                         Text(error).foregroundColor(Theme.statusError)
                     } else if saved {
-                        Label("Saved", systemImage: "bolt").foregroundColor(Color("TextSecondary"))
+                        Label("Saved", systemImage: "bolt").foregroundColor(Color.lookSecondary)
                     } else {
                         Text("Saved in \(bot.botDisplayName)'s SOUL.md.")
                     }
@@ -285,7 +285,7 @@ struct BotBehaviorPage: View {
             HStack {
                 Text(field.label).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary"))
                 Spacer()
-                Text(field.word(stop)).font(.footnote).foregroundColor(Color("TextSecondary"))
+                Text(field.word(stop)).font(.footnote).foregroundColor(Color.lookSecondary)
             }
             Slider(value: Binding(get: { index }, set: { v in
                 let next = BehaviorStop.allCases[Int(v.rounded())]
@@ -298,7 +298,7 @@ struct BotBehaviorPage: View {
                 Text(field.less); Spacer(); Text("Default"); Spacer(); Text(field.more)
             }
             .font(.caption2)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
         }
         .padding(.vertical, 4)
     }
@@ -382,7 +382,7 @@ struct BotAbilitiesPage: View {
                                     Spacer()
                                     if kind != .mcp && kind != .tools {
                                         Button { Task { await remove(kind, item.id, a) } } label: {
-                                            Image(systemName: "minus.circle").foregroundColor(Color("TextSecondary"))
+                                            Image(systemName: "minus.circle").foregroundColor(Color.lookSecondary)
                                         }
                                         .buttonStyle(.plain)
                                         .frame(minWidth: 44, minHeight: 44)
@@ -469,7 +469,7 @@ struct BotAddFromCatalogSheet: View {
                             Button { kind = k } label: {
                                 Text(k.label)
                                     .font(.subheadline.weight(kind == k ? .semibold : .regular))
-                                    .foregroundColor(Color(kind == k ? "TextPrimary" : "TextSecondary"))
+                                    .foregroundColor(Color.lookNamed(kind == k ? "TextPrimary" : "TextSecondary"))
                                     .padding(.horizontal, 14)
                                     .frame(minHeight: 36)
                                     .background(Capsule().fill(Color(kind == k ? "FillNeutral" : "BgPanel")))
@@ -495,7 +495,7 @@ struct BotAddFromCatalogSheet: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(entry.name).foregroundColor(Color("TextPrimary"))
                                             if !entry.blurb.isEmpty {
-                                                Text(entry.blurb).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                                                Text(entry.blurb).font(.footnote).foregroundColor(Color.lookSecondary).lineLimit(1)
                                             }
                                         }
                                     }
@@ -544,7 +544,7 @@ struct BotAddFromCatalogSheet: View {
             } else {
                 Image(systemName: on ? "checkmark.circle.fill" : "plus.circle")
                     .font(.system(size: 20))
-                    .foregroundColor(Color(on ? "TextPrimary" : "TextSecondary"))
+                    .foregroundColor(Color.lookNamed(on ? "TextPrimary" : "TextSecondary"))
             }
         }
         .buttonStyle(.plain)
@@ -773,7 +773,7 @@ struct BotPermissionLevelSheet: View {
                                 }
                                 Button("Cancel") { confirmAll = false }
                                     .font(.subheadline)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .frame(minHeight: 40)
                             }
                             .disabled(busy != nil)
@@ -803,13 +803,13 @@ struct BotPermissionLevelSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 18))
-                    .foregroundColor(Color(on ? "TextPrimary" : "TextTertiary"))
+                    .foregroundColor(Color.lookNamed(on ? "TextPrimary" : "TextTertiary"))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(level.label).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary"))
-                        if busy == level { Text("Saving…").font(.caption).foregroundColor(Color("TextTertiary")) }
+                        if busy == level { Text("Saving…").font(.caption).foregroundColor(Color.lookTertiary) }
                     }
-                    Text(level.line).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(level.line).font(.footnote).foregroundColor(Color.lookSecondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }

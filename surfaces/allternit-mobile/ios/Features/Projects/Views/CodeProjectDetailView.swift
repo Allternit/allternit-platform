@@ -89,6 +89,7 @@ struct CodeProjectDetailView: View {
                 }
             }
         }
+        .lookOnGlass()
         .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $thread) { target in
@@ -155,13 +156,13 @@ struct CodeProjectDetailView: View {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     Text("Projects")
                 }
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Projects")
-            Text("/").foregroundStyle(LookMuted(today: "TextTertiary"))
+            Text("/").foregroundColor(Color.lookTertiary)
             Text(project.title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -179,12 +180,12 @@ struct CodeProjectDetailView: View {
             if let description = project.description, !description.isEmpty {
                 Text(description)
                     .font(.system(size: 14))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
             }
             Button { picksFolder = true } label: {
                 Label(live.directory ?? "Choose a folder", systemImage: "folder")
                     .font(.system(size: 12.5, design: live.directory == nil ? .default : .monospaced))
-                    .foregroundColor(Color(live.directory == nil ? "TextSecondary" : "TextTertiary"))
+                    .foregroundColor(Color.lookNamed(live.directory == nil ? "TextSecondary" : "TextTertiary"))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(minHeight: 44)
@@ -232,7 +233,7 @@ struct CodeProjectDetailView: View {
         } else {
             Text("Sessions")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .padding(.top, 6)
             LazyVStack(spacing: 8) {
                 ForEach(sessions) { session in
@@ -257,7 +258,7 @@ struct CodeProjectDetailView: View {
             Spacer(minLength: 0)
             Text(libraryShortAgo(libraryParseDate(session.updatedAt)))
                 .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(LookMuted(today: "TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 48)

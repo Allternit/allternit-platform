@@ -60,7 +60,7 @@ struct RailBigPreviews: View {
                     .lineLimit(1)
                 Text(ACIViewLine.of(id, live: live))
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             .padding(12)
@@ -167,7 +167,7 @@ struct ACIModeCardHero: View {
         let blink = !still && caret && (Int(t * 8) % 2 == 0)
         return Text(shown + (caret ? (still || blink ? "▌" : " ") : ""))
             .font(.system(size: 10, design: mono ? .monospaced : .default))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .lineLimit(1)
     }
 }
@@ -191,7 +191,7 @@ struct BigPreviewSlots: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Two widget slots below this drawer’s tabs.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             HStack(spacing: 10) {
                 ForEach(0..<ShellIA.aciMaxBig, id: \.self) { slot in
@@ -238,7 +238,7 @@ struct BigPreviewSlots: View {
                         Image(systemName: "plus").font(.system(size: 18, weight: .medium))
                         Text("Add").font(.system(size: 13, weight: .medium))
                     }
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, minHeight: 96)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -258,7 +258,7 @@ struct BigPreviewSlots: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 20, height: 20)
                         .background(Circle().fill(Color("FillNeutral")))
                         .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -299,7 +299,7 @@ struct BigPreviewPickerView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             LazyVGrid(columns: cols, spacing: 14) {
                 ForEach(ids, id: \.self) { tile($0) }
             }

@@ -43,7 +43,7 @@ struct NewProjectSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 44, height: 44)
                         .background(Color("FillNeutral"))
                         .clipShape(Circle())
@@ -60,7 +60,7 @@ struct NewProjectSheet: View {
                 Button(action: create) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextTertiary"))
+                        .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookTertiary)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(canCreate ? Color("TextPrimary") : Color("FillNeutral")))
                 }
@@ -116,7 +116,7 @@ struct NewProjectSheet: View {
                             Spacer()
                             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                         }
-                        .foregroundColor(canCreate ? Color("TextPrimary") : Color("TextTertiary"))
+                        .foregroundColor(canCreate ? Color("TextPrimary") : Color.lookTertiary)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 48)
                         .background(Color("BgPanel"))
@@ -130,7 +130,7 @@ struct NewProjectSheet: View {
                 Button(action: create) {
                     Text(isBot ? "Create bot" : "Create project")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextSecondary"))
+                        .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                         .background(canCreate ? Color("AccentPrimary") : Color("BgSecondary"))
@@ -170,7 +170,7 @@ struct NewProjectSheet: View {
             Text(label)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField(placeholder, text: text, axis: field == .description ? .vertical : .horizontal)
                 .lineLimit(field == .description ? 3...5 : 1...1)
                 .font(.subheadline)

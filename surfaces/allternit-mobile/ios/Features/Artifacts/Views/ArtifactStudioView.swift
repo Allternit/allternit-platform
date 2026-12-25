@@ -179,7 +179,7 @@ struct ArtifactStudioView: View {
                     .minimumScaleFactor(0.85)
                 Text(studio.kind.label)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 4)
             Picker("View", selection: Binding(
@@ -243,7 +243,7 @@ struct ArtifactStudioView: View {
             ArtifactSessionEmptyState(kind: studio.kind)
             Text(paneError.map(FriendlyErrorMessage.from) ?? studio.kind.studioHint)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             if let latestOutput {
                 Button("Open \(latestOutput.title)") { openOutput = latestOutput }
@@ -254,7 +254,7 @@ struct ArtifactStudioView: View {
                     ProgressView()
                     Text("Allternit is working on it")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)

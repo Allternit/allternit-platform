@@ -81,7 +81,7 @@ struct ProjectFolderCard: View {
                     Text("Only you")
                 }
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -92,7 +92,7 @@ struct ProjectFolderCard: View {
                 HStack(spacing: 8) {
                     Text(folder.path)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -156,7 +156,7 @@ struct ProjectFolderPickerSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Connect a computer or Allternit Cloud to pick a folder.")
                                 .font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                             Button("Retry") { Task { await resolve() } }
                                 .buttonStyle(.borderless)
                                 .frame(minHeight: 44)
@@ -175,12 +175,12 @@ struct ProjectFolderPickerSheet: View {
 
     private func folderLabel(_ name: String, detail: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "folder").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+            Image(systemName: "folder").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 14))
                 Text(detail)
                     .font(.system(size: 11.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -251,17 +251,17 @@ private struct ProjectFolderLevel: View {
                 } else if folders.isEmpty {
                     Text("No folders inside.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 ForEach(folders) { node in
                     NavigationLink {
                         ProjectFolderLevel(client: client, path: node.path, name: node.name, absolute: node.absolute, onPick: onPick)
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "folder").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            Image(systemName: "folder").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                             Text(node.name)
                                 .font(.system(size: 14))
-                                .foregroundColor(node.ignored ? Color("TextTertiary") : Color("TextPrimary"))
+                                .foregroundColor(node.ignored ? Color.lookTertiary : Color("TextPrimary"))
                         }
                         .frame(minHeight: 44)
                     }

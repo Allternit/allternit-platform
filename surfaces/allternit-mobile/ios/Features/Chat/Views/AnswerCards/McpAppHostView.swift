@@ -543,7 +543,7 @@ final class McpAppBoxView: UIView {
         titleLabel.adjustsFontForContentSizeCategory = false
         subtitleLabel.text = "MCP App"
         subtitleLabel.font = .systemFont(ofSize: 11.5)
-        subtitleLabel.textColor = UIColor(named: "TextTertiary")
+        subtitleLabel.textColor = UIColor.lookTertiary
         subtitleLabel.isAccessibilityElement = false
         titleLabel.accessibilityTraits = .header
         // The built-in connector is first-party: no "MCP App" label; the runtime's logo leads the header.
@@ -562,7 +562,7 @@ final class McpAppBoxView: UIView {
         badgeView.isAccessibilityElement = false
         header.addSubview(badgeView)
 
-        toggle.tintColor = UIColor(named: "TextSecondary")
+        toggle.tintColor = UIColor.lookSecondary
         toggle.addTarget(self, action: #selector(togglePressed), for: .touchUpInside)
 
         header.addSubview(grabber)
@@ -576,7 +576,7 @@ final class McpAppBoxView: UIView {
 
         status.backgroundColor = UIColor(named: "BgPrimary")
         statusLabel.font = .preferredFont(forTextStyle: .footnote)
-        statusLabel.textColor = UIColor(named: "TextSecondary")
+        statusLabel.textColor = UIColor.lookSecondary
         statusLabel.numberOfLines = 3
         statusLabel.textAlignment = .center
         retry.setTitle("Try again", for: .normal)
@@ -919,7 +919,7 @@ struct AnswerCardFoot: View {
                     if let line = state.card.answerLine {
                         Text(line)
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(inSheet ? 2 : 4)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -1000,12 +1000,12 @@ struct AnswerAllowStrip: View {
             if let detail = ask.detail {
                 if ask.isApproval {
                     ScrollView {
-                        Text(detail).font(.footnote).foregroundColor(Color("TextSecondary"))
+                        Text(detail).font(.footnote).foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     }.frame(height: 220)
                 } else {
                     Text(detail).font(.system(.footnote, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary")).lineLimit(3)
+                        .foregroundColor(Color.lookSecondary).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1065,7 +1065,7 @@ struct RuntimeCardPartView: View {
             } else if failed {
                 Text("This runtime card isn’t available right now.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
@@ -1092,7 +1092,7 @@ private struct RuntimeCardCollapsedRow: View {
             }
             Text("\(session.name) · earlier card")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
             Spacer(minLength: 0)
         }

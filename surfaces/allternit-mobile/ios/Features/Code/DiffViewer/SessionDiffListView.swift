@@ -91,7 +91,7 @@ struct SessionDiffListView: View {
         HStack(spacing: 10) {
             Image(systemName: "doc.text")
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 20)
             Text(diff.file)
                 .font(.subheadline)

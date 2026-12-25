@@ -131,7 +131,7 @@ struct CatalogDiscoverySections: View {
             } else {
                 shelf("Catalog results", entries)
                 if !loading && failure == nil && entries.isEmpty {
-                    Text("No Catalog entries match your search.").foregroundStyle(Color("TextSecondary"))
+                    Text("No Catalog entries match your search.").foregroundStyle(Color.lookSecondary)
                 }
             }
             if loading && entries.isEmpty {
@@ -143,7 +143,7 @@ struct CatalogDiscoverySections: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Build for the Catalog").font(.headline)
                 Text("List your connector or plugin and reach everyone using Gizzi.")
-                    .font(.subheadline).foregroundStyle(Color("TextSecondary"))
+                    .font(.subheadline).foregroundStyle(Color.lookSecondary)
                 Link("Developer docs", destination: URL(string: "https://docs.allternit.com")!)
                     .font(.subheadline.weight(.medium))
             }
@@ -164,10 +164,10 @@ struct CatalogDiscoverySections: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(entry.name).font(.subheadline.weight(.medium)).foregroundStyle(Color("TextPrimary"))
                                 Text(entry.blurb.isEmpty ? entry.byline : entry.blurb)
-                                    .font(.caption).foregroundStyle(Color("TextSecondary")).lineLimit(2)
+                                    .font(.caption).foregroundStyle(Color.lookSecondary).lineLimit(2)
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color("TextSecondary"))
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.lookSecondary)
                         }
                     }
                     .buttonStyle(.plain)

@@ -37,7 +37,7 @@ struct TeamTemplateDetailView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text(template.description)
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
 
                 section("Bots") {
@@ -54,7 +54,7 @@ struct TeamTemplateDetailView: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text(botName(step.bot) + (step.approvalGate ? " · you approve before it continues" : ""))
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -72,7 +72,7 @@ struct TeamTemplateDetailView: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(when(routine))
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
@@ -81,7 +81,7 @@ struct TeamTemplateDetailView: View {
                         }
                         Text("Routines are installed paused. You turn them on.")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                 }
 
@@ -103,7 +103,7 @@ struct TeamTemplateDetailView: View {
                             if brief.isEmpty {
                                 Text(template.exampleGoal)
                                     .font(.system(size: 14))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .padding(.horizontal, 17).padding(.vertical, 20)
                                     .allowsHitTesting(false)
                                     .accessibilityHidden(true)
@@ -176,7 +176,7 @@ struct TeamTemplateDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             content()
         }
     }

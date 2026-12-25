@@ -24,7 +24,7 @@ struct PrCommentsCard: View {
                 Image(systemName: "text.bubble")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("PR comments")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer(minLength: 0)
                 Text(summary)
                     .foregroundColor(Color("TextPrimary"))
@@ -40,7 +40,7 @@ struct PrCommentsCard: View {
                             if let place = place(c) {
                                 Text(place)
                                     .font(.caption.monospaced())
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(1)
                                     .truncationMode(.head)
                             }
@@ -56,7 +56,7 @@ struct PrCommentsCard: View {
                 if comments.count > 6 {
                     Text("+\(comments.count - 6) more")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }

@@ -110,7 +110,7 @@ struct RailSectionsView<SessionRow: View>: View {
                                 .lineLimit(1)
                             Image(systemName: "pencil")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                             Spacer(minLength: 0)
                         }
                         .frame(minHeight: 44)
@@ -129,7 +129,7 @@ struct RailSectionsView<SessionRow: View>: View {
                         HStack(spacing: 12) {
                             Image(systemName: "folder")
                                 .font(.system(size: 16))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 20)
                             Text(section.name)
                                 .font(.system(size: 16, weight: .semibold))
@@ -138,7 +138,7 @@ struct RailSectionsView<SessionRow: View>: View {
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .rotationEffect(.degrees(section.open ? 0 : -90))
                         }
                         .padding(.horizontal, 12)
@@ -186,7 +186,7 @@ struct RailSectionsView<SessionRow: View>: View {
             .accessibilityIdentifier("railSectionDeleteConfirm")
             Button("Cancel") { confirmDelete = nil }
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
@@ -204,7 +204,7 @@ struct RailSectionsView<SessionRow: View>: View {
         if section.items.isEmpty {
             Text(customizing ? "Tap + to add views or chats" : "Nothing here yet")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .padding(.leading, 44)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .sectionRow()
@@ -250,15 +250,15 @@ struct RailSectionsView<SessionRow: View>: View {
             }
             Image(systemName: item.kind == .view ? RailViewMeta.symbol(item.id) : "bubble.left")
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             Text(label)
                 .font(.system(size: 16))
-                .foregroundColor(known ? Color("TextPrimary") : Color("TextTertiary"))
+                .foregroundColor(known ? Color("TextPrimary") : Color.lookTertiary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            iconButton("xmark", color: Color("TextTertiary"), size: 12, label: "Remove \(label) from \(section.name)", id: "railSectionItemRemove") {
+            iconButton("xmark", color: Color.lookTertiary, size: 12, label: "Remove \(label) from \(section.name)", id: "railSectionItemRemove") {
                 Haptics.light()
                 store.removeItem(item, from: section.id)
                 announce("\(label) removed from \(section.name)")

@@ -335,7 +335,7 @@ struct ComposerView: View {
                 if runtimeFilesBlocked {
                     Text(RuntimeTextOnly.hint)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 6)
@@ -354,7 +354,7 @@ struct ComposerView: View {
             if let dictationError = dictation.errorMessage {
                 Text(plainErrorText(message: dictationError))
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
@@ -794,7 +794,7 @@ struct ComposerView: View {
         Button(action: openPlusSheet) {
             Image(systemName: "plus")
                 .font(.system(size: size > 40 ? 20 : 17, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 // The plus turns into an x while its sheet is open (the
                 // sheet zooms out of this same button).
                 .rotationEffect(.degrees(isPlusSheetPresented ? 45 : 0))
@@ -868,7 +868,7 @@ struct ComposerView: View {
         Button { setDeckCollapsed(!deckCollapsed) } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -946,7 +946,7 @@ struct ComposerView: View {
         Button(action: toggleDictation) {
             Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(dictation.isRecording ? Color("AccentPrimary") : Color("TextSecondary"))
+                .foregroundColor(dictation.isRecording ? Color("AccentPrimary") : Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
@@ -989,7 +989,7 @@ struct ComposerView: View {
             HStack(spacing: 8) {
                 Image(systemName: usageStore.isAtLimit ? "exclamationmark.triangle" : "circle.lefthalf.filled")
                     .font(.system(size: 13))
-                    .foregroundColor(usageStore.isAtLimit ? Theme.statusWarning : Color("TextSecondary"))
+                    .foregroundColor(usageStore.isAtLimit ? Theme.statusWarning : Color.lookSecondary)
                 Text(limitText)
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextPrimary"))
@@ -1012,7 +1012,7 @@ struct ComposerView: View {
                     Button(action: { usageStore.dismissBannerForToday() }) {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
@@ -1162,7 +1162,7 @@ struct ComposerView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(6)
             .frame(width: 56, height: 56)
 
@@ -1347,7 +1347,7 @@ struct ComposerTextView: UIViewRepresentable {
 
         let placeholderLabel = context.coordinator.placeholderLabel
         placeholderLabel.font = uiFont
-        placeholderLabel.textColor = terminal ? UIColor(TerminalTheme.dim) : UIColor(named: "TextTertiary")
+        placeholderLabel.textColor = terminal ? UIColor(TerminalTheme.dim) : UIColor.lookTertiary
         placeholderLabel.numberOfLines = 0
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         textView.addSubview(placeholderLabel)
@@ -1376,7 +1376,7 @@ struct ComposerTextView: UIViewRepresentable {
         placeholderStyle.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         context.coordinator.placeholderLabel.attributedText = NSAttributedString(string: placeholder, attributes: [
             .font: uiFont,
-            .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor(named: "TextTertiary") ?? .placeholderText),
+            .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor.lookTertiary),
             .paragraphStyle: placeholderStyle,
         ])
         textView.textContainer.maximumNumberOfLines = truncates ? 1 : 0
@@ -1845,7 +1845,7 @@ final class ComposerTokenAttachment: NSTextAttachment {
             UIColor(named: name, in: nil, compatibleWith: traits) ?? fallback
         }
         let textColor = color("TextPrimary", .label)
-        let secondary = color("TextSecondary", .secondaryLabel)
+        let secondary = UIColor.lookSecondary.resolvedColor(with: traits)
         let fill = color("FillNeutral", .secondarySystemFill)
         let border = color("BorderSubtle", .separator)
 
@@ -2257,14 +2257,14 @@ struct MentionPickerRow: View {
                     Image(asset).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else {
                     Image(systemName: item.symbol).font(.system(size: 15))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                 if !item.subtitle.isEmpty {
-                    Text(item.subtitle).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text(item.subtitle).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -2286,10 +2286,10 @@ private struct MentionEmptyArt: View {
         VStack(spacing: 10) {
             Image("ph-magnifying-glass").renderingMode(.template).resizable().scaledToFit()
                 .frame(width: 34, height: 34)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .rotationEffect(.degrees(swing ? 14 : -14), anchor: .bottomTrailing)
                 .offset(x: swing ? 5 : -5)
-            Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            Text(message).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
@@ -2360,7 +2360,7 @@ struct AtMentionPicker: View {
                 HStack(spacing: 8) {
                     Text("Chats run as your main bot. Other bots answer in Bot mode.")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { onOpenInBotMode(nil) } label: {

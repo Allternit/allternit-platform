@@ -94,7 +94,7 @@ struct McpEventsSettingsRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Events").font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary"))
                     Text(subtitle).font(.caption)
-                        .foregroundColor(store.overviewValue?.needsSignInCount ?? 0 > 0 ? McpWatchStrip.warningText : Color("TextSecondary"))
+                        .foregroundColor(store.overviewValue?.needsSignInCount ?? 0 > 0 ? McpWatchStrip.warningText : Color.lookSecondary)
                 }
             }
             .frame(minHeight: 44)
@@ -129,21 +129,21 @@ struct McpEventsListView: View {
     var body: some View {
         List {
             if let note = store.note {
-                Section { Text(note).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                Section { Text(note).font(.footnote).foregroundColor(Color.lookSecondary) }
             }
             switch store.overview {
             case .loading:
-                Section { HStack(spacing: 8) { ProgressView(); Text("Loading events…").font(.subheadline) }.foregroundColor(Color("TextSecondary")) }
+                Section { HStack(spacing: 8) { ProgressView(); Text("Loading events…").font(.subheadline) }.foregroundColor(Color.lookSecondary) }
             case .failed:
                 Section {
-                    Text("Couldn’t load your events.").font(.subheadline).foregroundColor(Color("TextSecondary"))
+                    Text("Couldn’t load your events.").font(.subheadline).foregroundColor(Color.lookSecondary)
                     Button("Try again") { Task { await store.load() } }.frame(minHeight: 44)
                 }
             case .ready(let o):
                 if o.subscriptions.isEmpty && o.watches.isEmpty {
                     Section {
                         Text("No events yet. Pick a template below to wake a bot when something happens, or watch it from a chat.")
-                            .font(.subheadline).foregroundColor(Color("TextSecondary"))
+                            .font(.subheadline).foregroundColor(Color.lookSecondary)
                     }
                 } else {
                     Section("Wakes a bot") {
@@ -171,7 +171,7 @@ struct McpEventsListView: View {
     }
 
     private func quiet(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundColor(Color("TextSecondary"))
+        Text(text).font(.subheadline).foregroundColor(Color.lookSecondary)
     }
 
     private func subscriptionRow(_ s: McpEventSubscription) -> some View {
@@ -182,9 +182,9 @@ struct McpEventsListView: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary"))
             Text("\(McpEventsStore.label(s.connectorId)) · \(McpEventTrigger.forSource(s.connectorId).label) · \(Self.status(s.status))")
-                .font(.caption).foregroundColor(Color("TextSecondary"))
+                .font(.caption).foregroundColor(Color.lookSecondary)
             Text(problem ?? line).font(.caption)
-                .foregroundColor(problem != nil ? McpWatchStrip.warningText : Color("TextSecondary"))
+                .foregroundColor(problem != nil ? McpWatchStrip.warningText : Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 0) {
                 if s.status == "needs_reauth" {
@@ -207,8 +207,8 @@ struct McpEventsListView: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary"))
             Text("\(McpEventsStore.label(w.server)) · \(McpEventTrigger.forSource(w.server).label) · \(state)")
-                .font(.caption).foregroundColor(Color("TextSecondary"))
-            Text(line).font(.caption).foregroundColor(warn ? McpWatchStrip.warningText : Color("TextSecondary"))
+                .font(.caption).foregroundColor(Color.lookSecondary)
+            Text(line).font(.caption).foregroundColor(warn ? McpWatchStrip.warningText : Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 0) {
                 Button("History") { historyFor = w }.font(.caption).frame(minHeight: 44).padding(.trailing, 14)
@@ -277,17 +277,17 @@ struct McpEventsListView: View {
             Section("Templates") { quiet("Loading templates…") }
         case .failed:
             Section("Templates") {
-                Text("Couldn’t load the templates.").font(.subheadline).foregroundColor(Color("TextSecondary"))
+                Text("Couldn’t load the templates.").font(.subheadline).foregroundColor(Color.lookSecondary)
                 Button("Try again") { Task { await store.load() } }.frame(minHeight: 44)
             }
         case .ready(let all):
             let (official, community) = McpEventsListView.split(all)
             Section {
                 ForEach(official) { templateRow($0) }
-            } header: { PixelWordmark(height: 10, suffix: "OFFICIAL", ink: Color("TextSecondary")).accessibilityLabel("A://TERNIT OFFICIAL") }
+            } header: { PixelWordmark(height: 10, suffix: "OFFICIAL", ink: Color.lookSecondary).accessibilityLabel("A://TERNIT OFFICIAL") }
             Section {
                 if community.isEmpty {
-                    Text("No community templates yet.").font(.subheadline).foregroundColor(Color("TextSecondary"))
+                    Text("No community templates yet.").font(.subheadline).foregroundColor(Color.lookSecondary)
                     Button { openURL(Self.templatesDocs) } label: {
                         Label("Add an event template", systemImage: "arrow.up.right.square")
                     }.font(.subheadline).frame(minHeight: 44)
@@ -306,7 +306,7 @@ struct McpEventsListView: View {
         let connected = store.isConnected(t)
         return VStack(alignment: .leading, spacing: 4) {
             Text(t.title).font(.subheadline.weight(.semibold)).foregroundColor(Color("TextPrimary"))
-            Text(t.description).font(.caption).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+            Text(t.description).font(.caption).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
             if connected {
                 Button("Use template") { using = t }.font(.caption.weight(.medium)).frame(minHeight: 44)
                     .accessibilityLabel("Use template \(t.title)")
@@ -335,7 +335,7 @@ struct McpWatchHistorySheet: View {
             List {
                 if failed { Text("Couldn’t load the history.").foregroundColor(Theme.statusError) }
                 else if let lines {
-                    if lines.isEmpty { Text("Nothing has happened yet.").foregroundColor(Color("TextSecondary")) }
+                    if lines.isEmpty { Text("Nothing has happened yet.").foregroundColor(Color.lookSecondary) }
                     ForEach(lines) { h in
                         Text("\(McpWatchSheetView.when(h.at)) · \(h.line)").font(.footnote)
                     }
@@ -362,7 +362,7 @@ struct McpTriggerChip: View {
             Image(systemName: "bolt.fill").font(.system(size: 9)).accessibilityHidden(true)
             Text(trigger.label).font(.system(size: 11))
         }
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.horizontal, 8).padding(.vertical, 3)
         .background(Color("FillNeutral"), in: Capsule())
     }
@@ -447,7 +447,7 @@ struct McpEventRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.title).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary")).lineLimit(card ? 3 : 2)
                     .multilineTextAlignment(.leading)
-                Text(task.sub + (task.paused ? " · Paused" : "")).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(task.sub + (task.paused ? " · Paused" : "")).font(.caption).foregroundColor(Color.lookSecondary)
                     .lineLimit(card ? 3 : 2).fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 McpTriggerChip(trigger: task.trigger)

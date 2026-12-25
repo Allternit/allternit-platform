@@ -169,7 +169,7 @@ struct ConnectWizardView: View {
                         HStack(spacing: 10) {
                             ProgressView()
                             Text("Checking what \(flow.title.replacingOccurrences(of: "Connect ", with: "")) needs…")
-                                .font(.subheadline).foregroundColor(Color("TextSecondary"))
+                                .font(.subheadline).foregroundColor(Color.lookSecondary)
                         }
                         .padding(.top, 24)
                     } else if let soon = flow.comingSoon {
@@ -223,7 +223,7 @@ struct ConnectWizardView: View {
         HStack(spacing: 6) {
             ForEach(Array(steps.enumerated()), id: \.offset) { n, _ in
                 Capsule()
-                    .fill(n <= index ? Color("AccentPrimary") : Color("TextSecondary").opacity(0.25))
+                    .fill(n <= index ? Color("AccentPrimary") : Color.lookSecondary.opacity(0.25))
                     .frame(width: n == index ? 22 : 8, height: 6)
             }
         }
@@ -242,7 +242,7 @@ struct ConnectWizardView: View {
                 .accessibilityHidden(true)
             Text(text)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Close") { onClose() }
                 .font(.subheadline.weight(.semibold))
@@ -255,7 +255,7 @@ struct ConnectWizardView: View {
             if let text, !text.isEmpty {
                 Text(text)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -269,7 +269,7 @@ struct ConnectWizardView: View {
             para(body)
             ForEach(bullets, id: \.self) { b in
                 Label {
-                    Text(b).font(.subheadline).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+                    Text(b).font(.subheadline).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "checkmark").foregroundColor(Theme.statusSuccess)
                 }
@@ -284,7 +284,7 @@ struct ConnectWizardView: View {
             .buttonStyle(.borderedProminent)
             .tint(Color("AccentPrimary"))
             .disabled(busy)
-            if let hint { Text(hint).font(.caption).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true) }
+            if let hint { Text(hint).font(.caption).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true) }
         case .form(let body, let fields, let initial, _, _):
             para(body)
             ForEach(fields, id: \.key) { field in fieldView(field, stepId: step.id, initial: initial) }
@@ -393,7 +393,7 @@ struct ConnectWizardView: View {
                 }
             }
             if let hint = field.hint {
-                Text(hint).font(.caption).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+                Text(hint).font(.caption).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -424,11 +424,11 @@ struct ConnectWizardView: View {
         Button(action: tap) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: multi ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
-                    .foregroundColor(on ? Color("AccentPrimary") : Color("TextSecondary"))
+                    .foregroundColor(on ? Color("AccentPrimary") : Color.lookSecondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(o.label).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary"))
                     if let hint = o.hint {
-                        Text(hint).font(.caption).foregroundColor(Color("TextSecondary")).multilineTextAlignment(.leading)
+                        Text(hint).font(.caption).foregroundColor(Color.lookSecondary).multilineTextAlignment(.leading)
                     }
                 }
                 Spacer(minLength: 0)

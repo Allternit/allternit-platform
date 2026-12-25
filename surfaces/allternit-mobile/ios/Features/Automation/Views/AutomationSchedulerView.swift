@@ -140,7 +140,7 @@ struct AutomationScheduler: View {
             }
             Text(hint)
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .contain)
@@ -185,7 +185,7 @@ struct AutomationScheduler: View {
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
                             .fixedSize()
-                            .foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
+                            .foregroundColor(on ? Color("TextPrimary") : Color.lookTertiary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(
@@ -210,7 +210,7 @@ struct AutomationScheduler: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 28, height: 28)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color("BgPanel")))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -246,7 +246,7 @@ struct AutomationScheduler: View {
                 if empty {
                     Text("Nothing on \(anchor.formatted(.dateTime.month(.abbreviated).day()))")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Button {
@@ -323,7 +323,7 @@ struct AutomationScheduler: View {
                 Button { openDay(day) } label: {
                     Text(verbatim: "\(weekday.prefix(1)) \(calendar.component(.day, from: day))")
                         .font(.system(size: 11, weight: isToday ? .semibold : .regular))
-                        .foregroundColor(isToday ? Color("AccentPrimary") : Color("TextSecondary"))
+                        .foregroundColor(isToday ? Color("AccentPrimary") : Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                         .contentShape(Rectangle().inset(by: -10))
@@ -339,7 +339,7 @@ struct AutomationScheduler: View {
         HStack(spacing: 0) {
             Text("All day")
                 .font(.system(size: 10))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 34, alignment: .trailing)
                 .padding(.trailing, 6)
             ForEach(list, id: \.self) { day in
@@ -375,7 +375,7 @@ struct AutomationScheduler: View {
             ForEach(1..<(Self.h1 - Self.h0), id: \.self) { h in
                 Text(AutomationRoutineRule.fmtShort((Self.h0 + h) * 60))
                     .font(.system(size: 10).monospacedDigit())
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(width: 34, alignment: .trailing)
                     .position(x: 17, y: CGFloat(h) * px)
             }
@@ -530,7 +530,7 @@ struct AutomationScheduler: View {
                 ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { _, letter in
                     Text(letter)
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -554,7 +554,7 @@ struct AutomationScheduler: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text("\(calendar.component(.day, from: day))")
                 .font(.system(size: 12, weight: isToday ? .semibold : .regular).monospacedDigit())
-                .foregroundColor(isToday ? Color("AccentPrimary") : Color("TextSecondary"))
+                .foregroundColor(isToday ? Color("AccentPrimary") : Color.lookSecondary)
                 .padding(.horizontal, 4)
             if !list.isEmpty {
                 HStack(spacing: 2) {
@@ -564,7 +564,7 @@ struct AutomationScheduler: View {
                     if list.count > 3 {
                         Text("+\(list.count - 3)")
                             .font(.system(size: 10).monospacedDigit())
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                 }
                 .padding(.horizontal, 4)
@@ -619,16 +619,16 @@ struct AutomationScheduler: View {
             if list.isEmpty {
                 Text("Nothing on \(day.formatted(.dateTime.month(.abbreviated).day()))")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             ForEach(list.prefix(4)) { item in
                 Text("\(item.timeLabel.isEmpty ? "All day" : item.timeLabel) · \(item.title) · Scheduled")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             if list.count > 4 {
-                Text("+\(list.count - 4) more").font(.system(size: 10)).foregroundColor(Color("TextTertiary"))
+                Text("+\(list.count - 4) more").font(.system(size: 10)).foregroundColor(Color.lookTertiary)
             }
         }
         .padding(10)

@@ -36,7 +36,7 @@ struct ArtifactAppsRow: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Your apps")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     if !model.loaded && model.failure == nil {
@@ -51,7 +51,7 @@ struct ArtifactAppsRow: View {
             if let failure = model.failure, model.artifactShelf.isEmpty {
                 HStack(spacing: 6) {
                     Text("Couldn’t load your apps.")
-                        .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     Button("Retry") { Task { await model.refresh() } }
                         .font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextPrimary")).underline()
                         .frame(minHeight: 44)
@@ -66,15 +66,15 @@ struct ArtifactAppsRow: View {
             HStack(spacing: 12) {
                 Text(String(row.name.prefix(1)).uppercased())
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 34, height: 34)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("FillNeutral")))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.name).font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                    Text(Self.subtitle(row, meta: meta)).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text(Self.subtitle(row, meta: meta)).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if row.navigationPinned { Image(systemName: "pin.fill").foregroundColor(Color("TextSecondary")) }
+                if row.navigationPinned { Image(systemName: "pin.fill").foregroundColor(Color.lookSecondary) }
             }
             .padding(.horizontal, 12)
             .frame(width: Self.cardWidth, height: 64)

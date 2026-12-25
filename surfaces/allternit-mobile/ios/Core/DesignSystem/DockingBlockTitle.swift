@@ -538,7 +538,7 @@ struct DockingTitleScrollView<Content: View>: View {
             if let line = description ?? subtitle {
                 Text(line)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .lineSpacing(3)
                     .padding(.bottom, 14)
                     .dockDescription(frame: f)
@@ -721,7 +721,7 @@ struct DockingTitleScrollView<Content: View>: View {
                 let dx = DockMath.dockX(leadEnd: leadEndForMath)
                 Text(sub)
                     .font(.system(size: PolishTokens.dockSubSize))
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .lineLimit(1)
                     .fixedSize()
                     .padding(rtl ? .trailing : .leading, dx)

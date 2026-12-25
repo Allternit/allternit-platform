@@ -115,11 +115,11 @@ struct MeetingLiveView: View {
             Text(stageWord.uppercased())
                 .font(.system(size: 12, weight: .semibold))
                 .tracking(1.6)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityLabel(stageWord)
             Text(stageDetail)
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .padding(.horizontal, 32)
@@ -192,11 +192,11 @@ struct MeetingLiveView: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(Self.offset(segment.startMs))
                                     .font(.system(size: 11).monospacedDigit())
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             Text(segment.text)
                                 .font(.system(size: 15))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .id(segment.seq)
@@ -244,7 +244,7 @@ struct MeetingLiveView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text([approval.askedBy.map { "Asked by \($0)" }, approval.tool].compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                         HStack(spacing: 8) {
                             Button("Allow") { Task { await live.decide(approval, approve: true) } }
                                 .buttonStyle(SettingsPrimaryButtonStyle())
@@ -264,7 +264,7 @@ struct MeetingLiveView: View {
     private func panelEmpty(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 14))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.top, 24)
@@ -329,7 +329,7 @@ struct MeetingLiveView: View {
                 }
                 Text(caption)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(minWidth: 84)
             .contentShape(Rectangle())
@@ -360,12 +360,12 @@ struct MeetingArtifactRow: View {
                         .lineLimit(1)
                     Text(kindLabel + ((artifact.version ?? 1) > 1 ? " · version \(artifact.version ?? 1)" : ""))
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("FillNeutral")))

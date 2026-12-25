@@ -93,7 +93,7 @@ struct AutomateTaskHero: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Automate a task").font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
                     Text("Say what to do and when. Gizzi runs it on schedule.")
-                        .font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 12.5)).foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,7 +120,7 @@ struct AutomateTaskHero: View {
 
     private var createRow: some View {
         HStack(spacing: 8) {
-            TextField("Describe the task", text: Binding(get: { text }, set: { own = $0 }))
+            TextField("Describe the task", text: Binding(get: { text }, set: { own = $0 }), prompt: Text("Describe the task").foregroundColor(Color.lookPlaceholder))
                 .font(.system(size: 14))
                 .foregroundColor(Color("TextPrimary"))
                 .focused($focused)
@@ -166,17 +166,17 @@ struct AutomateTaskHero: View {
                 Text("\(runs.count) \(runs.count == 1 ? "run" : "runs")")
                     .font(.system(size: 11)).foregroundColor(Color("TextPrimary"))
             }
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             Grid(horizontalSpacing: 4, verticalSpacing: 4) {
                 GridRow {
                     Color.clear.frame(width: 34, height: 1)
                     ForEach(Self.days, id: \.self) { d in
-                        Text(d).font(.system(size: 10.5)).foregroundColor(Color("TextTertiary")).frame(maxWidth: .infinity)
+                        Text(d).font(.system(size: 10.5)).foregroundColor(Color.lookTertiary).frame(maxWidth: .infinity)
                     }
                 }
                 ForEach(Self.hours, id: \.self) { h in
                     GridRow {
-                        Text("\(h):00").font(.system(size: 10.5)).foregroundColor(Color("TextTertiary")).frame(width: 34, alignment: .leading)
+                        Text("\(h):00").font(.system(size: 10.5)).foregroundColor(Color.lookTertiary).frame(width: 34, alignment: .leading)
                         ForEach(Self.days.indices, id: \.self) { d in
                             let id = "\(h)-\(d)"
                             runCell(on: runs.firstIndex(of: id), flash: id == hot ? phase : nil)
@@ -247,9 +247,9 @@ struct AutomateTaskHero: View {
                             .background(Circle().fill(Color("BgPanel")))
                             .overlay(Circle().stroke(Color("BorderStrong"), lineWidth: 1))
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(node.label.uppercased()).font(.system(size: 11, weight: .medium)).tracking(0.5).foregroundColor(Color("TextTertiary"))
+                            Text(node.label.uppercased()).font(.system(size: 11, weight: .medium)).tracking(0.5).foregroundColor(Color.lookTertiary)
                             ForEach(Array(node.lines.enumerated()), id: \.offset) { j, line in
-                                Text(line).font(.system(size: 12.5)).foregroundColor(j == 0 ? Color("TextPrimary") : Color("TextSecondary"))
+                                Text(line).font(.system(size: 12.5)).foregroundColor(j == 0 ? Color("TextPrimary") : Color.lookSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -306,7 +306,7 @@ struct AutomateTaskHero: View {
         let all = Self.templates.filter { category == "all" || $0.category == category }
         let shown = showAll ? all : Array(all.prefix(4))
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Start from a template").font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextTertiary"))
+            Text("Start from a template").font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookTertiary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     ForEach(Self.categories, id: \.self) { c in
@@ -318,7 +318,7 @@ struct AutomateTaskHero: View {
                         } label: {
                             Text(c.capitalized)
                                 .font(.system(size: 12, weight: active ? .medium : .regular))
-                                .foregroundColor(active ? Color("TextPrimary") : Color("TextSecondary"))
+                                .foregroundColor(active ? Color("TextPrimary") : Color.lookSecondary)
                                 .padding(.horizontal, 10).frame(minHeight: 32)
                                 .background(Capsule().fill(active ? Color("FillNeutral") : Color.clear))
                                 .contentShape(Capsule())
@@ -341,8 +341,8 @@ struct AutomateTaskHero: View {
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color("FillNeutral")))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(t.name).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
-                                Text(t.description).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
-                                Text(t.examples.joined(separator: " · ")).font(.system(size: 11)).foregroundColor(Color("TextTertiary")).padding(.top, 3)
+                                Text(t.description).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
+                                Text(t.examples.joined(separator: " · ")).font(.system(size: 11)).foregroundColor(Color.lookTertiary).padding(.top, 3)
                             }
                             .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)

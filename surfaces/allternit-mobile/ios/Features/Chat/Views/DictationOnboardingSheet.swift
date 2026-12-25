@@ -98,10 +98,10 @@ struct DictationOnboardingSheet: View {
                                 Spacer()
                                 Text(settings.speechLanguage?.label ?? "System default")
                                     .font(.subheadline)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .rotationEffect(.degrees(isLanguageListExpanded ? 90 : 0))
                             }
                             .padding(.horizontal, 16)

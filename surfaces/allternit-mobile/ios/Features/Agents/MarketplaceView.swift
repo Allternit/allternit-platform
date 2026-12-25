@@ -81,7 +81,7 @@ private struct MarketplaceListingRow: View {
                 .foregroundColor(Color("TextPrimary"))
             Text(listing.description.isEmpty ? "No description provided." : listing.description)
                 .font(.caption)
-                .foregroundColor(listing.description.isEmpty ? Color("TextSecondary").opacity(0.7) : Color("TextSecondary"))
+                .foregroundColor(listing.description.isEmpty ? Color.lookSecondary.opacity(0.7) : Color.lookSecondary)
                 .lineLimit(2)
             HStack(spacing: 10) {
                 if let publisherName = listing.publisherName {
@@ -96,7 +96,7 @@ private struct MarketplaceListingRow: View {
                     .accessibilityLabel("\(listing.installCount) installs")
             }
             .font(.caption2)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -138,14 +138,14 @@ struct MarketplaceListingDetailView: View {
                         if let publisherName = detail.listing.publisherName {
                             HStack {
                                 Text("By")
-                                Text(publisherName).foregroundColor(Color("TextSecondary"))
+                                Text(publisherName).foregroundColor(Color.lookSecondary)
                             }
                             .font(.caption)
                         }
                         if !detail.listing.tags.isEmpty {
                             Text(detail.listing.tags.joined(separator: ", "))
                                 .font(.caption2)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
 
@@ -191,7 +191,7 @@ struct MarketplaceListingDetailView: View {
                                     if let review = rating.review, !review.isEmpty {
                                         Text(review)
                                             .font(.caption)
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                     }
                                 }
                             }
@@ -388,7 +388,7 @@ struct PublishAgentSheet: View {
                                 Spacer()
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                     } header: {

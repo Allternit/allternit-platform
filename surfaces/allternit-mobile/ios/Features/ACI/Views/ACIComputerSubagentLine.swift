@@ -58,7 +58,7 @@ struct ACIComputerSubagentLine: View {
         case .working: return Theme.statusSuccess
         case .needsYou, .paused: return Theme.statusWarning
         case .failed: return Theme.statusError
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 
@@ -97,13 +97,13 @@ struct ACIComputerSubagentLine: View {
                         .lineLimit(1)
                     Text(stepLine)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 5) {
                     Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(statusWord).font(.caption2).foregroundColor(Color("TextSecondary")).fixedSize()
+                    Text(statusWord).font(.caption2).foregroundColor(Color.lookSecondary).fixedSize()
                 }
                 .accessibilityElement(children: .combine)
                 if let runId {
@@ -130,10 +130,10 @@ struct ACIComputerSubagentLine: View {
                     HStack(spacing: 4) {
                         Text("Message from \(bot.isEmpty ? "the agent" : bot) (computer)")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .rotationEffect(.degrees(messageOpen ? 90 : 0))
                     }
                     .frame(minHeight: 32)

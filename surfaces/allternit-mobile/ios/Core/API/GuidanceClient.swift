@@ -189,7 +189,7 @@ struct GuidanceControl: View {
                 Image(systemName: "chevron.right")
             }
             .font(.system(size: 13))
-            .foregroundStyle(Color("TextSecondary"))
+            .foregroundStyle(Color.lookSecondary)
             .padding(.horizontal, 14).padding(.vertical, 8)
         }
         .accessibilityLabel("Session Guidance")

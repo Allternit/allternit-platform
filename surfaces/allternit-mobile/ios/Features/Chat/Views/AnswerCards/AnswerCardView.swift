@@ -78,7 +78,7 @@ private struct AnswerCardWithExtras: View {
                     if let text = fallbackText, !text.isEmpty, text != card.summary {
                         Text(text)
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .textSelection(.enabled)
                     }
                     extras
@@ -128,7 +128,7 @@ struct AnswerCardHeader: View {
     var body: some View {
         Label {
             Text(title)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(2)
         } icon: {
             Image(systemName: symbol)
@@ -150,12 +150,12 @@ struct AnswerCreditLine: View {
                 Text(credit).underline()
             }
             .font(.caption2)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .accessibilityHint("Opens the source")
         } else {
             Text(credit)
                 .font(.caption2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
     }
 }
@@ -207,7 +207,7 @@ struct WeatherAnswerCard: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Humidity \(Int(data.humidity.rounded()))% · Wind \(data.wind)")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -227,7 +227,7 @@ struct WeatherAnswerCard: View {
 
             Text(data.observedAt)
                 .font(.caption2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             AnswerCreditLine(credit: data.credit ?? data.source, url: data.creditUrl)
         }
     }
@@ -247,11 +247,11 @@ struct WeatherAnswerCard: View {
                 .foregroundColor(Color("TextPrimary"))
             Text("\(Int(day.low.rounded()))°")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if let rain = day.precipitation {
                 Text(rain)
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
         }
@@ -289,7 +289,7 @@ struct TimeZonesAnswerCard: View {
             if !title.isEmpty {
                 Text(data.reference)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             VStack(spacing: 0) {
                 ForEach(Array(data.zones.enumerated()), id: \.offset) { index, zone in
@@ -301,7 +301,7 @@ struct TimeZonesAnswerCard: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text("\(zone.date) · \(zone.offset)")
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         Spacer(minLength: 8)
                         Text(zone.time)
@@ -334,7 +334,7 @@ struct ConversionAnswerCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(fromText)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Text("= \(toText)")
                     .font(.title2.weight(.semibold))
                     .foregroundColor(Color("TextPrimary"))
@@ -346,7 +346,7 @@ struct ConversionAnswerCard: View {
             if data.rate != nil || data.asOf != nil {
                 Text([data.rate.map { "Rate \(AnswerLinks.number($0))" }, data.asOf.map { "as of \($0)" }].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
 
             if let also = data.also, !also.isEmpty {
@@ -397,7 +397,7 @@ struct LinkPreviewAnswerCard: View {
                 if data.siteName != nil || data.published != nil {
                     Text([data.siteName, data.published].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Text(data.title)
                     .font(.headline)
@@ -406,7 +406,7 @@ struct LinkPreviewAnswerCard: View {
                 if let description = data.description {
                     Text(description)
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(4)
                         .multilineTextAlignment(.leading)
                 }
@@ -424,7 +424,7 @@ struct LinkPreviewAnswerCard: View {
                 .background(Capsule().fill(Color("TextPrimary")))
                 Text(data.credit)
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .buttonStyle(.plain)
@@ -446,7 +446,7 @@ struct PlacesAnswerCard: View {
             AnswerCardHeader(symbol: "mappin.and.ellipse", title: title.isEmpty ? data.query : title)
             Text(data.near.map { "\(data.query) · near \($0)" } ?? data.query)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if data.places.isEmpty {
                 FriendlyInlineStateView(title: "No places found.", art: .search)
@@ -465,11 +465,11 @@ struct PlacesAnswerCard: View {
                                 if let meta = Self.meta(place) {
                                     Text(meta)
                                         .font(.caption)
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                                 Text(place.address)
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .multilineTextAlignment(.leading)
                             }
                             Spacer(minLength: 8)
@@ -530,7 +530,7 @@ struct ImageGalleryAnswerCard: View {
                         picture.resizable().scaledToFill()
                     case .failure:
                         Image(systemName: "photo")
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color("FillNeutral"))
                     default:
@@ -547,7 +547,7 @@ struct ImageGalleryAnswerCard: View {
                 if !creditLine.isEmpty {
                     Text(creditLine)
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
@@ -590,7 +590,7 @@ struct TextAnswerCard: View {
                 if let text, !text.isEmpty, text != summary {
                     Text(text)
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .textSelection(.enabled)
                 }
             }

@@ -189,7 +189,7 @@ struct VoiceQuickBar: View {
                     if let secondary = secondaryText {
                         Text(secondary)
                             .font(.caption)
-                            .foregroundColor(viewModel.statusLine != nil ? Theme.statusWarning : Color("TextSecondary"))
+                            .foregroundColor(viewModel.statusLine != nil ? Theme.statusWarning : Color.lookSecondary)
                             .lineLimit(1)
                     }
                 }

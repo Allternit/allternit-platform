@@ -58,7 +58,7 @@ struct TeamRuleEditorView: View {
                 VStack(spacing: 12) {
                     Text(loadError)
                         .font(.subheadline)
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                         .multilineTextAlignment(.center)
                     Button("Try again") { Task { await loadRule() } }
                         .frame(minHeight: 44)
@@ -136,13 +136,13 @@ struct TeamRuleEditorView: View {
                 if current.isEmpty {
                     Text("No rules yet.")
                         .font(.footnote)
-                        .foregroundStyle(Color("TextSecondary"))
+                        .foregroundStyle(Color.lookSecondary)
                 }
                 ForEach(current) { rule in
                     HStack {
                         TeamRuleRow(rule: rule)
                         if rule.id == ruleId {
-                            Text("Editing").font(.caption).foregroundStyle(Color("TextSecondary"))
+                            Text("Editing").font(.caption).foregroundStyle(Color.lookSecondary)
                         }
                     }
                 }
@@ -159,7 +159,7 @@ struct TeamRuleEditorView: View {
                         .labelStyle(TeamHintLabelStyle(tint: .green))
                 }
                 if let problem {
-                    Text(problem).font(.footnote).foregroundStyle(Color("TextSecondary"))
+                    Text(problem).font(.footnote).foregroundStyle(Color.lookSecondary)
                 }
                 if let error {
                     Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)

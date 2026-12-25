@@ -24,7 +24,7 @@ struct BotArtifactsList: View {
             } else if artifacts.isEmpty {
                 BotNameText("Artifacts \(bot.botDisplayName) makes in its chats show here.", size: 13, ink: "TextSecondary")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             } else {
                 ForEach(artifacts) { saved in
                     Button { selected = saved.record } label: {
@@ -36,7 +36,7 @@ struct BotArtifactsList: View {
                                     .lineLimit(1)
                                 Text(saved.record.fileType.uppercased())
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                         .contentShape(Rectangle())

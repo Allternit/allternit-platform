@@ -99,7 +99,7 @@ struct DeliveryTextsSection: View {
     var body: some View {
         if !model.holds.isEmpty || model.notice != nil || model.workspaces.count > 1 || model.error != nil {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Delivery texts to approve").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+                Text("Delivery texts to approve").font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
                     .accessibilityAddTraits(.isHeader)
                 if model.workspaces.count > 1 {
                     Picker("Delivery workspace", selection: $model.selectedWorkspace) {
@@ -114,7 +114,7 @@ struct DeliveryTextsSection: View {
                 }
                 if let error = model.error { Text(error).font(.system(size: 13)) }
                 if let notice = model.notice {
-                    Text(notice).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text(notice).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
                 ForEach(model.holds) { hold in
                     Button { model.error = nil; model.reviewing = hold } label: {
@@ -122,10 +122,10 @@ struct DeliveryTextsSection: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(title(hold)).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
                                 Text(hold.blockedReason ?? "Review before it is sent")
-                                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary).lineLimit(1)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                            Image(systemName: "chevron.right").font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                         }
                         .padding(14).frame(minHeight: 56)
                         .background(Color("FillNeutral"))
@@ -153,15 +153,15 @@ struct DeliveryTextReviewSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Review this text").font(.system(size: 20, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             VStack(alignment: .leading, spacing: 4) {
-                Text("To").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+                Text("To").font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
                 Text(hold.recipientLabel + ": " + (hold.recipientE164 ?? "Exact recipient unavailable"))
                     .font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
                 if let order = hold.orderNo, !order.isEmpty {
-                    Text("Order \(order)").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text("Order \(order)").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Exact text").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+                Text("Exact text").font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
                 ScrollView {
                     Text(hold.body).font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
@@ -173,7 +173,7 @@ struct DeliveryTextReviewSheet: View {
             Text("Hash: \(hold.bodyHash)").font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
             Text("Expires: \(hold.expiresAt ?? "Unavailable")").font(.system(size: 12))
             Text("Your business phone sends this text only after you tap Send. It sends nothing else.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             if let reason = hold.blockedReason {
                 Text(reason).font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
             }
@@ -230,7 +230,7 @@ struct DeliveryNativeAppView: View {
                     DeliveryNativeDocument(intake: scopedOrder, workspace: selected).id([selected, scopedOrder])
                 }
                 Text("Shared photos need a selected workspace. iPhone reviews texts; the enrolled Android business phone submits them.")
-                    .font(.footnote).foregroundColor(Color("TextSecondary"))
+                    .font(.footnote).foregroundColor(Color.lookSecondary)
             }.padding()
         }
         .task {

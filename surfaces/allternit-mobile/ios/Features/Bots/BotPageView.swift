@@ -48,6 +48,7 @@ struct BotPageView: View {
         // drawer follows while it is open.
         .background { BotWashedBackground(color: .some(colors.hex(for: bot))).ignoresSafeArea() }
         .background { if !embedded { LookPageBackground(today: .clear) } }
+        .lookOnGlass()
         .lookScreen(lookPage)
         .claimsBotTint(bot.id)
         .sheet(isPresented: $isEditFormPresented) {
@@ -113,13 +114,13 @@ struct BotPageView: View {
             if let lastActive {
                 Text(lastActive)
                     .font(.system(size: 12))
-                    .foregroundStyle(LookMuted(today: "TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .padding(.top, 2)
             }
             if !roleLine.isEmpty {
                 Text(roleLine)
                     .font(.system(size: 13))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .frame(maxWidth: 320)
@@ -180,7 +181,7 @@ struct BotPageView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Recent activity")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 28)
                 VStack(spacing: 0) {
                     ForEach(Array(recent.enumerated()), id: \.element.id) { index, thread in
@@ -193,7 +194,7 @@ struct BotPageView: View {
                                 Spacer(minLength: 8)
                                 Text(BotTime.relative(thread.lastActivityAt))
                                     .font(.system(size: 13))
-                                    .foregroundStyle(LookMuted(today: "TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 14)
@@ -279,12 +280,12 @@ struct BotPageView: View {
                 if let value {
                     Text(value)
                         .font(.system(size: 14))
-                        .foregroundStyle(LookMuted(today: "TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13))
-                    .foregroundStyle(LookMuted(today: "TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 50)
@@ -346,7 +347,7 @@ struct BotRoutinesView: View {
                                 Text(Self.title(r.name, bot: bot)).foregroundColor(Color("TextPrimary")).lineLimit(2)
                                 Text([EventRoutine.label(event), r.isEnabled ? nil : "Paused"].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption)
-                                    .foregroundStyle(LookMuted())
+                                    .foregroundColor(Color.lookSecondary)
                                 if webhooks.hasLoaded, webhooks.loadError == nil,
                                    !EventRoutine.hasWebhook(botId: bot.id, event: event, triggers: webhooks.triggers) {
                                     EventRoutineNeedsWebhook(event: event) {
@@ -370,10 +371,10 @@ struct BotRoutinesView: View {
                                     Text([RoutineRule(cron: r.scheduleExpression)?.label ?? r.scheduleExpression,
                                           r.isEnabled ? nil : "Paused"].compactMap { $0 }.joined(separator: " · "))
                                         .font(.caption)
-                                        .foregroundStyle(LookMuted())
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                                 Spacer(minLength: 8)
-                                Image(systemName: "clock").foregroundStyle(LookMuted())
+                                Image(systemName: "clock").foregroundColor(Color.lookSecondary)
                             }
                             .contentShape(Rectangle())
                         }
@@ -392,7 +393,7 @@ struct BotRoutinesView: View {
             } else if routines.isEmpty && scheduled.isEmpty && eventRoutines.isEmpty {
                 BotNameText("\(bot.botDisplayName) has no routines yet.", size: 13, ink: "TextSecondary")
                     .font(.footnote)
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
             } else {
                 ForEach(routines) { routine in
                     NavigationLink {
@@ -402,7 +403,7 @@ struct BotRoutinesView: View {
                             Text(routine.name).lineLimit(1)
                             Text([routine.schedule ?? routine.trigger, routine.state].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption)
-                                .foregroundStyle(LookMuted())
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
@@ -507,7 +508,7 @@ struct BotChannelsView: View {
                             Text(([channel.handle.map { "@\($0)" }, channel.state, channel.isDefault ? "default" : nil] as [String?])
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption)
-                                .foregroundStyle(LookMuted())
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                 }

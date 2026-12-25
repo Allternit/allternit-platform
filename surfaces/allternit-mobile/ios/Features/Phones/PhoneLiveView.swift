@@ -93,12 +93,12 @@ struct PhoneLiveView: View {
         if session.state == .live && !session.hasControl {
             HStack(spacing: 8) {
                 Image(systemName: "eye")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityHidden(true)
                 if session.phone.canTap == true {
                     Text("Watching only. Allow taps to tap and type on \(name).")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ACIPillButton(title: session.controlBusy ? "Allowing…" : "Allow taps") {
                         Task { await session.requestControl() }
@@ -107,7 +107,7 @@ struct PhoneLiveView: View {
                 } else {
                     Text("Watching only. \(PhoneLiveCopy.tapsOff(name))")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

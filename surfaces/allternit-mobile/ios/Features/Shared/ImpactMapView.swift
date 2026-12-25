@@ -196,7 +196,7 @@ struct ImpactMapView: View {
             if case .loaded = phase, !graph.items.isEmpty {
                 Text("\(graph.items.count) items")
                     .font(.caption)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
     }
@@ -206,7 +206,7 @@ struct ImpactMapView: View {
             ProgressView()
             Text("Mapping what your bots know")
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .frame(maxWidth: .infinity, minHeight: 96)
         .background(card)
@@ -217,14 +217,14 @@ struct ImpactMapView: View {
         VStack(spacing: 6) {
             Image(systemName: "point.3.connected.trianglepath.dotted")
                 .font(.title2)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .accessibilityHidden(true)
             Text("Nothing to map yet")
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(Color("TextPrimary"))
             Text("As your bots learn things, use skills and run routines, you will see here what depends on what.")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
         }
         .padding(18)
@@ -258,14 +258,14 @@ struct ImpactMapView: View {
                     EmptyArt(kind: .sheets, size: .panel)
                     Text("Nothing is linked to this yet.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .frame(maxWidth: .infinity)
             }
             if truncated {
                 Text("Showing the first 500 items.")
                     .font(.caption)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let actionError {
@@ -284,7 +284,7 @@ struct ImpactMapView: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("\(title) · \(items.count)")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .textCase(.uppercase)
                 .accessibilityAddTraits(.isHeader)
             VStack(spacing: 6) {
@@ -318,7 +318,7 @@ struct ImpactMapView: View {
                 Spacer(minLength: 6)
                 Text(ImpactKind.title(item.kind))
                     .font(.caption)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -347,7 +347,7 @@ struct ImpactMapView: View {
                 if let at = item.lastAt, !at.isEmpty, !BotTime.short(at).isEmpty {
                     Text("Used \(BotTime.short(at)) ago")
                         .font(.caption)
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
             }
             Text(item.label)
@@ -386,7 +386,7 @@ struct ImpactMapView: View {
     private func stat(_ value: Int, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("\(value)").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundColor(Color("TextPrimary"))
-            Text(label).font(.caption2).foregroundColor(Color("TextSecondary"))
+            Text(label).font(.caption2).foregroundColor(Color.lookSecondary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(value) \(label)")

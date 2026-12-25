@@ -695,7 +695,7 @@ private struct SlidesListView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("\(index + 1) / \(slides.count)")
                             .font(.caption2.monospacedDigit())
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         if let title = slide.title, !title.isEmpty {
                             Text(title).font(.title3.weight(.semibold)).foregroundColor(Color("TextPrimary"))
                         }

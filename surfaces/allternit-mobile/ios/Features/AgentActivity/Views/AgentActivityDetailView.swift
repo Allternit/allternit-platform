@@ -64,12 +64,12 @@ struct AgentActivityDetailView: View {
             HStack {
                 Text(thread.messageCount == 1 ? "1 message" : "\(thread.messageCount) messages")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
                 if let relativeText = AgentActivityListView.relativeText(thread.lastActivityAt) {
                     Text("Last activity \(relativeText)")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }
@@ -94,7 +94,7 @@ struct AgentActivityDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Guard & reservation activity")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 ForEach(events) { event in
                     HStack(spacing: 10) {
                         Image(systemName: event.eventType.range(of: "guard", options: .caseInsensitive) != nil
@@ -108,7 +108,7 @@ struct AgentActivityDetailView: View {
                         if let relativeText = AgentActivityListView.relativeText(event.timestamp) {
                             Text(relativeText)
                                 .font(.caption2)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -199,7 +199,7 @@ struct AgentActivityDetailView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(FriendlyErrorMessage.from(messagesError))
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Button("Retry") {
                             Task { await loadMessages() }
                         }
@@ -236,12 +236,12 @@ struct AgentActivityDetailView: View {
                 if let relativeText = AgentActivityListView.relativeText(message.timestamp) {
                     Text(relativeText)
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             Text(message.body ?? "(no plain-text body — \(message.eventType))")
                 .font(.subheadline)
-                .foregroundColor(message.body != nil ? Color("TextPrimary") : Color("TextSecondary"))
+                .foregroundColor(message.body != nil ? Color("TextPrimary") : Color.lookSecondary)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -268,7 +268,7 @@ struct AgentActivityDetailView: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28))
                     .foregroundColor(replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                      ? Color("TextSecondary") : Color("AccentPrimary"))
+                                      ? Color.lookSecondary : Color("AccentPrimary"))
             }
             .buttonStyle(.plain)
             .disabled(isSending || replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

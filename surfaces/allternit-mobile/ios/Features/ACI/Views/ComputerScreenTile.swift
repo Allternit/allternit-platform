@@ -73,7 +73,7 @@ struct ComputerScreenTile: View {
     private var dot: Color {
         if running { return Theme.statusSuccess }
         if failed { return Theme.statusError }
-        return Color("TextTertiary")
+        return Color.lookTertiary
     }
 
     var body: some View {
@@ -89,7 +89,7 @@ struct ComputerScreenTile: View {
             }
             Text(detail.isEmpty ? line : "\(line) · \(detail)")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,7 +308,7 @@ struct ACIComputerScreens: View {
                 Image(systemName: "plus").font(.system(size: 13, weight: .medium))
                 Text("Add a computer").font(.system(size: 14))
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(maxWidth: deck ? 460 : .infinity)
             .aspectRatio(16.0 / 10.0, contentMode: .fit)
             .overlay(
@@ -323,7 +323,7 @@ struct ACIComputerScreens: View {
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.vertical, 24)
     }

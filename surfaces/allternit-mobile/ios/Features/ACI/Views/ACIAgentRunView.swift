@@ -572,7 +572,7 @@ struct ACIAgentRunView: View {
         case .waitingApproval: return Theme.statusWarning
         case .done: return Theme.statusInfo
         case .blocked, .error: return Color(hex: "#EF4444")
-        case .idle, .unknown: return Color("TextSecondary")
+        case .idle, .unknown: return Color.lookSecondary
         }
     }
 
@@ -599,7 +599,7 @@ struct ACIAgentRunView: View {
             Button(action: onExit) {
                 Label("Close", systemImage: "chevron.left")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .overlay(
@@ -630,7 +630,7 @@ struct ACIAgentRunView: View {
                 .font(.system(size: 11, weight: viewModel.requiresApproval ? .semibold : .regular))
                 .foregroundColor(viewModel.requiresApproval
                                  ? Color(hex: "#FDE68A")
-                                 : Color("TextSecondary"))
+                                 : Color.lookSecondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -646,7 +646,7 @@ struct ACIAgentRunView: View {
                 stripDivider
                 Text(adapterLabel)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary").opacity(0.6))
+                    .foregroundColor(Color.lookSecondary.opacity(0.6))
                     .lineLimit(1)
             }
         }
@@ -764,7 +764,7 @@ struct ACIAgentRunView: View {
                 .offset(x: frame.minX, y: frame.minY)
             Text("No live video yet")
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(Color("TextSecondary").opacity(0.6))
+                .foregroundColor(Color.lookSecondary.opacity(0.6))
                 .frame(width: w, height: h)
                 .offset(x: frame.minX, y: frame.minY)
             agentCursor(action, frame: frame)
@@ -944,7 +944,7 @@ struct ACIAgentRunView: View {
                 Text("CONNECTING")
                     .font(.system(size: 10, design: .monospaced))
                     .tracking(3)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .opacity(0.45)
 
@@ -959,14 +959,14 @@ struct ACIAgentRunView: View {
         VStack(spacing: 8) {
             Image(systemName: "video.slash")
                 .font(.system(size: 20))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text(noVideoLabel)
                 .font(.system(size: 10, design: .monospaced))
                 .tracking(3)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text("This backend streams status and actions only — no screen video.")
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(Color("TextSecondary").opacity(0.7))
+                .foregroundColor(Color.lookSecondary.opacity(0.7))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
         }
@@ -987,7 +987,7 @@ struct ACIAgentRunView: View {
     private var closeButton: some View {
         Button("Close", action: onExit)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .overlay(
@@ -1000,7 +1000,7 @@ struct ACIAgentRunView: View {
         VStack(spacing: 10) {
             Image(systemName: "bolt.trianglebadge.exclamationmark")
                 .font(.system(size: 24))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text(message)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(Color(hex: "#EF4444"))
@@ -1032,7 +1032,7 @@ struct ACIAgentRunView: View {
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundColor(line.kind != nil
                                              ? ACIActionPalette.color(for: line.kind)
-                                             : Color("TextSecondary"))
+                                             : Color.lookSecondary)
                             .lineLimit(1)
                             .id(line.id)
                     }
@@ -1062,7 +1062,7 @@ struct ACIAgentRunView: View {
                 Button(action: { viewModel.approve(deny: true) }) {
                     Text("Deny")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .overlay(

@@ -74,7 +74,7 @@ struct FriendlyStateView: View {
             if !shown.message.isEmpty {
                 Text(shown.message)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 40)
             }
@@ -184,7 +184,7 @@ struct FriendlyInlineStateView: View {
                     if !shown.message.isEmpty {
                         Text(shown.message)
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(3)
                     }
                 }

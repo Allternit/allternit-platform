@@ -103,6 +103,7 @@ struct DesignProjectCanvasView: View {
                 }
             }
         }
+        .lookOnGlass()
         .lookScreen(lookPage)
         .task {
             pad.load()

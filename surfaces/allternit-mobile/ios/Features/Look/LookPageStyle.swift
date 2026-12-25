@@ -43,16 +43,6 @@ struct LookPinnedFill: View {
     }
 }
 
-/// Muted text that sits on the page: the contrast floor's own muted colour while
-/// Look is drawn, else the usual one.
-struct LookMuted: ShapeStyle {
-    var today = "TextSecondary"
-
-    func resolve(in environment: EnvironmentValues) -> Color {
-        environment.activeLook?.mutedText ?? Color(today)
-    }
-}
-
 private struct LookTabRootKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -69,7 +59,9 @@ private struct LookClearPage: ViewModifier {
     @Environment(\.activeLook) private var active
 
     func body(content: Content) -> some View {
-        content.background((active == nil ? Color("BgPrimary") : Color.clear).ignoresSafeArea())
+        content
+            .background((active == nil ? Color("BgPrimary") : Color.clear).ignoresSafeArea())
+            .lookOnGlass()
     }
 }
 
@@ -79,7 +71,8 @@ extension View {
 
     /// On a tab's first page inside its NavigationStack, in place of its page fill.
     func lookTabPage(today: Color = Color("BgPrimary")) -> some View {
-        environment(\.lookTabRoot, true)
+        lookOnGlass()
+            .environment(\.lookTabRoot, true)
             .background { LookPageBackground(today: today) }
     }
 }

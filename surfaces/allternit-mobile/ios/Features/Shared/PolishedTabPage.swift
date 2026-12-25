@@ -14,7 +14,7 @@ struct SectionLabel<Trailing: View>: View {
         HStack {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             trailing()
@@ -83,7 +83,7 @@ struct EmptyBox: View {
                 .multilineTextAlignment(.center)
             Text(line)
                 .font(.system(size: 14))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             if let actionTitle, let action {
                 Button {
@@ -121,7 +121,7 @@ struct EmptyRowCard: View {
             EmptyArt(kind: art, size: .panel, paper: PolishTokens.neutralFill)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(PolishTokens.ink)
-                Text(hint).font(.system(size: 14)).foregroundStyle(Color("TextSecondary"))
+                Text(hint).font(.system(size: 14)).foregroundStyle(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)

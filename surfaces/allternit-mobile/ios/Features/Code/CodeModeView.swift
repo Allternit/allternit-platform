@@ -134,7 +134,8 @@ struct CodeModeView: View {
     /// A Look wallpaper is behind this view (never behind the shell or a terminal).
     private var showsLook: Bool { activeLook != nil && !darkChrome }
     private var lookPage: LookScreen {
-        LookScreen(surface: .code, scope: .code(folder?.directory), solid: darkChrome)
+        let workspace = sessions.first { $0.id == activeSessionId }?.workspaceId
+        return LookScreen(surface: .code, scope: .code(workspace, oldId: folder?.directory), solid: darkChrome)
     }
 
     var body: some View {
@@ -200,6 +201,7 @@ struct CodeModeView: View {
         }
         .backdropTouches(showsBackdrop && !showsLook)
         .environment(\.backdropUnderneath, showsLook || showsBackdrop)
+        .lookOnGlass(showsLook)
         .lookScreen(lookPage)
         .publishesRailBackdrop(showsBackdrop && !showsLook ? RailBackdropStore.Look(colors: [], variant: codeBackdrop, mode: .code) : nil)
         .sheet(isPresented: $isBackgroundPresented) {
@@ -636,7 +638,7 @@ struct CodeModeView: View {
                     Text("Run a command or describe a task to start coding.")
                         .font(.system(size: 14))
                         .lineSpacing(3)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.top, 8)
 
                     if showUsage {

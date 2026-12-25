@@ -59,7 +59,7 @@ struct DeviceWriteReviewView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(item.botName) wants to change \(detail?.deviceName ?? "your Mac")")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text(DeviceWriteWords.title(for: detail?.method))
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(Color("TextPrimary"))
@@ -68,7 +68,7 @@ struct DeviceWriteReviewView: View {
                     }
                     ForEach(params, id: \.key) { row in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.key).font(.caption).foregroundColor(Color("TextSecondary"))
+                            Text(row.key).font(.caption).foregroundColor(Color.lookSecondary)
                             Text(row.value)
                                 .font(.system(size: 15))
                                 .foregroundColor(Color("TextPrimary"))
@@ -80,7 +80,7 @@ struct DeviceWriteReviewView: View {
                     if detail == nil || params.isEmpty {
                         Text("The details could not be loaded, so Approve stays off. Tap Deny or open the inbox on your computer.")
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 .padding(16)

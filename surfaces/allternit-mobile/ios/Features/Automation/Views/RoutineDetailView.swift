@@ -52,7 +52,7 @@ struct RoutineDetailView: View {
                 Button(role: .destructive, action: { isDeleteConfirmPresented = true }) {
                     Image(systemName: "trash")
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }
@@ -85,7 +85,7 @@ struct RoutineDetailView: View {
         HStack {
             Text(label)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             Text(value)
                 .font(.caption)
@@ -133,7 +133,7 @@ struct RoutineDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Steps")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if liveRoutine.steps.isEmpty {
                 FriendlyInlineStateView(
@@ -164,7 +164,7 @@ struct RoutineDetailView: View {
                     .lineLimit(2)
                 Text("Step \(index + 1) · \(step.status.capitalized)")
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer()
         }
@@ -185,7 +185,7 @@ struct RoutineDetailView: View {
         case "done": return Theme.statusSuccess
         case "failed": return .red
         case "running": return Theme.statusInfo
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 

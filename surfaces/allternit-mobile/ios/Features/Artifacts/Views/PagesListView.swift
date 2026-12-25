@@ -143,22 +143,22 @@ struct PagesListView: View {
         case .loading:
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Loading pages…").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text("Loading pages…").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
             .padding(.vertical, 24)
             .accessibilityElement(children: .combine)
         case .noComputer:
             VStack(spacing: 6) {
-                Image(systemName: "desktopcomputer").font(.system(size: 22)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "desktopcomputer").font(.system(size: 22)).foregroundColor(Color.lookTertiary)
                 Text("Pages live on your computer").font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 Text("Connect a computer and the answer pages it publishes show up here.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary")).multilineTextAlignment(.center)
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 20)
             .accessibilityElement(children: .combine)
         case .failed:
             VStack(spacing: 10) {
-                Text("Couldn't load your pages.").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text("Couldn't load your pages.").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 Button("Retry") { Task { await model.load() } }
                     .font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
                     .padding(.horizontal, 14).padding(.vertical, 6)
@@ -168,7 +168,7 @@ struct PagesListView: View {
         case .loaded:
             if model.pages.isEmpty {
                 Text("No pages yet. Answer pages your agent publishes show up here.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 24)
             } else {
                 LazyVStack(spacing: 12) {
@@ -194,14 +194,14 @@ struct PagesListView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(page.title).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(2)
                     if let lead = page.lead, !lead.isEmpty {
-                        Text(lead).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                        Text(lead).font(.system(size: 13)).foregroundColor(Color.lookSecondary).lineLimit(2)
                     }
                     HStack(spacing: 8) {
                         if let kind = page.kind, !kind.isEmpty { Text(kind.capitalized) }
                         if page.local == true { Text("On this computer only") }
                         if page.date != nil { Text(PlansGrouping.relative(page.date)) }
                     }
-                    .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -234,7 +234,7 @@ private struct PagePreview: View {
                         .scaleEffect(geo.size.width / designWidth, anchor: .topLeading)
                         .frame(width: geo.size.width, height: 150, alignment: .topLeading)
                 } else if failed || page.isHeavy {
-                    Image(systemName: "doc.richtext").font(.system(size: 24)).foregroundColor(Color("TextTertiary"))
+                    Image(systemName: "doc.richtext").font(.system(size: 24)).foregroundColor(Color.lookTertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -282,7 +282,7 @@ struct PageDetailView: View {
                 AnswerPageWebView(html: html, url: html == nil ? page.publicURL : nil, interactive: true)
             } else if failed || page.isHeavy {
                 Text("This page is too large or unavailable here. Open it on your computer.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center).padding(24).frame(maxHeight: .infinity)
             } else {
                 ProgressView().frame(maxHeight: .infinity)

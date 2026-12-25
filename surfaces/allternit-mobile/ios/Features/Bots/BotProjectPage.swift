@@ -155,6 +155,7 @@ struct BotProjectPage: View {
         .backdropTouches(backdropVariant != "plain")
         .lookScreen(lookPage)
         .safeAreaInset(edge: .bottom) { launchComposer.padding(.horizontal, 12).padding(.bottom, 6) }
+        .lookOnGlass()
         .navigationTitle("Project")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await refreshAll() }
@@ -205,12 +206,12 @@ struct BotProjectPage: View {
         HStack(spacing: 6) {
             Button("Projects") { dismiss() }
                 .buttonStyle(.plain)
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             Image(systemName: "chevron.right")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(LookMuted(today: "TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             Text(title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -236,7 +237,7 @@ struct BotProjectPage: View {
             if let details, !details.isEmpty {
                 Text(details)
                     .font(.system(size: 13.5))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             chips
@@ -321,7 +322,7 @@ struct BotProjectPage: View {
                 Text("Coordinator · Al")
             }
             .font(.system(size: 11.5))
-            .foregroundStyle(LookMuted())
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .overlay(Capsule().stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -367,7 +368,7 @@ struct BotProjectPage: View {
                                 .frame(width: 44, height: 44)
                             Text(startingBotId == bot.id ? "Starting…" : bot.botDisplayName)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(LookMuted())
+                                .foregroundColor(Color.lookSecondary)
                                 .lineLimit(1)
                         }
                         .frame(width: 64)
@@ -383,11 +384,11 @@ struct BotProjectPage: View {
                             Circle()
                                 .strokeBorder(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [3]))
                                 .frame(width: 36, height: 36)
-                                .overlay(Image(systemName: "plus").font(.system(size: 13)).foregroundStyle(LookMuted(today: "TextTertiary")))
+                                .overlay(Image(systemName: "plus").font(.system(size: 13)).foregroundColor(Color.lookTertiary))
                                 .frame(width: 44, height: 44)
                             Text("Add a bot")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(LookMuted(today: "TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .lineLimit(1)
                         }
                         .frame(width: 64)
@@ -450,10 +451,10 @@ struct BotProjectPage: View {
                             Spacer(minLength: 8)
                             Text("Team map")
                                 .font(.footnote)
-                                .foregroundStyle(LookMuted())
+                                .foregroundColor(Color.lookSecondary)
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(LookMuted(today: "TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -473,7 +474,7 @@ struct BotProjectPage: View {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12))
                     Text("Graph").font(.system(size: 12.5))
                 }
-                .foregroundColor(threads.isEmpty ? Color("TextTertiary") : Color("TextPrimary"))
+                .foregroundColor(threads.isEmpty ? Color.lookTertiary : Color("TextPrimary"))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -545,7 +546,7 @@ struct BotProjectPage: View {
         case "watch":
             return AnyView(
                 (Text("Watch reported").font(.system(size: 12.5, weight: .medium)).foregroundColor(Color("TextPrimary"))
-                    + Text(message.text.isEmpty ? "" : " · \(message.text)").font(.system(size: 12.5)).foregroundStyle(LookMuted()))
+                    + Text(message.text.isEmpty ? "" : " · \(message.text)").font(.system(size: 12.5)).foregroundColor(Color.lookSecondary))
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading))
         case "synthesis":
@@ -897,11 +898,11 @@ private struct ProjectAlGreeting: View {
             HStack(spacing: 6) {
                 AProtocolMark(height: 8, label: "Al")
                 Text("Al").font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                Text("· coordinator").font(.system(size: 12)).foregroundStyle(LookMuted(today: "TextTertiary"))
+                Text("· coordinator").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             }
             Text("Ask me anything and I answer here. For bigger work I start threads and hand them to a bot or an agent. When a thread finishes I post an update in this chat. You can change my instructions, add repos, or ask me for scheduled updates.")
                 .font(.system(size: 13.5))
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 ForEach(Array(payload.starters.enumerated()), id: \.element.id) { index, starter in
@@ -909,15 +910,15 @@ private struct ProjectAlGreeting: View {
                     Button { onStarter(starter.id) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: icon(starter.id)).font(.system(size: 14))
-                                .foregroundStyle(LookMuted()).frame(width: 20)
+                                .foregroundColor(Color.lookSecondary).frame(width: 20)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(starter.title).font(.system(size: 13.5, weight: .medium)).foregroundColor(Color("TextPrimary"))
                                 if let hint = starter.hint {
-                                    Text(hint).font(.system(size: 11.5)).foregroundStyle(LookMuted(today: "TextTertiary"))
+                                    Text(hint).font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
                                 }
                             }
                             Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(LookMuted(today: "TextTertiary"))
+                            Image(systemName: "chevron.right").font(.system(size: 11)).foregroundColor(Color.lookTertiary)
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44)
@@ -954,15 +955,15 @@ private struct ProjectAlWorking: View {
                 Text(steps[at])
             }
             .font(.system(size: 12.5))
-            .foregroundStyle(LookMuted())
+            .foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { i, text in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: i < at ? "checkmark.circle.fill" : (i == at ? "circle.lefthalf.filled" : "circle"))
                             .font(.system(size: 14))
-                            .foregroundColor(i == at ? Color("TextPrimary") : Color("TextTertiary"))
+                            .foregroundColor(i == at ? Color("TextPrimary") : Color.lookTertiary)
                         Text(text).font(.system(size: 13))
-                            .foregroundColor(i > at ? Color("TextTertiary") : Color("TextPrimary"))
+                            .foregroundColor(i > at ? Color.lookTertiary : Color("TextPrimary"))
                     }
                 }
             }
@@ -981,7 +982,7 @@ private struct ProjectAlWorking: View {
                             }
                         }
                         .font(.system(size: 11.5))
-                        .foregroundStyle(LookMuted(today: "TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     }
                 }
             }
@@ -1112,7 +1113,7 @@ private struct ProjectAlActionCard: View {
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     if let prompt = current.watch?.prompt {
-                        Text(prompt).font(.system(size: 13)).foregroundStyle(LookMuted())
+                        Text(prompt).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     }
                     if let every = current.watch?.every {
                         Text(everyText(every)).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
@@ -1135,12 +1136,12 @@ private struct ProjectAlActionCard: View {
         let skipped = current.result?.skipped?.first { $0.repo == pr.repo && $0.number == pr.number }
         let c = pr.checks
         return VStack(alignment: .leading, spacing: 3) {
-            (Text("\(pr.repo)#\(pr.number) ").font(.system(size: 12, design: .monospaced)).foregroundStyle(LookMuted())
+            (Text("\(pr.repo)#\(pr.number) ").font(.system(size: 12, design: .monospaced)).foregroundColor(Color.lookSecondary)
                 + Text(pr.title ?? "").font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary")))
             Text("\(c?.passed ?? 0) passed · \(c?.failed ?? 0) failed · \(c?.running ?? 0) running · \(c?.total ?? 0) total · \(pr.mergeable == false ? "conflict" : (pr.mergeable == true ? "mergeable" : "mergeable unknown"))")
-                .font(.system(size: 11.5)).foregroundStyle(LookMuted(today: "TextTertiary"))
-            if merged { Text("merged").font(.system(size: 11.5)).foregroundStyle(LookMuted(today: "TextTertiary")) }
-            if let skipped { Text("skipped: \(skipText(skipped.reason))").font(.system(size: 11.5)).foregroundStyle(LookMuted(today: "TextTertiary")) }
+                .font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
+            if merged { Text("merged").font(.system(size: 11.5)).foregroundColor(Color.lookTertiary) }
+            if let skipped { Text("skipped: \(skipText(skipped.reason))").font(.system(size: 11.5)).foregroundColor(Color.lookTertiary) }
             if pending, let why { Text(why).font(.system(size: 11.5)).foregroundColor(Theme.statusWarning) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1167,7 +1168,7 @@ private struct ProjectAlActionCard: View {
                     .disabled(busy)
                     if busy { ProgressView().controlSize(.small) }
                 } else {
-                    Text(stateText).font(.system(size: 12.5)).foregroundStyle(LookMuted())
+                    Text(stateText).font(.system(size: 12.5)).foregroundColor(Color.lookSecondary)
                 }
                 if !isMerge, current.state == "done", current.result?.routineId != nil, !paused {
                     // No pause call on iOS yet: the Routines pane pauses it.
@@ -1180,10 +1181,10 @@ private struct ProjectAlActionCard: View {
             .font(.system(size: 12.5, weight: .medium))
             if pending, isMerge, hasBlocker {
                 Text("Approve is off until every listed PR is green and mergeable. Ask Al to check again.")
-                    .font(.system(size: 11.5)).foregroundStyle(LookMuted(today: "TextTertiary"))
+                    .font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
             }
             if let note {
-                Text(note).font(.system(size: 12)).foregroundStyle(LookMuted())
+                Text(note).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1205,10 +1206,10 @@ private struct ProjectAlThreadChips: View {
                         Text(ref.title ?? "Thread").font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                         if let pr = ref.prs?.first {
                             Label("#\(pr.number)", systemImage: "arrow.triangle.pull").font(.system(size: 11))
-                                .foregroundStyle(LookMuted())
+                                .foregroundColor(Color.lookSecondary)
                         }
                         if let status = ref.status {
-                            Text(status).font(.system(size: 11.5)).foregroundStyle(LookMuted(today: "TextTertiary"))
+                            Text(status).font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
                         }
                         if ready.contains(ref.id) {
                             Text("Ready for your review").font(.system(size: 11, weight: .medium))

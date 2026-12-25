@@ -180,6 +180,7 @@ struct ProjectDetailView: View {
                     .allowsHitTesting(false)
             }
         }
+        .lookOnGlass()
         .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: Binding(get: { sheet?.id == DetailSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
@@ -297,13 +298,13 @@ struct ProjectDetailView: View {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     Text("Projects")
                 }
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Projects")
-            Text("/").foregroundStyle(LookMuted(today: "TextTertiary"))
+            Text("/").foregroundColor(Color.lookTertiary)
             Text(liveProject.title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -334,7 +335,7 @@ struct ProjectDetailView: View {
                     if let description = liveProject.description, !description.isEmpty {
                         Text(description)
                             .font(.system(size: 14))
-                            .foregroundStyle(LookMuted())
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -349,7 +350,7 @@ struct ProjectDetailView: View {
                             Text(tab.label)
                         }
                         .font(.system(size: 13, weight: on ? .medium : .regular))
-                        .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                        .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                         .padding(.horizontal, 8)
                         .frame(minHeight: 44)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color("BgPanel").opacity(0.7) : Color.clear).padding(.vertical, 6))
@@ -498,11 +499,11 @@ struct ProjectDetailView: View {
             if let description = liveProject.description, !description.isEmpty {
                 Text(description)
                     .font(.system(size: 15))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
             }
             Text("Keep goals, decisions, and updates here with your project coordinator. Open a thread alongside this conversation for a specific task.")
                 .font(.system(size: 15))
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button { onNewChat(liveProject) } label: {
                 HStack(spacing: 8) {
@@ -510,7 +511,7 @@ struct ProjectDetailView: View {
                     Text("Start a thread")
                 }
                 .font(.system(size: 15))
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
                 .padding(.leading, 12)
                 .frame(height: 36)
                 .contentShape(Rectangle())
@@ -555,7 +556,7 @@ struct ProjectDetailView: View {
                 } label: {
                     Text("Threads (\(chats.count + serverThreads.count))")
                         .font(.system(size: 13))
-                        .foregroundStyle(LookMuted())
+                        .foregroundColor(Color.lookSecondary)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -733,7 +734,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Instructions")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
 
             if isEditingInstructions {
                 TextEditor(text: $instructions)
@@ -767,7 +768,7 @@ struct ProjectDetailView: View {
                             isEditingInstructions = false
                         }
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(LookMuted())
+                        .foregroundColor(Color.lookSecondary)
                     }
                 }
             } else {
@@ -798,7 +799,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Files")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LookMuted())
+                .foregroundColor(Color.lookSecondary)
 
             if let filesError {
                 FriendlyInlineStateView(
@@ -842,14 +843,14 @@ struct ProjectDetailView: View {
                 if let mediaType = file.mediaType {
                     Text(mediaType)
                         .font(.caption)
-                        .foregroundStyle(LookMuted())
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer()
             Button(holdRole: .destructive, action: { deleteFile(file) }) {
                 Image(systemName: "trash")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
             }
         }
@@ -878,7 +879,7 @@ struct ProjectDetailView: View {
             HStack {
                 Text("Threads (\(chats.count))")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(LookMuted())
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
                 Button(action: {
                     Haptics.light()
@@ -918,7 +919,7 @@ struct ProjectDetailView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "bubble.left")
                                     .font(.subheadline)
-                                    .foregroundStyle(LookMuted())
+                                    .foregroundColor(Color.lookSecondary)
                                 Text(session.displayTitle)
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundColor(Color("TextPrimary"))
@@ -926,7 +927,7 @@ struct ProjectDetailView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(LookMuted())
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .padding(.horizontal, 14)
                             .frame(height: 48)

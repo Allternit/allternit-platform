@@ -261,7 +261,7 @@ struct ACIHomeView: View {
                 if store.visible.isEmpty {
                     Text("Every view is hidden. Use ✎ Edit to show them again.")
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
                 } else {
@@ -411,8 +411,8 @@ struct ACIHomeWidgets: View {
                 let online = rows.filter(ACIHomeLive.isOnline).count
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text("\(online)").font(.system(size: 28).monospacedDigit()).foregroundColor(Color("TextPrimary"))
-                    Text("/\(rows.count)").font(.system(size: 15).monospacedDigit()).foregroundColor(Color("TextSecondary"))
-                    Text("ONLINE").font(.system(size: 10, design: .monospaced)).tracking(0.8).foregroundColor(Color("TextTertiary"))
+                    Text("/\(rows.count)").font(.system(size: 15).monospacedDigit()).foregroundColor(Color.lookSecondary)
+                    Text("ONLINE").font(.system(size: 10, design: .monospaced)).tracking(0.8).foregroundColor(Color.lookTertiary)
                 }
                 if rows.isEmpty {
                     sub("No computers yet. Add one in Computers.", lines: 3)
@@ -477,7 +477,7 @@ struct ACIHomeWidgets: View {
                     HStack(alignment: .bottom, spacing: 4) {
                         ForEach(week.days) { day in
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(day.requests > 0 ? Color("TextSecondary") : Color("FillNeutral"))
+                                .fill(day.requests > 0 ? Color.lookSecondary : Color("FillNeutral"))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: max(3, 34 * CGFloat(day.requests) / CGFloat(peak)))
                         }
@@ -525,7 +525,7 @@ struct ACIHomeWidgets: View {
                 Text(label.uppercased())
                     .font(.system(size: 10, design: .monospaced))
                     .tracking(0.8)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 content()
                 Spacer(minLength: 0)
             }
@@ -542,7 +542,7 @@ struct ACIHomeWidgets: View {
     private func sub(_ text: String, lines: Int) -> some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .lineLimit(lines)
             .multilineTextAlignment(.leading)
     }
@@ -592,7 +592,7 @@ struct ACIDrawerViewList: View {
             HStack(spacing: 0) {
                 Text("Views")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 Spacer(minLength: 0)
                 Button {
                     Haptics.light()
@@ -600,7 +600,7 @@ struct ACIDrawerViewList: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 44, height: 32)
                         .contentShape(Rectangle())
                 }

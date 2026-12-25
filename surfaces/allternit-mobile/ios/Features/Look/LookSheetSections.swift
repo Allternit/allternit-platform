@@ -19,7 +19,7 @@ private struct LookSlider: View {
             HStack {
                 Text(label)
                 Spacer()
-                Text(shown).foregroundColor(Color("TextSecondary")).monospacedDigit()
+                Text(shown).foregroundColor(Color.lookSecondary).monospacedDigit()
             }
             .accessibilityHidden(true)
             Slider(value: Binding(get: { value }, set: { set($0) }), in: range, step: step)
@@ -164,7 +164,7 @@ struct LookWallpaperSections: View {
     private var photos: some View {
         if editor.photos.isEmpty {
             Text("No photos yet. Add one to use it as your wallpaper.")
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
                 ForEach(editor.photos) { photo in
@@ -192,7 +192,7 @@ struct LookWallpaperSections: View {
         if let error { Text(error).foregroundColor(Theme.statusError) }
         if editor.photos.count >= LookLimits.photos {
             Text("You have \(LookLimits.photos) photos. A new one replaces the oldest unused.")
-                .font(.footnote).foregroundColor(Color("TextSecondary"))
+                .font(.footnote).foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -235,7 +235,7 @@ struct LookWallpaperSections: View {
                         Text(option.name)
                             .font(.caption)
                             .fontWeight(on ? .semibold : .regular)
-                            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                            .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                             .lineLimit(2)
                     }
                 }

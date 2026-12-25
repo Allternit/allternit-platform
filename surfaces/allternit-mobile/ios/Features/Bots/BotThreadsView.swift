@@ -221,7 +221,7 @@ struct BotThreadsOverview: View {
                     Text(waiting == 0 ? "Nothing is waiting on you."
                          : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer()
                 ProjectsPill(searching: $searching, filtersActive: false, searchLabel: "Search threads",
@@ -240,7 +240,7 @@ struct BotThreadsOverview: View {
                 Text(waiting == 0 ? "Nothing is waiting on you."
                      : waiting == 1 ? "1 thread is waiting on you." : "\(waiting) threads are waiting on you.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -252,7 +252,7 @@ struct BotThreadsOverview: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("No bot sessions yet")
                             .font(.system(size: 15))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .frame(minHeight: 52, alignment: .leading)
                         Button { isConnectPresented = true } label: {
@@ -261,7 +261,7 @@ struct BotThreadsOverview: View {
                                 Text("Connect a computer").font(.system(size: 15, weight: .medium))
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .foregroundColor(Color("TextPrimary"))
                             .frame(minHeight: 44)
@@ -279,7 +279,7 @@ struct BotThreadsOverview: View {
                 if store.isLoadingThreads {
                     Text("Loading threads…")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 } else {
@@ -342,7 +342,7 @@ struct BotThreadsPanel: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text(waitingLine(rows.filter(\.isWaitingOnYou).count))
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
@@ -385,7 +385,7 @@ struct BotThreadsPanel: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("\(items.count)")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     Spacer()
                 }
                 .foregroundColor(Color("TextPrimary"))
@@ -474,7 +474,7 @@ enum BotThreadGroup: String, CaseIterable {
         case .review: return Theme.statusInfo
         case .working: return Theme.statusSuccess
         case .queued: return Theme.statusInfo
-        case .idle, .resolved: return Color("TextTertiary")
+        case .idle, .resolved: return Color.lookTertiary
         }
     }
 }
@@ -551,7 +551,7 @@ struct BotThreadRow: View {
                 if let line = thread.statusLine, !line.isEmpty {
                     Text(line)
                         .font(.system(size: 11.5))
-                        .foregroundColor(group == .waiting ? Theme.statusWarning : Color("TextTertiary"))
+                        .foregroundColor(group == .waiting ? Theme.statusWarning : Color.lookTertiary)
                         .lineLimit(1)
                 }
                 if let blockedOn {
@@ -563,7 +563,7 @@ struct BotThreadRow: View {
                 ForEach(waits, id: \.self) { title in
                     Text("Waits for \(title)")
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
             }
@@ -597,7 +597,7 @@ struct BotThreadRow: View {
                 Text(BotTime.relative(thread.lastActivityAt))
             }
             .font(.system(size: 11).monospacedDigit())
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -733,7 +733,7 @@ struct BotThreadTasksView: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11, weight: .semibold))
                         .rotationEffect(.degrees(isFolded ? -90 : 0))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -749,10 +749,10 @@ struct BotThreadTasksView: View {
                         Spacer(minLength: 6)
                         Text("\(done)/\(steps.count)")
                             .font(.system(size: 12).monospacedDigit())
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -770,11 +770,11 @@ struct BotThreadTasksView: View {
                                   : step.state == "active" ? "circle.dotted" : "circle")
                                 .font(.system(size: 13))
                                 .foregroundColor(step.state == "done" ? Theme.statusSuccess
-                                                 : step.state == "active" ? Theme.statusInfo : Color("TextTertiary"))
+                                                 : step.state == "active" ? Theme.statusInfo : Color.lookTertiary)
                             Text(step.text)
                                 .font(.system(size: 13, weight: step.state == "active" ? .medium : .regular))
-                                .foregroundColor(step.state == "done" ? Color("TextTertiary") : Color("TextPrimary"))
-                                .strikethrough(step.state == "done", color: Color("TextTertiary"))
+                                .foregroundColor(step.state == "done" ? Color.lookTertiary : Color("TextPrimary"))
+                                .strikethrough(step.state == "done", color: Color.lookTertiary)
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                         }

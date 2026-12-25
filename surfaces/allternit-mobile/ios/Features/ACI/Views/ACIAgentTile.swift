@@ -29,7 +29,7 @@ struct ACIAgentTile: View {
             frame
             Text(stepLine)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
@@ -61,7 +61,7 @@ struct ACIAgentTile: View {
                     .lineLimit(1)
                 Text(whereLine)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -69,7 +69,7 @@ struct ACIAgentTile: View {
                 Circle().fill(statusColor).frame(width: 8, height: 8)
                 Text(statusWord)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -154,7 +154,7 @@ struct ACIAgentTile: View {
             } else {
                 Text(frameLoaded ? "No screen yet" : "Waiting for the first screen")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if !agent.status.isActive, image != nil {
                 VStack {
@@ -163,7 +163,7 @@ struct ACIAgentTile: View {
                         Spacer()
                         Text("Last frame")
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 8).frame(height: 24)
                             .background(Capsule().fill(Color("BgPanel")))
                         Button {
@@ -219,7 +219,7 @@ struct ACIAgentTile: View {
         case .working: return Theme.statusSuccess
         case .needsYou, .paused: return Theme.statusWarning
         case .failed: return Theme.statusError
-        case .stopped, .done, .unknown: return Color("TextTertiary")
+        case .stopped, .done, .unknown: return Color.lookTertiary
         }
     }
 

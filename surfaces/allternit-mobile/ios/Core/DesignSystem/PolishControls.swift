@@ -215,7 +215,7 @@ struct SlidingSegmented<ID: Hashable>: View {
                 } label: {
                     Text(item.title)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(picked ? PolishTokens.ink : Color("TextSecondary"))
+                        .foregroundStyle(picked ? PolishTokens.ink : Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 32)
                         .background {
@@ -251,7 +251,7 @@ struct ErrorRetryRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(message)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: retry) {
                 Text(retryTitle)

@@ -42,7 +42,7 @@ struct CreateCoworkTaskSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -75,7 +75,7 @@ struct CreateCoworkTaskSheet: View {
                     Text("Assignee")
                         .font(.caption)
                         .fontWeight(.semibold)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Menu {
                         Button(action: { assigneeType = .human }) {
                             HStack {
@@ -97,7 +97,7 @@ struct CreateCoworkTaskSheet: View {
                             Spacer()
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
@@ -113,7 +113,7 @@ struct CreateCoworkTaskSheet: View {
                 Button(action: create) {
                     Text("Create task")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextSecondary"))
+                        .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                         .background(canCreate ? Color("AccentPrimary") : Color("BgSecondary"))
@@ -146,7 +146,7 @@ struct CreateCoworkTaskSheet: View {
             Text(label)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField(placeholder, text: text, axis: field == .description ? .vertical : .horizontal)
                 .lineLimit(field == .description ? 3...5 : 1...1)
                 .font(.subheadline)

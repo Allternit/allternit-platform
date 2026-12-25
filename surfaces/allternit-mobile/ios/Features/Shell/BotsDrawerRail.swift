@@ -264,7 +264,7 @@ struct BotsDrawerRail: View {
                 VStack(spacing: 6) {
                     Image(systemName: "crown")
                         .font(.system(size: 19))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 56, height: 56)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("FillNeutral")))
                     Text("Set up your main bot")
@@ -332,7 +332,7 @@ struct BotsDrawerRail: View {
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .frame(width: 20, height: 20)
                                 .background(Circle().fill(Color("BgPanel")))
                                 .overlay(Circle().stroke(Color("BorderSubtle")))
@@ -358,12 +358,12 @@ struct BotsDrawerRail: View {
                         VStack(spacing: 4) {
                             Image(systemName: "plus")
                                 .font(.system(size: 13))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .frame(width: 60, height: 60)
                                 .overlay(Circle().stroke(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                             Text("Promote")
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                         .frame(width: 84)
                     }
@@ -410,7 +410,7 @@ struct BotsDrawerRail: View {
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -425,7 +425,7 @@ struct BotsDrawerRail: View {
                 Text(title.uppercased())
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(0.66)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -434,7 +434,7 @@ struct BotsDrawerRail: View {
                 Button(action: onAdd) {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -454,7 +454,7 @@ struct BotsDrawerRail: View {
                             EmptyArt(kind: .gizzi, size: .panel)
                             Text("No bots yet. Create a bot")
                                 .font(.system(size: 12.5))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44, alignment: .leading)
@@ -469,7 +469,7 @@ struct BotsDrawerRail: View {
                         Text("Not in a project")
                             .font(.system(size: 11, weight: .semibold))
                             .tracking(0.66)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 32, alignment: .leading)
                         ForEach(groups.notInProject) { bot in
@@ -542,13 +542,13 @@ struct BotsDrawerRail: View {
                             Text(BotTime.short(at))
                                 .font(.system(size: 11))
                                 .monospacedDigit()
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                     }
                     HStack(spacing: 6) {
                         Text(line.isEmpty ? (working ? "Working" : "No sessions yet") : line)
                             .font(.system(size: 12.5))
-                            .foregroundColor(waiting ? Theme.statusWarning : Color("TextSecondary"))
+                            .foregroundColor(waiting ? Theme.statusWarning : Color.lookSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if waiting {
@@ -576,7 +576,7 @@ struct BotsDrawerRail: View {
     private func emptyLine(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 12.5))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
     }
@@ -642,16 +642,16 @@ private struct RailFolderBox<AddMenu: View, Content: View>: View {
                     HStack(spacing: 0) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                             .frame(width: 32, height: 44)
                         Image(systemName: "folder")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.trailing, 8)
                         Text(title)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                     }
@@ -664,7 +664,7 @@ private struct RailFolderBox<AddMenu: View, Content: View>: View {
                 Menu { addMenu } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -743,7 +743,7 @@ struct MainBotSetupSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Bots \u{00B7} main bot")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(Capsule().fill(Color("FillNeutral")))
                         BlockText("MAIN BOT", height: 26, isHeader: true)
@@ -769,7 +769,7 @@ struct MainBotSetupSheet: View {
                                     Text("New bot").font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
                                     Spacer(minLength: 0)
                                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(Color("TextTertiary"))
+                                        .foregroundColor(Color.lookTertiary)
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 10)
                                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -792,7 +792,7 @@ struct MainBotSetupSheet: View {
                 // Pinned above the buttons so the whole line always shows.
                 Text("Your main bot sits at the top of the Bots rail and is your first stop for anything.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 4)
@@ -817,7 +817,7 @@ struct MainBotSetupSheet: View {
                     .disabled(busy)
                     Button("Not now") { dismiss() }
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .disabled(busy)
                 }
@@ -865,13 +865,13 @@ struct MainBotSetupSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     BotNameText(title, size: 15).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
                     if !subtitle.isEmpty {
-                        Text(subtitle).font(.system(size: 12.5)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        Text(subtitle).font(.system(size: 12.5)).foregroundColor(Color.lookSecondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 20))
-                    .foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
+                    .foregroundColor(on ? Color("TextPrimary") : Color.lookTertiary)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color("FillNeutral")))
@@ -933,7 +933,7 @@ struct BotsGroupChatsRow: View {
                 HStack(spacing: QuietSessionRowMetrics.session.gap) {
                     Image(systemName: "person.3")
                         .font(.system(size: 16))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 20)
                     Text("Group chats")
                         .font(.system(size: QuietSessionRowMetrics.session.titleSize))
@@ -957,7 +957,7 @@ struct BotsGroupChatsRow: View {
             Button { onOpen(.groups) } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }

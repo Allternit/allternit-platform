@@ -55,7 +55,7 @@ struct AutomationTaskDetailView: View {
                 Button(role: .destructive, action: { isDeleteConfirmPresented = true }) {
                     Image(systemName: "trash")
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .accessibilityLabel("Delete task")
             }
@@ -81,7 +81,7 @@ struct AutomationTaskDetailView: View {
             if let description = liveJob.description, !description.isEmpty {
                 Text(description)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
 
             infoRow(label: "Status", value: liveJob.status.capitalized, valueColor: AutomationTasksListView.statusColor(liveJob.status))
@@ -99,7 +99,7 @@ struct AutomationTaskDetailView: View {
                     Text("Prompt")
                         .font(.caption)
                         .fontWeight(.semibold)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text(prompt)
                         .font(.subheadline)
                         .foregroundColor(Color("TextPrimary"))
@@ -121,7 +121,7 @@ struct AutomationTaskDetailView: View {
         HStack {
             Text(label)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             Text(value)
                 .font(.caption)
@@ -174,7 +174,7 @@ struct AutomationTaskDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Run history")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if isLoadingRuns && runs.isEmpty {
                 HStack {
@@ -231,18 +231,18 @@ struct AutomationTaskDetailView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(Self.timingText(run))
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     if let durationMs = run.durationMs {
                         Text(Self.durationText(durationMs))
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     if detail != nil {
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -251,7 +251,7 @@ struct AutomationTaskDetailView: View {
             if isExpanded, let detail {
                 Text(detail)
                     .font(.caption.monospaced())
-                    .foregroundColor(run.error != nil ? Theme.statusWarning : Color("TextSecondary"))
+                    .foregroundColor(run.error != nil ? Theme.statusWarning : Color.lookSecondary)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color("BgSecondary"))
@@ -272,9 +272,9 @@ struct AutomationTaskDetailView: View {
         switch status {
         case "success": return Theme.statusSuccess
         case "failed", "timeout": return Theme.statusError
-        case "cancelled": return Color("TextSecondary")
+        case "cancelled": return Color.lookSecondary
         case "running", "pending": return Theme.statusInfo
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 

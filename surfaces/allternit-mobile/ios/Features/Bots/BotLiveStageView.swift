@@ -87,7 +87,7 @@ struct BotLiveStageView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: working)
             Text(stageLine(working: working, waiting: waiting))
                 .font(.subheadline)
-                .foregroundColor(waiting ? Theme.statusWarning : Color("TextSecondary"))
+                .foregroundColor(waiting ? Theme.statusWarning : Color.lookSecondary)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
             Button {

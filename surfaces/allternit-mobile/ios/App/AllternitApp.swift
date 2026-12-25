@@ -698,7 +698,7 @@ private struct SignInWithAppleRow: View {
             if let error = auth.appleSignInError {
                 Text(error)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
             }
         }

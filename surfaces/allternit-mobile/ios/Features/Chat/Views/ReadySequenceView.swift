@@ -422,7 +422,7 @@ struct ReadySequenceView: View {
                     Text("All caught up")
                 }
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
                 .transition(.opacity)
@@ -443,12 +443,12 @@ struct ReadySequenceView: View {
         HStack {
             Text("\(model.index + 1) of \(model.total) ready for you")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityAddTraits(.updatesFrequently)
             Spacer()
             Button("Go to home") { model.goHome() }
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
                 .overlay(Capsule().stroke(Color("BorderStrong").opacity(0.6), lineWidth: 1))
@@ -508,20 +508,20 @@ struct ReadyKindCard: View {
             if kind == .resolve, item.kernel != nil, let line = kernelAuthLine {
                 Text(line)
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityAddTraits(.isStaticText)
                     .accessibilityIdentifier("ready-kernel-auth-line")
             }
             if let error = model.error {
                 Text(error)
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityAddTraits(.isStaticText)
             }
             if kind == .resolve, let approval = trustApproval, let target = trustTarget,
                let host = approval.kernel.trustHost, model.trustedAnswerItemId != item.id {
                 Text(TrustedHostsClient.askFirstNote)
-                    .font(.footnote).foregroundColor(Color("TextSecondary"))
+                    .font(.footnote).foregroundColor(Color.lookSecondary)
                 Button("Approve and trust \(host)") {
                     Task { await model.answerAndTrust(approval, on: target) }
                 }
@@ -558,7 +558,7 @@ struct ReadyKindCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.person.map { "\(item.botName) · \($0)" } ?? item.botName)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if let kernel = item.kernel {
                 Text(kernel.actionSummary ?? item.summary)
                     .font(.system(size: 14, weight: .medium))
@@ -566,7 +566,7 @@ struct ReadyKindCard: View {
                 if let line = kernelLine(kernel) {
                     Text(line)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             } else {
                 Text(item.summary)
@@ -576,7 +576,7 @@ struct ReadyKindCard: View {
             if let body = item.text, !body.isEmpty, body != item.summary {
                 Text(body)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -658,7 +658,7 @@ struct ReadyKindCard: View {
         } label: {
             Text(title)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
         }

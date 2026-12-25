@@ -26,7 +26,7 @@ struct RailCustomizeBanner: View {
             if hint != nil {
                 Button("Cancel", action: onCancelHint)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("railCustomizeCancelPick")
             }
@@ -64,7 +64,7 @@ struct RailGripMenu: View {
         } label: {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 32, height: 44)
                 .contentShape(Rectangle())
         }
@@ -114,7 +114,7 @@ struct RailRecentsCountSetting: View {
                     Text("\(n)")
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundColor(on ? Color("BgPrimary") : Color("TextSecondary"))
+                        .foregroundColor(on ? Color("BgPrimary") : Color.lookSecondary)
                         .frame(minWidth: 30, minHeight: 26)
                         .background(Capsule().fill(on ? Color("TextPrimary") : Color("FillNeutral")))
                         .frame(minHeight: 44)
@@ -178,7 +178,7 @@ struct RailAddToSectionSheet: View {
                 if views.isEmpty && shownChats.isEmpty {
                     Text("No views or chats match")
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 16)
                         .listRowBackground(Color.clear)
@@ -210,7 +210,7 @@ struct RailAddToSectionSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
                     .font(.system(size: 16))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 22)
                 Text(title)
                     .font(.system(size: 16))
@@ -219,7 +219,7 @@ struct RailAddToSectionSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: isIn ? "checkmark" : "plus")
                     .font(.system(size: 14, weight: isIn ? .bold : .regular))
-                    .foregroundColor(isIn ? Color("AccentPrimary") : Color("TextTertiary"))
+                    .foregroundColor(isIn ? Color("AccentPrimary") : Color.lookTertiary)
             }
             .frame(minHeight: 36)
             .contentShape(Rectangle())
@@ -253,7 +253,7 @@ struct DrawerAciRow: View {
                             .font(.system(size: 16))
                         Text("Allternit Computer Interface")
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -272,7 +272,7 @@ struct DrawerAciRow: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .padding(.horizontal, 12)
                     .frame(minWidth: 64, minHeight: 48)
                     .contentShape(Rectangle())

@@ -157,7 +157,7 @@ struct SessionOverviewView: View {
                         Text("\(shown.count) \(select.view == .archived ? "ARCHIVED" : (select.view == .pinned ? "PINNED" : "OPEN"))")
                             .font(.system(size: 12, weight: .semibold))
                             .tracking(0.72)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                         Spacer()
                     }
                     .padding(.horizontal, 16)
@@ -311,7 +311,7 @@ struct SessionOverviewView: View {
                 EmptyArt(kind: .search, size: .panel)
                 Text(query.isEmpty ? emptyText : "Nothing matches “\(query)”.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 32)
@@ -455,7 +455,7 @@ struct SessionOverviewView: View {
         let on = select.selected.contains(session.id)
         return Image(systemName: on ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 22))
-            .foregroundColor(on ? Color("AccentPrimary") : Color("TextTertiary"))
+            .foregroundColor(on ? Color("AccentPrimary") : Color.lookTertiary)
             .opacity(selectable(session) ? 1 : 0)
             .frame(width: 26)
             .accessibilityHidden(true)
@@ -618,7 +618,7 @@ struct SessionOverviewView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: deck ? 15 : 13, weight: .bold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }

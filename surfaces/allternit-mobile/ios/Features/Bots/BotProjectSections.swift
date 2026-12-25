@@ -53,7 +53,7 @@ struct ProjectCardNote: View {
     var body: some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -88,7 +88,7 @@ struct ProjectIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 16))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -140,7 +140,7 @@ struct ProjectTeamCard: View {
             HStack(spacing: 8) {
                 Text(team.count == 1 ? "1 bot" : "\(team.count) bots")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 if !team.isEmpty { modeSwitch }
             }
         } content: {
@@ -197,7 +197,7 @@ struct ProjectTeamCard: View {
                 Button { graphMode = graph } label: {
                     Text(graph ? "Graph" : "List")
                         .font(.system(size: 11.5))
-                        .foregroundColor(graphMode == graph ? Color("TextPrimary") : Color("TextTertiary"))
+                        .foregroundColor(graphMode == graph ? Color("TextPrimary") : Color.lookTertiary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(RoundedRectangle(cornerRadius: 5).fill(graphMode == graph ? Color("BgPrimary") : Color.clear))
@@ -246,7 +246,7 @@ struct ProjectAgentLabel: View {
                 if let line, !line.isEmpty {
                     Text(line)
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
             }
@@ -254,7 +254,7 @@ struct ProjectAgentLabel: View {
             if let state = agent.state, !state.isEmpty {
                 Text(state.replacingOccurrences(of: "_", with: " ").capitalized)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .frame(minHeight: 44)
@@ -277,14 +277,14 @@ struct ProjectCampaignCard: View {
             if let campaign {
                 Text(campaign.total > 0 ? "\(campaign.proven)/\(campaign.total) proven" : "—")
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         } content: {
             if let campaign {
                 Text(campaign.needsYou == 0 ? "Nothing needs you"
                      : campaign.needsYou == 1 ? "1 node needs you" : "\(campaign.needsYou) nodes need you")
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 HStack(spacing: 16) {
                     ProjectTextButton("Board") { onOpen(.board) }
                     ProjectTextButton("Flow") { onOpen(.flow) }
@@ -357,7 +357,7 @@ struct ProjectArtifactRow: View {
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
@@ -366,7 +366,7 @@ struct ProjectArtifactRow: View {
                     .lineLimit(1)
                 Text(BotTime.relative(item.updatedAt))
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             Spacer(minLength: 0)
         }
@@ -403,7 +403,7 @@ struct ProjectRoutinesCard: View {
                             Spacer(minLength: 4)
                             Text(routine.status == "active" ? "Active" : routine.status)
                                 .font(.system(size: 11.5))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -483,7 +483,7 @@ struct ProjectStateChip: View {
         case "done": return Theme.statusSuccess
         case "at_risk", "needs_decision": return Theme.statusWarning
         case "blocked": return Theme.statusError
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 
@@ -492,7 +492,7 @@ struct ProjectStateChip: View {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(closed ? "Closed" : ProjectStatusRecord.label(forState: state))
                 .font(.system(size: 11.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
@@ -531,7 +531,7 @@ struct ProjectContextFilesCard: View {
                     HStack(spacing: 10) {
                         Image(systemName: "doc.text")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Text(file.name)
                             .font(.system(size: 13))
                             .foregroundColor(Color("TextPrimary"))
@@ -689,14 +689,14 @@ struct ProjectConversationView: View {
             Text("Al").font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             Text(time.map { "· coordinator · \($0)" } ?? "· coordinator")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
     }
 
     private func dayDivider(_ label: String) -> some View {
         HStack(spacing: 10) {
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
-            Text(label).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+            Text(label).font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
         }
         .accessibilityElement(children: .combine)
@@ -718,7 +718,7 @@ struct ProjectConversationView: View {
                     Text("\(receipt) · \(Self.time(message.createdAt))")
                 }
                 .font(.system(size: 11.5))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -770,7 +770,7 @@ struct ProjectConversationView: View {
                     if let line = thread?.statusLine, !line.isEmpty {
                         Text(line)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -787,7 +787,7 @@ struct ProjectConversationView: View {
                 Button { onOpenArtifact(first) } label: {
                     Text(files.count > 1 ? "\(first.title) +\(files.count - 1)" : first.title)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: 110, minHeight: 44)
@@ -821,7 +821,7 @@ struct ProjectConversationView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("WRAP-UP · \(count) \(count == 1 ? "THREAD" : "THREADS")")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             Text(text)
                 .font(.system(size: 13.5))
                 .foregroundColor(Color("TextPrimary"))
@@ -864,12 +864,12 @@ struct ProjectDecisionCard: View {
             }
             Text(question?.question ?? thread.statusLine ?? "This thread needs a call from you.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let answered {
                 Text("You picked \(answered).")
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             } else {
                 ForEach(choices, id: \.label) { choice in
                     decisionButton(choice.label, filled: true) { answer(choice.label) }

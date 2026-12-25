@@ -69,14 +69,14 @@ struct FileDetailView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "doc")
                         .font(.title2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text("Binary file")
                         .font(.subheadline)
                         .foregroundColor(Color("TextPrimary"))
                     if let mimeType = result.mimeType {
                         Text(mimeType)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
