@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -34,6 +34,8 @@ use crate::auth::AuthUser;
 use crate::channel_gateway::*;
 use crate::channel_transports::{accounts, build_transport, pick, Account, HttpSend, ReqwestSend, PROVIDERS};
 use crate::db::DbHandle;
+use crate::enterprise_auth::CredentialContext;
+use crate::order_source;
 use crate::thread_routes::ThreadRuntime;
 use crate::AppState;
 
@@ -893,8 +895,16 @@ async fn start_in_production(state: &Arc<AppState>, owner: &str, provider: &str,
     start_conversation(&deps, owner, provider, body).await
 }
 
-async fn start_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(provider): Path<String>, Json(body): Json<StartBody>) -> Response {
-    match start_in_production(&state, &user.user_id, &provider, body).await {
+async fn start_h(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
+    Path(provider): Path<String>,
+    Json(body): Json<StartBody>,
+) -> Response {
+    let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), Some("chat")).await;
+    match order_source::scope(order, start_in_production(&state, &user.user_id, &provider, body)).await {
         Ok((status, v)) => (status, Json(v)).into_response(),
         Err(e) => e.into_response(),
     }
@@ -910,7 +920,8 @@ impl crate::mcp_vendor_bots::ChannelStarter for VendorStarter {
     async fn start(&self, owner: &str, bot_id: &str, provider: &str, target: &Value, text: &str) -> Result<Value, String> {
         let target: Target = serde_json::from_value(target.clone()).map_err(|_| "The target should look like { kind, id } (or username, phone, email).".to_string())?;
         let body = StartBody { bot_id: bot_id.to_string(), target, text: text.to_string(), attachments: None, subject: None };
-        vendor_result(start_in_production(&self.0, owner, provider, body).await)
+        let order = order_source::bot(&self.0.db, owner, bot_id, Some("outside_app"));
+        vendor_result(order_source::scope(order, start_in_production(&self.0, owner, provider, body)).await)
     }
 }
 

@@ -534,7 +534,9 @@ impl Executor for BotExecutor {
         }
         // Use the product's real thread/session/turn runtime, never an arbitrary shell.
         let rt = crate::thread_routes::GizziRuntime { db: st.db.clone() };
-        let t = crate::thread_routes::create(
+        // Set up by the owner and set off by an outside app, like a routine by the clock.
+        let order = crate::order_source::person(&st.db, owner, Some("outside_app"));
+        let t = crate::order_source::scope(order, crate::thread_routes::create(
             &st.db,
             &rt,
             owner,
@@ -558,7 +560,7 @@ impl Executor for BotExecutor {
                 depends_on: vec![],
                 dependency_conditions: Default::default(),
             },
-        )
+        ))
         .await?;
         let session = t.current_session_id.ok_or("Thread has no session")?;
         conn(st)?

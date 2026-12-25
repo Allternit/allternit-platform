@@ -2855,11 +2855,28 @@ async fn dags_view(
     }
 }
 
+/// Who asked for this plan, by the request's credential; the body has no say.
+async fn plan_order(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+) -> crate::order_source::OrderedBy {
+    match user {
+        Some(user) => crate::order_source::from_request(state, headers, &user.0, credential.as_ref().map(|c| &c.0), None).await,
+        None => Default::default(),
+    }
+}
+
 async fn plan_new(
     State(state): State<Arc<AppState>>,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(request): Json<PlanNewRequest>,
 ) -> impl IntoResponse {
-    match state.rails.gate.plan_new(&request.text, None).await {
+    let order = plan_order(&state, &headers, user, credential).await;
+    match state.rails.gate.plan_new_ordered(&request.text, None, None, Some(&order)).await {
         Ok((prompt_id, dag_id, node_id)) => {
             allternit_factory_engine::observer::spawn_on_plan(
                 state.rails.root_dir.clone(),
@@ -2929,6 +2946,9 @@ async fn plan_refine(
 
 async fn plan_from_text(
     State(state): State<Arc<AppState>>,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(request): Json<PlanFromTextRequest>,
 ) -> impl IntoResponse {
     let title = request.title.trim();
@@ -2961,7 +2981,8 @@ async fn plan_from_text(
             .into_response();
     }
 
-    let (_, dag_id, root_node_id) = match state.rails.gate.plan_new(title, None).await {
+    let order = plan_order(&state, &headers, user, credential).await;
+    let (_, dag_id, root_node_id) = match state.rails.gate.plan_new_ordered(title, None, None, Some(&order)).await {
         Ok(ids) => ids,
         Err(e) => {
             return (

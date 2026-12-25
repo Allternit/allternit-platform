@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::core::ids::create_event_id;
 use crate::core::io::{ensure_dir, read_json_file, write_json_atomic};
+use crate::core::order::OrderedBy;
 use crate::work::graph::ready_nodes;
 use crate::work::projection::project_dag;
 use crate::work::types::{DagNode, DagState};
@@ -474,7 +475,7 @@ async fn create_issue(
         return Ok(());
     }
 
-    let (prompt_id, dag_id, node_id) = ctx.gate.plan_new(title, None).await?;
+    let (prompt_id, dag_id, node_id) = ctx.gate.plan_new_ordered(title, None, None, Some(&OrderedBy::unknown_via("terminal"))).await?;
     if priority.is_some() || description.is_some() || labels.is_some() || kind.is_some() {
         let mut patch = serde_json::Map::new();
         if let Some(priority) = priority {
@@ -1064,7 +1065,7 @@ async fn templates_cmd(ctx: &WorkContext, command: TemplateCommand) -> Result<()
                 },
             )?;
             let base_title = title.unwrap_or_else(|| template.title.clone());
-            let (_prompt_id, dag_id, root_node) = ctx.gate.plan_new(&base_title, None).await?;
+            let (_prompt_id, dag_id, root_node) = ctx.gate.plan_new_ordered(&base_title, None, None, Some(&OrderedBy::unknown_via("terminal"))).await?;
             let mut mutations = Vec::new();
             let mut node_map = HashMap::new();
             node_map.insert(
@@ -1146,7 +1147,7 @@ async fn templates_cmd(ctx: &WorkContext, command: TemplateCommand) -> Result<()
 }
 
 async fn epic_create(ctx: &WorkContext, title: &str) -> Result<()> {
-    let (_prompt_id, dag_id, node_id) = ctx.gate.plan_new(title, None).await?;
+    let (_prompt_id, dag_id, node_id) = ctx.gate.plan_new_ordered(title, None, None, Some(&OrderedBy::unknown_via("terminal"))).await?;
     let _ = ctx
         .gate
         .mutate_with_decision(

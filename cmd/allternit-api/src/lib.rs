@@ -358,6 +358,8 @@ pub mod factory_approvals_push;
 pub mod session_blocked_push;
 /// `/api/factory/*` → the Factory engine (everything except approvals).
 pub mod factory_proxy;
+pub mod job_facts;
+pub mod order_source;
 pub mod inbox_needs;
 pub mod project_status;
 pub mod inbox_routes;

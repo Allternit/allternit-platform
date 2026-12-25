@@ -27,7 +27,7 @@
 //! rails views read. A DAG write failing never blocks the plan.
 
 use axum::extract::{Extension, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -41,6 +41,8 @@ use tracing::warn;
 
 use crate::auth::AuthUser;
 use crate::db::DbHandle;
+use crate::enterprise_auth::CredentialContext;
+use crate::order_source;
 use crate::thread_routes::{self, CreateThreadBody, ThreadRuntime, ThreadView, TodoItem};
 use crate::AppState;
 
@@ -141,7 +143,7 @@ impl CoordinatorRuntime for GizziCoordinator {
         use allternit_factory_engine::DagMutation;
         let gate = &self.state.rails.gate;
         let (_, dag_id, root) = gate
-            .plan_new(goal, Some(project_id.to_string()))
+            .plan_new_ordered(goal, Some(project_id.to_string()), None, Some(&order_source::current()))
             .await
             .map_err(|e| warn!(project = %project_id, error = %e, "plan → DAG: create failed"))
             .ok()?;
@@ -1471,12 +1473,13 @@ async fn list_workspaces(State(state): State<Arc<AppState>>, Extension(user): Ex
 #[derive(Deserialize)]
 struct WorkspaceThreadBody { title: String }
 
-async fn create_workspace_thread(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(key): Path<String>, Json(body): Json<WorkspaceThreadBody>) -> Response {
+async fn create_workspace_thread(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, credential: Option<Extension<CredentialContext>>, headers: HeaderMap, Path(key): Path<String>, Json(body): Json<WorkspaceThreadBody>) -> Response {
     let row = state.db.connect().and_then(|conn| conn.query_row("SELECT id FROM cowork_projects WHERE user_id = ?1 AND json_extract(metadata, '$.workspace.key') = ?2", params![user.user_id, key], |r| r.get::<_, String>(0)).optional());
     let project_id = match row { Ok(Some(id)) => id, Ok(None) => return err(StatusCode::NOT_FOUND, "project workspace not found"), Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database error") };
     let runtime = GizziCoordinator { state: state.clone() };
     let body = CreateThreadBody { bot_id: format!("project-worker-{project_id}"), project_id: Some(project_id), title: body.title, parent_thread_id: None, kind: "task".into(), incognito: false, objective: None, success_criteria: None, status: Some("idle".into()), todo: vec![], created_by: Some("user".into()), origin: None, session_id: None, depends_on: vec![], dependency_conditions: Default::default() };
-    match thread_routes::create(&state.db, &runtime, &user.user_id, body).await {
+    let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), Some("chat")).await;
+    match order_source::scope(order, thread_routes::create(&state.db, &runtime, &user.user_id, body)).await {
         Ok(thread) => (StatusCode::CREATED, Json(json!({ "thread": thread }))).into_response(),
         Err(error) => err(StatusCode::BAD_GATEWAY, error),
     }
@@ -1560,6 +1563,8 @@ struct PostMessageBody {
 async fn post_message(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(project_id): Path<String>,
     Json(body): Json<PostMessageBody>,
 ) -> Response {
@@ -1570,17 +1575,18 @@ async fn post_message(
         "" => return err(StatusCode::BAD_REQUEST, "text is required"),
         t => t,
     };
+    let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), Some("coordinator")).await;
     // A batch carries text only, so a send with files is planned on its own (never a silent drop).
     if body.batch && !has_files {
         let rt = Arc::new(GizziCoordinator { state: state.clone() });
-        return match crate::coordinator_queue::enqueue(&state.db, rt, &user.user_id, &project_id, text, body.workdir.clone(), crate::coordinator_queue::Window::DEFAULT).await {
+        return match order_source::scope(order, crate::coordinator_queue::enqueue(&state.db, rt, &user.user_id, &project_id, text, body.workdir.clone(), crate::coordinator_queue::Window::DEFAULT)).await {
             Ok((user_message, batch_id)) => (StatusCode::ACCEPTED, Json(json!({ "userMessage": user_message, "batchId": batch_id }))).into_response(),
             Err(e) if e.contains("not found") => err(StatusCode::NOT_FOUND, e),
             Err(e) => err(StatusCode::BAD_GATEWAY, e),
         };
     }
     let rt = GizziCoordinator { state: state.clone() };
-    match crate::coordinator_queue::coordinate_serialized(&state.db, &rt, &user.user_id, &project_id, text, body.workdir.as_deref(), body.attachments.as_ref()).await {
+    match order_source::scope(order, crate::coordinator_queue::coordinate_serialized(&state.db, &rt, &user.user_id, &project_id, text, body.workdir.as_deref(), body.attachments.as_ref())).await {
         Ok(outcome) => {
             if !outcome.start.is_empty() {
                 let state2 = state.clone();
@@ -2184,8 +2190,11 @@ mod tests {
             ("econ".to_string(), "GPU unit economics".to_string(), vec![]),
             ("engine".to_string(), "Pricing engine".to_string(), vec!["econ".to_string()]),
         ];
-        let (dag_id, nodes) = rt.mirror_plan("Price the cloud", "p1", &steps).await.expect("dag");
+        let order = order_source::bot(&state.db, "u", "scout", Some("coordinator"));
+        let (dag_id, nodes) = order_source::scope(order.clone(), rt.mirror_plan("Price the cloud", "p1", &steps)).await.expect("dag");
         let events = state.rails.ledger.query(allternit_factory_engine::LedgerQuery::default()).await.unwrap();
+        assert_eq!(order.id.as_deref(), Some("scout"));
+        assert_eq!(order_source::OrderedBy::of_dag(&events, &dag_id), order, "the plan keeps who ordered it");
         let dag = allternit_factory_engine::work::project_dag(&events, &dag_id);
         assert_eq!(dag.nodes[&nodes["engine"]].title, "Pricing engine");
         assert!(dag
@@ -2494,6 +2503,30 @@ mod tests {
         let conn = state.db.connect().unwrap();
         let mut stmt = conn.prepare("SELECT role, payload FROM project_messages WHERE project_id = 'p1' ORDER BY created_at").unwrap();
         stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap()))).unwrap().filter_map(Result::ok).collect()
+    }
+
+    /// A batch is planned in a background task, where the sender's scope is gone: it has to be carried.
+    #[tokio::test]
+    async fn a_batch_keeps_its_sender_and_names_nobody_when_two_senders_share_it() {
+        use crate::coordinator_queue::{enqueue, Window};
+        for (tag, second, kind) in [("batch-one-sender", "scout", "bot"), ("batch-two-senders", "forge", "unknown")] {
+            let state = setup(tag).await;
+            let rt = Arc::new(Fake::default());
+            *rt.plan.lock().unwrap() = Some(json!({ "action": "plan", "reply": "One thread.", "steps": [{ "key": "a", "title": "Price the plans", "bot": "Scout", "fromMessages": [1, 2] }] }).to_string());
+            let window = Window { quiet: std::time::Duration::from_secs(5), max: std::time::Duration::from_secs(10), max_messages: 2 };
+            for (bot, text) in [("scout", "price the plans"), (second, "and the annual discount")] {
+                let order = order_source::bot(&state.db, "u", bot, Some("coordinator"));
+                order_source::scope(order, enqueue(&state.db, rt.clone(), "u", "p1", text, None, window)).await.unwrap();
+            }
+            let mut stored = None;
+            for _ in 0..200 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                stored = state.db.connect().unwrap().query_row("SELECT ordered_by_json FROM bot_threads WHERE project_id = 'p1' AND created_by = 'coordinator'", [], |r| r.get::<_, Option<String>>(0)).optional().unwrap();
+                if stored.is_some() { break; }
+            }
+            let order = serde_json::to_value(order_source::from_stored(stored.expect("a thread").as_deref())).unwrap();
+            assert_eq!(order["kind"], kind, "{tag}");
+        }
     }
 
     #[tokio::test]
