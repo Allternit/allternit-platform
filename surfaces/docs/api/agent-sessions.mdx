@@ -115,7 +115,7 @@ Creates a new Gizzi session. The gateway stamps the model (the request's `model`
 | `agent_name` | string | No | Ignored by the server. |
 | `origin_surface` | string | No | Original surface (`chat`, `cowork`, `code`, `browser`, `design`). |
 | `ephemeral` | boolean | No | If `true`, the session is hidden from lists and deleted on abort. |
-| `metadata` | object | No | Bag carried by clients. Key values (`resolvedSecrets`, `runtimeEnv`, `value` in `secretRefs`) are dropped on create, update and read. `metadata.surface`, `metadata.projectId`, `metadata.project_id`, `metadata.runtime` and `metadata.botBrain` are read by the gateway. |
+| `metadata` | object | No | Bag carried by clients. Key values and connector tokens (`resolvedSecrets`, `runtimeEnv`, `value` in `secretRefs` and `resolvedConnectors`) are dropped on create, update and read. `metadata.surface`, `metadata.projectId`, `metadata.project_id`, `metadata.runtime` and `metadata.botBrain` are read by the gateway. |
 | `metadata.runtime` | string | No | A plain chat (no `agent_id`) runs every turn on this runtime, for example `claude` (Claude Code) or `codex`. `allternit` or absent: the default Allternit runtime. |
 | `metadata.botBrain` | object | No | The full runtime pick, in the bot brain shape: `{ runtime, mode, harness \| uhpHarnessId, modelRef?, access?, nativeSessionId? }`. Old-shape objects (`mode` + `harness`, no `runtime`) are normalized. Wins over `metadata.runtime` when both name a runtime. |
 | `project_id` | string | No | Project the session belongs to (top-level form used by the web client). |

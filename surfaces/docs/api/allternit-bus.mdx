@@ -46,7 +46,7 @@ All authenticated routes require a valid bearer token in the `Authorization` hea
 | `POST` | `/api/v1/photon/outbound/:id/reject` | Owner rejects a held Photon text; nothing is sent. |
 | `PUT` | `/api/v1/agents/:agent_id/secrets/:key` | Set or update an encrypted agent secret. |
 | `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Check which agent secrets are ready. Returns names, never values. |
-| `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Resolve connector credentials for an agent. |
+| `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Check which connectors an agent can use. Returns names, never tokens. |
 | `GET` | `/api/v1/agents/:agent_id/identity` | Get an agent's identity channels. |
 | `POST` | `/api/v1/agents/:agent_id/identity/email` | Provision an email address for an agent. |
 | `DELETE` | `/api/v1/agents/:agent_id/identity/email` | Give up the agent's address so a new one can be provisioned. |
@@ -279,7 +279,7 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
 POST /api/v1/agents/:agent_id/connectors/resolve
 ```
 
-Resolves live credentials for the requested connector bindings. The route first looks up a connected `connector_connections` row for the caller, then falls back to legacy `allternit_vault_credentials` that belong to the agent and user.
+Reports which of the requested connector bindings have a stored, usable credential. The response names each credential and never carries a token: connector calls run on the server, so no client needs one. The route first looks up a connected `connector_connections` row for the caller, then falls back to legacy `allternit_vault_credentials` that belong to the agent and user.
 
 #### Request body
 
@@ -325,10 +325,10 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../connectors/re
       "connector_id": "conn_4d5e...",
       "provider": "photon",
       "key": "PHOTON_ACCESS_TOKEN",
-      "value": "sk_live_...",
       "source": "connector_connections"
     }
   ],
+  "connections": [],
   "missing": [],
   "errors": []
 }

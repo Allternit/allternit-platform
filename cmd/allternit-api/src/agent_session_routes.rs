@@ -527,15 +527,15 @@ fn to_iso(timestamp_ms: Option<i64>) -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// Drop key values from a session's metadata bag. Older web clients stored
-/// the values of a bot's keys there. Applied on create, update and read, so a
+/// Drop key values and connector tokens from a session's metadata bag. Older
+/// web clients stored both there. Applied on create, update and read, so a
 /// value already saved is never returned; key names (`secretRefs`,
-/// `missingSecrets`) stay.
+/// `missingSecrets`) and connector names (`resolvedConnectors`) stay.
 pub(crate) fn strip_secret_values(bag: &mut serde_json::Map<String, serde_json::Value>) {
     for key in ["resolvedSecrets", "resolved_secrets", "runtimeEnv", "runtime_env", "toolSecrets"] {
         bag.remove(key);
     }
-    for key in ["secretRefs", "secret_refs"] {
+    for key in ["secretRefs", "secret_refs", "resolvedConnectors", "resolved_connectors"] {
         drop_values(bag.get_mut(key));
     }
 }
@@ -5511,6 +5511,31 @@ mod tests {
         .unwrap();
         let updated = transform_bus_event(&Client::new(), &db, cleared).await.expect("updated event");
         assert!(updated["metadata"]["limit"].is_null());
+    }
+
+    /// A connector token an older web client saved is never read back; the
+    /// connector's name is, because the session panel lists it.
+    #[test]
+    fn saved_connector_tokens_are_absent_from_session_reads() {
+        const TOKEN: &str = "made-up-connector-token-5678";
+        let temp = std::env::temp_dir().join(format!("connector-strip-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let db = crate::db::DbHandle::new(temp.join("test.db")).expect("test db");
+        db.set_session_metadata("ses_conn", &json!({
+            "isBot": true,
+            "resolvedConnectors": [{ "connector_id": "slack", "provider": "slack", "key": "SLACK_ACCESS_TOKEN", "value": TOKEN, "source": "connector_connections" }],
+        }))
+        .unwrap();
+        let info = json!({
+            "id": "ses_conn", "slug": "s", "projectID": "p", "directory": "/tmp", "title": "Ada",
+            "version": "1", "time": { "created": 1, "updated": 2 },
+        });
+        let read = transform_session(serde_json::from_value(info).unwrap(), &db);
+        assert!(!read.to_string().contains(TOKEN));
+        assert_eq!(
+            read["metadata"]["resolvedConnectors"],
+            json!([{ "connector_id": "slack", "provider": "slack", "key": "SLACK_ACCESS_TOKEN", "source": "connector_connections" }])
+        );
     }
 
     /// Values an older web client saved are never read back or carried over;
