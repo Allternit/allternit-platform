@@ -20,6 +20,13 @@ struct ACIComputersPane: View {
     }
     @State private var screenPicker: ScreenPicker?
     @State private var openComputer: ComputerRecord? = nil
+    @State private var openingScreen: String?
+    private var quickScreen: RelayRuntimeDevice? {
+        let online = relay.devices.filter(\.isOnline)
+        let id = ComputerScreenRoute.shortcut(online: online.map(\.id),
+            selected: relay.selectedRuntimeId ?? EnvironmentStore.shared.pairedRuntimeId)
+        return online.first { $0.id == id }
+    }
     /// A computer with the Files drive on opens its detail (design 4A).
     @State private var detailComputer: RelayRuntimeDevice? = nil
     @State private var toast: ACIToast.Message? = nil
@@ -136,9 +143,21 @@ struct ACIComputersPane: View {
                             .padding(.bottom, 8)
                     }
                     if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
-                    ACIWideButton(systemName: "display", title: "View a computer's screen") {
-                        screenPicker = ScreenPicker(runtimeId: relay.selectedRuntimeId
-                            ?? EnvironmentStore.shared.pairedRuntimeId ?? relay.activeRuntimeId)
+                    if let device = quickScreen {
+                        ACIWideButton(systemName: "display", title: openingScreen == nil
+                            ? "View " + device.displayName : "Connecting…") {
+                            Task { await openDesktop(device) }
+                        }
+                        .disabled(openingScreen != nil)
+                        Button("Other screens") {
+                            screenPicker = ScreenPicker(runtimeId: device.id)
+                        }
+                        .font(.footnote).padding(.bottom, 12)
+                    } else {
+                        ACIWideButton(systemName: "display", title: "View a computer's screen") {
+                            screenPicker = ScreenPicker(runtimeId: relay.selectedRuntimeId
+                                ?? EnvironmentStore.shared.pairedRuntimeId ?? relay.activeRuntimeId)
+                        }
                     }
                     // Termius-style Quick connect (I6): user@host parses live; Connect opens the add sheet with it.
                     if auth.isSignedIn { ACIQuickConnectField { addRequest = AddRequest(text: $0) } }
@@ -545,7 +564,7 @@ struct ACIComputersPane: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(device.displayName)
+                Text(openingScreen == device.id ? "Connecting…" : device.displayName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                     .multilineTextAlignment(.leading)
@@ -579,8 +598,12 @@ struct ACIComputersPane: View {
     }
 
     private func openDesktop(_ device: RelayRuntimeDevice) async {
+        guard openingScreen == nil else { return }
+        openingScreen = device.id
+        defer { openingScreen = nil }
+        let account = NativeAccountSessionIdentity.current
         let records = try? await ComputerScreenRoute.list(on: device.id)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, account == .current, detailComputer == nil, screenPicker == nil else { return }
         if let host = ComputerScreenRoute.host(in: records ?? []) {
             openComputer = host
         } else {

@@ -82,6 +82,13 @@ struct ComputerScreenRoute: Hashable, Sendable {
         }
     }
 
+    // Don't pick another computer on behalf of someone whose target is offline.
+    static func shortcut(online: [String], selected: String?) -> String? {
+        guard online.count == 1, let id = online.first, !id.isEmpty,
+              selected == nil || selected == id else { return nil }
+        return id
+    }
+
     static func host(in records: [ComputerRecord]) -> ComputerRecord? {
         let hosts = records.filter { $0.kind == "local" && $0.provider == "host" }
         return hosts.count == 1 ? hosts.first : nil
@@ -153,7 +160,7 @@ actor RFBClient {
     /// ServerInit geometry/name. Invoked on the client's actor context —
     /// handlers hop to the main actor themselves.
     struct Handlers: Sendable {
-        var frame: @Sendable (CGImage) -> Void
+        var frame: @Sendable (CGImage, Bool) -> Void
         var serverInit: @Sendable (String, Int, Int) -> Void
         /// Any stream termination not requested via `disconnect()` — clean
         /// close, transport error, or protocol failure (`Error` nil on a
@@ -246,7 +253,8 @@ actor RFBClient {
     /// ServerCutText carry nothing the viewer needs; SetColourMapEntries can
     /// never apply (true color is negotiated). Runs until the stream ends;
     /// any non-intentional termination is reported via `handlers.disconnected`.
-    func run() async {
+    func run(checkFirstPicture: Bool) async {
+        var visible = !checkFirstPicture
         do {
             while true {
                 let message = try await nextMessage()
@@ -258,8 +266,10 @@ actor RFBClient {
                     for rect in rects {
                         try framebuffer.apply(rect)
                     }
-                    if let image = framebuffer.makeImage() {
-                        handlers.frame(image)
+                    if rects.contains(where: { $0.width > 0 && $0.height > 0 }),
+                       let image = framebuffer.makeImage() {
+                        if !visible { visible = rects.contains { framebuffer.hasVisiblePixels(in: $0) } }
+                        handlers.frame(image, visible)
                     }
                     let request = RFBClientMessage.framebufferUpdateRequest(
                         incremental: true,
@@ -472,6 +482,7 @@ final class BotDesktopSession: ObservableObject {
 
     @Published private(set) var state: State = .connecting
     @Published private(set) var connectionStep = "Connecting…"
+    @Published private(set) var blankScreenHelp = false
     private var firstPicture: ContinuousClock.Instant?
     nonisolated static func sustainedPicture(_ duration: Duration) -> Bool { duration >= .seconds(10) }
     /// Latest framebuffer snapshot; nil until the first FramebufferUpdate.
@@ -641,16 +652,23 @@ final class BotDesktopSession: ObservableObject {
         generation += 1
         let attempt = generation
         firstPicture = nil
+        blankScreenHelp = false
         connectionStep = "Connecting…"
         // Each snapshot already contains every applied RFB rectangle. Keep
         // decoding deltas in order, but don't queue obsolete images behind UI work.
-        let (pictures, sink) = AsyncStream<CGImage>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (pictures, sink) = AsyncStream<(CGImage, Bool)>.makeStream(bufferingPolicy: .bufferingNewest(1))
         displayTask = Task { @MainActor [weak self] in
-            for await image in pictures {
+            for await (image, visible) in pictures {
                 guard !Task.isCancelled, let self, self.generation == attempt else { return }
+                self.frame = image
+                if self.screenTarget != nil && !visible {
+                    // Keep watching for the display to wake. A black image
+                    // alone cannot establish a permissions failure.
+                    continue
+                }
                 self.firstFrameTask?.cancel()
                 self.firstFrameTask = nil
-                self.frame = image
+                self.blankScreenHelp = false
                 if self.firstPicture == nil {
                     self.firstPicture = .now
                     if self.screenTarget != nil { self.state = .live }
@@ -658,7 +676,7 @@ final class BotDesktopSession: ObservableObject {
             }
         }
         let client = RFBClient(handlers: RFBClient.Handlers(
-            frame: { image in sink.yield(image) },
+            frame: { image, visible in sink.yield((image, visible)) },
             serverInit: { [weak self] name, width, height in
                 Task { @MainActor in
                     guard self?.generation == attempt else { return }
@@ -713,12 +731,16 @@ final class BotDesktopSession: ObservableObject {
                     self.connectionStep = "Waiting for the first picture…"
                     self.firstFrameTask = Task { [weak self] in
                         try? await Task.sleep(for: .seconds(8))
-                        guard !Task.isCancelled, let self, self.client === client, self.frame == nil else { return }
+                        guard !Task.isCancelled, let self, self.client === client, self.firstPicture == nil else { return }
+                        if self.frame != nil {
+                            self.blankScreenHelp = true
+                            return
+                        }
                         self.stop()
                         self.state = .failed("Connected, but no picture arrived. Check Screen Sharing and retry.")
                     }
                 }
-                self.runTask = Task { await client.run() }
+                self.runTask = Task { await client.run(checkFirstPicture: target != nil) }
             } catch is CancellationError {
                 guard self?.client === client, !Task.isCancelled else { return }
                 self?.handleStreamFailure(RuntimeRelayError.socketUnavailable("Screen connection cancelled. Reopen Computers."))
@@ -736,6 +758,7 @@ final class BotDesktopSession: ObservableObject {
     private func handleStreamFailure(_ error: Error) {
         guard !intentionalClose else { return }
         generation += 1
+        blankScreenHelp = false
         displayTask?.cancel()
         displayTask = nil
         firstFrameTask?.cancel()

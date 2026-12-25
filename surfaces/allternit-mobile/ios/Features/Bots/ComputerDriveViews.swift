@@ -246,9 +246,17 @@ struct ComputerDriveView: View {
         isBusy = true
         let releasing = guardedRelease ? acquisition : nil
         if intent == .release {
+            // Revoke input synchronously. Move the in-memory sign-in to an
+            // unstarted watcher before stop() clears the previous session.
             acquisition = nil
-            screen?.stop()
-            screen = nil
+            do { try openStream(start: false) }
+            catch {
+                screen?.stop()
+                screen = nil
+                isBusy = false
+                self.error = FriendlyErrorMessage.from(error.localizedDescription)
+                return
+            }
         }
         action = Task { @MainActor in
             defer { if epoch == ticket { isBusy = false; action = nil } }
@@ -273,6 +281,11 @@ struct ComputerDriveView: View {
                     try await client.takeControl(computerId: computer.id)
                 case .release:
                     try await client.releaseControl(computerId: computer.id, acquiredAt: releasing)
+                    try target.checkSelection()
+                    guard epoch == ticket else { return }
+                    lease = nil
+                    screen?.start()
+                    return
                 case .watch:
                     break
                 }
@@ -290,15 +303,15 @@ struct ComputerDriveView: View {
             } catch {
                 guard epoch == ticket, !Task.isCancelled else { return }
                 if intent == .release {
-                    // Stop local input even when the host cannot confirm release.
-                    try? openStream()
+                    // The replacement is read-only even if the server did not acknowledge release.
+                    screen?.start()
                 }
                 self.error = FriendlyErrorMessage.from(error.localizedDescription)
             }
         }
     }
 
-    private func openStream() throws {
+    private func openStream(start: Bool = true) throws {
         try selection?.checkSelection()
         let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl, route: selection?.route ?? computer.screenRoute)
         let next = BotDesktopSession(screenTarget: target)
@@ -307,7 +320,7 @@ struct ComputerDriveView: View {
             screen.stop()
         }
         screen = next
-        next.start()
+        if start { next.start() }
     }
 
     private func observeControl() async {
@@ -484,7 +497,7 @@ struct ComputerScreenCanvas: View {
         }
     }
 
-    private var ready: Bool { session.state == .live && session.frame != nil }
+    private var ready: Bool { session.state == .live && session.frame != nil && !session.blankScreenHelp }
     private var sideRail: Bool { controls?.full == true && verticalSizeClass == .compact }
 
     @ViewBuilder private func strip(vertical: Bool) -> some View {
@@ -608,6 +621,23 @@ struct ComputerScreenCanvas: View {
 
     @ViewBuilder
     private var overlay: some View {
+        if session.blankScreenHelp {
+            ScrollView {
+                status {
+                    Text("Connected, but the screen is black").font(.headline)
+                    Text("Wake the display. On a Mac, check System Settings → General → Sharing → Screen Sharing. If needed, turn it off and back on. This disconnects other viewers.")
+                        .font(.callout)
+                    Button("Retry", action: session.retry).buttonStyle(.borderedProminent)
+                }
+                .multilineTextAlignment(.center)
+            }
+            .defaultScrollAnchor(.center)
+        } else {
+            connectionOverlay
+        }
+    }
+
+    @ViewBuilder private var connectionOverlay: some View {
         switch session.state {
         case .connecting:
             status { ProgressView().tint(.white); Text(session.connectionStep) }

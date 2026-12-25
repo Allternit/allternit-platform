@@ -129,6 +129,27 @@ final class ComputerChipTests: XCTestCase {
 
 /// The paired screen must use the same runtime as the successful REST calls.
 final class ComputerScreenRoutingTests: XCTestCase {
+    func testShortcutRequiresOneUnambiguousOnlineComputer() {
+        XCTAssertEqual(ComputerScreenRoute.shortcut(online: ["work"], selected: nil), "work")
+        XCTAssertEqual(ComputerScreenRoute.shortcut(online: ["work"], selected: "work"), "work")
+        XCTAssertNil(ComputerScreenRoute.shortcut(online: ["work"], selected: "offline"))
+        XCTAssertNil(ComputerScreenRoute.shortcut(online: ["work", "home"], selected: nil))
+        XCTAssertNil(ComputerScreenRoute.shortcut(online: [], selected: nil))
+    }
+
+    func testBlackScreenIgnoresPaddingAndRecoversFromSmallDelta() throws {
+        let buffer = try RFBFramebuffer(width: 2, height: 2)
+        let black = RFBRectangle(x: 0, y: 0, width: 2, height: 2, encoding: RFBEncoding.raw,
+                                 payload: Data(Array(repeating: [UInt8(0), 0, 0, 255], count: 4).flatMap { $0 }))
+        try buffer.apply(black)
+        XCTAssertFalse(buffer.hasVisiblePixels(in: black))
+        let delta = RFBRectangle(x: 1, y: 1, width: 1, height: 1, encoding: RFBEncoding.raw,
+                                 payload: Data([0, 1, 0, 0]))
+        try buffer.apply(delta)
+        XCTAssertTrue(buffer.hasVisiblePixels(in: delta))
+        XCTAssertTrue(buffer.hasVisiblePixels(in: black))
+    }
+
     func testCodeSelectionWorksWithoutLegacyPairing() throws {
         XCTAssertEqual(try ComputerScreenRoute.resolve(explicit: nil, selected: "rt_Mac-1",
                                                        paired: nil, cloud: true), "rt_Mac-1")
