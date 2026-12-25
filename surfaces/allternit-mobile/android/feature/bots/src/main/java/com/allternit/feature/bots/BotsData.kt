@@ -55,6 +55,12 @@ data class BotRecord(val raw: JsonObject) {
     val systemPrompt: String? get() = raw.str("system_prompt")
     val status: String get() = raw.str("status") ?: "idle"
     val avatar: String? get() = raw.str("avatar")
+    /** This record with these profile fields; a null takes a field off. */
+    internal fun withProfile(fields: Map<String, JsonElement>): BotRecord {
+        val base = profile ?: JsonObject(mapOf("displayName" to JsonPrimitive(displayName)))
+        val next = JsonObject(base + fields)
+        return BotRecord(JsonObject(raw + mapOf("bot_profile" to next, "config" to JsonObject(config + ("botProfile" to next)))))
+    }
     val trustTier: String get() = raw.str("trust_tier") ?: "standard"
     val isPrimary: Boolean get() = raw.bool("is_primary") == true
     val parentAgentId: String? get() = raw.str("parent_agent_id")
@@ -760,6 +766,11 @@ class BotModeStore(private val context: Context) {
         }
 
     fun bot(id: String): BotRecord? = agents.firstOrNull { it.id == id }
+
+    /** Shows a bot with these profile fields until it is read again (a null takes a field off). */
+    fun showProfile(id: String, fields: Map<String, JsonElement>) {
+        agents = agents.map { b -> if (b.id == id) b.withProfile(fields) else b }
+    }
     fun isPinned(id: String) = id in pinnedBotIds
     /** Promote or unpromote (Desktop BotModeStore.pinnedBotIds). Per device, at most [MAX_PROMOTED]; returns the cap message when a 4th is refused. */
     fun togglePin(id: String): String? {

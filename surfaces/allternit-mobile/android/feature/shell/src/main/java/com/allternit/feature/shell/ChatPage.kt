@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatAttachmentInput
@@ -261,7 +262,8 @@ internal fun ChatPage(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
             com.allternit.feature.chat.GuidanceControl(chat)
-            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
+            // A terminal stays solid over the wallpaper.
+            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f).background(c.bgPrimary))
         } else ChatScreen(
             subscriptionInComposer = true,
             viewModel = chat,

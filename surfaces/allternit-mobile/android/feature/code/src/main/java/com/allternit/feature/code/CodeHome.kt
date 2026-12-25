@@ -468,7 +468,8 @@ private fun <T> androidx.compose.foundation.lazy.LazyListScope.overviewCells(
 private fun Modifier.overviewCard(): Modifier {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(16.dp)
-    return clip(shape).background(c.bgPanel).border(1.dp, c.borderSubtle, shape).padding(horizontal = 12.dp, vertical = 4.dp)
+    val fill = com.allternit.core.design.LocalLookChrome.current.fill(com.allternit.core.design.LookPart.Cards, c.bgPanel)
+    return clip(shape).background(fill).border(1.dp, c.borderSubtle, shape).padding(horizontal = 12.dp, vertical = 4.dp)
 }
 
 /** "Hold to ..." strip a long-press opens under a row or card: the 1 s hold fills it, Cancel closes it. */

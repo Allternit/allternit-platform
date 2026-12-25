@@ -420,6 +420,12 @@ private fun RootList(host: SettingsHost, push: (String) -> Unit) {
         SCard {
             AppearanceTiles()
             SDivider()
+            // The look, the sidebar and the screen behind Settings (the Customize sheet, drawn by the shell).
+            val look = com.allternit.core.design.LocalLookChrome.current
+            SRow("Customize", "settingsRow_customize", icon = DesignR.drawable.ph_paint_brush, onClick = {
+                look.openCustomize(com.allternit.core.design.CustomizeRequest())
+            })
+            SDivider()
             // Response font (E5: Serif by default): the face of assistant replies in chat.
             SRow("Response font", "settingsRow_responseFont", icon = DesignR.drawable.ph_chat_text, chevron = false, trailing = {
                 SSegmented(listOf("Sans", "Serif"), if (ResponseFontPrefs.serif) 1 else 0, "responseFont") { ResponseFontPrefs.set(context, it == 1) }

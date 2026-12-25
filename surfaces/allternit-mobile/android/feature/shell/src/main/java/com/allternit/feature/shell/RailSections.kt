@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,12 +65,10 @@ import com.allternit.core.design.R as DesignR
  * User-made sections sit between Pinned and Recents on Home and Code; they ship empty. Items are ACI views or
  * chats. Every action is a visible tap (no long-press or hover menus): fold, rename, move up/down, add (picker),
  * delete (confirm), remove an item. Test ids: `railSection<id>`, `railSectionName<id>`, `railSectionRename<id>`,
- * `railSectionUp<id>`, `railSectionDown<id>`, `railSectionAddTo<id>`, `railSectionPlus<id>`, `railSectionDelete<id>`,
+ * `railSectionPlus<id>`,
  * `railItem<kind>-<id>`, `railItemUp…`, `railItemDown…`, `railItemRemove…`, `railCustomizeDone`,
- * `railCustomizeNewSection`, `railRecents<3|5|10>`, `railPicker`, `railPickerSearch`, `railPickerItem<kind>-<id>`.
- * A7: drag grips `railSectionGrip<id>` and `railItemGrip<kind>-<id>` (A6's drag: half a row moves one place; the
- * Move up / down taps stay). "Add to rail" (W3b): `railAddViewsLabel`, `railAddView<id>`, `railViewsLabel`,
- * `railView<id>`, `railViewGrip<id>`, `railViewUp<id>`, `railViewDown<id>`, `railViewRemove<id>`.
+ * `railPicker`, `railPickerSearch`, `railPickerItem<kind>-<id>`. A7: the drag grip `railItemGrip<kind>-<id>` (A6's drag:
+ * half a row moves one place; the Move up / down taps stay). Sections are added, renamed, moved and removed in Customize.
  */
 internal data class RailViewMeta(val label: String, val icon: Int)
 
@@ -125,25 +122,22 @@ internal class RailSectionsUi(
     val sections: List<RailSection>,
     val sessions: Map<String, AgentSession>,
     val customizing: Boolean,
-    /** A chat picked in customize (tap a chat, then tap a section's "Add"). */
+    /** A chat picked in customize (tap a chat, then a section). */
     val pendingChat: AgentSession?,
     val renamingId: String?,
     val onToggle: (String) -> Unit,
-    val onStartRename: (String) -> Unit,
     val onRename: (String, String) -> Unit,
-    val onMoveSection: (Int, Int) -> Unit,
     val onMoveItem: (String, Int, Int) -> Unit,
     val onOpenView: (String) -> Unit,
     val onOpenSession: (AgentSession) -> Unit,
     val onAddPending: (String) -> Unit,
     val onOpenPicker: (String) -> Unit,
-    val onDeleteSection: (String) -> Unit,
     val onRemoveItem: (String, RailSectionItem) -> Unit,
 )
 
 internal fun LazyListScope.railSections(ui: RailSectionsUi) {
-    ui.sections.forEachIndexed { index, section ->
-        item(key = "sec-${section.id}") { RailSectionHeader(ui, section, index) }
+    ui.sections.forEach { section ->
+        item(key = "sec-${section.id}") { RailSectionHeader(ui, section) }
         if (section.open || ui.customizing) {
             if (section.items.isEmpty() && ui.customizing) {
                 item(key = "sec-${section.id}-empty") {
@@ -162,7 +156,7 @@ internal fun LazyListScope.railSections(ui: RailSectionsUi) {
 }
 
 @Composable
-private fun RailSectionHeader(ui: RailSectionsUi, section: RailSection, index: Int) {
+private fun RailSectionHeader(ui: RailSectionsUi, section: RailSection) {
     val c = AllternitTheme.colors
     val renaming = ui.renamingId == section.id
     val folded = !section.open && !ui.customizing
@@ -173,10 +167,11 @@ private fun RailSectionHeader(ui: RailSectionsUi, section: RailSection, index: I
             .clip(RoundedCornerShape(10.dp))
             .testTag("railSection${section.id}")
             .then(
-                if (renaming || ui.customizing) Modifier
+                if (renaming || (ui.customizing && ui.pendingChat == null)) Modifier
+                else if (ui.pendingChat != null) Modifier.clickable(role = Role.Button, onClickLabel = "Put ${ui.pendingChat.title} in ${section.name}") { ui.onAddPending(section.id) }
                 else Modifier.clickable(role = Role.Button, onClickLabel = if (section.open) "Fold ${section.name}" else "Unfold ${section.name}") { ui.onToggle(section.id) },
             )
-            .heightIn(min = 44.dp)
+            .heightIn(min = if (ui.customizing) 48.dp else 44.dp)
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -186,9 +181,6 @@ private fun RailSectionHeader(ui: RailSectionsUi, section: RailSection, index: I
                 painterResource(if (folded) DesignR.drawable.ph_caret_right else DesignR.drawable.ph_caret_down),
                 contentDescription = if (folded) "Folded" else "Open", tint = c.textSecondary, modifier = Modifier.size(12.dp),
             )
-        } else if (!renaming) {
-            // Sections are blocks of different heights, so the header steps one place per row of drag without following the finger.
-            RailGrip("railSectionGrip${section.id}", canUp = index > 0, canDown = index < ui.sections.lastIndex, onMove = { d -> ui.onMoveSection(index, index + d) })
         }
         if (renaming) {
             RailRenameField(section.name, "railSectionRename${section.id}", { ui.onRename(section.id, it) }, Modifier.weight(1f))
@@ -198,23 +190,11 @@ private fun RailSectionHeader(ui: RailSectionsUi, section: RailSection, index: I
                 modifier = Modifier
                     .weight(1f)
                     .semantics { heading() }
-                    .testTag("railSectionName${section.id}")
-                    .then(
-                        if (ui.customizing) Modifier.clickable(role = Role.Button, onClickLabel = "Rename ${section.name}") { ui.onStartRename(section.id) }.heightIn(min = 44.dp).padding(top = 12.dp)
-                        else Modifier,
-                    ),
+                    .testTag("railSectionName${section.id}"),
             )
         }
         if (ui.customizing && !renaming) {
-            if (ui.pendingChat != null) {
-                TextButton(onClick = { ui.onAddPending(section.id) }, modifier = Modifier.testTag("railSectionAddTo${section.id}")) {
-                    Text("Add", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
             RailIconButton(DesignR.drawable.ph_plus, "Add views or chats to ${section.name}", "railSectionPlus${section.id}") { ui.onOpenPicker(section.id) }
-            RailIconButton(DesignR.drawable.ph_arrow_up, "Move ${section.name} up", "railSectionUp${section.id}", enabled = index > 0) { ui.onMoveSection(index, index - 1) }
-            RailIconButton(DesignR.drawable.ph_arrow_down, "Move ${section.name} down", "railSectionDown${section.id}", enabled = index < ui.sections.lastIndex) { ui.onMoveSection(index, index + 1) }
-            RailIconButton(DesignR.drawable.ph_trash, "Delete ${section.name}", "railSectionDelete${section.id}", tint = AllternitStatic.StatusError) { ui.onDeleteSection(section.id) }
         }
     }
 }
@@ -266,65 +246,17 @@ private fun RailSectionItemRow(ui: RailSectionsUi, section: RailSection, item: R
     }
 }
 
-/** The customize banner: title + Done, the chat-picked hint, New section and the Recents 3/5/10 setting. */
-internal fun LazyListScope.railCustomizeHeader(
-    pendingChat: AgentSession?,
-    recentsCount: Int,
-    onRecentsCount: (Int) -> Unit,
-    onNewSection: () -> Unit,
-    onDone: () -> Unit,
-    onClearPending: () -> Unit,
-) {
+/** The bar over the drawer while chats are put into sections. */
+internal fun LazyListScope.railCustomizeHeader(hasSections: Boolean, onDone: () -> Unit) {
     item(key = "customize-banner") {
         val c = AllternitTheme.colors
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Customize", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
-                TextButton(onClick = onDone, modifier = Modifier.testTag("railCustomizeDone")) {
-                    Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-            if (pendingChat != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("railCustomizePending"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Tap Add on a section to put “${pendingChat.title}” in it.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onClearPending) { Text("Cancel", color = c.textSecondary, fontSize = 13.sp) }
-                }
-            } else {
-                Text(
-                    "Tap a chat below to add it to a section, or use + on a section.",
-                    color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).testTag("railCustomizeNewSection")
-                    .clickable(role = Role.Button, onClickLabel = "New section", onClick = onNewSection)
-                    .heightIn(min = 44.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(painterResource(DesignR.drawable.ph_plus), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-                Text("New section", color = c.textPrimary, fontSize = 15.sp)
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Recents · show", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                ShellIA.recentsOptions.forEach { n ->
-                    val on = n == recentsCount
-                    Box(
-                        Modifier.size(44.dp).testTag("railRecents$n")
-                            .clickable(role = Role.RadioButton, onClickLabel = "Show $n recents") { onRecentsCount(n) }
-                            .semantics { contentDescription = if (on) "$n recents, selected" else "$n recents" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier.size(34.dp).clip(RoundedCornerShape(17.dp))
-                                .then(if (on) Modifier.background(c.textPrimary) else Modifier.border(1.dp, c.borderStrong, RoundedCornerShape(17.dp))),
-                            contentAlignment = Alignment.Center,
-                        ) { Text("$n", color = if (on) c.bgPrimary else c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                    }
-                }
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (hasSections) "Tap a chat, then a section" else "Add a section in Customize first",
+                color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            TextButton(onClick = onDone, modifier = Modifier.heightIn(min = 48.dp).testTag("railCustomizeDone")) {
+                Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -503,111 +435,4 @@ internal fun RailGrip(
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) { Icon(painterResource(DesignR.drawable.ph_dots_three_vertical), contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(16.dp)) }
-}
-
-/** What the "Add to rail" views need from the drawer (W3b; web twin `src/shell/rail/RailViews.tsx`). */
-internal class RailViewsUi(
-    /** The views on the rail, in the user's order (`allternit:rail:views`). */
-    val views: List<String>,
-    val customizing: Boolean,
-    /** Meetings is offered and shown only while its flag is on (or it is already on the rail, in customize). */
-    val meetingsOn: Boolean,
-    val onToggle: (String) -> Unit,
-    val onRemove: (String) -> Unit,
-    val onMove: (Int, Int) -> Unit,
-    val onOpen: (String) -> Unit,
-)
-
-/**
- * ACI views added straight to the rail: plain rows under Pinned and above the sections; none by default. In customize
- * an "Add to rail" list shows every ACI view with a + / ✓ toggle, then the added views with a grip, Move up / down
- * and × (remove).
- */
-internal fun LazyListScope.railViewsList(ui: RailViewsUi) {
-    // A view hidden by its flag (Meetings off) stays out of the normal rail, as on web.
-    val shown = ui.views.filter { it != "meetings" || ui.meetingsOn || ui.customizing }
-    if (ui.customizing) {
-        item(key = "rail-add-label") { RailSmallLabel("Add to rail", "railAddViewsLabel") }
-        val offered = ShellIA.aciViewIds.filter { it != "meetings" || ui.meetingsOn || it in ui.views }
-        items(offered, key = { "rail-add-$it" }) { id -> AddToRailRow(id, on = id in ui.views) { ui.onToggle(id) } }
-        if (shown.isNotEmpty()) item(key = "rail-views-label") { RailSmallLabel("On your rail", "railViewsLabel") }
-    }
-    items(shown, key = { "rail-view-$it" }) { id ->
-        val index = ui.views.indexOf(id)
-        if (ui.customizing) RailViewEditRow(id, index, ui) else RailViewRow(id) { ui.onOpen(id) }
-    }
-}
-
-@Composable
-private fun RailSmallLabel(text: String, testTag: String) {
-    Text(
-        text, color = AllternitTheme.colors.textSecondary, fontSize = 14.sp,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 12.dp, bottom = 4.dp).semantics { heading() }.testTag(testTag),
-    )
-}
-
-@Composable
-private fun AddToRailRow(id: String, on: Boolean, onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    val meta = RailViews.meta(id) ?: return
-    Row(
-        Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp).clip(RoundedCornerShape(10.dp)).testTag("railAddView$id")
-            .clickable(role = Role.Switch, onClickLabel = if (on) "Remove ${meta.label} from the rail" else "Add ${meta.label} to the rail", onClick = onClick)
-            .semantics { stateDescription = if (on) "On the rail" else "Not on the rail" }
-            .heightIn(min = 44.dp).padding(start = 12.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
-        Text(meta.label, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Icon(
-            painterResource(if (on) DesignR.drawable.ph_check else DesignR.drawable.ph_plus), contentDescription = null,
-            tint = if (on) c.textPrimary else c.textTertiary, modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
-/** A view on the rail: a plain row like the others; a tap opens the view (the drawer routes it into ACI). */
-@Composable
-private fun RailViewRow(id: String, onClick: () -> Unit) {
-    val c = AllternitTheme.colors
-    val meta = RailViews.meta(id) ?: return
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp)).testTag("railView$id")
-            .clickable(role = Role.Button, onClickLabel = "Open ${meta.label}", onClick = onClick)
-            .heightIn(min = 44.dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-        Text(meta.label, color = c.textPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun RailViewEditRow(id: String, index: Int, ui: RailViewsUi) {
-    val c = AllternitTheme.colors
-    val meta = RailViews.meta(id) ?: return
-    var dragging by remember { mutableStateOf(false) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    Row(
-        Modifier.fillMaxWidth()
-            .zIndex(if (dragging) 1f else 0f)
-            .graphicsLayer { translationY = if (dragging) dragOffset else 0f; shadowElevation = if (dragging) 8f else 0f }
-            .padding(start = 8.dp, end = 6.dp).clip(RoundedCornerShape(10.dp)).background(c.bgPrimary)
-            .heightIn(min = 44.dp).padding(start = 4.dp).testTag("railViewEdit$id"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        RailGrip(
-            "railViewGrip$id", canUp = index > 0, canDown = index < ui.views.lastIndex,
-            onMove = { d -> ui.onMove(index, index + d) },
-            onDrag = { on, y -> dragging = on; dragOffset = y },
-        )
-        Icon(painterResource(meta.icon), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
-        Text(meta.label, color = c.textPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        RailIconButton(DesignR.drawable.ph_arrow_up, "Move ${meta.label} up", "railViewUp$id", enabled = index > 0) { ui.onMove(index, index - 1) }
-        RailIconButton(DesignR.drawable.ph_arrow_down, "Move ${meta.label} down", "railViewDown$id", enabled = index < ui.views.lastIndex) { ui.onMove(index, index + 1) }
-        RailIconButton(DesignR.drawable.ph_x, "Remove ${meta.label} from the rail", "railViewRemove$id") { ui.onRemove(id) }
-    }
 }
