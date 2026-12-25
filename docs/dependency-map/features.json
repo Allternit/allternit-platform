@@ -1281,7 +1281,7 @@
         },
         {
           "on": "2026-12-25",
-          "note": "Mail and calendar for apps and agents (Unified Inbox 1.6, built, not live): /api/mcp/apps serves gmail, outlook, generic_email and googlecalendar from the connector sidecar. One gate covers the app bridge, /connectors/mcp and /connectors/:id/execute: agent access per account (off, read, draft, ask; V348) and a one-use approval from the person for every send. There is no level that sends alone."
+          "note": "Mail and calendar for apps and agents (Unified Inbox 1.6, built, not live): /api/mcp/apps serves gmail, outlook, generic_email and googlecalendar from the connector sidecar. One gate covers the app bridge, /connectors/mcp and /connectors/:id/execute: agent access per account (off, read, draft, ask; V349) and a one-use approval from the person for every send. There is no level that sends alone."
         },
         {
           "on": "2026-10-06",

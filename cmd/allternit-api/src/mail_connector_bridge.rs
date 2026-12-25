@@ -13,7 +13,7 @@
 //! 1. **Class.** The server sorts every action into read, reversible or send
 //!    ([`classify`]). An action it does not know is a send.
 //! 2. **Level.** What agents may do with this account
-//!    (`connector_account_access`, V348): off, read, draft, ask. No row = ask.
+//!    (`connector_account_access`, V349): off, read, draft, ask. No row = ask.
 //!    A request that carries the person's own proof has no level check.
 //! 3. **Approval.** Every send, whoever asks, and every call a team rule
 //!    matches (`approval_rules`), needs an approved `cowork_approvals` row made
