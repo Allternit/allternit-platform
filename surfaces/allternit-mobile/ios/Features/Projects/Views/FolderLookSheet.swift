@@ -330,7 +330,7 @@ struct ProjectCustomizeView<Details: View, Manage: View>: View {
     let mode: String
     let key: [String]
     let initial: Appearance?
-    let scope: BackdropScope
+    let screen: LookScreen
     @ObservedObject var pad: ProjectPadStore
     let onSaved: (Appearance) -> Void
     @ViewBuilder var details: () -> Details
@@ -359,7 +359,7 @@ struct ProjectCustomizeView<Details: View, Manage: View>: View {
                 FolderLookSheet(title: title, mode: mode, key: key, initial: initial,
                                 onSaved: onSaved) { EmptyView() }
             } else if selected == "Background" {
-                StageBackdropScopeSheet(scope: scope, title: "Background")
+                LookSheet(screen: screen, startsOnScreen: true)
             } else if selected == "Details" {
                 details()
             } else {

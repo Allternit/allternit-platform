@@ -305,6 +305,7 @@ struct AutomationTasksPhoneView: View {
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .lookTabPage()
                 .refreshable { await loadAll() }
                 .phoneTopSearch(active: $searching, query: $searchQuery, placeholder: "Search automation tasks")
                 // The docked title sits between ☰ and the three-icon capsule.

@@ -20,6 +20,10 @@ struct CodeProjectDetailView: View {
     @State private var folderError: String? = nil
     @State private var customizing = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
+    @Environment(\.activeLook) private var activeLook
+    private var lookPage: LookScreen {
+        LookScreen(surface: .project, scope: .project(mode: "code", id: project.nativeId, oldId: project.id))
+    }
     @State private var statusOpen = false
     @State private var appearance: Appearance?
     @StateObject private var pad: ProjectPadStore
@@ -76,11 +80,16 @@ struct CodeProjectDetailView: View {
             .refreshable { await reload() }
         }
         .background {
-            ZStack {
-                Color("BgPrimary").ignoresSafeArea()
-                StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+            if activeLook != nil {
+                LookPageBackground(today: .clear)
+            } else {
+                ZStack {
+                    Color("BgPrimary").ignoresSafeArea()
+                    StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+                }
             }
         }
+        .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $thread) { target in
             NavigationStack {
@@ -100,7 +109,7 @@ struct CodeProjectDetailView: View {
         .onDisappear { Task { await pad.flush() } }
         .fullScreenCover(isPresented: $customizing) {
             ProjectCustomizeView(title: live.title, mode: "code", key: AppearanceClient.projectKey(mode: "code", id: project.nativeId),
-                                 initial: appearance, scope: .project(project.id), pad: pad, onSaved: { appearance = $0 }) {
+                                 initial: appearance, screen: lookPage, pad: pad, onSaved: { appearance = $0 }) {
                 NativeProjectDetailsView(projectId: live.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
             } manage: {
                 ProjectRecordManageView(projectId: live.id) { customizing = false; dismiss() }
@@ -146,13 +155,13 @@ struct CodeProjectDetailView: View {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     Text("Projects")
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Projects")
-            Text("/").foregroundColor(Color("TextTertiary"))
+            Text("/").foregroundStyle(LookMuted(today: "TextTertiary"))
             Text(project.title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -170,7 +179,7 @@ struct CodeProjectDetailView: View {
             if let description = project.description, !description.isEmpty {
                 Text(description)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundStyle(LookMuted())
             }
             Button { picksFolder = true } label: {
                 Label(live.directory ?? "Choose a folder", systemImage: "folder")
@@ -223,7 +232,7 @@ struct CodeProjectDetailView: View {
         } else {
             Text("Sessions")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
                 .padding(.top, 6)
             LazyVStack(spacing: 8) {
                 ForEach(sessions) { session in
@@ -248,7 +257,7 @@ struct CodeProjectDetailView: View {
             Spacer(minLength: 0)
             Text(libraryShortAgo(libraryParseDate(session.updatedAt)))
                 .font(.system(size: 12).monospacedDigit())
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundStyle(LookMuted(today: "TextTertiary"))
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 48)

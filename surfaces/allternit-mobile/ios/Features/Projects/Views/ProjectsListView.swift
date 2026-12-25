@@ -191,7 +191,7 @@ struct ProjectsListView: View {
                     .zIndex(5)
                 }
             }
-            .background(Color("BgPrimary").ignoresSafeArea())
+            .lookTabPage()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     PhoneMenuButton(round: true, onOpen: openMenu)
@@ -439,7 +439,7 @@ struct ProjectsListView: View {
             } header: {
                 scopePicker
                     .padding(.vertical, 6)
-                    .background(Color("BgPrimary").padding(.horizontal, -14))
+                    .background(LookPinnedFill().padding(.horizontal, -14))
                     .pinnedRowHeader()
             }
         }

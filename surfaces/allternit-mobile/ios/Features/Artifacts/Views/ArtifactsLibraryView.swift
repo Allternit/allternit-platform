@@ -109,7 +109,7 @@ struct ArtifactsLibraryView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await store.reload() }
-                .background(Color("BgPrimary").ignoresSafeArea())
+                .lookTabPage()
                 .phoneTopSearch(active: $searching, query: $searchDraft, placeholder: "Search artifacts")
                 // The docked title sits between ☰ and the three-icon capsule.
                 .phoneToolbarDock(icons: 3)

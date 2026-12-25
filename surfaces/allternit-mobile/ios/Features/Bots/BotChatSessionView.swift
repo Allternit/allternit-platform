@@ -93,7 +93,7 @@ struct BotChatSessionView: View {
                     Image(systemName: "folder").font(.system(size: 10.5))
                     Text(folder.name).font(.system(size: 11.5)).lineLimit(1)
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
                 .background(Capsule().fill(Color("BgPanel")))
@@ -123,17 +123,25 @@ struct BotChatSessionView: View {
         return BotAccentPalette.prefersLightText(on: own) ? .dark : .light
     }
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.activeLook) private var activeLook
+
+    private var lookPage: LookScreen {
+        LookScreen(surface: .bot, scope: .bot(bot.id), botStage: looks.stage(for: bot),
+                   colors: [colors.hex(for: bot)].compactMap { $0 })
+    }
 
     var body: some View {
         content
             // A Look background colour decides the text: light text on a dark colour, dark text
             // on a light one, whatever the app theme (a light Mist page in dark mode stays readable).
-            .environment(\.colorScheme, lookScheme)
+            .environment(\.colorScheme, activeLook == nil ? lookScheme : systemScheme)
             // The bot's colour: a wash at the top of its chat (and its bar), your
             // bubbles, and the drawer while this chat is open. With a stage
             // background the screens above draw only the wash over it.
             .background {
-                if let own = look.color {
+                if activeLook != nil {
+                    LookPageBackground(today: .clear)
+                } else if let own = look.color {
                     // The Look's background colour is the page; the look draws over it.
                     ZStack {
                         Color(hex: own)
@@ -155,8 +163,9 @@ struct BotChatSessionView: View {
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { threadTop }
             .backdropTouches(backdropVariant != "plain")
-            .environment(\.backdropUnderneath, backdropVariant != "plain")
-            .publishesRailBackdrop(backdropVariant == "plain" ? nil : RailBackdropStore.Look(
+            .environment(\.backdropUnderneath, activeLook != nil || backdropVariant != "plain")
+            .lookScreen(lookPage)
+            .publishesRailBackdrop(activeLook != nil || backdropVariant == "plain" ? nil : RailBackdropStore.Look(
                 colors: [colors.hex(for: bot)].compactMap { $0 }, variant: backdropVariant, mode: .bots))
             .sheet(isPresented: $isDetailsPresented) {
                 if let thread {
@@ -200,7 +209,7 @@ struct BotChatSessionView: View {
                 Text(deleteError ?? "")
             }
             .sheet(isPresented: $isBackgroundPresented) {
-                BotLookSheet(bot: bot, accent: colors.hex(for: bot))
+                LookSheet(screen: lookPage, startsOnScreen: true)
             }
             .background(KeepsSwipeBack())
             #if DEBUG
@@ -376,7 +385,7 @@ struct BotChatSessionView: View {
                 ProgressView()
                 BotNameText("Opening \(bot.botDisplayName)…", size: 13, ink: "TextSecondary")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundStyle(LookMuted())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -470,7 +479,7 @@ struct BotChatSessionView: View {
         HStack(spacing: 8) {
             Text(threadRuntime?.name ?? "")
                 .font(.footnote)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundStyle(LookMuted(today: "TextTertiary"))
                 .lineLimit(1)
             Spacer(minLength: 4)
             if viewMode == "runtime", threadLooks.count > 1 {
@@ -573,7 +582,7 @@ struct BotChatSessionView: View {
                 if let meta {
                     Text(meta)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundStyle(LookMuted(today: "TextTertiary"))
                 }
                 if let dot {
                     Circle().fill(Theme.statusWarning).frame(width: 6, height: 6)

@@ -125,6 +125,10 @@ struct ProjectDetailView: View {
         library.projects(from: [liveProject]).first { $0.mode == .chat && $0.nativeId == project.id }
     }
     private var scope: BackdropScope { .project(project.id) }
+    @Environment(\.activeLook) private var activeLook
+    private var lookPage: LookScreen {
+        LookScreen(surface: .project, scope: .project(mode: "cowork", id: project.id))
+    }
     private var workspaceKey: String { "chat-\(project.id)" }
     private var memorySessionIds: Set<String> {
         Set(chats.map(\.id)).union(serverThreads.compactMap(\.currentSessionId))
@@ -166,7 +170,9 @@ struct ProjectDetailView: View {
         }
         .background {
             let variant = backdrops.variant(for: .project, scope: scope)
-            if variant == "plain" {
+            if activeLook != nil {
+                LookPageBackground(today: .clear)
+            } else if variant == "plain" {
                 Color("BgPrimary").edgesIgnoringSafeArea(.all)
             } else {
                 StageBackdropView(variant: variant, colors: StageBackdrops.sampleColors)
@@ -174,6 +180,7 @@ struct ProjectDetailView: View {
                     .allowsHitTesting(false)
             }
         }
+        .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: Binding(get: { sheet?.id == DetailSheet.customize.id }, set: { if !$0 { sheet = nil } })) {
             sheetContent(.customize)
@@ -247,7 +254,7 @@ struct ProjectDetailView: View {
                 title: liveProject.title, mode: "chat",
                 key: AppearanceClient.projectKey(mode: "cowork", id: project.id),
                 initial: folderAppearance,
-                scope: scope, pad: padStore,
+                screen: lookPage, pad: padStore,
                 onSaved: { folderAppearance = $0 }
             ) {
                 NativeProjectDetailsView(projectId: project.id, title: liveProject.title, description: liveProject.description ?? "") { projectStore.fetchProjectsIfNeeded(force: true) }
@@ -258,7 +265,7 @@ struct ProjectDetailView: View {
                 Button("Delete", role: .destructive) { sheet = nil; isDeleteConfirmPresented = true }.frame(minHeight: 44)
             }
         case .settings:
-            ProjectSettingsSheet(projectId: project.id, scope: scope, colors: StageBackdrops.sampleColors,
+            ProjectSettingsSheet(projectId: project.id, screen: lookPage, colors: StageBackdrops.sampleColors,
                                  note: "Appearance is saved on this device. Instructions are saved with the project.",
                                  placeholder: "How should the coordinator manage this project?")
                 .onDisappear { projectStore.fetchProjectsIfNeeded(force: true) }
@@ -290,13 +297,13 @@ struct ProjectDetailView: View {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     Text("Projects")
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Projects")
-            Text("/").foregroundColor(Color("TextTertiary"))
+            Text("/").foregroundStyle(LookMuted(today: "TextTertiary"))
             Text(liveProject.title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
@@ -304,7 +311,7 @@ struct ProjectDetailView: View {
         }
         .font(.system(size: 14))
         .padding(.horizontal, 16)
-        .background(Color("BgPrimary"))
+        .background(activeLook == nil ? Color("BgPrimary") : Color.clear)
     }
 
     /// The hero band: folder mark, serif name, description, section tabs.
@@ -327,7 +334,7 @@ struct ProjectDetailView: View {
                     if let description = liveProject.description, !description.isEmpty {
                         Text(description)
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundStyle(LookMuted())
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -358,7 +365,9 @@ struct ProjectDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             // The project's own look when it has one, else a quiet band in the theme.
-            if let own = backdrops.own(scope) {
+            if activeLook != nil {
+                Color.clear
+            } else if let own = backdrops.own(scope) {
                 StageBackdropView(variant: own, colors: [], size: .compact)
                     .allowsHitTesting(false)
                     .clipped()
@@ -489,11 +498,11 @@ struct ProjectDetailView: View {
             if let description = liveProject.description, !description.isEmpty {
                 Text(description)
                     .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundStyle(LookMuted())
             }
             Text("Keep goals, decisions, and updates here with your project coordinator. Open a thread alongside this conversation for a specific task.")
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
                 .fixedSize(horizontal: false, vertical: true)
             Button { onNewChat(liveProject) } label: {
                 HStack(spacing: 8) {
@@ -501,7 +510,7 @@ struct ProjectDetailView: View {
                     Text("Start a thread")
                 }
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
                 .padding(.leading, 12)
                 .frame(height: 36)
                 .contentShape(Rectangle())
@@ -546,7 +555,7 @@ struct ProjectDetailView: View {
                 } label: {
                     Text("Threads (\(chats.count + serverThreads.count))")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundStyle(LookMuted())
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -567,7 +576,7 @@ struct ProjectDetailView: View {
             .allowsHitTesting(false)
         }
         .background(alignment: .bottom) {
-            Color("BgPrimary").frame(height: 52).ignoresSafeArea(edges: .bottom)
+            (activeLook == nil ? Color("BgPrimary") : Color.clear).frame(height: 52).ignoresSafeArea(edges: .bottom)
         }
     }
 
@@ -724,7 +733,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Instructions")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
 
             if isEditingInstructions {
                 TextEditor(text: $instructions)
@@ -758,7 +767,7 @@ struct ProjectDetailView: View {
                             isEditingInstructions = false
                         }
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundStyle(LookMuted())
                     }
                 }
             } else {
@@ -789,7 +798,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Files")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundStyle(LookMuted())
 
             if let filesError {
                 FriendlyInlineStateView(
@@ -833,14 +842,14 @@ struct ProjectDetailView: View {
                 if let mediaType = file.mediaType {
                     Text(mediaType)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundStyle(LookMuted())
                 }
             }
             Spacer()
             Button(holdRole: .destructive, action: { deleteFile(file) }) {
                 Image(systemName: "trash")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundStyle(LookMuted())
                     .frame(width: 32, height: 32)
             }
         }
@@ -869,7 +878,7 @@ struct ProjectDetailView: View {
             HStack {
                 Text("Threads (\(chats.count))")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundStyle(LookMuted())
                 Spacer()
                 Button(action: {
                     Haptics.light()
@@ -909,7 +918,7 @@ struct ProjectDetailView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "bubble.left")
                                     .font(.subheadline)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundStyle(LookMuted())
                                 Text(session.displayTitle)
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundColor(Color("TextPrimary"))
@@ -917,7 +926,7 @@ struct ProjectDetailView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundStyle(LookMuted())
                             }
                             .padding(.horizontal, 14)
                             .frame(height: 48)

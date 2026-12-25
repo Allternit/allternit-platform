@@ -1761,7 +1761,7 @@ struct ProjectNodePageView: View {
 /// Project settings (P-settings): Appearance and the coordinator's instructions.
 struct ProjectSettingsSheet: View {
     let projectId: String
-    let scope: BackdropScope
+    let screen: LookScreen
     let colors: [String?]
     let note: String
     let placeholder: String
@@ -1777,7 +1777,7 @@ struct ProjectSettingsSheet: View {
         NavigationStack {
             DockingTitleList(title: "Project settings", grouped: true) {
                 Section("Appearance") {
-                    Button("Background") { appearanceOpen = true }
+                    Button("Look") { appearanceOpen = true }
                         .foregroundColor(Color("TextPrimary"))
                 }
                 Section {
@@ -1807,7 +1807,8 @@ struct ProjectSettingsSheet: View {
                 }
             }
             .sheet(isPresented: $appearanceOpen) {
-                StageBackdropScopeSheet(scope: scope, title: "Customize appearance", colors: colors)
+                LookSheet(screen: LookScreen(surface: screen.surface, scope: screen.scope, colors: colors.compactMap { $0 }),
+                          startsOnScreen: true)
             }
             .task {
                 instructions = (try? await BotProjectClient.shared.instructions(projectId: projectId)) ?? ""

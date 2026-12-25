@@ -40,7 +40,7 @@ struct TasksBoardScreen: View {
             }
             .refreshable { await load() }
         }
-        .background(Color("BgPrimary").ignoresSafeArea())
+        .lookClearPage()
         .task { await load() }
     }
 

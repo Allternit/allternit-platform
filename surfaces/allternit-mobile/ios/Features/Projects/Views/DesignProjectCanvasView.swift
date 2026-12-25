@@ -15,6 +15,10 @@ struct DesignProjectCanvasView: View {
     @State private var showsCanvas = false
     @State private var customizing = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
+    @Environment(\.activeLook) private var activeLook
+    private var lookPage: LookScreen {
+        LookScreen(surface: .project, scope: .project(mode: "design", id: project.nativeId, oldId: project.id), solid: showsCanvas)
+    }
     @State private var statusOpen = false
     @State private var appearance: Appearance?
     @StateObject private var pad: ProjectPadStore
@@ -90,11 +94,16 @@ struct DesignProjectCanvasView: View {
             }
         }
         .background {
-            ZStack {
-                Color("BgPrimary").ignoresSafeArea()
-                StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+            if activeLook != nil {
+                LookPageBackground(today: .clear)
+            } else {
+                ZStack {
+                    Color("BgPrimary").ignoresSafeArea()
+                    StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+                }
             }
         }
+        .lookScreen(lookPage)
         .task {
             pad.load()
             if let membership = try? await ProjectsClient().sessions(projectId: project.id),
@@ -110,7 +119,7 @@ struct DesignProjectCanvasView: View {
         .onDisappear { Task { await pad.flush() } }
         .fullScreenCover(isPresented: $customizing) {
             ProjectCustomizeView(title: live.title, mode: "design", key: AppearanceClient.projectKey(mode: "design", id: project.nativeId),
-                                 initial: appearance, scope: .project(project.id), pad: pad, onSaved: { appearance = $0 }) {
+                                 initial: appearance, screen: lookPage, pad: pad, onSaved: { appearance = $0 }) {
                 NativeProjectDetailsView(projectId: project.id, title: live.title, description: live.description ?? "") { Task { await ProjectsLibraryStore.shared.loadWorkspaceProjects() } }
             } manage: {
                 ProjectRecordManageView(projectId: project.id) { customizing = false; dismiss() }

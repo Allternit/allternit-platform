@@ -45,7 +45,7 @@ struct ModelsTabView: View {
                         OnThisIPhoneView(onBrowse: { segment = .catalog }, onRun: openChat, top: AnyView(segmentPicker))
                     }
                 }
-                .background(Color("BgPrimary").ignoresSafeArea())
+                .lookTabPage()
                 // The docked title sits between the menu button and the three-icon capsule.
                 .phoneToolbarDock(icons: 3)
                 .toolbar {
