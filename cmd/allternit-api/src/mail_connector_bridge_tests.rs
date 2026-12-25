@@ -660,3 +660,31 @@ async fn a_caller_cannot_set_the_approved_reply() {
     let refused = authorize(&w.state.db, agent(), "gmail", "reply_email", &args, Pick::default(), vec![], false).await.unwrap_err();
     assert_eq!(refused.code, "approved_reply_reserved");
 }
+
+#[tokio::test]
+async fn the_approvals_list_hides_mail_contents_without_the_persons_proof() {
+    let w = World::new().await;
+    asked(w.gate(&app(true), "c-work", "send_email", &mail("Private"), &[]));
+    asked(w.gate_reply(&agent(), &reply_to("billing@example.invalid", "m1"), &[]));
+    w.conn()
+        .execute("INSERT INTO cowork_approvals (id, user_id, content, source, dismissed) VALUES ('other', ?1, '{\"arguments\":\"kept\"}', 'test', 0)", [USER])
+        .unwrap();
+    let list = |proof: Option<String>| {
+        let app = crate::cowork_routes::cowork_router().layer(Extension(auth(USER))).with_state(w.state.clone());
+        let mut req = Request::get("/cowork/approvals").header("x-allternit-user-id", USER);
+        if let Some(proof) = proof {
+            req = req.header(crate::subscription_routes::HUMAN_PROOF_HEADER, proof);
+        }
+        async move {
+            let res = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            String::from_utf8(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
+        }
+    };
+    let hidden = list(None).await;
+    for secret in ["Private", "cleo@example.invalid", "billing@example.invalid"] {
+        assert!(!hidden.contains(secret), "{hidden}");
+    }
+    assert!(hidden.contains("contentsHidden") && hidden.contains("kept"), "{hidden}");
+    let shown = list(Some(w.proof(USER).await)).await;
+    assert!(shown.contains("Private") && shown.contains("billing@example.invalid"), "{shown}");
+}
