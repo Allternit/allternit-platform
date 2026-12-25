@@ -399,6 +399,14 @@ The account routes of 10.2 marked "also local" are served by allternit-api from 
 | `POST /v1/automations/:id/run` | key | header `Idempotency-Key`; `{inputs?, text?}` → 202 `{id (run), state}`; relayed; `503 computer_offline` |
 | `GET /v1/automations/:id/runs`, `GET /v1/automations/runs/:runId` | key | → RunSummary with step states, no approval detail, no message text |
 
+Notes on the cloud-api account routes:
+
+- No or a bad sign-in: 401 with `error.code: "unauthorized"`.
+- A `device` MAY send the `id` and `version` its allternit-api already assigned in `POST /api/v1/account-automations` (a task made signed out). The same `id` again returns the stored task (200); a deleted one is 404. A person's POST with either is `usage`.
+- `approvals/report` always stores `runtimeId` = the signing runtime. A late `pending` never reopens an answered approval.
+- A waiting decision is served until it has a result, 24 hours pass, or the task is deleted. After `expired`, `refused_hash` or `refused_state` a still pending approval can be decided again; the new decision replaces the old one.
+- The last 50 versions of each task are kept. There is no route to read them yet.
+
 A key can start and read runs. It can never create, edit or approve. `automations` is added to `PLATFORM_SCOPES` and `RESOURCE_SCOPES` (platform.allternit.com shows it). Clients on a computer call 10.1; phones and web call 10.1 through the existing relay when the computer is connected and 10.2 when not.
 
 A run cannot create or edit tasks: create/update/run calls from an automation turn get `403 not_from_a_run`.
@@ -434,7 +442,7 @@ Approval requested/resolved also write the ledger rows that drive push (`approva
 | `flow_cache` | (`owner`, `key`) PK, `value` JSON, `updated_at` |
 | `webhook_triggers`, `mcp_event_rules` | add nullable `automation_id` |
 
-**cloud-api migrations_pg 209:** `account_automations` (`id`, `user_id`, `version`, `definition` jsonb, `updated_at`, `deleted_at`), `account_automation_versions` (`automation_id`, `version`, `definition`, `created_at`), `account_automation_runs` (`run_id`, `automation_id`, `user_id`, `runtime_id`, `summary` jsonb, `created_at`; last 50), `automation_queued_decisions` (`jti` PK, `approval_id` unique, `user_id`, `runtime_id`, `token`, `approval` jsonb snapshot, `exp`, `result`), `automation_approval_snapshots` (`approval_id` PK, `user_id`, `runtime_id`, `detail` jsonb, `state`, `updated_at`), `automation_plan_consents` (`user_id`, `vendor`, `accepted_at`). Account erase deletes all of them.
+**cloud-api migrations_pg 209:** `account_automations` (`id`, `user_id`, `version`, `definition` jsonb, `updated_at`, `deleted_at`), `account_automation_versions` (`automation_id`, `version`, `definition`, `created_at`), `account_automation_runs` (`run_id`, `automation_id`, `user_id`, `runtime_id`, `summary` jsonb, `created_at`; last 50), `automation_queued_decisions` (`jti` PK, `approval_id` unique, `user_id`, `runtime_id`, `token`, `approval` jsonb snapshot, `exp`, `result`), `automation_approval_snapshots` (`approval_id` PK, `user_id`, `runtime_id`, `automation_id`, `detail` jsonb, `counts` jsonb, `state`, `updated_at`), `automation_plan_consents` (`user_id`, `vendor`, `accepted_at`). Account erase deletes all of them.
 
 ## 13. Error codes
 
@@ -506,7 +514,7 @@ A runtime without this feature answers `GET /api/v1/automation/items` with 404 o
 - TO CONFIRM (owner step B4): how allternit-api sends the `hangup` control for a call it placed.
 - TO CONFIRM (owner step B4): own-Android texts go through the same `phone-messages` jobs as iPhone.
 - TO CONFIRM (owner step G1): terminal person proof (section 15).
-- TO CONFIRM (owner step B7): which credential the paired computer already uses toward cloud-api for the `device` routes.
+- Settled (step B7): `device` on cloud-api is the paired computer's existing signed request, `x-allternit-runtime-id`, `-ts`, `-sig` (HMAC over method, path without query, and body; 300 s window), the scheme of `/api/v1/account-projects`. allternit-api sends `relay_auth::signed_headers` plus its runtime id. Owner and runtime id come from the `runtime_devices` row that verified the signature, never from the body.
 - TO CONFIRM (owner step B9): the provider ids for a vendor's own program on the computer.
 - TO CONFIRM (owner step I3): input types and Team IDs for app shortcuts; how the 11 apps with no App Intent are reached.
 
