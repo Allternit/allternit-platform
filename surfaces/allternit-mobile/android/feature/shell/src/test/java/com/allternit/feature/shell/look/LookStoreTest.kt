@@ -1,5 +1,7 @@
 package com.allternit.feature.shell.look
 
+import com.allternit.core.design.LookScreen
+import com.allternit.core.design.LookSurface
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -55,6 +57,48 @@ class LookStoreTest {
         next.setUser("user_a")
         assertTrue(next.doc.allLook.on)
         assertArrayEquals(jpeg, next.photos.get("user_a", id))
+    }
+
+    @Test
+    fun oneScreenTurnsOnByItselfAndAllOffTakesItBack() {
+        val store = store().apply { setUser("user_a") }
+        val home = LookScreen(LookSurface.Home, "view:home")
+        store.setScreen("view:home", lookPatch { on(true); dim(30) })
+        assertTrue(store.resolve(home).show)
+        assertFalse(store.doc.allLook.on)
+        store.setScreenOn("code:x", true)
+        store.setAll(lookPatch { on(false) })
+        assertFalse(store.resolve(home).show)
+        assertNull(store.doc.screens["view:home"]?.get("on"))
+        assertNotNull(store.doc.screens["view:home"]?.get("tune"))
+        // A patch that only turned the screen on leaves nothing behind.
+        assertNull(store.doc.screens["code:x"])
+    }
+
+    @Test
+    fun offIsSaidOnlyWhileAllScreensIsOn() {
+        val store = store().apply { setUser("user_a") }
+        store.setScreenOn("view:home", false)
+        assertNull(store.doc.screens["view:home"])
+        store.setAll(lookPatch { on(true) })
+        store.setScreenOn("view:home", false)
+        assertFalse(store.resolve(LookScreen(LookSurface.Home, "view:home")).show)
+    }
+
+    @Test
+    fun undoPutsBackWhatAChoiceChanged() {
+        val store = store().apply { setUser("user_a") }
+        store.setScreen("code:x", lookPatch { dim(20) })
+        val screen = store.snapshot("view:home")
+        store.setScreen("view:home", lookPatch { on(true); dim(30) })
+        screen()
+        assertNull(store.doc.screens["view:home"])
+        assertNotNull(store.doc.screens["code:x"])
+        val all = store.snapshot(null)
+        store.setAll(lookPatch { on(true); dim(50) })
+        all()
+        assertFalse(store.doc.allLook.on)
+        assertEquals(12, store.doc.allLook.tune.dim)
     }
 
     @Test

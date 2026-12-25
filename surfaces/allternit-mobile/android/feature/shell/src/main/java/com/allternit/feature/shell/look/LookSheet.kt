@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,9 +31,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -41,6 +45,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -53,12 +60,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,6 +82,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
@@ -108,6 +125,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** A colour is typed or tapped many times in a row; a bot is saved once it rests. */
 private const val BOT_SAVE_DELAY_MS = 600L
@@ -131,6 +151,12 @@ private val PHONE_PARTS = listOf(
 
 private enum class Source(val label: String) { Photo("Photo"), Ascii("ASCII"), Classic("Classic") }
 
+/** The way back from a choice that turned the Look on. [botId]: a bot screen, with its drawn look as it was. */
+private class LookUndo(val key: String?, val restore: () -> Unit, val botId: String?, val stage: BotStageLook?)
+
+/** While the Look is off a slider applies on release, so dragging it back changes nothing. */
+private val LocalHoldSliders = compositionLocalOf { false }
+
 /** Saves a bot's drawn look and colour (`botProfile.stage`); they are not part of the Look document. */
 private object BotStageSaver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -139,24 +165,36 @@ private object BotStageSaver {
     /** Bots whose last save did not reach the account. */
     val failed = mutableStateMapOf<String, Boolean>()
 
-    fun save(context: Context, bot: BotRecord, look: BotStageLook?, delayMs: Long, onSaved: () -> Unit) {
+    /** One request at a time per bot, so an Undo cannot be overtaken by the save it undoes. */
+    private val sending = mutableMapOf<String, Mutex>()
+    /** Takes back a choice that turned the Look on, if the bot's save fails. */
+    private val onFailed = mutableMapOf<String, () -> Unit>()
+
+    fun forgetFailure(botId: String) { onFailed.remove(botId) }
+
+    fun save(context: Context, bot: BotRecord, look: BotStageLook?, delayMs: Long, onSaved: () -> Unit, onFail: (() -> Unit)? = null) {
         val app = context.applicationContext
         waiting.remove(bot.id)?.cancel()
         latest[bot.id] = look
         failed.remove(bot.id)
-        if (look != null) BotLookStore.setDraft(bot.id, look)
+        if (onFail != null) onFailed.getOrPut(bot.id) { onFail }
+        if (look != null) BotLookStore.setDraft(bot.id, look) else BotLookStore.clearDraft(bot.id)
         waiting[bot.id] = scope.launch {
             delay(delayMs)
-            // Once it has started, a newer choice must not cut the request off half way.
-            val result = withContext(NonCancellable) { BotLookStore.saveStage(bot, look) }
+            val result = sending.getOrPut(bot.id) { Mutex() }.withLock {
+                // Once it has started, a newer choice must not cut the request off half way.
+                withContext(NonCancellable) { BotLookStore.saveStage(bot, look) }
+            }
             val newer = latest[bot.id]
             // saveStage drops the draft; keep showing the choice until the bot is read again.
             if (newer != look && newer != null) BotLookStore.setDraft(bot.id, newer)
             if (newer != look) return@launch
             if (result == BotLookStore.SaveResult.DeviceOnly) {
                 failed[bot.id] = true
+                onFailed.remove(bot.id)?.invoke()
                 Toast.makeText(app, "${bot.displayName}'s look was not saved to your account. Try again.", Toast.LENGTH_LONG).show()
             } else {
+                onFailed.remove(bot.id)
                 if (look != null) BotLookStore.setDraft(bot.id, look)
                 onSaved()
             }
@@ -180,8 +218,9 @@ internal fun LookSheet(
 ) {
     val c = AllternitTheme.colors
     val look = LocalLookChrome.current
-    // Half the screen at most, so the choices show on the screen behind as they are made.
-    val tall = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
+    // Half the screen or so, so the choices show on the screen behind as they are made; large text needs more.
+    val share = if (LocalDensity.current.fontScale > 1.3f) 0.85f else 0.62f
+    val tall = (LocalConfiguration.current.screenHeightDp * share).dp
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -224,24 +263,61 @@ internal fun LookPanel(
     val value = if (own != null) resolved.look else doc.allLook
     val photo = if (value.wallpaper.photo) doc.photoList.firstOrNull { it.id == value.wallpaper.photoId } else null
 
-    fun patch(p: JsonObject) { if (own != null) runtime.store.setScreen(own, p) else runtime.store.setAll(p) }
-    fun saveBot(look: BotStageLook?, delayMs: Long = BOT_SAVE_DELAY_MS) {
+    // Whether the Look is on for what is being edited. No control waits for it.
+    val showing = if (own != null) resolved.show else doc.allLook.on
+    var undo by remember { mutableStateOf<LookUndo?>(null) }
+
+    fun saveBot(look: BotStageLook?, delayMs: Long = BOT_SAVE_DELAY_MS, onFail: (() -> Unit)? = null) {
         val b = botNow ?: return
-        BotStageSaver.save(context, b, look, delayMs, onBotSaved)
+        BotStageSaver.save(context, b, look, delayMs, onBotSaved, onFail)
     }
     DisposableEffect(bot?.id) { onDispose { bot?.id?.let { BotLookStore.clearDraft(it) } } }
+
+    /** Before a choice that turns the Look on: keep the way back. Null while there is nothing to turn on. */
+    fun offerUndo(): LookUndo? {
+        if (showing || runtime.store.user !is LookStore.User.Known) return null
+        val next = LookUndo(own, runtime.store.snapshot(own), ownBot?.id, ownBot?.let { BotLookStore.stage(it) })
+        if (undo == null || undo?.key != next.key) undo = next
+        return next
+    }
+    /** A choice applies at once; while the Look is off it turns it on in the same write. */
+    fun patch(p: JsonObject): LookUndo? {
+        val back = offerUndo()
+        val change = if (showing) p else JsonObject(p + ("on" to JsonPrimitive(true)))
+        if (own != null) runtime.store.setScreen(own, change) else runtime.store.setAll(change)
+        return back
+    }
+    fun LookUndo.onBotFail(): () -> Unit = { restore(); undo = null }
 
     // A bot's drawn look lives on the bot, so nothing can be chosen until it has been read.
     val waitingForBot = own?.startsWith("bot:") == true && ownBot == null
 
     fun pickDrawn(variant: String) {
         if (waitingForBot) return
-        patch(lookPatch { drawnLook(variant, value.wallpaper.baseColor) })
-        if (ownBot != null) saveBot(BotStageLook(variant, value.wallpaper.baseColor))
+        val back = patch(lookPatch { drawnLook(variant, value.wallpaper.baseColor) })
+        if (ownBot != null) saveBot(BotStageLook(variant, value.wallpaper.baseColor), onFail = back?.onBotFail())
     }
     fun pickColour(colour: String?) {
         if (waitingForBot) return
-        if (ownBot != null) saveBot(BotStageLook(value.wallpaper.variant, colour)) else patch(lookPatch { baseColor(colour) })
+        if (own == null || ownBot == null) {
+            patch(lookPatch { baseColor(colour) })
+            return
+        }
+        val back = offerUndo()
+        if (back != null) runtime.store.setScreenOn(own, true)
+        saveBot(BotStageLook(value.wallpaper.variant, colour), onFail = back?.onBotFail())
+    }
+    fun turn(on: Boolean) {
+        undo = null
+        if (own != null) runtime.store.setScreenOn(own, on) else runtime.store.setAll(lookPatch { on(on) })
+    }
+    fun undoTurnOn() {
+        val back = undo ?: return
+        undo = null
+        back.restore()
+        val b = botNow?.takeIf { it.id == back.botId } ?: return
+        BotStageSaver.forgetFailure(b.id)
+        if (BotLookStore.stage(b) != back.stage) saveBot(back.stage, delayMs = 0)
     }
     fun reset() {
         if (own != null) {
@@ -254,40 +330,11 @@ internal fun LookPanel(
         runtime.store.setAll(JsonObject(DEFAULT_ALL.filterKeys { it in kept } + ("wallpaper" to JsonObject(mapOf("baseColor" to JsonNull)))))
     }
 
-    val lookOn = doc.allLook.on
-    Column(modifier.fillMaxWidth().testTag("lookPanel")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Look", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
-            LookSwitch(lookOn, "Look on", "lookOn") { v -> runtime.store.setAll(lookPatch { on(v) }) }
-            if (onClose != null) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).testTag("lookClose")
-                        .semantics { contentDescription = "Close" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = c.textPrimary, modifier = Modifier.size(16.dp)) }
-            }
-        }
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Seg("Look settings", LookPanelTab.entries.map { it to it.name }, shownTab, "lookTab") { shownTab = it }
-        }
-        Column(
-            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (!lookOn) {
-                Hint("Turn Look on to choose a wallpaper, glass and logo for the whole app.")
-            } else {
-                // The wallpaper is behind the screen on show; anywhere else gets a small picture of it.
-                if (onClose == null || !chrome.active || (own != null && runtime.screens.current.scope != own)) Preview(value, photo, shown.colors)
-                if (waitingForBot) Hint("This bot is still loading. Try again in a moment.")
-                when (shownTab) {
-                    LookPanelTab.Wallpaper -> WallpaperTab(runtime, value, photo, doc.photoList, shown.colors, own == null, ::patch, ::pickDrawn, ::pickColour)
-                    LookPanelTab.Glass -> GlassTab(value, photo, ::patch)
-                    LookPanelTab.Logo -> LogoTab(value, own == null, ::patch)
-                }
-            }
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // Large text: the footer scrolls with the choices, so they keep their room.
+    val roomy = LocalDensity.current.fontScale <= 1.3f
+    val edge = if (onClose == null) 0.dp else 16.dp
+    val footer: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (scopeId != null) {
                 Seg("Apply to", listOf(LookPanelTarget.All to "All screens", LookPanelTarget.Screen to "This screen"), picked, "lookTarget") { picked = it }
             } else {
@@ -313,6 +360,56 @@ internal fun LookPanel(
             }
         }
     }
+
+    Column(modifier.fillMaxWidth().testTag("lookPanel")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = edge), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val where = if (own != null) "this screen" else "all screens"
+            Column(Modifier.weight(1f)) {
+                Text("Look", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                Hint("${if (showing) "On" else "Off"} for $where")
+            }
+            LookSwitch(showing, "Look on $where", "lookOn") { turn(it) }
+            if (onClose != null) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).testTag("lookClose")
+                        .semantics { contentDescription = "Close" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_x), null, tint = c.textPrimary, modifier = Modifier.size(16.dp)) }
+            }
+        }
+        Box(Modifier.padding(horizontal = edge, vertical = 4.dp)) {
+            Seg("Look settings", LookPanelTab.entries.map { it to it.name }, shownTab, "lookTab") { shownTab = it }
+        }
+        Column(
+            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = edge, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!showing) Hint("Pick anything to turn Look on.")
+            // The wallpaper is behind the screen on show; anywhere else gets a small picture of it.
+            if (onClose == null || !chrome.active || (own != null && runtime.screens.current.scope != own)) Preview(value, photo, shown.colors)
+            if (waitingForBot) Hint("This bot is still loading. Try again in a moment.")
+            CompositionLocalProvider(LocalHoldSliders provides !showing) {
+                when (shownTab) {
+                    LookPanelTab.Wallpaper -> key(own) {
+                        WallpaperTab(runtime, value, photo, doc.photoList, shown.colors, own == null, showing, { patch(it) }, ::pickDrawn, ::pickColour)
+                    }
+                    LookPanelTab.Glass -> GlassTab(value, photo, showing) { patch(it) }
+                    LookPanelTab.Logo -> LogoTab(value, own == null) { patch(it) }
+                }
+            }
+            if (!roomy) footer()
+        }
+        undo?.let { back ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = edge), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Look is now on for ${if (back.key == null) "all screens" else "that screen only"}.",
+                    color = c.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                )
+                TextAction("Undo", "lookUndo") { undoTurnOn() }
+            }
+        }
+        if (roomy) Box(Modifier.padding(horizontal = edge, vertical = 8.dp)) { footer() }
+    }
 }
 
 @Composable
@@ -323,6 +420,7 @@ private fun WallpaperTab(
     photos: List<LookPhoto>,
     colors: List<String?>,
     all: Boolean,
+    showing: Boolean,
     patch: (JsonObject) -> Unit,
     pickDrawn: (String) -> Unit,
     pickColour: (String?) -> Unit,
@@ -330,7 +428,6 @@ private fun WallpaperTab(
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var emptyPhoto by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var removing by remember(chosen?.id) { mutableStateOf(false) }
@@ -338,7 +435,9 @@ private fun WallpaperTab(
     val patchNow by rememberUpdatedState(patch)
 
     val drawn = if (StageBackdrops.family(value.wallpaper.variant) == BackdropFamily.Ascii) Source.Ascii else Source.Classic
-    val source = if (value.wallpaper.photo || (emptyPhoto && photos.isEmpty())) Source.Photo else drawn
+    // A type being looked through: nothing to select in it yet, or the Look is off.
+    var browse by remember(value.wallpaper.photo, value.wallpaper.variant) { mutableStateOf<Source?>(null) }
+    val source = browse ?: if (value.wallpaper.photo) Source.Photo else drawn
 
     // The system photo picker: no permission to ask for.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -367,7 +466,9 @@ private fun WallpaperTab(
 
     Seg("Wallpaper type", Source.entries.map { it to it.label }, source, "lookSource") { next ->
         if (next == source) return@Seg
-        emptyPhoto = next == Source.Photo
+        browse = next
+        // Looking is not choosing: with the Look off, only a pick turns it on.
+        if (!showing) return@Seg
         if (next == Source.Photo) {
             val id = photos.firstOrNull { it.id == value.wallpaper.photoId }?.id ?: photos.lastOrNull()?.id
             if (id != null) patch(lookPatch { photo(id) })
@@ -413,9 +514,18 @@ private fun WallpaperTab(
     } else {
         val groups = if (source == Source.Ascii) listOf("" to StageBackdrops.ascii.map { it.id }) else StageBackdrops.lookGroups
         val base = value.wallpaper.baseColor?.takeIf { source == Source.Classic }?.let { Color(parseHexInt(it)) }
+        // As many columns as the longest word of a name allows, so no name is broken or cut.
+        val measurer = rememberTextMeasurer()
+        val nameStyle = LocalTextStyle.current.merge(TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+        val longest = with(LocalDensity.current) {
+            groups.flatMap { it.second }.flatMap { StageBackdrops.name(it).split(' ') }
+                .maxOfOrNull { measurer.measure(it, nameStyle).size.width }?.toDp() ?: 0.dp
+        }
         groups.forEach { (label, ids) ->
             if (label.isNotEmpty()) Label(label)
-            Grid(ids.filter { StageBackdrops.isVariant(it) }, 4) { id, cell ->
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = ((maxWidth + 8.dp) / (maxOf(longest, 56.dp) + 8.dp)).toInt().coerceIn(1, 4)
+            Grid(ids.filter { StageBackdrops.isVariant(it) }, columns) { id, cell ->
                 val isOn = value.wallpaper.variant == id
                 val name = StageBackdrops.name(id)
                 Column(
@@ -433,6 +543,7 @@ private fun WallpaperTab(
                     }
                     Text(name, color = if (isOn) c.textPrimary else c.textSecondary, fontSize = 11.sp, fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal)
                 }
+            }
             }
         }
     }
@@ -477,7 +588,7 @@ private fun WallpaperTab(
         SURFACE_LABELS.forEach { (surface, label) ->
             val isOn = value.surfaces[surface] == true
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
                 LookSwitch(isOn, label, "lookShow${surface.raw}") { v -> patch(lookPatch { showOn(surface, v) }) }
             }
         }
@@ -488,7 +599,7 @@ private fun WallpaperTab(
 }
 
 @Composable
-private fun GlassTab(value: Look, photo: LookPhoto?, patch: (JsonObject) -> Unit) {
+private fun GlassTab(value: Look, photo: LookPhoto?, showing: Boolean, patch: (JsonObject) -> Unit) {
     // The tone and floor the shell works with (LookHost.lookFrame).
     val savedDark = when (AppearancePrefs.mode) {
         ThemeMode.Light -> false
@@ -499,7 +610,7 @@ private fun GlassTab(value: Look, photo: LookPhoto?, patch: (JsonObject) -> Unit
     val tone = photo?.tone ?: LookTones.ofLook(value.wallpaper.variant, value.wallpaper.baseColor, themeDark)
     val held = frost(value, tone, LookTones.usesDarkTheme(value.text, tone)).held
 
-    Seg("Glass preset", GlassPreset.entries.map<GlassPreset, Pair<GlassPreset?, String>> { it to it.label }, GlassPreset.of(value.glass), "lookPreset") { preset ->
+    Seg("Glass preset", GlassPreset.entries.map<GlassPreset, Pair<GlassPreset?, String>> { it to it.label }, if (showing) GlassPreset.of(value.glass) else null, "lookPreset") { preset ->
         if (preset != null) patch(lookPatch { glass(preset) })
     }
     Hint("Higher shows more of the wallpaper.")
@@ -507,7 +618,7 @@ private fun GlassTab(value: Look, photo: LookPhoto?, patch: (JsonObject) -> Unit
     Label("Text")
     Seg("Text", LookText.entries.map { it to it.name }, value.text, "lookText") { v -> patch(lookPatch { text(v) }) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text("Keep text readable", color = c.textPrimary, fontSize = 14.sp)
             Hint(
                 if (!value.readable) "Off. Text can get hard to read."
@@ -535,17 +646,39 @@ private fun LogoTab(value: Look, all: Boolean, patch: (JsonObject) -> Unit) {
         return
     }
     Label("Greeting")
+    GreetingField(value.greeting) { v -> patch(lookPatch { greeting(v) }) }
+}
+
+/** Applied on Done or when the field is left, not per keystroke. */
+@Composable
+private fun GreetingField(saved: String, onApply: (String) -> Unit) {
+    val c = AllternitTheme.colors
+    var draft by remember { mutableStateOf<String?>(null) }
+    val savedNow by rememberUpdatedState(saved)
+    val applyNow by rememberUpdatedState(onApply)
+    fun apply() {
+        val typed = draft ?: return
+        draft = null
+        if (typed != savedNow) applyNow(typed)
+    }
+    // Closing the sheet or leaving the tab also leaves the field.
+    DisposableEffect(Unit) { onDispose { apply() } }
+    val focus = LocalFocusManager.current
+    val shown = draft ?: saved
     Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).border(1.dp, c.borderSubtle, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
         BasicTextField(
-            value = value.greeting,
-            onValueChange = { v -> patch(lookPatch { greeting(v) }) },
+            value = shown,
+            onValueChange = { v -> draft = v.take(LookLimits.GREETING) },
             singleLine = true,
             textStyle = TextStyle(color = c.textPrimary, fontSize = 14.sp),
             cursorBrush = SolidColor(c.textPrimary),
-            modifier = Modifier.fillMaxWidth().testTag("lookGreeting").semantics { contentDescription = "Greeting" },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { apply(); focus.clearFocus() }),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) apply() }
+                .testTag("lookGreeting").semantics { contentDescription = "Greeting" },
             decorationBox = { inner ->
                 Box {
-                    if (value.greeting.isEmpty()) Text("Changes with the day", color = c.textTertiary, fontSize = 14.sp)
+                    if (shown.isEmpty()) Text("Changes with the day", color = c.textTertiary, fontSize = 14.sp)
                     inner()
                 }
             },
@@ -606,25 +739,55 @@ private fun TextAction(text: String, tag: String, onClick: () -> Unit) {
     }
 }
 
-/** One choice of several. It wraps onto more lines at large font sizes instead of clipping. */
-@OptIn(ExperimentalLayoutApi::class)
+/** One choice of several. A choice that no longer fits its line goes to the next one, so no label is cut. */
 @Composable
 private fun <T> Seg(label: String, options: List<Pair<T, String>>, selectedValue: T, tag: String, onPick: (T) -> Unit) {
     val c = AllternitTheme.colors
-    FlowRow(
-        Modifier.fillMaxWidth().semantics { contentDescription = label },
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    FillRows(Modifier.fillMaxWidth().semantics { contentDescription = label }, 4.dp) {
         options.forEachIndexed { index, (value, text) ->
             val isOn = value == selectedValue
             Box(
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp))
+                Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp))
                     .background(if (isOn) c.fillNeutral else Color.Transparent)
                     .border(1.dp, if (isOn) c.textPrimary else c.borderSubtle, RoundedCornerShape(10.dp))
                     .clickable(role = Role.RadioButton) { onPick(value) }.testTag("$tag$index")
                     .semantics { selected = isOn }.padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(text, color = if (isOn) c.textPrimary else c.textSecondary, fontSize = 13.sp, maxLines = 1) }
+            ) { Text(text, color = if (isOn) c.textPrimary else c.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center) }
+        }
+    }
+}
+
+/** Rows of items at their natural width or more: each row is filled, and nothing is squeezed narrower than its text. */
+@Composable
+private fun FillRows(modifier: Modifier, gap: Dp, content: @Composable () -> Unit) {
+    Layout(content, modifier) { items, constraints ->
+        val space = gap.roundToPx()
+        val width = constraints.maxWidth
+        val rows = mutableListOf<MutableList<Pair<Measurable, Int>>>()
+        var used = 0
+        items.forEach { item ->
+            val natural = item.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(width)
+            if (rows.isEmpty() || used + space + natural > width) {
+                rows.add(mutableListOf(item to natural))
+                used = natural
+            } else {
+                rows.last().add(item to natural)
+                used += space + natural
+            }
+        }
+        val placed = rows.map { row ->
+            val spare = (width - space * (row.size - 1) - row.sumOf { it.second }) / row.size
+            row.map { (item, natural) -> item.measure(Constraints(minWidth = natural + spare, maxWidth = natural + spare)) }
+        }
+        val height = placed.sumOf { row -> row.maxOf { it.height } } + space * (placed.size - 1).coerceAtLeast(0)
+        layout(width, height) {
+            var y = 0
+            placed.forEach { row ->
+                var x = 0
+                row.forEach { it.placeRelative(x, y); x += it.width + space }
+                y += row.maxOf { it.height } + space
+            }
         }
     }
 }
@@ -645,14 +808,24 @@ private fun LookSwitch(checked: Boolean, label: String, tag: String, onChange: (
 @Composable
 private fun SliderRow(label: String, value: Int, range: IntRange = 0..100, shownValue: (Int) -> String = { "$it" }, onChange: (Int) -> Unit) {
     val c = AllternitTheme.colors
+    val hold = LocalHoldSliders.current
+    var draft by remember { mutableStateOf<Int?>(null) }
+    val valueNow by rememberUpdatedState(value)
+    val changeNow by rememberUpdatedState(onChange)
+    val shown = draft ?: value
     Column {
         Row(Modifier.fillMaxWidth()) {
-            Text(label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text(shownValue(value), color = c.textSecondary, fontSize = 12.sp)
+            Text(label, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Text(shownValue(shown), color = c.textSecondary, fontSize = 12.sp)
         }
         Slider(
-            value = value.toFloat(),
-            onValueChange = { v -> val next = v.roundToInt(); if (next != value) onChange(next) },
+            value = shown.toFloat(),
+            onValueChange = { v -> val next = v.roundToInt(); if (hold) draft = next else if (next != value) onChange(next) },
+            onValueChangeFinished = {
+                val last = draft
+                draft = null
+                if (last != null && last != valueNow) changeNow(last)
+            },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
             colors = SliderDefaults.colors(thumbColor = c.textPrimary, activeTrackColor = c.textPrimary, inactiveTrackColor = c.fillNeutral),
@@ -703,7 +876,11 @@ private fun HexField(label: String, value: String?, onPick: (String?) -> Unit) {
     Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).border(1.dp, c.borderSubtle, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
         BasicTextField(
             value = typed,
-            onValueChange = { v -> typed = v.take(7); if (typed.length == 7) BotAccentPalette.normalize(typed)?.let { onPick(it) } },
+            onValueChange = { v ->
+                val next = v.take(7)
+                if (next != typed && next.length == 7) BotAccentPalette.normalize(next)?.let { onPick(it) }
+                typed = next
+            },
             singleLine = true,
             textStyle = TextStyle(color = c.textPrimary, fontSize = 14.sp),
             cursorBrush = SolidColor(c.textPrimary),

@@ -104,6 +104,25 @@ class LookModelTest {
     }
 
     @Test
+    fun aColourFromBeforeLookIsNotCoveredByAPhotoOnAllScreens() {
+        val old = mapOf("appearance.stageColor.for.bot:a" to "#112233")
+        val bot = resolveLook(doc, screen("bot:a", LookSurface.Bot), old)
+        assertFalse(bot.look.wallpaper.photo)
+        assertEquals("#112233", bot.look.wallpaper.baseColor)
+    }
+
+    @Test
+    fun aScreensOnWinsAndSurvivesDecodeMergeAndSend() {
+        val base = LookDoc.from(json("""{"v":1,"rev":1,"all":{"on":false},"screens":{},"photos":[]}"""))
+        val mine = base.copy(screens = mapOf("code:default" to lookPatch { on(true) }))
+        val merged = mergeLookDocs(base, mine, base)
+        for (read in listOf(LookDoc.from(merged.toJson()), lookToSend(merged, base))) {
+            assertTrue(resolveLook(read, screen("code:default", LookSurface.Code), none).show)
+            assertFalse(resolveLook(read, screen("view:home", LookSurface.Home), none).show)
+        }
+    }
+
+    @Test
     fun mutedTextStaysReadableOnEveryPreset() {
         val tones = listOf(
             doc.photoList.single().tone,
