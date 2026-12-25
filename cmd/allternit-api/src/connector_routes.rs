@@ -795,7 +795,10 @@ async fn proxy_mcp_value(
             let actor = mail::Actor { user_id: user_id.clone(), surface: mail::Surface::Agent, person: false, bot_id };
             let pick = mail::Pick { connection_id: None, account, bound: bot_conn };
             match mail::authorize(db, actor, call.service, &call.action, &call.args, pick, Vec::new(), call.read_only).await {
-                Ok(permit) => permit.alias,
+                Ok(permit) => {
+                    permit.pin_mcp(&mut body);
+                    permit.alias
+                }
                 Err(refusal) => {
                     let id = body.get("id").cloned().unwrap_or(Value::Null);
                     return Ok(mcp_protocol::rpc_ok(&id, refusal.to_tool_result()));
@@ -3451,7 +3454,7 @@ async fn execute_sidecar(
         Ok(a) => a,
         Err(resp) => return resp,
     };
-    let input = body.input.clone().unwrap_or_else(|| json!({}));
+    let mut input = body.input.clone().unwrap_or_else(|| json!({}));
     // Which of the user's accounts runs this: explicit, else default, else
     // most recent. No account row at all keeps the legacy connection name.
     let gated = action_id
@@ -3468,6 +3471,7 @@ async fn execute_sidecar(
             Ok(permit) => permit,
             Err(refusal) => return (refusal.status, Json(refusal.to_json())),
         };
+        permit.pin(&mut input);
         let outcome = sidecar::execute(&action_id, &permit.alias, input).await;
         permit.settle(&state.db, &outcome).await;
         outcome

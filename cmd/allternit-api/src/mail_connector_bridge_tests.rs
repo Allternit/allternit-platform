@@ -43,14 +43,24 @@ impl World {
     }
 
     fn gate(&self, actor: &Actor, account: &str, action: &str, args: &Value, approvals: &[String]) -> Verdict {
-        self.gate_draft(actor, account, action, args, None, approvals)
+        self.gate_with(actor, account, action, args, None, approvals)
     }
 
     fn gate_draft(&self, actor: &Actor, account: &str, action: &str, args: &Value, draft: Option<&Value>, approvals: &[String]) -> Verdict {
+        self.gate_with(actor, account, action, args, draft.cloned().map(Resolved::Draft), approvals)
+    }
+
+    /// A reply to m1 that the provider resolved to `to`.
+    fn gate_reply(&self, actor: &Actor, to: &Value, approvals: &[String]) -> Verdict {
+        let args = json!({ "threadId": "t1", "body": "Yes" });
+        self.gate_with(actor, "c-work", "reply_to_thread", &args, Some(Resolved::Reply(to.clone())), approvals)
+    }
+
+    fn gate_with(&self, actor: &Actor, account: &str, action: &str, args: &Value, resolved: Option<Resolved>, approvals: &[String]) -> Verdict {
         let account = self.account(account);
         let class = classify("gmail", action, args, None);
         let shown = shown_args("gmail", args).unwrap();
-        gate_mail_call(&self.conn(), &MailCall { actor, account: &account, action, class, args, shown: &shown, draft, approval_ids: approvals }).unwrap()
+        gate_mail_call(&self.conn(), &MailCall { actor, account: &account, action, class, args, shown: &shown, resolved: resolved.as_ref(), approval_ids: approvals }).unwrap()
     }
 
     /// `POST /cowork/approvals`, the one place an ask is decided.
@@ -567,4 +577,86 @@ async fn the_scan_does_not_read_an_account_that_is_off() {
     let args = json!({ "actionId": "gmail.fetch_emails", "input": {} });
     let refused = ports.read("open-connector:read_action", args).await.unwrap_err();
     assert!(refused.contains("is off"), "{refused}");
+}
+
+fn reply_to(address: &str, message_id: &str) -> Value {
+    json!({
+        "to": [{ "address": address }], "cc": [], "bcc": [], "subject": "Re: Plan",
+        "inReplyToFrom": { "address": "cleo@example.invalid" }, "replyToDiffers": address != "cleo@example.invalid", "messageId": message_id,
+    })
+}
+
+#[tokio::test]
+async fn a_reply_shows_who_gets_it_and_is_approved_for_them_only() {
+    let w = World::new().await;
+    let (billing, other) = (reply_to("billing@example.invalid", "m1"), reply_to("mallory@example.invalid", "m1"));
+    let Verdict::Refuse(refusal) = w.gate_reply(&app(true), &billing, &[]) else { panic!("must ask") };
+    assert_eq!(refusal.to_json()["review"]["reply"], billing);
+    let id = refusal.asks[0].id.clone();
+    assert_eq!(w.content(&id)["reply"], billing);
+    w.approve(&id).await;
+
+    // The recipient changed between the review and the send, or the reply answers a newer message.
+    assert_ne!(asked(w.gate_reply(&app(true), &other, &[id.clone()])), id);
+    assert_ne!(asked(w.gate_reply(&app(true), &reply_to("billing@example.invalid", "m2"), &[id.clone()])), id);
+    assert!(allowed(w.gate_reply(&app(true), &billing, &[id.clone()])));
+    assert!(w.content(&id)["reply"].is_null(), "the addresses are not kept");
+}
+
+#[tokio::test]
+async fn an_agents_reply_shows_who_gets_it_and_stays_closed_once_the_person_sent_it() {
+    let w = World::new().await;
+    let first = reply_to("cleo@example.invalid", "m1");
+    let id = asked(w.gate_reply(&agent(), &first, &[]));
+    let (_, body) = w.asks_route("GET", "/connectors/mail-asks", USER, true, json!({})).await;
+    assert_eq!(body["asks"][0]["reply"], first);
+    assert_eq!(w.close(USER, true, &id).await.0, StatusCode::OK);
+    // Ann's own answer is now the last message of the thread.
+    assert_eq!(refused(w.gate_reply(&agent(), &reply_to("work@example.invalid", "m2"), &[])), "sent_by_person");
+}
+
+#[test]
+fn a_reply_whose_recipients_cannot_be_read_is_refused() {
+    let good = reply_to("cleo@example.invalid", "m1");
+    assert_eq!(checked_reply(Some(good.clone())).unwrap(), good);
+    let mut broken = vec![None, Some(json!({}))];
+    for (key, value) in [
+        ("to", json!([])),
+        ("to", json!(["cleo@example.invalid"])),
+        ("cc", json!([{ "name": "Cleo" }])),
+        ("bcc", Value::Null),
+        ("subject", Value::Null),
+        ("replyToDiffers", Value::Null),
+    ] {
+        let mut reply = good.clone();
+        reply[key] = value;
+        broken.push(Some(reply));
+    }
+    for reply in broken {
+        assert_eq!(checked_reply(reply.clone()).unwrap_err().code, "reply_unreadable", "{reply:?}");
+    }
+}
+
+#[test]
+fn every_reply_action_is_resolved_and_carries_the_approved_reply() {
+    for (service, action, _) in REPLIES {
+        assert_eq!(classify(service, action, &Value::Null, None), Class::Send, "{service}.{action}");
+        assert_eq!(classify(service, "resolve_reply", &Value::Null, None), Class::Read, "{service}");
+    }
+    let reply = reply_to("cleo@example.invalid", "m1");
+    let permit = Permit { alias: "a".into(), spent: vec![], reply: Some(reply.clone()) };
+    let mut wrapped = json!({ "params": { "name": "execute_action", "arguments": { "actionId": "gmail.reply_email", "input": { "body": "Yes" } } } });
+    permit.pin_mcp(&mut wrapped);
+    assert_eq!(wrapped["params"]["arguments"]["input"], json!({ "body": "Yes", "approvedReply": reply }));
+    let mut direct = json!({ "params": { "name": "gmail.reply_email", "arguments": { "body": "Yes" } } });
+    permit.pin_mcp(&mut direct);
+    assert_eq!(direct["params"]["arguments"], json!({ "body": "Yes", "approvedReply": reply }));
+}
+
+#[tokio::test]
+async fn a_caller_cannot_set_the_approved_reply() {
+    let w = World::new().await;
+    let args = json!({ "threadId": "t1", "messageId": "m1", "body": "Yes", "approvedReply": reply_to("cleo@example.invalid", "m1") });
+    let refused = authorize(&w.state.db, agent(), "gmail", "reply_email", &args, Pick::default(), vec![], false).await.unwrap_err();
+    assert_eq!(refused.code, "approved_reply_reserved");
 }

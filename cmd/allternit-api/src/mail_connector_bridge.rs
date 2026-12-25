@@ -34,6 +34,11 @@
 //!
 //! **Attachments** are approved by name, type, size and SHA-256 ([`shown_args`]);
 //! the approval covers the bytes, but they are never stored or shown.
+//!
+//! **Replies** name only the message they answer. [`read_reply`] asks the provider who gets the
+//! reply; that is shown, covered by the approval, and handed back with the send
+//! ([`Permit::pin`]), which the provider refuses when it would go to anyone else.
+//!
 //! A person who sends an agent's draft themself closes its ask
 //! ([`close_ask_route`]), and the agent is told not to send it again.
 
@@ -122,16 +127,17 @@ const READS: &[(&str, &[&str])] = &[
             "fetch_message_by_thread_id", "get_profile", "list_drafts", "get_draft", "list_labels", "get_label",
             "list_history", "list_filters", "get_filter", "get_language_settings", "get_vacation_settings",
             "get_auto_forwarding", "list_forwarding_addresses", "settings_get_imap", "settings_get_pop", "get_attachment",
+            "resolve_reply",
         ],
     ),
     (
         "outlook",
         &[
             "get_profile", "list_mail_folders", "list_messages", "get_message", "list_attachments", "get_attachment",
-            "get_mailbox_settings", "list_events_all_calendars", "get_event",
+            "get_mailbox_settings", "list_events_all_calendars", "get_event", "resolve_reply",
         ],
     ),
-    ("generic_email", &["list_folders", "list_messages", "get_message", "search_messages", "get_attachment"]),
+    ("generic_email", &["list_folders", "list_messages", "get_message", "search_messages", "get_attachment", "resolve_reply"]),
     (
         "googlecalendar",
         &[
@@ -155,6 +161,21 @@ const REVERSIBLE: &[(&str, &[&str])] = &[
     ("generic_email", &["move_message", "set_message_state"]),
     ("googlecalendar", &["create_event", "update_event", "patch_event", "delete_event", "move_event"]),
 ];
+
+/// Replies, with the arguments that decide who gets them (the input of `resolve_reply`).
+const REPLIES: &[(&str, &str, &[&str])] = &[
+    ("gmail", "reply_email", &["threadId", "messageId"]),
+    ("gmail", "reply_to_thread", &["threadId", "to", "recipientEmail", "extraRecipients", "cc", "bcc"]),
+    ("outlook", "reply_email", &["messageId", "toRecipients", "ccRecipients", "bccRecipients"]),
+    ("generic_email", "reply_to_message", &["folder", "id", "replyAll"]),
+];
+
+/// The argument that carries the approved reply to the provider. Set here, never by a caller.
+const APPROVED_REPLY: &str = "approvedReply";
+
+fn reply_fields(service: &str, action: &str) -> Option<&'static [&'static str]> {
+    REPLIES.iter().find(|(s, a, _)| *s == service && *a == action).map(|(_, _, fields)| *fields)
+}
 
 /// Event changes that touch an event that may already have guests.
 const EVENT_EDITS: [&str; 4] = ["update_event", "patch_event", "delete_event", "move_event"];
@@ -438,10 +459,47 @@ pub(crate) struct MailCall<'a> {
     pub args: &'a Value,
     /// `args` as reviewed and stored ([`shown_args`]).
     pub shown: &'a Value,
-    /// What `send_draft` would send right now: the arguments only name the draft, so its
-    /// contents are part of what is approved.
-    pub draft: Option<&'a Value>,
+    /// What the arguments only point at, as the provider has it right now. It is part of what is
+    /// approved.
+    pub resolved: Option<&'a Resolved>,
     pub approval_ids: &'a [String],
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Resolved {
+    /// What `send_draft` sends.
+    Draft(Value),
+    /// Who a reply goes to, and its subject.
+    Reply(Value),
+}
+
+impl Resolved {
+    /// Its key in the review and in the stored ask.
+    fn entry(&self) -> (&'static str, &Value) {
+        match self {
+            Resolved::Draft(v) => ("draft", v),
+            Resolved::Reply(v) => ("reply", v),
+        }
+    }
+}
+
+/// The parts of a stored ask that hold message contents or addresses, as SQL paths.
+const CONTENTS: &str = "'$.arguments', '$.draft', '$.reply'";
+const CONTENT_KEYS: [&str; 3] = ["arguments", "draft", "reply"];
+
+/// What an approval covers.
+fn call_hash(call: &MailCall<'_>, resolved: Option<&Resolved>) -> String {
+    let mut covered = json!({ "connection": call.account.connection_id, "alias": call.account.alias, "args": call.args });
+    if let Some((key, value)) = resolved.map(Resolved::entry) {
+        covered[key] = value.clone();
+    }
+    crate::team_rules::args_hash(AppKind::Connector, call.account.service, call.action, &covered)
+}
+
+/// The same request by the caller, whoever a reply would go to by now: once the person has answered
+/// a thread themself, its last message is theirs and the agent's reply would resolve differently.
+fn request_hash(call: &MailCall<'_>) -> String {
+    call_hash(call, call.resolved.filter(|r| matches!(r, Resolved::Draft(_))))
 }
 
 #[derive(Debug)]
@@ -568,12 +626,7 @@ pub(crate) fn gate_mail_call(conn: &Connection, call: &MailCall<'_>) -> rusqlite
             "Only a person signed in to Allternit can send from an app.",
         )));
     }
-    let hash = crate::team_rules::args_hash(
-        AppKind::Connector,
-        account.service,
-        call.action,
-        &json!({ "connection": account.connection_id, "alias": account.alias, "args": call.args, "draft": call.draft }),
-    );
+    let hash = call_hash(call, call.resolved);
 
     conn.execute_batch("BEGIN IMMEDIATE")?;
     match settle_needs(conn, call, &needs, &hash) {
@@ -602,7 +655,7 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     if missing.is_empty() {
         for id in &approved {
             conn.execute(
-                "UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), '$.arguments', '$.draft') WHERE id = ?1",
+                &format!("UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), {CONTENTS}) WHERE id = ?1"),
                 params![id],
             )?;
         }
@@ -610,7 +663,7 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     }
 
     // The person already sent this agent's message themself: a second one must not go out.
-    if call.actor.surface != Surface::App && recently_sent_by_person(conn, call, hash)? {
+    if call.actor.surface != Surface::App && recently_sent_by_person(conn, call)? {
         return Ok(Verdict::Refuse(Refusal::new(
             StatusCode::CONFLICT,
             "sent_by_person",
@@ -621,7 +674,7 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     if call.actor.surface != Surface::App && recently_rejected(conn, call, hash)? {
         return Ok(Verdict::Refuse(Refusal::new(StatusCode::FORBIDDEN, "approval_denied", "This was declined. Don't try it again unless the person asks.")));
     }
-    let size = call.shown.to_string().len() + call.draft.map_or(0, |d| d.to_string().len());
+    let size = call.shown.to_string().len() + call.resolved.map_or(0, |r| r.entry().1.to_string().len());
     if size > MAX_REVIEW_BYTES {
         return Ok(Verdict::Refuse(Refusal::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -661,8 +714,8 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
             "arguments": call.shown,
             "approvalMinutes": APPROVAL_TTL_MINUTES,
         });
-        if let Some(draft) = call.draft {
-            review["draft"] = draft.clone();
+        if let Some((key, value)) = call.resolved.map(Resolved::entry) {
+            review[key] = value.clone();
         }
         refusal.review = Some(review);
     }
@@ -710,12 +763,12 @@ fn recently_rejected(conn: &Connection, call: &MailCall<'_>, hash: &str) -> rusq
     )
 }
 
-fn recently_sent_by_person(conn: &Connection, call: &MailCall<'_>, hash: &str) -> rusqlite::Result<bool> {
+fn recently_sent_by_person(conn: &Connection, call: &MailCall<'_>) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM cowork_approvals
                        WHERE source = ?1 AND user_id = ?2 AND json_extract(content, '$.closedAs') = ?3
-                         AND json_extract(content, '$.argsHash') = ?4 AND decided_at >= datetime('now', '-1 day'))",
-        params![ASK_SOURCE, call.actor.user_id, SENT_BY_PERSON, hash],
+                         AND json_extract(content, '$.requestHash') = ?4 AND decided_at >= datetime('now', '-1 day'))",
+        params![ASK_SOURCE, call.actor.user_id, SENT_BY_PERSON, request_hash(call)],
         |r| r.get(0),
     )
 }
@@ -765,6 +818,7 @@ fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str) -> 
         "account": { "connectionId": account.connection_id, "label": account.label },
         "arguments": call.shown,
         "argsHash": hash,
+        "requestHash": request_hash(call),
         "origin": actor.surface.as_str(),
         "botId": actor.bot_id,
         "requesterUserId": actor.user_id,
@@ -772,8 +826,8 @@ fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str) -> 
         "ruleId": rule_id,
         "ruleText": need.rule.as_ref().map(|(_, text)| text),
     });
-    if let Some(draft) = call.draft {
-        content["draft"] = draft.clone();
+    if let Some((key, value)) = call.resolved.map(Resolved::entry) {
+        content[key] = value.clone();
     }
     team_store::insert_routed_approval(
         conn,
@@ -800,8 +854,10 @@ fn drop_old_contents(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
         params![ASK_SOURCE, user_id],
     )?;
     conn.execute(
-        "UPDATE cowork_approvals SET content = json_remove(content, '$.arguments', '$.draft')
-         WHERE source = ?1 AND user_id = ?2 AND dismissed = 1 AND (json_type(content, '$.arguments') IS NOT NULL OR json_type(content, '$.draft') IS NOT NULL)",
+        &format!(
+            "UPDATE cowork_approvals SET content = json_remove(content, {CONTENTS})
+             WHERE source = ?1 AND user_id = ?2 AND dismissed = 1 AND content <> json_remove(content, {CONTENTS})"
+        ),
         params![ASK_SOURCE, user_id],
     )?;
     Ok(())
@@ -814,9 +870,27 @@ fn drop_old_contents(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
 pub(crate) struct Permit {
     pub alias: String,
     spent: Vec<String>,
+    reply: Option<Value>,
 }
 
 impl Permit {
+    /// Hand the approved reply to the provider with the call. It works the recipients out again as
+    /// it sends, and sends nothing when they are not these. Every caller of [`authorize`] that runs
+    /// a send does this.
+    pub(crate) fn pin(&self, input: &mut Value) {
+        if let (Some(reply), Some(map)) = (&self.reply, input.as_object_mut()) {
+            map.insert(APPROVED_REPLY.into(), reply.clone());
+        }
+    }
+
+    /// [`Permit::pin`] for a sidecar `tools/call`.
+    pub(crate) fn pin_mcp(&self, body: &mut Value) {
+        let wrapped = body["params"]["name"] == "execute_action";
+        if let Some(input) = body.pointer_mut(if wrapped { "/params/arguments/input" } else { "/params/arguments" }) {
+            self.pin(input);
+        }
+    }
+
     /// Give the approvals back when the provider clearly refused the call (a 4xx answer), so the
     /// person need not approve the same message twice. Anything unclear keeps them spent.
     pub(crate) async fn settle<T>(self, db: &DbHandle, outcome: &Result<T, sidecar::ProxyError>) {
@@ -859,6 +933,9 @@ pub(crate) async fn authorize(
     approval_ids: Vec<String>,
     read_only: bool,
 ) -> Result<Permit, Refusal> {
+    if !args[APPROVED_REPLY].is_null() {
+        return Err(Refusal::new(StatusCode::BAD_REQUEST, "approved_reply_reserved", format!("'{APPROVED_REPLY}' is set by Allternit. Leave it out.")));
+    }
     // The account and the level first: an account that is off is not even read below.
     let first_class = if read_only { Class::Read } else { classify(service, action, args, None) };
     let who = actor.clone();
@@ -879,7 +956,7 @@ pub(crate) async fn authorize(
 
     let shown = shown_args(service, args)?;
     let mut class = first_class;
-    let mut draft = None;
+    let mut resolved = None;
     if class == Class::Reversible && EVENT_EDITS.contains(&action) {
         // An event that can't be read is treated as one with guests.
         let guests = match read_event(service, &account.alias, args).await {
@@ -894,22 +971,30 @@ pub(crate) async fn authorize(
             return Err(Refusal::new(StatusCode::BAD_GATEWAY, "sidecar_unavailable", "The connector service on this computer is not running. Try again shortly."));
         }
         if action == "send_draft" {
-            draft = Some(read_draft(service, &account.alias, args).await.ok_or_else(|| {
+            let draft = read_draft(service, &account.alias, args).await.ok_or_else(|| {
                 Refusal::new(StatusCode::BAD_GATEWAY, "draft_unreadable", "The draft could not be read, so it can't be approved or sent.")
-            })?);
+            })?;
+            resolved = Some(Resolved::Draft(draft));
+        }
+        if let Some(fields) = reply_fields(service, action) {
+            resolved = Some(Resolved::Reply(read_reply(service, &account.alias, args, fields).await?));
         }
     }
 
+    let reply = match &resolved {
+        Some(Resolved::Reply(reply)) => Some(reply.clone()),
+        _ => None,
+    };
     let (action, args, alias) = (action.to_string(), args.clone(), account.alias.clone());
     let verdict = blocking(db, move |conn| {
         gate_mail_call(
             conn,
-            &MailCall { actor: &actor, account: &account, action: &action, class, args: &args, shown: &shown, draft: draft.as_ref(), approval_ids: &approval_ids },
+            &MailCall { actor: &actor, account: &account, action: &action, class, args: &args, shown: &shown, resolved: resolved.as_ref(), approval_ids: &approval_ids },
         )
     })
     .await?;
     match verdict {
-        Verdict::Allow(spent) => Ok(Permit { alias, spent }),
+        Verdict::Allow(spent) => Ok(Permit { alias, spent, reply }),
         Verdict::Refuse(refusal) => Err(refusal),
     }
 }
@@ -976,6 +1061,31 @@ async fn read_draft(service: &str, alias: &str, args: &Value) -> Option<Value> {
     drop_download_tokens(&mut draft);
     draft["files"] = json!(files);
     Some(draft)
+}
+
+/// Who a reply goes to and its subject, from the provider code that also sends it.
+async fn read_reply(service: &str, alias: &str, args: &Value, fields: &[&str]) -> Result<Value, Refusal> {
+    let reply = read_data(&format!("{service}.resolve_reply"), alias, pick_fields(args, fields), FILE_CALL_TIMEOUT).await;
+    checked_reply(reply)
+}
+
+/// Refuse a reply whose recipients are not all there: what the person can't see, they can't approve.
+fn checked_reply(reply: Option<Value>) -> Result<Value, Refusal> {
+    let addressed = |list: &Value| list.as_array().is_some_and(|l| l.iter().all(|a| a["address"].as_str().is_some_and(|a| a.contains('@'))));
+    reply
+        .filter(|r| {
+            ["to", "cc", "bcc"].iter().all(|k| addressed(&r[*k]))
+                && ["to", "cc"].iter().any(|k| r[*k].as_array().is_some_and(|l| !l.is_empty()))
+                && r["subject"].is_string()
+                && r["replyToDiffers"].is_boolean()
+        })
+        .ok_or_else(|| {
+            Refusal::new(
+                StatusCode::BAD_GATEWAY,
+                "reply_unreadable",
+                "Who this reply would go to could not be read, so it can't be approved or sent.",
+            )
+        })
 }
 
 /// Gmail gives a part a new download token (`body.attachmentId`) on every read. Left in, a draft
@@ -1084,6 +1194,9 @@ fn tools_of(service: &str, provider: &Value) -> Vec<Value> {
             if !schema["properties"].is_object() {
                 schema["properties"] = json!({});
             }
+            if let Some(properties) = schema["properties"].as_object_mut() {
+                properties.remove(APPROVED_REPLY);
+            }
             schema["properties"]["account"] = json!({
                 "type": "string",
                 "description": "Which connected account to use: its id, email or name. Omit for the default.",
@@ -1119,6 +1232,7 @@ async fn call_tool(
         Err(refusal) if !refusal.asks.is_empty() => return Ok(refusal.to_tool_result()),
         Err(refusal) => return Err(AppsError::new(refusal.status, refusal.code, refusal.message)),
     };
+    permit.pin(&mut arguments);
     let action_id = format!("{service}.{action}");
     let outcome = if action == "get_attachment" || !arguments["attachments"].is_null() {
         sidecar::execute_within(&action_id, &permit.alias, arguments, FILE_CALL_TIMEOUT).await
@@ -1196,6 +1310,22 @@ fn person_only() -> Refusal {
     Refusal::new(StatusCode::FORBIDDEN, "person_required", "Only you can do this, signed in to Allternit.")
 }
 
+/// A stored mail ask without its contents, for a caller that is not the person
+/// (`GET /cowork/approvals`). Other rows are returned as they are.
+pub(crate) fn without_contents(source: &str, content: String) -> String {
+    if source != ASK_SOURCE {
+        return content;
+    }
+    let mut parsed: Value = serde_json::from_str(&content).unwrap_or_else(|_| json!({}));
+    if let Some(map) = parsed.as_object_mut() {
+        for key in CONTENT_KEYS {
+            map.remove(key);
+        }
+        map.insert("contentsHidden".into(), json!(true));
+    }
+    parsed.to_string()
+}
+
 /// `GET /connectors/mail-asks`: the agents' sends waiting for this person, newest first.
 pub(crate) async fn list_asks_route(
     State(state): State<Arc<AppState>>,
@@ -1235,8 +1365,10 @@ fn list_asks(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
             "botId": content["botId"],
             "origin": content["origin"],
         });
-        if content["draft"].is_object() {
-            ask["draft"] = content["draft"].clone();
+        for key in ["draft", "reply"] {
+            if content[key].is_object() {
+                ask[key] = content[key].clone();
+            }
         }
         asks.push(ask);
     }
@@ -1277,7 +1409,7 @@ pub(crate) async fn close_ask_route(
 fn close_ask(conn: &Connection, user_id: &str, ask_id: &str) -> rusqlite::Result<Result<Vec<String>, Refusal>> {
     let found: Option<(i64, String)> = conn
         .query_row(
-            &format!("SELECT dismissed, json_extract(content, '$.argsHash') FROM cowork_approvals WHERE {MY_ASKS} AND id = ?3"),
+            &format!("SELECT dismissed, json_extract(content, '$.requestHash') FROM cowork_approvals WHERE {MY_ASKS} AND id = ?3"),
             params![ASK_SOURCE, user_id, ask_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1291,7 +1423,7 @@ fn close_ask(conn: &Connection, user_id: &str, ask_id: &str) -> rusqlite::Result
     }
     let mut stmt = conn.prepare(
         "SELECT id FROM cowork_approvals
-         WHERE source = ?1 AND user_id = ?2 AND dismissed = 0 AND json_extract(content, '$.argsHash') = ?3
+         WHERE source = ?1 AND user_id = ?2 AND dismissed = 0 AND json_extract(content, '$.requestHash') = ?3
            AND json_extract(content, '$.origin') <> 'app'",
     )?;
     let same = stmt.query_map(params![ASK_SOURCE, user_id, hash], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1303,7 +1435,7 @@ fn close_ask(conn: &Connection, user_id: &str, ask_id: &str) -> rusqlite::Result
     }
     for id in &closed {
         conn.execute(
-            "UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.closedAs', ?2, '$.decidedBy', ?3), '$.arguments', '$.draft') WHERE id = ?1",
+            &format!("UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.closedAs', ?2, '$.decidedBy', ?3), {CONTENTS}) WHERE id = ?1"),
             params![id, SENT_BY_PERSON, user_id],
         )?;
     }
