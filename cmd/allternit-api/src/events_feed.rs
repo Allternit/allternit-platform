@@ -307,6 +307,7 @@ async fn stream(
     // `live.run.changed` with `{type, run}` (`run` is `LiveRun::for_ledger`).
     // Live only; a client that reconnects reads GET /api/v1/live/runs?active=1.
     let mut live_runs = crate::live_run::subscribe();
+    let mut flow_events = crate::flow::events::subscribe();
     let s: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> = Box::pin(async_stream::stream! {
         let mut cursor = start;
         // Wake on a ledger append (ledger_signal); the 30 s fallback covers a missed signal.
@@ -328,6 +329,8 @@ async fn stream(
                     }
                     _ => continue,
                 },
+                // Automation runs of this owner only; skips a lag, never resolves once closed.
+                event = crate::flow::events::next_for(&mut flow_events, &uid) => Some(event),
             };
             if let Some((name, data)) = pushed {
                 yield Ok(Event::default().event(name).data(data));
