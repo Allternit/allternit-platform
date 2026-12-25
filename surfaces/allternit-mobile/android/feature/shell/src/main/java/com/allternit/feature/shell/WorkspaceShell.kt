@@ -83,7 +83,12 @@ import com.allternit.feature.bots.botsDrawerRail
 import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
 import com.allternit.feature.shell.look.LookBaseScreen
+import com.allternit.core.design.LookPanelTab
+import com.allternit.core.design.LookPanelTarget
 import com.allternit.feature.shell.look.LookHost
+import com.allternit.feature.shell.look.LookPanel
+import com.allternit.feature.shell.look.LookRuntime
+import com.allternit.feature.shell.look.LookSheet
 import com.allternit.feature.shell.look.LookWallpaper
 import com.allternit.feature.shell.look.PublishLookScreen
 import kotlinx.coroutines.flow.first
@@ -676,7 +681,12 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
                 openSessionId(id)
             },
             backdrop = { scopeId -> ProjectBackdrop(scopeId) },
-            backgroundEditor = { scopeId -> ProjectBackgroundEditor(scopeId) },
+            backgroundEditor = { scopeId ->
+                LookPanel(
+                    LookScreen(LookSurface.Project, scopeId), bot = null, tab = LookPanelTab.Wallpaper,
+                    target = LookPanelTarget.Screen, onBotSaved = {}, onClose = null,
+                )
+            },
             // The no-computer card's Connect opens Computers, the same place ChatRuntime.onPair and Meetings go.
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
             openConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
@@ -981,7 +991,13 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
         noComputer = { store.noComputer },
         openTerminal = { id -> openCodeTerminal(id) },
         backdrop = { bot -> com.allternit.feature.shell.backdrop.BotLookBackdrop(bot) },
-        lookSheet = { bot, onSaved, onDismiss -> com.allternit.feature.shell.backdrop.BotLookSheet(bot, onSaved, onDismiss) },
+        // "Look" on a bot (its chat menu and settings): the Look sheet on that bot's own screen.
+        lookSheet = { bot, onSaved, onDismiss ->
+            LookSheet(
+                LookScreen(LookSurface.Bot, "bot:${bot.id}", listOf(bot.accentHex)), botsStore.bot(bot.id) ?: bot,
+                LookPanelTab.Wallpaper, LookPanelTarget.Screen, onBotSaved = onSaved, onDismiss = onDismiss,
+            )
+        },
         lookColorHex = { bot ->
             // The look's background colour as drawn (Look sheet draft, synced look, device fallback), for readable chat text.
             // The Look sets the theme and keeps its glass readable itself.
@@ -1084,7 +1100,7 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
             // reaches here and clears focus, which hides the keyboard.
             .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },
     ) {
-        LookBaseScreen(lookScreenOf(mode, page))
+        LookBaseScreen(lookScreenOf(mode, page, interpreting = interpretOpen))
         LookWallpaper(Modifier.fillMaxSize())
         val widthDp = drawerWidth(maxWidth)
         val widthPx = with(density) { widthDp.toPx() }
@@ -1828,6 +1844,16 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
         // First-visit mode intros and the Bots arrivals (web W12/W13, iOS I12/I13).
         ModeIntroHost(mode, botsStore)
         ModeArrivals(mode, onBotsHome = page == ShellPage.Home, botsStore = botsStore)
+        // The Look sheet, asked for from Settings or a chat menu.
+        val lookRuntime = remember { LookRuntime.get(context) }
+        lookRuntime.panel?.let { request ->
+            val screen = remember(request) { lookRuntime.screens.current }
+            val botId = screen.scope?.takeIf { it.startsWith("bot:") }?.removePrefix("bot:")
+            LookSheet(
+                screen, botId?.let { botsStore.bot(it) }, request.tab, request.target,
+                onBotSaved = { scope.launch { botsStore.refreshAgents() } }, onDismiss = { lookRuntime.panel = null },
+            )
+        }
         // Shell IA D2-15i/16j: the Island strip under the status bar. A pending kernel approval wins (shown with or
         // without the `bar.island` flag); otherwise the bar job, behind the flag.
         IslandStrip(
@@ -1964,22 +1990,45 @@ private fun launchSection(tab: String): RailRow? {
 
 /**
  * The Look screen of a shell page, until the page publishes its own (the same rule as allternit-ai ShellApp lookScreenOf).
- * Meetings are seen by other people and an artifact is its own page, so neither ever shows the wallpaper.
+ * `view:` ids are the web's view types, so a look saved for one view shows on it on every device.
+ * Meetings are seen by other people, an artifact is its own page, and Settings and Interpret stay as they are:
+ * none of them shows the wallpaper.
  */
-private fun lookScreenOf(mode: ShellMode, page: ShellPage): LookScreen {
+private fun lookScreenOf(mode: ShellMode, page: ShellPage, interpreting: Boolean): LookScreen {
     fun view(id: String, opaque: Boolean = false) = LookScreen(LookSurface.Other, "view:$id", opaque = opaque)
+    // One Look per Code workspace (web codeBackdropScope).
+    fun code(session: AgentSession?): LookScreen {
+        val workspace = ((session?.metadata as? kotlinx.serialization.json.JsonObject)?.get("workspaceId") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it.isString }?.content
+        return LookScreen(LookSurface.Code, "code:${workspace?.takeIf { it.isNotEmpty() } ?: "default"}")
+    }
     return when (page) {
         ShellPage.Home, is ShellPage.Chat -> when (mode) {
-            ShellMode.Home -> LookScreen(LookSurface.Home, "view:home")
+            ShellMode.Home ->
+                if (interpreting && page == ShellPage.Home) view("interpret", opaque = true)
+                else LookScreen(LookSurface.Home, "view:home")
             ShellMode.Bots -> LookScreen(LookSurface.Bot, null)
-            ShellMode.Code -> LookScreen(LookSurface.Code, null)
-            ShellMode.Aci -> view("aci")
+            ShellMode.Code -> code((page as? ShellPage.Chat)?.session)
+            ShellMode.Aci -> view("aci-home")
         }
-        is ShellPage.Section -> view(page.row.id, opaque = page.row.id == "meetings")
+        is ShellPage.Section -> when (val id = page.row.id) {
+            "projects" -> LookScreen(LookSurface.Project, null)
+            "bots" -> LookScreen(LookSurface.Bot, null)
+            "code-automations" -> LookScreen(LookSurface.Code, null)
+            "artifacts-library" -> view("library")
+            "automation-tasks" -> view("goals-list")
+            "connectors" -> view("apps-extensions")
+            "models" -> view("model-lab")
+            "phones" -> view("computers")
+            "cowork" -> view("cowork-tasks")
+            "mcp-apps" -> view("mini-apps")
+            "meetings", "phone-control", "android-screen", "vendor-connect", "permission-settings" -> view(id, opaque = true)
+            else -> view(id)
+        }
         is ShellPage.Project -> LookScreen(LookSurface.Project, null)
         is ShellPage.Artifact -> view("artifact", opaque = true)
-        ShellPage.Settings -> view("settings")
-        ShellPage.AllChats -> view("chats")
+        ShellPage.Settings -> view("settings", opaque = true)
+        ShellPage.AllChats -> view("recents")
         ShellPage.Search -> view("search")
     }
 }
@@ -2019,38 +2068,6 @@ private suspend fun runtimeCheck(backend: com.allternit.feature.chat.ChatBackend
     }
 }
 
-
-/** The same scope and production registry used by ProjectBackdrop. */
-@Composable
-private fun ProjectBackgroundEditor(scopeId: String) {
-    val context = LocalContext.current
-    val store = remember(context) { StageBackdropStore.get(context) }
-    val scope = BackdropScope.project(scopeId)
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            androidx.compose.material3.TextButton(onClick = { store.setOwn(scope, null) }) {
-                androidx.compose.material3.Text("Same as Settings" + if (store.own(scope) == null) " ✓" else "")
-            }
-        }
-        listOf("ASCII" to StageBackdrops.ascii, "Classic" to StageBackdrops.classic).forEach { (family, rows) ->
-            item { androidx.compose.material3.Text(family) }
-            rows.forEach { option ->
-                item(key = option.id) {
-                    androidx.compose.material3.TextButton(onClick = { store.setOwn(scope, option.id) }) {
-                        androidx.compose.foundation.layout.Column {
-                            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(64.dp)) {
-                                StageBackdrop(variant = option.id, modifier = Modifier.fillMaxSize(),
-                                    size = com.allternit.feature.shell.backdrop.BackdropSize.Tile, still = true, veil = false)
-                            }
-                            androidx.compose.material3.Text(option.name + if (store.own(scope) == option.id) " ✓" else "")
-                            androidx.compose.material3.Text(option.note)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * ACI home's Next task widget and Automation Tasks key line (Shell IA 12-04 A5, web useNextTask): the soonest future

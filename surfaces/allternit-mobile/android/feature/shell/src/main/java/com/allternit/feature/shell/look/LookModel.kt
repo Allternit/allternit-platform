@@ -443,6 +443,8 @@ internal class LookPatch {
     fun drawnLook(variant: String, baseColor: String?) {
         put("wallpaper", "kind", JsonPrimitive("look")); put("wallpaper", "variant", JsonPrimitive(variant)); put("wallpaper", "baseColor", textOrNull(baseColor))
     }
+    /** Only the drawn look's own colour (null: the theme). */
+    fun baseColor(value: String?) = put("wallpaper", "baseColor", textOrNull(value))
     /** The wallpaper follows All screens again; the rest of the screen's look stays. */
     fun followWallpaper() { groups["wallpaper"] = linkedMapOf() }
 

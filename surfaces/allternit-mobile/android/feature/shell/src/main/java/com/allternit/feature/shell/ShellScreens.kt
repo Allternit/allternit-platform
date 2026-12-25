@@ -68,6 +68,9 @@ import com.allternit.core.auth.Account
 import com.allternit.core.auth.AllternitAuth
 import com.allternit.core.design.AllternitRadii
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.LocalLookChrome
+import com.allternit.core.design.LookPanelTab
+import com.allternit.core.design.LookPanelTarget
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
@@ -247,6 +250,7 @@ internal fun ShellHome(
 ) {
     // "Run on my phone" (the old Home ⋯ item) lives under Home's Pages menu while no chat is open.
     var phoneArmed by remember { mutableStateOf(false) }
+    val look = LocalLookChrome.current
     // A1: Code's home title docks into this bar 12 dp after the ☰. The header and the Code home sit in different
     // subtrees, so both get this one lead state: the ☰ reports its edge, CodeHome's DockingBlockTitle reads it.
     val codeDockLead = remember { DockLeadState() }
@@ -276,12 +280,17 @@ internal fun ShellHome(
                     com.allternit.feature.code.CodeTerminalSwitch(codeActions.onTerminal)
                 }
                 com.allternit.feature.artifacts.ModePagesButton(
-                    extra = if (mode == ShellMode.Home) ({ dismiss ->
-                        MenuRow(
+                    extra = { dismiss ->
+                        if (mode == ShellMode.Home) MenuRow(
                             icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed,
                             testTag = "chatMenurunOnPhone",
                         ) { phoneArmed = !phoneArmed; dismiss() }
-                    }) else null,
+                        // A new chat has no title menu, so the Look is here.
+                        MenuRow(icon = com.allternit.core.design.R.drawable.ph_paint_brush, title = "Wallpaper & look", testTag = "pagesMenuLook") {
+                            dismiss()
+                            look.openPanel(LookPanelTab.Wallpaper, LookPanelTarget.Screen)
+                        }
+                    },
                 )
             },
             // The mode wordmark (iOS ShellWordmark): A://TERNIT on Home, the gizzi code lockup on the Code launchpad.
@@ -351,7 +360,8 @@ internal fun LaunchGreeting(showMark: Boolean = true) {
     // One background edge to edge (iOS #3352 dropped the launch wash): no header band or tint behind the greeting.
     // Night line from 23:00 to 04:59 (matches web launchGreeting.ts) (iOS pool's "Up late" slot).
     val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-    val line = if (hour >= 23 || hour < 5) "Hello, night owl" else "What are we working on?"
+    // The person's own greeting (Look › Logo) wins.
+    val line = LocalLookChrome.current.greeting.ifBlank { if (hour >= 23 || hour < 5) "Hello, night owl" else "What are we working on?" }
     // The greeting recenters when the keyboard resizes the feed: chase the jump with a spring
     // so it glides (about 0.4 s) instead of snapping.
     val glide = remember { androidx.compose.animation.core.Animatable(0f) }

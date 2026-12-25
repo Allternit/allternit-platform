@@ -311,7 +311,7 @@ fun ProjectDetailScreen(
     // tabs, with text in the scheme that reads on it, and a solid band with a crisp 1dp bottom edge (no fade into the page).
     val band = color
     val bandScheme = if (band.luminance() > 0.45f) com.allternit.core.design.AllternitColors.Light else com.allternit.core.design.AllternitColors.Dark
-    Box(Modifier.fillMaxSize().background(c.bgPrimary)) {
+    Box(Modifier.fillMaxSize().background(com.allternit.core.design.LocalLookChrome.current.pageFill(c.bgPrimary))) {
         nav.backdrop(padScope)
         Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(band))
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().testTag("projectDetail")) {
@@ -653,7 +653,7 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
     }.sortedByDescending { it.updatedAt }
     val scopeId = ProjectPadStore.scope(project.mode, project.nativeId)
 
-    Box(Modifier.fillMaxSize().background(c.bgPrimary)) {
+    Box(Modifier.fillMaxSize().background(com.allternit.core.design.LocalLookChrome.current.pageFill(c.bgPrimary))) {
         nav.backdrop(scopeId)
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().testTag("codeProjectDetail")) {
             Breadcrumb(project.title, onClose)

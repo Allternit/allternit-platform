@@ -99,7 +99,7 @@ internal fun CardChrome(modifier: Modifier = Modifier, border: Color? = null, co
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(c.bgPrimary)
+            .background(com.allternit.core.design.LocalLookChrome.current.fill(com.allternit.core.design.LookPart.Cards, c.bgPrimary))
             .border(BorderStroke(1.dp, border ?: c.borderSubtle), RoundedCornerShape(12.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

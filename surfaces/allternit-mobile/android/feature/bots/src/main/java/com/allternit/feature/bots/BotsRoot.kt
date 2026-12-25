@@ -416,6 +416,7 @@ class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val
 @Composable
 fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsLaunch()) {
     val c = AllternitTheme.colors
+    val look = com.allternit.core.design.LocalLookChrome.current
     val scope = rememberCoroutineScope()
     val nav = remember { BotNavigator() }
     val pause = remember { BotPauseModel(host.backend) }
@@ -456,11 +457,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     LaunchedEffect(focusId) { store.focusedBotId = focusId }
     DisposableEffect(store) { onDispose { store.focusedBotId = null } }
     if (top != null) {
-        Box(Modifier.fillMaxSize().background(c.bgPrimary)) { BotRouteDestination(top, host, store, nav) }
+        // Chats and group rooms show the Look's wallpaper; every other pushed page stays solid.
+        val page = if (top is BotRoute.Chat || top is BotRoute.Group) look.pageFill(c.bgPrimary) else c.bgPrimary
+        Box(Modifier.fillMaxSize().background(page)) { BotRouteDestination(top, host, store, nav) }
         return
     }
 
-    Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("botsModeRoot")) {
+    Column(Modifier.fillMaxSize().background(look.pageFill(c.bgPrimary)).statusBarsPadding().testTag("botsModeRoot")) {
         // Item 9: the search field drops in at the very top in place of the bar; Cancel clears and closes it.
         if (searching) LibraryTopSearch(true, query, "Search bots", "botsSearchField", onCancel = { query = ""; searching = false }) { query = it }
         else LibraryHeader(

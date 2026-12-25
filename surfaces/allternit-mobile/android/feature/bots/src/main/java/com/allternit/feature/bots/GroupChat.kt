@@ -925,6 +925,15 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
         }
         return
     }
+    // The room's own Look, in its members' colours.
+    val publishLook = com.allternit.core.design.LocalLookChrome.current.publish
+    val lookScreen = com.allternit.core.design.LookScreen(
+        com.allternit.core.design.LookSurface.Group, "group:$groupId", room.members.map { store.bot(it.botId)?.accentHex },
+    )
+    DisposableEffect(lookScreen, publishLook) {
+        val undo = publishLook(lookScreen)
+        onDispose { undo() }
+    }
     var prefill by remember { mutableStateOf<String?>(null) }
     var restore by remember { mutableStateOf<List<com.allternit.feature.chat.ChatAttachmentInput>?>(null) }
     fun send(raw: String, files: List<com.allternit.feature.chat.ChatAttachmentInput> = emptyList()) {
