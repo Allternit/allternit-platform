@@ -42,7 +42,6 @@ A bot's **Settings** tab (also **⋯ › Settings** in a bot thread, and **Setti
 | **Knowledge and files** | | The bot's workspace files and its persona files. |
 | **Limits** | The permission level | **Permission level** (below), then Stay on, the spend limit, the envelope and channel tools. |
 | **Runs on** | Where it runs (This Mac, your server) | The runtime, a **Sandbox** row with the bot's own computer status (Running, Starting, Off), the runtime cards, the computer, and Usage and performance. |
-| **Look** | | **Name, picture and colour** (opens the bot editor) and the bot's background. |
 
 While a page loads it shows grey placeholder rows. Signed out, it says to sign in. If the computer the bot runs on has an older Allternit runtime without the route, it says so and asks you to update it.
 
@@ -72,7 +71,7 @@ For developers: the pages read `GET /api/v1/bots/:bot_id/triggers` (Bot triggers
 
 ## Settings rows on iPhone
 
-Under the tiles and rows, a **Settings** card holds eight rows. On iOS the card sits on the bot page itself (the same page the bot chip, the deck's Bot tab and ⋯ › **Bot settings** open). The app adds no new tab for it.
+Under the tiles and rows, a **Settings** card holds seven rows. On iOS the card sits on the bot page itself (the same page the bot chip, the deck's Bot tab and ⋯ › **Bot settings** open). The app adds no new tab for it.
 
 | Row | Shows | Opens |
 | --- | --- | --- |
@@ -83,7 +82,6 @@ Under the tiles and rows, a **Settings** card holds eight rows. On iOS the card 
 | **Knowledge and files** | | The bot's workspace files |
 | **Limits** | The permission level | **Permission level** opens a picker with three choices: **Ask every time** (every send, change and run waits for you), **Allow low-risk** (searching, reading and drafting run on their own; sending, paying, deleting and running code ask first) and **Allow all** (nothing asks). Allow all asks you to confirm first. A bot that never had a level runs at Allow low-risk, which is how every bot ran before. **Quiet hours** shows your quiet hours ("22:00 to 07:00", or Off) and opens Notifications. Quiet hours is one setting for your whole account, not per bot. |
 | **Runs on** | Running or Idle | The bot's brain (where it runs) and **Sandbox**, the bot's own computer for browsing and running code |
-| **Look** | | The [Look sheet](/guides/bot-avatars), the same one as ⋯ › **Look**. The banner colour is set there, in the colour block at the top. There is no separate banner colour button on the bot header. |
 
 When a page can't load, it says why in plain words: **Sign in to see this** when you are signed out, **Not on this computer yet** when the computer the bot runs on has an older Allternit runtime (update it, then come back), or **Couldn't load …** with **Try again**. While a page loads it shows grey placeholder rows.
 

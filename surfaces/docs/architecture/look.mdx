@@ -1,0 +1,127 @@
+---
+title: "Look contracts"
+description: "The Look document, precedence, sync, photo routes, glass and how views take part."
+---
+
+The user guide is [Customize](/guides/customize-panel). Look is its first tab; the third tab edits one screen. The sidebar editor has its own [contract](/dev/drawer-editor). One document per account holds the wallpaper, glass and logo. Code:
+
+| Client | Where |
+|---|---|
+| Web, Desktop, PWA (allternit-ai) | `src/lib/look/`, `src/components/customize/`, `src/components/look/` |
+| iOS | `surfaces/allternit-mobile/ios/Core/Look/`, `Features/Look/` |
+| Android | `feature/shell/.../look/`, `core/design/.../LookChrome.kt` |
+| Backend | `cmd/allternit-cloud-api/src/routes/account_look.rs`, fixture `contracts/look.example.json` |
+
+## Document
+
+```ts
+type LookScope = `bot:${string}` | `group:${string}` | `code:${string}` | `project:${string}` | `view:${string}`;
+interface Look {
+  on: boolean;                 // false
+  wallpaper: { kind: "photo" | "look"; photoId: string | null; variant: string; baseColor: string | null };
+  tune: { blur: number; dim: number; light: number };   // 0-100; 0, 12, 60
+  art: { motion; colour; chars; charSize; density; veil };
+  surfaces: Record<"home" | "bot" | "group" | "project" | "code" | "other", boolean>;
+  glass: { rail; main; side; composer; cards; menus };  // 0-100 see-through
+  text: "auto" | "dark" | "light";
+  readable: boolean;           // true
+  logo: { style: "original" | "ink" | "ghost" | "golden" | "terminal" | "coral"; color: string | null; opacity: number };
+  greeting: string;            // at most 80 characters
+}
+interface LookDoc { v: 1; rev: number; all: Look; screens: Partial<Record<LookScope, DeepPartial<Look>>>; photos: LookPhoto[] }
+```
+
+A screen patch cannot set `surfaces` or `greeting`. Limits: 64 KB document, 128 screens, 12 photos, 2 MB per photo. Glass presets, in the order rail, main, side, composer, cards, menus: Subtle 18, 12, 22, 10, 14, 8. Balanced (default) 45, 34, 45, 30, 40, 14. Glass 78, 66, 70, 52, 62, 26. Solid all 0.
+
+Clients keep fields and look ids they do not know when they save, so an older app does not erase a newer look. An unknown look id is drawn as the All screens look and the stored id stays.
+
+On the web the device copy is `allternit.settings.v1.appearance.look` (`{ owner, doc, base, drop }`) in local storage, and photo bytes are in IndexedDB `allternit-look`.
+
+## Precedence
+
+`resolve()` works field by field. The first match wins:
+
+1. The screen's saved patch
+2. For a bot, `botProfile.stage`
+3. The old device key for that screen (`appearance.stageBackground.for.<scope>`, and `appearance.stageColor.for.<scope>` for bots)
+4. All screens
+
+- A patch with a `wallpaper` object, even `{}`, turns the old device key off for good. Reset saves `{"wallpaper": {}}`. Keep empty objects when you decode and encode.
+- A patch that only holds `{"wallpaper": {}}` is not the screen's own look for **Show on**.
+- A bot's drawn look and colour are written only to `botProfile.stage`. Its patch wallpaper is `{ kind: "photo", photoId }` or `{}`.
+- While no document is stored, All screens is built from the old `appearance.background.*` keys, with `on: false`. Only an explicit old "off" for a surface is kept. Old keys are never deleted or overwritten.
+
+## Scope ids
+
+Use the same ids on web, iOS and Android, or a screen's own look does not follow the person.
+
+| Screen | Scope |
+|---|---|
+| Bot | `bot:<id>` |
+| Group chat | `group:<id>` |
+| Code workspace | `code:<workspaceId>` or `code:default` |
+| Project | `project:<mode>:<id>` |
+| Other views | `view:<viewType>`, using the web's view names: `home`, `library`, `goals-list`, `model-lab`, `cowork-tasks`, `aci-home`, `apps-extensions`, `computers`, `mini-apps`, `recents` |
+
+## Merge and sign-in
+
+- Each setting takes the side that changed it. When both did, this device wins. A wallpaper merges as one unit. A screen Reset clears the whole screen.
+- Nothing is uploaded until the person changes something.
+- A signed-out look passes to the next person who signs in on the device. If their account has a look, the account wins and the signed-out photo is dropped.
+- A look stored for another person is wiped, photos included, before anything draws. Signing out wipes too.
+- On Desktop, "signed out" is confirmed with a second session check after 1.5 seconds before the wipe, because the session can read empty while it loads.
+- Embeds never run the sync. They read as signed out and would wipe the signed-in person's look.
+
+## Routes
+
+All routes accept a Clerk session or an API token with the `account` scope, answer `Cache-Control: private, no-store`, and never need a computer. The document is stored in `account_prefs` under key `look`. The server checks `v == 1` and the size limits and keeps every field.
+
+| Route | Result |
+|---|---|
+| `GET /api/v1/account/look` | 200 the document, or `null`. 401 signed out |
+| `PUT /api/v1/account/look` `{ baseRev, doc }` | 200 the saved document with `rev = baseRev + 1` (`baseRev` is 0 on the first write). 409 the body is the current document or `null`. 413 `look-too-large`. 400 bad body |
+| `POST /api/v1/account/look/photos` (JPEG body) | 201 `{ id }`. 400 not a JPEG. 409 `photo-limit`. 413 `photo-too-large`, plus the plan's file storage caps |
+| `GET /api/v1/account/look/photos/:id` | 200 the bytes. 404 not yours or not a look photo. 502 `storage-error` |
+| `DELETE /api/v1/account/look/photos/:id` | 204. 404 |
+
+## Photo ownership
+
+Photo bytes are ordinary `user_files` rows. They count against the plan and are erased with the account. An `account_prefs` row `look-photo:<fileId>`, written only by the upload route, marks a file as a look photo. Read and delete answer 404 for any file without the caller's own marker.
+
+On the device, each copy records its owner and is read back only for that owner. An id that starts with `local-` exists on one device and is never sent. While such a photo is the wallpaper, the client sends the account's earlier wallpaper. A client deletes a server photo only after the saved document no longer lists it, and retries a failed delete.
+
+Photo sync is one switch per client, on by default (web: `LOOK_PHOTOS_SYNC` in `look-photos.ts`). With it off, photos stay on the device.
+
+## Panel placement
+
+On Desktop and the web the Customize panel covers the sidebar, opened from the account menu. Its controls use container queries, so they also fit at the sidebar's 224 px minimum. Phones and narrow or touch windows use a bottom sheet. The AllternitOS desktop stays opaque: the panel opens there without wallpaper, glass or logo controls for ACI.
+
+A screen's saved settings can carry `on`, which overrides the All screens value. Turning All screens off removes every per-screen `on: true`.
+
+## Glass and the contrast floor
+
+The shell root carries `data-look="glass"` or `"solid"` and one `--look-<part>` opacity per part. It is never set on `html` or `body`, so menus and dialogs stay solid. `frost()` raises each veil until muted text reaches 4.5:1 over the wallpaper's worst area. The message box and cards need 60% of that floor. Menus are never raised. `readable: false` turns the floor off.
+
+At most three areas blur live: the sidebar, the side pane and the message box. On the web, ASCII behind glass runs at 15 fps and one pixel per point. In the light theme, a drawn look loses its colour under the sidebar and side pane so they do not turn warm.
+
+## A view publishes its screen
+
+```tsx
+const { active, look } = useLookScreen({ surface: "bot", scope: `bot:${bot.id}`, colors: [botColor] });
+{active ? null : <StageBackdrop … />}
+```
+
+- Call it once, in the view that fills the main area. Previews, side panes and embedded copies pass `null`.
+- Hide the view's own backdrop while `active`.
+- Do not paint fixed surface colours. Shared surface tokens are already see-through. Never add a `backdrop-filter`.
+- For text or icons that used a surface colour, use the opaque `--solid-*` colours.
+
+A shell calls `useLookSync()`, `useLookFrame(fallbackScreen)` with `frame.props` on its root, puts `<LookWallpaper frame={frame}/>` first, and marks containers with `data-look-part="rail|main|side"`.
+
+## A surface stays solid
+
+Put `data-look-solid` on the element that paints the background of anything that must stay opaque, such as a terminal, an editor, a canvas or a hosted page. To turn Look off for a whole shell, pass `null` to `useLookFrame` (embeds and the AllternitOS desktop). On Android, modules read `LocalLookChrome` from `core/design`.
+
+## Known gaps
+
+- On Desktop, sign-in is asked for before the web app loads. If a session ends while the app is closed, the look and photos stay on the disk, unseen, until someone signs in. A different person signing in wipes them.

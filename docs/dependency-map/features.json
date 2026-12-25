@@ -8026,6 +8026,32 @@
         "allternit/surfaces/docs/architecture/allternit-os-image.mdx",
         "allternit/surfaces/docs/guides/allternit-os.mdx"
       ]
+    },
+    {
+      "id": "feature:look-panel",
+      "label": "Customize panel: look, sidebar and the open screen",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One Customize panel (Look, Sidebar, the thing on screen) on Desktop, web, PWA, iOS and Android. Look is one account document (wallpaper photo or ASCII/Classic look, per-part glass, logo, greeting) with per-screen patches and private photo routes in cloud-api. Sidebar edits each mode's tabs (top and bottom), widgets, Recents, sections and the mode switcher, where a mode can be hidden. The third tab edits a bot, project, group, ACI or Home; replacing dashboard tiles asks first. See surfaces/docs/guides/customize-panel.mdx, architecture/look.mdx and dev/drawer-editor.mdx. Not released.",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/account_look.rs",
+        "allternit-ai/src/lib/look/look-model.ts",
+        "allternit/surfaces/docs/architecture/look.mdx",
+        "allternit/surfaces/docs/dev/drawer-editor.mdx"
+      ],
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit-ai/src/shell",
+        "allternit-ai/src/lib"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: bottom tabs confirmed as drawn. One Customize panel, with no way in or second editor that the redesign does not have (New project no longer sets the cover and pad). Replacing a dashboard's tiles (template, Describe one, Reset) asks first on every surface."
+        }
+      ]
     }
   ],
   "journeys": [

@@ -1,32 +1,57 @@
 ---
-title: Drawer editor contract
-description: Mode-scoped drawer settings and native entry points for the approved Option A editor.
+title: Sidebar editor contract
+description: The Sidebar tab of the Customize panel, the saved layout of each sidebar, and its entry points.
 ---
+
+The user guide is [Customize](/guides/customize-panel#sidebar). The Look document has its own [contract](/architecture/look).
 
 ## Interaction
 
-The editor selects one of Home, Code, ACI and Bots without navigating the workspace. Every opener initializes the selection from the active drawer. Existing entry-point category identifiers remain internal compatibility inputs; they do not render a category tab bar.
+The editor selects Home, Code, Bots or ACI without navigating the workspace. It starts on the mode of the active sidebar. Fixed **ACI** and **Group chats** rows are outside reorder, group and remove controls. Removing a tab must not disable its route elsewhere in the app.
 
-Render one ordered tab list, two widget slots, mode-specific settings and mode switcher placement. Add lists only the views absent from the selected drawer. Fixed ACI and Group chats rows are outside reorder and remove controls. Removing a tab must not disable its route elsewhere in the app.
+Home and Code expose Recents and Sections. ACI's dock pins and widgets are on the panel's third tab. At least one place for the mode switcher stays on, and the last shown mode cannot be hidden.
 
-Home and Code expose Recents and Sections. ACI exposes dock pins only on surfaces with an ACI dock. Mode switcher placement is device-wide; at least one location remains on. The four mode choices stay available. Drawer-body round shortcuts and their editor are removed; legacy stored shortcut data is no longer rendered.
+A mode hidden from the switcher keeps its sidebar, its saved layout and its routes.
 
-## Persistence and migration
+## Saved layout
 
-Preferences are local to each device. No backend or CLI contract changes. Existing shared layout values provide a fallback when a mode has no saved override. A write to one mode must preserve the other modes and unrelated fields.
+Preferences are local to each device. There is no backend or CLI contract.
 
-Web mode IDs are `chat`, `code`, `browser` and `bot`. The existing `allternit:rail:mode-layouts` envelope contains mode overrides. Web adds `drawerWidgets`, an array with up to two view or mode IDs; `null` keeps an empty slot in place. Recents fields are also mode-scoped. Sections remain in their shared device collection. ACI's legacy order, hidden views and dock pins remain fallback inputs. Native stores keep their existing widget and ACI representations and add scoped drawer preferences. No preference synchronization is implied by matching key names.
-
-## Source and acceptance
-
-| Surface | Entry point |
+| Key | Holds |
 |---|---|
-| Desktop, web and PWA | `src/shell/rail/EditSheet.tsx` in allternit-ai |
-| iOS | `EditRailSheet` in `HistorySidebarView.swift`, with `EditSheetModels.swift` |
-| Android | `EditSheet.kt` in `feature/computer`, rendered from the shell |
+| `allternit:rail:mode-layouts` | One layout for each mode: `chat`, `code`, `bot`, `browser` |
+| `allternit:aci:views` | ACI's `order`, `hidden`, `big` and `bottom` |
+| `allternit:aci:dock` | ACI dock pins. Drawn in the order of the ACI tabs |
+| `allternit:aci:widgets` | `computers`, `needs-you`, `usage`, `next-task` |
+| `allternit:rail:modes` | `order`, `hidden`, `hideSet`, `inRail`, `inComposer` |
 
-For each surface, open Edit from Home, Code, ACI and Bots. Confirm the correct initial orb, then choose another orb without changing the workspace. Reorder, remove and add tabs, set and clear both widget slots, close and reopen, and switch the workspace to confirm the real drawer uses the saved values. Check the fixed last rows, two themes, phone width and keyboard or screen-reader movement. Verify an empty ACI dock is hidden and overflow scrolls. Confirm old shortcut preferences cannot restore a round-icon row.
+### Bottom tabs
 
-Compilation and runtime verification belong to the build train. Source review and documentation checks do not establish runtime acceptance.
+```ts
+interface ModeLayout {
+  views: AciViewId[];     // every tab, top ones first, then bottom ones
+  bottom?: AciViewId[];   // which of those sit at the bottom
+}
+```
 
-See [Edit your drawer](/guides/edit-sheet).
+- A layout with no `bottom` has every tab at the top. Nothing is rewritten on load.
+- Ids in `bottom` that are not visible tabs are ignored. Removing a tab and Reset clear them.
+- The order is saved top first, so a build that does not know `bottom` still shows the same order.
+
+### Hidden modes
+
+`hidden` counts only when `hideSet` is `true`. The hide control writes both. A `hidden` list saved before that control existed is ignored, so an update never makes a mode disappear. A list that hides every mode is also ignored.
+
+### Rules for writers
+
+A write to one mode keeps the other modes. Every client keeps fields it does not know when it saves.
+
+## Source
+
+| Surface | Panel | Sidebar tab |
+|---|---|---|
+| Desktop, web and PWA (allternit-ai) | `src/components/customize/CustomizePanel.tsx`, opened by `openCustomize()` in `customize-store.ts` | `SidebarTab.tsx`, over `src/shell/rail/rail-model.ts` |
+| iOS | `Features/Look/CustomizePanel.swift` | `Features/Shell/RailCustomizeView.swift`, `EditSheetModels.swift` |
+| Android | `feature/shell/.../look/CustomizeSheet.kt`, opened by `LocalLookChrome.current.openCustomize` | `feature/computer/.../EditSheet.kt`, `AciHomePrefs.kt` |
+
+Every opener uses the one panel. Do not add a second editor for something the panel already edits. An action that replaces a project's dashboard tiles (a template, **Build it** or Reset) must ask first.

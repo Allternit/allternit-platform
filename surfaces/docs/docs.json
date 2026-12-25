@@ -79,7 +79,6 @@
               "guides/link-your-computer",
               "guides/setup-checklist",
               "guides/sidebar-navigation",
-              "guides/edit-sheet",
               "guides/empty-states",
               "guides/session-overview",
               "guides/system-drawer",
@@ -121,7 +120,9 @@
               "guides/project-layouts",
               "guides/project-customize",
               "guides/project-appearance",
+              "guides/customize-panel",
               "architecture/project-appearance",
+              "architecture/look",
               "architecture/project-sessions",
               "guides/bot-templates",
               "guides/bot-report-card",
@@ -1331,6 +1332,10 @@
     }
   },
   "redirects": [
+    {
+      "source": "/guides/edit-sheet",
+      "destination": "/guides/customize-panel"
+    },
     {
       "source": "/guides/customize",
       "destination": "/guides/catalog"
