@@ -60,8 +60,6 @@ struct ProjectsListView: View {
     /// Who: Pinned shows only pinned (favourite) projects.
     @State private var pinnedOnly = false
     @State private var showExplainer = false
-    /// "Cover and pad": the detail opens with its cover and pad editor.
-    @State private var openLookProjectId: String? = nil
     @ReducedMotion private var reduced
     @State private var editing: LibraryProject? = nil
     @State private var deleting: LibraryProject? = nil
@@ -227,8 +225,7 @@ struct ProjectsListView: View {
                 ProjectDetailView(
                     project: project,
                     onNewChat: onNewChatInProject,
-                    onOpenChat: onOpenChat,
-                    opensLook: project.id == openLookProjectId
+                    onOpenChat: onOpenChat
                 )
             }
             .navigationDestination(item: $codeDetail) { project in
@@ -254,9 +251,6 @@ struct ProjectsListView: View {
             NewProjectSheet(
                 onCreate: { title, description in
                     createProject(mode: .chat, title: title, description: description)
-                },
-                onCreateAndStyle: { title, description in
-                    createProject(mode: .chat, title: title, description: description, opensLook: true)
                 },
                 kind: nil
             )
@@ -665,7 +659,7 @@ struct ProjectsListView: View {
     }
 
     /// New projects open straight into their project page (Claude parity).
-    private func createProject(mode: LibraryProject.Mode, title: String, description: String?, opensLook: Bool = false, fromHero: Bool = false, templateId: String? = nil) {
+    private func createProject(mode: LibraryProject.Mode, title: String, description: String?, fromHero: Bool = false, templateId: String? = nil) {
         // Bot with a computer: the bot form takes over once this sheet closes.
         if mode == .bot && !noComputer {
             opensBotForm = true
@@ -684,7 +678,6 @@ struct ProjectsListView: View {
                     break
                 case .account(let created):
                     if created.mode == .chat, let row = library.projects(from: projectStore.projects).first(where: { $0.account?.id == created.id }) {
-                        if opensLook { openLookProjectId = created.id }
                         if let templateId, let cowork = row.cowork { ProjectPadStore.seedPad(templateId: templateId, projectId: cowork.id) }
                         detailProject = row.cowork
                     }
@@ -695,7 +688,6 @@ struct ProjectsListView: View {
                     newDesignProjectId = created.id
                     designCanvas = created
                 case .chat(let created):
-                    if opensLook { openLookProjectId = created.id }
                     if let templateId { ProjectPadStore.seedPad(templateId: templateId, projectId: created.id) }
                     detailProject = created
                 }

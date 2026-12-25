@@ -6,9 +6,6 @@ import SwiftUI
 struct NewProjectSheet: View {
     /// Called with the trimmed title and the (nil-when-empty) description.
     let onCreate: (String, String?) -> Void
-    /// "Cover and pad": creates the project and opens its cover and pad
-    /// editor. Nil hides the row (the sheet from the composer).
-    var onCreateAndStyle: ((String, String?) -> Void)? = nil
     /// The project type; nil hides the picker (chat project).
     var kind: Binding<LibraryProject.Mode>? = nil
     /// Which create path the caller wires onCreate to (`ProjectsLibraryStore.createProject(kind:)`).
@@ -101,31 +98,6 @@ struct NewProjectSheet: View {
                     field: .description,
                     submitLabel: .done
                 )
-
-                if let onCreateAndStyle, (kind?.wrappedValue ?? .chat) == .chat {
-                    Button {
-                        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let d = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        Haptics.light()
-                        onCreateAndStyle(t, d.isEmpty ? nil : d)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text("Cover and pad")
-                                .font(.subheadline.weight(.medium))
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundColor(canCreate ? Color("TextPrimary") : Color.lookTertiary)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48)
-                        .background(Color("BgPanel"))
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMD))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canCreate)
-                    .accessibilityHint("Creates the project, then opens its cover and pad editor")
-                }
 
                 Button(action: create) {
                     Text(isBot ? "Create bot" : "Create project")

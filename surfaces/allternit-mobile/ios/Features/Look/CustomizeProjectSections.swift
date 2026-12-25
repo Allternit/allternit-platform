@@ -565,7 +565,6 @@ struct CustomizeDashboardSections: View {
             pad.template = nil
             pad.tiles = ids.map { PadTile(id: $0, size: $0.defaultSize) }
         }
-        words = ""
     }
 
     /// web `tilesForPrompt(words, { pad: true })`.

@@ -23,8 +23,6 @@ struct ProjectDetailView: View {
     let onNewChat: (CoworkProject) -> Void
     /// Tapping a chat row opens it in Home.
     let onOpenChat: (AgentSession) -> Void
-    /// A new project made with "Cover and pad": opens the cover editor on arrival.
-    var opensLook = false
 
     @StateObject private var projectStore = ProjectStore.shared
     @ObservedObject private var library = ProjectsLibraryStore.shared
@@ -97,10 +95,8 @@ struct ProjectDetailView: View {
 
     init(project: CoworkProject,
          onNewChat: @escaping (CoworkProject) -> Void,
-         onOpenChat: @escaping (AgentSession) -> Void,
-         opensLook: Bool = false) {
+         onOpenChat: @escaping (AgentSession) -> Void) {
         self.project = project
-        self.opensLook = opensLook
         _looks = StateObject(wrappedValue: ProjectLookStore(scope: "project:chat:\(project.id)"))
         // Chat projects are the web's cowork projects (`project:cowork:<id>`);
         // a look an older build saved under `project:chat:<id>` is converted once.
@@ -225,7 +221,6 @@ struct ProjectDetailView: View {
         }
         .task {
             padStore.load()
-            if opensLook, sheet == nil { Haptics.light(); sheet = .customize }
             if !padTemplates.loaded && !padTemplates.loading { padTemplates.load() }
             folderAppearance = try? await AppearanceClient(client: .shared).appearance(key: AppearanceClient.projectKey(mode: "cowork", id: project.id))
         }
