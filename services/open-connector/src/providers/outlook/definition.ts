@@ -6,7 +6,7 @@ import { outlookOAuthScopes } from "./scopes.ts";
 const service = "outlook";
 
 /**
- * Outlook provider backed by Microsoft Graph mail APIs.
+ * Outlook provider backed by Microsoft Graph mail and calendar APIs.
  */
 export const provider: ProviderDefinition = {
   service,

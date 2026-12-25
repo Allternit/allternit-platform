@@ -1,34 +1,24 @@
 import type { CredentialValidators, ProviderExecutors } from "../../core/types.ts";
+import type { ReplyAddress, ResolvedReply } from "../mail-reply.ts";
 import type { OAuthProviderContext } from "../provider-runtime.ts";
 
 import { compactObject, requiredRecord } from "../../core/cast.ts";
 import { defineOAuthProviderExecutors, ProviderRequestError } from "../provider-runtime.ts";
-
-const outlookGraphBaseUrl = "https://graph.microsoft.com/v1.0";
-const graphHost = "graph.microsoft.com";
+import { readMailAttachments } from "../mail-attachments.ts";
+import { assertApprovedReply, replyAddress, replySubject, replyToDiffers } from "../mail-reply.ts";
+import {
+  getAttachment,
+  graphFile,
+  listAttachments,
+  sendDraftMessage,
+  sendWithFiles,
+} from "./runtime-attachments.ts";
+import { outlookCalendarActionHandlers } from "./runtime-calendar.ts";
+import { outlookJsonRequest, outlookRequest } from "./runtime-shared.ts";
 
 type OutlookRuntimeDeps = OAuthProviderContext;
 
 type OutlookActionHandler = (input: Record<string, unknown>, deps: OutlookRuntimeDeps) => Promise<unknown>;
-
-type OutlookRequestInput = {
-  accessToken: string;
-  fetcher: typeof fetch;
-  method?: string;
-  query?: Record<string, string | undefined>;
-  absoluteUrlPolicy?: "mailFolders" | "messages";
-  headers?: Record<string, string>;
-  body?: unknown;
-};
-
-type OutlookErrorPayload = {
-  error?: {
-    code?: unknown;
-    message?: unknown;
-    innerError?: unknown;
-  };
-  message?: unknown;
-};
 
 export const outlookActionHandlers: Record<string, OutlookActionHandler> = {
   get_profile(_input, deps) {
@@ -42,6 +32,25 @@ export const outlookActionHandlers: Record<string, OutlookActionHandler> = {
   },
   get_message(input, deps) {
     return getMessage(input, deps);
+  },
+  resolve_reply(input, deps) {
+    return resolveReply(input, deps);
+  },
+  list_attachments(input, deps) {
+    return listAttachments(requiredString(input.messageId, "messageId"), deps);
+  },
+  get_attachment(input, deps) {
+    return getAttachment(
+      requiredString(input.messageId, "messageId"),
+      requiredString(input.attachmentId, "attachmentId"),
+      deps,
+    );
+  },
+  move_message(input, deps) {
+    return moveMessage(input, deps);
+  },
+  set_message_state(input, deps) {
+    return setMessageState(input, deps);
   },
   create_draft(input, deps) {
     return createDraft(input, deps);
@@ -64,6 +73,7 @@ export const outlookActionHandlers: Record<string, OutlookActionHandler> = {
   update_mailbox_settings(input, deps) {
     return updateMailboxSettings(input, deps);
   },
+  ...outlookCalendarActionHandlers,
 };
 
 export const executors: ProviderExecutors = defineOAuthProviderExecutors("outlook", outlookActionHandlers);
@@ -97,184 +107,6 @@ export const credentialValidators: CredentialValidators = {
     };
   },
 };
-
-export async function outlookJsonRequest<T>(pathOrUrl: string, input: OutlookRequestInput): Promise<T> {
-  const response = await outlookRequest(pathOrUrl, input);
-  return (await response.json()) as T;
-}
-
-async function outlookRequest(pathOrUrl: string, input: OutlookRequestInput) {
-  const target = buildOutlookUrl(pathOrUrl, input.query, input.absoluteUrlPolicy);
-  const hasJsonBody = input.body !== undefined;
-  const method = (input.method ?? (hasJsonBody ? "POST" : "GET")).toUpperCase();
-  const headers = {
-    authorization: `Bearer ${input.accessToken}`,
-    ...(input.headers ?? {}),
-  };
-
-  if ((method === "GET" || method === "HEAD") && hasJsonBody) {
-    throw new ProviderRequestError(400, `outlook ${method} request must not include a body`);
-  }
-
-  const response = await input.fetcher(target.toString(), {
-    method,
-    headers:
-      hasJsonBody && !hasContentTypeHeader(headers)
-        ? {
-            ...headers,
-            "content-type": "application/json",
-          }
-        : headers,
-    ...(hasJsonBody ? { body: JSON.stringify(input.body) } : {}),
-  });
-
-  await assertOutlookResponse(response);
-  return response;
-}
-
-function buildOutlookUrl(
-  pathOrUrl: string,
-  query?: Record<string, string | undefined>,
-  absoluteUrlPolicy: "mailFolders" | "messages" = "messages",
-) {
-  const isAbsolutePath = isAbsoluteUrl(pathOrUrl);
-  const target = isAbsolutePath ? new URL(pathOrUrl) : new URL(pathOrUrl, `${outlookGraphBaseUrl}/`);
-
-  if (target.hostname !== graphHost) {
-    throw new ProviderRequestError(400, "nextLink must target graph.microsoft.com");
-  }
-  if (isAbsolutePath) {
-    assertAllowedOutlookNextLink(target, absoluteUrlPolicy);
-  }
-
-  for (const [key, value] of Object.entries(query ?? {})) {
-    if (typeof value !== "string" || value.length === 0) {
-      continue;
-    }
-
-    target.searchParams.set(key, value);
-  }
-
-  return target;
-}
-
-function isAbsoluteUrl(value: string) {
-  return value.startsWith("https://") || value.startsWith("http://");
-}
-
-function assertAllowedOutlookNextLink(target: URL, absoluteUrlPolicy: "mailFolders" | "messages") {
-  if (target.protocol !== "https:") {
-    throw new ProviderRequestError(400, "nextLink must use https");
-  }
-  if (absoluteUrlPolicy === "messages" && !isAllowedOutlookMessageNextLinkPath(target.pathname)) {
-    throw new ProviderRequestError(400, "nextLink must target Outlook message pagination endpoints");
-  }
-  if (absoluteUrlPolicy === "mailFolders" && !isAllowedOutlookMailFolderNextLinkPath(target.pathname)) {
-    throw new ProviderRequestError(400, "nextLink must target Outlook mail folder pagination endpoints");
-  }
-}
-
-function isAllowedOutlookMessageNextLinkPath(pathname: string) {
-  const normalizedPath = trimTrailingSlash(pathname);
-  const segments = normalizedPath.split("/").filter(Boolean);
-
-  if (segments[0] !== "v1.0") {
-    return false;
-  }
-  if (segments[1] !== "me") {
-    return false;
-  }
-  if (segments.length === 3 && segments[2] === "messages") {
-    return true;
-  }
-  return segments.length === 5 && segments[2] === "mailFolders" && segments[3] !== "" && segments[4] === "messages";
-}
-
-function isAllowedOutlookMailFolderNextLinkPath(pathname: string) {
-  const normalizedPath = trimTrailingSlash(pathname);
-  const segments = normalizedPath.split("/").filter(Boolean);
-
-  if (segments[0] !== "v1.0") {
-    return false;
-  }
-  return segments[1] === "me" && segments.length === 3 && segments[2] === "mailFolders";
-}
-
-function trimTrailingSlash(value: string) {
-  let normalizedValue = value;
-  while (normalizedValue.endsWith("/") && normalizedValue.length > 1) {
-    normalizedValue = normalizedValue.slice(0, -1);
-  }
-  return normalizedValue;
-}
-
-function hasContentTypeHeader(headers: Record<string, string>) {
-  return Object.keys(headers).some((key) => key.toLowerCase() === "content-type");
-}
-
-export async function assertOutlookResponse(response: Response): Promise<void> {
-  if (response.ok) {
-    return;
-  }
-
-  const { code, message } = await extractOutlookError(response);
-
-  if (response.status === 400) {
-    throw new ProviderRequestError(400, message);
-  }
-  if (response.status === 401) {
-    throw new ProviderRequestError(401, message);
-  }
-  if (response.status === 403 && isScopeError(code, message)) {
-    throw new ProviderRequestError(403, message);
-  }
-  if (response.status === 403) {
-    throw new ProviderRequestError(403, message);
-  }
-  if (response.status === 429) {
-    throw new ProviderRequestError(429, message);
-  }
-
-  throw new ProviderRequestError(response.status, message);
-}
-
-async function extractOutlookError(response: Response) {
-  const text = await response.text().catch(() => "");
-  if (!text) {
-    return {
-      code: "",
-      message: `outlook request failed with status ${response.status}`,
-    };
-  }
-
-  try {
-    const parsed = JSON.parse(text) as OutlookErrorPayload;
-    const code = typeof parsed.error?.code === "string" ? parsed.error.code : "";
-    const message =
-      (typeof parsed.error?.message === "string" && parsed.error.message) ||
-      (typeof parsed.message === "string" && parsed.message) ||
-      text;
-
-    return { code, message };
-  } catch {
-    return {
-      code: "",
-      message: text,
-    };
-  }
-}
-
-function isScopeError(code: string, message: string) {
-  const loweredCode = code.toLowerCase();
-  const loweredMessage = message.toLowerCase();
-  return (
-    loweredCode.includes("accessdenied") ||
-    loweredMessage.includes("insufficient privileges") ||
-    loweredMessage.includes("required scopes") ||
-    loweredMessage.includes("does not have permission") ||
-    loweredMessage.includes("access is denied")
-  );
-}
 
 async function getProfile({ accessToken, fetcher }: OutlookRuntimeDeps) {
   return outlookJsonRequest("me", {
@@ -321,10 +153,16 @@ async function listMessages(input: Record<string, unknown>, { accessToken, fetch
       : typeof input.mailFolderId === "string"
         ? `me/mailFolders/${encodeURIComponent(input.mailFolderId)}/messages`
         : "me/messages";
+  const search = typeof input.search === "string" ? input.search.trim() : "";
+  if (search && (typeof input.filter === "string" || typeof input.orderby === "string")) {
+    // Microsoft Graph rejects $search combined with $filter or $orderby on messages.
+    throw new ProviderRequestError(400, "search cannot be combined with filter or orderby");
+  }
   const query =
     typeof input.nextLink === "string"
       ? undefined
       : compactObject({
+          $search: search ? `"${search.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : undefined,
           $top: typeof input.top === "number" ? String(input.top) : undefined,
           $filter: typeof input.filter === "string" ? input.filter : undefined,
           $orderby: typeof input.orderby === "string" ? input.orderby : undefined,
@@ -372,6 +210,42 @@ async function getMessage(input: Record<string, unknown>, { accessToken, fetcher
   });
 }
 
+async function moveMessage(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
+  const messageId = requiredString(input.messageId, "messageId");
+  const destinationId = requiredString(input.destinationFolderId, "destinationFolderId");
+  // Graph returns the moved message as a new resource with a new id.
+  const moved = await outlookJsonRequest<{ id?: unknown; parentFolderId?: unknown }>(
+    `me/messages/${encodeURIComponent(messageId)}/move`,
+    { accessToken, fetcher, body: { destinationId } },
+  );
+
+  return compactObject({
+    id: requiredString(moved.id, "moved message id"),
+    parentFolderId: typeof moved.parentFolderId === "string" ? moved.parentFolderId : undefined,
+  });
+}
+
+async function setMessageState(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
+  const messageId = requiredString(input.messageId, "messageId");
+  const read = typeof input.read === "boolean" ? input.read : undefined;
+  const flagged = typeof input.flagged === "boolean" ? input.flagged : undefined;
+  if (read === undefined && flagged === undefined) {
+    throw new ProviderRequestError(400, "read or flagged is required");
+  }
+
+  await outlookRequest(`me/messages/${encodeURIComponent(messageId)}`, {
+    accessToken,
+    fetcher,
+    method: "PATCH",
+    body: compactObject({
+      isRead: read,
+      flag: flagged === undefined ? undefined : { flagStatus: flagged ? "flagged" : "notFlagged" },
+    }),
+  });
+
+  return compactObject({ id: messageId, read, flagged });
+}
+
 async function createDraft(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
   return outlookJsonRequest("me/messages", {
     accessToken,
@@ -405,38 +279,86 @@ async function sendDraft(input: Record<string, unknown>, { accessToken, fetcher 
   return { success: true };
 }
 
-async function sendEmail(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
-  const body = compactObject({
-    message: buildMessageWritePayload(input, {
-      requireSubject: true,
-      requireBody: true,
-    }),
-    saveToSentItems: input.saveToSentItems === false ? false : undefined,
+async function sendEmail(input: Record<string, unknown>, deps: OutlookRuntimeDeps) {
+  const files = readMailAttachments(input.attachments);
+  const message = buildMessageWritePayload(input, {
+    requireSubject: true,
+    requireBody: true,
   });
-
-  await outlookRequest("me/sendMail", {
-    accessToken,
-    fetcher,
-    method: "POST",
-    body,
-  });
+  await sendWithFiles(
+    {
+      path: "me/sendMail",
+      body: compactObject({
+        message: files.length > 0 ? { ...message, attachments: files.map(graphFile) } : message,
+        saveToSentItems: input.saveToSentItems === false ? false : undefined,
+      }),
+      files,
+      // A draft that is sent always lands in Sent Items.
+      draft: input.saveToSentItems === false ? undefined : { path: "me/messages", body: message },
+    },
+    deps,
+  );
 
   return { success: true };
 }
 
-async function replyEmail(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
-  const messagePayload = buildReplyMessagePayload(input);
-  const body = compactObject({
-    comment: typeof input.comment === "string" ? input.comment : undefined,
-    message: Object.keys(messagePayload).length > 0 ? messagePayload : undefined,
-  });
+interface GraphRecipient {
+  emailAddress?: { address?: string | null; name?: string | null } | null;
+}
 
-  await outlookRequest(`me/messages/${encodeURIComponent(String(input.messageId))}/reply`, {
-    accessToken,
-    fetcher,
-    method: "POST",
-    body,
+/**
+ * Who a reply goes to. Graph's rule is Reply-To, or else From, plus the recipients in the call; the
+ * send sets this exact list on the draft instead of relying on it.
+ */
+async function resolveReply(input: Record<string, unknown>, deps: OutlookRuntimeDeps): Promise<ResolvedReply> {
+  const messageId = requiredString(input.messageId, "messageId");
+  const original = await outlookJsonRequest<{
+    subject?: string | null;
+    from?: GraphRecipient | null;
+    replyTo?: GraphRecipient[] | null;
+  }>(`me/messages/${encodeURIComponent(messageId)}`, {
+    accessToken: deps.accessToken,
+    fetcher: deps.fetcher,
+    query: { $select: "subject,from,replyTo" },
   });
+  const from = replyAddresses(original.from?.emailAddress?.address ? [original.from] : []);
+  const replyTo = replyAddresses(original.replyTo ?? []);
+  const to = [...(replyTo.length > 0 ? replyTo : from), ...replyAddresses(normalizeRecipients(input.toRecipients))];
+  if (to.length === 0) {
+    throw new ProviderRequestError(400, "This message has no address to reply to. Nothing was sent.");
+  }
+  return {
+    to,
+    cc: replyAddresses(normalizeRecipients(input.ccRecipients)),
+    bcc: replyAddresses(normalizeRecipients(input.bccRecipients)),
+    subject: replySubject(original.subject ?? ""),
+    inReplyToFrom: from[0] ?? null,
+    replyToDiffers: replyToDiffers(replyTo, from),
+    messageId,
+  };
+}
+
+function replyAddresses(recipients: GraphRecipient[] = []): ReplyAddress[] {
+  return recipients.map(({ emailAddress }) => replyAddress(emailAddress?.address ?? "", emailAddress?.name));
+}
+
+async function replyEmail(input: Record<string, unknown>, deps: OutlookRuntimeDeps) {
+  const files = readMailAttachments(input.attachments);
+  const reply = await resolveReply(input, deps);
+  assertApprovedReply(input.approvedReply, reply);
+  const message = buildReplyMessagePayload(input);
+  await sendDraftMessage(
+    {
+      path: `me/messages/${encodeURIComponent(reply.messageId)}/createReply`,
+      body: compactObject({
+        comment: typeof input.comment === "string" ? input.comment : undefined,
+        message: Object.keys(message).length > 0 ? message : undefined,
+      }),
+      reply,
+    },
+    files,
+    deps,
+  );
 
   return { success: true };
 }
@@ -503,9 +425,6 @@ function buildReplyMessagePayload(input: Record<string, unknown>) {
             content: input.body,
           }
         : undefined,
-    toRecipients: normalizeRecipients(input.toRecipients),
-    ccRecipients: normalizeRecipients(input.ccRecipients),
-    bccRecipients: normalizeRecipients(input.bccRecipients),
   });
 }
 

@@ -2,6 +2,8 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
+import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
+import { approvedReplyInput, resolvedReplyOutput } from "../mail-reply.ts";
 import {
   gmailComposeScopes,
   gmailLabelScopes,
@@ -59,7 +61,9 @@ const message = s.object(
     preview: gmailObject,
     payload: s.nullable(gmailObject),
     messageText: s.string({ description: "Extracted message body text." }),
-    attachmentList: s.array(gmailObject, { description: "Message attachments." }),
+    attachmentList: s.array(gmailObject, {
+      description: "Message attachments. attachmentId is the id for get_attachment.",
+    }),
     raw: s.string({ description: "Raw RFC 2822 message when requested." }),
   },
   {
@@ -272,6 +276,17 @@ export const gmailActions: ActionDefinition[] = [
     outputSchema: thread,
   }),
   action({
+    name: "get_attachment",
+    description: "Download one attachment of a Gmail message, up to 25 MB.",
+    requiredScopes: gmailReadScopes,
+    properties: {
+      messageId,
+      attachmentId: s.string({ minLength: 1, description: "attachmentId from the message's attachmentList." }),
+    },
+    required: ["messageId", "attachmentId"],
+    outputSchema: mailAttachmentOutput,
+  }),
+  action({
     name: "get_profile",
     description: "Get the connected Gmail profile, including mailbox totals and the current historyId.",
     requiredScopes: gmailReadScopes,
@@ -293,14 +308,37 @@ export const gmailActions: ActionDefinition[] = [
     name: "send_email",
     description: "Send an email from the connected Gmail account.",
     requiredScopes: gmailSendScopes,
-    properties: recipientFields(),
+    properties: { ...recipientFields(), attachments: mailAttachmentsInput },
     outputSchema: s.object({ messageId }, { required: ["messageId"], description: "Sent message result." }),
+  }),
+  action({
+    name: "resolve_reply",
+    description:
+      "Show who a reply would go to, without sending it. With messageId, as reply_email; without, as reply_to_thread.",
+    requiredScopes: gmailReadScopes,
+    properties: {
+      threadId,
+      messageId,
+      recipientEmail: s.string({ description: "As in reply_to_thread." }),
+      to: s.string({ description: "As in reply_to_thread." }),
+      extraRecipients: s.array(s.string(), { description: "As in reply_to_thread." }),
+      cc: s.union([s.string(), s.array(s.string())], { description: "As in reply_to_thread." }),
+      bcc: s.union([s.string(), s.array(s.string())], { description: "As in reply_to_thread." }),
+    },
+    required: ["threadId"],
+    outputSchema: resolvedReplyOutput,
   }),
   action({
     name: "reply_email",
     description: "Reply to an existing Gmail thread using the original message's reply headers.",
     requiredScopes: gmailSendScopes,
-    properties: { threadId, messageId, body: s.string({ description: "Reply body." }) },
+    properties: {
+      threadId,
+      messageId,
+      body: s.string({ description: "Reply body." }),
+      attachments: mailAttachmentsInput,
+      approvedReply: approvedReplyInput,
+    },
     required: ["threadId", "messageId", "body"],
     outputSchema: s.object({ messageId }, { required: ["messageId"], description: "Reply result." }),
   }),
@@ -308,7 +346,12 @@ export const gmailActions: ActionDefinition[] = [
     name: "reply_to_thread",
     description: "Reply to an existing Gmail thread while preserving Gmail threading.",
     requiredScopes: gmailSendScopes,
-    properties: { threadId, ...recipientFields() },
+    properties: {
+      threadId,
+      ...recipientFields(),
+      attachments: mailAttachmentsInput,
+      approvedReply: approvedReplyInput,
+    },
     required: ["threadId"],
     outputSchema: s.object({ messageId, threadId }, { required: ["messageId"], description: "Thread reply result." }),
   }),

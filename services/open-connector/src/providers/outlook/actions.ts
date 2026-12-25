@@ -2,7 +2,10 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
+import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
+import { approvedReplyInput, resolvedReplyOutput } from "../mail-reply.ts";
 import {
+  outlookCalendarScopes,
   outlookProviderScopes,
   outlookReadScopes,
   outlookSendScopes,
@@ -137,6 +140,59 @@ const listFoldersOutput = s.object(
   },
   { required: ["mailFolders", "nextLink"], description: "Outlook mail folder list response." },
 );
+// Calendar shapes match googlecalendar/actions.ts, so a caller can treat both calendars alike.
+const rfc3339 = s.string({ format: "date-time", description: "RFC 3339 timestamp with an offset or Z." });
+const calendarId = nonEmptyString("Outlook calendar ID, or primary for the default calendar.");
+const eventId = nonEmptyString("Outlook event ID.");
+const eventDateTime = s.object(
+  {
+    date: s.date("All-day event date in YYYY-MM-DD format. The end date is exclusive."),
+    dateTime: rfc3339,
+    timeZone: nonEmptyString("IANA time zone of the event time."),
+  },
+  { description: "Event date (all-day) or date-time." },
+);
+const attendee = s.object(
+  {
+    email: nonEmptyString("Attendee email address."),
+    displayName: s.string({ description: "Attendee display name." }),
+    optional: s.boolean({ description: "Whether attendance is optional." }),
+    resource: s.boolean({ description: "Whether the attendee represents a resource." }),
+    responseStatus: s.string({ description: "Attendee response status. Ignored when writing." }),
+  },
+  { required: ["email"], description: "Event attendee." },
+);
+const eventWriteFields = {
+  summary: s.string({ description: "Event title." }),
+  description: s.string({ description: "Event description as plain text." }),
+  location: s.string({ description: "Event location." }),
+  start: eventDateTime,
+  end: eventDateTime,
+  attendees: s.array(attendee, { description: "Event attendees. Outlook emails them. Replaces the current list." }),
+  visibility: s.stringEnum(["default", "public", "private", "confidential"], { description: "Event visibility." }),
+  transparency: s.stringEnum(["opaque", "transparent"], { description: "Whether the event blocks time." }),
+};
+const eventOutputFields = {
+  id: eventId,
+  status: s.stringEnum(["confirmed", "tentative", "cancelled"], { description: "Event status." }),
+  summary: s.string({ description: "Event title." }),
+  description: s.string({ description: "Event description as plain text." }),
+  location: s.string({ description: "Event location." }),
+  htmlLink: s.string({ description: "Outlook web URL." }),
+  created: s.string({ description: "Creation timestamp." }),
+  updated: s.string({ description: "Update timestamp." }),
+  start: eventDateTime,
+  end: eventDateTime,
+  organizer: rawObject,
+  attendees: s.array(attendee, { description: "Event attendees." }),
+  recurringEventId: s.string({ description: "Series ID when the event is an occurrence of a recurring event." }),
+  originalStartTime: eventDateTime,
+  iCalUID: s.string({ description: "iCalendar UID." }),
+  visibility: s.string({ description: "Event visibility." }),
+  transparency: s.string({ description: "Whether the event blocks time." }),
+  conferenceData: rawObject,
+};
+const eventOutput = s.looseObject(eventOutputFields, { required: ["id", "status"], description: "Outlook event." });
 const actions: OutlookActionSource[] = [
   action(
     "get_profile",
@@ -161,12 +217,16 @@ const actions: OutlookActionSource[] = [
   ),
   action(
     "list_messages",
-    "List Outlook messages from the mailbox or from a specific mail folder, with support for OData filters, sorting, field selection, and pagination.",
+    "List Outlook messages from the mailbox or from a specific mail folder, with support for full-text search, OData filters, sorting, field selection, and pagination.",
     outlookReadScopes,
     [outlookProviderScopes.mailReadWrite],
     input({
       mailFolderId,
       top: s.integer({ minimum: 1, maximum: 1000, description: "Maximum number of messages to return." }),
+      search: s.string({
+        minLength: 1,
+        description: "Full-text search across sender, recipients, subject and body. Cannot be used with filter or orderby.",
+      }),
       filter: s.string({ description: "OData filter expression for the messages query." }),
       orderby: s.string({ description: "OData orderby expression for the messages query." }),
       select: stringArray("Message fields to request from Microsoft Graph."),
@@ -184,6 +244,88 @@ const actions: OutlookActionSource[] = [
       "messageId",
     ]),
     outlookMessage,
+  ),
+  action(
+    "list_attachments",
+    "List the attachments of an Outlook message, without their content.",
+    outlookReadScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input({ messageId }, ["messageId"]),
+    s.object(
+      {
+        attachments: s.array(
+          s.object(
+            {
+              attachmentId: nonEmptyString("Attachment ID for get_attachment."),
+              filename: s.string({ description: "File name." }),
+              contentType: s.string({ description: "MIME type." }),
+              size: s.integer({ description: "Size in bytes as Outlook stores it, slightly over the file's own size." }),
+              isInline: s.boolean({ description: "Whether the file is shown inside the message body." }),
+              downloadable: s.boolean({ description: "False for cloud links and attached Outlook items." }),
+            },
+            {
+              required: ["attachmentId", "filename", "contentType", "size", "isInline", "downloadable"],
+              description: "An attachment.",
+            },
+          ),
+          { description: "Attachments of the message." },
+        ),
+      },
+      { required: ["attachments"], description: "Outlook attachment list." },
+    ),
+  ),
+  action(
+    "get_attachment",
+    "Download one file attached to an Outlook message, up to 25 MB.",
+    outlookReadScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input({ messageId, attachmentId: nonEmptyString("attachmentId from list_attachments.") }, [
+      "messageId",
+      "attachmentId",
+    ]),
+    mailAttachmentOutput,
+  ),
+  action(
+    "move_message",
+    "Move an Outlook message to another folder, such as archive, inbox or deleteditems. The moved message gets a new id, which is returned.",
+    outlookWriteScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input(
+      {
+        messageId,
+        destinationFolderId: nonEmptyString("Destination mail folder ID or well-known name (archive, inbox, deleteditems, junkemail)."),
+      },
+      ["messageId", "destinationFolderId"],
+    ),
+    s.object(
+      {
+        id: nonEmptyString("New message ID after the move."),
+        parentFolderId: s.string({ description: "ID of the folder that now holds the message." }),
+      },
+      { required: ["id"], description: "Moved Outlook message." },
+    ),
+  ),
+  action(
+    "set_message_state",
+    "Mark an Outlook message read or unread, or set or clear its flag.",
+    outlookWriteScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input(
+      {
+        messageId,
+        read: s.boolean({ description: "True marks the message read, false marks it unread." }),
+        flagged: s.boolean({ description: "True flags the message, false clears the flag." }),
+      },
+      ["messageId"],
+    ),
+    s.object(
+      {
+        id: messageId,
+        read: s.boolean({ description: "Read state that was set." }),
+        flagged: s.boolean({ description: "Flag state that was set." }),
+      },
+      { required: ["id"], description: "Updated Outlook message state." },
+    ),
   ),
   action(
     "create_draft",
@@ -217,6 +359,7 @@ const actions: OutlookActionSource[] = [
     input(
       {
         ...messageWriteFields,
+        attachments: mailAttachmentsInput,
         saveToSentItems: s.boolean({ description: "Whether to save the sent message in Sent Items." }),
       },
       ["subject", "body"],
@@ -224,10 +367,27 @@ const actions: OutlookActionSource[] = [
     success,
   ),
   action(
+    "resolve_reply",
+    "Show who reply_email would go to, without sending it.",
+    outlookReadScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input(
+      {
+        messageId,
+        toRecipients: recipientList("As in reply_email."),
+        ccRecipients: recipientList("As in reply_email."),
+        bccRecipients: recipientList("As in reply_email."),
+      },
+      ["messageId"],
+    ),
+    resolvedReplyOutput,
+  ),
+  action(
     "reply_email",
     "Reply to an existing Outlook message with either a comment or a replacement body, and optionally add more recipients to the reply.",
-    outlookSendScopes,
-    [outlookProviderScopes.mailSend],
+    // The reply is made as a draft, so that its recipients are exactly the approved ones.
+    [...outlookSendScopes, ...outlookWriteScopes],
+    [outlookProviderScopes.mailSend, outlookProviderScopes.mailReadWrite],
     input(
       {
         messageId,
@@ -237,6 +397,8 @@ const actions: OutlookActionSource[] = [
         toRecipients: recipientList("Additional primary recipients for the reply."),
         ccRecipients: recipientList("Additional Cc recipients for the reply."),
         bccRecipients: recipientList("Additional Bcc recipients for the reply."),
+        attachments: mailAttachmentsInput,
+        approvedReply: approvedReplyInput,
       },
       ["messageId"],
     ),
@@ -268,6 +430,86 @@ const actions: OutlookActionSource[] = [
       workingHours: rawObject,
     }),
     mailboxSettings,
+  ),
+  action(
+    "list_events_all_calendars",
+    "List Outlook events in a date range across all calendars. Recurring events come back as their occurrences in the range.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input(
+      {
+        calendarIds: s.array(calendarId, { minItems: 1, description: "Calendars to query. Omit for all calendars." }),
+        timeMin: rfc3339,
+        timeMax: rfc3339,
+        timeZone: s.string({ description: "IANA time zone for the returned times. Default UTC." }),
+        singleEvents: s.literal(true, { description: "Recurring events are always expanded." }),
+        maxResultsPerCalendar: s.integer({
+          minimum: 1,
+          maximum: 1000,
+          description: "Maximum events per calendar. Default 250.",
+        }),
+      },
+      ["timeMin", "timeMax"],
+    ),
+    s.object(
+      {
+        events: s.array(s.looseObject({ ...eventOutputFields, sourceCalendar: rawObject }), {
+          description: "Aggregated events, by start.",
+        }),
+        summaryView: s.array(rawObject, { description: "Short form of each event." }),
+        calendarsQueried: s.array(rawObject, { description: "Calendars that were queried." }),
+        errorsByCalendar: s.record(rawObject, { description: "Errors keyed by calendar ID." }),
+      },
+      {
+        required: ["events", "summaryView", "calendarsQueried", "errorsByCalendar"],
+        description: "Aggregated calendar events.",
+      },
+    ),
+  ),
+  action(
+    "get_event",
+    "Get one Outlook calendar event, including its attendees.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input({ calendarId, eventId }, ["calendarId", "eventId"]),
+    eventOutput,
+  ),
+  action(
+    "create_event",
+    "Create an Outlook calendar event. When it has attendees, Outlook emails them an invitation.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input(
+      {
+        calendarId,
+        event: s.object(eventWriteFields, { required: ["start", "end"], description: "Event creation payload." }),
+      },
+      ["calendarId", "event"],
+    ),
+    eventOutput,
+  ),
+  action(
+    "patch_event",
+    "Change fields of an Outlook calendar event; omitted fields stay as they are. When the event has attendees, Outlook can email them an update.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input(
+      {
+        calendarId,
+        eventId,
+        event: s.object(eventWriteFields, { description: "Fields to change. Give start and end together." }),
+      },
+      ["calendarId", "eventId", "event"],
+    ),
+    eventOutput,
+  ),
+  action(
+    "delete_event",
+    "Delete an Outlook calendar event. When it is a meeting you organize, Outlook emails the attendees a cancellation.",
+    outlookCalendarScopes,
+    [outlookProviderScopes.calendarsReadWrite],
+    input({ calendarId, eventId }, ["calendarId", "eventId"]),
+    success,
   ),
 ];
 
