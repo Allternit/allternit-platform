@@ -405,6 +405,7 @@ pub mod share_routes;
 /// Self-hosted Agents Server (the `allternit-agents-server` binary). Never
 /// mounted by the main `allternit-api` router.
 pub mod selfhost;
+pub mod mail_connector_bridge;
 pub mod mailflare_client;
 pub mod media;
 pub mod photon_routes;

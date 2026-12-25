@@ -6,7 +6,9 @@
 //!   caller's own stored credentials, and never for a connector the caller
 //!   does not own. Connector id `allternit-runtimes` is built in: it is
 //!   answered in-process by [`crate::mcp_runtimes::bridge`] for the runtime
-//!   session's owner, with no `mcp_connectors` row.
+//!   session's owner, with no `mcp_connectors` row. Mail and calendar ids
+//!   (`gmail`, `outlook`, `generic_email`, `googlecalendar`) are accounts in the
+//!   connector sidecar and go through [`crate::mail_connector_bridge`].
 //! * `GET|POST /api/mcp/sandbox` — the sandbox proxy document the web client
 //!   loads a `ui://` resource into.
 //! * [`app_frame_for_tool_part`] — the `mcp_app` stream frame the chat bridge
@@ -892,6 +894,9 @@ async fn app_bridge(
     let board_origin = crate::mcp_board::Origin::from_request(&headers, oauth.as_ref().map(|Extension(t)| t), credential.as_ref().map(|Extension(c)| c));
     let outcome = if body.connector_id == "allternit-delivery" {
         delivery_bridge(&state, &headers, &body).await
+    } else if let Some(service) = crate::mail_connector_bridge::service(&body.connector_id) {
+        let person = crate::mail_connector_bridge::person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user.user_id).await;
+        mail_bridge(&state, &user.user_id, person, service, &body).await
     } else {
         run_bridge_from(&state, &user.user_id, &origin, &board_origin, &body, allow_private_hosts()).await
     };
@@ -915,6 +920,27 @@ async fn app_bridge(
         Ok(result) => Json(result).into_response(),
         Err(e) => e.into_response(),
     }
+}
+
+/// Mail and calendar accounts: `tools/list` and `tools/call` only. The approval a held send is
+/// retried with comes in `params._meta["allternit/approvalId"]`, which the trusted host sets; a
+/// page's own arguments are never read for it.
+async fn mail_bridge(state: &Arc<AppState>, user_id: &str, person: bool, service: &'static str, body: &BridgeBody) -> Result<Value, AppsError> {
+    use crate::mail_connector_bridge::{app_bridge, Actor, AppRequest, Surface};
+    let request = match parse_forward(&body.action, body.params.as_ref())? {
+        Forward::List { method: "tools/list", .. } => AppRequest::ListTools,
+        Forward::List { method: "resources/list", .. } => return Ok(json!({ "resources": [] })),
+        Forward::List { .. } => return Ok(json!({ "resourceTemplates": [] })),
+        Forward::ReadResource { uri } => {
+            return Err(AppsError::new(StatusCode::NOT_FOUND, "resource_not_found", format!("unknown resource '{uri}'")))
+        }
+        Forward::ToolCall { name, arguments } => {
+            let meta = body.params.as_ref().and_then(|p| p.get("_meta")).cloned().unwrap_or(Value::Null);
+            AppRequest::CallTool { name, arguments, approval_ids: crate::team_rules::approval_ids_from_meta(&meta) }
+        }
+    };
+    let actor = Actor { user_id: user_id.to_string(), surface: Surface::App, person, bot_id: None };
+    app_bridge(state, actor, service, request).await
 }
 
 /// First-party delivery lives in cloud-api, not this runtime's SQLite. Only an

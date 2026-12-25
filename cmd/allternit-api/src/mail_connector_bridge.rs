@@ -1,0 +1,1054 @@
+//! Mail and calendar accounts for apps and agents: one bridge, one gate.
+//!
+//! Gmail, Outlook, other mail (IMAP/SMTP) and Google Calendar live in the
+//! open-connector sidecar, not in `mcp_connectors`. Three paths run their
+//! actions, and each calls [`authorize`] first:
+//! - `POST /api/mcp/apps` with `connectorId` = one of [`SERVICES`] (an app page,
+//!   through its host): [`app_bridge`];
+//! - `/connectors/mcp` and `/internal/connectors/mcp` (agents):
+//!   `connector_routes::proxy_mcp_value`;
+//! - `POST /connectors/:id/execute`: `connector_routes::execute_sidecar`.
+//!
+//! The gate, in order:
+//! 1. **Class.** The server sorts every action into read, reversible or send
+//!    ([`classify`]). An action it does not know is a send.
+//! 2. **Level.** What agents may do with this account
+//!    (`connector_account_access`, V348): off, read, draft, ask. No row = ask.
+//!    A request that carries the person's own proof has no level check.
+//! 3. **Approval.** Every send, whoever asks, and every call a team rule
+//!    matches (`approval_rules`), needs an approved `cowork_approvals` row made
+//!    for exactly this account, action and contents. It is used once, and the
+//!    person's own approval lasts [`APPROVAL_TTL_MINUTES`].
+//!
+//! **Nobody approves their own send.** The ask names its approver in
+//! `approver_user_id`, so `POST /cowork/approvals` accepts an approval only with
+//! that person's session proof (`cowork_routes::routed_decider`); an agent's
+//! credentials are refused there. An app page has no route to that endpoint: the
+//! bridge offers it connector actions only. An approval opened for an app is
+//! spent only by a request that carries the person's proof and names it, so an
+//! agent cannot use it during the app's Undo window.
+//!
+//! The approval is spent *before* the provider is called. It is given back only
+//! when the provider clearly refused ([`Permit::settle`]); after a timeout it
+//! stays spent, because the message may have gone out.
+
+use axum::{
+    extract::{Extension, Path, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tracing::warn;
+
+use crate::connector_routes::{load_accounts, pick_account, AccountRow};
+use crate::db::DbHandle;
+use crate::mcp_apps::AppsError;
+use crate::open_connector_proxy as sidecar;
+use crate::team_store::{self, AppKind, ApprovalRouting, NewRoutedApproval};
+use crate::AppState;
+
+/// How long the person's own approval of a send can be used.
+pub(crate) const APPROVAL_TTL_MINUTES: i64 = 5;
+/// `cowork_approvals.source` of the asks opened here.
+pub(crate) const ASK_SOURCE: &str = "mail-send";
+/// Most asks one user can have waiting, so a looping agent cannot flood them.
+const MAX_WAITING: i64 = 25;
+/// Contents larger than this cannot be shown in full, so they cannot be approved.
+const MAX_REVIEW_BYTES: usize = 512 * 1024;
+/// `:conn_id` in the access route for the connector-wide default.
+const DEFAULT_ACCOUNT: &str = "default";
+
+// ── Services and actions ─────────────────────────────────────────────────────
+
+/// `(id, name)`; the id is the sidecar's service id.
+const SERVICES: [(&str, &str); 4] =
+    [("gmail", "Gmail"), ("outlook", "Outlook"), ("generic_email", "Other mail"), ("googlecalendar", "Google Calendar")];
+
+/// The gated service a connector id names, in either spelling
+/// (`generic-email` in the catalog, `generic_email` in the sidecar).
+pub(crate) fn service(connector_id: &str) -> Option<&'static str> {
+    let id = sidecar::sidecar_id(connector_id);
+    SERVICES.iter().map(|(s, _)| *s).find(|s| *s == id)
+}
+
+fn service_name(service: &str) -> &'static str {
+    SERVICES.iter().find(|(s, _)| *s == service).map_or("Mail", |(_, n)| n)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Class {
+    Read,
+    /// Changes something the person can put back, and nobody else sees it.
+    Reversible,
+    /// Reaches someone else, cannot be undone, or is not known here.
+    Send,
+}
+
+impl Class {
+    fn as_str(self) -> &'static str {
+        match self {
+            Class::Read => "read",
+            Class::Reversible => "reversible",
+            Class::Send => "send",
+        }
+    }
+}
+
+const READS: &[(&str, &[&str])] = &[
+    (
+        "gmail",
+        &[
+            "search_threads", "list_threads", "fetch_emails", "get_message", "fetch_message_by_message_id",
+            "fetch_message_by_thread_id", "get_profile", "list_drafts", "get_draft", "list_labels", "get_label",
+            "list_history", "list_filters", "get_filter", "get_language_settings", "get_vacation_settings",
+            "get_auto_forwarding", "list_forwarding_addresses", "settings_get_imap", "settings_get_pop",
+        ],
+    ),
+    ("outlook", &["get_profile", "list_mail_folders", "list_messages", "get_message", "get_mailbox_settings", "list_calendars", "list_events", "list_calendar_view", "get_event"]),
+    ("generic_email", &["list_folders", "list_messages", "get_message", "search_messages"]),
+    (
+        "googlecalendar",
+        &[
+            "list_calendars", "get_calendar_list_entry", "get_calendar", "list_events", "list_events_all_calendars",
+            "get_event", "list_event_instances", "sync_events", "free_busy_query", "find_free_slots", "find_event",
+            "list_settings", "get_setting", "list_acl", "get_acl_rule",
+        ],
+    ),
+];
+
+const REVERSIBLE: &[(&str, &[&str])] = &[
+    (
+        "gmail",
+        &[
+            "create_draft", "create_email_draft", "update_draft", "create_label", "patch_label", "update_label",
+            "add_label_to_email", "batch_modify_messages", "modify_thread_labels", "move_to_trash", "untrash_message",
+            "move_thread_to_trash", "untrash_thread",
+        ],
+    ),
+    ("outlook", &["create_draft", "update_draft", "move_message", "set_message_state", "create_event", "update_event", "patch_event", "delete_event"]),
+    ("generic_email", &["move_message", "set_message_state"]),
+    ("googlecalendar", &["create_event", "update_event", "patch_event", "delete_event", "move_event"]),
+];
+
+/// Event changes that touch an event that may already have guests.
+const EVENT_EDITS: [&str; 4] = ["update_event", "patch_event", "delete_event", "move_event"];
+
+fn listed(table: &[(&str, &[&str])], service: &str, action: &str) -> bool {
+    table.iter().any(|(s, names)| *s == service && names.contains(&action))
+}
+
+/// Whether these event arguments invite anyone. A value of an unexpected shape counts as guests.
+fn names_guests(args: &Value) -> bool {
+    [args, &args["event"]].iter().any(|v| {
+        ["attendees", "attendeesToAdd"].iter().any(|k| match &v[*k] {
+            Value::Null => false,
+            Value::Array(list) => !list.is_empty(),
+            _ => true,
+        })
+    })
+}
+
+/// The class of one action. `existing_guests`: for an edit, whether the stored event has guests
+/// (`None` = not looked up).
+pub(crate) fn classify(service: &str, action: &str, args: &Value, existing_guests: Option<bool>) -> Class {
+    if listed(READS, service, action) {
+        return Class::Read;
+    }
+    if !listed(REVERSIBLE, service, action) || names_guests(args) || existing_guests == Some(true) {
+        return Class::Send;
+    }
+    Class::Reversible
+}
+
+// ── Levels ───────────────────────────────────────────────────────────────────
+
+/// What agents may do with one account. There is no level that sends alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Level {
+    Off,
+    Read,
+    /// Read, organise and write drafts.
+    Draft,
+    /// Draft, plus sends the person approves one by one.
+    Ask,
+}
+
+impl Level {
+    fn as_str(self) -> &'static str {
+        match self {
+            Level::Off => "off",
+            Level::Read => "read",
+            Level::Draft => "draft",
+            Level::Ask => "ask",
+        }
+    }
+
+    fn allows(self, class: Class) -> bool {
+        match class {
+            Class::Read => self >= Level::Read,
+            Class::Reversible => self >= Level::Draft,
+            Class::Send => self == Level::Ask,
+        }
+    }
+}
+
+/// The account's own level, else the connector-wide default, else [`Level::Ask`].
+/// A stored value that cannot be read is `Off`.
+fn level_for(conn: &Connection, user_id: &str, service: &str, connection_id: &str) -> rusqlite::Result<Level> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT level FROM connector_account_access
+             WHERE user_id = ?1 AND connector_id = ?2 AND connection_id IN (?3, '')
+             ORDER BY connection_id DESC LIMIT 1",
+            params![user_id, service, connection_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match stored.as_deref() {
+        None | Some("ask") => Level::Ask,
+        Some("draft") => Level::Draft,
+        Some("read") => Level::Read,
+        Some(_) => Level::Off,
+    })
+}
+
+/// Drop an account's level with the account.
+pub(crate) fn forget_access(conn: &Connection, user_id: &str, connector_id: &str, connection_id: &str) -> rusqlite::Result<()> {
+    if let Some(service) = service(connector_id) {
+        conn.execute(
+            "DELETE FROM connector_account_access WHERE user_id = ?1 AND connector_id = ?2 AND connection_id = ?3",
+            params![user_id, service, connection_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Add each account's `access` level to an accounts answer, and `access_default` for accounts
+/// without a level of their own. Connectors without levels are left as they are.
+pub(crate) fn add_access(conn: &Connection, user_id: &str, connector_id: &str, body: &mut Value) -> rusqlite::Result<()> {
+    let Some(service) = service(connector_id) else { return Ok(()) };
+    body["access_default"] = json!(level_for(conn, user_id, service, "")?.as_str());
+    if let Some(accounts) = body.get_mut("accounts").and_then(Value::as_array_mut) {
+        for account in accounts {
+            let id = account["id"].as_str().unwrap_or_default().to_string();
+            account["access"] = json!(level_for(conn, user_id, service, &id)?.as_str());
+        }
+    }
+    Ok(())
+}
+
+// ── Who is asking ────────────────────────────────────────────────────────────
+
+/// The path a call came in on. An approval works only on the path it was opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Surface {
+    App,
+    Agent,
+    Api,
+}
+
+impl Surface {
+    fn as_str(self) -> &'static str {
+        match self {
+            Surface::App => "app",
+            Surface::Agent => "agent",
+            Surface::Api => "api",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Actor {
+    pub user_id: String,
+    pub surface: Surface,
+    /// The request carries this user's own session proof ([`person_at`]).
+    pub person: bool,
+    /// `agents.id` of the acting bot, when known: its team rules apply too.
+    pub bot_id: Option<String>,
+}
+
+/// Whether the person `user_id` made this request themself: no machine
+/// credential, not an outside client, not a sandboxed page (`Origin: null`), and
+/// a valid session or Desktop window proof.
+pub(crate) async fn person_at(state: &AppState, headers: &HeaderMap, api_credential: bool, outside_client: bool, user_id: &str) -> bool {
+    let sandboxed = headers.get(header::ORIGIN).is_some_and(|o| o.as_bytes() == b"null");
+    if outside_client || sandboxed || crate::authority::routes::machine_marker(headers, api_credential, user_id).is_some() {
+        return false;
+    }
+    crate::subscription_routes::person_proof(state, headers, user_id).await.is_ok()
+}
+
+/// The acting bot a trusted runtime names on its request.
+pub(crate) fn bot_header(headers: &HeaderMap) -> Option<String> {
+    let id = headers.get("x-allternit-agent-id")?.to_str().ok()?.trim();
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+// ── Accounts ─────────────────────────────────────────────────────────────────
+
+/// Which account a call wants. An explicit choice that matches nothing is an error.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pick {
+    pub connection_id: Option<String>,
+    pub account: Option<String>,
+    /// The bot's bound connection; ignored when it belongs to another connector.
+    pub bound: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Account {
+    pub service: &'static str,
+    /// `connector_connections.id`; "" for a sign-in with no account row.
+    pub connection_id: String,
+    /// The sidecar connection name the action runs under.
+    pub alias: String,
+    pub label: String,
+}
+
+/// The user's account rows for a service, under whichever spelling they were stored.
+fn account_rows(conn: &Connection, user_id: &str, service: &str) -> rusqlite::Result<Vec<AccountRow>> {
+    let mut rows = load_accounts(conn, service, user_id)?;
+    if let Some(catalog) = sidecar::allternit_id(service).filter(|c| c != service) {
+        rows.extend(load_accounts(conn, &catalog, user_id)?);
+    }
+    Ok(rows)
+}
+
+fn resolve_account(conn: &Connection, user_id: &str, service: &'static str, pick: &Pick) -> rusqlite::Result<Result<Account, Refusal>> {
+    let rows = account_rows(conn, user_id, service)?;
+    let bound = pick.bound.as_deref().filter(|b| pick.account.is_none() && rows.iter().any(|r| r.id == *b));
+    let Ok(row) = pick_account(&rows, pick.connection_id.as_deref().or(bound), pick.account.as_deref()) else {
+        let names: Vec<String> = rows.iter().map(AccountRow::display).collect();
+        let connected = if names.is_empty() { "none".to_string() } else { names.join(", ") };
+        let mut refusal = Refusal::new(
+            StatusCode::NOT_FOUND,
+            "account_not_found",
+            format!("No {} account matches. Connected: {connected}.", service_name(service)),
+        );
+        refusal.accounts = Some(names);
+        return Ok(Err(refusal));
+    };
+    let Some(row) = row else {
+        return Ok(Ok(Account { service, connection_id: String::new(), alias: user_id.to_string(), label: service_name(service).to_string() }));
+    };
+    let auth: String = conn.query_row("SELECT auth_type FROM connector_connections WHERE id = ?1", params![row.id], |r| r.get(0))?;
+    if matches!(auth.as_str(), "managed" | "official_mcp") {
+        return Ok(Err(Refusal::new(
+            StatusCode::CONFLICT,
+            "managed_use_mcp",
+            format!("{} is signed in through its own MCP server, which this action can't use. Add the account again in Connections.", row.display()),
+        )));
+    }
+    Ok(Ok(Account { service, connection_id: row.id.clone(), alias: row.sidecar_name(user_id), label: row.display() }))
+}
+
+// ── Refusals ─────────────────────────────────────────────────────────────────
+
+/// One approval a refused call is waiting for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Ask {
+    pub id: String,
+    pub approver_user_id: String,
+    /// The team rule that asks, as a sentence. `None` for the person's own approval of a send.
+    pub rule_text: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Refusal {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+    pub asks: Vec<Ask>,
+    /// For an app's host: what the person must see before approving.
+    review: Option<Value>,
+    /// With `account_not_found`: the names that would have matched.
+    accounts: Option<Vec<String>>,
+}
+
+impl Refusal {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Refusal { status, code, message: message.into(), asks: Vec::new(), review: None, accounts: None }
+    }
+
+    fn store(e: impl std::fmt::Display) -> Self {
+        warn!(error = %e, "mail gate: the store could not be read; call refused");
+        Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "mail_gate_unavailable", "Mail access could not be checked. Try again.")
+    }
+
+    pub(crate) fn to_json(&self) -> Value {
+        let mut v = json!({ "error": self.code, "code": self.code, "message": self.message });
+        if let Some(first) = self.asks.first() {
+            v["approvalId"] = json!(first.id);
+            v["approvals"] = self
+                .asks
+                .iter()
+                .map(|a| json!({ "id": a.id, "approverUserId": a.approver_user_id, "ruleText": a.rule_text }))
+                .collect();
+        }
+        if let Some(accounts) = &self.accounts {
+            v["accounts"] = json!(accounts);
+        }
+        if let Some(review) = &self.review {
+            v["review"] = review.clone();
+        }
+        v
+    }
+
+    /// As an MCP tool result.
+    pub(crate) fn to_tool_result(&self) -> Value {
+        json!({ "content": [{ "type": "text", "text": self.message }], "structuredContent": self.to_json(), "isError": true })
+    }
+}
+
+// ── The gate ─────────────────────────────────────────────────────────────────
+
+/// One mail or calendar action, as the gate sees it.
+pub(crate) struct MailCall<'a> {
+    pub actor: &'a Actor,
+    pub account: &'a Account,
+    pub action: &'a str,
+    pub class: Class,
+    pub args: &'a Value,
+    /// What `send_draft` would send right now: the arguments only name the draft, so its
+    /// contents are part of what is approved.
+    pub draft: Option<&'a Value>,
+    pub approval_ids: &'a [String],
+}
+
+#[derive(Debug)]
+pub(crate) enum Verdict {
+    /// Run. The approvals listed are spent by this call.
+    Allow(Vec<String>),
+    Refuse(Refusal),
+}
+
+/// Someone who must approve this call.
+struct Need {
+    approver: String,
+    /// `(rule id, sentence)`; `None` = the person's own approval.
+    rule: Option<(String, String)>,
+}
+
+fn level_refusal(level: Level, class: Class, account: &Account) -> Option<Refusal> {
+    if level.allows(class) {
+        return None;
+    }
+    let label = &account.label;
+    let (code, message) = match level {
+        Level::Off => ("mail_access_off", format!("Agent access to {label} is off.")),
+        Level::Read => ("mail_access_read_only", format!("Agents can only read {label}.")),
+        _ => ("mail_access_no_send", format!("Agents can read and draft in {label}, not send or delete.")),
+    };
+    Some(Refusal::new(StatusCode::FORBIDDEN, code, format!("{message} The account's owner can change this in Connections.")))
+}
+
+/// The gate. `conn` must not be inside a transaction: finding and spending approvals happen in one.
+pub(crate) fn gate_mail_call(conn: &Connection, call: &MailCall<'_>) -> rusqlite::Result<Verdict> {
+    let (actor, account) = (call.actor, call.account);
+    let user = actor.user_id.as_str();
+    if !actor.person {
+        let level = level_for(conn, user, account.service, &account.connection_id)?;
+        if let Some(refusal) = level_refusal(level, call.class, account) {
+            return Ok(Verdict::Refuse(refusal));
+        }
+    }
+
+    // Team rules. Only the matches are used: `preview_call` also reports a missing
+    // `bot_app_grants` row, which must not close mail for bots that never had one.
+    let bot = actor.bot_id.as_deref();
+    let rules = crate::team_rules::preview_call(
+        conn, user, bot, AppKind::Connector, account.service, call.action, call.class == Class::Read, call.args,
+    )?
+    .matches;
+    let mut needs: Vec<Need> = Vec::new();
+    let mut own = call.class == Class::Send;
+    for (rule, approver) in rules {
+        if approver == user {
+            own = true;
+        } else {
+            let text = crate::team_rules::rule_text(conn, &rule, service_name(account.service), Some(&approver))?;
+            needs.push(Need { approver, rule: Some((rule.id, text)) });
+        }
+    }
+    if own {
+        needs.push(Need { approver: user.to_string(), rule: None });
+    }
+    if needs.is_empty() {
+        return Ok(Verdict::Allow(Vec::new()));
+    }
+
+    if actor.surface == Surface::App && !call.approval_ids.is_empty() && !actor.person {
+        return Ok(Verdict::Refuse(Refusal::new(
+            StatusCode::FORBIDDEN,
+            "person_required",
+            "Only a person signed in to Allternit can send from an app.",
+        )));
+    }
+    let hash = crate::team_rules::args_hash(
+        AppKind::Connector,
+        account.service,
+        call.action,
+        &json!({ "connection": account.connection_id, "alias": account.alias, "args": call.args, "draft": call.draft }),
+    );
+
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    match settle_needs(conn, call, &needs, &hash) {
+        Ok(verdict) => {
+            conn.execute_batch("COMMIT")?;
+            Ok(verdict)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+/// Spend an approval for every need, or open the missing asks and spend nothing.
+fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &str) -> rusqlite::Result<Verdict> {
+    drop_old_contents(conn, &call.actor.user_id)?;
+    let mut approved = Vec::with_capacity(needs.len());
+    let mut missing = Vec::new();
+    for need in needs {
+        match find_approved(conn, call, need, hash)? {
+            Some(id) => approved.push(id),
+            None => missing.push(need),
+        }
+    }
+    if missing.is_empty() {
+        for id in &approved {
+            conn.execute(
+                "UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), '$.arguments') WHERE id = ?1",
+                params![id],
+            )?;
+        }
+        return Ok(Verdict::Allow(approved));
+    }
+
+    // An agent that was told no gets the same no, not a second card.
+    if call.actor.surface != Surface::App && recently_rejected(conn, call, hash)? {
+        return Ok(Verdict::Refuse(Refusal::new(StatusCode::FORBIDDEN, "approval_denied", "This was declined. Don't try it again unless the person asks.")));
+    }
+    let shown = match call.draft {
+        Some(draft) => json!({ "input": call.args, "draft": draft }),
+        None => call.args.clone(),
+    };
+    if shown.to_string().len() > MAX_REVIEW_BYTES {
+        return Ok(Verdict::Refuse(Refusal::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large_to_review",
+            "This is too large to show in full for approval.",
+        )));
+    }
+    let mut asks = Vec::with_capacity(missing.len());
+    for need in missing {
+        let Some(id) = open_ask(conn, call, need, &shown, hash)? else {
+            return Ok(Verdict::Refuse(Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_waiting",
+                "Too many approvals are already waiting. Decide those first.",
+            )));
+        };
+        asks.push(Ask { id, approver_user_id: need.approver.clone(), rule_text: need.rule.as_ref().map(|(_, text)| text.clone()) });
+    }
+    let account = call.account;
+    let ids: Vec<&str> = asks.iter().map(|a| a.id.as_str()).collect();
+    let mut refusal = Refusal::new(
+        StatusCode::FORBIDDEN,
+        "approval_required",
+        format!(
+            "'{}' from {} needs a person's approval first ({}). Nothing was sent. Once it is approved in Allternit, make the same call again.",
+            call.action,
+            account.label,
+            ids.join(", ")
+        ),
+    );
+    refusal.asks = asks;
+    if call.actor.surface == Surface::App {
+        refusal.review = Some(json!({
+            "connector": account.service,
+            "action": call.action,
+            "account": { "connectionId": account.connection_id, "label": account.label },
+            "arguments": shown,
+            "approvalMinutes": APPROVAL_TTL_MINUTES,
+        }));
+    }
+    Ok(Verdict::Refuse(refusal))
+}
+
+/// The columns that tie an ask to one caller and one exact call.
+const SAME_CALL: &str = "source = ?1 AND user_id = ?2 AND approver_user_id = ?3 AND rule_id IS ?4 AND bot_id IS ?5
+     AND json_extract(content, '$.argsHash') = ?6 AND json_extract(content, '$.origin') = ?7";
+
+/// An unspent approval for this need. An app must name it; an agent finds its own by making the
+/// same call again, because its tool calls have nowhere to put an id.
+fn find_approved(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str) -> rusqlite::Result<Option<String>> {
+    // The person's own approval is short and must be theirs, not an org admin's.
+    // A rule's approver decides in their own time, as for every other rule.
+    let window = match need.rule {
+        None => format!("decided_at >= datetime('now', '-{APPROVAL_TTL_MINUTES} minutes') AND json_extract(content, '$.decidedBy') = ?3"),
+        Some(_) => format!("created_at >= datetime('now', '-{} hours')", crate::team_rules::ASK_TTL_HOURS),
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id FROM cowork_approvals WHERE {SAME_CALL}
+           AND decision = 'approved' AND json_extract(content, '$.usedAt') IS NULL AND {window}
+         ORDER BY decided_at DESC"
+    ))?;
+    let ids = stmt
+        .query_map(
+            params![
+                ASK_SOURCE, call.actor.user_id, need.approver, need.rule.as_ref().map(|(id, _)| id), call.actor.bot_id, hash,
+                call.actor.surface.as_str()
+            ],
+            |r| r.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids.into_iter().find(|id| call.actor.surface != Surface::App || call.approval_ids.contains(id)))
+}
+
+fn recently_rejected(conn: &Connection, call: &MailCall<'_>, hash: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cowork_approvals
+                       WHERE source = ?1 AND user_id = ?2 AND decision = 'rejected' AND json_extract(content, '$.argsHash') = ?3
+                         AND json_extract(content, '$.origin') = ?4 AND decided_at >= datetime('now', '-1 day'))",
+        params![ASK_SOURCE, call.actor.user_id, hash, call.actor.surface.as_str()],
+        |r| r.get(0),
+    )
+}
+
+/// Open the ask, or return the one already waiting for the same call. `None` = too many waiting.
+fn open_ask(conn: &Connection, call: &MailCall<'_>, need: &Need, shown: &Value, hash: &str) -> rusqlite::Result<Option<String>> {
+    let (actor, account) = (call.actor, call.account);
+    let rule_id = need.rule.as_ref().map(|(id, _)| id.clone());
+    let waiting: Option<String> = conn
+        .query_row(
+            &format!("SELECT id FROM cowork_approvals WHERE {SAME_CALL} AND dismissed = 0 ORDER BY created_at DESC LIMIT 1"),
+            params![ASK_SOURCE, actor.user_id, need.approver, rule_id, actor.bot_id, hash, actor.surface.as_str()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if waiting.is_some() {
+        return Ok(waiting);
+    }
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM cowork_approvals WHERE source = ?1 AND user_id = ?2 AND dismissed = 0",
+        params![ASK_SOURCE, actor.user_id],
+        |r| r.get(0),
+    )?;
+    if count >= MAX_WAITING {
+        return Ok(None);
+    }
+    let id = format!("apr_mail_{}", uuid::Uuid::new_v4().simple());
+    let app = service_name(account.service);
+    let content = json!({
+        "kind": "mail_send",
+        "title": format!("{app}: {}", call.action.replace('_', " ")),
+        "description": need.rule.as_ref().map_or_else(|| format!("From {}. Check the contents before you approve.", account.label), |(_, text)| text.clone()),
+        "app": { "kind": AppKind::Connector.as_str(), "ref": account.service, "name": app },
+        "tool": call.action,
+        "account": { "connectionId": account.connection_id, "label": account.label },
+        "arguments": shown,
+        "argsHash": hash,
+        "origin": actor.surface.as_str(),
+        "botId": actor.bot_id,
+        "requesterUserId": actor.user_id,
+        "approverUserId": need.approver,
+        "ruleId": rule_id,
+        "ruleText": need.rule.as_ref().map(|(_, text)| text),
+    });
+    team_store::insert_routed_approval(
+        conn,
+        &NewRoutedApproval {
+            id: &id,
+            user_id: Some(&actor.user_id),
+            content: &content.to_string(),
+            source: ASK_SOURCE,
+            routing: &ApprovalRouting { approver_user_id: Some(need.approver.clone()), rule_id, bot_id: actor.bot_id.clone(), job_id: None },
+        },
+    )?;
+    Ok(Some(id))
+}
+
+/// Message text stays only while someone can still approve it: close asks older than a day, and
+/// drop the contents of closed ones.
+fn drop_old_contents(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE cowork_approvals SET dismissed = 1 WHERE source = ?1 AND user_id = ?2 AND dismissed = 0
+               AND created_at < datetime('now', '-{} hours')",
+            crate::team_rules::ASK_TTL_HOURS
+        ),
+        params![ASK_SOURCE, user_id],
+    )?;
+    conn.execute(
+        "UPDATE cowork_approvals SET content = json_remove(content, '$.arguments')
+         WHERE source = ?1 AND user_id = ?2 AND dismissed = 1 AND json_type(content, '$.arguments') IS NOT NULL",
+        params![ASK_SOURCE, user_id],
+    )?;
+    Ok(())
+}
+
+// ── Authorize and settle ─────────────────────────────────────────────────────
+
+/// Leave to run one action, on the account it names.
+#[derive(Debug)]
+pub(crate) struct Permit {
+    pub alias: String,
+    spent: Vec<String>,
+}
+
+impl Permit {
+    /// Give the approvals back when the provider clearly refused the call (a 4xx answer), so the
+    /// person need not approve the same message twice. Anything unclear keeps them spent.
+    pub(crate) async fn settle<T>(self, db: &DbHandle, outcome: &Result<T, sidecar::ProxyError>) {
+        let refused = matches!(outcome, Err(e) if !e.unreachable && (400..500).contains(&e.status) && e.status != 408);
+        if !refused || self.spent.is_empty() {
+            return;
+        }
+        let spent = self.spent;
+        let given_back = blocking(db, move |conn| {
+            for id in &spent {
+                conn.execute("UPDATE cowork_approvals SET content = json_remove(content, '$.usedAt') WHERE id = ?1", params![id])?;
+            }
+            Ok(())
+        })
+        .await;
+        if let Err(e) = given_back {
+            warn!(code = e.code, "mail gate: an unused approval was not given back");
+        }
+    }
+}
+
+async fn blocking<T: Send + 'static>(db: &DbHandle, f: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T, Refusal> {
+    let db = db.clone();
+    tokio::task::spawn_blocking(move || f(&db.connect()?))
+        .await
+        .map_err(Refusal::store)?
+        .map_err(Refusal::store)
+}
+
+/// Check one action before it runs. `read_only`: the call goes through the sidecar's
+/// `read_action`, which refuses every request that is not a read.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn authorize(
+    db: &DbHandle,
+    actor: Actor,
+    service: &'static str,
+    action: &str,
+    args: &Value,
+    pick: Pick,
+    approval_ids: Vec<String>,
+    read_only: bool,
+) -> Result<Permit, Refusal> {
+    // The account and the level first: an account that is off is not even read below.
+    let first_class = if read_only { Class::Read } else { classify(service, action, args, None) };
+    let who = actor.clone();
+    let account = blocking(db, move |conn| {
+        let account = match resolve_account(conn, &who.user_id, service, &pick)? {
+            Ok(account) => account,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if !who.person {
+            let level = level_for(conn, &who.user_id, service, &account.connection_id)?;
+            if let Some(refusal) = level_refusal(level, first_class, &account) {
+                return Ok(Err(refusal));
+            }
+        }
+        Ok(Ok(account))
+    })
+    .await??;
+
+    let mut class = first_class;
+    let mut draft = None;
+    if class == Class::Reversible && EVENT_EDITS.contains(&action) {
+        // An event that can't be read is treated as one with guests.
+        let guests = match read_event(service, &account.alias, args).await {
+            Some(event) => names_guests(&event),
+            None => true,
+        };
+        class = classify(service, action, args, Some(guests));
+    }
+    if class == Class::Send {
+        // Don't use up an approval on a sidecar that is down.
+        if !sidecar::is_reachable().await {
+            return Err(Refusal::new(StatusCode::BAD_GATEWAY, "sidecar_unavailable", "The connector service on this computer is not running. Try again shortly."));
+        }
+        if action == "send_draft" {
+            draft = Some(read_draft(service, &account.alias, args).await.ok_or_else(|| {
+                Refusal::new(StatusCode::BAD_GATEWAY, "draft_unreadable", "The draft could not be read, so it can't be approved or sent.")
+            })?);
+        }
+    }
+
+    let (action, args, alias) = (action.to_string(), args.clone(), account.alias.clone());
+    let verdict = blocking(db, move |conn| {
+        gate_mail_call(
+            conn,
+            &MailCall { actor: &actor, account: &account, action: &action, class, args: &args, draft: draft.as_ref(), approval_ids: &approval_ids },
+        )
+    })
+    .await?;
+    match verdict {
+        Verdict::Allow(spent) => Ok(Permit { alias, spent }),
+        Verdict::Refuse(refusal) => Err(refusal),
+    }
+}
+
+async fn read_data(action_id: &str, alias: &str, input: Value) -> Option<Value> {
+    let data = sidecar::execute(action_id, alias, input).await.ok()?.get("data")?.clone();
+    data.is_object().then_some(data)
+}
+
+async fn read_event(service: &str, alias: &str, args: &Value) -> Option<Value> {
+    read_data(&format!("{service}.get_event"), alias, pick_fields(args, &["calendarId", "eventId"])).await
+}
+
+async fn read_draft(service: &str, alias: &str, args: &Value) -> Option<Value> {
+    match service {
+        "gmail" => {
+            let mut input = pick_fields(args, &["draftId"]);
+            input["format"] = json!("full");
+            read_data("gmail.get_draft", alias, input).await
+        }
+        "outlook" => read_data("outlook.get_message", alias, pick_fields(args, &["messageId"])).await,
+        _ => None,
+    }
+}
+
+fn pick_fields(args: &Value, names: &[&str]) -> Value {
+    Value::Object(names.iter().filter_map(|n| Some((n.to_string(), args.get(*n)?.clone()))).collect())
+}
+
+// ── MCP (`/connectors/mcp`) ──────────────────────────────────────────────────
+
+/// A mail or calendar action inside a sidecar `tools/call`.
+#[derive(Debug, PartialEq)]
+pub(crate) struct McpCall {
+    pub service: &'static str,
+    pub action: String,
+    pub args: Value,
+    pub read_only: bool,
+}
+
+/// The connector and action a sidecar `tools/call` runs: `execute_action` / `read_action` name it
+/// in `actionId`, any other tool in its own name. `None` for the catalogue tools.
+pub(crate) fn mcp_action_id(body: &Value) -> Option<&str> {
+    if body["method"] != "tools/call" {
+        return None;
+    }
+    let name = body["params"]["name"].as_str()?;
+    let id = match name {
+        "execute_action" | "read_action" => body["params"]["arguments"]["actionId"].as_str()?,
+        other => other,
+    };
+    id.contains('.').then_some(id)
+}
+
+/// The gated action in `body`, or `None` when the call is not mail or calendar.
+pub(crate) fn mcp_call(body: &Value) -> Option<McpCall> {
+    let (connector, action) = mcp_action_id(body)?.split_once('.')?;
+    let service = service(connector)?;
+    let name = &body["params"]["name"];
+    let arguments = &body["params"]["arguments"];
+    let mut args = if name == "execute_action" || name == "read_action" { arguments["input"].clone() } else { arguments.clone() };
+    if name != "execute_action" && name != "read_action" {
+        if let Some(map) = args.as_object_mut() {
+            map.remove("account");
+        }
+    }
+    if args.is_null() {
+        args = json!({});
+    }
+    Some(McpCall { service, action: action.to_string(), args, read_only: name == "read_action" })
+}
+
+// ── App bridge (`POST /api/mcp/apps`) ────────────────────────────────────────
+
+/// A bridge request for a mail or calendar connector, already parsed by `mcp_apps`.
+pub(crate) enum AppRequest {
+    ListTools,
+    CallTool { name: String, arguments: Value, approval_ids: Vec<String> },
+}
+
+pub(crate) async fn app_bridge(state: &Arc<AppState>, actor: Actor, service: &'static str, request: AppRequest) -> Result<Value, AppsError> {
+    match request {
+        AppRequest::ListTools => list_tools(state, &actor.user_id, service).await,
+        AppRequest::CallTool { name, arguments, approval_ids } => call_tool(state, actor, service, &name, arguments, approval_ids).await,
+    }
+}
+
+async fn list_tools(state: &Arc<AppState>, user_id: &str, service: &'static str) -> Result<Value, AppsError> {
+    let user = user_id.to_string();
+    let has_row = blocking(&state.db, move |conn| Ok(account_rows(conn, &user, service)?.iter().any(|r| r.status == "connected")))
+        .await
+        .map_err(|r| AppsError::new(r.status, r.code, r.message))?;
+    if !has_row {
+        // A sign-in finished in the sidecar can be ahead of the index row.
+        let live = sidecar::list_user_connections_all(user_id).await.map_err(|e| provider_error(service, &e))?;
+        if !live.iter().any(|(id, _, _)| self::service(id) == Some(service)) {
+            return Err(not_connected(service));
+        }
+    }
+    let provider = sidecar::get_provider(service).await.map_err(|e| provider_error(service, &e))?;
+    Ok(json!({ "tools": tools_of(service, &provider) }))
+}
+
+/// The provider's runnable actions as MCP tools, labelled with the server's own class.
+fn tools_of(service: &str, provider: &Value) -> Vec<Value> {
+    let actions = provider["actions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    actions
+        .iter()
+        .filter(|a| a["execution"]["locallyExecutable"] != false)
+        .filter_map(|a| {
+            let name = a["name"].as_str()?;
+            let class = classify(service, name, &Value::Null, None);
+            let mut schema = if a["inputSchema"].is_object() { a["inputSchema"].clone() } else { json!({ "type": "object" }) };
+            if !schema["properties"].is_object() {
+                schema["properties"] = json!({});
+            }
+            schema["properties"]["account"] = json!({
+                "type": "string",
+                "description": "Which connected account to use: its id, email or name. Omit for the default.",
+            });
+            Some(json!({
+                "name": name,
+                "description": a["description"],
+                "inputSchema": schema,
+                "annotations": { "readOnlyHint": class == Class::Read, "destructiveHint": class == Class::Send, "openWorldHint": true },
+                "_meta": { "allternit/actionClass": class.as_str() },
+            }))
+        })
+        .collect()
+}
+
+async fn call_tool(
+    state: &Arc<AppState>,
+    actor: Actor,
+    service: &'static str,
+    name: &str,
+    mut arguments: Value,
+    approval_ids: Vec<String>,
+) -> Result<Value, AppsError> {
+    let action = name.strip_prefix(&format!("{service}.")).unwrap_or(name);
+    if !action.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        return Err(AppsError::new(StatusCode::NOT_FOUND, "tool_not_found", format!("{} has no tool called '{name}'", service_name(service))));
+    }
+    let account = arguments.as_object_mut().and_then(|m| m.remove("account")).and_then(|v| v.as_str().map(str::to_string));
+    let pick = pick_by_name_or_id(&state.db, &actor.user_id, service, account).await.map_err(|r| AppsError::new(r.status, r.code, r.message))?;
+    let permit = match authorize(&state.db, actor, service, action, &arguments, pick, approval_ids, false).await {
+        Ok(permit) => permit,
+        // The host needs the ask, not only a sentence.
+        Err(refusal) if !refusal.asks.is_empty() => return Ok(refusal.to_tool_result()),
+        Err(refusal) => return Err(AppsError::new(refusal.status, refusal.code, refusal.message)),
+    };
+    let outcome = sidecar::execute(&format!("{service}.{action}"), &permit.alias, arguments).await;
+    permit.settle(&state.db, &outcome).await;
+    let data = outcome.map_err(|e| provider_error(service, &e))?.get("data").cloned().unwrap_or(Value::Null);
+    let structured = if data.is_object() { data } else { json!({ "result": data }) };
+    Ok(json!({ "content": [{ "type": "text", "text": structured.to_string() }], "structuredContent": structured }))
+}
+
+/// An app's one `account` value is a connection id or an email/name.
+async fn pick_by_name_or_id(db: &DbHandle, user_id: &str, service: &'static str, account: Option<String>) -> Result<Pick, Refusal> {
+    let Some(account) = account.filter(|a| !a.trim().is_empty()) else { return Ok(Pick::default()) };
+    let user = user_id.to_string();
+    blocking(db, move |conn| {
+        let is_id = account_rows(conn, &user, service)?.iter().any(|r| r.id == account);
+        Ok(if is_id { Pick { connection_id: Some(account), ..Pick::default() } } else { Pick { account: Some(account), ..Pick::default() } })
+    })
+    .await
+}
+
+fn not_connected(service: &str) -> AppsError {
+    AppsError::new(StatusCode::CONFLICT, "connector_not_connected", format!("{} isn't connected. Connect it in Connections.", service_name(service)))
+}
+
+/// A sidecar failure as the bridge reports it. The sidecar answers `{message, errorCode}`.
+fn provider_error(service: &str, e: &sidecar::ProxyError) -> AppsError {
+    if e.unreachable {
+        return AppsError::new(StatusCode::BAD_GATEWAY, "connector_unreachable", "The connector service did not answer. If you were sending, check Sent before you try again.");
+    }
+    let body: Value = e.message.find('{').and_then(|i| serde_json::from_str(&e.message[i..]).ok()).unwrap_or(Value::Null);
+    match (body["errorCode"].as_str().unwrap_or_default(), e.status) {
+        ("connection_not_found", _) => not_connected(service),
+        ("authorization_failed" | "oauth_token_expired" | "oauth_refresh_unavailable", _) | (_, 401 | 403) => AppsError::new(
+            StatusCode::BAD_GATEWAY,
+            "connector_unauthorized",
+            format!("{} needs you to reconnect it.", service_name(service)),
+        ),
+        ("rate_limited", _) | (_, 429) => {
+            AppsError::new(StatusCode::TOO_MANY_REQUESTS, "connector_rate_limited", format!("{} is busy. Try again in a minute.", service_name(service)))
+        }
+        _ => AppsError::new(
+            StatusCode::BAD_GATEWAY,
+            "connector_error",
+            body["message"].as_str().map_or_else(|| format!("{} returned an error.", service_name(service)), str::to_string),
+        ),
+    }
+}
+
+// ── Access route ─────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub(crate) struct AccessBody {
+    level: Level,
+}
+
+/// `PUT /connectors/:id/accounts/:conn_id/access` `{"level":"off|read|draft|ask"}`. `:conn_id` =
+/// `default` sets the connector-wide default. Anyone signed in may lower a level; giving agents
+/// more takes the person's own session, so an agent cannot raise its own.
+pub(crate) async fn set_access_route(
+    State(state): State<Arc<AppState>>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
+    headers: HeaderMap,
+    Path((id, conn_id)): Path<(String, String)>,
+    Json(body): Json<AccessBody>,
+) -> Response {
+    let user_id = crate::connector_routes::caller(&headers);
+    let Some(service) = service(&id) else {
+        return refuse(Refusal::new(StatusCode::NOT_FOUND, "no_access_levels", "This connector has no agent access levels."));
+    };
+    let person = person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user_id).await;
+    let set = blocking(&state.db, move |conn| set_access(conn, &user_id, service, &conn_id, body.level, person)).await;
+    match set {
+        Ok(Ok(connection_id)) => {
+            let shown = if connection_id.is_empty() { DEFAULT_ACCOUNT } else { &connection_id };
+            Json(json!({ "connector": service, "connection_id": shown, "access": body.level.as_str() })).into_response()
+        }
+        Ok(Err(refusal)) | Err(refusal) => refuse(refusal),
+    }
+}
+
+fn refuse(refusal: Refusal) -> Response {
+    (refusal.status, Json(refusal.to_json())).into_response()
+}
+
+fn set_access(conn: &Connection, user_id: &str, service: &str, conn_id: &str, level: Level, person: bool) -> rusqlite::Result<Result<String, Refusal>> {
+    let connection_id = if conn_id == DEFAULT_ACCOUNT { "" } else { conn_id };
+    if !connection_id.is_empty() && !account_rows(conn, user_id, service)?.iter().any(|r| r.id == connection_id) {
+        return Ok(Err(Refusal::new(StatusCode::NOT_FOUND, "account_not_found", "No such account.")));
+    }
+    let current = level_for(conn, user_id, service, connection_id)?;
+    if !person && level >= current {
+        if level == current {
+            return Ok(Ok(connection_id.to_string()));
+        }
+        return Ok(Err(Refusal::new(StatusCode::FORBIDDEN, "person_required", "Only you can give agents more access. Change it in Connections, signed in to Allternit.")));
+    }
+    conn.execute(
+        "INSERT INTO connector_account_access (user_id, connector_id, connection_id, level) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(user_id, connector_id, connection_id) DO UPDATE SET level = excluded.level, updated_at = CURRENT_TIMESTAMP",
+        params![user_id, service, connection_id, level.as_str()],
+    )?;
+    Ok(Ok(connection_id.to_string()))
+}
+
+#[cfg(test)]
+#[path = "mail_connector_bridge_tests.rs"]
+mod tests;
