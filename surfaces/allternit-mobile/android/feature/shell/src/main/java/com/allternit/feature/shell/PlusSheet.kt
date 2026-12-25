@@ -257,11 +257,11 @@ internal fun PlusSheet(
                     PlusRow(com.allternit.core.design.R.drawable.ph_lightning, "Connectors", chevron = true, testTag = "plusSheetConnectors") {
                         onOpenSection(RailRow("connectors", "Connectors", com.allternit.core.design.R.drawable.ph_lightning))
                     }
-                    // A group room's header has no menu, so its Look is reached from here.
+                    // A group room's header has no menu, so Customize is reached from here.
                     if (groupRoom) {
-                        PlusRow(com.allternit.core.design.R.drawable.ph_paint_brush, "Wallpaper & look", chevron = true, testTag = "plusSheetLook") {
+                        PlusRow(com.allternit.core.design.R.drawable.ph_paint_brush, "Customize", chevron = true, testTag = "plusSheetCustomize") {
                             onDismiss()
-                            look.openPanel(com.allternit.core.design.LookPanelTab.Wallpaper, com.allternit.core.design.LookPanelTarget.Screen)
+                            look.openCustomize(com.allternit.core.design.CustomizeRequest(com.allternit.core.design.CustomizeTab.This))
                         }
                     }
                     if (showWatch) {

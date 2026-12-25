@@ -22,9 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import com.allternit.core.design.AllternitTheme
-import com.allternit.core.design.LocalLookChrome
-import com.allternit.core.design.LookPanelTab
-import com.allternit.core.design.LookPanelTarget
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatAttachmentInput
 import com.allternit.feature.chat.ChatBackend
@@ -113,7 +110,6 @@ internal fun ChatPage(
     codeSessionBar: (@Composable (title: String) -> Unit)? = null,
 ) {
     val c = AllternitTheme.colors
-    val look = LocalLookChrome.current
     var editingId by remember { mutableStateOf<String?>(null) }
     var prefill by remember { mutableStateOf<String?>(null) }
     var pickerRequest by remember { mutableIntStateOf(0) }
@@ -234,10 +230,6 @@ internal fun ChatPage(
                         dismiss()
                         pins = if (pinned) pins - sid else pins + sid
                         RailPinPrefs.set(pageContext, pins)
-                    }
-                    MenuRow(icon = com.allternit.core.design.R.drawable.ph_paint_brush, title = "Wallpaper & look", testTag = "chatMenuLook") {
-                        dismiss()
-                        look.openPanel(LookPanelTab.Wallpaper, LookPanelTarget.Screen)
                     }
                     MenuRow(icon = DesignR.drawable.ph_archive, title = "Archive", testTag = "chatMenuArchive") {
                         dismiss()

@@ -420,10 +420,10 @@ private fun RootList(host: SettingsHost, push: (String) -> Unit) {
         SCard {
             AppearanceTiles()
             SDivider()
-            // Wallpaper, glass and logo (the Look sheet, drawn by the shell).
+            // The look, the sidebar and the screen behind Settings (the Customize sheet, drawn by the shell).
             val look = com.allternit.core.design.LocalLookChrome.current
-            SRow("Wallpaper & look", "settingsRow_look", icon = DesignR.drawable.ph_paint_brush, onClick = {
-                look.openPanel(com.allternit.core.design.LookPanelTab.Wallpaper, com.allternit.core.design.LookPanelTarget.All)
+            SRow("Customize", "settingsRow_customize", icon = DesignR.drawable.ph_paint_brush, onClick = {
+                look.openCustomize(com.allternit.core.design.CustomizeRequest())
             })
             SDivider()
             // Response font (E5: Serif by default): the face of assistant replies in chat.

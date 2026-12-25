@@ -167,14 +167,13 @@ internal fun ShellDrawer(
     val rest = base.filter { it.id !in pins }
     // Rail sections and the Recents count: device-local prefs (A3). Sections and customize are Home and Code only.
     val sections = RailSectionsStore.current(pinContext)
-    // The editor and arrange header share this drawer's Recents count.
+    // The sidebar editor sets this drawer's Recents count.
     val editMode = com.allternit.feature.computer.DrawerEditMode.of(mode.raw).id
     val recentsCount = com.allternit.feature.computer.ShellEditPrefs.drawerRecents(pinContext, editMode)
     var customizing by remember { mutableStateOf(false) }
     var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
     var renamingId by remember { mutableStateOf<String?>(null) }
     var pickerFor by remember { mutableStateOf<String?>(null) }
-    var deleteFor by remember { mutableStateOf<String?>(null) }
     val hasSections = mode == ShellMode.Home || mode == ShellMode.Code
     val isCustomizing = customizing && hasSections
     // The ACI store supplies its tab rows; each other drawer reads its own view and widget choices.
@@ -184,7 +183,9 @@ internal fun ShellDrawer(
     LaunchedEffect(mode, account?.userId) {
         if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
     }
-    // Customize > Sidebar > "Put chats into sections": enter the drawer's arrange mode.
+    // Closing the drawer leaves the arrange mode.
+    LaunchedEffect(settledOpen) { if (!settledOpen) { customizing = false; pendingChat = null } }
+    // Customize > Sidebar > "Put chats into sections": enter the drawer's arrange mode, which shows only sections and chats.
     LaunchedEffect(com.allternit.feature.computer.DrawerArrange.asked) {
         if (com.allternit.feature.computer.DrawerArrange.asked) { customizing = true; com.allternit.feature.computer.DrawerArrange.asked = false }
     }
@@ -279,7 +280,7 @@ internal fun ShellDrawer(
             val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(pullConnection)) {
-              if (mode != ShellMode.Aci) {
+              if (mode != ShellMode.Aci && !isCustomizing) {
                 items(tabs.top, key = { "rv-$it" }) { id -> AciViewRow(id, lit = false, onClick = { onOpenView(id) }) }
                 drawerWidgets.chunked(2).forEachIndexed { i, pair ->
                     item(key = "drawer-widgets-$i") {
@@ -294,7 +295,7 @@ internal fun ShellDrawer(
                     }
                 }
               }
-              if (mode == ShellMode.Home || mode == ShellMode.Aci) {
+              if ((mode == ShellMode.Home || mode == ShellMode.Aci) && !isCustomizing) {
                   item(key = "pinned-shelf-apps") {
                       com.allternit.feature.artifacts.NavigationAppShortcuts(account?.userId, settledOpen)
                   }
@@ -307,12 +308,8 @@ internal fun ShellDrawer(
                     onOpen = onOpenView,
                 ) else {
                 if (isCustomizing) railCustomizeHeader(
-                    pendingChat = pendingChat,
-                    recentsCount = recentsCount,
-                    onRecentsCount = { com.allternit.feature.computer.ShellEditPrefs.setDrawerRecents(pinContext, editMode, it) },
-                    onNewSection = ::newSection,
-                    onDone = { customizing = false; pendingChat = null; renamingId = null },
-                    onClearPending = { pendingChat = null },
+                    hasSections = sections.isNotEmpty(),
+                    onDone = { customizing = false; pendingChat = null },
                 )
                 if (pinned.isNotEmpty()) {
                     item(key = "pinned-label") {
@@ -333,9 +330,7 @@ internal fun ShellDrawer(
                         pendingChat = pendingChat,
                         renamingId = renamingId,
                         onToggle = { editSections(RailSectionsPrefs.toggle(sections, it)) },
-                        onStartRename = { renamingId = it },
                         onRename = { id, name -> editSections(RailSectionsPrefs.rename(sections, id, name)); renamingId = null },
-                        onMoveSection = { from, to -> editSections(RailSectionsPrefs.move(sections, from, to)) },
                         onMoveItem = { id, from, to -> editSections(RailSectionsPrefs.moveItem(sections, id, from, to)) },
                         onOpenView = onOpenView,
                         onOpenSession = onOpenSession,
@@ -344,7 +339,6 @@ internal fun ShellDrawer(
                             pendingChat = null
                         },
                         onOpenPicker = { pickerFor = it },
-                        onDeleteSection = { deleteFor = it },
                         onRemoveItem = { id, item -> editSections(RailSectionsPrefs.removeItem(sections, id, item)) },
                     ),
                 )
@@ -418,7 +412,7 @@ internal fun ShellDrawer(
                 // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
                 // reveal (the recents load). Hidden signed out, on a runtime without the route (404), or when empty.
                 val liveRows = live?.rows.orEmpty()
-                if (mode == ShellMode.Code && account != null && liveRows.isNotEmpty() && live != null) {
+                if (mode == ShellMode.Code && !isCustomizing && account != null && liveRows.isNotEmpty() && live != null) {
                     item(key = "live-label") {
                         Text(
                             com.allternit.feature.code.OnYourComputer.sectionTitle(liveRows),
@@ -444,8 +438,8 @@ internal fun ShellDrawer(
             )
             }
             // Fixed bottom: the person's bottom tabs, then ACI on Home and Code or Group chats on Bots, then the footer.
-            if (tabs.bottom.isNotEmpty()) BottomTabs(tabs.bottom, active = if (mode == ShellMode.Aci) aciActiveView else null, onOpen = onOpenView)
-            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore)
+            if (tabs.bottom.isNotEmpty() && !isCustomizing) BottomTabs(tabs.bottom, active = if (mode == ShellMode.Aci) aciActiveView else null, onOpen = onOpenView)
+            if (hasSections && !isCustomizing) MoreRow(onClick = onMore)
             // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
             if (mode == ShellMode.Bots) botsBottom?.invoke()
             DrawerFooter(
@@ -457,7 +451,7 @@ internal fun ShellDrawer(
                 newOptions = newOptions,
                 onNewSection = if (hasSections) ({ customizing = false; newSection() }) else null,
             )
-            // The + picker and the delete confirm for a section.
+            // The + picker for a section.
             pickerFor?.let { id ->
                 sections.firstOrNull { it.id == id }?.let { section ->
                     RailAddPicker(
@@ -467,15 +461,6 @@ internal fun ShellDrawer(
                             editSections(if (item in section.items) RailSectionsPrefs.removeItem(sections, id, item) else RailSectionsPrefs.addItem(sections, id, item))
                         },
                         onDismiss = { pickerFor = null },
-                    )
-                }
-            }
-            deleteFor?.let { id ->
-                sections.firstOrNull { it.id == id }?.let { section ->
-                    RailDeleteSectionDialog(
-                        section,
-                        onConfirm = { editSections(RailSectionsPrefs.remove(sections, id)); deleteFor = null },
-                        onDismiss = { deleteFor = null },
                     )
                 }
             }

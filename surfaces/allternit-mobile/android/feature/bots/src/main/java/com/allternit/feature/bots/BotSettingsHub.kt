@@ -74,7 +74,7 @@ import com.allternit.core.design.R as DesignR
 
 /*
  * Bot settings as hub rows (Shell IA M1, allternit-ai BotSettingsHub.tsx, #1676): Behavior, Memory, Abilities,
- * Triggers, Knowledge and files, Limits, Runs on, Look. Each row opens its page; back returns to the hub.
+ * Triggers, Knowledge and files, Limits, Runs on. Each row opens its page; back returns to the hub.
  * The pages hold the bot's existing Android controls (moved here, none removed) plus the 12-05 routes:
  *   GET      /api/v1/bots/:id/triggers   (platform #3757)  Schedule, Webhook, Connector event
  *   GET|PUT  /api/v1/bots/:id/abilities  (platform #3760)  connectors, MCP servers, skills, plugins, tools, permission level
@@ -243,11 +243,10 @@ internal enum class BotSettingsPage(val title: String, val icon: Int, val tag: S
     Knowledge("Knowledge and files", DesignR.drawable.ph_folder, "knowledge"),
     Limits("Limits", DesignR.drawable.ph_shield_check, "limits"),
     RunsOn("Runs on", DesignR.drawable.ph_cpu, "runsOn"),
-    Look("Look", DesignR.drawable.ph_paint_brush, "look"),
 }
 
 /**
- * The bot's settings (Bot › Settings tab, the bot page's Workspace pill, the chief dock's link): the eight hub
+ * The bot's settings (Bot › Settings tab, the bot page's Workspace pill, the chief dock's link): the seven hub
  * rows, then Publish to Marketplace. Replaces the flat AgentDetailView list; every control it had lives on a page.
  * [openPage] opens straight on one page (the bot Memory tab's Files and Behavior tiles); with [onPageClosed] set,
  * leaving a page calls it instead of showing the hub rows.
@@ -300,7 +299,6 @@ internal fun BotSettingsHubView(
                             BotSettingsPage.Knowledge -> KnowledgePage(bot, nav)
                             BotSettingsPage.Limits -> LimitsPage(bot, abilities, signedIn, onSaved = { abilities = it }, onOpenQuietHours = host?.let { h -> { h.openSettingsPage("notifications") } })
                             BotSettingsPage.RunsOn -> RunsOnPage(bot, store, nav, host)
-                            BotSettingsPage.Look -> LookPage(bot, store, host)
                             BotSettingsPage.Memory -> Unit
                         }
                     }
@@ -805,7 +803,7 @@ private fun PermissionLevelRow(bot: BotRecord, state: BotLoad<BotAbilities>, onS
     ) { confirmAll = false; save(PermissionLevel.All) }
 }
 
-// MARK: - Knowledge, Runs on, Look
+// MARK: - Knowledge, Runs on
 
 @Composable
 private fun KnowledgePage(bot: BotRecord, nav: BotNavigator) {
@@ -821,17 +819,4 @@ private fun RunsOnPage(bot: BotRecord, store: BotModeStore, nav: BotNavigator, h
     RowGroup { BotModelRow(bot, host?.backend, nav, onChanged = { scope.launch { store.refreshAgents() } }, testTag = "agentModel", onOpenConnections = host?.openConnections) }
     SectionHeader("Sandbox")
     RowGroup { NavRow("The bot's own computer", DesignR.drawable.ph_desktop, null, "botSettingsComputer") { nav.open(BotRoute.Computer(bot.id)) } }
-}
-
-@Composable
-private fun LookPage(bot: BotRecord, store: BotModeStore, host: BotsHost?) {
-    val scope = rememberCoroutineScope()
-    var lookOpen by remember { mutableStateOf(false) }
-    var editOpen by remember { mutableStateOf(false) }
-    RowGroup(Modifier.padding(top = 8.dp)) {
-        if (host != null) NavRow("Background and look", DesignR.drawable.ph_paint_brush, bot.stageVariant, "botSettingsLook", last = !bot.isBot) { lookOpen = true }
-        if (bot.isBot) NavRow("Edit name, colour and job", DesignR.drawable.ph_pencil_simple, null, "agentEditLook") { editOpen = true }
-    }
-    if (lookOpen && host != null) host.lookSheet(bot, { scope.launch { store.refreshAgents() } }, { lookOpen = false })
-    if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host?.backend) { editOpen = false; scope.launch { store.refreshAgents() } }
 }

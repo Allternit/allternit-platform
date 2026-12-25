@@ -69,8 +69,6 @@ import com.allternit.core.auth.AllternitAuth
 import com.allternit.core.design.AllternitRadii
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.LocalLookChrome
-import com.allternit.core.design.LookPanelTab
-import com.allternit.core.design.LookPanelTarget
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.Haptics
@@ -250,7 +248,6 @@ internal fun ShellHome(
 ) {
     // "Run on my phone" (the old Home ⋯ item) lives under Home's Pages menu while no chat is open.
     var phoneArmed by remember { mutableStateOf(false) }
-    val look = LocalLookChrome.current
     // A1: Code's home title docks into this bar 12 dp after the ☰. The header and the Code home sit in different
     // subtrees, so both get this one lead state: the ☰ reports its edge, CodeHome's DockingBlockTitle reads it.
     val codeDockLead = remember { DockLeadState() }
@@ -285,11 +282,6 @@ internal fun ShellHome(
                             icon = com.allternit.core.design.R.drawable.ph_device_mobile, title = "Run on my phone", checked = phoneArmed,
                             testTag = "chatMenurunOnPhone",
                         ) { phoneArmed = !phoneArmed; dismiss() }
-                        // A new chat has no title menu, so the Look is here.
-                        MenuRow(icon = com.allternit.core.design.R.drawable.ph_paint_brush, title = "Wallpaper & look", testTag = "pagesMenuLook") {
-                            dismiss()
-                            look.openPanel(LookPanelTab.Wallpaper, LookPanelTarget.Screen)
-                        }
                     },
                 )
             },

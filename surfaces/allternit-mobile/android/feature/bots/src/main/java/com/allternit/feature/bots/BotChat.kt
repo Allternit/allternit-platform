@@ -145,7 +145,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     var detailsOpen by remember { mutableStateOf(false) }
     var environment by remember(sessionId) { mutableStateOf<com.allternit.feature.projects.ThreadEnvironment?>(null) }
     var editOpen by remember { mutableStateOf(false) }
-    var lookOpen by remember { mutableStateOf(false) }
+    val chrome = com.allternit.core.design.LocalLookChrome.current
     var deleteOpen by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var acting by remember { mutableStateOf(false) }
@@ -402,8 +402,11 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 NavRow("Details", DesignR.drawable.ph_info, null, "botMenuDetails", last = false) { menuOpen = false; detailsOpen = true }
             }
             NavRow(if (store.isPinned(bot.id)) "Unpin" else "Pin", com.allternit.core.design.R.drawable.ph_star, null, "botMenuPin", last = false) { store.togglePin(bot.id); menuOpen = false }
-            // Look (Shell IA M4): background colour + 22 looks, in the ⋯ menu (not a header button).
-            NavRow("Look", com.allternit.core.design.R.drawable.ph_paint_brush, null, "botMenuLook", last = false) { menuOpen = false; lookOpen = true }
+            // Name, picture, colours and wallpaper: the Customize sheet, on this bot.
+            NavRow("Customize", com.allternit.core.design.R.drawable.ph_paint_brush, null, "botMenuCustomize", last = false) {
+                menuOpen = false
+                chrome.openCustomize(com.allternit.core.design.CustomizeRequest(com.allternit.core.design.CustomizeTab.This, target = com.allternit.core.design.CustomizeTarget.Bot(bot.id)))
+            }
             NavRow("Edit bot", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "botMenuEdit", last = false) { menuOpen = false; editOpen = true }
             NavRow("Bot settings", com.allternit.core.design.R.drawable.ph_gear, null, "botMenuSettings", last = bot.isPrimaryTemplateBot) { menuOpen = false; deck = DeckTab.Bot } // the deck's Bot page, same as the bot chip (web: gear sets deck to Bot)
             if (!bot.isPrimaryTemplateBot) NavRow("Delete bot", DesignR.drawable.ph_trash, null, "botMenuDelete", destructive = true) { menuOpen = false; deleteOpen = true }
@@ -424,7 +427,6 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             onDismiss = { detailsOpen = false },
         )
     }
-    if (lookOpen) host.lookSheet(bot, { scope.launch { store.refreshAgents() } }, { lookOpen = false })
     if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host.backend) { editOpen = false; scope.launch { store.refreshAll() } }
     if (deleteOpen) ConfirmSheet(
         title = "Delete ${bot.displayName}?", message = "Its chats, routines and files go with it. This can't be undone.",

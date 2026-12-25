@@ -82,13 +82,10 @@ import com.allternit.feature.shell.backdrop.StageBackdrop
 import com.allternit.feature.bots.botsDrawerRail
 import com.allternit.feature.shell.backdrop.StageBackdrops
 import com.allternit.feature.shell.backdrop.StageBackdropStore
+import com.allternit.feature.shell.look.CustomizeSheet
 import com.allternit.feature.shell.look.LookBaseScreen
-import com.allternit.core.design.LookPanelTab
-import com.allternit.core.design.LookPanelTarget
 import com.allternit.feature.shell.look.LookHost
-import com.allternit.feature.shell.look.LookPanel
 import com.allternit.feature.shell.look.LookRuntime
-import com.allternit.feature.shell.look.LookSheet
 import com.allternit.feature.shell.look.LookWallpaper
 import com.allternit.feature.shell.look.PublishLookScreen
 import kotlinx.coroutines.flow.first
@@ -681,12 +678,6 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
                 openSessionId(id)
             },
             backdrop = { scopeId -> ProjectBackdrop(scopeId) },
-            backgroundEditor = { scopeId ->
-                LookPanel(
-                    LookScreen(LookSurface.Project, scopeId), bot = null, tab = LookPanelTab.Wallpaper,
-                    target = LookPanelTarget.Screen, onBotSaved = {}, onClose = null,
-                )
-            },
             // The no-computer card's Connect opens Computers, the same place ChatRuntime.onPair and Meetings go.
             onConnect = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
             openConnections = { settingsStart = "subscriptions"; page = ShellPage.Settings },
@@ -991,13 +982,6 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
         noComputer = { store.noComputer },
         openTerminal = { id -> openCodeTerminal(id) },
         backdrop = { bot -> com.allternit.feature.shell.backdrop.BotLookBackdrop(bot) },
-        // "Look" on a bot (its chat menu and settings): the Look sheet on that bot's own screen.
-        lookSheet = { bot, onSaved, onDismiss ->
-            LookSheet(
-                LookScreen(LookSurface.Bot, "bot:${bot.id}", listOf(bot.accentHex)), botsStore.bot(bot.id) ?: bot,
-                LookPanelTab.Wallpaper, LookPanelTarget.Screen, onBotSaved = onSaved, onDismiss = onDismiss,
-            )
-        },
         lookColorHex = { bot ->
             // The look's background colour as drawn (Look sheet draft, synced look, device fallback), for readable chat text.
             // The Look sets the theme and keeps its glass readable itself.
@@ -1100,7 +1084,7 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
             // reaches here and clears focus, which hides the keyboard.
             .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) },
     ) {
-        LookBaseScreen(lookScreenOf(mode, page, interpreting = interpretOpen))
+        LookBaseScreen(lookScreenOf(mode, page, interpreting = interpretOpen), lookTitleOf(mode, page), settings = page == ShellPage.Settings)
         LookWallpaper(Modifier.fillMaxSize())
         val widthDp = drawerWidth(maxWidth)
         val widthPx = with(density) { widthDp.toPx() }
@@ -1844,14 +1828,18 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
         // First-visit mode intros and the Bots arrivals (web W12/W13, iOS I12/I13).
         ModeIntroHost(mode, botsStore)
         ModeArrivals(mode, onBotsHome = page == ShellPage.Home, botsStore = botsStore)
-        // The Look sheet, asked for from Settings or a chat menu.
+        // Customize, asked for from Settings, a bot, a project or a group chat.
         val lookRuntime = remember { LookRuntime.get(context) }
-        lookRuntime.panel?.let { request ->
-            val screen = remember(request) { lookRuntime.screens.current }
-            val botId = screen.scope?.takeIf { it.startsWith("bot:") }?.removePrefix("bot:")
-            LookSheet(
-                screen, botId?.let { botsStore.bot(it) }, request.tab, request.target,
-                onBotSaved = { scope.launch { botsStore.refreshAgents() } }, onDismiss = { lookRuntime.panel = null },
+        lookRuntime.customize?.let { request ->
+            CustomizeSheet(
+                request, lookRuntime, botsStore, chatBackend, signedIn = account != null, mode = mode,
+                onArrange = {
+                    lookRuntime.customize = null
+                    if (page == ShellPage.Settings) page = ShellPage.Home
+                    com.allternit.feature.computer.DrawerArrange.asked = true
+                    setDrawer(true)
+                },
+                onDismiss = { lookRuntime.customize = null },
             )
         }
         // Shell IA D2-15i/16j: the Island strip under the status bar. A pending kernel approval wins (shown with or
@@ -1982,6 +1970,17 @@ private fun launchSection(tab: String): RailRow? {
             "mcp-apps", "mini-apps" -> RailRow("mcp-apps", "MCP Apps", DesignR.drawable.ph_squares_four)
             else -> null
         }
+}
+
+/** What a shell page is called in Customize's third tab. */
+private fun lookTitleOf(mode: ShellMode, page: ShellPage): String = when (page) {
+    is ShellPage.Section -> page.row.label
+    is ShellPage.Project -> "Project"
+    is ShellPage.Artifact -> "Artifact"
+    ShellPage.Settings -> "Settings"
+    ShellPage.AllChats -> "All chats"
+    ShellPage.Search -> "Search"
+    ShellPage.Home, is ShellPage.Chat -> mode.label
 }
 
 /**

@@ -8,8 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.allternit.core.auth.AllternitAuth
 import com.allternit.core.auth.AuthState
-import com.allternit.core.design.LookPanelTab
-import com.allternit.core.design.LookPanelTarget
+import com.allternit.core.design.CustomizeRequest
 import com.allternit.core.design.LookScreen
 import com.allternit.core.design.LookSurface
 import java.io.File
@@ -20,8 +19,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/** The panel as it was asked for. [LookPanelTarget.Screen] edits [LookScreens.current]. */
-internal data class LookPanelRequest(val tab: LookPanelTab, val target: LookPanelTarget)
+/** A screen and the name it goes by. */
+internal data class NamedScreen(val screen: LookScreen, val title: String)
 
 /** Which screen is on show: the latest one a page published, else the shell's own page. */
 internal class LookScreens {
@@ -30,7 +29,11 @@ internal class LookScreens {
     private val published = mutableStateListOf<Entry>()
     /** The shell's page, under anything a page publishes itself. */
     var base: LookScreen by mutableStateOf(LookScreen(LookSurface.Home, "view:home"))
+    var baseTitle: String by mutableStateOf("Home")
     val current: LookScreen get() = published.lastOrNull()?.screen ?: base
+    /** The screen Settings was opened over, while Settings is on show: Customize there is about that one. */
+    var behind: NamedScreen? by mutableStateOf(null)
+    val front: NamedScreen get() = behind ?: NamedScreen(current, baseTitle)
 
     /** Returns what takes the screen back. */
     fun publish(screen: LookScreen): () -> Unit {
@@ -40,7 +43,7 @@ internal class LookScreens {
     }
 }
 
-/** The one Look of this process: the store, its sync, the screen on show and the panel. */
+/** The one Look of this process: the store, its sync, the screen on show and the Customize sheet. */
 internal class LookRuntime private constructor(context: Context) {
     private val app = context.applicationContext
     private val oldPrefs = app.getSharedPreferences("allternit_shell", Context.MODE_PRIVATE)
@@ -63,9 +66,9 @@ internal class LookRuntime private constructor(context: Context) {
     val sync = LookSync(store, scope)
     val screens = LookScreens()
 
-    /** Set while the Look panel is open (the panel itself: step 15). */
-    var panel: LookPanelRequest? by mutableStateOf(null)
-    val openPanel: (LookPanelTab, LookPanelTarget) -> Unit = { tab, target -> panel = LookPanelRequest(tab, target) }
+    /** Set while the Customize sheet is open. */
+    var customize: CustomizeRequest? by mutableStateOf(null)
+    val openCustomize: (CustomizeRequest) -> Unit = { customize = it }
     val publish: (LookScreen) -> () -> Unit = screens::publish
 
     init {

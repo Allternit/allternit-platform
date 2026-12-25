@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -92,14 +93,14 @@ internal fun LookHost(content: @Composable () -> Unit) {
     val resolved by remember(runtime) { derivedStateOf { runtime.store.resolve(runtime.screens.current) } }
     val frame = remember(resolved, screen, savedDark, device) { lookFrame(resolved, screen, savedDark, device) }
     val chrome = remember(runtime, frame) {
-        if (frame == null) return@remember LookChrome(openPanel = runtime.openPanel, publish = runtime.publish)
+        if (frame == null) return@remember LookChrome(openCustomize = runtime.openCustomize, publish = runtime.publish)
         val logo = frame.resolved.look.logo
         LookChrome(
             active = true,
             glass = frame.frost.alpha,
             logo = LookLogo(logo.style, logo.color?.let { Color(parseHexInt(it)) }, logo.opacity / 100f),
             greeting = frame.resolved.look.greeting,
-            openPanel = runtime.openPanel,
+            openCustomize = runtime.openCustomize,
             publish = runtime.publish,
         )
     }
@@ -123,10 +124,16 @@ internal fun LookHost(content: @Composable () -> Unit) {
 
 /** The page the shell itself is on; whatever a page publishes goes over it. */
 @Composable
-internal fun LookBaseScreen(screen: LookScreen) {
+internal fun LookBaseScreen(screen: LookScreen, title: String, settings: Boolean) {
     val context = LocalContext.current
     val screens = remember { LookRuntime.get(context).screens }
-    SideEffect { if (screens.base != screen) screens.base = screen }
+    // Read while Settings is first composed: the page it covers has not taken its own screen back yet.
+    val behind = remember(settings) { if (settings) Snapshot.withoutReadObservation { screens.front } else null }
+    SideEffect {
+        if (screens.base != screen) screens.base = screen
+        if (screens.baseTitle != title) screens.baseTitle = title
+        if (screens.behind != behind) screens.behind = behind
+    }
 }
 
 /** Says [screen] is on show while this is composed. */

@@ -181,7 +181,7 @@ fun ProjectDetailScreen(
     store: ProjectsLibraryStore,
     look: Appearance?,
     nav: ProjectsNav,
-    onLookSaved: (Appearance) -> Unit,
+    onLookSaved: (Appearance?) -> Unit,
     onClose: () -> Unit,
 ) {
     val c = AllternitTheme.colors
@@ -195,7 +195,7 @@ fun ProjectDetailScreen(
     var pane by remember { mutableStateOf<DetailTab?>(null) }
     var added by remember(project.id) { mutableStateOf(loadAddedViews(context, project.id)) }
     var viewMenu by remember { mutableStateOf(false) }
-    var customizeOpen by remember { mutableStateOf(false) }
+    val openCustomize = rememberProjectCustomize(project, look, pad, onLookSaved)
     var detailsOpen by remember { mutableStateOf(false) }
     var padEditOpen by remember { mutableStateOf(false) }
     var memoryOpen by remember { mutableStateOf(false) }
@@ -281,12 +281,6 @@ fun ProjectDetailScreen(
         }
     }
 
-    if (customizeOpen && !confirmDelete) {
-        ProjectCustomizeScreen(project, look, pad, store, nav, onSaved = onLookSaved,
-            onDelete = { confirmDelete = true }, onClose = { customizeOpen = false })
-        return
-    }
-
     when (pane) {
         DetailTab.Delegate -> {
             val id = coordinatorId
@@ -344,8 +338,9 @@ fun ProjectDetailScreen(
                             }
                             Text(
                                 "Customize", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                                modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectCustomize").clickable { customizeOpen = true }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.clip(CircleShape).background(c.fillNeutral).testTag("projectCustomize").clickable(role = Role.Button, onClick = openCustomize).padding(horizontal = 14.dp, vertical = 12.dp),
                             )
+                            ProjectMenu(project, store, onDetails = { detailsOpen = true }, onDelete = { confirmDelete = true })
                         }
                         // Overview and Details always; Delegate and Board are views added with "+ Add view" (saved per project).
                         PillRow(listOf(DetailTab.Overview, DetailTab.Details) + added, tab, { it.label }, { "projectTab${it.name}" }) { t ->
@@ -550,6 +545,25 @@ fun ProjectDetailScreen(
     )
 }
 
+/** What is done to the project itself: its settings, archive and delete. How it looks is in Customize. */
+@Composable
+private fun ProjectMenu(project: LibraryProject, store: ProjectsLibraryStore, onDetails: () -> Unit, onDelete: () -> Unit) {
+    val c = AllternitTheme.colors
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        LibraryIconButton(DesignR.drawable.ph_dots_three, "Project menu", "projectMenu") { open = true }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary, shape = RoundedCornerShape(16.dp)) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Project settings", color = c.textPrimary) }, onClick = { open = false; onDetails() }, modifier = Modifier.testTag("projectMenuDetails"))
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(if (project.isArchived) "Unarchive" else "Archive", color = c.textPrimary) },
+                onClick = { open = false; scope.launch { store.setArchived(project, !project.isArchived) } }, modifier = Modifier.testTag("projectMenuArchive"),
+            )
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Delete project", color = AllternitStatic.StatusError) }, onClick = { open = false; onDelete() }, modifier = Modifier.testTag("projectMenuDelete"))
+        }
+    }
+}
+
 @Composable
 private fun ThreadRow(title: String, meta: String, tag: String, onClick: () -> Unit) {
     val c = AllternitTheme.colors
@@ -607,18 +621,12 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
     val pad = remember(project.id, com.allternit.feature.artifacts.WorkspaceRuntime.accountKey, com.allternit.feature.artifacts.WorkspaceRuntime.selection) { ProjectPadStore(context, ProjectPadStore.scope(project.mode, project.nativeId), project.mode) }
     var look by remember(project.id) { mutableStateOf<Appearance?>(null) }
     var threadsTab by remember(project.id) { mutableStateOf(false) }
-    var customize by remember { mutableStateOf(false) }
+    var detailsOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pad) { pad.load(); look = AppearanceClient.get(project.mode, project.nativeId) }
-    if (customize) {
-        ProjectCustomizeScreen(project, look, pad, store, nav, onSaved = { look = it },
-            onDelete = { confirmDelete = true }, onClose = { customize = false })
-        if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete project?") }, text = { Text(error ?: "Supported runtimes retain deleted projects for 30 days. Older runtimes may delete permanently.") },
-            confirmButton = { com.allternit.core.design.HoldDeleteButton(onClick = { scope.launch { store.delete(project).onSuccess { onClose() }.onFailure { error = it.message ?: "Could not delete the project. Try again." } } }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
-        return
-    }
+    val openCustomize = rememberProjectCustomize(project, look, pad) { look = it }
+    var padEditOpen by remember { mutableStateOf(false) }
     var folderOpen by remember { mutableStateOf(asksForFolder && project.directory == null) }
     var starting by remember { mutableStateOf(false) }
     var statusOpen by remember { mutableStateOf(false) }
@@ -686,7 +694,10 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                         starting = false
                     }
                 }
-                TextButton(onClick = { customize = true }) { Text("Customize") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = openCustomize, modifier = Modifier.testTag("projectCustomize")) { Text("Customize") }
+                    ProjectMenu(project, store, onDetails = { detailsOpen = true }, onDelete = { confirmDelete = true })
+                }
                 PillRow(listOf("al", "pad", "threads"), if (threadsTab) "threads" else if (pad.pad.view == "al") "al" else "pad",
                     { if (it == "threads") "Threads · ${serverThreads.count { t -> t.waitingOnYou }}" else if (it == "al") "Al" else "Pad" }, { "codeProjectH2$it" }) { selected ->
                     threadsTab = selected == "threads"
@@ -695,7 +706,7 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
                 com.allternit.feature.artifacts.DriveMountEntry("project", project.canonicalProjectId)
                 if (!threadsTab && pad.pad.view != "al") ProjectPadCard(project.title, project.mode, pad, hexColor(look?.color),
                     PadBoardData(sessions, emptyList(), 0, ProjectBoardData(status, sessions.map { BoardWork(it.id, it.name, "queued", it.updatedAt) }, emptyList()), onOpenStatus = { statusOpen = true }),
-                    onEdit = { customize = true }, onOpenThread = { id -> nav.openSession(id, sessions.firstOrNull { it.id == id }?.originSurface ?: "code") })
+                    onEdit = { padEditOpen = true }, onOpenThread = { id -> nav.openSession(id, sessions.firstOrNull { it.id == id }?.originSurface ?: "code") })
                 if (!threadsTab && pad.pad.view == "al") {
                 LibraryRowButton("Status · ${status?.stateLabel ?: "Open project status"}", DesignR.drawable.ph_list_checks, "codeProjectAlStatus") { statusOpen = true }
                 ProjectConversation(messages, serverThreads) { thread ->
@@ -734,6 +745,11 @@ fun CodeProjectDetailScreen(initial: LibraryProject, store: ProjectsLibraryStore
         }
     }
     if (statusOpen) ProjectStatusSheet(status, onDismiss = { statusOpen = false })
+    if (detailsOpen) ProjectDetailsSheet(project, look, store, onDismiss = { detailsOpen = false })
+    if (padEditOpen) PadEditSheet(pad, onDismiss = { padEditOpen = false })
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete project?") }, text = { Text(error ?: "Supported runtimes retain deleted projects for 30 days. Older runtimes may delete permanently.") },
+        confirmButton = { com.allternit.core.design.HoldDeleteButton(onClick = { scope.launch { store.delete(project).onSuccess { onClose() }.onFailure { error = it.message ?: "Could not delete the project. Try again." } } }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
     if (folderOpen) {
         // iOS ProjectFolderPickerSheet: browse the computer's folders (or type a full path).
         ProjectFolderPickerSheet(project.title, nav.runtimeGet, onPick = { picked ->

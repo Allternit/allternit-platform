@@ -16,11 +16,11 @@ import com.allternit.core.design.LookScreen
 import com.allternit.core.design.LookSurface
 import com.allternit.feature.bots.BotAccentPalette
 import com.allternit.feature.bots.BotRecord
+import com.allternit.feature.bots.BotSaves
 import com.allternit.feature.bots.BotsApi
 import com.allternit.feature.bots.BotsResult
 import com.allternit.feature.shell.look.PublishLookScreen
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
@@ -41,8 +41,12 @@ internal object BotLookStore {
     private fun colorKey(botId: String) = "appearance.stageColor.for.bot:$botId"
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("allternit_shell", Context.MODE_PRIVATE)
 
-    fun setDraft(botId: String, look: BotStageLook) { drafts[botId] = look }
-    fun clearDraft(botId: String) { drafts.remove(botId) }
+    /** Bots whose look is being taken off. */
+    private val cleared = mutableStateMapOf<String, Boolean>()
+
+    fun setDraft(botId: String, look: BotStageLook) { cleared.remove(botId); drafts[botId] = look }
+    fun showNone(botId: String) { drafts.remove(botId); cleared[botId] = true }
+    fun clearDraft(botId: String) { drafts.remove(botId); cleared.remove(botId) }
 
     private fun localColor(context: Context, botId: String): String? {
         localColors[botId]?.let { return it.ifEmpty { null } }
@@ -53,14 +57,14 @@ internal object BotLookStore {
 
     fun resolve(context: Context, backdrops: StageBackdropStore, bot: BotRecord): BotStageLook {
         drafts[bot.id]?.let { return it }
-        val synced = bot.stageVariant
+        val synced = bot.stageVariant.takeIf { cleared[bot.id] != true }
         if (synced != null && StageBackdrops.isVariant(synced)) return BotStageLook(synced, BotAccentPalette.normalize(bot.stageColor))
         return BotStageLook(backdrops.variantFor(BackdropSurface.Bot, BackdropScope.bot(bot.id)), localColor(context, bot.id))
     }
 
     /** The bot's own look for the Look panel: the open draft, else the synced `botProfile.stage`; null while it has neither. */
     fun stage(bot: BotRecord): BotStageLook? =
-        drafts[bot.id] ?: bot.stageVariant?.takeIf { StageBackdrops.isVariant(it) }?.let { BotStageLook(it, BotAccentPalette.normalize(bot.stageColor)) }
+        drafts[bot.id] ?: bot.stageVariant?.takeIf { cleared[bot.id] != true && StageBackdrops.isVariant(it) }?.let { BotStageLook(it, BotAccentPalette.normalize(bot.stageColor)) }
 
     enum class SaveResult { Synced, DeviceOnly }
 
@@ -71,14 +75,12 @@ internal object BotLookStore {
      */
     suspend fun saveStage(bot: BotRecord, look: BotStageLook?): SaveResult {
         try {
-            val base = bot.profile ?: JsonObject(mapOf("displayName" to JsonPrimitive(bot.displayName)))
             val stage = if (look == null) JsonNull else buildJsonObject {
                 put("variant", JsonPrimitive(look.variant))
                 put("color", look.color?.let { JsonPrimitive(it) } ?: JsonNull)
             }
-            val profile = JsonObject(base + ("stage" to stage))
-            val body = JsonObject(mapOf("bot_profile" to profile, "config" to JsonObject(bot.config + ("botProfile" to profile))))
-            if (BotsApi.updateAgent(bot.id, body) is BotsResult.Failed) return SaveResult.DeviceOnly
+            // In turn with the bot's name and colours, so neither save drops the other.
+            if (BotSaves.profile(bot.id, mapOf("stage" to stage)) is BotsResult.Failed) return SaveResult.DeviceOnly
             if (look == null) return SaveResult.Synced
             // GAP (backend): until platform #3760 is live the saved profile comes back without `stage`.
             val fresh = when (val r = BotsApi.getAgent(bot.id)) { is BotsResult.Ok -> r.value; is BotsResult.Failed -> null }

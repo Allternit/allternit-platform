@@ -25,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +71,6 @@ import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -193,7 +191,9 @@ class ProjectPadStore(private val context: Context, private val scope: String, p
     private val owner = com.allternit.feature.artifacts.WorkspaceRuntime.accountKey
     private val selection = com.allternit.feature.artifacts.WorkspaceRuntime.selection
     private val accountEpoch = com.allternit.core.api.DeletionReceipts.epoch()
-    private var runtimeId: String? = null
+    private var runtimeId: String? by mutableStateOf(null)
+    /** A change can be kept: someone is signed in and this pad's computer is known. */
+    val canEdit: Boolean get() = !signedOut && runtimeId != null && currentContext()
     private val prefs get() = context.getSharedPreferences("allternit_pads", Context.MODE_PRIVATE)
     private val legacyKey get() = "allternit.pad.v1.$scope"
     private val localKey get() = "allternit.pad.v2.${owner.orEmpty()}.${runtimeId.orEmpty()}.$scope"
@@ -514,46 +514,22 @@ private fun AddLinkRow(full: Boolean, buttonTitle: String = "Add link", nameLabe
     }
 }
 
-// MARK: - Pad edit sheet (iOS PadEditSheet)
+// MARK: - Pad edit sheet: the order and size of the tiles (iOS PadEditSheet). The rest is in Customize.
 
 @Composable
-fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit, section: String? = null, fullScreen: Boolean = false) {
+fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    var confirmTemplate by remember { mutableStateOf<PadTemplate?>(null) }
-    // iOS PadTemplatesStore: "Your templates" (the account's saved pads, cloud-api account/pad-templates).
-    val yours = remember { PadTemplatesClient() }
-    var naming by remember { mutableStateOf(false) }
-    var templateName by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { if (!yours.loaded) yours.load() }
     val pad = store.pad
-    ProjectEditorFrame(
-        fullScreen = fullScreen,
-        title = section ?: if (pad.isStyle) "Choose a pad" else "Edit pad", testTag = "padEditSheet", onDismiss = onDismiss,
+    LibrarySheet(
+        "Edit tiles", "padEditSheet", onDismiss = onDismiss,
         trailing = LibrarySheetAction("Done", bold = true, testTag = "padEditDone", onClick = onDismiss),
     ) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (section == null || section == "Styles") {
-                FilterLabel("Styles")
-                (listOf("pad" to "Free pad") + projectStyles.map { it.id to it.name }).forEach { (id, name) ->
-                    TextButton(onClick = { store.save(store.pad.copy(layout = id), scope) }) {
-                        Text(if (pad.layout == id) "$name ✓" else name)
-                    }
-                }
-            }
-            if ((section == null || section == "Tiles") && pad.isStyle) {
-                FilterLabel("Style tiles")
-                PadTileId.entries.filter { it.style }.forEach { tile ->
-                    val hidden = (pad.extra["hidden"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                    TextButton(onClick = {
-                        val next = if (tile.raw in hidden) hidden - tile.raw else hidden + tile.raw
-                        store.save(pad.copy(extra = JsonObject(pad.extra + ("hidden" to buildJsonArray { next.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }))), scope)
-                    }) { Text("${tile.title}: ${if (tile.raw in hidden) "Hidden" else "Visible"}") }
-                }
-                TextButton(onClick = { store.save(pad.copy(layout = "pad"), scope) }) { Text("Edit free pad tiles") }
-            }
-            if ((section == null || section == "Tiles") && !pad.isStyle) {
-                FilterLabel("Tiles")
+            if (pad.isStyle) {
+                Text("This page style places its tiles itself. Choose which ones show in Customize.", color = c.textSecondary, fontSize = 14.sp)
+                TextButton(onClick = { store.save(pad.copy(layout = "pad"), scope) }) { Text("Go back to the free pad") }
+            } else {
                 pad.tiles.forEachIndexed { i, tile ->
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(10.dp).testTag("padEditTile${tile.id.raw}")) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -576,96 +552,12 @@ fun PadEditSheet(store: ProjectPadStore, onDismiss: () -> Unit, section: String?
                         }
                     }
                 }
-                Text("Up to 24 tiles.", color = c.textTertiary, fontSize = 12.sp)
-            }
-            if (section == null || section == "Colors") {
-            FilterLabel("Colors")
-            padColorSets.forEach { (id, v) ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable { store.save(pad.copy(colors = id), scope) }.padding(horizontal = 8.dp).testTag("padColors$id"),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(Modifier.size(16.dp).clip(CircleShape).background(v.second))
-                    Text(v.first, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    if (pad.colors == id) Icon(painterResource(DesignR.drawable.ph_check), "Selected", tint = c.textPrimary, modifier = Modifier.size(16.dp))
-                }
-            }
-            // iOS "Your colors": `#main,#accent`.
-            val own = pad.colors.split(",").takeIf { it.size == 2 && it.all { h -> h.startsWith("#") } }
-            Text("Your colors", color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
-            ColorWellRow("Main", own?.get(0) ?: "#C8451F", "padColorMain") { hex -> store.save(store.pad.copy(colors = "$hex,${own?.get(1) ?: "#2F54EB"}"), scope) }
-            ColorWellRow("Accent", own?.get(1) ?: "#2F54EB", "padColorAccent") { hex -> store.save(store.pad.copy(colors = "${own?.get(0) ?: "#C8451F"},$hex"), scope) }
-            }
-            if (section == null || section == "Templates") {
-            FilterLabel("Starter templates")
-            builtInPadTemplates.forEach { tpl ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).clickable { if (pad.template != tpl.id) confirmTemplate = tpl }.padding(horizontal = 8.dp).testTag("padTemplate${tpl.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tpl.name, color = c.textPrimary, fontSize = 15.sp)
-                        Text(tpl.blurb, color = c.textSecondary, fontSize = 12.sp)
-                    }
-                    if (pad.template == tpl.id) Text("In use", color = c.textTertiary, fontSize = 12.sp)
-                }
-            }
-            FilterLabel("Your templates")
-            when {
-                yours.loading -> Text("Loading your templates", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, top = 6.dp).testTag("padYourTemplatesLoading"))
-                yours.error != null -> Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(yours.error ?: "", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { scope.launch { yours.load() } }, modifier = Modifier.testTag("padYourTemplatesRetry")) { Text("Retry") }
-                }
-                yours.templates.isEmpty() -> Text("Templates you save show here.", color = c.textTertiary, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
-                else -> yours.templates.forEach { tpl ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).clickable { if (pad.template != tpl.id) confirmTemplate = tpl }.padding(horizontal = 8.dp).testTag("padTemplate${tpl.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(tpl.name, color = c.textPrimary, fontSize = 15.sp)
-                            if (tpl.blurb.isNotEmpty()) Text(tpl.blurb, color = c.textSecondary, fontSize = 12.sp)
-                        }
-                        if (pad.template == tpl.id) Text("In use", color = c.textTertiary, fontSize = 12.sp)
-                    }
-                }
-            }
-            TextButton(
-                onClick = { templateName = ""; naming = true },
-                enabled = yours.loaded && !yours.saving && pad.tiles.isNotEmpty(),
-                modifier = Modifier.testTag("padSaveTemplate"),
-            ) { Text(if (yours.saving) "Saving…" else "Save as template") }
-            yours.message?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp)) }
+                Text("Up to 24 tiles. Templates, styles and colours are in Customize.", color = c.textTertiary, fontSize = 12.sp)
             }
             (store.status ?: store.error)?.let { Text(it, color = c.textTertiary, fontSize = 12.sp, softWrap = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) }
         }
     }
-    if (naming) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { naming = false },
-        title = { Text("Save as template") },
-        text = {
-            androidx.compose.material3.OutlinedTextField(templateName, { templateName = it.take(60) }, singleLine = true, placeholder = { Text("Template name") }, modifier = Modifier.testTag("padTemplateName"))
-        },
-        confirmButton = {
-            TextButton(enabled = templateName.isNotBlank(), onClick = {
-                naming = false
-                scope.launch { yours.save(templateName.trim(), store.pad.tiles, store.pad.actions) }
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
-    )
-    confirmTemplate?.let { tpl ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmTemplate = null },
-            title = { Text("Use ${tpl.name}?") },
-            text = { Text("Replaces the tiles. Notes, links and the checklist stay.") },
-            confirmButton = { TextButton(onClick = { store.save(store.pad.copy(layout = "pad", template = tpl.id, tiles = tpl.tiles, actions = tpl.actions.ifEmpty { store.pad.actions }, extra = JsonObject(store.pad.extra - "hidden")), scope); confirmTemplate = null }) { Text("Replace tiles") } },
-            dismissButton = { TextButton(onClick = { confirmTemplate = null }) { Text("Cancel") } },
-        )
-    }
 }
-
 
 /**
  * The account's saved pad templates (iOS PadTemplatesClient + PadTemplatesStore):

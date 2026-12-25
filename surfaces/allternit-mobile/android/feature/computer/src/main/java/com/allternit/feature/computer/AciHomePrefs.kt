@@ -21,7 +21,7 @@ import kotlinx.serialization.json.put
  * (feature/shell ModeHubSpec.kt ShellIA.Keys / aciViewIds / aciDefault*, web src/shell/rail/rail-model.ts):
  *   allternit:aci:views    {"order":[…],"hidden":[…],"big":[…],"bottom":[…]}  (bottom: only while a tab sits there)
  *   allternit:aci:layout   "list" | "grid" | "deck"
- *   allternit:aci:widgets  ["computers","needs-you","next-task"]  (ids: computers, needs-you, usage, next-task)
+ *   allternit:aci:widgets  ["computers","needs-you"]  (ids: computers, needs-you, usage, next-task)
  *   allternit:aci:dock     ["browser","computers","projects","automation","artifacts","files","catalog"] (D2-10a, web #1683, iOS #3774)
  * Kept here, not in feature:shell, because feature:shell depends on feature:computer; the ACI home (this module) and
  * the drawer's ACI list (feature:shell) both read and write [AciViewsStore].
@@ -37,7 +37,8 @@ object AciViews {
         "files", "freeweights", "extensions", "teach", "meetings", "phones",
     )
     val defaultBig: List<String> = listOf("browser", "computers")
-    val defaultWidgets: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_NEXT_TASK)
+    /** On a phone Next task starts off. */
+    val defaultWidgets: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU)
     /** Every widget id the shared key may hold, in console order (iOS ACIHomeStore.widgetIds). */
     val widgetIds: List<String> = listOf(WIDGET_COMPUTERS, WIDGET_NEEDS_YOU, WIDGET_USAGE, WIDGET_NEXT_TASK)
     /** The widgets this build draws on the home. */

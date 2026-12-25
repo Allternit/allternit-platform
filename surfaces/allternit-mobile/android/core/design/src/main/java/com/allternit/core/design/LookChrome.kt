@@ -29,8 +29,32 @@ enum class LookLogoStyle(val raw: String) {
 @Immutable
 data class LookLogo(val style: LookLogoStyle = LookLogoStyle.Original, val color: Color? = null, val opacity: Float = 1f)
 
+/** The parts of a look in the Customize sheet. */
 enum class LookPanelTab { Wallpaper, Glass, Logo }
-enum class LookPanelTarget { All, Screen }
+
+/** The Customize sheet's tabs (allternit-ai CustomizeTab `look`, `sidebar`, `this`). */
+enum class CustomizeTab { Look, Sidebar, This }
+
+/** What the third tab is about (allternit-ai CustomizeTarget). [scope] is its key in the Look document. */
+@Immutable
+sealed interface CustomizeTarget {
+    val scope: String
+
+    data class Screen(val screen: LookScreen, override val scope: String, val title: String) : CustomizeTarget
+    data class Bot(val botId: String) : CustomizeTarget { override val scope get() = "bot:$botId" }
+    data class Group(val groupId: String) : CustomizeTarget { override val scope get() = "group:$groupId" }
+    /** [mode] as the project's saved look names it (`cowork` is a Chat project). */
+    data class Project(val mode: String, val projectId: String, val title: String) : CustomizeTarget { override val scope get() = "project:$mode:$projectId" }
+    data object Aci : CustomizeTarget { override val scope get() = "view:aci-home" }
+}
+
+/** How the Customize sheet opens. [target] null: the screen in front. */
+@Immutable
+data class CustomizeRequest(
+    val tab: CustomizeTab = CustomizeTab.Look,
+    val section: LookPanelTab = LookPanelTab.Wallpaper,
+    val target: CustomizeTarget? = null,
+)
 
 /**
  * A screen as it publishes itself.
@@ -57,7 +81,7 @@ data class LookScreen(
  * [active]: the Look draws the wallpaper here, so a screen must hide its own backdrop.
  * [glass]: how solid each part's veil is, 0-1. A part that is not listed is solid.
  * [greeting]: the person's own greeting; empty keeps the normal one.
- * [openPanel] opens the Look panel.
+ * [openCustomize] opens the Customize sheet.
  * [publish] says which screen is on show and returns what takes it back:
  * `DisposableEffect(screen) { val undo = look.publish(screen); onDispose { undo() } }`
  */
@@ -67,7 +91,7 @@ data class LookChrome(
     val glass: Map<LookPart, Float> = emptyMap(),
     val logo: LookLogo = LookLogo(),
     val greeting: String = "",
-    val openPanel: (LookPanelTab, LookPanelTarget) -> Unit = { _, _ -> },
+    val openCustomize: (CustomizeRequest) -> Unit = {},
     val publish: (LookScreen) -> () -> Unit = { {} },
 ) {
     /** The fill of a part: [solid] made see-through, or [solid] itself while the Look is off. */

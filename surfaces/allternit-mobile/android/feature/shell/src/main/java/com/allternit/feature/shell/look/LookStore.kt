@@ -63,6 +63,15 @@ internal class LookStore(
 
     fun resolve(screen: LookScreen): ResolvedLook = resolveLook(doc, screen, legacy())
 
+    /** Whether the wallpaper [resolve] gives this screen is its own, in the same order: its entry, the bot's, the old device key. */
+    fun hasOwnWallpaper(scope: String, botVariant: String?): Boolean {
+        val saved = doc.screens[scope]?.get("wallpaper") as? JsonObject
+        if (!saved.isNullOrEmpty() || botVariant != null) return true
+        if (saved != null) return false
+        val old = legacy()
+        return LegacyLook.variant(old, scope) != null || LegacyLook.color(old, scope) != null
+    }
+
     /** Say who is signed in (null: nobody). Runs the owner check before any reader sees the look. */
     fun setUser(id: String?) {
         val next = User.Known(id)

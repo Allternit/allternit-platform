@@ -39,7 +39,7 @@ class AciHomePrefsTest {
         assertEquals(listOf("files", "browser"), s.dock)
         // The home shows every widget that is on, in console order.
         assertEquals(listOf("usage", "next-task"), s.homeWidgets)
-        assertEquals(listOf("computers", "needs-you", "next-task"), AciViewsState().homeWidgets)
+        assertEquals(listOf("computers", "needs-you"), AciViewsState().homeWidgets)
         assertEquals(listOf("browser"), s.copy(hidden = listOf("files")).dockPins)
     }
 

@@ -722,7 +722,6 @@ fun CodeSessionBar(
     onTerminal: () -> Unit,
 ) {
     val c = AllternitTheme.colors
-    val look = com.allternit.core.design.LocalLookChrome.current
     val view = androidx.compose.ui.platform.LocalView.current
     val scope = rememberCoroutineScope()
     var jumpOpen by remember { mutableStateOf(false) }
@@ -773,7 +772,6 @@ fun CodeSessionBar(
                     androidx.compose.material3.DropdownMenuItem(text = { Text(if (actions.pinned) "Unpin" else "Pin") }, onClick = { jumpOpen = false; actions.onTogglePin() }, modifier = Modifier.testTag("codeSessionPin"))
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Rename") }, onClick = { jumpOpen = false; renaming = true }, modifier = Modifier.testTag("codeSessionRename"))
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Fork") }, onClick = { jumpOpen = false; scope.launch { error = actions.onFork() } }, modifier = Modifier.testTag("codeSessionFork"))
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Wallpaper & look") }, onClick = { jumpOpen = false; look.openPanel(com.allternit.core.design.LookPanelTab.Wallpaper, com.allternit.core.design.LookPanelTarget.Screen) }, modifier = Modifier.testTag("codeSessionLook"))
                     androidx.compose.material3.DropdownMenuItem(text = { Text("View: Terminal") }, onClick = { jumpOpen = false; onTerminal() }, modifier = Modifier.testTag("codeSessionViewTerminal"))
                     actions.onArchive?.let { archive ->
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Archive") }, onClick = { jumpOpen = false; scope.launch { error = archive() } }, modifier = Modifier.testTag("codeSessionArchive"))
