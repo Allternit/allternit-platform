@@ -55,3 +55,95 @@ describe("outlook mail actions", () => {
     expect(requests).toHaveLength(0);
   });
 });
+
+describe("outlook attachments", () => {
+  const mb = 1024 * 1024;
+  const file = (size: number) => ({
+    filename: "plan.pdf",
+    contentType: "application/pdf",
+    contentBase64: Buffer.alloc(size, 1).toString("base64"),
+  });
+  const mail = { toRecipients: [{ address: "ada@example.test" }], subject: "Plan", body: "Hi" };
+
+  // Graph and its upload host. `fail` answers the matching call with an error.
+  function server(fail?: { path: RegExp; status: number }, uploadUrl = "https://outlook.office.com/upload/1") {
+    const calls: Array<{ name: string; headers: Record<string, string>; size: number }> = [];
+    const fetcher = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      const name = `${init.method ?? "GET"} ${url.pathname}`;
+      const size = init.body ? Buffer.from(init.body as string).length : 0;
+      calls.push({ name, headers: init.headers as Record<string, string>, size });
+      if (fail?.path.test(name)) {
+        return new Response(JSON.stringify({ error: { code: "x", message: "synthetic" } }), { status: fail.status });
+      }
+      if (name.endsWith("/createUploadSession")) return Response.json({ uploadUrl });
+      if (name.endsWith("/$value")) return new Response("hello");
+      if (name === "GET /v1.0/me/messages/m1/attachments/a1") {
+        return Response.json({
+          "@odata.type": "#microsoft.graph.fileAttachment",
+          id: "a1",
+          name: "note.txt",
+          contentType: "text/plain",
+          size: 200,
+        });
+      }
+      return Response.json({ id: "draft-1" });
+    }) as typeof fetch;
+    return { calls, names: () => calls.map((call) => call.name), deps: { accessToken: "synthetic", fetcher } };
+  }
+
+  it("sends small files in one request", async () => {
+    const { names, deps } = server();
+    await outlookActionHandlers.send_email({ ...mail, attachments: [file(1000)] }, deps);
+    expect(names()).toEqual(["POST /v1.0/me/sendMail"]);
+  });
+
+  it("sends large files through a draft, without the token on the upload address", async () => {
+    const { calls, names, deps } = server();
+    await outlookActionHandlers.send_email({ ...mail, attachments: [file(1000), file(7 * mb)] }, deps);
+    expect(names()).toEqual([
+      "POST /v1.0/me/messages",
+      "POST /v1.0/me/messages/draft-1/attachments",
+      "POST /v1.0/me/messages/draft-1/attachments/createUploadSession",
+      "PUT /upload/1",
+      "PUT /upload/1",
+      "PUT /upload/1",
+      "POST /v1.0/me/messages/draft-1/send",
+    ]);
+    const puts = calls.filter((call) => call.name.startsWith("PUT"));
+    expect(puts.map((put) => put.headers["content-range"])).toEqual([
+      `bytes 0-${3 * mb - 1}/${7 * mb}`,
+      `bytes ${3 * mb}-${6 * mb - 1}/${7 * mb}`,
+      `bytes ${6 * mb}-${7 * mb - 1}/${7 * mb}`,
+    ]);
+    expect(puts.every((put) => !("authorization" in put.headers))).toBe(true);
+  });
+
+  it.each([
+    ["the upload fails", { path: /^PUT/, status: 503 }, undefined],
+    ["the upload address is not Microsoft's", undefined, "https://example.test/upload"],
+  ])("sends nothing and removes the draft when %s", async (_name, fail, uploadUrl) => {
+    const { names, deps } = server(fail, uploadUrl);
+    await expect(
+      outlookActionHandlers.send_email({ ...mail, attachments: [file(4 * mb)] }, deps),
+    ).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Nothing was sent.") });
+    expect(names()).not.toContain("POST /v1.0/me/messages/draft-1/send");
+    expect(names().some((name) => name.includes("example.test"))).toBe(false);
+    expect(names().at(-1)).toBe("DELETE /v1.0/me/messages/draft-1");
+  });
+
+  it("keeps the draft when the send itself may have gone out", async () => {
+    const { names, deps } = server({ path: /\/send$/, status: 503 });
+    await expect(
+      outlookActionHandlers.send_email({ ...mail, attachments: [file(4 * mb)] }, deps),
+    ).rejects.toThrow();
+    expect(names().at(-1)).toBe("POST /v1.0/me/messages/draft-1/send");
+  });
+
+  it("downloads a file with reads only", async () => {
+    const { names, deps } = server();
+    const result = await outlookActionHandlers.get_attachment({ messageId: "m1", attachmentId: "a1" }, deps);
+    expect(result).toEqual({ filename: "note.txt", contentType: "text/plain", size: 5, contentBase64: "aGVsbG8=" });
+    expect(names().every((name) => name.startsWith("GET "))).toBe(true);
+  });
+});

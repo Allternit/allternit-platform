@@ -2,6 +2,7 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
+import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
 import {
   outlookCalendarScopes,
   outlookProviderScopes,
@@ -244,6 +245,46 @@ const actions: OutlookActionSource[] = [
     outlookMessage,
   ),
   action(
+    "list_attachments",
+    "List the attachments of an Outlook message, without their content.",
+    outlookReadScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input({ messageId }, ["messageId"]),
+    s.object(
+      {
+        attachments: s.array(
+          s.object(
+            {
+              attachmentId: nonEmptyString("Attachment ID for get_attachment."),
+              filename: s.string({ description: "File name." }),
+              contentType: s.string({ description: "MIME type." }),
+              size: s.integer({ description: "Size in bytes as Outlook stores it, slightly over the file's own size." }),
+              isInline: s.boolean({ description: "Whether the file is shown inside the message body." }),
+              downloadable: s.boolean({ description: "False for cloud links and attached Outlook items." }),
+            },
+            {
+              required: ["attachmentId", "filename", "contentType", "size", "isInline", "downloadable"],
+              description: "An attachment.",
+            },
+          ),
+          { description: "Attachments of the message." },
+        ),
+      },
+      { required: ["attachments"], description: "Outlook attachment list." },
+    ),
+  ),
+  action(
+    "get_attachment",
+    "Download one file attached to an Outlook message, up to 25 MB.",
+    outlookReadScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input({ messageId, attachmentId: nonEmptyString("attachmentId from list_attachments.") }, [
+      "messageId",
+      "attachmentId",
+    ]),
+    mailAttachmentOutput,
+  ),
+  action(
     "move_message",
     "Move an Outlook message to another folder, such as archive, inbox or deleteditems. The moved message gets a new id, which is returned.",
     outlookWriteScopes,
@@ -317,6 +358,7 @@ const actions: OutlookActionSource[] = [
     input(
       {
         ...messageWriteFields,
+        attachments: mailAttachmentsInput,
         saveToSentItems: s.boolean({ description: "Whether to save the sent message in Sent Items." }),
       },
       ["subject", "body"],
@@ -337,6 +379,7 @@ const actions: OutlookActionSource[] = [
         toRecipients: recipientList("Additional primary recipients for the reply."),
         ccRecipients: recipientList("Additional Cc recipients for the reply."),
         bccRecipients: recipientList("Additional Bcc recipients for the reply."),
+        attachments: mailAttachmentsInput,
       },
       ["messageId"],
     ),

@@ -13,7 +13,7 @@ import {
   outsideReadScope,
   runReadGuarded,
 } from "../../core/read-guard.ts";
-import { summarizeForRunLog } from "./run-log-summary.ts";
+import { summarizeInputForRunLog } from "./run-log-summary.ts";
 
 export interface ActionRunnerOptions {
   catalog: CatalogStore;
@@ -114,7 +114,7 @@ export class ActionRunner {
       durationMs: completedAtMs - startedAtMs,
       ok: result.ok,
       connectionProfile: connection?.profile,
-      inputSummary: summarizeForRunLog(input.input),
+      inputSummary: summarizeInputForRunLog(action.service, input.input),
       errorCode: result.error?.code,
       errorMessage: result.error?.message,
     });

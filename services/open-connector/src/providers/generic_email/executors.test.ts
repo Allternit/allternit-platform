@@ -340,3 +340,56 @@ describe("generic_email read and reply", () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe("generic_email attachments", () => {
+  const note = { filename: "note.txt", contentType: "text/plain", contentBase64: "aGVsbG8=" };
+
+  it("sends files as content, never as a path", async () => {
+    const result = await run("send_message", {
+      to: ["ada@example.test"],
+      subject: "Lunch",
+      text: "Hi",
+      attachments: [note],
+    });
+    expect(result.ok).toBe(true);
+    expect(sent[0].attachments).toEqual([
+      { filename: "note.txt", contentType: "text/plain", content: Buffer.from("hello") },
+    ]);
+  });
+
+  it("sends nothing when a file is not valid", async () => {
+    const result = await run("reply_to_message", { id: "7", text: "Yes", attachments: [{ ...note, filename: "a/b" }] });
+    expect(result.ok).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("downloads a file by the id get_message gives", async () => {
+    folders.INBOX.set(8, {
+      messageId: "<eight@example.test>",
+      flags: new Set<string>(),
+      subject: "File",
+      headers: ["MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="b"'],
+      body: [
+        "--b",
+        "Content-Type: text/plain",
+        "",
+        "Hi",
+        "--b",
+        "Content-Type: text/plain",
+        'Content-Disposition: attachment; filename="note.txt"',
+        "Content-Transfer-Encoding: base64",
+        "",
+        "aGVsbG8=",
+        "--b--",
+        "",
+      ].join("\r\n"),
+    });
+    const message = await run("get_message", { id: "8" });
+    expect(JSON.stringify(message)).toContain('"attachmentId":"1"');
+    expect(await run("get_attachment", { id: "8", attachmentId: "1" })).toEqual({
+      ok: true,
+      output: { filename: "note.txt", contentType: "text/plain", size: 5, contentBase64: "aGVsbG8=" },
+    });
+    expect((await run("get_attachment", { id: "8", attachmentId: "2" })).ok).toBe(false);
+  });
+});

@@ -3,6 +3,8 @@ import type { OAuthProviderContext } from "../provider-runtime.ts";
 
 import { compactObject, requiredRecord } from "../../core/cast.ts";
 import { defineOAuthProviderExecutors, ProviderRequestError } from "../provider-runtime.ts";
+import { readMailAttachments } from "../mail-attachments.ts";
+import { getAttachment, graphFile, listAttachments, sendWithFiles } from "./runtime-attachments.ts";
 import { outlookCalendarActionHandlers } from "./runtime-calendar.ts";
 import { outlookJsonRequest, outlookRequest } from "./runtime-shared.ts";
 
@@ -22,6 +24,16 @@ export const outlookActionHandlers: Record<string, OutlookActionHandler> = {
   },
   get_message(input, deps) {
     return getMessage(input, deps);
+  },
+  list_attachments(input, deps) {
+    return listAttachments(requiredString(input.messageId, "messageId"), deps);
+  },
+  get_attachment(input, deps) {
+    return getAttachment(
+      requiredString(input.messageId, "messageId"),
+      requiredString(input.attachmentId, "attachmentId"),
+      deps,
+    );
   },
   move_message(input, deps) {
     return moveMessage(input, deps);
@@ -256,38 +268,47 @@ async function sendDraft(input: Record<string, unknown>, { accessToken, fetcher 
   return { success: true };
 }
 
-async function sendEmail(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
-  const body = compactObject({
-    message: buildMessageWritePayload(input, {
-      requireSubject: true,
-      requireBody: true,
-    }),
-    saveToSentItems: input.saveToSentItems === false ? false : undefined,
+async function sendEmail(input: Record<string, unknown>, deps: OutlookRuntimeDeps) {
+  const files = readMailAttachments(input.attachments);
+  const message = buildMessageWritePayload(input, {
+    requireSubject: true,
+    requireBody: true,
   });
-
-  await outlookRequest("me/sendMail", {
-    accessToken,
-    fetcher,
-    method: "POST",
-    body,
-  });
+  await sendWithFiles(
+    {
+      path: "me/sendMail",
+      body: compactObject({
+        message: files.length > 0 ? { ...message, attachments: files.map(graphFile) } : message,
+        saveToSentItems: input.saveToSentItems === false ? false : undefined,
+      }),
+      files,
+      // A draft that is sent always lands in Sent Items.
+      draft: input.saveToSentItems === false ? undefined : { path: "me/messages", body: message },
+    },
+    deps,
+  );
 
   return { success: true };
 }
 
-async function replyEmail(input: Record<string, unknown>, { accessToken, fetcher }: OutlookRuntimeDeps) {
-  const messagePayload = buildReplyMessagePayload(input);
-  const body = compactObject({
-    comment: typeof input.comment === "string" ? input.comment : undefined,
-    message: Object.keys(messagePayload).length > 0 ? messagePayload : undefined,
-  });
-
-  await outlookRequest(`me/messages/${encodeURIComponent(String(input.messageId))}/reply`, {
-    accessToken,
-    fetcher,
-    method: "POST",
-    body,
-  });
+async function replyEmail(input: Record<string, unknown>, deps: OutlookRuntimeDeps) {
+  const files = readMailAttachments(input.attachments);
+  const message = buildReplyMessagePayload(input);
+  const replyBody = (payload: Record<string, unknown>) =>
+    compactObject({
+      comment: typeof input.comment === "string" ? input.comment : undefined,
+      message: Object.keys(payload).length > 0 ? payload : undefined,
+    });
+  const original = `me/messages/${encodeURIComponent(String(input.messageId))}`;
+  await sendWithFiles(
+    {
+      path: `${original}/reply`,
+      body: replyBody(files.length > 0 ? { ...message, attachments: files.map(graphFile) } : message),
+      files,
+      draft: { path: `${original}/createReply`, body: replyBody(message) },
+    },
+    deps,
+  );
 
   return { success: true };
 }

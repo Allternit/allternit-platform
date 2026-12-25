@@ -1,5 +1,6 @@
 import type { ActionDefinition } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
+import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
 
 const addressField = s.string("An email address or formatted address.", { minLength: 1 });
 const addressListField = s.array(
@@ -15,11 +16,12 @@ const pageTokenField = s.string("Pagination cursor returned by a previous list c
 const attachmentSchema = s.object(
   "Email attachment metadata.",
   {
+    attachmentId: s.string("Id for get_attachment, valid with this message's id."),
     filename: s.string("Attachment file name."),
     contentType: s.string("MIME content type."),
     size: s.integer("Attachment size in bytes."),
   },
-  { optional: ["size"] },
+  { optional: ["attachmentId", "size"] },
 );
 
 const messageSummarySchema = s.object(
@@ -161,6 +163,24 @@ export const genericEmailActions: readonly ActionDefinition[] = [
     ),
   },
   {
+    id: "generic_email.get_attachment",
+    service: "generic_email",
+    name: "get_attachment",
+    description: "Download one attachment of a message, up to 25 MB.",
+    requiredScopes: [],
+    providerPermissions: [],
+    inputSchema: s.object(
+      "Parameters for downloading an attachment.",
+      {
+        folder: folderField,
+        id: messageIdField,
+        attachmentId: s.string("attachmentId from get_message.", { minLength: 1 }),
+      },
+      { optional: ["folder"] },
+    ),
+    outputSchema: mailAttachmentOutput,
+  },
+  {
     id: "generic_email.search_messages",
     service: "generic_email",
     name: "search_messages",
@@ -251,9 +271,10 @@ export const genericEmailActions: readonly ActionDefinition[] = [
         replyTo: addressField,
         inReplyTo: s.string("Message-ID this message is replying to."),
         references: s.array("Message-ID references.", s.string("A Message-ID.")),
+        attachments: mailAttachmentsInput,
       },
       {
-        optional: ["cc", "bcc", "text", "html", "replyTo", "inReplyTo", "references"],
+        optional: ["cc", "bcc", "text", "html", "replyTo", "inReplyTo", "references", "attachments"],
       },
     ),
     outputSchema: s.object(
@@ -280,8 +301,9 @@ export const genericEmailActions: readonly ActionDefinition[] = [
         text: s.string("Plain text reply body."),
         html: s.string("HTML reply body."),
         replyAll: s.boolean("Reply to all recipients of the original message."),
+        attachments: mailAttachmentsInput,
       },
-      { optional: ["folder", "html", "replyAll"] },
+      { optional: ["folder", "html", "replyAll", "attachments"] },
     ),
     outputSchema: s.object(
       "Reply result.",

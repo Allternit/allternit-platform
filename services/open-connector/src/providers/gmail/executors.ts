@@ -1,11 +1,14 @@
 import type { CredentialValidators, ExecutionContext, ProviderExecutors } from "../../core/types.ts";
-import type { GmailDraftResource, GmailMessageResource, GmailThreadResource } from "./message.ts";
+import type { GmailDraftResource, GmailMessageResource, GmailThreadResource, MimeMessageInput } from "./message.ts";
 
+import { assertDownloadSize, mailFileOutput, readMailAttachments } from "../mail-attachments.ts";
 import { defineProviderExecutors, ProviderRequestError, requireOAuthCredential } from "../provider-runtime.ts";
 import {
+  buildMimeMessage,
   buildRecipients,
   encodeMimeMessage,
   extractBodyContent,
+  findAttachmentPart,
   firstAddress,
   normalizeGmailMessage,
   normalizeMessageId,
@@ -17,6 +20,9 @@ import {
 } from "./message.ts";
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1";
+const gmailUploadBaseUrl = "https://gmail.googleapis.com/upload/gmail/v1";
+/** `mediaUpload.maxSize` of messages.send in the Gmail API discovery document: the whole message. */
+const maxUploadMessageBytes = 36_700_160;
 const detailHydrationBatchSize = 10;
 const defaultFetchEmailsMaxResults = 20;
 
@@ -62,6 +68,9 @@ export const gmailActionHandlers: Record<string, ActionHandler> = {
   },
   fetch_message_by_thread_id(input, { userId, accessToken, fetcher }) {
     return fetchMessagesByThreadId(input, userId, accessToken, fetcher);
+  },
+  get_attachment(input, { userId, accessToken, fetcher }) {
+    return getAttachment(input, userId, accessToken, fetcher);
   },
   get_profile(_input, { userId, accessToken, fetcher }) {
     return getProfile(userId, accessToken, fetcher);
@@ -336,25 +345,16 @@ async function listThreads(input: Record<string, unknown>, userId: string, acces
 
 async function sendEmail(input: Record<string, unknown>, userId: string, accessToken: string, fetcher: typeof fetch) {
   const recipients = buildRecipients(input);
-  const response = await fetchJson<{ id: string; threadId?: string }>(
-    gmailUserUrl(userId, "messages", "send"),
-    accessToken,
-    fetcher,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        raw: encodeMimeMessage({
-          to: recipients.to,
-          cc: recipients.cc,
-          bcc: recipients.bcc,
-          subject: trimmedString(input.subject),
-          body: trimmedString(input.body) || trimmedString(input.messageBody),
-          isHtml: input.isHtml === true,
-          from: trimmedString(input.fromEmail),
-        }),
-      }),
-    },
-  );
+  const response = await sendMimeMessage(userId, accessToken, fetcher, undefined, {
+    to: recipients.to,
+    cc: recipients.cc,
+    bcc: recipients.bcc,
+    subject: trimmedString(input.subject),
+    body: trimmedString(input.body) || trimmedString(input.messageBody),
+    isHtml: input.isHtml === true,
+    from: trimmedString(input.fromEmail),
+    attachments: readMailAttachments(input.attachments),
+  });
 
   return { messageId: response.id };
 }
@@ -365,6 +365,7 @@ async function replyToThread(
   accessToken: string,
   fetcher: typeof fetch,
 ) {
+  const attachments = readMailAttachments(input.attachments);
   const thread = await getThreadResource(userId, normalizeThreadId(input.threadId), accessToken, fetcher, "full");
   const target = thread.messages?.at(-1);
   if (!target) {
@@ -373,22 +374,17 @@ async function replyToThread(
 
   const recipients = buildRecipients(input);
   const replyHeaders = resolveReplyHeaders(target);
-  const response = await sendThreadMessage(
-    userId,
-    accessToken,
-    fetcher,
-    thread.id,
-    encodeMimeMessage({
-      to: recipients.to.length > 0 ? recipients.to : [replyHeaders.to],
-      cc: recipients.cc,
-      bcc: recipients.bcc,
-      subject: replyHeaders.subject,
-      body: trimmedString(input.messageBody) || trimmedString(input.body),
-      isHtml: input.isHtml === true,
-      inReplyTo: replyHeaders.inReplyTo,
-      references: replyHeaders.references,
-    }),
-  );
+  const response = await sendMimeMessage(userId, accessToken, fetcher, thread.id, {
+    to: recipients.to.length > 0 ? recipients.to : [replyHeaders.to],
+    cc: recipients.cc,
+    bcc: recipients.bcc,
+    subject: replyHeaders.subject,
+    body: trimmedString(input.messageBody) || trimmedString(input.body),
+    isHtml: input.isHtml === true,
+    inReplyTo: replyHeaders.inReplyTo,
+    references: replyHeaders.references,
+    attachments,
+  });
 
   return { messageId: response.id, threadId: response.threadId ?? thread.id };
 }
@@ -399,22 +395,18 @@ async function replyToMessage(
   accessToken: string,
   fetcher: typeof fetch,
 ) {
+  const attachments = readMailAttachments(input.attachments);
   const message = await getMessageResource(userId, normalizeMessageId(input.messageId), accessToken, fetcher, "full");
   const replyHeaders = resolveReplyHeaders(message);
   const threadId = normalizeThreadId(message.threadId || input.threadId);
-  const response = await sendThreadMessage(
-    userId,
-    accessToken,
-    fetcher,
-    threadId,
-    encodeMimeMessage({
-      to: [replyHeaders.to],
-      subject: replyHeaders.subject,
-      body: trimmedString(input.body),
-      inReplyTo: replyHeaders.inReplyTo,
-      references: replyHeaders.references,
-    }),
-  );
+  const response = await sendMimeMessage(userId, accessToken, fetcher, threadId, {
+    to: [replyHeaders.to],
+    subject: replyHeaders.subject,
+    body: trimmedString(input.body),
+    inReplyTo: replyHeaders.inReplyTo,
+    references: replyHeaders.references,
+    attachments,
+  });
 
   return {
     messageId: response.id,
@@ -937,19 +929,74 @@ async function getDraftResource(
   return fetchJson<GmailDraftResource>(url.toString(), accessToken, fetcher);
 }
 
-async function sendThreadMessage(
+async function sendMimeMessage(
   userId: string,
   accessToken: string,
   fetcher: typeof fetch,
-  threadId: string,
-  raw: string,
+  threadId: string | undefined,
+  message: MimeMessageInput,
 ) {
-  return fetchJson<{ id: string; threadId?: string }>(gmailUserUrl(userId, "messages", "send"), accessToken, fetcher, {
-    method: "POST",
-    body: JSON.stringify({
-      threadId,
-      raw,
-    }),
+  type Sent = { id: string; threadId?: string };
+  if (!message.attachments?.length) {
+    return fetchJson<Sent>(gmailUserUrl(userId, "messages", "send"), accessToken, fetcher, {
+      method: "POST",
+      body: JSON.stringify({ threadId, raw: encodeMimeMessage(message) }),
+    });
+  }
+
+  // With files the message goes through the upload endpoint, as bytes instead of base64 in JSON.
+  const mime = buildMimeMessage(message);
+  if (mime.length > maxUploadMessageBytes) {
+    throw new ProviderRequestError(413, "This message is larger than Gmail accepts. Nothing was sent.");
+  }
+  const boundary = `allternit_${crypto.randomUUID()}`;
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ threadId })}\r\n` +
+        `--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n`,
+    ),
+    mime,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  return fetchJson<Sent>(
+    `${gmailUploadBaseUrl}/users/${encodeURIComponent(userId)}/messages/send?uploadType=multipart`,
+    accessToken,
+    fetcher,
+    {
+      method: "POST",
+      headers: { "content-type": `multipart/related; boundary=${boundary}` },
+      body: Uint8Array.from(body),
+    },
+  );
+}
+
+async function getAttachment(
+  input: Record<string, unknown>,
+  userId: string,
+  accessToken: string,
+  fetcher: typeof fetch,
+) {
+  const messageId = normalizeMessageId(input.messageId);
+  const message = await getMessageResource(userId, messageId, accessToken, fetcher, "full");
+  const part = findAttachmentPart(message.payload, trimmedString(input.attachmentId));
+  if (!part) {
+    throw new ProviderRequestError(404, "This message has no such attachment.");
+  }
+  assertDownloadSize(part.body?.size ?? 0);
+
+  // Small files come with the message; others are fetched by the token Gmail just gave.
+  let data = part.body?.data;
+  if (data === undefined && part.body?.attachmentId) {
+    const url = gmailUserUrl(userId, "messages", messageId, "attachments", part.body.attachmentId);
+    data = (await fetchJson<{ data?: string }>(url, accessToken, fetcher)).data;
+  }
+  if (data === undefined) {
+    throw new ProviderRequestError(400, "Gmail does not offer this attachment as a file. Open it in Gmail.");
+  }
+  return mailFileOutput({
+    filename: part.filename,
+    contentType: part.mimeType,
+    bytes: Buffer.from(data, "base64url"),
   });
 }
 
