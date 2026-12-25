@@ -542,6 +542,8 @@ internal fun Composer(
     var atTab by remember { mutableStateOf(AtTab.All) }
     var atForced by remember { mutableStateOf<AtTab?>(null) }
     var atDismissedAt by remember { mutableStateOf<Int?>(null) }
+    // The app whose Connect was tapped in the @ list: the Connectors screen opens over the composer, which keeps its draft.
+    var connectApp by remember { mutableStateOf<String?>(null) }
     val atQuery = if (!rest) mentionQuery(fieldValue) else null
     val atOpen = atForced != null || (atQuery != null && atQuery.second.start != atDismissedAt)
     LaunchedEffect(atQuery == null) { if (atQuery == null) atDismissedAt = null }
@@ -761,7 +763,15 @@ internal fun Composer(
             onPick = ::pickAt,
             onClose = { atForced = null; atDismissedAt = atQuery?.second?.start },
             gate = botGate,
+            onConnect = { connectApp = it.id },
         )
+        connectApp?.let { id ->
+            AtConnectDialog(id) {
+                connectApp = null
+                gizziScope.launch { atSources.refresh(skillsOn, context) }
+                runCatching { inputFocus.requestFocus() }
+            }
+        }
 
         // Rest is one line. Focus or a draft opens the field without a pointer-focus ring.
         val cardCorner = composerCardCornerDp(rest)
@@ -2047,7 +2057,7 @@ internal val LocalComposerBotGate = androidx.compose.runtime.staticCompositionLo
 internal enum class AtTab(val label: String) { All("All"), Connectors("Connectors"), Skills("Skills"), Artifacts("Artifacts"), Bots("Bots"), Runtimes("Runtimes") }
 
 /** One row in the @ picker. An artifact row attaches the artifact; every other row inserts an @ mention. */
-internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null, val main: Boolean = false) {
+internal data class AtItem(val tab: AtTab, val id: String, val name: String, val detail: String?, val icon: Int, val artifactKind: String? = null, val main: Boolean = false, val connect: Boolean = false) {
     fun mention(): ComposerMention? = when (tab) {
         AtTab.Connectors -> ComposerMention(ComposerMention.Kind.Connector, id, name)
         AtTab.Skills -> ComposerMention(ComposerMention.Kind.Skill, id, name)
@@ -2108,6 +2118,12 @@ internal class AtSources {
 
     private fun note(tab: AtTab, text: String) { notes = notes + (tab to text) }
 
+    /** Reads every source again now, keeping the rows on screen until the new ones arrive. */
+    suspend fun refresh(skillsOn: Boolean, context: android.content.Context? = null) {
+        loadedAt = 0L
+        load(skillsOn, context)
+    }
+
     suspend fun load(skillsOn: Boolean, context: android.content.Context? = null): Unit = kotlinx.coroutines.coroutineScope {
         if (connectors != null && System.currentTimeMillis() - loadedAt < 60_000) return@coroutineScope
         loadedAt = System.currentTimeMillis()
@@ -2121,7 +2137,9 @@ internal class AtSources {
                         fun s(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
                         val id = s(o, "id") ?: return@mapNotNull null
                         val connected = s(o["connection"] as? kotlinx.serialization.json.JsonObject, "status") == "connected"
-                        connected to AtItem(AtTab.Connectors, id, s(o, "name") ?: id, if (connected) "Connected" else s(o, "category"), DesignR.drawable.ph_plugs_connected)
+                        val connectable = !connected && (o["connectable"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "false"
+                        connected to AtItem(AtTab.Connectors, id, s(o, "name") ?: id, if (connected) "Connected" else if (connectable) "Not connected" else s(o, "category"),
+                            DesignR.drawable.ph_plugs_connected, connect = connectable)
                     }.sortedByDescending { it.first }.map { it.second }  // connected first, like iOS
                         .also { if (it.isEmpty()) note(AtTab.Connectors, "No connectors.") }
                 }
@@ -2187,7 +2205,7 @@ internal class AtSources {
  * the composer column above the card, so it grows up and never covers the field.
  */
 @Composable
-private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTab) -> Unit, onPick: (AtItem) -> Unit, onClose: () -> Unit, gate: ComposerBotGate? = null) {
+private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTab) -> Unit, onPick: (AtItem) -> Unit, onClose: () -> Unit, gate: ComposerBotGate? = null, onConnect: (AtItem) -> Unit = {}) {
     val c = AllternitTheme.colors
     val shape = RoundedCornerShape(14.dp)
     val all = sources.items(tab)
@@ -2280,12 +2298,29 @@ private fun AtPicker(sources: AtSources, query: String, tab: AtTab, onTab: (AtTa
                             else Text(item.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (!item.detail.isNullOrBlank()) Text(item.detail, color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (tab == AtTab.All) Text(item.tab.label, color = c.textTertiary, fontSize = 11.sp, maxLines = 1)
+                        // Its own button: the row still mentions the app.
+                        if (item.connect) Box(
+                            Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Connect ${item.name}") { onConnect(item) }
+                                .testTag("atConnect_${item.id}").semantics { contentDescription = "Connect ${item.name}" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Connect", color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                modifier = Modifier.clip(CircleShape).background(c.fillNeutral).border(1.dp, c.borderSubtle, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp))
+                        } else if (tab == AtTab.All) Text(item.tab.label, color = c.textTertiary, fontSize = 11.sp, maxLines = 1)
                     }
                 }
             }
         }
     }
+}
+
+/** The Connectors screen over the chat, already connecting [connectorId] (iOS `ConnectorsListView(initialConnectorId:)`). */
+@Composable
+private fun AtConnectDialog(connectorId: String, onDone: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDone,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) { com.allternit.feature.settings.ConnectorsRoot(onBack = onDone, initialConnectorId = connectorId) }
 }
 
 @Composable
