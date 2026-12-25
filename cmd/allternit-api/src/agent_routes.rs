@@ -446,7 +446,7 @@ fn read_agent_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRow> {
         avatar: row.get(16)?,
         identity_key: row.get(17)?,
         trust_tier: row.get(18)?,
-        harness_config: parse_json_column(row.get(19)?),
+        harness_config: parse_json_column(row.get(19)?).map(without_harness_secrets),
         enabled_modes: parse_json_column(row.get(20)?)
             .unwrap_or(serde_json::Value::String("[\"chat\"]".to_string())),
         character_json: parse_json_column(row.get(21)?),
@@ -752,11 +752,191 @@ pub(crate) fn without_secret_values(mut config: serde_json::Value) -> serde_json
     config
 }
 
+/// `agent_secrets` keys that hold a bot's harness credentials, named
+/// `harness:<field path>`. They never go to a bot's own commands
+/// (`photon_routes::stored_bot_keys`) and are written only by `save_harness`.
+pub(crate) const HARNESS_KEY_PREFIX: &str = "harness:";
+
+/// A blank or masked value from a client means "keep what is saved".
+fn is_blank_or_masked(value: &str) -> bool {
+    let v = value.trim();
+    v.is_empty() || v.contains(['\u{2022}', '\u{25CF}', '\u{2026}']) || v.contains("***") || v.eq_ignore_ascii_case("[redacted]")
+}
+
+/// Take the provider keys, cloud sign-in and environment values out of a
+/// harness, with the `saved` list a client may have echoed. Each comes back as
+/// its field path and `Some(value)`, or `None` where the client sent `null` to
+/// remove it. Base URLs, commands and the mode stay.
+fn take_harness_secrets(harness: &mut serde_json::Value) -> Vec<(String, Option<String>)> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    fn take(from: &mut Fields, field: &str, path: String, taken: &mut Vec<(String, Option<String>)>) {
+        match from.remove(field) {
+            None => {}
+            Some(serde_json::Value::Null) => taken.push((path, None)),
+            Some(serde_json::Value::String(s)) if is_blank_or_masked(&s) => {}
+            Some(serde_json::Value::String(s)) => taken.push((path, Some(s))),
+            Some(other) => taken.push((path, Some(other.to_string()))),
+        }
+    }
+    fn names(map: &Fields) -> Vec<String> {
+        map.keys().cloned().collect()
+    }
+
+    let mut taken = Vec::new();
+    let Some(map) = harness.as_object_mut() else { return taken };
+    map.remove("saved");
+    if let Some(byok) = map.get_mut("byok").and_then(|v| v.as_object_mut()) {
+        for name in names(byok) {
+            let Some(provider) = byok.get_mut(&name).and_then(|v| v.as_object_mut()) else {
+                // `byok.openai: "<key>"` is a key too; a base URL has no such form.
+                if byok[&name].is_string() {
+                    take(byok, &name, format!("byok.{name}.apiKey"), &mut taken);
+                }
+                continue;
+            };
+            if name == "keys" {
+                // The terminal's shape: `byok.keys.<provider>`.
+                for p in names(provider) {
+                    take(provider, &p, format!("byok.{p}.apiKey"), &mut taken);
+                }
+            } else if name != "baseURLs" {
+                for field in ["apiKey", "api_key"] {
+                    take(provider, field, format!("byok.{name}.apiKey"), &mut taken);
+                }
+            }
+            if provider.is_empty() {
+                byok.remove(&name);
+            }
+        }
+        if byok.is_empty() {
+            map.remove("byok");
+        }
+    }
+    if let Some(cloud) = map.get_mut("cloud").and_then(|v| v.as_object_mut()) {
+        for (field, path) in [
+            ("accessToken", "cloud.accessToken"),
+            ("access_token", "cloud.accessToken"),
+            ("refreshToken", "cloud.refreshToken"),
+            ("refresh_token", "cloud.refreshToken"),
+        ] {
+            take(cloud, field, path.to_string(), &mut taken);
+        }
+        if cloud.is_empty() {
+            map.remove("cloud");
+        }
+    }
+    if let Some(sub) = map.get_mut("subprocess").and_then(|v| v.as_object_mut()) {
+        if let Some(env) = sub.get_mut("env").and_then(|v| v.as_object_mut()) {
+            for name in names(env) {
+                take(env, &name, format!("subprocess.env.{name}"), &mut taken);
+            }
+        }
+        sub.remove("env");
+    }
+    taken
+}
+
+fn name_saved(harness: &mut serde_json::Value, saved: Vec<String>) {
+    if let Some(map) = harness.as_object_mut().filter(|_| !saved.is_empty()) {
+        map.insert("saved".to_string(), json!(saved));
+    }
+}
+
+/// A harness as its owner may read it: no values, and `saved` naming the
+/// fields that have one in the secret store.
+fn without_harness_secrets(mut harness: serde_json::Value) -> serde_json::Value {
+    let mut saved: Vec<String> = as_array(harness.get("saved")).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    for (path, value) in take_harness_secrets(&mut harness) {
+        if value.is_some() && !saved.contains(&path) {
+            saved.push(path);
+        }
+    }
+    name_saved(&mut harness, saved);
+    harness
+}
+
+/// A harness for a copy that must hold no credentials (a bot package or an
+/// export): no values and no `saved` list.
+pub(crate) fn harness_without_credentials(mut harness: serde_json::Value) -> serde_json::Value {
+    take_harness_secrets(&mut harness);
+    harness
+}
+
+fn store_harness_secret(conn: &rusqlite::Connection, agent_id: &str, user_id: &str, path: &str, value: &str) -> rusqlite::Result<()> {
+    let entry = json!([{ "key": format!("{HARNESS_KEY_PREFIX}{path}"), "name": path, "value": value }]);
+    persist_agent_secrets(conn, agent_id, user_id, Some(&entry))
+}
+
+/// The saved harness fields of this agent, by field path.
+fn saved_harness_fields(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT key FROM agent_secrets WHERE agent_id = ?1 AND key LIKE ?2 ORDER BY key")?;
+    let keys = stmt.query_map(params![agent_id, format!("{HARNESS_KEY_PREFIX}%")], |r| r.get::<_, String>(0))?;
+    keys.map(|k| k.map(|k| k[HARNESS_KEY_PREFIX.len()..].to_string())).collect()
+}
+
+/// The only way a harness is written: values go to `agent_secrets`, sealed, and
+/// the row keeps the rest. Blank, masked and missing values keep what is saved;
+/// `null` removes it. Run it in the transaction of the write it belongs to.
+pub(crate) fn save_harness(
+    conn: &rusqlite::Connection,
+    agent_id: &str,
+    user_id: &str,
+    harness: Option<serde_json::Value>,
+) -> rusqlite::Result<()> {
+    let Some(mut harness) = harness else { return Ok(()) };
+    for (path, value) in take_harness_secrets(&mut harness) {
+        match value {
+            Some(value) => store_harness_secret(conn, agent_id, user_id, &path, &value)?,
+            None => {
+                conn.execute(
+                    "DELETE FROM agent_secrets WHERE agent_id = ?1 AND key = ?2",
+                    params![agent_id, format!("{HARNESS_KEY_PREFIX}{path}")],
+                )?;
+            }
+        }
+    }
+    name_saved(&mut harness, saved_harness_fields(conn, agent_id)?);
+    conn.execute("UPDATE agents SET harness_config = ?1 WHERE id = ?2", params![harness.to_string(), agent_id])?;
+    Ok(())
+}
+
+/// `move_saved_secrets` for the harness: same rules.
+fn move_saved_harness(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<()> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row("SELECT user_id, harness_config FROM agents WHERE id = ?1", params![agent_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((owner, Some(raw))) = row else { return Ok(()) };
+    let Ok(mut harness) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(()) };
+    let taken: Vec<(String, String)> = take_harness_secrets(&mut harness).into_iter().filter_map(|(p, v)| Some((p, v?))).collect();
+    if taken.is_empty() {
+        return Ok(());
+    }
+    for (path, value) in taken {
+        if !has_usable_secret(conn, agent_id, &format!("{HARNESS_KEY_PREFIX}{path}"))? {
+            store_harness_secret(conn, agent_id, &owner, &path, &value)?;
+        }
+    }
+    name_saved(&mut harness, saved_harness_fields(conn, agent_id)?);
+    conn.execute(
+        "UPDATE agents SET harness_config = ?1 WHERE id = ?2 AND harness_config = ?3",
+        params![harness.to_string(), agent_id, raw],
+    )?;
+    Ok(())
+}
+
+fn has_usable_secret(conn: &rusqlite::Connection, agent_id: &str, key: &str) -> rusqlite::Result<bool> {
+    let sealed: Option<String> = conn
+        .query_row("SELECT encrypted_value FROM agent_secrets WHERE agent_id = ?1 AND key = ?2", params![agent_id, key], |r| r.get(0))
+        .optional()?;
+    Ok(sealed.is_some_and(|s| !crate::token_crypto::open(&s).is_empty()))
+}
+
 /// Move values an older build saved in this agent's `config` into
 /// `agent_secrets`, then rewrite the config without them. A usable value
 /// already in `agent_secrets` is kept: it is the same one or a newer one. The
 /// config is only rewritten after every value is stored.
-fn move_saved_secrets(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<()> {
+pub(crate) fn move_saved_secrets(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<()> {
+    move_saved_harness(conn, agent_id)?;
     let row: Option<(String, Option<String>)> = conn
         .query_row("SELECT user_id, config FROM agents WHERE id = ?1", params![agent_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
@@ -768,14 +948,7 @@ fn move_saved_secrets(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::
     }
     let mut to_store = Vec::new();
     for entry in taken {
-        let stored: Option<String> = conn
-            .query_row(
-                "SELECT encrypted_value FROM agent_secrets WHERE agent_id = ?1 AND key = ?2",
-                params![agent_id, entry["key"].as_str()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if stored.map_or(true, |sealed| crate::token_crypto::open(&sealed).is_empty()) {
+        if !has_usable_secret(conn, agent_id, entry["key"].as_str().unwrap_or_default())? {
             to_store.push(entry);
         }
     }
@@ -796,7 +969,9 @@ fn move_saved_secrets_or_warn(conn: &rusqlite::Connection, agent_id: &str) {
 fn agents_with_saved_secrets(conn: &rusqlite::Connection, user_id: &str) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT id FROM agents WHERE user_id = ?1
-         AND (config LIKE '%\"secretRefs\"%\"value\"%' OR config LIKE '%\"secret_refs\"%\"value\"%')",
+         AND (config LIKE '%\"secretRefs\"%\"value\"%' OR config LIKE '%\"secret_refs\"%\"value\"%'
+              OR harness_config LIKE '%\"apiKey\"%' OR harness_config LIKE '%\"api_key\"%' OR harness_config LIKE '%\"keys\"%' OR harness_config LIKE '%\"accessToken\"%'
+              OR harness_config LIKE '%\"access_token\"%' OR harness_config LIKE '%\"refreshToken\"%' OR harness_config LIKE '%\"refresh_token\"%' OR harness_config LIKE '%\"env\"%')",
     )?;
     let ids = stmt.query_map(params![user_id], |r| r.get(0))?.collect();
     ids
@@ -811,12 +986,15 @@ fn check_secret_refs(secret_refs: Option<&serde_json::Value>) -> Result<(), Stri
     }
 }
 
-/// A harness as other people may get it: its mode and command, without the
-/// provider keys, cloud sign-in or environment of the person who set it up.
-fn shareable_harness(mut harness: serde_json::Value) -> serde_json::Value {
+/// A harness as other people, and gizzi's sessions and jobs, may get it: its
+/// mode and command, without the provider keys, cloud sign-in or environment of
+/// the person who set it up. gizzi reads only the mode, and its session schema
+/// refuses a `byok` or `cloud` block that has no key.
+pub(crate) fn shareable_harness(mut harness: serde_json::Value) -> serde_json::Value {
     if let Some(map) = harness.as_object_mut() {
         map.remove("byok");
         map.remove("cloud");
+        map.remove("saved");
         if let Some(sub) = map.get_mut("subprocess").and_then(|v| v.as_object_mut()) {
             sub.remove("env");
         }
@@ -1044,6 +1222,7 @@ fn persist_agent(
     let id = uuid::Uuid::new_v4().to_string();
     let typed = body.config.as_mut().map(take_config_secrets).unwrap_or_default();
     let secret_refs = body.secret_refs.take();
+    let harness = body.harness_config.take();
     conn.execute(
         "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
                             capabilities, system_prompt, tools, max_iterations, temperature, config,
@@ -1089,6 +1268,7 @@ fn persist_agent(
     )?;
     persist_agent_secrets(conn, &id, user_id, Some(&serde_json::Value::Array(typed)))?;
     persist_agent_secrets(conn, &id, user_id, secret_refs.as_ref())?;
+    save_harness(conn, &id, user_id, harness)?;
     Ok(id)
 }
 
@@ -1109,7 +1289,7 @@ async fn create_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
     _headers: HeaderMap,
-    Json(body): Json<CreateAgentBody>,
+    Json(mut body): Json<CreateAgentBody>,
 ) -> impl IntoResponse {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
@@ -1162,6 +1342,7 @@ async fn create_agent(
     // Values go to `agent_secrets`, sealed; the record keeps the names.
     let typed_secrets = merged_config.as_mut().map(take_config_secrets).unwrap_or_default();
     let secret_refs = body.secret_refs.clone();
+    let harness = body.harness_config.take();
     let identity_channels = body.identity_channels.clone();
     let webhook_org = user.organization_id.clone();
     let webhook_name = body.name.clone();
@@ -1234,6 +1415,7 @@ async fn create_agent(
         )?;
         persist_agent_secrets(&tx, &final_id, &user_id_for_db, Some(&serde_json::Value::Array(typed_secrets)))?;
         persist_agent_secrets(&tx, &final_id, &user_id_for_db, secret_refs.as_ref())?;
+        save_harness(&tx, &final_id, &user_id_for_db, harness)?;
         persist_agent_identity_channels(&tx, &final_id, &user_id_for_db, identity_channels.as_ref())?;
         tx.commit()?;
 
@@ -1768,6 +1950,7 @@ async fn create_subagent(
     let parent_for_response = parent_id.clone();
     let typed_secrets = body.config.as_mut().map(take_config_secrets).unwrap_or_default();
     let secret_refs = body.secret_refs.take();
+    let harness = body.harness_config.take();
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -1825,6 +2008,7 @@ async fn create_subagent(
         )?;
         persist_agent_secrets(&tx, &id2, &user_id_for_db, Some(&serde_json::Value::Array(typed_secrets)))?;
         persist_agent_secrets(&tx, &id2, &user_id_for_db, secret_refs.as_ref())?;
+        save_harness(&tx, &id2, &user_id_for_db, harness)?;
         tx.commit()?;
         Ok::<_, rusqlite::Error>(true)
     })
@@ -2952,7 +3136,7 @@ fn apply_agent_update(
             body.avatar,
             body.identity_key,
             body.trust_tier,
-            json_to_string(body.harness_config.clone()),
+            json_to_string(body.harness_config.clone().map(harness_without_credentials)),
             json_to_string(body.enabled_modes.clone()),
             json_to_string(body.character_json.clone()),
             json_to_string(body.allowed_skills.clone()),
@@ -2969,6 +3153,7 @@ fn apply_agent_update(
     )?;
     if affected > 0 {
         persist_agent_secrets(conn, id, user_id, Some(&serde_json::Value::Array(typed_secrets)))?;
+        save_harness(conn, id, user_id, body.harness_config.clone())?;
     }
     Ok(affected)
 }
@@ -5663,7 +5848,7 @@ mod tests {
             .connect()
             .unwrap()
             .query_row(
-                "SELECT COALESCE(config, '') || COALESCE((SELECT group_concat(snapshot) FROM agent_versions WHERE agent_id = ?1), '')
+                "SELECT COALESCE(config, '') || COALESCE(harness_config, '') || COALESCE((SELECT group_concat(snapshot) FROM agent_versions WHERE agent_id = ?1), '')
                         || COALESCE((SELECT group_concat(agent_snapshot) FROM agent_marketplace_listings WHERE source_agent_id = ?1), '')
                  FROM agents WHERE id = ?1",
                 params![agent],
@@ -5759,6 +5944,132 @@ mod tests {
         assert_eq!(stored_secret(&state, &id, "DEMO_API_KEY").as_deref(), Some(TYPED));
     }
 
+    const HARNESS_FIELDS: [&str; 5] =
+        ["byok.google.apiKey", "byok.openai.apiKey", "cloud.accessToken", "cloud.refreshToken", "subprocess.env.DEMO_ENV"];
+
+    fn full_harness(value: &str) -> serde_json::Value {
+        json!({
+            "mode": "byok",
+            "byok": { "openai": { "apiKey": value, "baseURL": "https://openai.example" }, "google": { "apiKey": value } },
+            "cloud": { "baseURL": "https://cloud.example", "accessToken": value, "refreshToken": value },
+            "subprocess": { "command": "python bot.py", "env": { "DEMO_ENV": value } },
+        })
+    }
+
+    fn harness_secret(state: &AppState, agent: &str, field: &str) -> Option<String> {
+        stored_secret(state, agent, &format!("{HARNESS_KEY_PREFIX}{field}"))
+    }
+
+    #[tokio::test]
+    async fn harness_keys_are_stored_and_never_returned() {
+        let temp = beta_test::temp_dir("harness-keys");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let mut body = full_agent_body("Harness Keeper");
+        body["harness_config"] = full_harness(TYPED);
+        let id = create_agent(&router, &body, "user-a").await;
+        let path = format!("/agents/{id}");
+        let (_, one) = get_json(&router, &path, "user-a").await;
+        let (_, list) = get_json(&router, "/agents", "user-a").await;
+        assert!(!one.to_string().contains(TYPED) && !list.to_string().contains(TYPED));
+        assert_eq!(
+            one["agent"]["harness_config"],
+            json!({
+                "mode": "byok",
+                "byok": { "openai": { "baseURL": "https://openai.example" } },
+                "cloud": { "baseURL": "https://cloud.example" },
+                "subprocess": { "command": "python bot.py" },
+                "saved": HARNESS_FIELDS,
+            })
+        );
+        for method in ["PATCH", "PUT"] {
+            let value = format!("made-up-new-{method}");
+            let (status, payload) = send_json(&router, method, &path, &json!({ "harness_config": full_harness(&value) }), "user-a").await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+            assert!(!payload.to_string().contains(&value));
+            for field in HARNESS_FIELDS {
+                assert_eq!(harness_secret(&state, &id, field).as_deref(), Some(value.as_str()), "{field}");
+            }
+            assert!(!stored_record(&state, &id).contains(&value));
+        }
+        // Another user can neither replace nor remove one.
+        for method in ["PATCH", "PUT"] {
+            for harness in [full_harness(LEGACY), json!({ "mode": "byok", "byok": { "openai": { "apiKey": null } } })] {
+                send_json(&router, method, &path, &json!({ "harness_config": harness }), "user-b").await;
+            }
+        }
+        assert_eq!(harness_secret(&state, &id, "byok.openai.apiKey").as_deref(), Some("made-up-new-PUT"));
+    }
+
+    #[tokio::test]
+    async fn blank_and_masked_harness_keys_keep_the_saved_one_and_null_removes_it() {
+        let temp = beta_test::temp_dir("harness-keep");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let mut body = full_agent_body("Harness Blank");
+        body["harness_config"] = full_harness(TYPED);
+        let id = create_agent(&router, &body, "user-a").await;
+        let path = format!("/agents/{id}");
+        // What older web builds, phones and a masked form send back.
+        for harness in [
+            json!({ "mode": "cloud" }),
+            json!({ "mode": "byok", "byok": {} }),
+            full_harness(""),
+            full_harness("   "),
+            full_harness("sk-\u{2022}\u{2022}\u{2022}\u{2022}1234"),
+            full_harness("********"),
+        ] {
+            let (status, payload) = send_json(&router, "PATCH", &path, &json!({ "harness_config": harness }), "user-a").await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+            assert_eq!(payload["agent"]["harness_config"]["saved"], json!(HARNESS_FIELDS), "{harness}");
+            for field in HARNESS_FIELDS {
+                assert_eq!(harness_secret(&state, &id, field).as_deref(), Some(TYPED), "{field} {harness}");
+            }
+        }
+        let remove = json!({ "mode": "byok", "byok": { "openai": { "apiKey": null } }, "subprocess": { "command": "x", "env": { "DEMO_ENV": null } } });
+        let (_, payload) = send_json(&router, "PATCH", &path, &json!({ "harness_config": remove }), "user-a").await;
+        assert_eq!(payload["agent"]["harness_config"]["saved"], json!(["byok.google.apiKey", "cloud.accessToken", "cloud.refreshToken"]));
+        assert_eq!(harness_secret(&state, &id, "byok.openai.apiKey"), None);
+        assert_eq!(harness_secret(&state, &id, "subprocess.env.DEMO_ENV"), None);
+        assert_eq!(harness_secret(&state, &id, "byok.google.apiKey").as_deref(), Some(TYPED));
+    }
+
+    #[tokio::test]
+    async fn harness_keys_in_old_records_move_to_the_store() {
+        let temp = beta_test::temp_dir("harness-legacy");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        for read in ["get", "list", "patch"] {
+            let id = create_agent(&router, &full_agent_body(&format!("Old Harness {read}")), "user-a").await;
+            state
+                .db
+                .connect()
+                .unwrap()
+                .execute("UPDATE agents SET harness_config = ?1 WHERE id = ?2", params![full_harness(LEGACY).to_string(), id])
+                .unwrap();
+            let path = format!("/agents/{id}");
+            let (status, payload) = match read {
+                "get" => get_json(&router, &path, "user-a").await,
+                "list" => get_json(&router, "/agents", "user-a").await,
+                // Replaces the harness: the only copy must survive in the store.
+                _ => send_json(&router, "PATCH", &path, &json!({ "harness_config": { "mode": "local" } }), "user-a").await,
+            };
+            assert_eq!(status, StatusCode::OK, "{read}: {payload}");
+            assert!(!payload.to_string().contains(LEGACY), "{read}");
+            for field in HARNESS_FIELDS {
+                assert_eq!(harness_secret(&state, &id, field).as_deref(), Some(LEGACY), "{read} {field}");
+            }
+            assert!(!stored_record(&state, &id).contains(LEGACY), "{read}");
+        }
+    }
+
+    #[test]
+    fn the_terminal_shape_of_provider_keys_is_taken_too() {
+        let mut harness = json!({ "mode": "byok", "byok": { "keys": { "openai": TYPED }, "baseURLs": { "openai": "https://x.example" } } });
+        assert_eq!(take_harness_secrets(&mut harness), vec![("byok.openai.apiKey".to_string(), Some(TYPED.to_string()))]);
+        assert_eq!(harness, json!({ "mode": "byok", "byok": { "baseURLs": { "openai": "https://x.example" } } }));
+    }
+
     #[test]
     fn a_shared_harness_has_no_credentials() {
         let shared = shareable_harness(json!({
@@ -5766,6 +6077,7 @@ mod tests {
             "byok": { "openai": { "apiKey": TYPED } },
             "cloud": { "accessToken": TYPED },
             "subprocess": { "command": "python bot.py", "env": { "X": TYPED } },
+            "saved": ["byok.openai.apiKey"],
         }));
         assert_eq!(shared, json!({ "mode": "byok", "subprocess": { "command": "python bot.py" } }));
     }

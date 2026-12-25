@@ -60,7 +60,7 @@ All requests must include a valid bearer token in the `Authorization` header. Se
 | `avatar` | string \| null | Avatar URL or identifier. |
 | `identity_key` | string \| null | Bound public identity key. |
 | `trust_tier` | string | Trust tier, e.g. `standard`. |
-| `harness_config` | object \| null | Harness mode (`byok`, `cloud`, `local`, `subprocess`). |
+| `harness_config` | object \| null | Harness `mode` (`byok`, `cloud`, `local`, `subprocess`), base URLs and command. Provider keys, cloud tokens and `subprocess.env` values are never returned; `saved` lists the ones that are stored, for example `["byok.openai.apiKey", "cloud.accessToken"]`. |
 | `enabled_modes` | array | Surfaces the agent may run on (`chat`, `cowork`, `code`, `browser`, `design`). |
 | `character_json` | object \| null | Character metadata. |
 | `allowed_skills` | array \| null | Allowed skill IDs. |
@@ -189,7 +189,7 @@ Creates a new agent. The request body is validated against the agent creation ch
 | `avatar` | string | No | Avatar reference. |
 | `identity_key` | string | No | Public identity key. |
 | `trust_tier` | string | No | Defaults to `standard`. |
-| `harness_config` | object | Yes | Must include `mode`. |
+| `harness_config` | object | Yes | Must include `mode`. Provider keys (`byok.<provider>.apiKey`), cloud tokens (`cloud.accessToken`, `cloud.refreshToken`) and `subprocess.env` values are encrypted and stored apart from the agent. On update, a missing, blank or masked value keeps the stored one; send `null` to remove it. |
 | `enabled_modes` | array | Yes | At least one surface. |
 | `character_json` | object | No | Character metadata. |
 | `allowed_skills` | array | No | Skill allow-list. |
@@ -357,9 +357,9 @@ PUT /api/v1/agents/:id/package
 
 `GET` returns `{id, agent, files, version}`. `agent` holds the bot's row fields: name, description, type, brain (`provider`, `model`), system prompt, tools, skills, `owns`, avatar, character, tags, modes and `config` (including `botBrain`; not `availability`, since Always on belongs to the home computer). `files` maps workspace paths to text: `SOUL.md`, `USER.md`, `AGENTS.md`, `TOOLS.md`, `HEARTBEAT.md`, `MEMORY.md`, `memory/MEMORY.md`, `GIZZI.md`, the vendor agent file under the bot folder, `SYSTEM_LAW.md` and `.md`/`.json`/`.txt` files in `.allternit/bot/` (1 MB per file, 64 files).
 
-Never in a package: credentials, the identity key, inbound email addresses, phone numbers, channel and connector bindings, and sign-ins. Config keys that name any of these (`secret`, `token`, `password`, `credential`, `api_key`, `phone`, `email`, `channel`, `binding`, `messaging`, `webhook`, `vmOperator`, `session`) are removed. They stay on the home computer.
+Never in a package: credentials, the identity key, inbound email addresses, phone numbers, channel and connector bindings, and sign-ins. Config keys that name any of these (`secret`, `token`, `password`, `credential`, `api_key`, `phone`, `email`, `channel`, `binding`, `messaging`, `webhook`, `vmOperator`, `session`) are removed, and so are the provider keys, cloud tokens and environment values of `harness_config`. They stay on the home computer.
 
-`PUT` takes the same body and creates or updates the bot with the same `id` for the signed-in user, then writes the files. On update, the receiving computer keeps its own private config keys. Returns `{ok, id, files}`; `409 agent_id_taken` when another account owns that id on this computer.
+`PUT` takes the same body and creates or updates the bot with the same `id` for the signed-in user, then writes the files. On update, the receiving computer keeps its own private config keys and saved provider keys. Returns `{ok, id, files}`; `409 agent_id_taken` when another account owns that id on this computer.
 
 ## Subagents
 

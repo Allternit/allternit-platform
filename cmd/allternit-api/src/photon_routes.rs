@@ -171,7 +171,7 @@ fn stored_bot_keys(
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
             "SELECT s.key, s.encrypted_value FROM agent_secrets s JOIN agents a ON a.id = s.agent_id
-             WHERE s.agent_id = ?1 AND a.user_id = ?2",
+             WHERE s.agent_id = ?1 AND a.user_id = ?2 AND s.key NOT LIKE 'harness:%'",
         )?;
         let rows = stmt.query_map(params![agent_id, user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect()
@@ -199,6 +199,9 @@ async fn set_secret(
 
     if key.trim().is_empty() {
         return Err(err(StatusCode::BAD_REQUEST, "invalid_key", "Secret key cannot be empty"));
+    }
+    if key.starts_with(crate::agent_routes::HARNESS_KEY_PREFIX) {
+        return Err(err(StatusCode::BAD_REQUEST, "invalid_key", "Provider keys and cloud sign-ins are saved with the bot's harness_config"));
     }
 
     let sealed = crate::token_crypto::seal(&req.value);
@@ -524,6 +527,12 @@ mod secret_value_tests {
         conn.execute(
             "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value) VALUES ('s1', 'b1', 'u1', 'Demo', 'DEMO_API_KEY', ?1)",
             params![crate::token_crypto::seal(VALUE)],
+        )
+        .unwrap();
+        // A provider key is in the same table, and is not one of the bot's tool keys.
+        conn.execute(
+            "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value) VALUES ('s2', 'b1', 'u1', 'P', 'harness:byok.openai.apiKey', ?1)",
+            params![crate::token_crypto::seal("made-up-provider-value")],
         )
         .unwrap();
         state
