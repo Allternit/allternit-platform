@@ -991,7 +991,15 @@ impl Engine {
         if !self.driver.app_is_read_only(job, step).await {
             if job.approved {
                 sending.store(true, Ordering::SeqCst);
-                return or_failed(self.driver.send(job, items, each).await);
+                return match or_failed(self.driver.send(job, items, each).await) {
+                    // `onFail: retry` is for reads. A write goes again only when a person says so.
+                    Outcome::Failed { code, message, .. } => Outcome::Failed {
+                        code,
+                        message,
+                        retryable: false,
+                    },
+                    other => other,
+                };
             }
             let covered = Covered {
                 step_id: job.step_id.clone(),
