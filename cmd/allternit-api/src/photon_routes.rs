@@ -121,18 +121,52 @@ struct ResolveSecretsRequest {
     refs: Vec<SecretRefInput>,
 }
 
-#[derive(Debug, Serialize)]
-struct ResolvedSecret {
-    key: String,
-    value: String,
-    source: &'static str,
-}
-
-#[derive(Debug, Serialize)]
+/// Names only: no field of this response ever carries a value. The shape is
+/// frozen (Vault contract).
+#[derive(Debug, Default, Serialize)]
 struct ResolveSecretsResponse {
-    secrets: Vec<ResolvedSecret>,
+    /// Always empty. Kept so older clients, which read values from here, still
+    /// parse the response and simply find none.
+    secrets: Vec<Value>,
+    /// Keys that are stored and usable; the server hands them to the bot's
+    /// tool processes itself (`bot_tool_secrets`).
+    ready: Vec<String>,
+    /// Keys waiting on the person: `{ key, approval_id }`. Empty until bot
+    /// access rules exist.
+    held: Vec<Value>,
     missing: Vec<String>,
     errors: Vec<String>,
+}
+
+/// The bot's stored keys (`KEY` to value) for its own tool processes, or an
+/// empty map unless `user_id` owns the bot. The result goes only into the
+/// turn's in-memory `toolSecrets` field for gizzi: never into a response, a
+/// session bag, `system`, `metadata` or a log line.
+pub(crate) fn bot_tool_secrets(
+    db: &crate::db::DbHandle,
+    user_id: &str,
+    agent_id: &str,
+) -> serde_json::Map<String, Value> {
+    let rows = || -> rusqlite::Result<Vec<(String, String)>> {
+        let conn = db.connect()?;
+        let mut stmt = conn.prepare(
+            "SELECT s.key, s.encrypted_value FROM agent_secrets s JOIN agents a ON a.id = s.agent_id
+             WHERE s.agent_id = ?1 AND a.user_id = ?2",
+        )?;
+        let rows = stmt.query_map(params![agent_id, user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    };
+    rows()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%agent_id, %error, "could not read the bot's keys; the turn runs without them");
+            Vec::new()
+        })
+        .into_iter()
+        .filter_map(|(key, sealed)| {
+            let plain = crate::token_crypto::open(&sealed);
+            (!plain.is_empty()).then(|| (key, Value::String(plain)))
+        })
+        .collect()
 }
 
 async fn set_secret(
@@ -193,12 +227,7 @@ async fn resolve_agent_secrets(
     require_agent_owner(&state, &user, &agent_id)?;
 
     if req.refs.is_empty() {
-        return Ok(Json(ResolveSecretsResponse {
-            secrets: Vec::new(),
-            missing: Vec::new(),
-            errors: Vec::new(),
-        })
-        .into_response());
+        return Ok(Json(ResolveSecretsResponse::default()).into_response());
     }
 
     let result = tokio::task::spawn_blocking({
@@ -207,9 +236,7 @@ async fn resolve_agent_secrets(
         let refs = req.refs.clone();
         move || {
             let conn = db.connect().map_err(internal)?;
-            let mut secrets = Vec::new();
-            let mut missing = Vec::new();
-            let mut errors = Vec::new();
+            let mut out = ResolveSecretsResponse::default();
 
             for r in refs {
                 let sealed: Option<String> = conn
@@ -223,32 +250,24 @@ async fn resolve_agent_secrets(
 
                 match sealed {
                     Some(value) => {
-                        let plain = crate::token_crypto::open(&value);
-                        if plain.is_empty() {
+                        // Opened only to check it is usable; dropped here.
+                        if crate::token_crypto::open(&value).is_empty() {
                             if r.required {
-                                missing.push(r.key.clone());
+                                out.missing.push(r.key.clone());
                             }
-                            errors.push(format!("{}: could not decrypt", r.key));
+                            out.errors.push(format!("{}: could not decrypt", r.key));
                         } else {
-                            secrets.push(ResolvedSecret {
-                                key: r.key,
-                                value: plain,
-                                source: "vault",
-                            });
+                            out.ready.push(r.key);
                         }
                     }
                     None => {
                         if r.required {
-                            missing.push(r.key.clone());
+                            out.missing.push(r.key);
                         }
                     }
                 }
             }
-            Ok::<_, ApiError>(ResolveSecretsResponse {
-                secrets,
-                missing,
-                errors,
-            })
+            Ok::<_, ApiError>(out)
         }
     })
     .await
@@ -452,4 +471,90 @@ async fn bridge_session(
             "payload": req.payload,
         })),
     )
+}
+
+#[cfg(test)]
+mod secret_value_tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    const VALUE: &str = "made-up-value-do-not-leak-1234";
+
+    fn user(id: &str) -> AuthUser {
+        AuthUser {
+            user_id: id.to_string(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            tenant_id: None,
+            organization_id: None,
+            organization_role: None,
+            organization_slug: None,
+        }
+    }
+
+    async fn state_with_key(temp: &std::path::Path) -> Arc<AppState> {
+        let state = crate::test_helpers::app_state(temp).await;
+        let conn = state.db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO agents (id, user_id, name, model, provider, is_bot) VALUES ('b1', 'u1', 'Ada', 'm', 'p', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value) VALUES ('s1', 'b1', 'u1', 'Demo', 'DEMO_API_KEY', ?1)",
+            params![crate::token_crypto::seal(VALUE)],
+        )
+        .unwrap();
+        state
+    }
+
+    async fn resolve(state: Arc<AppState>, as_user: &str) -> (StatusCode, String) {
+        let body = json!({ "refs": [
+            { "name": "Demo", "key": "DEMO_API_KEY", "required": true },
+            { "name": "Gone", "key": "GONE_KEY", "required": true },
+            { "name": "Optional", "key": "OPTIONAL_KEY" },
+        ] });
+        let response = photon_router()
+            .with_state(state)
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/agents/b1/secrets/resolve")
+                    .header("content-type", "application/json")
+                    .extension(user(as_user))
+                    .body(axum::body::Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn resolve_returns_names_and_never_a_value() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_key(temp.path()).await;
+        let (status, text) = resolve(state.clone(), "u1").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!text.contains(VALUE));
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            json!({ "secrets": [], "ready": ["DEMO_API_KEY"], "held": [], "missing": ["GONE_KEY"], "errors": [] })
+        );
+        let (status, text) = resolve(state, "u2").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(!text.contains(VALUE));
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_turn_gets_the_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_key(temp.path()).await;
+        assert_eq!(bot_tool_secrets(&state.db, "u1", "b1")["DEMO_API_KEY"], VALUE);
+        assert!(bot_tool_secrets(&state.db, "u2", "b1").is_empty());
+        assert!(bot_tool_secrets(&state.db, "u1", "other").is_empty());
+    }
 }

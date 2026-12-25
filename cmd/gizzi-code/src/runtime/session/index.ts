@@ -1278,6 +1278,9 @@ export namespace Session {
       await import("@/runtime/session/environment/runtime-state")
         .then(({ EnvironmentRuntime }) => EnvironmentRuntime.dispose(sessionID))
         .catch(() => {})
+      await import("@/runtime/session/bot-tool-secrets")
+        .then(({ BotToolSecrets }) => BotToolSecrets.dispose(sessionID))
+        .catch(() => {})
       // Stop a turn still running in it (a CLI brain keeps going otherwise)
       // and dismiss the questions it asked: nobody can see or answer them.
       await import("@/runtime/session/prompt")

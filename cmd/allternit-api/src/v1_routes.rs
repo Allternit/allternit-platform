@@ -2221,6 +2221,14 @@ async fn agent_chat_bridge(
         .as_deref()
         .and_then(|aid| crate::agent_session_routes::bot_turn_marker(&state.db, aid, Some(&chat_id)))
         .or_else(|| crate::agent_session_routes::session_bot_marker(&state.db, &chat_id));
+    // The bot's keys for its own tool processes, only when the signed-in user
+    // owns that bot. Nothing the client sends (`runtimeEnv`, key values) is read.
+    let tool_secrets = bot_marker
+        .as_ref()
+        .and_then(|marker| marker["id"].as_str())
+        .filter(|_| !is_preview && resume.is_none())
+        .map(|bot| crate::photon_routes::bot_tool_secrets(&state.db, &user_id_for_record, bot))
+        .filter(|keys| !keys.is_empty());
 
     // Chat sessions (Cowork folded into Chat) also get the user's Cowork
     // settings: their global instructions and the folder to save files in
@@ -2565,6 +2573,10 @@ async fn agent_chat_bridge(
         }
         if let Some(bot) = &bot_marker {
             gizzi_payload["bot"] = bot.clone();
+        }
+        // Top-level like `mcpProxy`: gizzi keeps it in memory for the turn.
+        if let Some(keys) = &tool_secrets {
+            gizzi_payload["toolSecrets"] = serde_json::Value::Object(keys.clone());
         }
         // Turn-only layers: this turn's answer template (the deterministic
         // picker, crate::answer_shapes), the shared location, then a card

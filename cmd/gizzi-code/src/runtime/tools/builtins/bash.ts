@@ -33,6 +33,7 @@ import { AsyncCalls } from "@/runtime/session/async/calls"
 import { BackgroundTask } from "@/runtime/session/background-task"
 import { Identifier } from "@/shared/id/id"
 import { EnvironmentRuntime } from "@/runtime/session/environment/runtime-state"
+import { BotToolSecrets } from "@/runtime/session/bot-tool-secrets"
 import { FolderGrants } from "@/runtime/tools/builtins/external-directory"
 import fs, { type Stats } from "fs"
 
@@ -279,12 +280,15 @@ export const BashTool = Tool.define("bash", async () => {
       // A cloud code environment adds its .env vars, secrets and network-policy
       // proxy here ({} for local sessions).
       const sessionEnv = EnvironmentRuntime.toolEnv(ctx.sessionID)
+      // The bot's own keys for this turn ({} for every other session). Read
+      // once: a background command keeps its mask after the turn ends.
+      const botKeys = BotToolSecrets.env(ctx.sessionID)
       ctx.abort.throwIfAborted()
       const bridge = ctx.extra?.guidanceCapabilityToken ? await GuidanceShell.transport(ctx) : undefined
       await using _bridge = { [Symbol.asyncDispose]: async () => { await bridge?.dispose() } }
-      const childEnv = ShellEnv.child(process.env, { ...shellEnv.env, ...sessionEnv }, passthrough, approvedSecrets)
+      const childEnv = ShellEnv.child(process.env, { ...shellEnv.env, ...botKeys, ...sessionEnv }, passthrough, approvedSecrets)
       if (bridge) Object.assign(childEnv, bridge.env, { PATH: `${bridge.env.ALLTERNIT_GUIDANCE_BIN}${path.delimiter}${childEnv.PATH ?? process.env.PATH ?? ""}` })
-      redactor = new SecretRedactor(ShellEnv.secretValues(childEnv))
+      redactor = new SecretRedactor([...ShellEnv.secretValues(childEnv), ...Object.values(botKeys)])
 
       // ── VM Session execution ───────────────────────────────────────────────
       // When GIZZI_VM_SESSIONS is enabled (or the session has an active VM),
@@ -333,8 +337,8 @@ export const BashTool = Tool.define("bash", async () => {
               })()
             : undefined
 
-          const vmEnv = { ...(shellEnv.env as Record<string, string>), ...EnvironmentRuntime.toolEnv(ctx.sessionID, { proxy: false }) }
-          redactor = new SecretRedactor([...ShellEnv.secretValues(childEnv), ...ShellEnv.secretValues(vmEnv)])
+          const vmEnv = { ...(shellEnv.env as Record<string, string>), ...botKeys, ...EnvironmentRuntime.toolEnv(ctx.sessionID, { proxy: false }) }
+          redactor = new SecretRedactor([...ShellEnv.secretValues(childEnv), ...ShellEnv.secretValues(vmEnv), ...Object.values(botKeys)])
           const vmResult = await VmSession.exec(
             ctx.sessionID,
             params.command,

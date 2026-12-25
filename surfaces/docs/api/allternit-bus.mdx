@@ -45,7 +45,7 @@ All authenticated routes require a valid bearer token in the `Authorization` hea
 | `POST` | `/api/v1/photon/outbound/:id/approve` | Owner approves a held Photon text; it is sent once. |
 | `POST` | `/api/v1/photon/outbound/:id/reject` | Owner rejects a held Photon text; nothing is sent. |
 | `PUT` | `/api/v1/agents/:agent_id/secrets/:key` | Set or update an encrypted agent secret. |
-| `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Resolve one or more agent secrets by reference. |
+| `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Check which agent secrets are ready. Returns names, never values. |
 | `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Resolve connector credentials for an agent. |
 | `GET` | `/api/v1/agents/:agent_id/identity` | Get an agent's identity channels. |
 | `POST` | `/api/v1/agents/:agent_id/identity/email` | Provision an email address for an agent. |
@@ -214,7 +214,23 @@ curl -X PUT http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/PHOTON
 POST /api/v1/agents/:agent_id/secrets/resolve
 ```
 
-Decrypts and returns values for the requested secret references. Required secrets that are missing or cannot be decrypted are reported in `missing` and `errors`.
+Reports which of the requested secrets are stored and usable. The response has key names only and never a value.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `secrets` | array | Always empty. Kept so older clients still parse the response. |
+| `ready` | array of string | Keys that are stored and usable. |
+| `held` | array | Keys waiting for the owner's approval: `{ key, approval_id }`. Empty for now. |
+| `missing` | array of string | Required keys that are not stored or cannot be decrypted. |
+| `errors` | array of string | Problems by key name. |
+
+#### How a bot uses its keys
+
+When the bot's owner sends it a message, the server looks up the bot's keys and passes them to the commands the bot runs with the `bash` tool, as environment variables. Nothing a client sends can add or change them. The values are held in memory for that turn, are not given to the model, and are replaced in command output.
+
+- Turns the owner did not send (routines, messages from other people, background work the server starts) run without the keys.
+- Subagents do not get them, and neither do bots whose brain is a separate command-line app such as Claude Code, because those run their own tools.
+- Names that would change how a command runs, such as `PATH` or `LD_PRELOAD`, are skipped.
 
 #### Request body
 
@@ -247,13 +263,9 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
 
 ```json
 {
-  "secrets": [
-    {
-      "key": "PHOTON_API_KEY",
-      "value": "sk_live_...",
-      "source": "vault"
-    }
-  ],
+  "secrets": [],
+  "ready": ["PHOTON_API_KEY"],
+  "held": [],
   "missing": [],
   "errors": []
 }
