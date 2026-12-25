@@ -279,7 +279,7 @@ internal fun LazyListScope.railCustomizeHeader(
         val c = AllternitTheme.colors
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Customize", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+                Text("Sections", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
                 TextButton(onClick = onDone, modifier = Modifier.testTag("railCustomizeDone")) {
                     Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }

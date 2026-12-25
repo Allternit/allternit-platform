@@ -1,88 +1,94 @@
 package com.allternit.feature.computer
 
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import com.allternit.core.design.ModeGlyph
-import com.allternit.core.design.ModeGlyphKind
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.MutableState
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import android.content.Context
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.CustomizeField
+import com.allternit.core.design.CustomizeHint
+import com.allternit.core.design.CustomizeLabel
+import com.allternit.core.design.CustomizeLinkRow
+import com.allternit.core.design.CustomizeSeg
+import com.allternit.core.design.CustomizeSwitchRow
+import com.allternit.core.design.CustomizeTextAction
+import com.allternit.core.design.ModeGlyph
+import com.allternit.core.design.ModeGlyphKind
 import com.allternit.core.design.R as DesignR
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
-/** Legacy entry-point targets, retained so callers open the same editor without a category tab bar. */
-enum class EditTab(val label: String) { Rail("Rail"), Widgets("Widgets"), Modes("Modes"), Recents("Recents") }
-
-/** Opens the Edit sheet from anywhere (drawer ⋯, ACI rail ⋯, ACI home ✎); the shell mounts it once. */
-object EditSheetHost {
-    var open by mutableStateOf<EditTab?>(null)
-    /** Set by the Rail tab's "Put chats into sections": the drawer enters its arrange mode. */
-    var arrange by mutableStateOf(false)
+/** Set by "Put chats into sections": the drawer enters its arrange mode. */
+object DrawerArrange {
+    var asked by mutableStateOf(false)
 }
 
 /** The mode switcher prefs (key `allternit:rail:modes`, same JSON as web/iOS; ids `chat` / `code` / `bot` / `browser`). */
@@ -91,14 +97,56 @@ data class ModesPref(
     val hidden: List<String> = emptyList(),
     val inRail: Boolean = true,
     val inComposer: Boolean = false,
+    /** [hidden] was written by the hide control; without it a saved value from before that control is ignored. */
+    val hideSet: Boolean = false,
 ) {
     val shown: List<String> get() = order.filter { it !in hidden }
     fun shows(inRail: Boolean) = if (inRail) this.inRail else inComposer
+
+    /** Hide or show a mode; the last shown one cannot be hidden. */
+    fun toggleHidden(id: String): ModesPref = when {
+        id in hidden -> copy(hidden = hidden - id, hideSet = true)
+        shown.size > 1 -> copy(hidden = hidden + id, hideSet = true)
+        else -> this
+    }
+
+    fun moved(id: String, by: Int): ModesPref {
+        val from = order.indexOf(id)
+        if (from < 0 || from + by !in order.indices) return this
+        return copy(order = order.toMutableList().also { it.add(from + by, it.removeAt(from)) })
+    }
+
+    /** [saved] is the JSON this replaces: fields this build does not know stay in it. */
+    fun encode(saved: String?): String {
+        val next = LinkedHashMap<String, JsonElement>(shellJson(saved).orEmpty())
+        next["order"] = JsonArray(order.map { JsonPrimitive(it) })
+        next["hidden"] = JsonArray(hidden.map { JsonPrimitive(it) })
+        next["inRail"] = JsonPrimitive(inRail)
+        next["inComposer"] = JsonPrimitive(inComposer)
+        if (hideSet) next["hideSet"] = JsonPrimitive(true) else next.remove("hideSet")
+        return JsonObject(next).toString()
+    }
+
+    companion object {
+        fun parse(raw: String?): ModesPref {
+            val o = shellJson(raw) ?: return ModesPref()
+            val all = ShellEditPrefs.MODE_IDS
+            fun ids(k: String) = (o[k] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.filter { it in all }.distinct()
+            val order = ids("order").let { it + all.filter { m -> m !in it } }
+            val hideSet = (o["hideSet"] as? JsonPrimitive)?.booleanOrNull == true
+            val hidden = if (hideSet) ids("hidden").takeIf { it.size < all.size }.orEmpty() else emptyList()
+            val composer = (o["inComposer"] as? JsonPrimitive)?.booleanOrNull ?: false
+            val rail = (o["inRail"] as? JsonPrimitive)?.booleanOrNull ?: true
+            return ModesPref(order, hidden, rail || !composer, composer, hideSet)
+        }
+    }
 }
 
+private fun shellJson(raw: String?): JsonObject? = raw?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+
 /**
- * Shell settings the Edit sheet writes, as Compose state over the shell prefs file: plain drawer views
- * (`allternit:rail:views`), the mode switcher (`allternit:rail:modes`) and the Recents count.
+ * Sidebar settings, as Compose state over the shell prefs file: each drawer's tabs, widgets and Recents count
+ * (`allternit:rail:mode-layouts`) and the mode switcher (`allternit:rail:modes`). They stay on this device.
  */
 object ShellEditPrefs {
     val MODE_IDS = listOf("chat", "code", "bot", "browser")
@@ -122,13 +170,6 @@ object ShellEditPrefs {
             .getOrDefault(emptyList()).filter { it in AciViews.ids }.distinct()
     ).also { views = it }).value
 
-    fun toggleRailView(context: Context, id: String) {
-        val now = railViews(context)
-        val next = if (id in now) now - id else now + id
-        views!!.value = next
-        prefs(context).edit().putString(VIEWS, buildJsonArray { next.forEach { add(JsonPrimitive(it)) } }.toString()).apply()
-    }
-
     private const val MODE_LAYOUTS = "allternit:rail:mode-layouts"
     private var layouts: MutableState<JsonObject>? = null
 
@@ -141,79 +182,78 @@ object ShellEditPrefs {
     private fun savedIds(o: JsonObject?, key: String): List<String>? = (o?.get(key) as? JsonArray)
         ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.filter { it in AciViews.ids }?.distinct()
 
-    fun drawerViews(context: Context, mode: String): List<String> =
-        savedIds(layout(context, mode), "views") ?: if (mode == "chat" || mode == "code") railViews(context) else emptyList()
+    /** One drawer's tabs. A layout with no `bottom` has them all at the top; nothing is rewritten on read. */
+    fun tabs(context: Context, mode: String): TabGroups {
+        if (mode == "browser") return AciViewsStore.current(context).tabs
+        val own = layout(context, mode)
+        val views = savedIds(own, "views") ?: if (mode == "chat" || mode == "code") railViews(context) else emptyList()
+        return TabGroups.split(views, savedIds(own, "bottom").orEmpty())
+    }
+
+    fun updateTabs(context: Context, mode: String, change: (TabGroups) -> TabGroups) {
+        val now = tabs(context, mode)
+        val next = change(now)
+        if (next == now) return
+        if (mode == "browser") AciViewsStore.update(context) { it.withTabs(next) }
+        else setLayout(context, mode, mapOf("views" to idArray(next.all), "bottom" to next.bottom.takeIf { it.isNotEmpty() }?.let(::idArray)))
+    }
+
+    private fun idArray(ids: List<String>) = JsonArray(ids.map { JsonPrimitive(it) })
 
     val widgetIds = listOf("chat", "code", "bot") + AciViews.ids
     fun widgetLabel(id: String) = when (id) { "chat" -> "Home"; "code" -> "Code"; "bot" -> "Bots"; else -> AciViews.meta(id).label }
     private fun defaultWidgets(mode: String) = when (mode) { "chat" -> listOf("chat", "bot"); "code" -> listOf("code", "computers"); "bot" -> emptyList(); else -> AciViews.defaultBig }
-    fun drawerWidgets(context: Context, mode: String): List<String> =
+    fun drawerWidgets(context: Context, mode: String): List<String> = if (mode == "browser") AciViewsStore.current(context).big.take(2) else
         ((layout(context, mode)?.get("big") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.filter { it in widgetIds }?.distinct() ?: defaultWidgets(mode)).take(2)
 
-    private fun setLayout(context: Context, mode: String, field: String, value: kotlinx.serialization.json.JsonElement) {
+    /** Writes fields of one drawer's layout (null removes one); every other field and drawer stays as it is saved. */
+    private fun setLayout(context: Context, mode: String, fields: Map<String, JsonElement?>) {
         val state = layouts(context)
-        val nextMode = (state.value[mode] as? JsonObject).orEmpty() + (field to value)
-        state.value = JsonObject(state.value + (mode to JsonObject(nextMode)))
+        val next = LinkedHashMap<String, JsonElement>((state.value[mode] as? JsonObject).orEmpty())
+        fields.forEach { (key, value) -> if (value == null) next.remove(key) else next[key] = value }
+        state.value = JsonObject(state.value + (mode to JsonObject(next)))
         prefs(context).edit().putString(MODE_LAYOUTS, state.value.toString()).apply()
     }
 
-    fun setDrawerViews(context: Context, mode: String, ids: List<String>) =
-        setLayout(context, mode, "views", buildJsonArray { ids.filter { it in AciViews.ids }.distinct().forEach { add(JsonPrimitive(it)) } })
-
-    fun setDrawerWidgets(context: Context, mode: String, ids: List<String>) =
-        setLayout(context, mode, "big", buildJsonArray { ids.filter { it in widgetIds }.distinct().take(2).forEach { add(JsonPrimitive(it)) } })
+    fun setDrawerWidgets(context: Context, mode: String, ids: List<String>) {
+        val two = ids.distinct().take(2)
+        if (mode == "browser") AciViewsStore.update(context) { it.copy(big = two.filter { id -> id in AciViews.ids }) }
+        else setLayout(context, mode, mapOf("big" to idArray(two.filter { it in widgetIds })))
+    }
 
     fun drawerRecents(context: Context, mode: String): Int =
         (layout(context, mode)?.get("recentsCount") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it in RECENTS_OPTIONS }
             ?: recentsCount(context)
 
     fun setDrawerRecents(context: Context, mode: String, count: Int) {
-        if (count in RECENTS_OPTIONS) setLayout(context, mode, "recentsCount", JsonPrimitive(count))
+        if (count in RECENTS_OPTIONS) setLayout(context, mode, mapOf("recentsCount" to JsonPrimitive(count)))
     }
 
+    /** The shipped tabs, widgets and Recents of one drawer, with nothing at the bottom. */
     fun resetDrawer(context: Context, mode: String) {
-        setDrawerViews(context, mode, emptyList())
+        if (mode == "browser") return AciViewsStore.resetDrawer(context)
+        updateTabs(context, mode) { TabGroups() }
         setDrawerWidgets(context, mode, defaultWidgets(mode))
+        if (mode == "bot") return
         setDrawerRecents(context, mode, 10)
+        setRecentsMore(context, true)
+        setRecentsSeeAll(context, true)
     }
 
-    fun modes(context: Context): ModesPref = (modes ?: mutableStateOf(parseModes(prefs(context).getString(MODES, null))).also { modes = it }).value
+    fun modes(context: Context): ModesPref = (modes ?: mutableStateOf(ModesPref.parse(prefs(context).getString(MODES, null))).also { modes = it }).value
 
     fun setModes(context: Context, change: (ModesPref) -> ModesPref) {
         val now = modes(context)
-        var next = change(now)
-        if (next.shown.isEmpty()) next = next.copy(hidden = emptyList())
-        if (!next.inRail && !next.inComposer) return
+        val next = change(now)
+        if (next == now || next.shown.isEmpty() || (!next.inRail && !next.inComposer)) return
         modes!!.value = next
-        prefs(context).edit().putString(MODES, buildJsonObject {
-            put("order", buildJsonArray { next.order.forEach { add(JsonPrimitive(it)) } })
-            put("hidden", buildJsonArray { next.hidden.forEach { add(JsonPrimitive(it)) } })
-            put("inRail", next.inRail)
-            put("inComposer", next.inComposer)
-        }.toString()).apply()
-    }
-
-    private fun parseModes(raw: String?): ModesPref {
-        val o = runCatching { Json.parseToJsonElement(raw ?: "") as JsonObject }.getOrNull() ?: return ModesPref()
-        fun ids(k: String) = ((o[k] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()).filter { it in MODE_IDS }.distinct()
-        val order = ids("order").let { it + MODE_IDS.filter { m -> m !in it } }
-        val hidden = emptyList<String>() // All four modes remain available; Edit now only changes switcher placement.
-        val composer = (o["inComposer"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val rail = (o["inRail"] as? JsonPrimitive)?.booleanOrNull ?: true
-        return ModesPref(order, hidden, rail || !composer, composer)
+        prefs(context).edit().putString(MODES, next.encode(prefs(context).getString(MODES, null))).apply()
     }
 
     fun recentsCount(context: Context): Int = (recents ?: mutableStateOf(
         prefs(context).all[RECENTS]?.toString()?.trim()?.removeSuffix(".0")?.toIntOrNull()?.takeIf { it in RECENTS_OPTIONS } ?: 10
     ).also { recents = it }).value
-
-    fun setRecentsCount(context: Context, n: Int) {
-        if (n !in RECENTS_OPTIONS) return
-        recentsCount(context)
-        recents!!.value = n
-        prefs(context).edit().putString(RECENTS, n.toString()).apply()
-    }
 
     val recentsOptions get() = RECENTS_OPTIONS
 
@@ -247,307 +287,409 @@ enum class DrawerEditMode(val id: String, val label: String, val glyph: ModeGlyp
     }
 }
 
-/** Option A: four mode orbs, followed by one scroll of that drawer's settings. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** One of the drawer's own sections, as the editor shows it. */
+data class SidebarSection(val id: String, val name: String)
+
+/** The drawer's sections and what can be done to them. The shell owns them (RailSectionsStore). */
+class SidebarSections(
+    val list: List<SidebarSection>,
+    /** Makes a section and returns its id. */
+    val onAdd: () -> String,
+    val onRename: (id: String, name: String) -> Unit,
+    val onRemove: (id: String) -> Unit,
+    val onMove: (from: Int, to: Int) -> Unit,
+)
+
+/**
+ * Customize > Sidebar: one drawer's tabs (top and bottom), widgets, Recents and sections, then the mode switcher.
+ * Every change applies at once. [onArrange] starts the drawer's own arrange mode; null while another mode is edited.
+ */
 @Composable
-fun EditSheet(start: EditTab, onDismiss: () -> Unit, initialMode: String = "home") {
-    val c = AllternitTheme.colors
-    val context = LocalContext.current
-    val views = AciViewsStore.current(context)
-    var mode by remember(initialMode) { mutableStateOf(DrawerEditMode.of(initialMode)) }
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = c.bgPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().testTag("editSheet")) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button, onClickLabel = "Reset ${mode.label} drawer") {
-                        if (mode == DrawerEditMode.Aci) AciViewsStore.reset(context) else ShellEditPrefs.resetDrawer(context, mode.id)
-                    }.padding(horizontal = 4.dp).testTag("editReset"), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(painterResource(DesignR.drawable.ph_arrow_counter_clockwise), null, tint = c.textSecondary, modifier = Modifier.size(14.dp))
-                    Text("Reset", color = c.textSecondary, fontSize = 14.sp)
-                }
-                Text("Edit", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center, modifier = Modifier.weight(1f).semantics { heading() })
-                Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onDismiss)
-                    .padding(horizontal = 4.dp).testTag("editDone"), contentAlignment = Alignment.Center) {
-                    Text("Done", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
+fun SidebarEditor(
+    mode: DrawerEditMode,
+    onMode: (DrawerEditMode) -> Unit,
+    sections: SidebarSections,
+    onArrange: (() -> Unit)?,
+    onDockAndWidgets: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // What TalkBack says after a move, since the row that moved keeps its own words.
+    var said by remember { mutableStateOf("") }
+    Column(modifier.fillMaxWidth().testTag("sidebarEditor"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = said })
+        ModePicker(mode, onMode) { said = it }
+        key(mode) {
+            DrawerTabs(mode) { said = it }
+            DrawerWidgets(mode)
+            if (mode == DrawerEditMode.Home || mode == DrawerEditMode.Code) {
+                Recents(mode.id)
+                Sections(sections, onArrange) { said = it }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                DrawerEditMode.entries.forEach { m ->
-                    val on = mode == m
-                    Column(Modifier.selectable(selected = on, role = Role.RadioButton) { mode = m }
-                        .padding(horizontal = 8.dp, vertical = 4.dp).testTag("editMode_${m.id}"),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) c.fillNeutral else c.bgPrimary)
-                            .border(if (on) 2.dp else 1.dp, if (on) c.textPrimary else c.borderSubtle, CircleShape), contentAlignment = Alignment.Center) {
-                            ModeGlyph(m.glyph, tint = if (on) c.textPrimary else c.textSecondary, size = 18.dp, bold = on)
-                        }
-                        Text(m.label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 12.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium)
-                    }
-                }
-            }
-            Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
-                DrawerTabs(mode, views)
-                DrawerWidgets(mode, views)
-                if (mode == DrawerEditMode.Home || mode == DrawerEditMode.Code) {
-                    RecentsTab(mode.id)
-                    SectionHead("Sections")
-                    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, c.borderSubtle, RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { EditSheetHost.arrange = true; onDismiss() }.testTag("editArrange"), contentAlignment = Alignment.Center) {
-                        Text("Put chats into sections in the drawer", color = c.textPrimary, fontSize = 14.sp)
-                    }
-                }
-                ModePlacement()
-            }
+            if (mode == DrawerEditMode.Aci) CustomizeLinkRow("Dock and widgets", DesignR.drawable.ph_desktop, "sidebarDockAndWidgets", onClick = onDockAndWidgets)
         }
+        ModeSwitcher(mode)
     }
 }
 
+/** Which drawer is edited. The capsule is in the switcher's own order: drag a mode sideways to move it. */
 @Composable
-private fun DrawerTabs(mode: DrawerEditMode, views: AciViewsState) {
+private fun ModePicker(mode: DrawerEditMode, onMode: (DrawerEditMode) -> Unit, say: (String) -> Unit) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
-    val selected = if (mode == DrawerEditMode.Aci) views.visible else ShellEditPrefs.drawerViews(context, mode.id)
-    var adding by remember(mode) { mutableStateOf(false) }
-    fun save(ids: List<String>) {
-        if (mode == DrawerEditMode.Aci) AciViewsStore.update(context) { s -> s.copy(
-            order = ids + s.order.filter { it !in ids }, hidden = AciViews.ids.filter { it !in ids }) }
-        else ShellEditPrefs.setDrawerViews(context, mode.id, ids)
-    }
-    SectionHead("Tabs")
-    if (selected.isNotEmpty()) DrawerTabList(selected, onOrder = ::save, onRemove = { save(selected - it) })
-    if (mode != DrawerEditMode.Aci) Group {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(painterResource(if (mode == DrawerEditMode.Bots) DesignR.drawable.ph_users_three else DesignR.drawable.ph_squares_four), null, tint = c.textSecondary, modifier = Modifier.size(17.dp))
-            Text(if (mode == DrawerEditMode.Bots) "Group chats" else "ACI", color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text("Always last", color = c.textTertiary, fontSize = 12.sp)
-        }
-    }
-    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { adding = !adding }
-        .padding(horizontal = 12.dp).testTag("editAddTab"), contentAlignment = Alignment.CenterStart) {
-        Text(if (adding) "Close tab picker" else "Add a tab", color = c.textPrimary, fontSize = 14.sp)
-    }
-    if (adding) Chips(AciViews.ids.filter { it !in selected }, "editRailAdd_") { save(selected + it); adding = false }
-}
-
-/** Both pointer drag and TalkBack actions reorder only this mode's visible tabs. */
-@Composable
-private fun DrawerTabList(ids: List<String>, onOrder: (List<String>) -> Unit, onRemove: (String) -> Unit) {
-    val c = AllternitTheme.colors
-    val rowPx = with(LocalDensity.current) { RowHeight.toPx() }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    val currentIds by androidx.compose.runtime.rememberUpdatedState(ids)
-    val currentOrder by androidx.compose.runtime.rememberUpdatedState(onOrder)
+    val modes = ShellEditPrefs.modes(context)
+    var width by remember { mutableIntStateOf(1) }
     fun move(id: String, by: Int): Boolean {
-        val from = currentIds.indexOf(id)
-        val to = from + by
-        if (from < 0 || to !in currentIds.indices) return false
-        currentOrder(currentIds.toMutableList().also { it.add(to, it.removeAt(from)) })
+        val before = ShellEditPrefs.modes(context)
+        ShellEditPrefs.setModes(context) { it.moved(id, by) }
+        val after = ShellEditPrefs.modes(context)
+        if (after == before) return false
+        say("${DrawerEditMode.of(id).label} moved to position ${after.order.indexOf(id) + 1} of ${after.order.size}")
         return true
     }
-    Group {
-        ids.forEachIndexed { index, id -> key(id) {
-            val meta = AciViews.meta(id)
-            Row(Modifier.fillMaxWidth().height(RowHeight).background(c.bgPrimary)
-                .then(if (index > 0) Modifier.topBorder() else Modifier)
-                .semantics { customActions = listOfNotNull(
-                    if (index > 0) CustomAccessibilityAction("Move up") { move(id, -1) } else null,
-                    if (index < ids.lastIndex) CustomAccessibilityAction("Move down") { move(id, 1) } else null) }
-                .padding(start = 12.dp, end = 4.dp).testTag("editRailView_$id"), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(meta.icon), null, tint = c.textSecondary, modifier = Modifier.size(17.dp))
-                Text(meta.label, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Box(Modifier.size(44.dp).clickable(role = Role.Button, onClickLabel = "Remove ${meta.label}") { onRemove(id) }
-                    .semantics { contentDescription = "Remove ${meta.label}" }, contentAlignment = Alignment.Center) {
-                    Icon(painterResource(DesignR.drawable.ph_minus_circle_fill), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
-                }
-                Box(Modifier.size(44.dp).pointerInput(id) {
-                    detectDragGestures(onDragStart = { dragOffset = 0f },
-                        onDragEnd = { dragOffset = 0f }, onDragCancel = { dragOffset = 0f }) { change, amount ->
-                        change.consume(); dragOffset += amount.y
-                        if (dragOffset > rowPx / 2 && move(id, 1)) dragOffset -= rowPx
-                        if (dragOffset < -rowPx / 2 && move(id, -1)) dragOffset += rowPx
+    Row(
+        Modifier.fillMaxWidth().clip(CircleShape).background(c.fillNeutral).border(1.dp, c.borderSubtle, CircleShape).padding(4.dp)
+            .onSizeChanged { width = it.width }.selectableGroup().semantics { contentDescription = "Sidebar to edit" },
+    ) {
+        modes.order.forEach { id -> key(id) {
+            val m = DrawerEditMode.of(id)
+            val on = m == mode
+            val off = id in modes.hidden
+            val tint = (if (on) c.textPrimary else c.textSecondary).copy(alpha = if (off) 0.45f else 1f)
+            Column(
+                Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape)
+                    .background(if (on) c.bgPrimary else Color.Transparent)
+                    .pointerInput(id) {
+                        var offset = 0f
+                        detectHorizontalDragGestures(onDragStart = { offset = 0f }) { change, amount ->
+                            change.consume()
+                            offset += amount
+                            val step = width / DrawerEditMode.entries.size.toFloat()
+                            if (offset > step / 2 && move(id, 1)) offset -= step
+                            if (offset < -step / 2 && move(id, -1)) offset += step
+                        }
                     }
-                }.testTag("editRailGrip_$id"), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(DesignR.drawable.ph_dots_three_vertical), null, tint = c.textTertiary, modifier = Modifier.size(16.dp))
-                }
+                    .selectable(selected = on, role = Role.RadioButton) { onMode(m) }
+                    .semantics {
+                        if (off) stateDescription = "Hidden in the switcher"
+                        customActions = listOf(
+                            CustomAccessibilityAction("Move left") { move(id, -1) },
+                            CustomAccessibilityAction("Move right") { move(id, 1) },
+                        )
+                    }
+                    .padding(vertical = 7.dp).testTag("sidebarMode_$id"),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            ) {
+                ModeGlyph(m.glyph, tint = tint, size = 17.dp, bold = on)
+                Text(
+                    m.label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    textDecoration = if (off) TextDecoration.LineThrough else TextDecoration.None,
+                )
             }
         } }
     }
 }
 
 @Composable
-private fun DrawerWidgets(mode: DrawerEditMode, views: AciViewsState) {
-    val c = AllternitTheme.colors
+private fun DrawerTabs(mode: DrawerEditMode, say: (String) -> Unit) {
     val context = LocalContext.current
-    val widgets = if (mode == DrawerEditMode.Aci) views.big.take(2) else ShellEditPrefs.drawerWidgets(context, mode.id)
-    var slot by remember(mode) { mutableStateOf<Int?>(null) }
-    fun save(ids: List<String>) {
-        if (mode == DrawerEditMode.Aci) AciViewsStore.update(context) { it.copy(big = ids.take(2)) }
-        else ShellEditPrefs.setDrawerWidgets(context, mode.id, ids)
-    }
-    SectionHead("Widgets · ${widgets.size} of 2")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (0..1).forEach { index ->
-            val id = widgets.getOrNull(index)
-            val label = id?.let { ShellEditPrefs.widgetLabel(it) } ?: "Add a widget"
-            val shape = RoundedCornerShape(14.dp)
-            Box(Modifier.weight(1f).height(96.dp).clip(shape).border(1.dp, c.borderSubtle, shape).background(c.bgPrimary)
-                .clickable(role = Role.Button, onClickLabel = "Choose widget ${index + 1}") { slot = index }
-                .testTag("editWidgetSlot_$index")) {
-                Column(Modifier.align(Alignment.BottomStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val glyph = when (id) { "chat" -> ModeGlyphKind.Home; "code" -> ModeGlyphKind.Code; "bot" -> ModeGlyphKind.Bots; else -> null }
-                    if (glyph != null) ModeGlyph(glyph, tint = c.textPrimary, size = 18.dp)
-                    else Icon(painterResource(id?.let { AciViews.meta(it).icon } ?: DesignR.drawable.ph_plus), null,
-                        tint = if (id == null) c.textTertiary else c.textPrimary, modifier = Modifier.size(18.dp))
-                    Text(label, color = if (id == null) c.textTertiary else c.textPrimary, fontSize = 13.sp,
-                        fontWeight = if (id == null) FontWeight.Normal else FontWeight.SemiBold)
-                }
-                if (id != null) Box(Modifier.align(Alignment.TopEnd).size(36.dp)
-                    .clickable(role = Role.Button, onClickLabel = "Remove $label widget") { save(widgets - id) }
-                    .semantics { contentDescription = "Remove $label widget" }, contentAlignment = Alignment.Center) {
-                    Icon(painterResource(DesignR.drawable.ph_minus_circle_fill), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-    }
-    slot?.let { index ->
-        val available = (if (mode == DrawerEditMode.Aci) AciViews.ids else ShellEditPrefs.widgetIds).filter { it !in widgets }
-        Group {
-            available.forEach { id ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) {
-                    save(widgets.toMutableList().also { if (index < it.size) it[index] = id else it.add(id) }); slot = null
-                }.padding(horizontal = 12.dp).testTag("editWidget_$id"), verticalAlignment = Alignment.CenterVertically) {
-                    Text(ShellEditPrefs.widgetLabel(id), color = c.textPrimary, fontSize = 14.sp)
-                }
-            }
-        }
-    }
-}
+    val tabs = ShellEditPrefs.tabs(context, mode.id)
+    val available = AciViews.ids.filter { it !in tabs.all }
+    var adding by remember { mutableStateOf(false) }
+    val picking = adding && available.isNotEmpty()
+    BackHandler(enabled = picking) { adding = false }
 
-@Composable
-private fun ModePlacement() {
-    val context = LocalContext.current
-    val c = AllternitTheme.colors
-    val modes = ShellEditPrefs.modes(context)
-    var choosing by remember { mutableStateOf(false) }
-    val placement = if (modes.inRail && modes.inComposer) "In both places" else if (modes.inComposer) "Above the composer" else "In the drawer"
-    SectionHead("Mode switcher")
-    Group {
-        Box {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = "Choose mode switcher placement") { choosing = true }
-                .padding(horizontal = 12.dp).testTag("editModeSwitcherPlace"), verticalAlignment = Alignment.CenterVertically) {
-                Text("Show", color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text(placement, color = c.textSecondary, fontSize = 14.sp)
-            }
-            androidx.compose.material3.DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                listOf("In the drawer" to "rail", "Above the composer" to "composer", "In both places" to "both").forEach { (label, place) ->
-                    androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = {
-                        choosing = false
-                        ShellEditPrefs.setModes(context) { it.copy(inRail = place != "composer", inComposer = place != "rail") }
-                    })
-                }
-            }
-        }
+    fun change(id: String, how: (TabGroups) -> TabGroups): Boolean {
+        val before = ShellEditPrefs.tabs(context, mode.id)
+        ShellEditPrefs.updateTabs(context, mode.id, how)
+        val after = ShellEditPrefs.tabs(context, mode.id)
+        if (after == before) return false
+        val name = AciViews.meta(id).label
+        val group = if (after.isBottom(id)) after.bottom else after.top
+        say(
+            if (id !in after.all) "$name removed"
+            else "$name, ${if (after.isBottom(id)) "bottom" else "top"}, position ${group.indexOf(id) + 1} of ${group.size}",
+        )
+        return true
     }
-    Note("Home, Code, ACI and Bots stay available in the switcher.")
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Chips(ids: List<String>, tagPrefix: String, selected: (String) -> Boolean = { false }, onTap: (String) -> Unit) {
-    val c = AllternitTheme.colors
-    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ids.forEach { id ->
+    Column(Modifier.fillMaxWidth()) {
+        CustomizeLabel("Tabs at the top", action = if (available.isEmpty()) null else ({
+            CustomizeTextAction(if (picking) "Done" else "Add", "sidebarAddTab", if (picking) DesignR.drawable.ph_x else DesignR.drawable.ph_plus) { adding = !picking }
+        }))
+        if (picking) available.forEach { id ->
             val meta = AciViews.meta(id)
-            val on = selected(id)
             Row(
-                Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).background(if (on) c.textPrimary else c.fillNeutral)
-                    .toggleable(value = on, role = Role.Checkbox) { onTap(id) }
-                    .padding(horizontal = 12.dp).testTag("$tagPrefix$id"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().heightIn(min = RowHeight).clickable(role = Role.Button, onClickLabel = "Add ${meta.label}") {
+                    change(id) { it.plus(id) }
+                    if (available.size == 1) adding = false
+                }.testTag("sidebarAdd_$id"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(painterResource(meta.icon), null, tint = if (on) c.bgPrimary else c.textSecondary, modifier = Modifier.size(14.dp))
-                Text(meta.label, color = if (on) c.bgPrimary else c.textPrimary, fontSize = 13.sp)
+                Glyph(meta.icon, AllternitTheme.colors.textSecondary)
+                Text(meta.label, color = AllternitTheme.colors.textSecondary, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Glyph(DesignR.drawable.ph_plus, AllternitTheme.colors.textSecondary, 14) }
             }
         }
-    }
-}
-
-@Composable
-private fun RecentsTab(mode: String) {
-    val c = AllternitTheme.colors
-    val context = LocalContext.current
-    val n = ShellEditPrefs.drawerRecents(context, mode)
-    SectionHead("Recents shown")
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).padding(2.dp).selectableGroup()) {
-        ShellEditPrefs.recentsOptions.forEach { k ->
-            val on = k == n
-            Box(
-                Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp)).background(if (on) c.bgPrimary else c.fillNeutral)
-                    .selectable(selected = on, role = Role.RadioButton) { ShellEditPrefs.setDrawerRecents(context, mode, k) }
-                    .testTag("editRecents$k"),
-                contentAlignment = Alignment.Center,
-            ) { Text("$k", color = if (on) c.textPrimary else c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-        }
-    }
-    SectionHead("In the drawer")
-    Group {
-        SwitchRow("Show more", ShellEditPrefs.recentsMore(context), "editRecentsMore", first = true) {
-            ShellEditPrefs.setRecentsMore(context, !ShellEditPrefs.recentsMore(context))
-        }
-        SwitchRow("See all", ShellEditPrefs.recentsSeeAll(context), "editRecentsSeeAll", first = false) {
-            ShellEditPrefs.setRecentsSeeAll(context, !ShellEditPrefs.recentsSeeAll(context))
+        if (tabs.top.isEmpty()) CustomizeHint("No tabs at the top.")
+        // One list with the heading in it, so a tab can be dragged past the heading into the other group.
+        (tabs.top + BOTTOM_HEADING + tabs.bottom).forEach { id -> key(id) {
+            if (id == BOTTOM_HEADING) CustomizeLabel("Tabs at the bottom", Modifier.padding(top = 14.dp, bottom = 4.dp))
+            else TabRow(id, low = tabs.isBottom(id), first = id == tabs.top.firstOrNull(), last = id == tabs.bottom.lastOrNull(), change = ::change)
+        } }
+        when (mode) {
+            DrawerEditMode.Home, DrawerEditMode.Code -> LockedRow("ACI", DesignR.drawable.ph_squares_four)
+            DrawerEditMode.Bots -> LockedRow("Group chats", DesignR.drawable.ph_users_three)
+            DrawerEditMode.Aci -> if (tabs.bottom.isEmpty()) CustomizeHint("No tabs at the bottom.")
         }
     }
 }
 
+/** A tab: move it to the other group, remove it, or drag it. TalkBack has the same moves as actions. */
 @Composable
-private fun SwitchRow(label: String, on: Boolean, tag: String, first: Boolean, onToggle: () -> Unit) {
+private fun TabRow(id: String, low: Boolean, first: Boolean, last: Boolean, change: (String, (TabGroups) -> TabGroups) -> Boolean) {
     val c = AllternitTheme.colors
+    val meta = AciViews.meta(id)
+    val other = if (low) "top" else "bottom"
+    ReorderRow(
+        name = meta.label, testTag = "sidebarTab_$id", canUp = !first, canDown = !last,
+        onMove = { by -> change(id) { it.moved(id, by) } },
+        leading = { Glyph(meta.icon, c.textPrimary) },
+        title = { Text(meta.label, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = it) },
+    ) {
+        RowButton(if (low) DesignR.drawable.ph_arrow_line_up else DesignR.drawable.ph_arrow_line_down, "Move ${meta.label} to the $other", "sidebarFlip_$id") { change(id) { it.flipped(id) } }
+        RowButton(DesignR.drawable.ph_minus, "Remove ${meta.label}", "sidebarRemove_$id") { change(id) { it.without(id) } }
+    }
+}
+
+/** A row with a drag handle at its end. [onMove] answers false at an edge. */
+@Composable
+private fun ReorderRow(
+    name: String, testTag: String, canUp: Boolean, canDown: Boolean, onMove: (Int) -> Boolean,
+    leading: @Composable () -> Unit, title: @Composable (Modifier) -> Unit, buttons: @Composable () -> Unit,
+) {
+    val c = AllternitTheme.colors
+    val rowPx = with(LocalDensity.current) { RowHeight.toPx() }
+    val moveNow by rememberUpdatedState(onMove)
+    var held by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch) { onToggle() }
-            .then(if (!first) Modifier.topBorder() else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp).testTag(tag),
+        Modifier.fillMaxWidth().heightIn(min = RowHeight).clip(RoundedCornerShape(10.dp)).background(if (held) c.fillNeutral else Color.Transparent)
+            .semantics {
+                customActions = listOfNotNull(
+                    if (canUp) CustomAccessibilityAction("Move up") { moveNow(-1) } else null,
+                    if (canDown) CustomAccessibilityAction("Move down") { moveNow(1) } else null,
+                )
+            }.testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = c.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = c.textPrimary, checkedThumbColor = c.bgPrimary))
+        leading()
+        title(Modifier.weight(1f).padding(start = 12.dp))
+        buttons()
+        Box(
+            Modifier.size(width = 40.dp, height = 48.dp).pointerInput(Unit) {
+                var offset = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { offset = 0f; held = true }, onDragEnd = { held = false }, onDragCancel = { held = false },
+                ) { change, amount ->
+                    change.consume()
+                    offset += amount
+                    if (offset > rowPx / 2 && moveNow(1)) offset -= rowPx
+                    if (offset < -rowPx / 2 && moveNow(-1)) offset += rowPx
+                }
+            }.semantics { contentDescription = "Drag to move $name" }.testTag("${testTag}_grip"),
+            contentAlignment = Alignment.Center,
+        ) { Glyph(DesignR.drawable.ph_dots_six_vertical, c.textTertiary, 16) }
     }
 }
 
 @Composable
-private fun Note(text: String) {
-    Text(text, color = AllternitTheme.colors.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
-}
-
-private val RowHeight = 52.dp
-
-@Composable
-private fun SectionHead(title: String) {
-    Text(
-        title.uppercase(), color = AllternitTheme.colors.textTertiary, fontSize = 10.5.sp, letterSpacing = 0.8.sp, fontFamily = FontFamily.Monospace,
-        modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp).semantics { heading() },
-    )
+private fun RowButton(icon: Int, label: String, testTag: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label }.testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) { Glyph(icon, AllternitTheme.colors.textSecondary, 16) }
 }
 
 @Composable
-private fun Group(content: @Composable () -> Unit) {
+private fun Glyph(icon: Int, tint: Color, size: Int = 18) = Icon(painterResource(icon), null, tint = tint, modifier = Modifier.size(size.dp))
+
+/** What always sits below the person's own bottom tabs. */
+@Composable
+private fun LockedRow(label: String, icon: Int) {
     val c = AllternitTheme.colors
-    val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, c.borderSubtle, shape).background(c.bgPrimary)) { content() }
+    Row(Modifier.fillMaxWidth().heightIn(min = RowHeight).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Glyph(icon, c.textPrimary)
+        Text(label, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Text("Always here", color = c.textSecondary, fontSize = 13.sp)
+        Box(Modifier.size(width = 40.dp, height = 48.dp), contentAlignment = Alignment.Center) { Glyph(DesignR.drawable.ph_lock, c.textTertiary, 14) }
+    }
 }
 
-/** The 1 dp line between rows of a group. */
 @Composable
-private fun Modifier.topBorder(): Modifier {
-    val line = AllternitTheme.colors.borderSubtle
-    return drawBehind { drawLine(line, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx()) }
+private fun DrawerWidgets(mode: DrawerEditMode) {
+    val context = LocalContext.current
+    val widgets = ShellEditPrefs.drawerWidgets(context, mode.id)
+    val choices = if (mode == DrawerEditMode.Aci) AciViews.ids else ShellEditPrefs.widgetIds
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CustomizeLabel("Widgets")
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            repeat(2) { index ->
+                val id = widgets.getOrNull(index)
+                WidgetSlot(index, id, choices.filter { it == id || it !in widgets }, Modifier.weight(1f).fillMaxHeight()) { next ->
+                    val list = widgets.toMutableList()
+                    if (index < list.size) list.removeAt(index)
+                    if (next != null) list.add(minOf(index, list.size), next)
+                    ShellEditPrefs.setDrawerWidgets(context, mode.id, list)
+                }
+            }
+        }
+    }
 }
+
+@Composable
+private fun WidgetSlot(index: Int, id: String?, choices: List<String>, modifier: Modifier, onPick: (String?) -> Unit) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    var open by remember { mutableStateOf(false) }
+    val edge = c.borderStrong
+    Box(modifier) {
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight().heightIn(min = 104.dp).clip(shape)
+                .then(
+                    if (id != null) Modifier.border(1.dp, c.borderSubtle, shape)
+                    else Modifier.drawBehind {
+                        val line = 1.dp.toPx()
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                        drawRoundRect(edge, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(14.dp.toPx()), Stroke(line, pathEffect = dash))
+                    },
+                )
+                .clickable(role = Role.DropdownList, onClickLabel = "Choose widget ${index + 1}") { open = true }
+                .padding(12.dp).testTag("sidebarWidget_$index"),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val glyph = when (id) { "chat" -> ModeGlyphKind.Home; "code" -> ModeGlyphKind.Code; "bot" -> ModeGlyphKind.Bots; else -> null }
+            if (glyph != null) ModeGlyph(glyph, tint = c.textPrimary, size = 18.dp)
+            else Glyph(id?.let { AciViews.meta(it).icon } ?: DesignR.drawable.ph_plus, if (id == null) c.textSecondary else c.textPrimary)
+            Column(Modifier.padding(top = 14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        id?.let(ShellEditPrefs::widgetLabel) ?: "Add a widget", color = if (id == null) c.textSecondary else c.textPrimary,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Glyph(DesignR.drawable.ph_caret_down, c.textSecondary, 10)
+                }
+                if (id != null) Text(if (glyph != null) "Latest chats" else "Live view", color = c.textSecondary, fontSize = 13.sp)
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary, shape = shape) {
+            (listOf<String?>(null) + choices).forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(choice?.let(ShellEditPrefs::widgetLabel) ?: "None", color = c.textPrimary, fontSize = 15.sp) },
+                    trailingIcon = if (choice == id) ({ Icon(painterResource(DesignR.drawable.ph_check), "Current", tint = c.textPrimary, modifier = Modifier.size(16.dp)) }) else null,
+                    onClick = { open = false; if (choice != id) onPick(choice) },
+                    modifier = Modifier.testTag("sidebarWidget_${index}_${choice ?: "none"}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Recents(mode: String) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CustomizeLabel("Recents to show")
+        CustomizeSeg("Recents to show", ShellEditPrefs.recentsOptions.map { it to "$it" }, ShellEditPrefs.drawerRecents(context, mode), "sidebarRecents") {
+            ShellEditPrefs.setDrawerRecents(context, mode, it)
+        }
+        CustomizeSwitchRow("Show more", ShellEditPrefs.recentsMore(context), "sidebarRecentsMore") { ShellEditPrefs.setRecentsMore(context, it) }
+        CustomizeSwitchRow("See all in Sessions", ShellEditPrefs.recentsSeeAll(context), "sidebarRecentsSeeAll") { ShellEditPrefs.setRecentsSeeAll(context, it) }
+    }
+}
+
+@Composable
+private fun Sections(sections: SidebarSections, onArrange: (() -> Unit)?, say: (String) -> Unit) {
+    val c = AllternitTheme.colors
+    var renaming by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = renaming != null) { renaming = null }
+    val now by rememberUpdatedState(sections)
+    Column(Modifier.fillMaxWidth()) {
+        CustomizeLabel("Sections", action = { CustomizeTextAction("Add", "sidebarAddSection", DesignR.drawable.ph_plus) { renaming = sections.onAdd() } })
+        sections.list.forEachIndexed { index, section -> key(section.id) {
+            ReorderRow(
+                name = section.name, testTag = "sidebarSection_${section.id}", canUp = index > 0, canDown = index < sections.list.lastIndex,
+                onMove = { by ->
+                    val from = now.list.indexOfFirst { it.id == section.id }
+                    val to = from + by
+                    if (from < 0 || to !in now.list.indices) false else {
+                        now.onMove(from, to)
+                        say("${section.name} moved to position ${to + 1} of ${now.list.size}")
+                        true
+                    }
+                },
+                leading = { Glyph(DesignR.drawable.ph_folder_plus, c.textPrimary) },
+                title = { modifier ->
+                    if (renaming == section.id) CustomizeField(section.name, "Section name", "Section name", "sidebarSectionName", 60, modifier) { now.onRename(section.id, it); renaming = null }
+                    else Text(section.name, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = modifier)
+                },
+            ) {
+                if (renaming == section.id) RowButton(DesignR.drawable.ph_check, "Done renaming", "sidebarRenameDone") { renaming = null }
+                else {
+                    RowButton(DesignR.drawable.ph_pencil_simple, "Rename ${section.name}", "sidebarRename_${section.id}") { renaming = section.id }
+                    RowButton(DesignR.drawable.ph_minus, "Remove ${section.name}", "sidebarRemoveSection_${section.id}") { now.onRemove(section.id) }
+                }
+            }
+        } }
+        if (onArrange != null) CustomizeLinkRow("Put chats into sections", DesignR.drawable.ph_chat_circle, "sidebarArrange", onClick = onArrange)
+    }
+}
+
+/** Where the mode switcher shows, and whether the mode being edited is in it. */
+@Composable
+private fun ModeSwitcher(mode: DrawerEditMode) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val modes = ShellEditPrefs.modes(context)
+    val shown = mode.id !in modes.hidden
+    val last = shown && modes.shown.size <= 1
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CustomizeLabel("Mode switcher")
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Triple("Sidebar", true, false), Triple("Message box", false, true), Triple("Both", true, true)).forEach { (label, rail, composer) ->
+                val on = modes.inRail == rail && modes.inComposer == composer
+                val shape = RoundedCornerShape(10.dp)
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape).background(c.fillNeutral).border(2.dp, if (on) c.textPrimary else Color.Transparent, shape)
+                        .selectable(selected = on, role = Role.RadioButton) { ShellEditPrefs.setModes(context) { it.copy(inRail = rail, inComposer = composer) } }
+                        .padding(7.dp).testTag("sidebarPlace_$label"),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    PlaceDrawing(rail, composer)
+                    Text(label, color = if (on) c.textPrimary else c.textSecondary, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        CustomizeSwitchRow("Show ${mode.label} in the switcher", shown, "sidebarModeShown", enabled = !last) { ShellEditPrefs.setModes(context) { it.toggleHidden(mode.id) } }
+        if (last) CustomizeHint("At least one mode stays in the switcher.")
+        CustomizeHint("Drag the modes at the top to reorder them.")
+    }
+}
+
+/** A small drawing of the app: the drawer, the message box, and the switcher where it would sit. */
+@Composable
+private fun PlaceDrawing(rail: Boolean, composer: Boolean) {
+    val c = AllternitTheme.colors
+    val ink = c.textSecondary
+    val mark = c.accentPrimary
+    Canvas(Modifier.fillMaxWidth().aspectRatio(72f / 46f)) {
+        val u = size.width / 72f
+        fun box(color: Color, x: Float, y: Float, w: Float, h: Float) = drawRoundRect(color, Offset(x * u, y * u), Size(w * u, h * u), CornerRadius(3 * u))
+        drawRoundRect(ink.copy(alpha = 0.5f), Offset(u / 2, u / 2), Size(71 * u, 45 * u), CornerRadius(6 * u), Stroke(u))
+        drawLine(ink.copy(alpha = 0.4f), Offset(22 * u, u), Offset(22 * u, 45 * u), u)
+        box(ink.copy(alpha = 0.35f), 30f, 35f, 34f, 6f)
+        if (rail) box(mark, 4f, 5f, 15f, 6f)
+        if (composer) box(mark, 30f, 26f, 17f, 6f)
+    }
+}
+
+private val RowHeight = 48.dp
+private const val BOTTOM_HEADING = "bottom-heading"

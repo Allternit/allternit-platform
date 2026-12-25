@@ -1,6 +1,7 @@
 package com.allternit.feature.computer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The `allternit:aci:*` values are shared with web (rail-model.ts): the same JSON must read the same on both. */
@@ -36,10 +37,42 @@ class AciHomePrefsTest {
         val s = AciHomePrefs.parse(null, null, """["usage","next-task","bogus"]""", """["files","nope","files","browser"]""")
         assertEquals(listOf("usage", "next-task"), s.widgets)
         assertEquals(listOf("files", "browser"), s.dock)
-        // D2-10b: Usage is drawn; the home shows the first two widgets that are on, in console order.
+        // The home shows every widget that is on, in console order.
         assertEquals(listOf("usage", "next-task"), s.homeWidgets)
-        assertEquals(listOf("computers", "needs-you"), AciViewsState().homeWidgets)
+        assertEquals(listOf("computers", "needs-you", "next-task"), AciViewsState().homeWidgets)
         assertEquals(listOf("browser"), s.copy(hidden = listOf("files")).dockPins)
+    }
+
+    /** Customize: `bottom` groups the tabs; a layout without it reads as before, and a save keeps what it does not know. */
+    @Test fun bottomTabsGroupTheAciDrawerAndOldLayoutsStayAsTheyAre() {
+        val old = """{"order":["files","browser"],"hidden":["teach"],"big":["files"],"later":{"a":1}}"""
+        val s = AciHomePrefs.parse(old, null, null)
+        assertEquals(emptyList<String>(), s.tabs.bottom)
+        assertEquals("files", s.visible.first())
+
+        val moved = s.withTabs(s.tabs.flipped("files"))
+        assertEquals("files", moved.visible.last())
+        assertEquals("files", moved.dockPins.last())
+        val saved = AciHomePrefs.encodeViews(moved, old)
+        assertTrue(saved.contains(""""later":{"a":1}"""))
+        assertEquals(moved, AciHomePrefs.parse(saved, null, null))
+
+        val removed = moved.withTabs(moved.tabs.without("files"))
+        assertEquals(setOf("files", "teach"), removed.hidden.toSet())
+        assertTrue(!AciHomePrefs.encodeViews(removed, saved).contains("bottom"))
+    }
+
+    /** `hidden` counts only once the hide control has written it, and one mode always stays. */
+    @Test fun hiddenModesNeedHideSetAndOneModeStays() {
+        assertEquals(emptyList<String>(), ModesPref.parse("""{"order":["code","chat"],"hidden":["code"]}""").hidden)
+        assertEquals(listOf("code"), ModesPref.parse("""{"hidden":["code"],"hideSet":true}""").hidden)
+        assertEquals(emptyList<String>(), ModesPref.parse("""{"hidden":["chat","code","bot","browser"],"hideSet":true}""").hidden)
+
+        val one = listOf("chat", "code", "bot", "browser").fold(ModesPref()) { p, id -> p.toggleHidden(id) }
+        assertEquals(listOf("browser"), one.shown)
+        assertEquals(one, ModesPref.parse(one.encode("""{"later":1}""")))
+        assertTrue(one.encode("""{"later":1}""").contains(""""later":1"""))
+        assertTrue(!ModesPref().encode(null).contains("hideSet"))
     }
 
     /** A5 gap b: samples from several computers average per time bucket, oldest first; old and empty buckets drop out. */

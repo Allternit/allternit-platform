@@ -184,7 +184,7 @@ internal fun railRows(mode: ShellMode): List<RailRow> {
         ShellMode.Home -> listOf(
             projects, artifacts,
             RailRow("automation-tasks", "Automation Tasks", com.allternit.core.design.R.drawable.ph_clock),
-            RailRow("customize", "Customize", DesignR.drawable.ph_sliders_horizontal),
+            RailRow("customize", "Catalog", DesignR.drawable.ph_sliders_horizontal),
         )
         ShellMode.Code -> listOf(
             projects, artifacts,
@@ -685,6 +685,25 @@ internal object RailSectionsPrefs {
     private fun <T> moved(list: List<T>, from: Int, to: Int): List<T> {
         if (from == to || from !in list.indices || to !in list.indices) return list
         return list.toMutableList().also { it.add(to, it.removeAt(from)) }
+    }
+}
+
+/** The one live copy of the drawer's sections, shared by the drawer and Customize > Sidebar. */
+internal object RailSectionsStore {
+    private var holder: androidx.compose.runtime.MutableState<List<RailSection>>? = null
+
+    private fun prefs(context: android.content.Context) =
+        context.applicationContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE)
+
+    private fun state(context: android.content.Context) =
+        holder ?: androidx.compose.runtime.mutableStateOf(RailSectionsPrefs.load(prefs(context))).also { holder = it }
+
+    /** Observable in composition. */
+    fun current(context: android.content.Context): List<RailSection> = state(context).value
+
+    fun save(context: android.content.Context, next: List<RailSection>) {
+        state(context).value = next
+        RailSectionsPrefs.save(prefs(context), next)
     }
 }
 

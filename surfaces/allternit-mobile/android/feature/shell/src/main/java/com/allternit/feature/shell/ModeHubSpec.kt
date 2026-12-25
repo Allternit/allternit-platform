@@ -78,7 +78,7 @@ internal object ModeHubSpec {
         HubSection("artifacts", "Artifacts", "Artifacts", artifactsIcon, HubTarget.Rail("artifacts-library"), "All artifacts"),
         HubSection("automation", "Automation Tasks", "Automations", timer, HubTarget.Rail("automation-tasks"), "All tasks"),
         HubSection("meetings", "Meetings", "Meetings", DesignR.drawable.ph_video_camera, HubTarget.Rail("meetings"), "Open Meetings"),
-        HubSection("customize", "Customize", "Customize", DesignR.drawable.ph_sliders_horizontal, HubTarget.Rail("customize"), "Open Customize"),
+        HubSection("customize", "Catalog", "Catalog", DesignR.drawable.ph_sliders_horizontal, HubTarget.Rail("customize"), "Open Catalog"),
         HubSection("freeweights", "Freeweights Studio", "Freeweights", DesignR.drawable.ph_cpu /* Barbell: none */, HubTarget.Rail("models"), "Open Freeweights"),
     )
     private val code = listOf(

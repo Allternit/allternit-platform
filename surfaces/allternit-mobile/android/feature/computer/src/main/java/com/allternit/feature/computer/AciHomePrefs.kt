@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.allternit.core.design.R as DesignR
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -18,7 +19,7 @@ import kotlinx.serialization.json.put
 /*
  * ACI home's views store (Shell IA 12-04, step A5). Same keys, JSON shape and defaults as the shared contract
  * (feature/shell ModeHubSpec.kt ShellIA.Keys / aciViewIds / aciDefault*, web src/shell/rail/rail-model.ts):
- *   allternit:aci:views    {"order":[…],"hidden":[…],"big":[…]}
+ *   allternit:aci:views    {"order":[…],"hidden":[…],"big":[…],"bottom":[…]}  (bottom: only while a tab sits there)
  *   allternit:aci:layout   "list" | "grid" | "deck"
  *   allternit:aci:widgets  ["computers","needs-you","next-task"]  (ids: computers, needs-you, usage, next-task)
  *   allternit:aci:dock     ["browser","computers","projects","automation","artifacts","files","catalog"] (D2-10a, web #1683, iOS #3774)
@@ -82,6 +83,47 @@ enum class AciHomeLayout(val raw: String, val label: String, @DrawableRes val ic
     }
 }
 
+/**
+ * A drawer's tabs in its two groups (web rail-model splitTabs). What is saved holds every tab, top ones first, plus
+ * `bottom`, the ids that sit at the bottom; a layout saved before there was a bottom has them all at the top.
+ */
+data class TabGroups(val top: List<String> = emptyList(), val bottom: List<String> = emptyList()) {
+    /** Every tab in the order the dock and the launcher use. */
+    val all: List<String> get() = top + bottom
+
+    fun isBottom(id: String) = id in bottom
+
+    /** Moves a tab to the end of the other group. */
+    fun flipped(id: String): TabGroups = when (id) {
+        in top -> TabGroups(top - id, bottom + id)
+        in bottom -> TabGroups(top + id, bottom - id)
+        else -> this
+    }
+
+    /** One place up or down; past the edge of its group a tab goes into the other one. */
+    fun moved(id: String, by: Int): TabGroups = when {
+        id in top -> top.shifted(id, by)?.let { copy(top = it) } ?: if (by > 0) TabGroups(top - id, listOf(id) + bottom) else this
+        id in bottom -> bottom.shifted(id, by)?.let { copy(bottom = it) } ?: if (by < 0) TabGroups(top + id, bottom - id) else this
+        else -> this
+    }
+
+    fun without(id: String) = TabGroups(top - id, bottom - id)
+
+    /** A new tab goes to the end of the top group. */
+    fun plus(id: String) = if (id in all) this else copy(top = top + id)
+
+    private fun List<String>.shifted(id: String, by: Int): List<String>? {
+        val from = indexOf(id)
+        if (from + by !in indices) return null
+        return toMutableList().also { it.add(from + by, it.removeAt(from)) }
+    }
+
+    companion object {
+        /** Ids in [bottom] that are not visible tabs are ignored. */
+        fun split(visible: List<String>, bottom: List<String>) = TabGroups(visible.filter { it !in bottom }, visible.filter { it in bottom })
+    }
+}
+
 /** ACI home and the ACI drawer list: view order, hidden, Big, layout and widgets (web AciViewsState). */
 data class AciViewsState(
     val order: List<String> = AciViews.ids,
@@ -90,9 +132,25 @@ data class AciViewsState(
     val layout: AciHomeLayout = AciHomeLayout.Grid,
     val widgets: List<String> = AciViews.defaultWidgets,
     val dock: List<String> = AciViews.dockDefaultPins,
+    /** Which of the visible views sit at the bottom of the ACI drawer. */
+    val bottom: List<String> = emptyList(),
 ) {
-    /** Views to show, in the user's order, hidden ones left out. */
-    val visible: List<String> get() = order.filter { it !in hidden }
+    /** The ACI drawer's tabs, hidden views left out. */
+    val tabs: TabGroups get() = TabGroups.split(order.filter { it !in hidden }, bottom)
+
+    /** Views to show, in the user's order: the drawer's top tabs, then its bottom ones. */
+    val visible: List<String> get() = tabs.all
+
+    /** The state with these tabs: a view that is in neither group is hidden and keeps its place in the order. */
+    fun withTabs(next: TabGroups): AciViewsState {
+        val shown = next.all.filter { it in order }
+        val places = shown.iterator()
+        return copy(
+            order = order.map { if (it in shown) places.next() else it },
+            hidden = order.filter { it !in shown },
+            bottom = next.bottom.filter { it in shown },
+        )
+    }
 
     fun move(from: Int, to: Int): AciViewsState {
         if (from == to || from !in order.indices || to !in order.indices) return this
@@ -105,11 +163,11 @@ data class AciViewsState(
     fun toggleWidget(id: String) = copy(widgets = widgets.toggled(id))
     fun toggleDock(id: String) = if (id in AciViews.ids) copy(dock = dock.toggled(id)) else this
 
-    /** Dock pins that still show (a hidden view leaves the dock too). */
-    val dockPins: List<String> get() = dock.filter { it !in hidden }
+    /** Dock pins that still show, in the order of the ACI tabs (web dockInRailOrder; a hidden view leaves the dock too). */
+    val dockPins: List<String> get() = visible.filter { it in dock }
 
-    /** The widgets drawn as 2x2 tiles: the first two the user keeps on, in console order (iOS homeWidgets). */
-    val homeWidgets: List<String> get() = AciViews.drawnWidgetIds.filter { it in widgets }.take(2)
+    /** The widgets drawn as 2x2 tiles: every one that is on, in console order. */
+    val homeWidgets: List<String> get() = AciViews.drawnWidgetIds.filter { it in widgets }
     fun withLayout(l: AciHomeLayout) = copy(layout = l)
 
     private fun List<String>.toggled(x: String) = if (x in this) this - x else this + x
@@ -149,14 +207,26 @@ object AciHomePrefs {
             layout = AciHomeLayout.of(layoutRaw?.trim()?.removeSurrounding("\"")) ?: d.layout,
             widgets = widgets?.filter { it in AciViews.widgetIds }?.distinct() ?: d.widgets,
             dock = dock?.filter { it in AciViews.ids }?.distinct() ?: d.dock,
+            bottom = ids(views?.get("bottom"))?.filter { it in AciViews.ids }?.distinct() ?: d.bottom,
         )
     }
 
-    fun encodeViews(s: AciViewsState): String = buildJsonObject {
-        put("order", buildJsonArray { s.order.forEach { add(JsonPrimitive(it)) } })
-        put("hidden", buildJsonArray { s.hidden.forEach { add(JsonPrimitive(it)) } })
-        put("big", buildJsonArray { s.big.forEach { add(JsonPrimitive(it)) } })
-    }.toString()
+    /** [saved] is the JSON this replaces: fields this build does not know stay in it. */
+    fun encodeViews(s: AciViewsState, saved: String? = null): String {
+        val base = saved?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }.orEmpty()
+        val bottom = s.tabs.bottom
+        // Saved top first, so a build that does not know `bottom` still shows the same order.
+        val places = s.visible.iterator()
+        val order = s.order.map { if (it in s.hidden) it else places.next() }
+        val next = LinkedHashMap<String, JsonElement>(base)
+        next["order"] = array(order)
+        next["hidden"] = array(s.hidden)
+        next["big"] = array(s.big)
+        if (bottom.isEmpty()) next.remove("bottom") else next["bottom"] = array(bottom)
+        return JsonObject(next).toString()
+    }
+
+    private fun array(ids: List<String>) = JsonArray(ids.map { JsonPrimitive(it) })
 
     fun encodeWidgets(s: AciViewsState): String = buildJsonArray { s.widgets.forEach { add(JsonPrimitive(it)) } }.toString()
 
@@ -167,7 +237,7 @@ object AciHomePrefs {
 
     fun save(prefs: SharedPreferences, s: AciViewsState) {
         prefs.edit()
-            .putString(KEY_VIEWS, encodeViews(s))
+            .putString(KEY_VIEWS, encodeViews(s, prefs.getString(KEY_VIEWS, null)))
             .putString(KEY_LAYOUT, s.layout.raw)
             .putString(KEY_WIDGETS, encodeWidgets(s))
             .putString(KEY_DOCK, encodeDock(s))
@@ -198,8 +268,8 @@ object AciViewsStore {
         AciHomePrefs.save(prefs(context), next)
     }
 
-    /** Reset to O5: order, hidden, Big, layout, widgets and dock pins. */
-    fun reset(context: Context) = update(context) { AciViewsState() }
+    /** The Sidebar tab's Reset for ACI: its tabs and drawer widgets. The dock, home widgets and layout are the ACI tab's. */
+    fun resetDrawer(context: Context) = update(context) { s -> AciViewsState().let { d -> s.copy(order = d.order, hidden = d.hidden, big = d.big, bottom = d.bottom) } }
 }
 
 /**

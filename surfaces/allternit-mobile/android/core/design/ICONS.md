@@ -42,6 +42,7 @@ The generator is `core/design/tools/gen-icons.mjs`.
 | `arrow.up.left.and.arrow.down.right` | `arrows-out` | `ph_arrows_out` |
 | `arrow.up.right` | `arrow-up-right` | `ph_arrow_up_right` |
 | `arrow.up.right.square` | `arrow-square-out` | `ph_arrow_square_out` |
+| `arrow.down.to.line` | `arrow-line-down` | `ph_arrow_line_down` |
 | `arrow.up.to.line` | `arrow-line-up` | `ph_arrow_line_up` |
 | `arrow.uturn.left` | `arrow-u-up-left` | `ph_arrow_u_up_left` |
 | `at` | `at` | `ph_at` |
@@ -142,7 +143,9 @@ The generator is `core/design/tools/gen-icons.mjs`.
 | `map` | `map-trifold` | `ph_map_trifold` |
 | `message` | `chat-teardrop` | `ph_chat_teardrop` |
 | `mic.fill` | `microphone-fill` | `ph_microphone_fill` |
+| `minus` | `minus` | `ph_minus` |
 | `minus.circle.fill` | `minus-circle-fill` | `ph_minus_circle_fill` |
+| none (drag handle) | `dots-six-vertical` | `ph_dots_six_vertical` |
 | `moon.fill` | `moon-fill` | `ph_moon_fill` |
 | `network` | `network` | `ph_network` |
 | `paintbrush` | `paint-brush` | `ph_paint_brush` |
