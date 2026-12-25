@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Allternit Actions</key>
+	<string>ccf990c155b9c3e99d42c908558a74a0f9db45cd4c91e89fc31468a0f0616325</string>
+	<key>Allternit Airtable</key>
+	<string>a7a66fc7cd869f0e3980b2c85ed3401e1200f1c39847f608dd7f53ca9c9d779a</string>
+	<key>Allternit Asana</key>
+	<string>e1968436804fd848ab783f21ade2bc6906d4e98c5a0a50f5428cbf796b39b819</string>
+	<key>Allternit BambooHR</key>
+	<string>d1616325a881495a976ba1eda346288e44d8a3683a41ee1bb7966a66420be7dc</string>
+	<key>Allternit Bitwarden</key>
+	<string>10b238f0c1f3d1ca0f1bffe0d8e34bf597b18fa3489c2cfef2d7706a05e45cdb</string>
+	<key>Allternit ChatGPT</key>
+	<string>56d57bc6aef11aefd13663ca537a6edf1b49473889da0e6ba71ec2f933d9bf2b</string>
+	<key>Allternit Claude</key>
+	<string>ba271226bd317ee6141fe742c5e8f891b9a7fba3953b85e75c4177018ebde5e5</string>
+	<key>Allternit ClickUp</key>
+	<string>65e63d8e2a2ab63abaa5dec222f0145b9e7cd93c5795c51d05ed89ecc4fd3b33</string>
+	<key>Allternit Copilot</key>
+	<string>27d48bacb17eb4073ea932e28cd868ee35a82a049c69cbd8ceea3b9c27e9ecb4</string>
+	<key>Allternit Datadog</key>
+	<string>ab6b05a8a54c933b9c7364cdb15a4494b92b9840f505360fd5502239814d0c9d</string>
+	<key>Allternit Dialpad</key>
+	<string>dd96b18f8dc37c1df2c22e5a3c815121cc23cb5dacf7fb8a493c92ca2f3dee3c</string>
+	<key>Allternit Discord</key>
+	<string>cb529e09263530be5141ccd765da383388198d4e56b9454ffd578d7191adcb68</string>
+	<key>Allternit Egnyte</key>
+	<string>cb99e2658c069bdf8977225791a7c36ec7fc10296ed01e53b8a4801d65b0d5cc</string>
+	<key>Allternit Excel</key>
+	<string>6e2a38b5591cc508dccba977531584c1fccee6417302045c84b715f52bdf986c</string>
+	<key>Allternit Facebook</key>
+	<string>38700559e58c7a0acb580642787aab16b4194c012163781ae6e3cdad69eb67ad</string>
+	<key>Allternit Gemini</key>
+	<string>0014e67656555241209044b150b73e496dac15a998f72023fa3b82ceca2a291d</string>
+	<key>Allternit Gmail</key>
+	<string>fa5dae61b61a82a2bc4d306b578e1132dcc813e22319d11714e21857a7b284a1</string>
+	<key>Allternit Google Drive</key>
+	<string>ccc5d965cfa2bc05fff206193fc64368846a024be5c27af1616f73be582cca97</string>
+	<key>Allternit Google Maps</key>
+	<string>a8ecd599ec4b9551daad312c5143362ea888a0e2e2be2daa14945dc3c1472107</string>
+	<key>Allternit Google Photos</key>
+	<string>c222c0dbaad7be66657bdb1e1a83ef04ba95c3e594f2338716256ddb5784cf96</string>
+	<key>Allternit Grok</key>
+	<string>16eedf9cbd6ddcd8682e2b797ea0cdb9f759ed059b129cf407918692060ff213</string>
+	<key>Allternit Gusto</key>
+	<string>6df06a48ff265389433e3ebe0faa5267e8a9e3a31be05814402273a72468f616</string>
+	<key>Allternit Harvest</key>
+	<string>789214a2a0a02dac6784fed2e18c728d01ea7e3a4f5c2cd196ef5ef4d2ecfe09</string>
+	<key>Allternit HubSpot</key>
+	<string>8f7edcc6b20870114a3e5d19e6a8753207100ecf7dabe61c51548219eacd0c84</string>
+	<key>Allternit Instagram</key>
+	<string>e30c9b9e856c326c790db221c5df64e65a4e8c9fda57b2740df633e5c920ae9a</string>
+	<key>Allternit Jira</key>
+	<string>b5eae322135f46deda8a7efb6244f781b6419904c43c6471da192f7a288aea1c</string>
+	<key>Allternit Kimi</key>
+	<string>75af1b9c8085b792af2714781c548f02248a26440e9fc62f4443aabcc46cb961</string>
+	<key>Allternit Linear</key>
+	<string>30f2f544dd30cf3c9421dfd350ca36f4a903630b5df2b16921becd00d78d64b4</string>
+	<key>Allternit LinkedIn</key>
+	<string>a7a2b6ae736fb538cab6434f1ccda50b35537b0bb3d42ca9971cbb0549cfbd06</string>
+	<key>Allternit Messages Import</key>
+	<string>ee3fb994a1a54e6ad20e42bcf9b614e56cd8a8fb922d79b451bc01e980d1a87c</string>
+	<key>Allternit Microsoft Teams</key>
+	<string>35dc38b8692b3ed262e7748b607c8018508a8b6ad1ca4b49d2acd2e1d9b3defc</string>
+	<key>Allternit NetSuite</key>
+	<string>6798a66963ebd2c5c6f940fc2015b3563bcc5d1d6cc878a391cde61655f7215c</string>
+	<key>Allternit Notion</key>
+	<string>08107f1ae8d97613c78806f0e787773a0cae71bc7663ac1d119f426195987ff1</string>
+	<key>Allternit OneDrive</key>
+	<string>15d7733dd16502e6660aa46c1e8d2902a83b160c841ecf86713c516712c5e953</string>
+	<key>Allternit Outlook</key>
+	<string>886fb9b4c5376961d8bfe4e5a1dda34e5fe87d148d4e72ac98139b3069ea6b70</string>
+	<key>Allternit PagerDuty</key>
+	<string>cbc42f1772cca9e2763685aa1ef1cafb9a2212d2b14c8e7b47e7b9ddc30e6dac</string>
+	<key>Allternit Perplexity</key>
+	<string>0ce48571cab1cbbd2de19cafca6a3b265767113db9f7c726d622b1f8c64c3e91</string>
+	<key>Allternit Pipedrive</key>
+	<string>3eeac490cefcbd089ff444405ff0778d5121aba51ed4a20fa29b3fa8b4e4bd96</string>
+	<key>Allternit QuickBooks</key>
+	<string>e8a38146f68307817920969b24f76fd39c0ff6732d0f83de6e7a2598a358903a</string>
+	<key>Allternit Ramp</key>
+	<string>97de644f457e9453942628a07dda86f728a54d4412b1fe19870679202603b740</string>
+	<key>Allternit Salesforce</key>
+	<string>08b574feb4fd34257e782e3b699bc78b7b349e01d779203aebf29cbd635ce2d8</string>
+	<key>Allternit Send Texts</key>
+	<string>8032f794b99780b79fa6a8afe3bef48926aadc1fdea94d4624ebf72a239b8c99</string>
+	<key>Allternit ServiceNow</key>
+	<string>c49f4fa773db93bc068c23a88fc425f9f697c68cbb485fdfcaefdf8372c80866</string>
+	<key>Allternit Shopify</key>
+	<string>1a2b38e6e3f3406767b66f6f076a8d6d66ab6b0f8e475a22b02b33e2197e2bdd</string>
+	<key>Allternit Slack</key>
+	<string>6aac95ec643b942a53b4743ac4a6ff9278816bd41feabfbf446cf7bed0546e98</string>
+	<key>Allternit Snapchat</key>
+	<string>12ab0e36b2329c15a2cd666e2090c2583e03aa1b9c7bc88f751f79be6baa1b21</string>
+	<key>Allternit Spotify</key>
+	<string>f3deffe98cf5ed4391769f58b0bc3a80e31e545d0d0af6c94e67418784bba21a</string>
+	<key>Allternit Strava</key>
+	<string>35d42bc9288cbed91c0927fd0540981e4fd2766cbe4fbd08b4d5d1c005b3068a</string>
+	<key>Allternit Stripe</key>
+	<string>3649b9b4c3772b4c940fc53fe62419d94155608b4de5652ae372963d03eff9ce</string>
+	<key>Allternit TickTick</key>
+	<string>13c9fc955648be8a9c9a11ead3a6ae02491e2ec825e271a14cff8a84d135ecd7</string>
+	<key>Allternit TikTok</key>
+	<string>07738a189679783bcbcc6b4bd15984174a4a6b81b83355a5235879bde4c9fe62</string>
+	<key>Allternit Todoist</key>
+	<string>e5e180f59c9d161e81f44b6ac191cf6275167dd828186e19cc16052181cb2af8</string>
+	<key>Allternit Trello</key>
+	<string>04f7adc406a7f8e2fe662fd17d4d5ff3f75946f89b7c66b0b1719ec0d5b05795</string>
+	<key>Allternit Webex</key>
+	<string>d9dfa623ca3b6ceaafe175daa9a175b0bc5252704a4f722006e1edfd41e26cb9</string>
+	<key>Allternit WhatsApp</key>
+	<string>f5f71b8cb9f75caf31233989a587f6c8274dc71985b44d7ef26af43e2ef7f97a</string>
+	<key>Allternit Wrike</key>
+	<string>a203dfa2903cc31bc7f3204faf25a1f8d16000f37ef439343f3e0588c35109e5</string>
+	<key>Allternit YNAB</key>
+	<string>4a28357f7a5113b8d7d084bd54274b89684b22341254c4c5e3b135822065d938</string>
+	<key>Allternit Zoho CRM</key>
+	<string>2ba8403bd027ff79ff1d70f28133b9ed7950abfc60e7a80e7ed25b00bbe290d5</string>
+	<key>Allternit Zoho Mail</key>
+	<string>ebd223b9f1a78c53a88226cd4a77a7c2548ae4609ed124f0ce7c4d8fc118bdf7</string>
+	<key>Allternit Zoom</key>
+	<string>abcebaf5710e66699673c927ee40c3e7ed4c8c2ed4144ea8aa01adde7a609d9c</string>
+	<key>Allternit monday.com</key>
+	<string>701963815302d7236c13861eab3b60efb7255cdfd19ab87456c3c4fa942799cc</string>
+</dict>
+</plist>
