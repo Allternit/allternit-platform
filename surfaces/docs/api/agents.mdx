@@ -54,7 +54,7 @@ All requests must include a valid bearer token in the `Authorization` header. Se
 | `tools` | array \| object \| null | Declared tools. |
 | `max_iterations` | integer | Maximum reasoning iterations. |
 | `temperature` | number | Sampling temperature. |
-| `config` | object \| null | Opaque configuration object. |
+| `config` | object \| null | Configuration object. `secretRefs` in it names the keys the agent needs; a `value` there is never returned. |
 | `status` | string | Current status, e.g. `idle`. |
 | `workspace_id` | string \| null | Associated workspace. |
 | `avatar` | string \| null | Avatar URL or identifier. |
@@ -182,7 +182,8 @@ Creates a new agent. The request body is validated against the agent creation ch
 | `tools` | array \| object | No | Tool declarations. |
 | `max_iterations` | integer | No | Defaults to `10`. |
 | `temperature` | number | No | Defaults to `0.7`. |
-| `config` | object | No | Opaque config. |
+| `config` | object | No | Configuration object. A `value` in `config.secretRefs` is encrypted and stored apart from the agent, as for `secret_refs`. |
+| `secret_refs` | array | No | Keys the agent needs: `{ name, key, required, description?, value? }`. A `value` is encrypted and stored apart from the agent, and never returned. A `value` with no `key` is refused with `400`. Also accepted on update; leaving `value` out keeps the stored one. |
 | `status` | string | No | Defaults to `idle`. |
 | `workspace_id` | string | No | Workspace ID. |
 | `avatar` | string | No | Avatar reference. |
@@ -879,7 +880,7 @@ curl -X POST https://api.allternit.com/api/agents/test \
 
 ## Agent marketplace
 
-The marketplace lets users publish snapshots of their agents, browse published listings, install copies, and rate them.
+The marketplace lets users publish snapshots of their agents, browse published listings, install copies, and rate them. A snapshot has no key values, provider keys, cloud sign-in or subprocess environment, so whoever installs it adds their own.
 
 ### List listings
 

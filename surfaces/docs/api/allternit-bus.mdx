@@ -177,7 +177,7 @@ The body is Photon's public event JSON. A `message.received` event is routed to 
 PUT /api/v1/agents/:agent_id/secrets/:key
 ```
 
-Stores an encrypted secret value for the agent. Values are sealed at rest via `token_crypto`. If a secret with the same key already exists, it is overwritten.
+Stores an encrypted secret value for the agent. Values are sealed at rest via `token_crypto`. If a secret with the same key already exists, its value is replaced; `name`, `description` and `required` keep their stored values when left out. `POST` to the same path does the same, for older clients.
 
 #### Request body
 

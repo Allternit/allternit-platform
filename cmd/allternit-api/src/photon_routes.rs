@@ -31,7 +31,8 @@ pub fn photon_router() -> Router<Arc<AppState>> {
     // method route" at startup.
     Router::new()
         // Secrets
-        .route("/agents/:agent_id/secrets/:key", put(set_secret))
+        // POST: web builds before 2026-12-25 send it.
+        .route("/agents/:agent_id/secrets/:key", put(set_secret).post(set_secret))
         .route(
             "/agents/:agent_id/secrets/resolve",
             post(resolve_agent_secrets),
@@ -190,23 +191,23 @@ async fn set_secret(
         let db = state.db.clone();
         let agent_id = agent_id.clone();
         let key = key.clone();
-        let name = req.name.unwrap_or_else(|| key.clone());
+        let name = req.name.clone();
         let description = req.description.clone();
-        let required = req.required.unwrap_or(false);
+        let required = req.required;
         let user_id = user.user_id.clone();
         move || {
             let conn = db.connect().map_err(internal)?;
             let id = uuid::Uuid::new_v4().to_string();
             conn.execute(
                 "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value, required, description, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, CURRENT_TIMESTAMP)
+                 VALUES (?1, ?2, ?3, COALESCE(?4, ?5), ?5, ?6, COALESCE(?7, 0), ?8, CURRENT_TIMESTAMP)
                  ON CONFLICT(agent_id, key) DO UPDATE SET
-                     name = excluded.name,
+                     name = COALESCE(?4, agent_secrets.name),
                      encrypted_value = excluded.encrypted_value,
-                     required = excluded.required,
-                     description = excluded.description,
+                     required = COALESCE(?7, agent_secrets.required),
+                     description = COALESCE(?8, agent_secrets.description),
                      updated_at = CURRENT_TIMESTAMP",
-                params![id, agent_id, user_id, name, key, sealed, required as i32, description],
+                params![id, agent_id, user_id, name, key, sealed, required.map(i32::from), description],
             )
             .map_err(internal)?;
             Ok::<_, ApiError>(())
@@ -547,6 +548,36 @@ mod secret_value_tests {
         let (status, text) = resolve(state, "u2").await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(!text.contains(VALUE));
+    }
+
+    /// PUT, and POST from older web builds; the label is kept when only a value is sent.
+    #[tokio::test]
+    async fn a_key_can_be_replaced_with_put_or_post() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_with_key(temp.path()).await;
+        for (method, value) in [("PUT", "made-up-put-value"), ("POST", "made-up-post-value")] {
+            let response = photon_router()
+                .with_state(state.clone())
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(method)
+                        .uri("/agents/b1/secrets/DEMO_API_KEY")
+                        .header("content-type", "application/json")
+                        .extension(user("u1"))
+                        .body(axum::body::Body::from(json!({ "value": value }).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT, "{method}");
+            let (name, sealed): (String, String) = state
+                .db
+                .connect()
+                .unwrap()
+                .query_row("SELECT name, encrypted_value FROM agent_secrets WHERE agent_id = 'b1' AND key = 'DEMO_API_KEY'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!((name.as_str(), crate::token_crypto::open(&sealed).as_str()), ("Demo", value));
+        }
     }
 
     #[tokio::test]
