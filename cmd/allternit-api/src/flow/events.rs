@@ -22,7 +22,11 @@ static EVENTS: Lazy<broadcast::Sender<FlowEvent>> = Lazy::new(|| broadcast::chan
 
 pub fn emit(owner: &str, name: &'static str, data: Value) {
     // No receiver is the normal case: nobody has the app open.
-    let _ = EVENTS.send(FlowEvent { owner: owner.to_string(), name, data });
+    let _ = EVENTS.send(FlowEvent {
+        owner: owner.to_string(),
+        name,
+        data,
+    });
 }
 
 pub fn subscribe() -> broadcast::Receiver<FlowEvent> {
@@ -32,10 +36,15 @@ pub fn subscribe() -> broadcast::Receiver<FlowEvent> {
 /// The next event for `owner` as `(name, data)`. Other people's events are dropped here, before
 /// they reach a stream. A lag is skipped; a closed channel never resolves, which turns the
 /// caller's `select!` branch off instead of spinning it. Cancel-safe.
-pub async fn next_for(events: &mut broadcast::Receiver<FlowEvent>, owner: &str) -> (String, String) {
+pub async fn next_for(
+    events: &mut broadcast::Receiver<FlowEvent>,
+    owner: &str,
+) -> (String, String) {
     loop {
         match events.recv().await {
-            Ok(event) if event.owner == owner => return (event.name.to_string(), event.data.to_string()),
+            Ok(event) if event.owner == owner => {
+                return (event.name.to_string(), event.data.to_string())
+            }
             Ok(_) | Err(RecvError::Lagged(_)) => continue,
             Err(RecvError::Closed) => std::future::pending::<()>().await,
         }

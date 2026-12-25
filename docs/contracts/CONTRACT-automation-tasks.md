@@ -424,11 +424,12 @@ Approval requested/resolved also write the ledger rows that drive push (`approva
 |---|---|
 | `flow_definitions` | `id` PK, `owner`, `version`, `definition` JSON, `enabled`, `runs_on`, `paused_reason`, `consecutive_failures`, `next_run_at`, `updated_at`, `deleted_at` |
 | `flow_runs` | `id` PK, `owner`, `automation_id`, `definition_version`, `definition` JSON, `state`, `test`, `start` JSON, `inputs` JSON, `idempotency_key` (unique with owner, automation), `needs_you` JSON, `waiting` JSON, `error` JSON, `created_at`, `started_at`, `ended_at` |
-| `flow_steps` | (`run_id`, `step_id`) PK, `state`, `tries`, `result` JSON, `error` JSON, `started_at`, `ended_at` |
-| `flow_approvals` | `id` PK, `owner`, `run_id`, `step_id`, `state`, `hash`, `detail` JSON, `created_at`, `expires_at`, `decided_at`, `decided_via`, `note` |
-| `flow_effects` | `id` PK, `run_id`, `step_id`, `item_index`, `approval_id`, `state`, `action` JSON, `action_hash`, `external_ref`, `tries`, `updated_at` |
+| `flow_steps` | (`run_id`, `step_id`) PK, `state`, `tries`, `result` JSON, `error` JSON, `detail` JSON (why it waits or needs you), `wake_at`, `session_id`, `note` (what the next try should know), `started_at`, `ended_at` |
+| `flow_approvals` | `id` PK, `owner`, `run_id`, `step_id`, `state`, `hash`, `detail` JSON, `created_at`, `expires_at`, `decided_at`, `valid_until`, `decided_via`, `note` |
+| `flow_effects` | `id` PK, `run_id`, `step_id`, `item_index`, `approval_id`, `state`, `action` JSON, `action_hash`, `external_ref`, `result` JSON, `tries`, `updated_at` |
 | `flow_consumed_decisions` | `jti` PK, `approval_id`, `result`, `at` |
 | `flow_drafts` | `id` PK, `owner`, `run_id`, `step_id`, `kind`, `recipient`, `subject`, `body`, `created_at` |
+| `flow_replay_jobs` | `id` PK, `owner`, `run_id`, `step_id`, `skill_id`, `inputs` JSON, `state`, `device_id`, `lease_until`, `log` JSON, `vars` JSON, `receipt_hash`, `error` JSON, `created_at`, `updated_at` |
 | `flow_cache` | (`owner`, `key`) PK, `value` JSON, `updated_at` |
 | `webhook_triggers`, `mcp_event_rules` | add nullable `automation_id` |
 
@@ -467,6 +468,10 @@ Approval requested/resolved also write the ledger rows that drive push (`approva
 | `phone_offline` | 409 | Open Allternit on your iPhone. |
 | `shortcut_missing` | 409 | Add this shortcut to your iPhone first. |
 | `result_unknown` | 409 | We lost contact, so we can't tell if it happened. Check before doing it again. |
+| `step_failed` | 422 | This step didn't work. |
+| `timed_out` | 422 | This step took too long. |
+| `not_available` | 501 | Allternit on this computer can't do this yet. Update it and try again. |
+| `internal` | 500 | Something went wrong on this computer. Try again. |
 
 `bad_reference`, `too_many_items` and the codes from `no_consent` down also appear as step `error.code`.
 

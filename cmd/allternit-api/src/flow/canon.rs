@@ -80,8 +80,14 @@ pub fn action_hash(action: &Value) -> String {
 }
 
 /// `items` are `(effectId, stepId, actionHash)` in the order the review screen shows them.
-pub fn approval_hash(approval_id: &str, run_id: &str, items: &[(String, String, String)]) -> String {
+pub fn approval_hash(
+    approval_id: &str,
+    run_id: &str,
+    items: &[(String, String, String)],
+) -> String {
     let items: Vec<Value> =
         items.iter().map(|(effect, step, hash)| json!({ "effectId": effect, "stepId": step, "actionHash": hash })).collect();
-    sha256(&canonical(&json!({ "v": 1, "approvalId": approval_id, "runId": run_id, "items": items })))
+    sha256(&canonical(
+        &json!({ "v": 1, "approvalId": approval_id, "runId": run_id, "items": items }),
+    ))
 }

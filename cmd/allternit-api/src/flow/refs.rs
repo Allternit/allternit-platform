@@ -22,7 +22,9 @@ pub struct Ref {
 pub fn valid_id(id: &str) -> bool {
     id.len() <= 32
         && id.starts_with(|c: char| c.is_ascii_lowercase())
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// A reference without its braces, e.g. `steps.repro.happened`.
@@ -36,7 +38,9 @@ pub fn parse_path(path: &str) -> Option<Ref> {
         _ => return None,
     };
     let keys: Vec<String> = parts.map(str::to_string).collect();
-    let ok = keys.iter().all(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let ok = keys
+        .iter()
+        .all(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
     ok.then_some(Ref { root, keys })
 }
 
@@ -68,7 +72,10 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn with_item(&self, item: Value) -> Self {
-        Self { item: Some(item), ..self.clone() }
+        Self {
+            item: Some(item),
+            ..self.clone()
+        }
     }
 
     /// The value a reference names; `None` when it is missing or null.
@@ -106,14 +113,20 @@ fn fill_text(text: &str, ctx: &Ctx) -> Result<Value, Missing> {
     if let [(range, r)] = refs.as_slice() {
         // Only a reference and nothing else: keep the value's type.
         if *range == (0..text.len()) {
-            return ctx.lookup(r).cloned().ok_or_else(|| Missing(text.to_string()));
+            return ctx
+                .lookup(r)
+                .cloned()
+                .ok_or_else(|| Missing(text.to_string()));
         }
     }
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for (range, r) in &refs {
         out.push_str(&text[at..range.start]);
-        out.push_str(&as_text(ctx.lookup(r).ok_or_else(|| Missing(text[range.clone()].to_string()))?));
+        out.push_str(&as_text(
+            ctx.lookup(r)
+                .ok_or_else(|| Missing(text[range.clone()].to_string()))?,
+        ));
         at = range.end;
     }
     out.push_str(&text[at..]);
@@ -124,7 +137,12 @@ fn fill_text(text: &str, ctx: &Ctx) -> Result<Value, Missing> {
 pub fn fill(template: &Value, ctx: &Ctx) -> Result<Value, Missing> {
     Ok(match template {
         Value::String(s) => fill_text(s, ctx)?,
-        Value::Array(items) => Value::Array(items.iter().map(|v| fill(v, ctx)).collect::<Result<_, _>>()?),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|v| fill(v, ctx))
+                .collect::<Result<_, _>>()?,
+        ),
         Value::Object(map) => {
             let mut out = Map::new();
             for (key, value) in map {
