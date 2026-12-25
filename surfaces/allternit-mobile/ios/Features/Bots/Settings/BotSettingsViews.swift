@@ -7,12 +7,13 @@ import SwiftUI
 // Knowledge and files = the workspace editor, Look = the Look sheet).
 
 enum BotSettingsPage: String, Hashable, CaseIterable {
-    case behavior, abilities, triggers, limits, runsOn = "runs-on"
+    case behavior, abilities, canUse = "can-use", triggers, limits, runsOn = "runs-on"
 
     var title: String {
         switch self {
         case .behavior: return "Behavior"
         case .abilities: return "Abilities"
+        case .canUse: return "Can use"
         case .triggers: return "Triggers"
         case .limits: return "Limits"
         case .runsOn: return "Runs on"
@@ -146,6 +147,7 @@ struct BotSettingsHubCard: View {
                 row("Behavior", icon: "text.bubble", value: nil) { navigator.open(.botSettings(bot.id, .behavior)) }
                 row("Memory", icon: "brain", value: memoryValue) { navigator.open(.memory(bot.id)) }
                 row("Abilities", icon: "puzzlepiece.extension", value: abilitiesValue) { navigator.open(.botSettings(bot.id, .abilities)) }
+                row("Can use", icon: "key", value: nil) { navigator.open(.botSettings(bot.id, .canUse)) }
                 row("Triggers", icon: "bolt", value: triggersValue) { navigator.open(.botSettings(bot.id, .triggers)) }
                 row("Knowledge and files", icon: "folder", value: nil) { navigator.open(.settings(bot.id)) }
                 row("Limits", icon: "checkmark.shield", value: abilities.value?.permissionLevel.label) { navigator.open(.botSettings(bot.id, .limits)) }
@@ -221,6 +223,7 @@ struct BotSettingsPageView: View {
         switch page {
         case .behavior: BotBehaviorPage(bot: bot)
         case .abilities: BotAbilitiesPage(bot: bot)
+        case .canUse: BotCanUsePage(bot: bot)
         case .triggers: BotTriggersPage(bot: bot)
         case .limits: BotLimitsPage(bot: bot)
         case .runsOn: BotRunsOnPage(bot: bot)
@@ -673,6 +676,78 @@ struct BotTriggersPage: View {
 
 /// Permission level (row + picker sheet, M2) and Quiet hours, which stays one
 /// account-wide setting (Eoj 12-06): the row shows it and opens Notifications.
+/// The logins, keys and apps this bot can use, with its own rule for each
+/// (Vault). Adding and replacing happens in Settings › Vault.
+struct BotCanUsePage: View {
+    let bot: AgentRecord
+    @State private var load: BotLoad<[VaultItem]> = .loading
+    @State private var error: String? = nil
+    @State private var isVaultPresented = false
+    @State private var isConnectionsPresented = false
+
+    var body: some View {
+        BotDockList(title: "Can use") {
+            if case .ready(let items) = load {
+                if items.isEmpty {
+                    Section { BotSettingsInlineEmpty(kind: .key, text: "\(bot.botDisplayName) has no logins, keys or apps yet.") }
+                }
+                ForEach([("login", "Logins"), ("key", "Keys"), ("app", "App access")], id: \.0) { kind, title in
+                    let rows = items.filter { $0.kind == kind }
+                    if !rows.isEmpty {
+                        Section(title) { ForEach(rows) { row($0) } }
+                    }
+                }
+                Section {
+                    if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
+                    Button { isVaultPresented = true } label: { BotSettingsRowLabel(title: "Open Vault", icon: "key") }
+                        .buttonStyle(.plain)
+                } footer: {
+                    Text(items.contains(where: \.isKey) ? "\(VaultPolicy.ruleScope) \(VaultPolicy.keyInSession)" : VaultPolicy.ruleScope)
+                }
+            } else {
+                Section { BotSettingsLoadState(load: load, what: "what this bot can use") { load = .loading; Task { await reload() } } }
+            }
+        }
+        .task { await reload() }
+        .sheet(isPresented: $isVaultPresented, onDismiss: { Task { await reload() } }) {
+            NavigationStack {
+                VaultSettingsPage()
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { isVaultPresented = false } } }
+            }
+        }
+        .sheet(isPresented: $isConnectionsPresented, onDismiss: { Task { await reload() } }) { ConnectorsListView() }
+    }
+
+    @ViewBuilder
+    private func row(_ item: VaultItem) -> some View {
+        if item.isApp {
+            Button { isConnectionsPresented = true } label: {
+                BotSettingsRowLabel(title: item.title, icon: "powerplug", sub: "Set in Connections")
+            }
+            .buttonStyle(.plain)
+        } else if let mine = item.botList.first(where: { $0.botId == bot.id }) {
+            HStack(spacing: 8) {
+                BotSettingsRowLabel(title: item.title, icon: item.isKey ? "key" : "globe",
+                                    sub: mine.note ?? item.username ?? item.hint, chevron: false)
+                VaultRuleMenu(item: item, bot: mine, onError: { error = $0 }, onSaved: { Task { await reload() } })
+            }
+        }
+    }
+
+    private func reload() async {
+        switch await VaultClient.load() {
+        case .ready(let items): load = .ready(items.filter { item in item.botList.contains { $0.botId == bot.id } })
+        case .signedOut: load = .signedOut
+        case .oldComputer: load = .unavailable
+        case .noComputer: load = .failed("Connect a computer first. Logins and keys are saved on it.")
+        case .failed(let message):
+            // A failed refresh keeps the rows and says so.
+            if load.value != nil { error = message } else { load = .failed(message) }
+        case .loading: break
+        }
+    }
+}
+
 struct BotLimitsPage: View {
     let bot: AgentRecord
     @EnvironmentObject private var navigator: BotNavigator
