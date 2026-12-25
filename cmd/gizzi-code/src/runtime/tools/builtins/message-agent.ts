@@ -31,7 +31,7 @@ import { findBotByCanonicalSession, isCanonicalBotSession } from "@/runtime/bots
 import { createHash, randomBytes } from "node:crypto"
 import { appendBotInbox, checkInboxGuard, INBOX_PAIR_LIMIT } from "@/runtime/bots/bot-inbox"
 import { AppRoutingError, fetchAppRoster, isAppBotSession, routeToAppBot } from "@/runtime/bots/app-bot-routing"
-import { api, rosterText, sendMessage, type LiveSessionRow } from "@/runtime/live/team-mcp"
+import { api, myself, rosterText, sendMessage, type LiveSessionRow } from "@/runtime/live/team-mcp"
 
 /**
  * The single gating predicate (D5): message_agent is offered only when the
@@ -241,7 +241,12 @@ async function executeForAddress(
   if (!message) throw new BotStoreError("message_agent: message must not be empty")
   const to = params.target.trim()
   let r: { state?: string; tier?: string | null; note?: string | null; hopId?: string | null; status?: string }
+  // A person saying no is passed on as it is, not reworded into a tool error.
   let denied: unknown
+  const deny = (e: unknown) => {
+    denied = e
+    throw e
+  }
   try {
     r = (await isAppBotSession(sessionID))
       ? await routeToAppBot(sessionID, to, message, 5, {
@@ -250,13 +255,10 @@ async function executeForAddress(
         })
       : await sendMessage(to, message, {
           idempotencyKey: idempotencyKeyFor(sessionID, callID),
-          self: ownAddress,
+          self: ownSelf,
           // Leaving this computer asks the user first, once per target, like a normal session's sends.
-          beforeCloud: () =>
-            approveTarget(sessionID, to, { harness: "another computer", message }, ask).catch((e) => {
-              denied = e
-              throw e
-            }),
+          beforeCloud: () => approveTarget(sessionID, to, { harness: "another computer", message }, ask).catch(deny),
+          askUnchecked: (reason) => askUnchecked(to, message, ask)(reason).catch(deny),
         })
   } catch (error) {
     if (denied) throw denied
@@ -410,9 +412,17 @@ async function approveTarget(
   approvedTargets.set(sessionID, approved)
 }
 
-/** This gizzi process's own live address. Never guessed from the folder: another agent may work there. */
-async function ownAddress(): Promise<string | undefined> {
-  return process.env.ALLTERNIT_LIVE_ADDRESS || (await fetchLiveRows()).find((r) => r.pid === process.pid)?.address
+/** This gizzi process, only on proof (env address or its own pid). */
+const ownSelf = () => myself(process.env, [process.pid])
+
+/**
+ * The local checks couldn't run, so a person decides this one message. `message_unchecked` always
+ * asks, in every mode, and is never remembered.
+ */
+function askUnchecked(to: string, message: string, ask: (input: any) => Promise<unknown>) {
+  return async (reason: string) => {
+    await ask({ permission: "message_unchecked", patterns: [to], always: [], metadata: { target: to, message, reason } })
+  }
 }
 
 export type LiveMessageDeps = {
@@ -426,7 +436,11 @@ export async function executeForLiveSession(
   ctx: { sessionID: string; callID?: string; ask: (input: any) => Promise<unknown> },
   deps: LiveMessageDeps = {},
 ): Promise<MessageAgentResult> {
-  const rows = await (deps.fetchRows ?? fetchLiveRows)()
+  // With the runtime down there are no rows; a full address can still be sent once a person agrees.
+  const rows = await (deps.fetchRows ?? fetchLiveRows)().catch((e) => {
+    if (params.target.includes("/")) return [] as LiveSessionRow[]
+    throw e
+  })
   if (LIST_TARGETS.has(params.target.trim().toLowerCase())) {
     return {
       title: "Live sessions",
@@ -442,12 +456,19 @@ export async function executeForLiveSession(
   const row = elsewhere ? { address: want, harness: "another computer" } : matchLiveTarget(want, rows)
   await approveTarget(ctx.sessionID, row.address, { harness: row.harness, message }, ctx.ask)
   let r: Awaited<ReturnType<typeof sendMessage>>
+  let denied: unknown
   try {
     r = await (deps.send ?? sendMessage)(row.address, message, {
       idempotencyKey: idempotencyKeyFor(ctx.sessionID, ctx.callID),
-      self: ownAddress,
+      self: ownSelf,
+      askUnchecked: (reason) =>
+        askUnchecked(row.address, message, ctx.ask)(reason).catch((e) => {
+          denied = e
+          throw e
+        }),
     })
   } catch (error) {
+    if (denied) throw denied
     throw new BotStoreError(`message_agent: ${(error as Error).message}`)
   }
   const state = r.state === "verified" ? "delivered" : (r.state ?? "failed")

@@ -22,6 +22,10 @@ afterAll(() => {
   globalThis.fetch = realFetch
 })
 
+const policy = (to: string, botId = "") =>
+  `GET /api/v1/autonomy/effective?${new URLSearchParams({ botId, channel: "peer_agent", person: to })}`
+const sentToCloud = () => calls.filter((c) => c.path === "/api/v1/team/send")
+
 let calls: { method: string; path: string; body?: any }[] = []
 let routes: Record<string, readonly [number, unknown]> = {}
 beforeEach(() => {
@@ -30,6 +34,9 @@ beforeEach(() => {
     "GET /api/v1/agent-rooms": reply("rooms-list"),
     "GET /api/v1/agent-rooms/room_1": reply("room-get"),
     "GET /api/v1/live-sessions": [200, []],
+    [policy("sam/api-codex")]: [200, { source: "default", level: "ask", wouldHold: true }],
+    "POST /api/v1/bot-routing/hop": [200, { hopId: "hop_local" }],
+    "POST /api/v1/bot-routing/hop/advance": [200, {}],
   }
   globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
     const u = new URL(url)
@@ -64,7 +71,7 @@ describe("send_message", () => {
     routes["POST /api/v1/team/send"] = reply("send-queued-cloud")
     const r = await tool("send_message", { to: "sam/api-codex", message: "Tests are green on my branch." })
     expect(r.text).toBe("queued (pull): Kept until their computer is back.\nmessage: msg_01, kept until 2027-01-01T12:00:00Z")
-    const sent = calls.at(-1)!.body
+    const sent = sentToCloud()[0]!.body
     expect(sent).toMatchObject({ to: "sam/api-codex", message: "Tests are green on my branch." })
     expect(sent.idempotencyKey).toBeTruthy()
   })
@@ -73,7 +80,7 @@ describe("send_message", () => {
     routes["POST /api/factory/send"] = notFound
     routes["POST /api/v1/team/send"] = reply("send-queued-cloud")
     await tool("send_message", { to: "sam/api-codex", message: "hi" })
-    expect(calls.at(-1)!.body.fromAddress).toBe("eoj/web-claude")
+    expect(sentToCloud()[0]!.body.fromAddress).toBe("eoj/web-claude")
   })
 
   test("a refused sender address still sends the message, without it", async () => {
@@ -83,7 +90,7 @@ describe("send_message", () => {
     Object.defineProperty(routes, "POST /api/v1/team/send", { get: () => answers.shift() })
     const r = await tool("send_message", { to: "sam/api-codex", message: "hi" })
     expect(r.text).toContain("Kept until their computer is back.")
-    expect(calls.at(-1)!.body.fromAddress).toBeUndefined()
+    expect(sentToCloud().at(-1)!.body.fromAddress).toBeUndefined()
   })
 
   test("a loop-guard 429 is held, not failed", async () => {
@@ -99,6 +106,105 @@ describe("send_message", () => {
     expect(r.isError).toBe(true)
     expect(r.text).toContain("no agent sam/api-codex on this computer")
     expect(r.text).toContain("gizzi auth login")
+  })
+})
+
+describe("an agent's send off this computer is checked first", () => {
+  beforeEach(() => {
+    routes["POST /api/factory/send"] = notFound
+    routes["POST /api/v1/team/send"] = reply("send-queued-cloud")
+  })
+  const send = () => tool("send_message", { to: "sam/api-codex", message: "hi" })
+
+  test("it records the hop, sends with the same key, and reports the result", async () => {
+    await send()
+    const [hop, advance] = ["/api/v1/bot-routing/hop", "/api/v1/bot-routing/hop/advance"].map((p) => calls.find((c) => c.path === p)!)
+    expect(hop.body).toEqual({ to: "sam/api-codex", text: "hi", from: "eoj/web-claude", idempotencyKey: sentToCloud()[0]!.body.idempotencyKey })
+    expect(advance.body).toMatchObject({ hopId: "hop_local", state: "stored" })
+  })
+
+  test("the loop guard holds it", async () => {
+    routes["POST /api/v1/bot-routing/hop"] = [200, { hopId: "hop_local", held: "Held: 12 messages in 10 minutes." }]
+    expect((await send()).text).toContain("Held: 12 messages in 10 minutes.")
+    expect(sentToCloud()).toEqual([])
+  })
+
+  test.each([
+    ["ask", true, "held"],
+    ["draft", true, "held"],
+    ["block", false, "refused"],
+  ])("a %s rule keeps it here", async (level, wouldHold, state) => {
+    routes[policy("sam/api-codex")] = [200, { source: "policy", level, wouldHold }]
+    expect((await send()).text).toStartWith(`${state} (?):`)
+    expect(sentToCloud()).toEqual([])
+  })
+
+  test("a read-only bot can't send", async () => {
+    routes["GET /api/v1/live-sessions"] = [200, [{ address: "eoj/web-claude", harness: "claude", status: "busy", botId: "bot_1" }]]
+    routes[policy("sam/api-codex", "bot_1")] = [200, { source: "default", level: "ask", wouldHold: true }]
+    routes["GET /api/v1/agents/bot_1/envelope"] = [200, { envelope: "read_only" }]
+    expect((await send()).text).toContain("read-only")
+    expect(sentToCloud()).toEqual([])
+  })
+
+  test("a policy that can't be read stops it", async () => {
+    routes[policy("sam/api-codex")] = [500, { error: "database error" }]
+    const r = await send()
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain("Not sent")
+    expect(sentToCloud()).toEqual([])
+  })
+
+  test("with the runtime down it is refused", async () => {
+    const stub = globalThis.fetch
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      if (new URL(url).pathname === "/api/factory/send") throw Object.assign(new Error("refused"), { code: "ConnectionRefused" })
+      return stub(url, init)
+    }) as typeof fetch
+    const r = await send()
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain("Not sent")
+    expect(sentToCloud()).toEqual([])
+  })
+})
+
+describe("two sessions in one folder", () => {
+  const row = (address: string, pid: number) => ({ address, harness: "claude", status: "busy", cwd: process.cwd(), pid })
+  // No ALLTERNIT_LIVE_ADDRESS: the only proof left is the pid.
+  const unnamed = async (name: string, args: object) => {
+    const out: any = await handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { ALLTERNIT_LIVE_TIER: "push" })
+    return { text: out.result.content[0].text as string, isError: !!out.result.isError }
+  }
+  const room = () => fixture("room-get").response.body
+
+  test.each(["join_room", "leave_room", "post_to_room"])("%s does nothing without proof", async (name) => {
+    routes["GET /api/v1/live-sessions"] = [200, [row("eoj/web-claude", 1), row("eoj/web-claude-2", 2)]]
+    const r = await unnamed(name, { room: "Release", text: "hi" })
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain("couldn't prove its own address")
+    expect(r.text).toContain("gizzi room")
+    expect(calls.every((c) => c.method === "GET")).toBe(true)
+  })
+
+  test("even a lone session in the folder is not proof", async () => {
+    routes["GET /api/v1/live-sessions"] = [200, [row("eoj/web-claude", 1)]]
+    expect((await unnamed("join_room", { room: "Release" })).isError).toBe(true)
+  })
+
+  test("the session that started this server is the one that joins", async () => {
+    routes["GET /api/v1/live-sessions"] = [200, [row("eoj/other-claude", 1), row("eoj/web-claude", process.ppid)]]
+    routes["GET /api/v1/agent-rooms/room_1"] = [200, { ...room(), members: [] }]
+    routes["POST /api/v1/agent-rooms/room_1/members"] = reply("member-join-runtime")
+    await unnamed("join_room", { room: "Release" })
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ address: "eoj/web-claude" })
+  })
+
+  test("send_message goes without a sender address", async () => {
+    routes["GET /api/v1/live-sessions"] = [200, [row("eoj/web-claude", 1), row("eoj/web-claude-2", 2)]]
+    routes["POST /api/factory/send"] = notFound
+    routes["POST /api/v1/team/send"] = reply("send-queued-cloud")
+    await unnamed("send_message", { to: "sam/api-codex", message: "hi" })
+    expect(sentToCloud()[0]!.body.fromAddress).toBeUndefined()
   })
 })
 

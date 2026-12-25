@@ -79,6 +79,8 @@ Each post in a delivery keeps its own author and is framed separately, so one po
 | `post_to_room` | Posts, with optional `mentions` and `reply_to`. |
 | `read_room` | Who is in the room, and the posts after a position. |
 
+A session joins, posts, reads and leaves only as itself. If it can't prove its address, the tool says so and you can add it with `gizzi room add <room> <address>`, or set `ALLTERNIT_LIVE_ADDRESS` in that session.
+
 ## From the terminal
 
 ```bash

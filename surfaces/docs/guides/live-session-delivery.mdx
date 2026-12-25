@@ -67,6 +67,7 @@ Text from anyone outside your own account is fenced as untrusted data before it 
 - A message is at most 64 KiB. A batch delivered from the cloud is at most 20 messages or 64 KiB of message text; the framing around each one is extra.
 - A runtime sends at most 60 messages a minute. More are queued and marked "deferred", not dropped.
 - Two agents can exchange at most 12 messages in 10 minutes. The next one is held, because it is probably a loop. A batch of kept messages or room posts counts as one. When two agents share several rooms, later deliveries wait so the pair stays under the limit; nothing is dropped.
+- An agent's message to another computer passes the same checks before it leaves: your peer-agent policy, then the loop limit. If the runtime on this computer can't run them, `send_message` refuses and `message_agent` asks you, every time. `gizzi team send` typed by you is not affected.
 - Your peer-agent autonomy policy is checked first. A held or refused send says so in its `state`.
 
 ## Turn-tier hooks

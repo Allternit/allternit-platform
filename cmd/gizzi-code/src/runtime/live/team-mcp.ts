@@ -54,8 +54,8 @@ export interface LiveSessionRow {
   doing?: string
   machineName?: string
   unread?: number
-  cwd?: string
   pid?: number
+  botId?: string
 }
 
 const ROOM_ARG = { type: "string", description: "Room name or id (see list_rooms)" }
@@ -204,29 +204,125 @@ async function sendViaCloud(body: {
   return readReply(res)
 }
 
+export interface Sender {
+  address?: string
+  botId?: string
+}
+
 export interface SendOptions {
   replyTo?: string
   fromAddress?: string
   idempotencyKey?: string
-  /** Looks up this session's address for a cloud send when `fromAddress` isn't set. */
-  self?: () => Promise<string | undefined>
+  /** Proves who is sending, for a cloud send. Returns nothing rather than a guess. */
+  self?: () => Promise<Sender | undefined>
   /** Runs before a message leaves this computer; throwing stops the send. */
   beforeCloud?: () => Promise<void>
+  /**
+   * The local runtime couldn't run the checks. Resolving sends anyway, so only a caller that asks a
+   * person may set it; without it the send is refused.
+   */
+  askUnchecked?: (reason: string) => Promise<void>
 }
 
 /**
  * The cloud send, naming this session so the receiver can answer it (contract PROPOSED 19). The
  * name is never worth losing the message: unknown, or refused as `not_your_address`, sends without.
  */
-async function sendElsewhere(to: string, message: string, opts: SendOptions): Promise<SendResult> {
-  const body = { to, message, replyTo: opts.replyTo, idempotencyKey: opts.idempotencyKey ?? crypto.randomUUID() }
-  const fromAddress = opts.fromAddress ?? (await opts.self?.().catch(() => undefined))
-  if (!fromAddress) return sendViaCloud(body)
+async function sendElsewhere(to: string, message: string, opts: SendOptions & { idempotencyKey: string }): Promise<SendResult> {
+  const body = { to, message, replyTo: opts.replyTo, idempotencyKey: opts.idempotencyKey }
+  if (!opts.fromAddress) return sendViaCloud(body)
   const fromRuntimeId = (await Pairing.load().catch(() => undefined))?.runtimeId
   try {
-    return await sendViaCloud({ ...body, fromAddress, fromRuntimeId })
+    return await sendViaCloud({ ...body, fromAddress: opts.fromAddress, fromRuntimeId })
   } catch (e) {
     if (e instanceof ApiCallError && e.status === 403) return sendViaCloud(body)
+    throw e
+  }
+}
+
+/**
+ * The owner's peer-agent policy, decided as a local agent send decides it (allternit-api
+ * `route_live` → `autonomy::evaluate(peer_agent, explicit_only)`), read over HTTP. A refusal to
+ * send, or nothing when it may go. Throws when it can't be read.
+ */
+async function peerPolicy(botId: string, to: string): Promise<SendResult | undefined> {
+  const stop = (state: "held" | "refused", why: string): SendResult => ({ state, note: `${why} Nothing was sent.` })
+  const query = new URLSearchParams({ botId, channel: "peer_agent", person: to })
+  let policy: { source: string; level: string; wouldHold: boolean }
+  try {
+    policy = await api(`/api/v1/autonomy/effective?${query}`)
+  } catch (e) {
+    // A Factory pane's bot id that allternit-api doesn't know has only the owner-wide rules.
+    if (botId && e instanceof ApiCallError && e.status === 404) return peerPolicy("", to)
+    throw e
+  }
+  if (policy.source === "default") {
+    // No rule for this peer: a local send goes, unless the bot's envelope stops it.
+    if (!botId) return
+    const { envelope } = await api(`/api/v1/agents/${encodeURIComponent(botId)}/envelope`)
+    if (envelope === "read_only") return stop("refused", "This bot is read-only: it can't send anything.")
+    if (envelope === "draft" || envelope === "act_after_approval") return stop("held", "This bot needs your OK before it sends.")
+    return
+  }
+  if (policy.level === "block") return stop("refused", `Your peer-agent setting blocks messages to ${to}.`)
+  if (policy.wouldHold) return stop("held", `Your peer-agent setting holds messages to ${to} for your OK.`)
+}
+
+/** Policy, then the loop guard: the hop to report on, or why it must not be sent. */
+async function admit(to: string, text: string, sender: Sender, key: string): Promise<{ stop: SendResult } | { hopId: string }> {
+  const stop = await peerPolicy(sender.botId ?? "", to)
+  if (stop) return { stop }
+  const hop: { hopId?: string; held?: string; state?: string } = await api("/api/v1/bot-routing/hop", {
+    method: "POST",
+    body: JSON.stringify({ to, text, idempotencyKey: key, from: sender.address }),
+  })
+  if (hop.held || hop.state === "held" || hop.state === "refused") {
+    return { stop: { state: hop.state === "refused" ? "refused" : "held", note: hop.held ?? "This message was already stopped.", hopId: hop.hopId } }
+  }
+  if (!hop.hopId) throw new Error("the runtime didn't record the message")
+  return { hopId: hop.hopId }
+}
+
+/** Best effort: the send has happened (or failed) either way. */
+async function advanceHop(hopId: string, r: SendResult): Promise<void> {
+  const state = r.state === "queued" ? "stored" : (r.state ?? "failed")
+  await api("/api/v1/bot-routing/hop/advance", {
+    method: "POST",
+    body: JSON.stringify({ hopId, state, tier: r.tier ?? undefined, reason: r.note ?? undefined }),
+  }).catch(() => {})
+}
+
+/** An agent's send off this computer. Passes the same checks as a local one first. */
+async function sendChecked(to: string, text: string, opts: SendOptions, reachable: boolean): Promise<SendResult> {
+  const sender: Sender = (await opts.self?.().catch(() => undefined)) ?? {}
+  const from = opts.fromAddress ?? sender.address
+  const key = opts.idempotencyKey ?? crypto.randomUUID()
+  const send = () => sendElsewhere(to, text, { ...opts, fromAddress: from, idempotencyKey: key })
+
+  let checked: Awaited<ReturnType<typeof admit>> | undefined
+  let why = "the local Allternit runtime can't be reached"
+  if (reachable) {
+    checked = await admit(to, text, { ...sender, address: from }, key).catch((e: Error) => {
+      why = e.message
+      return undefined
+    })
+  }
+  if (!checked) {
+    if (!opts.askUnchecked) {
+      throw new Error(
+        `Not sent: your peer-agent settings and loop limit couldn't be checked (${why}). Start Allternit on this computer and try again, or ask your user to send it.`,
+      )
+    }
+    await opts.askUnchecked(why)
+    return send()
+  }
+  if ("stop" in checked) return checked.stop
+  try {
+    const result = await send()
+    await advanceHop(checked.hopId, result)
+    return result
+  } catch (e) {
+    await advanceHop(checked.hopId, { state: "failed", note: (e as Error).message.slice(0, 140) })
     throw e
   }
 }
@@ -240,14 +336,16 @@ export async function sendMessage(to: string, text: string, opts: SendOptions = 
     try {
       return await sendToAddress(to, text, { replyTo: opts.replyTo, fromAddress: opts.fromAddress, idempotencyKey: opts.idempotencyKey })
     } catch (local) {
-      const elsewhere =
+      const unreachable =
         local instanceof ApiCallError
-          ? local.code === "not_found"
+          ? local.code === "signed_out"
           : /ConnectionRefused|ECONNREFUSED/.test(String((local as { code?: string }).code))
-      if (!elsewhere || !to.includes("/")) throw local
-      await opts.beforeCloud?.()
+      const unknownHere = local instanceof ApiCallError && local.code === "not_found"
+      if (!(unreachable || unknownHere) || !to.includes("/")) throw local
+      // An unreachable runtime goes straight to `askUnchecked`, which names the message itself.
+      if (unknownHere) await opts.beforeCloud?.()
       try {
-        return await sendElsewhere(to, text, opts)
+        return await sendChecked(to, text, opts, unknownHere)
       } catch (cloud) {
         if (cloud instanceof ApiCallError && (cloud.status === 401 || cloud.status === 403)) {
           throw new Error(`${(local as Error).message}. To reach another computer, run \`gizzi auth login\`.`)
@@ -266,15 +364,19 @@ async function liveRows(): Promise<LiveSessionRow[]> {
   return Array.isArray(body) ? body : (body.sessions ?? [])
 }
 
-/** This session's address: `$ALLTERNIT_LIVE_ADDRESS`, else the live session that started this server, else the one in this folder. */
-export async function myAddress(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): Promise<string> {
-  if (env.ALLTERNIT_LIVE_ADDRESS) return env.ALLTERNIT_LIVE_ADDRESS
-  const rows = (await liveRows()).filter((r) => r.status !== "offline")
-  const parent = rows.filter((r) => r.pid === process.ppid)
-  if (parent.length === 1) return parent[0]!.address
-  const here = rows.filter((r) => r.cwd === cwd && (!env.ALLTERNIT_LIVE_HARNESS || r.harness === env.ALLTERNIT_LIVE_HARNESS))
-  if (here.length === 1) return here[0]!.address
-  throw new Error("Couldn't tell which live session this is. Set ALLTERNIT_LIVE_ADDRESS to its address (see list_team).")
+/**
+ * Who this process is, only on proof: `$ALLTERNIT_LIVE_ADDRESS`, else the one live session whose pid
+ * is in `pids` (the MCP server's parent, or itself). Never the folder or the harness: two agents
+ * share those, and one would then act as the other.
+ */
+export async function myself(env: NodeJS.ProcessEnv = process.env, pids: number[] = [process.ppid, process.pid]): Promise<Sender> {
+  const address = env.ALLTERNIT_LIVE_ADDRESS
+  const rows = await liveRows().catch(() => [] as LiveSessionRow[])
+  const mine = rows.filter((r) =>
+    address ? r.address.toLowerCase() === address.toLowerCase() : r.status !== "offline" && r.pid !== undefined && pids.includes(r.pid),
+  )
+  const row = mine.length === 1 ? mine[0] : undefined
+  return { address: address ?? row?.address, botId: row?.botId }
 }
 
 const roomPath = (roomId: string, rest = "") => `/api/v1/agent-rooms/${encodeURIComponent(roomId)}${rest}`
@@ -287,8 +389,8 @@ async function openRoom(ref: unknown): Promise<Room> {
 }
 
 /** This session's member entry. An address is not unique across computers, so this computer's id breaks a tie. */
-async function selfIn(room: Room, env: NodeJS.ProcessEnv): Promise<RoomMember | undefined> {
-  const address = (await myAddress(env)).toLowerCase()
+async function selfIn(room: Room, proven: string): Promise<RoomMember | undefined> {
+  const address = proven.toLowerCase()
   const mine = room.members.filter((m) => m.address.toLowerCase() === address)
   if (mine.length <= 1) return mine[0]
   const runtimeId = (await Pairing.load().catch(() => undefined))?.runtimeId
@@ -297,11 +399,17 @@ async function selfIn(room: Room, env: NodeJS.ProcessEnv): Promise<RoomMember | 
   return findMember(address, mine)
 }
 
-async function joinedRoom(ref: unknown, env: NodeJS.ProcessEnv): Promise<{ room: Room; me: RoomMember }> {
-  const room = await openRoom(ref)
-  const me = await selfIn(room, env)
+/** This session's proven address, or a refusal that says what a person can do instead. */
+async function provenAddress(env: NodeJS.ProcessEnv, instead: string): Promise<string> {
+  const { address } = await myself(env)
+  if (address) return address
+  throw new Error(`Nothing was done: this session couldn't prove its own address. Ask your user to ${instead}.`)
+}
+
+async function joinedRoom(room: Room, env: NodeJS.ProcessEnv, instead: string): Promise<RoomMember> {
+  const me = await selfIn(room, await provenAddress(env, instead))
   if (!me) throw new Error(`This session isn't in ${room.name}. Call join_room first.`)
-  return { room, me }
+  return me
 }
 
 async function roomTool(name: string, args: any, env: NodeJS.ProcessEnv): Promise<string> {
@@ -311,15 +419,23 @@ async function roomTool(name: string, args: any, env: NodeJS.ProcessEnv): Promis
   }
   if (name === "join_room") {
     const room = await openRoom(args?.room)
-    const already = await selfIn(room, env)
+    const address = await provenAddress(env, `add it with \`gizzi room add ${room.name} <address>\``)
+    const already = await selfIn(room, address)
     if (already) return `This session is already in ${room.name} as ${already.address}.`
     const body: { member: RoomMember } = await api(roomPath(room.roomId, "/members"), {
       method: "POST",
-      body: JSON.stringify({ address: await myAddress(env) }),
+      body: JSON.stringify({ address }),
     })
     return `Joined ${room.name} as ${body.member.address}.\n${formatRoom({ ...room, members: [...room.members, body.member] }).join("\n")}`
   }
-  const { room, me } = await joinedRoom(args?.room, env)
+  const room = await openRoom(args?.room)
+  const me = await joinedRoom(
+    room,
+    env,
+    name === "leave_room"
+      ? `remove it with \`gizzi room remove ${room.name} <address>\``
+      : `pass the address: \`gizzi room add ${room.name} <address>\`, then set ALLTERNIT_LIVE_ADDRESS to it for this session`,
+  )
   if (name === "leave_room") {
     await api(roomPath(room.roomId, `/members/${encodeURIComponent(me.memberId)}`), { method: "DELETE" })
     return `Left ${room.name}.`
@@ -362,7 +478,7 @@ export async function callTool(name: string, args: any, env: NodeJS.ProcessEnv =
     const d = await sendMessage(to, message, {
       replyTo: args?.reply_to,
       fromAddress: env.ALLTERNIT_LIVE_ADDRESS,
-      self: () => myAddress(env),
+      self: () => myself(env),
     })
     return withNotice(formatSendResult(d), key, env)
   }
