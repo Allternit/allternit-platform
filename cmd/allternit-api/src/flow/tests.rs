@@ -60,11 +60,12 @@ impl Fake {
         if stuck {
             std::future::pending::<()>().await;
         }
-        let mut script = self.script.lock().unwrap();
-        script
-            .get_mut(&job.step_id)
-            .and_then(VecDeque::pop_front)
-            .unwrap_or(Outcome::Done(normal))
+        let next = {
+            let mut script = self.script.lock().unwrap();
+            let next = script.get_mut(&job.step_id).and_then(VecDeque::pop_front);
+            next
+        };
+        next.unwrap_or(Outcome::Done(normal))
     }
 }
 
@@ -653,6 +654,30 @@ async fn the_daily_limit_does_not_count_test_runs() {
     b.engine.start_run(&new_run(&id, "1")).unwrap();
     let over = b.engine.start_run(&new_run(&id, "2")).unwrap_err();
     assert_eq!((over.code, over.status), ("daily_limit", 429));
+}
+
+#[tokio::test]
+async fn inputs_are_checked_and_text_is_always_welcome() {
+    let b = bench(Fake::default());
+    let mut definition = task(vec![with(
+        bot("a", &[]),
+        "instructions",
+        json!("{{inputs.who}}: {{inputs.text}}"),
+    )]);
+    definition["inputs"] = json!([{ "name": "who", "required": true }]);
+    let id = b.save(definition);
+    let start = |inputs: Value, key: &str| {
+        b.engine.start_run(&NewRun {
+            inputs: inputs.as_object().unwrap().clone(),
+            ..new_run(&id, key)
+        })
+    };
+    assert_eq!(start(json!({}), "1").unwrap_err().code, "usage");
+    let extra = json!({ "who": "Ana", "other": 1 });
+    assert_eq!(start(extra, "2").unwrap_err().code, "usage");
+    let run = start(json!({ "who": "Ana", "text": "Hi" }), "3").unwrap().0;
+    let seen = b.until(&id_of(&run), "done").await;
+    assert_eq!(row(&seen, "a")["result"]["text"], "Ana: Hi");
 }
 
 #[tokio::test]

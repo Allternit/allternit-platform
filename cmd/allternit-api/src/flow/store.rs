@@ -564,11 +564,15 @@ fn run_inputs(def: &Definition, given: &Map<String, Value>) -> Result<Map<String
     };
     if let Some(name) = given
         .keys()
-        .find(|k| !def.inputs.iter().any(|i| i.name == **k))
+        .find(|k| *k != "text" && !def.inputs.iter().any(|i| i.name == **k))
     {
         return Err(wrong(name, "This task has no such input."));
     }
     let mut out = Map::new();
+    // `text` needs no setting up: Siri and "run with text" fill it in.
+    if let Some(text) = given.get("text").filter(|v| !v.is_null()) {
+        out.insert("text".into(), text.clone());
+    }
     for input in &def.inputs {
         let value = given
             .get(&input.name)

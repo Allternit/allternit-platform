@@ -56,7 +56,7 @@ Whole file max 256 KiB.
 | `title` | 1 to 80 characters |
 | `after` | ids of steps that must end first; `[]` = first. No cycles |
 | `branch` | optional `{of: <if step id>, is: "yes"|"no"}`; `of` MUST be in `after` |
-| `timeoutMinutes` | 1 to 10080. Default 30; `wait`, `text`, `iphone`, `replay`: 1440. Ignored on `ask` (it uses `stopAfterHours`). A `wait` that times out ends `done` with `timedOut: true` |
+| `timeoutMinutes` | 1 to 10080. Default 30; `wait`, `text`, `iphone`, `replay`: 1440. Ignored on `ask` (it uses `stopAfterHours`) and on `wait.forSeconds`. The time starts again with every try and does not count while the step is `needs_you` or `waiting` `computer_busy`. A `wait` that times out ends `done` with `timedOut: true` |
 | `onFail` | `{do: "retry"|"ask"|"stop", goTo?, maxTries}`; default `{do:"stop"}`. `maxTries` 1 to 10, default 3. `goTo` only with `retry`, names this step or an ancestor ("repeat until"). Never `retry` on `text`, `call`, or an `app`/`iphone` step that is not read-only |
 
 ### 2.2 Starts
@@ -87,8 +87,8 @@ Exactly one `start`. Any definition can also be run by hand, whatever its start.
 | `app` | `connectorId`, `tool`, `args` (object, max 32 KiB), `forEach?` | `output`; with `forEach`: `items[]` of `{item, output}` |
 | `command` | `command` (max 4000, no references), `env?` (max 20), `workdir?` | `stdout` (last 16 KiB), `exitCode` |
 | `if` | `decide: "gizzi"|"rule"|"me"`, `question` (max 500), `rule?: {path, op, value?}` (required for `rule`), `brain?` | `answer` `"yes"|"no"` |
-| `all` | `pass: "all"|"any"` | `passed` |
-| `wait` | exactly one of `forSeconds` (60 to 604800) or `event: {type: "reply", ofStep} | {type: "github_checks", repo, ref}` | `timedOut`; reply: `replied`, `replies[]` `{to, text, at}`, `unreplied[]` (the `forEach` items with no reply) |
+| `all` | `pass: "all"|"any"`. Of the steps before it that were not skipped: an `if` passes on `yes`, an `all` when it passed, any other step when done | `passed` |
+| `wait` | exactly one of `forSeconds` (60 to 604800) or `event: {type: "reply", ofStep} | {type: "github_checks", repo, ref}` | `timedOut`; reply: `replied`, `replies[]` `{to, text, at}`, `unreplied[]` (the `forEach` items with no reply); github_checks: `passed` |
 | `ask` | `covers[]` (step ids, may be empty for a plain question), `sendBackTo?` (an ancestor), `ifNoAnswer: "wait"|"stop"`, `stopAfterHours` 1 to 168 (default 72), `question?` | `answer: "approved"`, `note?` |
 | `text` | `from: "bot_number"|"my_iphone"|"my_android"`, `botId` (bot_number), exactly one of `to` (E.164 or array, max 25) or `chatId` (my_iphone, my_android), `body` (max 1600; 4000 from own phone), `forEach?` | `status`, `sentAt`; with `forEach` or array: `items[]` `{to, status, sentAt}` |
 | `draft` | `for: "text"|"email"|"post"`, `to` (max 320), `body` (max 8000), `subject?` (email, max 200), `forEach?` | `draftId`, `text`; with `forEach`: `items[]` `{item, draftId, to, text}` |
@@ -158,7 +158,7 @@ With side-by-side steps the run shows the first that applies: any step `needs_yo
 | `pending` | `running`, `waiting`, `needs_you`, `skipped`, `stopped` |
 | `running` | `waiting`, `needs_you`, `done`, `failed`, `stopped`, `result_unknown` |
 | `waiting` | `running`, `needs_you`, `done`, `failed`, `stopped`, `result_unknown` |
-| `needs_you` | `running`, `waiting`, `done`, `failed`, `stopped` |
+| `needs_you` | `pending` (retry, or a yes to a step that asked for itself), `running`, `waiting`, `done`, `failed`, `stopped` |
 | `result_unknown` | `done` (person: it went out), `failed` (person: it did not), `stopped` |
 | `failed` | `pending` (retry or `goTo`; `tries` +1) |
 | `done` | `pending` (only as part of a `goTo` or send-back loop) |
@@ -191,11 +191,12 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 
 ### 4.4 Restart, stop, limits, test runs
 
-- A test run (`test: true`) performs no send, call, or write outside our own stores. Its approvals carry `test: true`; approving performs nothing. Effects end `cancelled` and their step results carry `simulated: true`. Reads and thinking steps run normally.
+- A test run (`test: true`) performs no send, call, or write outside our own stores. Its approvals carry `test: true`; approving performs nothing. Effects end `cancelled` and their step results carry `simulated: true`. Reads and thinking steps run normally. A `command` does not run: its result is `{stdout: "", exitCode: 0, simulated: true}`.
 - On start every unfinished run is reopened. Finished work is collected before timeouts apply. An interrupted step restarts by itself only if it has no outside effect and is read-only (`if` rule, `all`, `wait`, read-only `app`/`iphone`); `bot`, `code`, `command`, `plan`, `replay` become `needs_you` `interrupted`. Effects in `sending` become `result_unknown`.
 - Stop aborts live sessions and cancels unsent effects. An effect already `sending` finishes and is recorded. A live call is hung up.
 - A duplicate `Idempotency-Key` returns the first run (200). The same event delivered twice starts one run.
-- A busy computer delays a run (`waiting` `computer_busy`), never fails it.
+- A busy computer delays a run (`waiting` `computer_busy`), never fails it, and uses no try.
+- `maxStepsPerRun` counts every try of every step. `onFail: retry` never repeats a write: an `app` step that turns out to be one fails instead. An ended run can't be retried (`not_retryable`).
 - 3 failed runs in a row turn the automation off (`enabled: false`, `pausedReason: "failures"`), as routines do.
 - Over `maxRunsPerDay`: `429 daily_limit`. Each computer keeps 200 runs per automation; the account keeps 50 summaries.
 
@@ -366,7 +367,7 @@ Auth words: **person** = proven person session; **user** = the signed-in owner, 
 | `POST /runs/:runId/stop` | user | → `{run}` |
 | `POST /runs/:runId/steps/:stepId/retry` | user | → `{run}`; refused for `result_unknown` sends (`409 not_retryable`) |
 | `POST /runs/:runId/steps/:stepId/resolve-unknown` | person | `{wentOut: bool}` → `{run}` |
-| `POST /runs/:runId/steps/:stepId/answer` | person | `{answer: "yes"|"no"}` (`if` with `decide:"me"`) → `{run}` |
+| `POST /runs/:runId/steps/:stepId/answer` | person | `{answer: "yes"|"no", note?}` → `{run}`. For an `if` with `decide:"me"`; a plain-question `ask` (`yes` gives `approved`, `no` stops the run); a failed step with `onFail: ask` (`yes` tries again, `no` fails the run). Never an approval |
 | `GET /approvals?state=` | user | → `{approvals: ApprovalSummary[]}` |
 | `GET /approvals/:id` | person | → `{approval}` |
 | `POST /approvals/:id/prepare` | person | review screen opened; creates own-phone jobs → `{approval}` |
