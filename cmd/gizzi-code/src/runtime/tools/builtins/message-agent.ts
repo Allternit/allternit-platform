@@ -31,7 +31,7 @@ import { findBotByCanonicalSession, isCanonicalBotSession } from "@/runtime/bots
 import { createHash, randomBytes } from "node:crypto"
 import { appendBotInbox, checkInboxGuard, INBOX_PAIR_LIMIT } from "@/runtime/bots/bot-inbox"
 import { AppRoutingError, fetchAppRoster, isAppBotSession, routeToAppBot } from "@/runtime/bots/app-bot-routing"
-import { api, rosterText, sendToAddress, type LiveSessionRow } from "@/runtime/live/team-mcp"
+import { api, rosterText, sendMessage, type LiveSessionRow } from "@/runtime/live/team-mcp"
 
 /**
  * The single gating predicate (D5): message_agent is offered only when the
@@ -129,7 +129,8 @@ inbox and the reply arrives in this chat as a background message
 
 In a normal Gizzi session: target is a live session's name or address
 (another gizzi session or a Factory pane running claude, codex or agy); call
-with target "list" to see them. The first send to each target asks the user;
+with target "list" to see them. A full address (person/session) also reaches
+another computer, and the message is kept if that computer is off. The first send to each target asks the user;
 later sends to it in this session do not. The result says how it landed.
 
 Do not use it for external email (send_agent_email) or user-facing output.`
@@ -171,7 +172,7 @@ export const MessageAgentTool = Tool.define("message_agent", {
   }),
   async execute(params, ctx): Promise<MessageAgentResult> {
     if (params.target.includes("/") && !LIST_TARGETS.has(params.target.trim().toLowerCase())) {
-      if (await isMessageAgentSession(ctx.sessionID)) return executeForAddress(params, ctx.sessionID, ctx.callID)
+      if (await isMessageAgentSession(ctx.sessionID)) return executeForAddress(params, ctx.sessionID, ctx.callID, ctx.ask)
       return executeForLiveSession(params, { sessionID: ctx.sessionID, callID: ctx.callID, ask: ctx.ask })
     }
     if (!(await isCanonicalBotSession(ctx.sessionID))) return executeForAppBot(params, ctx.sessionID, ctx.callID, ctx)
@@ -233,20 +234,32 @@ export const MessageAgentTool = Tool.define("message_agent", {
 async function executeForAddress(
   params: { target: string; message?: string },
   sessionID: string,
-  callID?: string,
+  callID: string | undefined,
+  ask: (input: any) => Promise<unknown>,
 ): Promise<MessageAgentResult> {
   const message = (params.message ?? "").trim()
   if (!message) throw new BotStoreError("message_agent: message must not be empty")
   const to = params.target.trim()
-  let r: { state?: string; tier?: string | null; note?: string | null; hopId?: string; status?: string }
+  let r: { state?: string; tier?: string | null; note?: string | null; hopId?: string | null; status?: string }
+  let denied: unknown
   try {
     r = (await isAppBotSession(sessionID))
       ? await routeToAppBot(sessionID, to, message, 5, {
           traceparent: traceparentFor(sessionID),
           idempotencyKey: idempotencyKeyFor(sessionID, callID),
         })
-      : await sendToAddress(to, message, { idempotencyKey: idempotencyKeyFor(sessionID, callID) })
+      : await sendMessage(to, message, {
+          idempotencyKey: idempotencyKeyFor(sessionID, callID),
+          self: ownAddress,
+          // Leaving this computer asks the user first, once per target, like a normal session's sends.
+          beforeCloud: () =>
+            approveTarget(sessionID, to, { harness: "another computer", message }, ask).catch((e) => {
+              denied = e
+              throw e
+            }),
+        })
   } catch (error) {
+    if (denied) throw denied
     if (error instanceof AppRoutingError && error.status === 429) {
       return {
         title: "Held: loop guard",
@@ -266,7 +279,7 @@ async function executeForAddress(
       delivered: state === "delivered",
       state,
       tier: r.tier ?? undefined,
-      hopId: r.hopId,
+      hopId: r.hopId ?? undefined,
       note: r.note ?? undefined,
     },
   }
@@ -384,9 +397,27 @@ export function matchLiveTarget(target: string, rows: LiveSessionRow[]): LiveSes
 /** Targets already allowed in this session: later sends to them do not ask again. */
 const approvedTargets = new Map<string, Set<string>>()
 
+async function approveTarget(
+  sessionID: string,
+  address: string,
+  info: { harness: string; message: string },
+  ask: (input: any) => Promise<unknown>,
+): Promise<void> {
+  const approved = approvedTargets.get(sessionID) ?? new Set<string>()
+  if (approved.has(address)) return
+  await ask({ permission: "message_agent", patterns: [address], always: [address], metadata: { target: address, ...info } })
+  approved.add(address)
+  approvedTargets.set(sessionID, approved)
+}
+
+/** This gizzi process's own live address. Never guessed from the folder: another agent may work there. */
+async function ownAddress(): Promise<string | undefined> {
+  return process.env.ALLTERNIT_LIVE_ADDRESS || (await fetchLiveRows()).find((r) => r.pid === process.pid)?.address
+}
+
 export type LiveMessageDeps = {
   fetchRows?: () => Promise<LiveSessionRow[]>
-  send?: typeof sendToAddress
+  send?: typeof sendMessage
 }
 
 /** message_agent from a normal session to another live session (gizzi, claude, codex, agy panes). */
@@ -405,22 +436,16 @@ export async function executeForLiveSession(
   }
   const message = (params.message ?? "").trim()
   if (!message) throw new BotStoreError("message_agent: message must not be empty")
-  const row = matchLiveTarget(params.target, rows)
-  const approved = approvedTargets.get(ctx.sessionID) ?? new Set<string>()
-  if (!approved.has(row.address)) {
-    await ctx.ask({
-      permission: "message_agent",
-      patterns: [row.address],
-      always: [row.address],
-      metadata: { target: row.address, harness: row.harness, message },
-    })
-    approved.add(row.address)
-    approvedTargets.set(ctx.sessionID, approved)
-  }
-  let r: Awaited<ReturnType<typeof sendToAddress>>
+  // A full address that isn't running here is a session on another computer: sendMessage finds it.
+  const want = params.target.trim()
+  const elsewhere = want.includes("/") && !rows.some((r) => r.status !== "offline" && r.address.toLowerCase() === want.toLowerCase())
+  const row = elsewhere ? { address: want, harness: "another computer" } : matchLiveTarget(want, rows)
+  await approveTarget(ctx.sessionID, row.address, { harness: row.harness, message }, ctx.ask)
+  let r: Awaited<ReturnType<typeof sendMessage>>
   try {
-    r = await (deps.send ?? sendToAddress)(row.address, message, {
+    r = await (deps.send ?? sendMessage)(row.address, message, {
       idempotencyKey: idempotencyKeyFor(ctx.sessionID, ctx.callID),
+      self: ownAddress,
     })
   } catch (error) {
     throw new BotStoreError(`message_agent: ${(error as Error).message}`)
@@ -429,6 +454,6 @@ export async function executeForLiveSession(
   return {
     title: `Messaged ${row.address}`,
     output: c1Output(row.address, { ...r, state }),
-    metadata: { target: row.address, from: ctx.sessionID, delivered: state === "delivered", state, tier: r.tier ?? undefined, hopId: r.hopId, note: r.note ?? undefined },
+    metadata: { target: row.address, from: ctx.sessionID, delivered: state === "delivered", state, tier: r.tier ?? undefined, hopId: r.hopId ?? undefined, note: r.note ?? undefined },
   }
 }

@@ -69,6 +69,23 @@ describe("send_message", () => {
     expect(sent.idempotencyKey).toBeTruthy()
   })
 
+  test("a cloud send names the sending session", async () => {
+    routes["POST /api/factory/send"] = notFound
+    routes["POST /api/v1/team/send"] = reply("send-queued-cloud")
+    await tool("send_message", { to: "sam/api-codex", message: "hi" })
+    expect(calls.at(-1)!.body.fromAddress).toBe("eoj/web-claude")
+  })
+
+  test("a refused sender address still sends the message, without it", async () => {
+    routes["POST /api/factory/send"] = notFound
+    const [ok, kept] = reply("send-queued-cloud")
+    const answers = [[403, { error: "not_your_address", message: "no", code: "not_your_address" }], [ok, kept]]
+    Object.defineProperty(routes, "POST /api/v1/team/send", { get: () => answers.shift() })
+    const r = await tool("send_message", { to: "sam/api-codex", message: "hi" })
+    expect(r.text).toContain("Kept until their computer is back.")
+    expect(calls.at(-1)!.body.fromAddress).toBeUndefined()
+  })
+
   test("a loop-guard 429 is held, not failed", async () => {
     routes["POST /api/factory/send"] = [429, { error: "12 messages in 10 minutes; held" }]
     const r = await tool("send_message", { to: "eoj/other-codex", message: "again" })

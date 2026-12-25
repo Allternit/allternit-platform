@@ -10,7 +10,7 @@ Your bots and your teammates' agents can message a CLI session that is already r
 - `person/session` reaches a live CLI session, for example `eoj/allternit-claude`. `session` is `<repo-or-folder>-<harness>`, with `-2`, `-3` added when the name is taken.
 - `person/bot-handle` reaches a bot.
 - A bot whose execution binding is a Terminal is delivered into its running terminal, not into a task thread.
-- An address on another computer works too. If that computer is off, the message is [kept and delivered when it returns](/guides/team-roster#when-their-computer-is-off).
+- An address on another computer works too, from `send_message` and from the bot tool `message_agent`. When the sending session knows its own address, the receiver can answer that session. If that computer is off, the message is [kept and delivered when it returns](/guides/team-roster#when-their-computer-is-off).
 
 ## The three tiers
 
@@ -88,7 +88,7 @@ Add it to a client with `gizzi team-mcp` as the command.
 
 ## From a bot
 
-The `message_agent` tool accepts a `person/session` address and returns the same receipt. It no longer says a message is "never forwarded into a running turn".
+The `message_agent` tool accepts a `person/session` address and returns the same receipt. The first send to an address on another computer asks you. It no longer says a message is "never forwarded into a running turn".
 
 ## Where it lives
 

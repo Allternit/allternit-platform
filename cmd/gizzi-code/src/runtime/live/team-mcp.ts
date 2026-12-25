@@ -184,7 +184,14 @@ export async function api(path: string, init?: RequestInit): Promise<any> {
 }
 
 /** `POST /api/v1/team/send` on cloud-api, as the signed-in user. */
-async function sendViaCloud(body: { to: string; message: string; replyTo?: string; idempotencyKey: string }): Promise<SendResult> {
+async function sendViaCloud(body: {
+  to: string
+  message: string
+  replyTo?: string
+  idempotencyKey: string
+  fromAddress?: string
+  fromRuntimeId?: string
+}): Promise<SendResult> {
   const token = await cloudToken()
   if (!token) throw new ApiCallError(401, "signed_out", "Not signed in.")
   const res = await fetch(`${Flag.GIZZI_PLATFORM_API_URL.replace(/\/+$/, "")}/api/v1/team/send`, {
@@ -197,22 +204,50 @@ async function sendViaCloud(body: { to: string; message: string; replyTo?: strin
   return readReply(res)
 }
 
+export interface SendOptions {
+  replyTo?: string
+  fromAddress?: string
+  idempotencyKey?: string
+  /** Looks up this session's address for a cloud send when `fromAddress` isn't set. */
+  self?: () => Promise<string | undefined>
+  /** Runs before a message leaves this computer; throwing stops the send. */
+  beforeCloud?: () => Promise<void>
+}
+
 /**
- * `send_message`: the local engine first (sessions and bots it knows), the cloud for an address it
- * doesn't, which is a session on another computer. A loop-guard 429 is `held`, not an error.
+ * The cloud send, naming this session so the receiver can answer it (contract PROPOSED 19). The
+ * name is never worth losing the message: unknown, or refused as `not_your_address`, sends without.
  */
-export async function sendMessage(to: string, text: string, opts: { replyTo?: string; fromAddress?: string } = {}): Promise<SendResult> {
+async function sendElsewhere(to: string, message: string, opts: SendOptions): Promise<SendResult> {
+  const body = { to, message, replyTo: opts.replyTo, idempotencyKey: opts.idempotencyKey ?? crypto.randomUUID() }
+  const fromAddress = opts.fromAddress ?? (await opts.self?.().catch(() => undefined))
+  if (!fromAddress) return sendViaCloud(body)
+  const fromRuntimeId = (await Pairing.load().catch(() => undefined))?.runtimeId
+  try {
+    return await sendViaCloud({ ...body, fromAddress, fromRuntimeId })
+  } catch (e) {
+    if (e instanceof ApiCallError && e.status === 403) return sendViaCloud(body)
+    throw e
+  }
+}
+
+/**
+ * `send_message` and `message_agent`: the local engine first (sessions and bots it knows), the cloud
+ * for an address it doesn't, which is a session on another computer. A loop-guard 429 is `held`.
+ */
+export async function sendMessage(to: string, text: string, opts: SendOptions = {}): Promise<SendResult> {
   try {
     try {
-      return await sendToAddress(to, text, opts)
+      return await sendToAddress(to, text, { replyTo: opts.replyTo, fromAddress: opts.fromAddress, idempotencyKey: opts.idempotencyKey })
     } catch (local) {
       const elsewhere =
         local instanceof ApiCallError
           ? local.code === "not_found"
           : /ConnectionRefused|ECONNREFUSED/.test(String((local as { code?: string }).code))
       if (!elsewhere || !to.includes("/")) throw local
+      await opts.beforeCloud?.()
       try {
-        return await sendViaCloud({ to, message: text, replyTo: opts.replyTo, idempotencyKey: crypto.randomUUID() })
+        return await sendElsewhere(to, text, opts)
       } catch (cloud) {
         if (cloud instanceof ApiCallError && (cloud.status === 401 || cloud.status === 403)) {
           throw new Error(`${(local as Error).message}. To reach another computer, run \`gizzi auth login\`.`)
@@ -224,30 +259,6 @@ export async function sendMessage(to: string, text: string, opts: { replyTo?: st
     if (e instanceof ApiCallError && e.status === 429) return { state: "held", note: e.message }
     throw e
   }
-}
-
-/** Send to a live session address through the engine (C1 result). */
-export async function sendToAddress(
-  to: string,
-  text: string,
-  opts: { replyTo?: string; fromAddress?: string; idempotencyKey?: string } = {},
-): Promise<{ state?: string; tier?: string | null; note?: string | null; hopId?: string; detail?: string | null }> {
-  return api("/api/factory/send", {
-    method: "POST",
-    headers: opts.idempotencyKey ? { "Idempotency-Key": opts.idempotencyKey } : undefined,
-    body: JSON.stringify({ to, text, replyTo: opts.replyTo, fromAddress: opts.fromAddress }),
-  })
-}
-
-export function rosterText(rows: LiveSessionRow[], filter?: string, all?: boolean): string {
-  const f = filter?.trim().toLowerCase()
-  const shown = rows
-    .filter((r) => all || r.status !== "offline")
-    .filter((r) => !f || `${r.address} ${r.harness} ${r.doing ?? ""}`.toLowerCase().includes(f))
-  if (!shown.length) return "No live sessions on your team right now."
-  return shown
-    .map((r) => `- ${r.address} (${r.harness}, ${r.status}${r.machineName ? `, ${r.machineName}` : ""})${r.doing ? `: ${r.doing}` : ""}`)
-    .join("\n")
 }
 
 async function liveRows(): Promise<LiveSessionRow[]> {
@@ -348,7 +359,11 @@ export async function callTool(name: string, args: any, env: NodeJS.ProcessEnv =
     const to = String(args?.to ?? "").trim()
     const message = String(args?.message ?? "").trim()
     if (!to || !message) throw new Error("send_message needs `to` and `message`.")
-    const d = await sendMessage(to, message, { replyTo: args?.reply_to, fromAddress: env.ALLTERNIT_LIVE_ADDRESS })
+    const d = await sendMessage(to, message, {
+      replyTo: args?.reply_to,
+      fromAddress: env.ALLTERNIT_LIVE_ADDRESS,
+      self: () => myAddress(env),
+    })
     return withNotice(formatSendResult(d), key, env)
   }
   if (ROOM_TOOLS.has(name)) return withNotice(await roomTool(name, args, env), key, env)

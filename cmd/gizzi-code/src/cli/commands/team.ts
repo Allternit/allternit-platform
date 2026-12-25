@@ -107,6 +107,8 @@ const TeamSendCommand = cmd({
       message: (args.message as string[]).join(" "),
       replyTo: args["reply-to"] as string | undefined,
       idempotencyKey: crypto.randomUUID(),
+      // Only when a session says who it is: a person's terminal must not borrow a session's name.
+      fromAddress: process.env.ALLTERNIT_LIVE_ADDRESS || undefined,
     })
     UI.println(formatSendResult(r).split("\n").join(EOL))
   },
