@@ -23,7 +23,7 @@ One step is a **task**, more steps are a **workflow**. allternit-api runs the st
 - JSON is camelCase. Timestamps are RFC 3339 UTC (`2026-12-28T14:00:00Z`). Durations are integers in the unit the field name says.
 - Ids: automation `atm_`, run `run_`, approval `apv_`, effect `eff_`, decision `dec_`, draft `drf_`, replay job `rpj_`, followed by 8 to 40 of `[a-z0-9]`.
 - Phone numbers are E.164. Fixtures use `+1…555 01xx` and `example.com` only.
-- Unknown response fields MUST be ignored. Unknown request fields are rejected (`invalid_definition` or `usage`). An unknown `kind`, `state` or `reason` value renders as a plain row with the `message` text.
+- Unknown response fields MUST be ignored. Unknown request fields are rejected (`invalid_definition` or `usage`). An unknown `kind`, `state` or `reason` value renders as a plain row with the `message` text, or "Update Allternit to see this" when there is no message.
 - Error envelope on `/api/v1` (both servers): `{"error":{"code","message","details"?}}`. On cloud-api `/v1` (API keys): `{"error":{"type","code","message","param"}}`, same codes and messages.
 
 ## 2. Definition file
@@ -229,7 +229,7 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 
 ### 6.1 Detail payload
 
-Returned in full by the detail route only; nothing on a review screen is ever cut short. Lists carry `{id, automationName, title, counts, createdAt, state}` and no hash, so a list row cannot approve.
+Returned in full by the detail route only; nothing on a review screen is ever cut short. Lists (`ApprovalSummary`) carry `{id, runId, automationId, automationName, title, counts, createdAt, expiresAt, state}`, where `counts` is `{text?, call?, app?}` (integers), and no hash, so a list row cannot approve.
 
 | Field | Meaning |
 |---|---|
@@ -309,7 +309,7 @@ Only allternit-api computes hashes. cloud-api signs and clients echo them unchan
 | Situation | Behaviour |
 |---|---|
 | No brain | Definitions save and edit; runs without thinking steps work; words-to-definition and runs with thinking steps: `needs_you` `brain` / `409 no_brain`. Clients offer a form instead of the text box |
-| No computer | Create, edit, turn on or off (applies on reconnect), read recent run summaries, answer an approval (queued 24 h). Run now: `503 computer_offline`. No live view, no words-to-definition. Webhooks queue as today |
+| No computer | The list comes from `GET /api/v1/account-automations` (no items list, live run detail or stop). Create, edit, turn on or off (applies on reconnect), read recent run summaries, answer an approval (queued 24 h). Run now: `503 computer_offline`. No live view, no words-to-definition. Webhooks queue as today |
 | Neither | As "No computer". Note to show: "No computer connected. You can set things up now. They start when one connects." |
 
 ## 8. Which tasks remain routines
@@ -385,11 +385,11 @@ The account routes of 10.2 marked "also local" are served by allternit-api from 
 |---|---|---|
 | `GET, POST /api/v1/account-automations` (also local) | person, device | as `/flows` |
 | `GET, PUT, DELETE /api/v1/account-automations/:id` (also local) | person, device | as `/flows/:id` |
-| `GET /api/v1/account-automations/:id/runs` | person | → last 50 RunSummary |
+| `GET /api/v1/account-automations/:id/runs` | person | → `{runs: RunSummary[]}`, last 50 |
 | `POST /api/v1/account-automations/:id/run` | person | relayed to `runsOn`; same body and header; `503 computer_offline`, `504 computer_timeout` |
 | `POST /api/v1/account-automations/runs/report` | device | `{runs: RunSummary[] (max 100)}` → 204 |
 | `POST /api/v1/account-automations/approvals/report` | device | `{approvals: approval[]}` (full detail) → 204 |
-| `GET /api/v1/account-automations/approvals[/:id]` | person | → list / `{approval}` |
+| `GET /api/v1/account-automations/approvals[/:id]` | person | → `{approvals: ApprovalSummary[]}` / `{approval}` |
 | `POST /api/v1/account-automations/approvals/:id/decision` | person | 6.4 → 202 `{approval, queued: {jti, validUntil}}` |
 | `GET /api/v1/account-automations/decisions` | device | → `{decisions:[{token}]}` for this runtime |
 | `POST /api/v1/account-automations/decisions/:jti/result` | device | `{result}` → 204 |
