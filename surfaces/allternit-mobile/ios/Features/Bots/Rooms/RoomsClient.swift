@@ -72,6 +72,12 @@ enum RoomsClient {
         try await post("agent-rooms/\(id)/posts", body)
     }
 
+    /// Ends one member's kept copy (403 not yours to cancel, 404 gone, 409 being delivered or final).
+    static func cancelCopy(_ id: String, postId: String, memberId: String) async throws -> RoomReceipt {
+        let out = try await data("DELETE", "agent-rooms/\(id)/posts/\(postId)/receipts/\(memberId)")
+        return try JSONDecoder().decode(RoomReceipt.self, from: out)
+    }
+
     // Team
     static func roster() async throws -> TeamRoster { try await get("team/roster") }
     static func teamSend(_ body: TeamSendBody) async throws -> TeamSendResult { try await post("team/send", body) }

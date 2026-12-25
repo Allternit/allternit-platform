@@ -61,7 +61,8 @@ internal fun receiptState(r: Receipt, post: RoomPost, member: RoomMember?, answe
  * Answered = that member replied to this post. Working = its session is busy and this is the newest
  * post it has a receipt on.
  */
-internal fun stateOf(r: Receipt, post: RoomPost, posts: List<RoomPost>, room: RoomDetail?): ReceiptState {
+internal fun stateOf(polled: Receipt, post: RoomPost, posts: List<RoomPost>, room: RoomDetail?): ReceiptState {
+    val r = RoomsStore.current(post.id, polled)
     val member = room?.members?.firstOrNull { it.id == r.memberId }
     val answered = posts.any { it.replyTo == post.id && it.authorMemberId == r.memberId }
     val newest = posts.lastOrNull { p -> p.receipts.any { it.memberId == r.memberId } }

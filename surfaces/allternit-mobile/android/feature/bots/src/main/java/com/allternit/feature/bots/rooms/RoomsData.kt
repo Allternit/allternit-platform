@@ -50,7 +50,12 @@ internal data class RoomDetail(val id: String, val name: String, val ownerId: St
 
 internal data class TraceStep(val state: String, val stage: String, val at: String, val note: String?)
 
-internal data class Receipt(val memberId: String, val state: String, val stage: String, val note: String, val at: String, val trace: List<TraceStep>)
+internal data class Receipt(val memberId: String, val state: String, val stage: String, val note: String, val at: String, val trace: List<TraceStep>) {
+    /** Only the cloud has this copy, so it can still be cancelled. */
+    val keptInCloud get() = state == "queued" && stage == "cloud"
+}
+
+private fun millis(iso: String): Long? = runCatching { java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }.getOrNull()
 
 internal data class RoomPost(
     val id: String, val seq: Long, val authorKind: String, val authorUserId: String, val authorDisplay: String, val authorMemberId: String?,
@@ -153,6 +158,10 @@ internal object RoomsApi {
         return call("POST", listOf(ROOMS, id, "posts"), body, doing = "post").map { o -> o.child("post")?.let { post(it, o.list("receipts")) } }
     }
 
+    /** Ends one member's kept copy (403 not yours to cancel, 404 gone, 409 being delivered or final). */
+    suspend fun cancelCopy(id: String, postId: String, memberId: String): RoomResult<Receipt> =
+        call("DELETE", listOf(ROOMS, id, "posts", postId, "receipts", memberId), doing = "cancel this copy").map { receipt(it) }
+
     // Team: the agents that can be picked, and "message only them".
     suspend fun roster(): RoomResult<List<RosterMachine>> = call("GET", listOf("team", "roster"), doing = "load your team").map { o ->
         o.list("people").flatMap { p ->
@@ -184,6 +193,10 @@ internal object RoomsStore {
     val details = mutableStateMapOf<String, RoomDetail>()
     var roster by mutableStateOf<List<RosterMachine>>(emptyList())
         private set
+    /** Copies with a cancel on the way. */
+    private val cancelling = mutableStateMapOf<String, Boolean>()
+    /** Receipts learned from a cancel, ahead of the next poll (older posts are never polled again). */
+    private val learned = mutableStateMapOf<String, Receipt>()
 
     private var account: String? = null
 
@@ -196,6 +209,8 @@ internal object RoomsStore {
         rooms = emptyList()
         details.clear()
         roster = emptyList()
+        cancelling.clear()
+        learned.clear()
     }
 
     suspend fun refresh() {
@@ -239,6 +254,41 @@ internal object RoomsStore {
         picks.forEach { p -> (RoomsApi.addMember(room.id, p) as? RoomResult.Failed)?.let { problem = "Couldn't add ${p.address}. ${it.message}" } }
         refresh()
         return RoomResult.Ok(room.id to problem)
+    }
+
+    fun copyKey(postId: String, memberId: String) = "$postId|$memberId"
+
+    fun isCancelling(postId: String, memberId: String) = cancelling.containsKey(copyKey(postId, memberId))
+
+    /** The polled receipt, unless a cancel already told us something at least as new about a kept copy. */
+    fun current(postId: String, r: Receipt): Receipt {
+        val newer = learned[copyKey(postId, r.memberId)] ?: return r
+        val then = millis(r.at) ?: return r
+        val now = millis(newer.at) ?: return r
+        return if (r.keptInCloud && now >= then) newer else r
+    }
+
+    /** Cancels one member's kept copy. Returns what to say when it didn't happen. */
+    suspend fun cancelCopy(roomId: String, post: RoomPost, memberId: String): String? {
+        val key = copyKey(post.id, memberId)
+        if (cancelling.containsKey(key)) return null
+        cancelling[key] = true
+        try {
+            return when (val r = RoomsApi.cancelCopy(roomId, post.id, memberId)) {
+                is RoomResult.Ok -> {
+                    learned[key] = r.value
+                    null
+                }
+                is RoomResult.Failed -> if (r.status == 409) {
+                    val page = RoomsApi.posts(roomId, post.seq - 1) as? RoomResult.Ok
+                    page?.value?.posts?.firstOrNull { it.id == post.id }?.receipts?.firstOrNull { it.memberId == memberId }
+                        ?.let { learned[key] = it }
+                    "It was already being delivered, so it can't be cancelled."
+                } else r.message
+            }
+        } finally {
+            cancelling.remove(key)
+        }
     }
 
     /** Delete for the owner, leave for anyone else. */

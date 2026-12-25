@@ -10,6 +10,10 @@ final class RoomsStore: ObservableObject {
     @Published private(set) var rooms: [RoomSummary] = []
     @Published private(set) var details: [String: RoomDetail] = [:]
     @Published private(set) var roster: TeamRoster?
+    /// Copies with a cancel on the way, as "postId|memberId".
+    @Published private(set) var cancelling: Set<String> = []
+    /// Receipts learned from a cancel, ahead of the next poll (older posts are never polled again).
+    @Published private var learned: [String: RoomReceipt] = [:]
 
     private var account: String?
 
@@ -22,6 +26,8 @@ final class RoomsStore: ObservableObject {
         rooms = []
         details = [:]
         roster = nil
+        cancelling = []
+        learned = [:]
     }
 
     func refresh() async {
@@ -104,6 +110,34 @@ final class RoomsStore: ObservableObject {
         try await RoomsClient.removePerson(id, userId: me)
         rooms.removeAll { $0.roomId == id }
         details[id] = nil
+    }
+
+    static func copyKey(_ postId: String, _ memberId: String) -> String { "\(postId)|\(memberId)" }
+
+    /// The polled receipt, unless a cancel already told us something at least as new about a kept copy.
+    func current(_ receipt: RoomReceipt, postId: String) -> RoomReceipt {
+        guard receipt.keptInCloud, let newer = learned[Self.copyKey(postId, receipt.memberId)],
+              let then = Self.date(receipt.at), let now = Self.date(newer.at), now >= then else { return receipt }
+        return newer
+    }
+
+    /// Cancels one member's kept copy. Returns what to say when it didn't happen.
+    func cancelCopy(_ roomId: String, post: RoomPost, memberId: String) async -> String? {
+        let key = Self.copyKey(post.postId, memberId)
+        guard !cancelling.contains(key) else { return nil }
+        cancelling.insert(key)
+        defer { cancelling.remove(key) }
+        do {
+            learned[key] = try await RoomsClient.cancelCopy(roomId, postId: post.postId, memberId: memberId)
+            return nil
+        } catch let failure as RoomsClient.Failure where failure.status == 409 {
+            let page = try? await RoomsClient.posts(roomId, after: post.seq - 1)
+            learned[key] = page?.posts.first { $0.postId == post.postId }?
+                .receipts?.first { $0.memberId == memberId }
+            return "It was already being delivered, so it can't be cancelled."
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     nonisolated static func date(_ iso: String) -> Date? {

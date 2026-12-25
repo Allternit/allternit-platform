@@ -14,6 +14,8 @@ struct RoomTraceSheet: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var error: String?
+    /// Why a cancel didn't happen, by member.
+    @State private var copyNotes: [String: String] = [:]
     /// Private messages sent from this sheet (the server lists no bodies).
     @State private var sent: [Direct] = []
 
@@ -35,7 +37,7 @@ struct RoomTraceSheet: View {
             Group {
                 if let post {
                     if let memberId, let receipt = post.receipts?.first(where: { $0.memberId == memberId }) {
-                        one(post, receipt)
+                        one(post, rooms.current(receipt, postId: post.postId))
                     } else {
                         everyone(post)
                     }
@@ -136,6 +138,7 @@ struct RoomTraceSheet: View {
                         step("Not woken", at: nil, note: "This post did not name \(name). It reads it at its next turn.")
                     }
                 }
+                cancelSection(post, receipt.memberId, name: name, kept: receipt.keptInCloud)
                 Section("Thread with \(name)") {
                     if replies.isEmpty && direct.isEmpty {
                         Text("No reply yet.").foregroundColor(Color("TextSecondary"))
@@ -183,6 +186,38 @@ struct RoomTraceSheet: View {
             }
         }
         .navigationTitle(name)
+    }
+
+    /// The post's author or the room owner can cancel a copy only the cloud still has.
+    @ViewBuilder
+    private func cancelSection(_ post: RoomPost, _ memberId: String, name: String, kept: Bool) -> some View {
+        let allowed = rooms.me.map { $0 == post.author.userId || $0 == room?.ownerId } ?? false
+        let note = copyNotes[RoomsStore.copyKey(post.postId, memberId)]
+        let pending = rooms.cancelling.contains(RoomsStore.copyKey(post.postId, memberId))
+        if (kept && allowed) || note != nil {
+            Section {
+                if kept && allowed {
+                    Button { cancelCopy(post, memberId) } label: {
+                        HStack(spacing: 8) {
+                            Text("Cancel this copy")
+                            if pending { ProgressView() }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(pending)
+                    .accessibilityHint("\(name) won't get this post. Everyone else still does.")
+                }
+                if let note { Text(note).font(.caption).foregroundColor(Theme.statusError) }
+            }
+        }
+    }
+
+    private func cancelCopy(_ post: RoomPost, _ memberId: String) {
+        let key = RoomsStore.copyKey(post.postId, memberId)
+        copyNotes[key] = nil
+        Task { copyNotes[key] = await rooms.cancelCopy(roomId, post: post, memberId: memberId) }
     }
 
     private func step(_ title: String, at: String?, note: String?) -> some View {

@@ -127,7 +127,14 @@ internal fun RoomMembersSheet(room: RoomDetail, store: BotModeStore, onDismiss: 
                         val adding = picked.toList()
                         act {
                             var last: RoomResult<*> = RoomResult.Ok(Unit)
-                            adding.forEach { p -> RoomsApi.addMember(room.id, p).let { if (it is RoomResult.Failed) last = it else picked.remove(p) } }
+                            for (p in adding) {
+                                val r = RoomsApi.addMember(room.id, p)
+                                if (r is RoomResult.Failed) {
+                                    last = r
+                                } else {
+                                    picked.remove(p)
+                                }
+                            }
                             last
                         }
                     }

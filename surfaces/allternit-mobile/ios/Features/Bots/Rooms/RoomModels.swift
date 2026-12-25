@@ -84,6 +84,8 @@ struct RoomReceipt: Codable, Hashable, Identifiable, Sendable {
     let at: String
     var trace: [RoomTraceStep]? = nil
     var id: String { memberId }
+    /// Only the cloud has this copy, so it can still be cancelled.
+    var keptInCloud: Bool { state == "queued" && stage == "cloud" }
 }
 
 struct RoomPost: Codable, Hashable, Identifiable, Sendable {

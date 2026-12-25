@@ -1,5 +1,6 @@
 package com.allternit.feature.bots.rooms
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,17 +10,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -65,9 +70,11 @@ internal fun RoomTraceSheet(
     val sent = remember(target.postId) { mutableStateListOf<Direct>() }
     var sending by remember { mutableStateOf(false) }
     var error by remember(target) { mutableStateOf<String?>(null) }
+    // Why a cancel didn't happen, by copy.
+    val copyNotes = remember(target.postId) { mutableStateMapOf<String, String>() }
     var prefill by remember(target) { mutableStateOf<String?>(null) }
     val post = posts.firstOrNull { it.id == target.postId }
-    val receipt = post?.receipts?.firstOrNull { it.memberId == target.memberId }
+    val receipt = post?.receipts?.firstOrNull { it.memberId == target.memberId }?.let { RoomsStore.current(post.id, it) }
     fun member(id: String) = room?.members?.firstOrNull { it.id == id }
     fun place(m: RoomMember?) = when {
         m == null -> ""
@@ -146,6 +153,24 @@ internal fun RoomTraceSheet(
                     if (s == ReceiptState.Working) step("Working", null, null)
                     if (s == ReceiptState.Kept) step("Kept for ${RoomDefaults.KEPT_DAYS} days", null, "That computer is off.")
                     if (s == ReceiptState.NotWoken) step("Not woken", null, "This post did not name $name. It reads it at its next turn.")
+                    val key = RoomsStore.copyKey(post.id, receipt.memberId)
+                    val me = RoomsStore.me
+                    // The post's author or the room owner can cancel a copy only the cloud still has.
+                    if (room != null && receipt.keptInCloud && me != null && (me == post.authorUserId || me == room.ownerId)) {
+                        val pending = RoomsStore.isCancelling(post.id, receipt.memberId)
+                        Box(
+                            Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(c.fillNeutral)
+                                .clickable(enabled = !pending, role = Role.Button) {
+                                    copyNotes.remove(key)
+                                    scope.launch { RoomsStore.cancelCopy(room.id, post, receipt.memberId)?.let { copyNotes[key] = it } }
+                                }
+                                .testTag("roomCancelCopy"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(if (pending) "Cancelling…" else "Cancel this copy", color = if (pending) c.textTertiary else c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    copyNotes[key]?.let { ErrorLine(it) }
                     SectionHeader("Thread with $name")
                     val direct = sent.filter { it.memberId == receipt.memberId }
                     if (replies.isEmpty() && direct.isEmpty()) Text("No reply yet.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))

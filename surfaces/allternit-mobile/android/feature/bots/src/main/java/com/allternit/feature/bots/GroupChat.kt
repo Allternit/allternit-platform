@@ -633,6 +633,8 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                 Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", query, "Search group chats", "groupsSearch") { query = it } }
                 Gap(8.dp)
             }
+            // Rooms keep the list non-empty, so a failed group load has to say so itself.
+            if (!none && store.groups.isEmpty()) error?.let { ErrorLine(it) }
             if (none && !loading && error == null) {
                 EmptyBox("No group chats yet.", "Pick two or more bots and start a room.", Modifier.padding(horizontal = 16.dp).testTag("groupsEmptyNew"), onClick = { creating = true }, art = com.allternit.core.design.EmptyArtKind.Envelope)
             } else if (!ListState(loading && none, error, none, "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {

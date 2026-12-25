@@ -206,6 +206,7 @@ struct RoomView: View {
     /// busy and this is the newest post it has a receipt on.
     static func state(_ receipt: RoomReceipt, post: RoomPost, posts: [RoomPost], room: RoomDetail?) -> RoomReceiptState {
         let member = room?.members.first { $0.memberId == receipt.memberId }
+        let receipt = RoomsStore.shared.current(receipt, postId: post.postId)
         let answered = posts.contains { $0.replyTo == post.postId && $0.author.memberId == receipt.memberId }
         let newest = posts.last { $0.receipts?.contains { $0.memberId == receipt.memberId } ?? false }
         let busy = member.flatMap { RoomsStore.shared.session(for: $0)?.status } == "busy"
