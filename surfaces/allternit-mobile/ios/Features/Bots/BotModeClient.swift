@@ -150,6 +150,8 @@ private struct BotChannelListResponse: Decodable {
 
 /// `GET /api/v1/computers` row (lib/computers-api.ts Computer), subsetted.
 struct ComputerRecord: Decodable, Identifiable, Hashable, Sendable {
+    // Local provenance only. Never decode a route supplied by a screen host.
+    var screenRoute: ComputerScreenRoute? = nil
     let id: String
     let kind: String
     let provider: String

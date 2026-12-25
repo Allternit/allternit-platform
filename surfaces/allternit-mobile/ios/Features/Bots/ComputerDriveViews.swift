@@ -44,7 +44,7 @@ struct ComputersListView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            computers = try await BotModeClient.shared.listComputers()
+            computers = try await ComputerScreenRoute.list()
             error = nil
         } catch is CancellationError {
         } catch {
@@ -254,7 +254,7 @@ struct ComputerDriveView: View {
             defer { if epoch == ticket { isBusy = false; action = nil } }
             do {
                 guard epoch == ticket, !Task.isCancelled else { return }
-                let target = try selection ?? ComputerScreenTarget(id: computer.id, readOnly: true)
+                let target = try selection ?? ComputerScreenTarget(id: computer.id, readOnly: true, route: computer.screenRoute)
                 selection = target
                 // Watching only needs a read-only token. Do not delay the first
                 // picture on the optional holder lookup, even on a slow relay.
@@ -300,7 +300,7 @@ struct ComputerDriveView: View {
 
     private func openStream() throws {
         try selection?.checkSelection()
-        let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl)
+        let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl, route: selection?.route ?? computer.screenRoute)
         let next = BotDesktopSession(screenTarget: target)
         if let screen {
             next.inheritScreenSignIn(from: screen)

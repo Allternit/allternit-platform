@@ -17,40 +17,97 @@ import Foundation
 // which owns the latest BotDesktopStatus.ControlState.
 // -----------------------------------------------------------------------------
 
+/// A registry ID is local to a runtime. Keep its route with the record even
+/// when the viewer is pushed later, or another Mac is the account default.
+struct ComputerScreenRoute: Hashable, Sendable {
+    let account: NativeAccountSessionIdentity
+    let runtimeId: String?
+    let selected: String?
+    let paired: String?
+    let cloud: Bool
+
+    static func resolve(explicit: String?, selected: String?, paired: String?, cloud: Bool) throws -> String? {
+        guard let id = explicit ?? (cloud ? selected ?? paired : nil) else {
+            if cloud { throw RuntimeRelayError.noComputer }
+            return nil
+        }
+        guard !id.isEmpty, id != ".", id != "..",
+              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || [45, 46, 95, 126].contains($0) }) else {
+            throw RuntimeRelayError.noComputer
+        }
+        return id
+    }
+
+    @MainActor init(explicit: String? = nil, useCodeSelection: Bool = true) throws {
+        let env = EnvironmentStore.shared
+        account = .current
+        selected = RuntimeRelayStore.shared.selectedRuntimeId
+        paired = env.pairedRuntimeId
+        cloud = env.environment == .cloud
+        runtimeId = try Self.resolve(explicit: explicit, selected: useCodeSelection ? selected : nil,
+                                     paired: paired, cloud: cloud)
+    }
+
+    @MainActor func check() throws {
+        try Task.checkCancellation()
+        let env = EnvironmentStore.shared
+        guard account == .current, selected == RuntimeRelayStore.shared.selectedRuntimeId,
+              paired == env.pairedRuntimeId, cloud == (env.environment == .cloud) else {
+            throw RuntimeRelayError.socketUnavailable("Account or computer changed. Reopen Computers.")
+        }
+    }
+
+    @MainActor func client() async throws -> BotModeClient {
+        try check()
+        let id = runtimeId
+        let api = APIClient(tokenProvider: { try await AuthManager.shared.apiToken() }, routeProvider: {
+            guard let id else { return .direct }
+            return .relay(proxyURL: AppConfig.runtimeProxyURL(runtimeId: id))
+        }, authIdentity: account)
+        let pinned = await api.pinned()
+        try check()
+        return BotModeClient(client: pinned)
+    }
+
+    @MainActor static func list(on runtimeId: String? = nil) async throws -> [ComputerRecord] {
+        let route = try ComputerScreenRoute(explicit: runtimeId)
+        let client = try await route.client()
+        let records = try await client.listComputers()
+        try route.check()
+        return records.map { record in
+            var bound = record
+            bound.screenRoute = route
+            return bound
+        }
+    }
+
+    static func host(in records: [ComputerRecord]) -> ComputerRecord? {
+        let hosts = records.filter { $0.kind == "local" && $0.provider == "host" }
+        return hosts.count == 1 ? hosts.first : nil
+    }
+}
+
 /// Freeze the computer and account, never a signed URL. Both presentations
 /// use the same session and each reconnect obtains a new grant.
 struct ComputerScreenTarget: Sendable {
     let id: String
     let readOnly: Bool
-    let account: NativeAccountSessionIdentity
-    let runtimeId: String?
+    let route: ComputerScreenRoute
+    var account: NativeAccountSessionIdentity { route.account }
+    var runtimeId: String? { route.runtimeId }
 
-    @MainActor init(id: String, readOnly: Bool) throws {
+    @MainActor init(id: String, readOnly: Bool, route: ComputerScreenRoute? = nil) throws {
         self.id = id
         self.readOnly = readOnly
-        self.account = .current
-        self.runtimeId = try Self.runtime(for: EnvironmentStore.shared.apiRoute())
-    }
-
-    static func runtime(for route: APIRoute) throws -> String? {
-        switch route {
-        case .direct: return nil
-        case .unavailable: throw RuntimeRelayError.noComputer
-        case .relay(let proxy):
-            let id = proxy.deletingLastPathComponent().lastPathComponent
-            guard !id.isEmpty, proxy == AppConfig.runtimeProxyURL(runtimeId: id) else {
-                throw RuntimeRelayError.noComputer
-            }
-            return id
-        }
+        // Older bot and setup flows list via APIClient.shared, which uses the
+        // environment pairing. Never move those records to Code's runtime.
+        self.route = try route ?? ComputerScreenRoute(useCodeSelection: false)
+        try self.route.check()
     }
 
     @MainActor func checkSelection() throws {
-        try Task.checkCancellation()
-        guard account == .current,
-              try Self.runtime(for: EnvironmentStore.shared.apiRoute()) == runtimeId else {
-            throw RuntimeRelayError.socketUnavailable("Account or computer changed. Reopen Computers.")
-        }
+        try route.check()
     }
 
     static func path(status: ComputerViewStatus, id: String, token: String) throws -> String {
@@ -62,10 +119,7 @@ struct ComputerScreenTarget: Sendable {
     }
 
     @MainActor func boundClient() async throws -> BotModeClient {
-        try checkSelection()
-        let client = BotModeClient(client: await APIClient.shared.pinned())
-        try checkSelection()
-        return client
+        try await route.client()
     }
 
     @MainActor func freshPath(progress: (String) -> Void) async throws -> String {
@@ -596,8 +650,11 @@ final class BotDesktopSession: ObservableObject {
                 guard !Task.isCancelled, let self, self.generation == attempt else { return }
                 self.firstFrameTask?.cancel()
                 self.firstFrameTask = nil
-                if self.firstPicture == nil { self.firstPicture = .now }
                 self.frame = image
+                if self.firstPicture == nil {
+                    self.firstPicture = .now
+                    if self.screenTarget != nil { self.state = .live }
+                }
             }
         }
         let client = RFBClient(handlers: RFBClient.Handlers(
@@ -649,9 +706,11 @@ final class BotDesktopSession: ObservableObject {
                 try await client.connect(wsPath: path, credentials: credentials, target: target)
                 try await target?.checkSelection()
                 guard let self, !Task.isCancelled, self.client === client else { return }
-                if target == nil { self.reconnectAttempt = 0 }
-                self.state = .live
-                if target != nil {
+                if target == nil {
+                    self.reconnectAttempt = 0
+                    self.state = .live
+                } else {
+                    self.connectionStep = "Waiting for the first picture…"
                     self.firstFrameTask = Task { [weak self] in
                         try? await Task.sleep(for: .seconds(8))
                         guard !Task.isCancelled, let self, self.client === client, self.frame == nil else { return }

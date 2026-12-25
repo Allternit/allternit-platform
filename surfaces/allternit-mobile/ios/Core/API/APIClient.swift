@@ -288,7 +288,7 @@ enum APIRoute: Sendable {
 /// JSON is decoded with a plain `JSONDecoder`: models carry explicit
 /// `CodingKeys` wherever the wire casing differs (snake_case conversations,
 /// camelCase replies), so no key-decoding strategy is applied globally.
-struct NativeAccountSessionIdentity: Equatable, Sendable {
+struct NativeAccountSessionIdentity: Hashable, Sendable {
     let userId: String?
     let sessionId: String?
     @MainActor static var current: Self { .init(userId: AuthManager.shared.currentUserId, sessionId: AuthManager.shared.currentSession?.id) }

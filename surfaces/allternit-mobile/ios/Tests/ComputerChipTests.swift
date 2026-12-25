@@ -129,12 +129,35 @@ final class ComputerChipTests: XCTestCase {
 
 /// The paired screen must use the same runtime as the successful REST calls.
 final class ComputerScreenRoutingTests: XCTestCase {
-    func testDirectAndRelayAreDistinctAndUnavailableDoesNotFallBack() throws {
-        XCTAssertNil(try ComputerScreenTarget.runtime(for: .direct))
-        let proxy = AppConfig.runtimeProxyURL(runtimeId: "rt_Mac-1")
-        XCTAssertEqual(try ComputerScreenTarget.runtime(for: .relay(proxyURL: proxy)), "rt_Mac-1")
-        XCTAssertThrowsError(try ComputerScreenTarget.runtime(for: .unavailable(reason: "offline")))
-        XCTAssertThrowsError(try ComputerScreenTarget.runtime(for: .relay(proxyURL: proxy.appendingPathComponent("other"))))
+    func testCodeSelectionWorksWithoutLegacyPairing() throws {
+        XCTAssertEqual(try ComputerScreenRoute.resolve(explicit: nil, selected: "rt_Mac-1",
+                                                       paired: nil, cloud: true), "rt_Mac-1")
+        XCTAssertEqual(try ComputerScreenRoute.resolve(explicit: nil, selected: "new",
+                                                       paired: "old", cloud: true), "new")
+        XCTAssertEqual(try ComputerScreenRoute.resolve(explicit: nil, selected: nil,
+                                                       paired: "legacy", cloud: true), "legacy")
+    }
+
+    func testTappedMacWinsRegardlessOfCodeEnvironment() throws {
+        for cloud in [true, false] {
+            XCTAssertEqual(try ComputerScreenRoute.resolve(explicit: "work", selected: "personal",
+                                                           paired: "old", cloud: cloud), "work")
+        }
+        XCTAssertNil(try ComputerScreenRoute.resolve(explicit: nil, selected: "work", paired: nil, cloud: false))
+        XCTAssertThrowsError(try ComputerScreenRoute.resolve(explicit: nil, selected: nil, paired: nil, cloud: true))
+        for invalid in ["", "..", "/other", "mac?token=invalid", "mac%2fother"] {
+            XCTAssertThrowsError(try ComputerScreenRoute.resolve(explicit: invalid, selected: "other",
+                                                                 paired: "legacy", cloud: true))
+        }
+    }
+
+    func testDesktopUsesHostRecordOnlyAndIgnoresRemoteRouteFields() throws {
+        let json = #"[{"id":"runtime","name":"Mac","provider":"vm"},{"id":"local-id","kind":"local","provider":"host","name":"Desktop","screenRoute":{"runtimeId":"wrong"}}]"#
+        let records = try JSONDecoder().decode([ComputerRecord].self, from: Data(json.utf8))
+        XCTAssertEqual(ComputerScreenRoute.host(in: records)?.id, "local-id")
+        XCTAssertNil(records.last?.screenRoute)
+        XCTAssertNil(ComputerScreenRoute.host(in: [records[0]]))
+        XCTAssertNil(ComputerScreenRoute.host(in: records + records))
     }
 
     func testTicketPathIsComputerBoundAndEscapedExactlyOnce() throws {
