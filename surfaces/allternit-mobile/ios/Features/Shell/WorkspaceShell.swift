@@ -100,8 +100,10 @@ struct MainWorkspaceView: View {
             // indicator strips (pageView's mask covers the full screen); this
             // only shows behind the page's rounded corners while the rail is
             // out, where it must match the rail.
-            (terminalChrome && sidebarProgress == 0 ? TerminalPalette.background : Color("BgPrimary"))
-                .edgesIgnoringSafeArea(.all)
+            // While a Look is on, its wallpaper is here instead, behind the
+            // page and the rail alike, and both are glass over it.
+            LookRootLayer(today: terminalChrome && sidebarProgress == 0 ? TerminalPalette.background : Color("BgPrimary"))
+                .ignoresSafeArea()
 
             pageView
 
@@ -112,10 +114,13 @@ struct MainWorkspaceView: View {
                 width: sidebarWidth
             )
             .frame(width: sidebarWidth, alignment: .leading)
+            .lookEnvironment()
             // One solid rail colour from the status bar through the home
             // indicator (the Claude iOS rail): no bot wash, no frosted page
             // show-through, nothing that turns clear rows into pale patches.
-            .background(Color("BgPrimary").ignoresSafeArea())
+            // With a Look on, the rail is glass over the wallpaper; under
+            // Reduce Motion it covers the page, so it stays solid.
+            .background(LookPartFill(part: .rail, today: Color("BgPrimary"), solid: reduceMotion).ignoresSafeArea())
             // The rail's edge tracks the page's edge: no strip between them
             // while dragging. Closed, it sits exactly one width off screen.
             .offset(x: reduceMotion ? 0 : (sidebarProgress - 1) * sidebarWidth)
@@ -552,6 +557,18 @@ struct MainWorkspaceView: View {
         }
     }
 
+    /// The tab's screen for Look, until a page inside reports its own. ACI
+    /// (browsers and desktops) and Code drawn as a terminal are always solid.
+    private var lookTab: LookScreen {
+        if terminalChrome { return .solidScreen }
+        switch modeStore.activeTab {
+        case .chats: return .home
+        case .code: return LookScreen(surface: .code)
+        case .projects, .artifacts, .agents, .automation, .customize, .tasks, .models: return LookScreen(surface: .other)
+        case .aci: return .solidScreen
+        }
+    }
+
     /// The page: pushed right, scaled and rounded by the drawer progress.
     private var pageView: some View {
         let p = sidebarProgress
@@ -572,10 +589,12 @@ struct MainWorkspaceView: View {
                 .environment(\.phoneOrbLineBelow, shellOwnsOrb || modeStore.activeTab == .aci)
                 .onPreferenceChange(TerminalChromeKey.self) { terminalChrome = $0 }
                 .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
+                .lookHost(tab: lookTab)
         }
         // Edge to edge, so the pushed page carries its own status bar and
         // home indicator strips.
-        .background((terminalChrome ? TerminalPalette.background : Color("BgPrimary")).ignoresSafeArea())
+        .background(LookPartFill(part: .main, today: terminalChrome ? TerminalPalette.background : Color("BgPrimary"))
+            .ignoresSafeArea())
         // Hidden from VoiceOver while the menu is open (useInert).
         .accessibilityHidden(isSidebarOpen || isModeHubPresented)
         .allowsHitTesting(!isSidebarOpen && !isModeHubPresented)

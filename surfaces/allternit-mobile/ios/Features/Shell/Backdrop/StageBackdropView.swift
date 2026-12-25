@@ -24,14 +24,22 @@ struct StageBackdropView: View {
     var veilColor = Color("BgPrimary")
     /// The page is dark whatever the theme (Code's terminal look).
     var darkOverride: Bool? = nil
+    /// The drawing options of a Look; nil: the device's own settings.
+    var art: Look.Art? = nil
+    /// 1 is the usual pace (a Look's Movement slider).
+    var speed: Double = 1
+    /// Holds the frame while the app is not in front.
+    var paused = false
+    var asciiFPS: Double = 30
 
     @ObservedObject private var store = StageBackdropStore.shared
     @ObservedObject private var appearance = AppearanceStore.shared
     @ReducedMotion private var systemReduceMotion
     @Environment(\.colorScheme) private var scheme
 
-    private var isStill: Bool { still || systemReduceMotion || appearance.reduceMotion || store.motion == .still }
-    private var rate: Double { store.motion == .slow ? 0.5 : 1 }
+    private var isStill: Bool { still || systemReduceMotion || appearance.reduceMotion || options.motion == .still }
+    private var options: Look.Art { art ?? store.art }
+    private var rate: Double { (options.motion == .slow ? 0.5 : 1) * speed }
     private var palette: [Color] { StageBackdrops.palette(colors) }
     private var isDark: Bool { darkOverride ?? (scheme == .dark) }
 
@@ -40,14 +48,14 @@ struct StageBackdropView: View {
             veilColor
             if variant != "plain" {
                 if let scene = AsciiScenes.scene(variant) {
-                    AsciiBackdropCanvas(scene: scene, options: asciiOptions, still: isStill, rate: rate)
+                    AsciiBackdropCanvas(scene: scene, options: asciiOptions, still: isStill, rate: rate, paused: paused, fps: asciiFPS)
                     if veil {
-                        veilColor.opacity(max(store.veil, minVeil) / 100)
+                        veilColor.opacity(max(options.veil, minVeil) / 100)
                     }
                 } else {
                     ClassicBackdropCanvas(variant: variant, palette: palette, dark: isDark,
                                           scale: size == .full ? 1 : size == .compact ? 0.7 : 0.22,
-                                          still: isStill, rate: rate)
+                                          still: isStill, rate: rate, paused: paused)
                     if minVeil > 0 { veilColor.opacity(minVeil / 100 * 0.6) }
                 }
             }
@@ -59,10 +67,10 @@ struct StageBackdropView: View {
     private var asciiOptions: AsciiRenderOptions {
         let base: Double = size == .full ? 13 : size == .compact ? 12 : 5
         return AsciiRenderOptions(
-            fontPx: max(4, (base * store.fontScale).rounded()),
-            density: store.density,
-            colour: store.colour,
-            chars: store.chars,
+            fontPx: max(4, (base * options.fontScale).rounded()),
+            density: options.density,
+            colour: options.colour,
+            chars: options.chars,
             accent: colors.compactMap { $0 }.first ?? "#D97757",
             dark: isDark
         )
@@ -76,6 +84,8 @@ private struct AsciiBackdropCanvas: View {
     let options: AsciiRenderOptions
     let still: Bool
     let rate: Double
+    let paused: Bool
+    let fps: Double
 
     @State private var cache = Cache()
     @State private var start = Date()
@@ -89,7 +99,7 @@ private struct AsciiBackdropCanvas: View {
     var body: some View {
         GeometryReader { geo in
             let origin = geo.frame(in: .global).origin
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / fps, paused: still || paused)) { timeline in
                 let t = still ? 3 : 3 + timeline.date.timeIntervalSince(start) * rate
                 Canvas { context, size in
                     let renderer = current
@@ -131,13 +141,14 @@ private struct ClassicBackdropCanvas: View {
     let scale: Double
     let still: Bool
     let rate: Double
+    let paused: Bool
 
     @State private var start = Date()
 
     private func pick(_ i: Int) -> Color { palette[i % max(1, palette.count)] }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still || paused)) { timeline in
             let t = still ? 3 : 3 + timeline.date.timeIntervalSince(start) * rate
             Canvas { context, size in
                 draw(&context, size, t)
