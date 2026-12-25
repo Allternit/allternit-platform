@@ -606,7 +606,7 @@ pub async fn send(db: &PgPool, cipher: Option<&CredentialCipher>, edge: &dyn Edg
         return Ok(earlier.unwrap_or_else(|| send_failed("not_kept", "Could not be sent. Try again.")));
     }
     if direct {
-        let from = Author { key: m.from.as_ref().map_or(&m.sender, |f| &f.0), user_id: &m.sender };
+        let from = Author { key: m.from.as_ref().map_or(m.sender.as_str(), |f| f.0.as_str()), user_id: &m.sender };
         log_batch(&mut tx, &m.runtime_id, &m.owner, &from, &m.address).await?;
     }
     tx.commit().await?;
@@ -935,7 +935,7 @@ async fn claim_next(db: &PgPool, owner: &str, runtime_id: &str, batches: bool) -
                 .take(BATCH_MAX_ITEMS)
                 .collect()
         };
-        let from = Author { key: head.from_address.as_deref().unwrap_or(&head.sender_user_id), user_id: &head.sender_user_id };
+        let from = Author { key: head.from_address.as_deref().unwrap_or(head.sender_user_id.as_str()), user_id: &head.sender_user_id };
         if !within_limits(&mut tx, runtime_id, &from, &target).await? {
             continue;
         }
