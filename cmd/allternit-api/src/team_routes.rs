@@ -14,6 +14,8 @@
 //!   PUT checks the ceiling first (vendor app: `app`; artifact/vendor app: the
 //!   owner's install tier from cloud `GET /api/v1/apps`; 503
 //!   `tier_check_unavailable` when that cannot be read).
+//!   A bot with no grant row on an app keeps the access it has without the map;
+//!   DELETE makes it refused there until a new PUT (`team_store::app_access`).
 //! - `GET|POST /team/rules`, `PATCH|DELETE /team/rules/:rule_id`: writes are
 //!   owner/admin; every member reads.
 //!
