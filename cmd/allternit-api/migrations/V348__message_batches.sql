@@ -1,4 +1,4 @@
--- V349: batches from the cloud (`src/room_delivery.rs`, contracts/agent-rooms).
+-- V348: batches from the cloud (`src/room_delivery.rs`, contracts/agent-rooms).
 --
 -- `POST /bot-routing/deliver-batch` brings up to 20 kept messages or room posts
 -- for one session as one `agent_hops` row. `message_items` remembers each item on

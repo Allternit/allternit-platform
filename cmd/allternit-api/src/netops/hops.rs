@@ -619,7 +619,7 @@ mod tests {
         )
         .unwrap();
         c.execute_batch(include_str!("../../migrations/V260__agent_hops_trace.sql")).unwrap();
-        c.execute_batch(include_str!("../../migrations/V349__message_batches.sql")).unwrap();
+        c.execute_batch(include_str!("../../migrations/V348__message_batches.sql")).unwrap();
         c
     }
 
