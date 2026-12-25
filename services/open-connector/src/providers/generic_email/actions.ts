@@ -1,6 +1,7 @@
 import type { ActionDefinition } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
 import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
+import { approvedReplyInput, resolvedReplyOutput } from "../mail-reply.ts";
 
 const addressField = s.string("An email address or formatted address.", { minLength: 1 });
 const addressListField = s.array(
@@ -287,6 +288,24 @@ export const genericEmailActions: readonly ActionDefinition[] = [
     ),
   },
   {
+    id: "generic_email.resolve_reply",
+    service: "generic_email",
+    name: "resolve_reply",
+    description: "Show who reply_to_message would go to, without sending it.",
+    requiredScopes: [],
+    providerPermissions: [],
+    inputSchema: s.object(
+      "The reply to look up.",
+      {
+        folder: folderField,
+        id: messageIdField,
+        replyAll: s.boolean("Reply to all recipients of the original message."),
+      },
+      { optional: ["folder", "replyAll"] },
+    ),
+    outputSchema: resolvedReplyOutput,
+  },
+  {
     id: "generic_email.reply_to_message",
     service: "generic_email",
     name: "reply_to_message",
@@ -302,8 +321,9 @@ export const genericEmailActions: readonly ActionDefinition[] = [
         html: s.string("HTML reply body."),
         replyAll: s.boolean("Reply to all recipients of the original message."),
         attachments: mailAttachmentsInput,
+        approvedReply: approvedReplyInput,
       },
-      { optional: ["folder", "html", "replyAll", "attachments"] },
+      { optional: ["folder", "html", "replyAll", "attachments", "approvedReply"] },
     ),
     outputSchema: s.object(
       "Reply result.",

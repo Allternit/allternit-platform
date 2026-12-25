@@ -3,6 +3,7 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
 import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
+import { approvedReplyInput, resolvedReplyOutput } from "../mail-reply.ts";
 import {
   outlookCalendarScopes,
   outlookProviderScopes,
@@ -366,10 +367,27 @@ const actions: OutlookActionSource[] = [
     success,
   ),
   action(
+    "resolve_reply",
+    "Show who reply_email would go to, without sending it.",
+    outlookReadScopes,
+    [outlookProviderScopes.mailReadWrite],
+    input(
+      {
+        messageId,
+        toRecipients: recipientList("As in reply_email."),
+        ccRecipients: recipientList("As in reply_email."),
+        bccRecipients: recipientList("As in reply_email."),
+      },
+      ["messageId"],
+    ),
+    resolvedReplyOutput,
+  ),
+  action(
     "reply_email",
     "Reply to an existing Outlook message with either a comment or a replacement body, and optionally add more recipients to the reply.",
-    outlookSendScopes,
-    [outlookProviderScopes.mailSend],
+    // The reply is made as a draft, so that its recipients are exactly the approved ones.
+    [...outlookSendScopes, ...outlookWriteScopes],
+    [outlookProviderScopes.mailSend, outlookProviderScopes.mailReadWrite],
     input(
       {
         messageId,
@@ -380,6 +398,7 @@ const actions: OutlookActionSource[] = [
         ccRecipients: recipientList("Additional Cc recipients for the reply."),
         bccRecipients: recipientList("Additional Bcc recipients for the reply."),
         attachments: mailAttachmentsInput,
+        approvedReply: approvedReplyInput,
       },
       ["messageId"],
     ),

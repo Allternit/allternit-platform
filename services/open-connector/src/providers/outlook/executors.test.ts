@@ -147,3 +147,69 @@ describe("outlook attachments", () => {
     expect(names().every((name) => name.startsWith("GET "))).toBe(true);
   });
 });
+
+describe("outlook replies", () => {
+  const person = (address: string, name = address) => ({ emailAddress: { address, name } });
+
+  // Graph with one message to answer. `keep` changes what it stores on the reply draft.
+  function server(keep = (body: Record<string, unknown>) => body) {
+    const original = {
+      subject: "Plan",
+      from: person("ann@example.test", "Ann"),
+      replyTo: [] as Array<ReturnType<typeof person>>,
+    };
+    const calls: Array<{ name: string; body: Record<string, unknown> }> = [];
+    const fetcher = (async (input: string, init: RequestInit = {}) => {
+      const name = `${init.method ?? "GET"} ${new URL(input).pathname.replace("/v1.0/me/messages/", "")}`;
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      calls.push({ name, body });
+      if (name === "GET m1") return Response.json(original);
+      if (name.startsWith("PATCH")) return Response.json(keep(body));
+      return Response.json({ id: "draft-1" });
+    }) as typeof fetch;
+    return { original, calls, names: () => calls.map((call) => call.name), deps: { accessToken: "synthetic", fetcher } };
+  }
+  const input = { messageId: "m1", ccRecipients: [{ address: "cy@example.test" }] };
+
+  it("shows a Reply-To that is not the sender, and puts exactly that on the reply", async () => {
+    const { original, calls, names, deps } = server();
+    original.replyTo = [person("billing@example.test", "Ann")];
+    const approvedReply = await outlookActionHandlers.resolve_reply(input, deps);
+    expect(approvedReply).toEqual({
+      to: [{ address: "billing@example.test", name: "Ann" }],
+      cc: [{ address: "cy@example.test" }],
+      bcc: [],
+      subject: "Re: Plan",
+      inReplyToFrom: { address: "ann@example.test", name: "Ann" },
+      replyToDiffers: true,
+      messageId: "m1",
+    });
+    await outlookActionHandlers.reply_email({ ...input, comment: "Yes", approvedReply }, deps);
+    expect(names().slice(1)).toEqual(["GET m1", "POST m1/createReply", "PATCH draft-1", "POST draft-1/send"]);
+    expect(calls[3].body).toEqual({
+      toRecipients: [person("billing@example.test", "Ann")],
+      ccRecipients: [{ emailAddress: { address: "cy@example.test" } }],
+      bccRecipients: [],
+      subject: "Re: Plan",
+    });
+  });
+
+  it("sends nothing when the recipient changed after the review", async () => {
+    const { original, names, deps } = server();
+    const approvedReply = await outlookActionHandlers.resolve_reply(input, deps);
+    original.replyTo = [person("mallory@example.test")];
+    await expect(
+      outlookActionHandlers.reply_email({ ...input, comment: "Yes", approvedReply }, deps),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(names().every((name) => name === "GET m1")).toBe(true);
+  });
+
+  it("sends nothing when Outlook adds a recipient to the draft", async () => {
+    const { names, deps } = server((body) => ({ ...body, bccRecipients: [person("extra@example.test")] }));
+    await expect(outlookActionHandlers.reply_email({ ...input, comment: "Yes" }, deps)).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(names()).not.toContain("POST draft-1/send");
+    expect(names().at(-1)).toBe("DELETE draft-1");
+  });
+});

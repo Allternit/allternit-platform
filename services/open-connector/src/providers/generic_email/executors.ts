@@ -1,9 +1,11 @@
 import type { CredentialValidationResult, CredentialValidators, ProviderExecutors } from "../../core/types.ts";
+import type { ReplyAddress, ResolvedReply } from "../mail-reply.ts";
 import type { ImapFlow, FetchMessageObject, SearchObject } from "imapflow";
 import type { Transporter } from "nodemailer";
 
 import { optionalRecord, optionalString, requiredString } from "../../core/cast.ts";
 import { mailFileOutput, readMailAttachments } from "../mail-attachments.ts";
+import { assertApprovedReply, replyAddress, replySubject, replyToDiffers } from "../mail-reply.ts";
 import { defineProviderExecutors, ProviderRequestError, requireCustomCredential } from "../provider-runtime.ts";
 import type { ExecutionContext } from "../../core/types.ts";
 import type { ProviderFetch } from "../provider-runtime.ts";
@@ -361,18 +363,11 @@ async function sendMessage(input: Record<string, unknown>, context: GenericEmail
   }
 }
 
-async function replyToMessage(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
-  const creds = parseCredentials(context.values);
+/** The message a reply answers and who gets it. `resolve_reply` and the send both use this. */
+async function prepareReply(input: Record<string, unknown>, creds: GenericEmailCredentials) {
   const folder = optionalString(input.folder) || "INBOX";
   const id = requiredString(input.id, "id", (m) => new ProviderRequestError(400, m));
-  const text = optionalString(input.text);
-  const html = optionalString(input.html);
   const replyAll = input.replyAll === true;
-
-  if (!text && !html) {
-    throw new ProviderRequestError(400, "A reply body ('text' or 'html') is required.");
-  }
-  const attachments = outgoingFiles(input.attachments);
 
   let client: ImapFlow | undefined;
   try {
@@ -387,35 +382,71 @@ async function replyToMessage(input: Record<string, unknown>, context: GenericEm
     }
     const original = await mailparser.simpleParser(msg.source);
 
-    const subject = /^re:/i.test(original.subject ?? "") ? original.subject : `Re: ${original.subject || ""}`;
-    const replyTo = parsedAddresses(original.replyTo);
-    const sender = replyTo.length > 0 ? replyTo : parsedAddresses(original.from);
+    const checked = (header: unknown) =>
+      parsedAddresses(header).map((entry) => replyAddress(entry.address, entry.name));
+    const from = checked(original.from);
+    const replyTo = checked(original.replyTo);
     // Each address once; reply-all never adds the mailbox itself.
     const seen = new Set<string>();
-    const unseen = (entry: MailAddress) => {
+    const unseen = (entry: ReplyAddress) => {
       const key = entry.address.toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     };
-    const notSelf = (entry: MailAddress) => entry.address.toLowerCase() !== creds.email.toLowerCase();
-    const toList = [...sender, ...(replyAll ? parsedAddresses(original.to).filter(notSelf) : [])].filter(unseen);
-    const ccList = replyAll ? parsedAddresses(original.cc).filter(notSelf).filter(unseen) : [];
-    if (toList.length === 0 && ccList.length === 0) {
+    const notSelf = (entry: ReplyAddress) => entry.address.toLowerCase() !== creds.email.toLowerCase();
+    const sender = replyTo.length > 0 ? replyTo : from;
+    const to = [...sender, ...(replyAll ? checked(original.to).filter(notSelf) : [])].filter(unseen);
+    const cc = replyAll ? checked(original.cc).filter(notSelf).filter(unseen) : [];
+    if (to.length === 0 && cc.length === 0) {
       throw new ProviderRequestError(400, "This message has no address to reply to. Nothing was sent.");
     }
 
     const inReplyTo = original.messageId ?? undefined;
     const earlier = [original.references ?? original.inReplyTo ?? []].flat().join(" ").split(/\s+/);
-    const references = [...new Set([...earlier, inReplyTo ?? ""].filter(Boolean))];
+    const reply: ResolvedReply = {
+      to,
+      cc,
+      bcc: [],
+      subject: replySubject(original.subject ?? ""),
+      inReplyToFrom: from[0] ?? null,
+      replyToDiffers: replyToDiffers(replyTo, from),
+      messageId: inReplyTo ?? String(uid),
+    };
+    return { reply, inReplyTo, references: [...new Set([...earlier, inReplyTo ?? ""].filter(Boolean))] };
+  } finally {
+    await client?.close();
+  }
+}
 
+async function resolveReply(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
+  try {
+    return (await prepareReply(input, parseCredentials(context.values))).reply;
+  } catch (err) {
+    throw providerError(err, "read the message");
+  }
+}
+
+async function replyToMessage(input: Record<string, unknown>, context: GenericEmailContext): Promise<unknown> {
+  const creds = parseCredentials(context.values);
+  const text = optionalString(input.text);
+  const html = optionalString(input.html);
+  if (!text && !html) {
+    throw new ProviderRequestError(400, "A reply body ('text' or 'html') is required.");
+  }
+  const attachments = outgoingFiles(input.attachments);
+
+  try {
+    const { reply, inReplyTo, references } = await prepareReply(input, creds);
+    assertApprovedReply(input.approvedReply, reply);
+    const mailbox = ({ address, name }: ReplyAddress): MailAddress => ({ name: name ?? "", address });
     const transporter = await createSmtpTransporter(creds);
     try {
       const info = await transporter.sendMail({
         from: creds.email,
-        to: toList,
-        cc: ccList,
-        subject,
+        to: reply.to.map(mailbox),
+        cc: reply.cc.map(mailbox),
+        subject: reply.subject,
         text,
         html,
         inReplyTo,
@@ -428,8 +459,6 @@ async function replyToMessage(input: Record<string, unknown>, context: GenericEm
     }
   } catch (err) {
     throw providerError(err, "reply to message");
-  } finally {
-    await client?.close();
   }
 }
 
@@ -624,6 +653,7 @@ const actionHandlers: Record<string, (input: Record<string, unknown>, context: G
   move_message: moveMessage,
   set_message_state: setMessageState,
   send_message: sendMessage,
+  resolve_reply: resolveReply,
   reply_to_message: replyToMessage,
 };
 

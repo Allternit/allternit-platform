@@ -332,6 +332,45 @@ describe("generic_email read and reply", () => {
     expect(addresses(sent[0].cc)).toEqual(["cy@example.test"]);
   });
 
+  it("shows exactly who a reply-all goes to, and that Reply-To is someone else", async () => {
+    store(
+      "From: Ada <ada@example.test>",
+      "Reply-To: team@example.test",
+      `To: ${base.email}, bo@example.test`,
+      "Cc: cy@example.test",
+      "Subject: Plan",
+      "Message-ID: <b@x.test>",
+    );
+    const resolved = await run("resolve_reply", { id: "9", replyAll: true });
+    expect(resolved).toEqual({
+      ok: true,
+      output: {
+        to: [{ address: "team@example.test" }, { address: "bo@example.test" }],
+        cc: [{ address: "cy@example.test" }],
+        bcc: [],
+        subject: "Re: Plan",
+        inReplyToFrom: { address: "ada@example.test", name: "Ada" },
+        replyToDiffers: true,
+        messageId: "<b@x.test>",
+      },
+    });
+    const approvedReply = resolved.ok ? resolved.output : undefined;
+    expect((await run("reply_to_message", { id: "9", text: "ok", replyAll: true, approvedReply })).ok).toBe(true);
+    // The approved reply was to everyone: the same call without reply-all is another reply.
+    expect((await run("reply_to_message", { id: "9", text: "ok", approvedReply })).ok).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("sends nothing when the recipient changed after the review", async () => {
+    store("From: ada@example.test", "Message-ID: <b@x.test>");
+    const resolved = await run("resolve_reply", { id: "9" });
+    store("From: ada@example.test", "Reply-To: mallory@example.test", "Message-ID: <b@x.test>");
+    const approvedReply = resolved.ok ? resolved.output : undefined;
+    const result = await run("reply_to_message", { id: "9", text: "ok", approvedReply });
+    expect(JSON.stringify(result)).toMatch(/recipients of this reply changed/);
+    expect(sent).toHaveLength(0);
+  });
+
   it("sends nothing when there is no one to reply to", async () => {
     store("Subject: Plan");
     const result = await run("reply_to_message", { id: "9", text: "ok" });

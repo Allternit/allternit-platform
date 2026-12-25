@@ -3,6 +3,7 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
 import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
+import { approvedReplyInput, resolvedReplyOutput } from "../mail-reply.ts";
 import {
   gmailComposeScopes,
   gmailLabelScopes,
@@ -311,6 +312,23 @@ export const gmailActions: ActionDefinition[] = [
     outputSchema: s.object({ messageId }, { required: ["messageId"], description: "Sent message result." }),
   }),
   action({
+    name: "resolve_reply",
+    description:
+      "Show who a reply would go to, without sending it. With messageId, as reply_email; without, as reply_to_thread.",
+    requiredScopes: gmailReadScopes,
+    properties: {
+      threadId,
+      messageId,
+      recipientEmail: s.string({ description: "As in reply_to_thread." }),
+      to: s.string({ description: "As in reply_to_thread." }),
+      extraRecipients: s.array(s.string(), { description: "As in reply_to_thread." }),
+      cc: s.union([s.string(), s.array(s.string())], { description: "As in reply_to_thread." }),
+      bcc: s.union([s.string(), s.array(s.string())], { description: "As in reply_to_thread." }),
+    },
+    required: ["threadId"],
+    outputSchema: resolvedReplyOutput,
+  }),
+  action({
     name: "reply_email",
     description: "Reply to an existing Gmail thread using the original message's reply headers.",
     requiredScopes: gmailSendScopes,
@@ -319,6 +337,7 @@ export const gmailActions: ActionDefinition[] = [
       messageId,
       body: s.string({ description: "Reply body." }),
       attachments: mailAttachmentsInput,
+      approvedReply: approvedReplyInput,
     },
     required: ["threadId", "messageId", "body"],
     outputSchema: s.object({ messageId }, { required: ["messageId"], description: "Reply result." }),
@@ -327,7 +346,12 @@ export const gmailActions: ActionDefinition[] = [
     name: "reply_to_thread",
     description: "Reply to an existing Gmail thread while preserving Gmail threading.",
     requiredScopes: gmailSendScopes,
-    properties: { threadId, ...recipientFields(), attachments: mailAttachmentsInput },
+    properties: {
+      threadId,
+      ...recipientFields(),
+      attachments: mailAttachmentsInput,
+      approvedReply: approvedReplyInput,
+    },
     required: ["threadId"],
     outputSchema: s.object({ messageId, threadId }, { required: ["messageId"], description: "Thread reply result." }),
   }),

@@ -2,6 +2,7 @@ import type { CredentialValidators, ExecutionContext, ProviderExecutors } from "
 import type { GmailDraftResource, GmailMessageResource, GmailThreadResource, MimeMessageInput } from "./message.ts";
 
 import { assertDownloadSize, mailFileOutput, readMailAttachments } from "../mail-attachments.ts";
+import { assertApprovedReply } from "../mail-reply.ts";
 import { defineProviderExecutors, ProviderRequestError, requireOAuthCredential } from "../provider-runtime.ts";
 import {
   buildMimeMessage,
@@ -10,12 +11,13 @@ import {
   extractBodyContent,
   findAttachmentPart,
   firstAddress,
+  formatReplyAddress,
   normalizeGmailMessage,
   normalizeMessageId,
   normalizeThreadId,
   parseAddressList,
   readHeader,
-  resolveReplyHeaders,
+  resolveReply,
   summarizeGmailMessage,
 } from "./message.ts";
 
@@ -79,11 +81,14 @@ export const gmailActionHandlers: Record<string, ActionHandler> = {
     return sendEmail(input, userId, accessToken, fetcher);
   },
   async reply_email(input, { userId, accessToken, fetcher }) {
-    const output = await replyToMessage(input, userId, accessToken, fetcher);
+    const output = await sendReply(input, userId, accessToken, fetcher);
     return { messageId: output.messageId };
   },
   reply_to_thread(input, { userId, accessToken, fetcher }) {
-    return replyToThread(input, userId, accessToken, fetcher);
+    return sendReply(input, userId, accessToken, fetcher);
+  },
+  async resolve_reply(input, { userId, accessToken, fetcher }) {
+    return (await prepareReply(input, userId, accessToken, fetcher)).reply;
   },
   async create_draft(input, { userId, accessToken, fetcher }) {
     const output = await createEmailDraft(input, userId, accessToken, fetcher);
@@ -359,59 +364,51 @@ async function sendEmail(input: Record<string, unknown>, userId: string, accessT
   return { messageId: response.id };
 }
 
-async function replyToThread(
+/**
+ * The message a reply answers and who gets it: a named message, or else the thread's last one.
+ * One read serves both the check and the send, so a message that arrives meanwhile changes nothing.
+ */
+async function prepareReply(
   input: Record<string, unknown>,
   userId: string,
   accessToken: string,
   fetcher: typeof fetch,
 ) {
-  const attachments = readMailAttachments(input.attachments);
+  if (input.messageId !== undefined) {
+    const messageId = normalizeMessageId(input.messageId);
+    const message = await getMessageResource(userId, messageId, accessToken, fetcher, "full");
+    return { ...resolveReply(message), threadId: normalizeThreadId(message.threadId || input.threadId) };
+  }
   const thread = await getThreadResource(userId, normalizeThreadId(input.threadId), accessToken, fetcher, "full");
   const target = thread.messages?.at(-1);
   if (!target) {
     throw new ProviderRequestError(400, "thread has no messages");
   }
-
-  const recipients = buildRecipients(input);
-  const replyHeaders = resolveReplyHeaders(target);
-  const response = await sendMimeMessage(userId, accessToken, fetcher, thread.id, {
-    to: recipients.to.length > 0 ? recipients.to : [replyHeaders.to],
-    cc: recipients.cc,
-    bcc: recipients.bcc,
-    subject: replyHeaders.subject,
-    body: trimmedString(input.messageBody) || trimmedString(input.body),
-    isHtml: input.isHtml === true,
-    inReplyTo: replyHeaders.inReplyTo,
-    references: replyHeaders.references,
-    attachments,
-  });
-
-  return { messageId: response.id, threadId: response.threadId ?? thread.id };
+  return { ...resolveReply(target, buildRecipients(input)), threadId: thread.id };
 }
 
-async function replyToMessage(
+async function sendReply(
   input: Record<string, unknown>,
   userId: string,
   accessToken: string,
   fetcher: typeof fetch,
 ) {
   const attachments = readMailAttachments(input.attachments);
-  const message = await getMessageResource(userId, normalizeMessageId(input.messageId), accessToken, fetcher, "full");
-  const replyHeaders = resolveReplyHeaders(message);
-  const threadId = normalizeThreadId(message.threadId || input.threadId);
+  const { reply, inReplyTo, references, threadId } = await prepareReply(input, userId, accessToken, fetcher);
+  assertApprovedReply(input.approvedReply, reply);
   const response = await sendMimeMessage(userId, accessToken, fetcher, threadId, {
-    to: [replyHeaders.to],
-    subject: replyHeaders.subject,
-    body: trimmedString(input.body),
-    inReplyTo: replyHeaders.inReplyTo,
-    references: replyHeaders.references,
+    to: reply.to.map(formatReplyAddress),
+    cc: reply.cc.map(formatReplyAddress),
+    bcc: reply.bcc.map(formatReplyAddress),
+    subject: reply.subject,
+    body: trimmedString(input.messageBody) || trimmedString(input.body),
+    isHtml: input.isHtml === true,
+    inReplyTo,
+    references,
     attachments,
   });
 
-  return {
-    messageId: response.id,
-    threadId: response.threadId ?? normalizeThreadId(input.threadId),
-  };
+  return { messageId: response.id, threadId: response.threadId ?? threadId };
 }
 
 async function createEmailDraft(

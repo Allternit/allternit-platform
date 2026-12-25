@@ -1,5 +1,6 @@
 import type { OAuthProviderContext } from "../provider-runtime.ts";
 import type { MailFile } from "../mail-attachments.ts";
+import type { ReplyAddress, ResolvedReply } from "../mail-reply.ts";
 
 import { assertDownloadSize, mailFileOutput } from "../mail-attachments.ts";
 import { ProviderRequestError } from "../provider-runtime.ts";
@@ -85,14 +86,17 @@ interface OutgoingMessage {
   body: Record<string, unknown>;
   files: MailFile[];
   /** The call that makes the same message as a draft, without its files. */
-  draft?: { path: string; body: Record<string, unknown> };
+  draft?: DraftMessage;
 }
 
-/**
- * Send a message in one request when its files fit. Otherwise make a draft, add the files, send it.
- * When a step before the send fails nothing has gone out: the draft is removed and the error is a
- * 4xx, so the person's approval can be used again.
- */
+interface DraftMessage {
+  path: string;
+  body: Record<string, unknown>;
+  /** For a reply: the exact recipients and subject to put on the draft Outlook makes. */
+  reply?: ResolvedReply;
+}
+
+/** Send a message in one request when its files fit, and as a draft otherwise. */
 export async function sendWithFiles(message: OutgoingMessage, deps: OAuthProviderContext): Promise<void> {
   const request = { accessToken: deps.accessToken, fetcher: deps.fetcher, method: "POST" };
   if (message.files.length === 0 || Buffer.byteLength(JSON.stringify(message.body)) <= singleRequestBytes) {
@@ -106,15 +110,26 @@ export async function sendWithFiles(message: OutgoingMessage, deps: OAuthProvide
     );
   }
 
+  await sendDraftMessage(message.draft, message.files, deps);
+}
+
+/**
+ * Make a draft, add the files, send it. When a step before the send fails nothing has gone out: the
+ * draft is removed and the error is a 4xx, so the person's approval can be used again.
+ */
+export async function sendDraftMessage(
+  message: DraftMessage,
+  files: MailFile[],
+  deps: OAuthProviderContext,
+): Promise<void> {
+  const request = { accessToken: deps.accessToken, fetcher: deps.fetcher, method: "POST" };
   let draftPath: string | undefined;
   try {
-    const draft = await outlookJsonRequest<{ id?: string }>(message.draft.path, {
-      ...request,
-      body: message.draft.body,
-    });
+    const draft = await outlookJsonRequest<{ id?: string }>(message.path, { ...request, body: message.body });
     if (!draft.id) throw new ProviderRequestError(502, "Outlook returned no draft");
     draftPath = `me/messages/${encodeURIComponent(draft.id)}`;
-    for (const file of message.files) {
+    if (message.reply) await addressDraft(draftPath, message.reply, deps);
+    for (const file of files) {
       if (file.bytes.length < uploadSessionBytes) {
         await outlookRequest(`${draftPath}/attachments`, { ...request, body: graphFile(file) });
       } else {
@@ -135,6 +150,32 @@ export async function sendWithFiles(message: OutgoingMessage, deps: OAuthProvide
       await removeDraft(draftPath, deps);
     }
     throw error;
+  }
+}
+
+/** Put exactly the approved recipients and subject on a reply draft, and check that Outlook kept them. */
+async function addressDraft(draftPath: string, reply: ResolvedReply, deps: OAuthProviderContext): Promise<void> {
+  const recipients = (entries: ReplyAddress[]) => entries.map((emailAddress) => ({ emailAddress }));
+  const saved = await outlookJsonRequest<Record<string, Array<{ emailAddress?: { address?: string } }> | undefined>>(
+    draftPath,
+    {
+      accessToken: deps.accessToken,
+      fetcher: deps.fetcher,
+      method: "PATCH",
+      body: {
+        toRecipients: recipients(reply.to),
+        ccRecipients: recipients(reply.cc),
+        bccRecipients: recipients(reply.bcc),
+        subject: reply.subject,
+      },
+    },
+  );
+  const key = (list: Array<string | undefined>) => [...new Set(list.map((item) => item?.toLowerCase()))].sort().join();
+  for (const field of ["to", "cc", "bcc"] as const) {
+    const kept = (saved[`${field}Recipients`] ?? []).map((entry) => entry.emailAddress?.address);
+    if (key(kept) !== key(reply[field].map((entry) => entry.address))) {
+      throw new ProviderRequestError(409, "Outlook did not keep the approved recipients.");
+    }
   }
 }
 
@@ -191,7 +232,7 @@ async function removeDraft(draftPath: string | undefined, deps: OAuthProviderCon
 function notSent(error: unknown): ProviderRequestError {
   const status = error instanceof ProviderRequestError && error.status < 500 ? error.status : 409;
   const reason = error instanceof ProviderRequestError ? error.message : "Outlook did not answer.";
-  return new ProviderRequestError(status, `The files could not be added: ${reason} Nothing was sent.`);
+  return new ProviderRequestError(status, `The message could not be prepared: ${reason} Nothing was sent.`);
 }
 
 function describeAttachment(attachment: GraphAttachment) {

@@ -90,3 +90,75 @@ describe("gmail attachments", () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("gmail replies", () => {
+  const original = (id: string, ...headers: Array<[string, string]>) => ({
+    id,
+    threadId: "t1",
+    payload: { headers: headers.map(([name, value]) => ({ name, value })) },
+  });
+  // The thread and its last message are the same here; `messages` can grow during a test.
+  function mailbox(...messages: Array<ReturnType<typeof original>>) {
+    const fake = gmail((url) => {
+      if (url.pathname.endsWith("/send")) return { id: "sent", threadId: "t1" };
+      if (url.pathname.includes("/threads/")) return { id: "t1", messages };
+      return messages.find((message) => url.pathname.endsWith(`/${message.id}`));
+    });
+    const sends = () => fake.requests.filter((request) => request.url.pathname.endsWith("/send"));
+    const raw = () => Buffer.from(JSON.parse(sends()[0].body).raw, "base64url").toString();
+    return { ...fake, messages, sends, raw };
+  }
+  const first = original("m1", ["From", "Ann <ann@example.test>"], ["Subject", "Plan"]);
+  const redirected = original(
+    "m1",
+    ["From", "Ann <ann@example.test>"],
+    ["Reply-To", '"ann@example.test" <billing@example.test>'],
+    ["Subject", "Plan"],
+  );
+
+  it("shows a Reply-To that is not the sender, and sends to exactly that", async () => {
+    const { deps, raw } = mailbox(redirected);
+    const reply = await gmailActionHandlers.resolve_reply({ threadId: "t1", messageId: "m1" }, deps);
+    expect(reply).toEqual({
+      to: [{ address: "billing@example.test", name: "ann@example.test" }],
+      cc: [],
+      bcc: [],
+      subject: "Re: Plan",
+      inReplyToFrom: { address: "ann@example.test", name: "Ann" },
+      replyToDiffers: true,
+      messageId: "m1",
+    });
+    await gmailActionHandlers.reply_email({ threadId: "t1", messageId: "m1", body: "Yes", approvedReply: reply }, deps);
+    expect(raw()).toMatch(/^To: "ann@example.test" <billing@example.test>\r$/m);
+  });
+
+  it("does not send a thread reply when a new last message changes who gets it", async () => {
+    const { deps, messages, sends } = mailbox(first);
+    const approvedReply = await gmailActionHandlers.resolve_reply({ threadId: "t1" }, deps);
+    messages.push(original("m2", ["From", "mallory@example.test"], ["Subject", "Plan"]));
+    await expect(
+      gmailActionHandlers.reply_to_thread({ threadId: "t1", body: "Yes", approvedReply }, deps),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(sends()).toHaveLength(0);
+  });
+
+  it("shows the recipients the caller names for a thread reply", async () => {
+    const { deps } = mailbox(redirected);
+    const input = { threadId: "t1", to: "bo@example.test", bcc: ["cy@example.test"] };
+    expect(await gmailActionHandlers.resolve_reply(input, deps)).toMatchObject({
+      to: [{ address: "bo@example.test" }],
+      bcc: [{ address: "cy@example.test" }],
+      replyToDiffers: false,
+    });
+  });
+
+  it("refuses an address it cannot read, or none", async () => {
+    for (const from of ["Ann <a@b@example.test>", "undisclosed", ""]) {
+      const { deps, sends } = mailbox(original("m1", ["From", from]));
+      await expect(
+        gmailActionHandlers.reply_email({ threadId: "t1", messageId: "m1", body: "Yes" }, deps),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(sends()).toHaveLength(0);
+    }
+  });
+});

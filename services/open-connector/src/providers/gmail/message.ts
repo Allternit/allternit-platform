@@ -1,4 +1,8 @@
 import type { MailFile } from "../mail-attachments.ts";
+import type { ReplyAddress, ResolvedReply } from "../mail-reply.ts";
+
+import { replyAddress, replySubject, replyToDiffers } from "../mail-reply.ts";
+import { ProviderRequestError } from "../provider-runtime.ts";
 
 export interface GmailMessageHeader {
   name: string;
@@ -126,19 +130,47 @@ export function readHeader(headers: GmailMessageHeader[], name: string): string 
   return headers.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
 
-export function resolveReplyHeaders(resource: GmailMessageResource): {
-  subject: string;
-  to: string;
-  references: string;
-  inReplyTo: string;
-} {
+/** What answering `resource` sends: the recipients, the subject and the threading headers. */
+export function resolveReply(
+  resource: GmailMessageResource,
+  recipients: Recipients = { to: [], cc: [], bcc: [] },
+): { reply: ResolvedReply; references: string; inReplyTo: string } {
   const headers = resource.payload?.headers ?? [];
+  const from = parseAddressList(readHeader(headers, "From")).slice(0, 1).map(parseReplyAddress);
+  const replyTo = parseAddressList(readHeader(headers, "Reply-To")).slice(0, 1).map(parseReplyAddress);
+  const sender = replyTo.length > 0 ? replyTo : from;
+  const to = recipients.to.length > 0 ? recipients.to.map(parseReplyAddress) : sender;
+  if (to.length === 0) {
+    throw new ProviderRequestError(400, "This message has no address to reply to. Nothing was sent.");
+  }
   return {
-    subject: normalizeReplySubject(readHeader(headers, "Subject")),
-    to: firstAddress(readHeader(headers, "Reply-To")) || firstAddress(readHeader(headers, "From")),
+    reply: {
+      to,
+      cc: recipients.cc.map(parseReplyAddress),
+      bcc: recipients.bcc.map(parseReplyAddress),
+      subject: replySubject(readHeader(headers, "Subject")),
+      inReplyToFrom: from[0] ?? null,
+      replyToDiffers: recipients.to.length === 0 && replyToDiffers(replyTo, from),
+      messageId: resource.id,
+    },
     references: readHeader(headers, "References") || readHeader(headers, "Message-ID") || resource.id,
     inReplyTo: readHeader(headers, "Message-ID") || resource.id,
   };
+}
+
+/** `Ann <ann@example.com>` or a bare address. */
+function parseReplyAddress(value: string): ReplyAddress {
+  const named = /^(.*)<([^<>]*)>$/s.exec(value.trim());
+  if (!named) return replyAddress(value);
+  const name = named[1].trim().replace(/^"(.*)"$/s, "$1");
+  return replyAddress(named[2], name.replace(/\\(.)/gs, "$1"));
+}
+
+/** A checked address as a header holds it. */
+export function formatReplyAddress({ address, name }: ReplyAddress): string {
+  if (!name) return address;
+  const phrase = /^[\x20-\x7e]*$/.test(name) ? `"${name.replace(/["\\]/g, "\\$&")}"` : encodeSubject(name);
+  return `${phrase} <${address}>`;
 }
 
 export function encodeMimeMessage(input: MimeMessageInput): string {
@@ -336,7 +368,7 @@ interface RecipientsInput {
   bcc?: unknown;
 }
 
-interface Recipients {
+export interface Recipients {
   to: string[];
   cc: string[];
   bcc: string[];
@@ -399,14 +431,6 @@ function toMessageTimestamp(internalDate?: string, fallbackDate?: string) {
   }
 
   return "";
-}
-
-function normalizeReplySubject(subject: string) {
-  if (!subject) {
-    return "Re:";
-  }
-
-  return /^re:/i.test(subject) ? subject : `Re: ${subject}`;
 }
 
 function encodeSubject(subject: string) {

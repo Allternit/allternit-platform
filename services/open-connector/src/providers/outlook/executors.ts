@@ -1,10 +1,18 @@
 import type { CredentialValidators, ProviderExecutors } from "../../core/types.ts";
+import type { ReplyAddress, ResolvedReply } from "../mail-reply.ts";
 import type { OAuthProviderContext } from "../provider-runtime.ts";
 
 import { compactObject, requiredRecord } from "../../core/cast.ts";
 import { defineOAuthProviderExecutors, ProviderRequestError } from "../provider-runtime.ts";
 import { readMailAttachments } from "../mail-attachments.ts";
-import { getAttachment, graphFile, listAttachments, sendWithFiles } from "./runtime-attachments.ts";
+import { assertApprovedReply, replyAddress, replySubject, replyToDiffers } from "../mail-reply.ts";
+import {
+  getAttachment,
+  graphFile,
+  listAttachments,
+  sendDraftMessage,
+  sendWithFiles,
+} from "./runtime-attachments.ts";
 import { outlookCalendarActionHandlers } from "./runtime-calendar.ts";
 import { outlookJsonRequest, outlookRequest } from "./runtime-shared.ts";
 
@@ -24,6 +32,9 @@ export const outlookActionHandlers: Record<string, OutlookActionHandler> = {
   },
   get_message(input, deps) {
     return getMessage(input, deps);
+  },
+  resolve_reply(input, deps) {
+    return resolveReply(input, deps);
   },
   list_attachments(input, deps) {
     return listAttachments(requiredString(input.messageId, "messageId"), deps);
@@ -291,22 +302,61 @@ async function sendEmail(input: Record<string, unknown>, deps: OutlookRuntimeDep
   return { success: true };
 }
 
+interface GraphRecipient {
+  emailAddress?: { address?: string | null; name?: string | null } | null;
+}
+
+/**
+ * Who a reply goes to. Graph's rule is Reply-To, or else From, plus the recipients in the call; the
+ * send sets this exact list on the draft instead of relying on it.
+ */
+async function resolveReply(input: Record<string, unknown>, deps: OutlookRuntimeDeps): Promise<ResolvedReply> {
+  const messageId = requiredString(input.messageId, "messageId");
+  const original = await outlookJsonRequest<{
+    subject?: string | null;
+    from?: GraphRecipient | null;
+    replyTo?: GraphRecipient[] | null;
+  }>(`me/messages/${encodeURIComponent(messageId)}`, {
+    accessToken: deps.accessToken,
+    fetcher: deps.fetcher,
+    query: { $select: "subject,from,replyTo" },
+  });
+  const from = replyAddresses(original.from?.emailAddress?.address ? [original.from] : []);
+  const replyTo = replyAddresses(original.replyTo ?? []);
+  const to = [...(replyTo.length > 0 ? replyTo : from), ...replyAddresses(normalizeRecipients(input.toRecipients))];
+  if (to.length === 0) {
+    throw new ProviderRequestError(400, "This message has no address to reply to. Nothing was sent.");
+  }
+  return {
+    to,
+    cc: replyAddresses(normalizeRecipients(input.ccRecipients)),
+    bcc: replyAddresses(normalizeRecipients(input.bccRecipients)),
+    subject: replySubject(original.subject ?? ""),
+    inReplyToFrom: from[0] ?? null,
+    replyToDiffers: replyToDiffers(replyTo, from),
+    messageId,
+  };
+}
+
+function replyAddresses(recipients: GraphRecipient[] = []): ReplyAddress[] {
+  return recipients.map(({ emailAddress }) => replyAddress(emailAddress?.address ?? "", emailAddress?.name));
+}
+
 async function replyEmail(input: Record<string, unknown>, deps: OutlookRuntimeDeps) {
   const files = readMailAttachments(input.attachments);
+  const reply = await resolveReply(input, deps);
+  assertApprovedReply(input.approvedReply, reply);
   const message = buildReplyMessagePayload(input);
-  const replyBody = (payload: Record<string, unknown>) =>
-    compactObject({
-      comment: typeof input.comment === "string" ? input.comment : undefined,
-      message: Object.keys(payload).length > 0 ? payload : undefined,
-    });
-  const original = `me/messages/${encodeURIComponent(String(input.messageId))}`;
-  await sendWithFiles(
+  await sendDraftMessage(
     {
-      path: `${original}/reply`,
-      body: replyBody(files.length > 0 ? { ...message, attachments: files.map(graphFile) } : message),
-      files,
-      draft: { path: `${original}/createReply`, body: replyBody(message) },
+      path: `me/messages/${encodeURIComponent(reply.messageId)}/createReply`,
+      body: compactObject({
+        comment: typeof input.comment === "string" ? input.comment : undefined,
+        message: Object.keys(message).length > 0 ? message : undefined,
+      }),
+      reply,
     },
+    files,
     deps,
   );
 
@@ -375,9 +425,6 @@ function buildReplyMessagePayload(input: Record<string, unknown>) {
             content: input.body,
           }
         : undefined,
-    toRecipients: normalizeRecipients(input.toRecipients),
-    ccRecipients: normalizeRecipients(input.ccRecipients),
-    bccRecipients: normalizeRecipients(input.bccRecipients),
   });
 }
 
