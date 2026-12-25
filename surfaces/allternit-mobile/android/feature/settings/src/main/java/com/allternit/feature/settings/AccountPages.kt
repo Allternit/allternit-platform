@@ -8,12 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,16 +40,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,11 +92,23 @@ private const val DELETE_SUPPORT = "mailto:privacy@allternit.com?subject=Delete%
 /** iOS AccountProfileView: who is signed in, the organization, and Delete account (two taps: the row, then Delete). */
 @Composable
 internal fun ProfilePage(host: SettingsHost, back: () -> Unit, push: (String) -> Unit) {
-    val c = AllternitTheme.colors
     val account = host.account
-    SPage("Profile", tag = "settingsProfile", onBack = back) {
+    // The active organization's name; null while it loads, or for a personal account.
+    var orgName by remember(account?.organizationId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(account?.organizationId) {
+        val id = account?.organizationId ?: return@LaunchedEffect
+        orgName = AllternitAuth.organizations().firstOrNull { it.id == id }?.name
+    }
+    // Clerk's photo, only when the person set one and it is this account's.
+    val photoUrl = account?.let { a -> com.clerk.api.Clerk.user?.takeIf { it.id == a.userId && it.hasImage == true }?.imageUrl }
+    val line = when {
+        account == null -> "Not signed in"
+        account.organizationId == null -> "Personal account"
+        else -> orgName ?: "Organization"
+    }
+    PhotoHeaderPage(account?.displayName ?: "Account", line, photoUrl, tag = "settingsProfile", onBack = back) {
         SCard {
-            SRow(account?.displayName ?: "Not signed in", "profile_name", detail = account?.email ?: "Sign in to sync across devices", chevron = false)
+            SRow(account?.email ?: "Sign in to sync across devices", "profile_name", chevron = false)
             if (account?.organizationId != null) {
                 SDivider()
                 SRow("Accounts", "profile_org", detail = "Bots, chats and billing follow the active account.", onClick = { push("organization") })
@@ -99,6 +120,71 @@ internal fun ProfilePage(host: SettingsHost, back: () -> Unit, push: (String) ->
             SNote("Deleting closes your Allternit account and signs you out everywhere.")
         } else {
             SNote("Sign in from the Settings root to see your account here.")
+        }
+    }
+}
+
+/** An `https` image, loaded off the main thread; null until it arrives or when it can't load. */
+@Composable
+private fun rememberRemoteImage(url: String?): Bitmap? {
+    var image by remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        val source = url?.takeIf { it.startsWith("https://") } ?: return@LaunchedEffect
+        image = withContext(Dispatchers.IO) {
+            runCatching {
+                java.net.URL(source).openConnection().apply { connectTimeout = 10_000; readTimeout = 10_000 }
+                    .getInputStream().use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+        }
+    }
+    return image
+}
+
+/** How far the photo header scrolls before the photo is gone and the name sits in the bar. */
+private val PHOTO_COLLAPSE = 110.dp
+
+/**
+ * The Account page's scaffold (iOS AccountProfileView header): a centred photo, name and account line. As the page
+ * scrolls the photo shrinks and fades and the name takes its place in the bar; with Reduce motion it only fades.
+ */
+@Composable
+private fun PhotoHeaderPage(name: String, line: String, photoUrl: String?, tag: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val c = AllternitTheme.colors
+    val scroll = rememberScrollState()
+    val reduced = rememberReduceMotion()
+    val distance = with(LocalDensity.current) { PHOTO_COLLAPSE.toPx() }
+    // Read inside graphicsLayer only, so scrolling redraws without recomposing.
+    val collapse = { (scroll.value / distance).coerceIn(0f, 1f) }
+    val photo = rememberRemoteImage(photoUrl)
+    Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag(tag)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp)) {
+            Box(Modifier.align(Alignment.CenterStart)) { SRoundButton(DesignR.drawable.ph_caret_left, "Back", "settingsBack", onBack) }
+            Text(
+                name, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp).clearAndSetSemantics {}
+                    .graphicsLayer { alpha = ((collapse() - 0.7f) / 0.3f).coerceIn(0f, 1f) },
+            )
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.graphicsLayer {
+                        val p = collapse()
+                        if (!reduced) { scaleX = 1f - 0.7f * p; scaleY = scaleX; transformOrigin = TransformOrigin(0.5f, 1f) }
+                        alpha = 1f - ((p - 0.35f) / 0.4f).coerceIn(0f, 1f)
+                    }.size(84.dp).clip(CircleShape).background(c.borderStrong),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (photo != null) Image(photo.asImageBitmap(), contentDescription = null, modifier = Modifier.size(84.dp), contentScale = ContentScale.Crop)
+                    else Text(name.take(1).uppercase(), color = c.textPrimary, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(name, color = c.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
+                Text(line, color = c.textSecondary, fontSize = 15.sp, textAlign = TextAlign.Center)
+            }
+            content()
         }
     }
 }
@@ -412,18 +498,8 @@ internal fun ConnectedAppsPage(back: () -> Unit) {
 @Composable
 private fun GrantLogo(g: OAuthGrant, size: Dp) {
     val c = AllternitTheme.colors
-    var image by remember(g.appLogoUrl) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(g.appLogoUrl) {
-        val url = g.appLogoUrl?.takeIf { it.startsWith("https://") } ?: return@LaunchedEffect
-        image = withContext(Dispatchers.IO) {
-            runCatching {
-                java.net.URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 10_000 }
-                    .getInputStream().use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
-        }
-    }
     val shape = RoundedCornerShape(maxOf(6f, size.value / 4f).dp)
-    val bmp = image
+    val bmp = rememberRemoteImage(g.appLogoUrl)
     Box(Modifier.size(size).clip(shape).background(if (bmp != null) Color.White else c.fillNeutral), contentAlignment = Alignment.Center) {
         if (bmp != null) Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(size * 0.7f), contentScale = ContentScale.Fit)
         else Text(g.appName.take(1).uppercase(), color = c.textPrimary, fontSize = (size.value * 0.45f).sp, fontWeight = FontWeight.SemiBold)
