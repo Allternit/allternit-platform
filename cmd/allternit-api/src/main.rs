@@ -1979,6 +1979,10 @@ async fn main() {
             // port is ours (a second process that can't bind must not take
             // runs from the live one) and before the first request.
             flow_engine.start();
+            // Right after, so an answer given while this computer was off is used before a
+            // question can run out (the engine waits a moment for it).
+            allternit_api::flow::sync::spawn(flow_engine.clone());
+            allternit_api::flow::starts::spawn(flow_engine.clone());
             // Peer addresses let the rate limiter tell the desktop's own
             // loopback UI apart from LAN/public callers (when bound to 0.0.0.0),
             // and auth_middleware's self-hosted/local-dev fallback requires a

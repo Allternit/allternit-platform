@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{auth::AuthUser, error::ApiError, AppState};
 use crate::rails::RailsState;
@@ -152,6 +152,9 @@ struct CreateTriggerBody {
     prompt_template: Option<String>,
     #[serde(default = "default_execution_mode")]
     execution_mode: String,
+    /// The automation task this webhook starts, instead of a bot. Its id goes into the task's start.
+    #[serde(default)]
+    automation_id: Option<String>,
     /// Signing secret. Made here when absent, except for Stripe, Linear and Shopify,
     /// whose secret the vendor gives (paste it in with PATCH).
     #[serde(default)]
@@ -271,6 +274,7 @@ struct NewTrigger {
     verify: String,
     route_id: Option<String>,
     public_url: Option<String>,
+    automation_id: Option<String>,
 }
 
 /// Execution mode of a trigger that runs the bot's routines instead of a task thread.
@@ -314,12 +318,19 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
     if name.is_empty() {
         return Err(ApiError::BadRequest("name is required".into()));
     }
+    let automation_id = body.automation_id.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let target = body
         .target_agent_id
         .or(body.target_bot_id)
         .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| ApiError::BadRequest("choose the bot this webhook starts (target_bot_id)".into()))?;
+        .filter(|t| !t.is_empty());
+    let target = match (&automation_id, target) {
+        // A task has its own steps; no bot is started beside it.
+        (Some(_), None) => String::new(),
+        (None, Some(bot)) => bot,
+        (Some(_), Some(_)) => return Err(ApiError::BadRequest("choose a bot or a task, not both".into())),
+        (None, None) => return Err(ApiError::BadRequest("choose the bot this webhook starts (target_bot_id)".into())),
+    };
     let source = body
         .source
         .map(|s| s.trim().to_lowercase())
@@ -333,6 +344,9 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
     validate_mode(&body.execution_mode)?;
     let verify = body.verify.unwrap_or_else(|| verify_for_source(&source).to_string());
     validate_verify(&verify)?;
+    if automation_id.is_some() && (source == "phone-link-sms" || body.execution_mode == ROUTINE_MODE) {
+        return Err(ApiError::BadRequest("A task can't be started by a text rule or as a routine.".into()));
+    }
     if source == "phone-link-sms" && (verify != "allternit" || event_type != "sms.received"
         || !matches!(body.execution_mode.as_str(), "PLAN_ONLY" | "REQUIRE_APPROVAL" | ROUTINE_MODE)) {
         return Err(ApiError::BadRequest("SMS rules require signed sms.received events and a reviewed target.".into()));
@@ -353,6 +367,7 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
         verify,
         route_id: body.route_id.filter(|r| !r.is_empty()),
         public_url: body.public_url.filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+        automation_id,
     })
 }
 
@@ -396,6 +411,12 @@ async fn create_trigger(
     Json(body): Json<CreateTriggerBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let body = normalize_trigger_body(body)?;
+    let task = body.automation_id.clone().map(|task| (user.user_id.clone(), task));
+    if let Some((owner, task)) = &task {
+        if !crate::flow::starts::takes_webhook(&state.db, owner, task).map_err(|e| ApiError::BadRequest(e.message))? {
+            return Err(ApiError::BadRequest("That task doesn't start on a webhook.".into()));
+        }
+    }
 
     let id = uuid::Uuid::new_v4().to_string();
     // The hash column predates stored secrets; it stays filled for older readers.
@@ -409,8 +430,8 @@ async fn create_trigger(
         let (execution_mode, dispatch) = stored_mode(&body.execution_mode);
         conn.execute(
             "INSERT INTO webhook_triggers
-             (id, user_id, org_id, name, source, event_type, target_agent_id, prompt_template, execution_mode, secret_hash, secret, verify, route_id, public_url, active, dispatch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1, ?15)",
+             (id, user_id, org_id, name, source, event_type, target_agent_id, prompt_template, execution_mode, secret_hash, secret, verify, route_id, public_url, active, dispatch, automation_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1, ?15, ?16)",
             params![
                 id,
                 user.user_id,
@@ -427,6 +448,7 @@ async fn create_trigger(
                 body.route_id,
                 body.public_url,
                 dispatch,
+                body.automation_id,
             ],
         )?;
         conn.query_row(
@@ -438,6 +460,13 @@ async fn create_trigger(
     .await
     .map_err(|e| ApiError::Internal(e.to_string()))?
     .map_err(|e: rusqlite::Error| ApiError::DbError(e.to_string()))?;
+
+    if let Some((owner, task)) = &task {
+        // Deliveries find the task without this too; it is what the task shows.
+        if let Err(e) = crate::flow::starts::link_webhook(&state.db, owner, task, &trigger.id) {
+            warn!(trigger = %trigger.id, code = e.code, "the task does not show its webhook yet");
+        }
+    }
 
     info!("Created webhook trigger {} for agent {}", trigger.id, trigger.target_agent_id);
     // The secret is returned here once, so the person can paste it into the sender.
@@ -763,6 +792,8 @@ struct LoadedTrigger {
     trigger: WebhookTrigger,
     secret: Option<String>,
     secret_hash: Option<String>,
+    /// The automation task it was made for.
+    automation_id: Option<String>,
 }
 
 async fn load_trigger(state: &Arc<AppState>, column: &'static str, value: &str) -> Result<Option<LoadedTrigger>, ApiError> {
@@ -771,9 +802,9 @@ async fn load_trigger(state: &Arc<AppState>, column: &'static str, value: &str) 
     let row = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         conn.query_row(
-            &format!("SELECT {TRIGGER_COLUMNS}, secret_hash FROM webhook_triggers WHERE {column} = ?1"),
+            &format!("SELECT {TRIGGER_COLUMNS}, secret_hash, automation_id FROM webhook_triggers WHERE {column} = ?1"),
             params![value],
-            |row| Ok(LoadedTrigger { trigger: read_trigger(row)?, secret: row.get(15)?, secret_hash: row.get(16)? }),
+            |row| Ok(LoadedTrigger { trigger: read_trigger(row)?, secret: row.get(15)?, secret_hash: row.get(16)?, automation_id: row.get(17)? }),
         )
     })
     .await
@@ -1010,6 +1041,17 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     } else {
         (status, reason)
     };
+    // Automation tasks that listen for this delivery, whether or not a bot does too.
+    let (status, reason) = if status == "pending" && !sms {
+        match start_tasks(state, &trigger, loaded.automation_id.as_deref(), headers, &names, &payload, body, arrival).await {
+            Ok(None) => (status, reason),
+            Ok(Some((status, why))) => (status, Some(why.to_string())),
+            // Not certain what started: the sender delivers it again, and nothing starts twice.
+            Err(()) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else {
+        (status, reason)
+    };
     // ROUTINE mode: no task thread. Decided before the delivery is recorded,
     // so a refusal is logged with its reason and the sender gets the answer now.
     let mut routine_run: Option<(Vec<(crate::routine_local_scheduler::LocalRoutine, crate::routine_local_scheduler::FlightGuard)>, Value)> = None;
@@ -1062,6 +1104,92 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
         let _ = update_delivery_status(&st.db, &id, status, None, error).await;
     });
     (StatusCode::ACCEPTED, Json(json!({ "status": "accepted", "delivery_id": delivery_id }))).into_response()
+}
+
+/// Senders that give no id: the same content within this many seconds is the same event.
+const SAME_EVENT_SECS: i64 = 300;
+
+/// The sender's id for this event, from what its signature covers where that is possible: a header
+/// is not signed, so a copied delivery could carry a new one. `(id, the id it had just before)`.
+fn event_id(verify: &str, headers: &HeaderMap, names: &[String], payload: &Value, body: &[u8], now: i64) -> (String, Option<String>) {
+    let content = hex::encode(sha2::Sha256::digest(body));
+    let named = |keys: &[&str]| keys.iter().find_map(|k| payload[*k].as_str()).filter(|id| !id.is_empty()).map(str::to_string);
+    let known = match verify {
+        // These bodies hold their own ids and times.
+        "github" | "shopify" => Some(content.clone()),
+        "stripe" => named(&["id"]),
+        "linear" => header(headers, "linear-delivery").map(str::to_string),
+        _ => named(&["eventId", "event_id", "deliveryId", "delivery_id"])
+            .or_else(|| ["x-allternit-delivery", "webhook-id", "idempotency-key"].iter().find_map(|h| header(headers, h)).map(str::to_string)),
+    };
+    if let Some(id) = known {
+        return (id, None);
+    }
+    let part = |n: i64| format!("{content}:{}:{n}", names[0]);
+    let n = now.div_euclid(SAME_EVENT_SECS);
+    (part(n), Some(part(n - 1)))
+}
+
+/// Start the automation tasks this delivery is for. `Some`: it was made for a task, so no bot runs
+/// and this is its status. The payload goes in as data for `{{start.*}}`, never as instructions.
+#[allow(clippy::too_many_arguments)]
+async fn start_tasks(
+    state: &Arc<AppState>,
+    trigger: &WebhookTrigger,
+    task: Option<&str>,
+    headers: &HeaderMap,
+    names: &[String],
+    payload: &Value,
+    body: &[u8],
+    arrival: Arrival,
+) -> Result<Option<(&'static str, &'static str)>, ()> {
+    use crate::flow::starts;
+    if arrival == Arrival::Test {
+        return Ok(task.map(|_| ("accepted", "Test event received. The task runs on real events only.")));
+    }
+    let (id, id_before) = event_id(&trigger.verify, headers, names, payload, body, chrono::Utc::now().timestamp());
+    let mut data = match payload {
+        Value::Object(fields) => fields.clone(),
+        other => serde_json::Map::from_iter([("value".to_string(), other.clone())]),
+    };
+    data.entry("event").or_insert_with(|| json!(names[0]));
+    let mut events = vec![starts::Happened {
+        owner: trigger.user_id.clone(),
+        source: "webhook",
+        from: trigger.id.clone(),
+        names: names.to_vec(),
+        event_id: id.clone(),
+        event_id_before: id_before,
+        data: Value::Object(data),
+        task: task.map(str::to_string),
+        ..Default::default()
+    }];
+    if trigger.verify == "github" {
+        events.extend(starts::github(&trigger.user_id, names, payload, id));
+    }
+    let db = state.db.clone();
+    let fired = tokio::task::spawn_blocking(move || {
+        let here = starts::here();
+        let mut all = starts::Fired::default();
+        for event in &events {
+            let one = starts::fire_event(&db, here.as_deref(), event)?;
+            all.started.extend(one.started);
+            all.before += one.before;
+            all.refused += one.refused;
+            all.paused |= one.paused;
+        }
+        Ok::<_, crate::flow::errors::FlowError>(all)
+    })
+    .await
+    .map_err(|e| warn!(error = %e, "could not start tasks for a webhook"))?
+    .map_err(|e| warn!(code = e.code, "could not start tasks for a webhook"))?;
+    Ok(task.map(|_| match fired {
+        starts::Fired { paused: true, .. } => ("accepted", "Skipped: all bots are paused."),
+        starts::Fired { started, .. } if !started.is_empty() => ("accepted", "The task started."),
+        starts::Fired { before: 1.., .. } => ("accepted", "Delivered before. The task ran once."),
+        starts::Fired { refused: 1.., .. } => ("rejected", "The task couldn't start. Open it to see why."),
+        _ => ("rejected", "Skipped: the task is off or deleted, waits for something else, or runs on another computer."),
+    }))
 }
 
 async fn recent_runs(state: &Arc<AppState>, trigger_id: &str) -> i64 {

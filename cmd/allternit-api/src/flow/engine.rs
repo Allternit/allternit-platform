@@ -22,7 +22,7 @@ use rusqlite::Transaction;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -31,6 +31,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const HEAVY_AT_ONCE: usize = 4;
 const TICK: Duration = Duration::from_secs(5);
 const BUSY_RETRY: Duration = Duration::from_secs(5);
+/// After a start or a sleep: how long an unanswered question is kept open so that an answer given
+/// on the account can arrive first (contract 6.5). `sync.rs` ends it early or makes it longer.
+const ANSWERS_FIRST: Duration = Duration::from_secs(30);
+/// A question is never kept open longer than an answer is valid.
+const LONGEST_HOLD_HOURS: i64 = 24;
 const BUSY: &str = "computer_busy";
 const TIMER: &str = "timer";
 
@@ -202,6 +207,8 @@ pub struct Engine {
     heavy: Arc<Semaphore>,
     live: Arc<Mutex<HashMap<u64, Live>>>,
     next: Arc<AtomicU64>,
+    /// Until this moment (Unix ms) no unanswered question runs out.
+    hold_until: Arc<AtomicI64>,
 }
 
 /// Work going on in this process.
@@ -251,6 +258,7 @@ impl Engine {
             heavy: Arc::new(Semaphore::new(HEAVY_AT_ONCE)),
             live: Arc::default(),
             next: Arc::default(),
+            hold_until: Arc::default(),
         }
     }
 
@@ -261,17 +269,47 @@ impl Engine {
     /// Pick up what a restart left behind, then look every few seconds for steps whose time has
     /// come. Call once, at boot.
     pub fn start(&self) -> tokio::task::JoinHandle<()> {
+        // A yes may be waiting on the account: only questions running out wait for it, not the rest.
+        self.hold_questions(ANSWERS_FIRST);
         // Before this returns, so no request can start a step that then looks cut off.
         self.recover();
         let engine = self.clone();
         tokio::spawn(async move {
+            let mut last = Utc::now();
             loop {
                 tokio::time::sleep(TICK).await;
+                let now = Utc::now();
+                // The computer slept: the same as a start.
+                if now - last > chrono_of(TICK * 6) {
+                    engine.hold_questions(ANSWERS_FIRST);
+                }
+                last = now;
                 if std::panic::catch_unwind(AssertUnwindSafe(|| engine.tick())).is_err() {
                     tracing::error!("an automation tick panicked");
                 }
             }
         })
+    }
+
+    /// Keep unanswered questions open this much longer. Never shortens a hold.
+    pub fn hold_questions(&self, by: Duration) {
+        let until = (Utc::now() + chrono_of(by)).timestamp_millis();
+        self.hold_until.fetch_max(until, Ordering::SeqCst);
+    }
+
+    /// The account's answers are in: a question may run out again.
+    pub fn release_questions(&self) {
+        self.hold_until.store(0, Ordering::SeqCst);
+    }
+
+    fn held_open(&self, row: &StepRow, now: DateTime<Utc>) -> bool {
+        let longest = chrono::Duration::hours(LONGEST_HOLD_HOURS);
+        now.timestamp_millis() < self.hold_until.load(Ordering::SeqCst)
+            && row
+                .wake_at
+                .as_deref()
+                .and_then(store::read_stamp)
+                .is_some_and(|due| now < due + longest)
     }
 
     /// Move on every run that has something due. Safe to call from two places at once.
@@ -554,7 +592,7 @@ impl Engine {
                     },
                     StepState::Waiting if due => self.wake(tx, w, i, m)?,
                     // An unanswered question that says "stop".
-                    StepState::NeedsYou if due => {
+                    StepState::NeedsYou if due && !self.held_open(&w.steps[i], now) => {
                         store::cancel_unsent(tx, &w.run.id, None, "expired")?;
                         self.end(tx, w, RunState::Stopped, None, m)?;
                     }

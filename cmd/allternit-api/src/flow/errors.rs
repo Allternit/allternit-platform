@@ -59,6 +59,7 @@ const CODES: &[(&str, u16, &str)] = &[
         "A running task can't create or change tasks.",
     ),
     ("not_found", 404, "That task or run isn't there."),
+    ("task_off", 409, "This task is turned off."),
     (
         "stale_version",
         409,

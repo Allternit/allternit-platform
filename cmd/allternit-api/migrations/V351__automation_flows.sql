@@ -13,7 +13,14 @@ CREATE TABLE IF NOT EXISTS flow_definitions (
     paused_reason        TEXT,
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
     next_run_at          TEXT,
+    -- the last time of the schedule that was dealt with (run, late or skipped); never used twice
+    last_slot_at         TEXT,
     updated_at           TEXT NOT NULL,
+    -- the account's copy as last seen: in step when `version` = `account_version`
+    account_version      INTEGER,
+    account_copy         TEXT,
+    -- what is on its way to the account, so a lost answer is not taken for someone else's edit
+    account_sending      TEXT,
     deleted_at           TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_flow_definitions_owner ON flow_definitions(owner, deleted_at);
@@ -38,6 +45,8 @@ CREATE TABLE IF NOT EXISTS flow_runs (
     created_at         TEXT NOT NULL,
     started_at         TEXT,
     ended_at           TEXT,
+    -- what the account was last told about this run
+    account_sent       TEXT,
     UNIQUE (owner, automation_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS idx_flow_runs_automation ON flow_runs(automation_id, created_at);
@@ -77,7 +86,9 @@ CREATE TABLE IF NOT EXISTS flow_approvals (
     decided_at  TEXT,
     valid_until TEXT,
     decided_via TEXT,
-    note        TEXT
+    note        TEXT,
+    -- the state the account was last told; '?' while a first report is on its way
+    account_sent TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_flow_approvals_owner ON flow_approvals(owner, state);
 CREATE INDEX IF NOT EXISTS idx_flow_approvals_run ON flow_approvals(run_id);

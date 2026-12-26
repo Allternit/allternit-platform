@@ -77,6 +77,12 @@ Exactly one `start`. Any definition can also be run by hand, whatever its start.
 - `event/iphone`: the person creates the automation once in Apple's Shortcuts app; it runs the "Run a Task or Workflow" action with `source: "shortcuts"`. allternit cannot see or create it. The run records `start: {kind:"event", source:"iphone"}` when the definition's start is `iphone`.
 - Time zones: `timezone` is an IANA name, required for `time`. `cron` and `interval` follow the existing routine scheduler (chrono-tz, its DST and missed-run rules). `once` is RFC 3339 with offset; more than 12 hours late = skipped and reported, as routines do today. Clients default to the person's zone and always send it.
 - Trigger data (`{{start.*}}`) is untrusted text.
+- **One run per time or event.** The run's key comes from the scheduled time (`time:…`) or from the source, its place and the sender's event id (`event:…`), so a crash, a second delivery or two callers at once start one run. The place reached in a schedule never moves back, not when the clock does.
+- **Missed times** (asleep, off, or the task was saved while this computer was off): one run stands for all of them and the person gets a notice; `once` more than 12 hours late does not run. While all bots are paused, times and events pass by. A start refused for another reason (`daily_limit`) is not repeated; the person gets a notice.
+- **`allternit` events** are read from this computer's own event ledgers: `bot.needs_you` = `thread.needs_user`, `subscription.task.needs_user`; `bot.message_received` = `channel.message.received` that the owner's side did not write; `bot.run_completed` = `run.completed`, `routine.completed`; `task.failed` = `routine.failed` and failed runs of these tasks; `reminder.due` = `intention.due`; `spend.alert` = `usage.threshold`; `computer.offline` = `computer.status.changed`. A new task hears what happens from its first look on (within 5 seconds). No circles: a bot step's own events start nothing, `bot.run_completed` and `bot.needs_you` are not heard while a run that an `allternit` event started is going, and the failure of such a run is no `task.failed`.
+- **`app`**: `filter` is the list `{path, op, value}` of connector event rules (`mcp_wake`). It needs an event subscription for that connector on this computer. Events this computer caused start nothing.
+- **`github`** listens to every signed GitHub webhook of the owner on this computer. `event` is GitHub's name with its action (`issues.opened`, `pull_request.merged`) or without (`issues` = all of them). `{{start.*}}` has `event`, `repo`, `number`, `title`, `body`, `url`, `author`, `comment`, `branch`, `labels`.
+- **`webhook`**: `POST /api/v1/webhook-triggers` with `automation_id` instead of a bot makes the trigger and writes `triggerId` into the task (a new version). It works for `github` tasks too. `{{start.*}}` is the JSON sent. The same event = the sender's id; for GitHub and Shopify, and for senders without an id, the same content (without an id: within about 5 minutes).
 
 ### 2.3 Step kinds
 
@@ -134,6 +140,10 @@ At run time, an `app` step that is not read-only, and an `iphone` step that sect
 - `DELETE` takes `?version=` with the same rule. Deleting stops future starts and cancels unsent effects of active runs.
 - A run stores a full copy of the definition (`definition`, `definitionVersion`). Later edits never change a run in progress.
 - allternit-api keeps a local copy, writes saves through to the account when signed in, and pulls account changes on reconnect and every 60 seconds. Signed out, definitions are local only. Only the `runsOn` computer fires automatic starts.
+- **Two edits at once.** The account's version counts, whole. An edit made on the computer that had not reached the account is kept as a new task, "… (your edit)", turned off, with a notice. The same when the task was deleted in the account. A task deleted on the computer but changed in the account since then comes back, with a notice. On the computer a version number is never used for two contents, so its number may be ahead for a moment; the computer then saves until both sides have the same.
+- A task that was turned off by failures stays off when an edit arrives from an account that did not know so yet.
+- An account version this computer can't use (a bot it doesn't have, a newer format) is not taken over: the version from before stays and the person gets a notice. A task the account refuses stays on this computer, with a notice, and is offered again after an hour or the next save.
+- **Connected again.** Pairing again gives a computer a new id, and the account can't tell whether the old one still runs. So tasks whose `runsOn` is the old id do not start anywhere until the person opens the task and chooses a computer; the computer says so in a notice. Nothing moves them by itself. Runs already going finish. A yes signed for the old id is refused. Tasks made before the first pairing (`runsOn` null, never in the account) get the new id.
 
 ## 4. Runs, steps and effects
 
@@ -200,7 +210,8 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 - A duplicate `Idempotency-Key` returns the first run (200). The same event delivered twice starts one run.
 - A busy computer delays a run (`waiting` `computer_busy`), never fails it, and uses no try.
 - `maxStepsPerRun` counts every try of every step. `onFail: retry` never repeats a write: an `app` step that turns out to be one fails instead. An ended run can't be retried (`not_retryable`).
-- 3 failed runs in a row turn the automation off (`enabled: false`, `pausedReason: "failures"`), as routines do.
+- 3 failed runs in a row turn the automation off (`enabled: false`, `pausedReason: "failures"`), as routines do. The person gets a notice. Turning it on again (any save with `enabled: true`) clears the count, the reason and the notice, and counts times from that save: what was missed while it was off does not run.
+- `enabled: false` refuses every start but a person's own, an iPhone automation included: `409 task_off`.
 - Over `maxRunsPerDay`: `429 daily_limit`. Each computer keeps 200 runs per automation; the account keeps 50 summaries.
 
 ## 5. How the sending and device steps behave
@@ -302,6 +313,8 @@ Only allternit-api computes hashes. cloud-api signs and clients echo them unchan
 - The computer pulls it, verifies signature, `typ`, `aud` = itself, `sub` = its paired owner, `exp`, and recomputes every `actionHash` from the frozen effects and the `hash`. It inserts `jti` into `flow_consumed_decisions` (primary key) in the same transaction that resolves the approval. A second use does nothing.
 - `validUntil` = `iat` + 24 h; `approved` → `sending` uses the earlier time. Past it: `expired`, ask again.
 - Result is reported back: `applied`, `expired`, `refused_hash`, `refused_state`.
+- Every other claim is checked too: `iss`, `kid` (the digest of its key in the account's JWKS, fetched for each check), `exp` = `iat` + 86400, `iat` at most 5 minutes ahead, no claim that isn't listed. A token that fails does nothing and is not reported.
+- **Answers first.** After a start, after sleep and while the account can't be reached, the computer starts its engine at once but keeps unanswered questions open that would run out, until it has fetched and used the waiting answers. Without an account it does not wait. A question is kept open at most 24 hours past its time. A yes counts when it was given (`iat`) before the question ran out.
 
 ## 7. Brains and plans
 
@@ -441,10 +454,10 @@ Approval requested/resolved also write the ledger rows that drive push (`approva
 
 | Table / change | Columns |
 |---|---|
-| `flow_definitions` | `id` PK, `owner`, `version`, `definition` JSON, `enabled`, `runs_on`, `paused_reason`, `consecutive_failures`, `next_run_at`, `updated_at`, `deleted_at` |
-| `flow_runs` | `id` PK, `owner`, `automation_id`, `definition_version`, `definition` JSON, `state`, `test`, `start` JSON, `inputs` JSON, `idempotency_key` (unique with owner, automation), `needs_you` JSON, `waiting` JSON, `error` JSON, `created_at`, `started_at`, `ended_at` |
+| `flow_definitions` | `id` PK, `owner`, `version`, `definition` JSON, `enabled`, `runs_on`, `paused_reason`, `consecutive_failures`, `next_run_at`, `last_slot_at`, `updated_at`, `account_version`, `account_copy`, `account_sending`, `deleted_at` |
+| `flow_runs` | `id` PK, `owner`, `automation_id`, `definition_version`, `definition` JSON, `state`, `test`, `start` JSON, `inputs` JSON, `idempotency_key` (unique with owner, automation), `needs_you` JSON, `waiting` JSON, `error` JSON, `created_at`, `started_at`, `ended_at`, `account_sent` |
 | `flow_steps` | (`run_id`, `step_id`) PK, `state`, `tries`, `result` JSON, `error` JSON, `detail` JSON (why it waits or needs you), `wake_at`, `session_id`, `note` (what the next try should know), `started_at`, `ended_at` |
-| `flow_approvals` | `id` PK, `owner`, `run_id`, `step_id`, `state`, `hash`, `detail` JSON, `created_at`, `expires_at`, `decided_at`, `valid_until`, `decided_via`, `note` |
+| `flow_approvals` | `id` PK, `owner`, `run_id`, `step_id`, `state`, `hash`, `detail` JSON, `created_at`, `expires_at`, `decided_at`, `valid_until`, `decided_via`, `note`, `account_sent` |
 | `flow_effects` | `id` PK, `run_id`, `step_id`, `item_index`, `approval_id`, `state`, `action` JSON, `action_hash`, `external_ref`, `result` JSON, `tries`, `updated_at` |
 | `flow_consumed_decisions` | `jti` PK, `approval_id`, `result`, `at` |
 | `flow_drafts` | `id` PK, `owner`, `run_id`, `step_id`, `kind`, `recipient`, `subject`, `body`, `created_at` |
@@ -475,6 +488,7 @@ Approval requested/resolved also write the ledger rows that drive push (`approva
 | `already_resolved` | 409 | This was already answered. |
 | `already_claimed` | 409 | Another computer is already doing this. |
 | `not_retryable` | 409 | This may already have gone out, so it can't be sent again. |
+| `task_off` | 409 | This task is turned off. |
 | `no_brain` | 409 | Connect a brain to do this. |
 | `approval_expired` | 410 | That yes is more than 24 hours old. Review it again. |
 | `daily_limit` | 429 | This has run as often as it can today. |
@@ -526,6 +540,7 @@ A runtime without this feature answers `GET /api/v1/automation/items` with 404 o
 - TO CONFIRM (owner step G1): terminal person proof (section 15).
 - Settled (step B7): `device` on cloud-api is the paired computer's existing signed request, `x-allternit-runtime-id`, `-ts`, `-sig` (HMAC over method, path without query, and body; 300 s window), the scheme of `/api/v1/account-projects`. allternit-api sends `relay_auth::signed_headers` plus its runtime id. Owner and runtime id come from the `runtime_devices` row that verified the signature, never from the body.
 - TO CONFIRM (owner step B9): the provider ids for a vendor's own program on the computer.
+- OPEN (found in step B8): nothing on the computer writes `usage.threshold` or `computer.status.changed` yet, only cloud-api does, so `spend.alert` and `computer.offline` don't start tasks today.
 - TO CONFIRM (owner step I3): input types and Team IDs for app shortcuts; how the 11 apps with no App Intent are reached.
 
 ## Choices made here

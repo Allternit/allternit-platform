@@ -221,6 +221,13 @@ fn start(start: &Start, out: &mut Vec<Problem>) {
             if !known {
                 bad("start", "That event isn't known.");
             }
+            if let Some(filter) = fields.get("filter").filter(|f| !f.is_null()) {
+                let read: Result<Vec<crate::mcp_wake::WhenFilter>, _> =
+                    serde_json::from_value(filter.clone());
+                if !read.is_ok_and(|f| crate::mcp_wake::validate_when(&f).is_ok()) {
+                    bad("start.filter", "That filter can't be read.");
+                }
+            }
         }
     }
 }

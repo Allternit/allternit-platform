@@ -100,7 +100,7 @@ const WAITING_ON_YOU: &str = "waiting for you: the last run stopped at a phone s
 /// Most `skipped` rows written for the occurrences missed in one gap.
 const MISSED_ROWS_CAP: usize = 30;
 /// Longest a run may start after it was due before it counts as missed.
-const MIN_GRACE_SECS: i64 = 300;
+pub(crate) const MIN_GRACE_SECS: i64 = 300;
 /// SQL predicate: something runs the routine: a bot, or the one session a
 /// scheduled task posts into itself (`config.delivery.sessionId`, made by the
 /// `automation` tool). Rows with neither are "Needs a bot".

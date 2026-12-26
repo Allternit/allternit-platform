@@ -230,7 +230,8 @@ pub fn stale(current: &Stored) -> FlowError {
 }
 
 /// Replace a definition. The `version` in it must be the stored one. Turning it on again clears
-/// the failure count. `next_run_at` is cleared on every save; `starts.rs` (B8) fills it in.
+/// the failure count. `next_run_at` stays when the start did not change, so an edit never loses a
+/// time that has just come; otherwise it is cleared and `starts::arm` fills it in.
 pub fn update(db: &DbHandle, owner: &str, id: &str, definition: &Value) -> Result<Value> {
     let mut fields = object(definition)?;
     let sent = fields
@@ -253,7 +254,8 @@ pub fn update(db: &DbHandle, owner: &str, id: &str, definition: &Value) -> Resul
     let def = validate::check(&value)?;
     let rows = tx.execute(
         "UPDATE flow_definitions
-         SET version = version + 1, definition = ?4, runs_on = ?6, next_run_at = NULL,
+         SET version = version + 1, definition = ?4, runs_on = ?6,
+             next_run_at = CASE WHEN ?8 THEN next_run_at END,
              consecutive_failures = CASE WHEN ?5 AND NOT enabled THEN 0 ELSE consecutive_failures END,
              paused_reason = CASE WHEN ?5 THEN NULL ELSE paused_reason END,
              enabled = ?5, updated_at = ?7
@@ -265,15 +267,27 @@ pub fn update(db: &DbHandle, owner: &str, id: &str, definition: &Value) -> Resul
             value.to_string(),
             def.enabled,
             def.runs_on,
-            stamp(Utc::now())
+            stamp(Utc::now()),
+            same_times(&current, &value)
         ],
     )?;
     if rows != 1 {
         return Err(stale(&current));
     }
+    if def.enabled {
+        super::starts::good_again(&tx, owner, id);
+    }
     tx.commit()?;
     changed(owner, &value, false);
     Ok(value)
+}
+
+/// Whether an edit leaves the times this computer starts the task at as they were.
+pub(super) fn same_times(current: &Stored, new: &Value) -> bool {
+    current.enabled
+        && new["enabled"] == true
+        && current.definition["start"] == new["start"]
+        && current.definition["runsOn"] == new["runsOn"]
 }
 
 /// Delete a definition and cancel what its active runs have not sent. Returns the runs that were
@@ -626,6 +640,10 @@ pub fn create_run(db: &DbHandle, new: &NewRun) -> Result<(String, bool)> {
         return Ok((id, false));
     }
     let current = get_in(&tx, &new.owner, &new.automation_id)?;
+    // Off means that nothing but a person starts it, an iPhone automation included.
+    if !current.enabled && !new.test && new.start["kind"] != "ask" {
+        return Err(FlowError::new("task_off"));
+    }
     let def = validate::check(&current.definition)?;
     let inputs = run_inputs(&def, &new.inputs)?;
     let midnight = stamp(local_midnight());
@@ -756,6 +774,7 @@ pub fn count_result(tx: &Transaction<'_>, work: &mut Work) -> Result<()> {
             )?;
         }
         RunState::Failed | RunState::OutOfTries => {
+            super::starts::record_failed(tx, &work.run)?;
             tx.execute(
                 "UPDATE flow_definitions SET consecutive_failures = consecutive_failures + 1
                  WHERE id = ?1 AND owner = ?2",
@@ -788,6 +807,17 @@ pub fn count_result(tx: &Transaction<'_>, work: &mut Work) -> Result<()> {
                         stamp(Utc::now())
                     ],
                 )?;
+                super::starts::notice(
+                    tx,
+                    &owner,
+                    super::starts::FAILED,
+                    &id,
+                    "critical",
+                    &format!(
+                        "\"{}\" was turned off after {FAILURES_TO_TURN_OFF} failed runs in a row. Fix it, then turn it on again.",
+                        value["name"].as_str().unwrap_or("A task")
+                    ),
+                );
                 work.turned_off = Some(value);
             }
         }
