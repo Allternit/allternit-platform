@@ -2,11 +2,11 @@ import { AsyncRepair } from "./async/repair"
 import { AsyncHold } from "./async/hold"
 import { AsyncPlacement } from "./async/placement"
 import { AsyncToolsRules } from "@/shared/async-tools/rules"
-import { Token } from "@/shared/util/token"
 import { McpScriptShared } from "@/runtime/tools/builtins/mcp-script-shared"
 import { SessionTrace } from "./trace"
 import { Guidance } from "./guidance"
 import { GuidanceShell } from "./guidance-shell"
+import { GuidanceContext } from "./guidance-context"
 import { runWithStreamContext } from "@/runtime/session/stream-context"
 import { isRelativeUrl, resolveUploadUrl } from "@/runtime/session/upload-part"
 import { matchReviewPreset, reviewPresetPrompt } from "@/shared/util/review-presets"
@@ -1436,6 +1436,9 @@ const message = await createUserMessage(input)
       })()
       turnSystemPromise.catch(() => {}) // awaited below; keeps an early failure from going unhandled
 
+      // A guarded answer is sent a history of its own, so there is nothing to edit.
+      const guidanceContextFile = lean && !answerGuard.required && GuidanceContext.available(session)
+        ? GuidanceContext.file(sessionID) : undefined
       const tools = answerGuard.needsRepair ? {} : await resolveTools({
         agent,
         session,
@@ -1446,6 +1449,7 @@ const message = await createUserMessage(input)
         bypassAgentCheck,
         messages: msgs,
         lean,
+        guidanceContext: guidanceContextFile !== undefined,
         remainingMs: () => {
           const goal = GoalEngine.getCurrentGoal(sessionID)
           const goalMs = goal?.state === "in_progress" ? GoalEngine.remainingWallClockMs(goal.id) : null
@@ -1531,34 +1535,33 @@ const message = await createUserMessage(input)
       const claudeRoute = model.api.id.toLowerCase().includes("claude")
       if (isLastStep && claudeRoute) tail.push(MAX_STEPS)
       if (lean) {
-        const assistants = msgs.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
-        const costs = await Promise.all(assistants.map(async (m) => {
-          const pricedModel = m.providerID === model.providerID && m.modelID === model.id ? model
-            : await Provider.getModel(m.providerID, m.modelID).catch(() => undefined)
-          // Provider defaults zero prices when no price is known. Never label that free.
-          const known = m.cost > 0 || Boolean(pricedModel && (pricedModel.cost.input > 0 || pricedModel.cost.output > 0))
-          return { amount: m.cost, known }
-        }))
-        const children = await Session.children(sessionID)
-        const childMessages = (await Promise.all(children.map((c) => Session.messages({ sessionID: c.id })))).flat()
-        const childAssistants = childMessages.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
-        const meter = { turn: msgs.filter((m) => m.info.role === "user").length, step,
-          contextTokens: Token.estimate(JSON.stringify({ system, messages: MessageV2.toModelMessages(msgs, model), tools: Object.fromEntries(Object.entries(tools).map(([k, v]) => [k, { description: v.description, inputSchema: v.inputSchema }])) })),
-          contextSource: "runtime_estimate", usageScope: "stored_assistant_messages", elapsedMs: Date.now() - guidanceStartedAt,
-          inputTokens: assistants.reduce((n, m) => n + m.tokens.input, 0),
-          cacheReadTokens: assistants.reduce((n, m) => n + m.tokens.cache.read, 0),
-          cacheWriteTokens: assistants.reduce((n, m) => n + m.tokens.cache.write, 0),
-          outputTokens: assistants.reduce((n, m) => n + m.tokens.output, 0),
-          cost: { status: costs.every((c) => c.known) ? "known" : costs.some((c) => c.known) ? "partial" : "unknown",
-            knownUsd: costs.filter((c) => c.known).reduce((n, c) => n + c.amount, 0),
-            recordedUsd: costs.reduce((n, c) => n + c.amount, 0), unknownCalls: costs.filter((c) => !c.known).length },
-          childUsage: { scope: "direct_child_sessions", sessions: children.length,
-            inputTokens: childAssistants.reduce((n, m) => n + m.tokens.input, 0),
-            cacheReadTokens: childAssistants.reduce((n, m) => n + m.tokens.cache.read, 0),
-            outputTokens: childAssistants.reduce((n, m) => n + m.tokens.output, 0),
-            recordedUsd: childAssistants.reduce((n, m) => n + m.cost, 0) } }
-        tail.push(`<guidance-resource-meter>${JSON.stringify(meter)}</guidance-resource-meter>`)
-        SessionTrace.append({ sessionID, kind: "guidance.meter", data: meter })
+        // A compaction hides older steps from `msgs`; the totals still count them.
+        const spent = msgs.some((m) => m.info.role === "assistant" && m.info.summary) ? await Session.messages({ sessionID }) : msgs
+        const assistants = spent.flatMap((m) => m.info.role === "assistant" ? [m.info] : [])
+        const last = msgs.findLast((m) => m.info.role === "assistant" && m.info.tokens.output > 0)?.info as MessageV2.Assistant | undefined
+        // Nothing to report before the first reply.
+        if (last) {
+          const costs = await Promise.all(assistants.map(async (m) => {
+            const pricedModel = m.providerID === model.providerID && m.modelID === model.id ? model
+              : await Provider.getModel(m.providerID, m.modelID).catch(() => undefined)
+            // Provider defaults zero prices when no price is known. Never label that free.
+            return m.cost > 0 || m.tokens.output === 0 || Boolean(pricedModel && (pricedModel.cost.input > 0 || pricedModel.cost.output > 0))
+          }))
+          const sum = (pick: (m: MessageV2.Assistant) => number) => assistants.reduce((n, m) => n + pick(m), 0)
+          const cached = sum((m) => m.tokens.cache.read)
+          const meter = {
+            turn: assistants.length,
+            contextTokens: last.tokens.input + last.tokens.cache.read + last.tokens.cache.write + last.tokens.output,
+            window: model.limit.input || model.limit.context || undefined,
+            input: sum((m) => m.tokens.input + m.tokens.cache.write) + cached,
+            cached,
+            output: sum((m) => m.tokens.output),
+            costUsd: costs.every(Boolean) ? sum((m) => m.cost) : undefined,
+            elapsedMs: Date.now() - guidanceStartedAt,
+          }
+          tail.push(Guidance.meterLine(meter))
+          SessionTrace.append({ sessionID, kind: "guidance.meter", data: { ...meter, scope: "session_without_children" } })
+        }
       }
       // Store the tail with this step's reply so every later request replays it
       // unchanged (message-v2 toModelMessages). Dropping it would edit history.
@@ -1621,11 +1624,27 @@ const message = await createUserMessage(input)
         await Session.updateMessage(lastUser)
       }
 
+      const storedHistory = (target: Provider.Model, auth?: Provider.AuthPlan) =>
+        MessageV2.toModelMessages(requestHistory, target, {
+          async: { mode: modeFor(target, auth), carried, pending: "omit" },
+        })
+      // Lean: take up what the model changed in its context during the last step.
+      const contextEdit = guidanceContextFile ? await GuidanceContext.load(sessionID) : undefined
+      if (contextEdit) {
+        const request = requestHistory.find((m) => m.info.id === lastUser!.id)?.parts
+          .flatMap((p) => p.type === "text" && !p.synthetic && !p.ignored ? [p.text] : []) ?? []
+        const note = await contextEdit.adopt(storedHistory(model, plan), model, request)
+        if (note) {
+          tail.push(note)
+          processor.message.tail = PromptSegments.tailText(tail)
+          await Session.updateMessage(processor.message)
+        }
+        await contextEdit.publish(storedHistory(model, plan), model, tail)
+      }
       const historyFor = (target: Provider.Model, auth?: Provider.AuthPlan) => {
         const route = modeFor(target, auth)
-        const messages = MessageV2.toModelMessages(requestHistory, target, {
-          async: { mode: route, carried, pending: "omit" },
-        })
+        const stored = storedHistory(target, auth)
+        const messages = contextEdit ? [...contextEdit.view(stored, target)] : stored
         if (isLastStep && !claudeRoute) {
           messages.push({ role: target.api.id.toLowerCase().includes("claude") ? "user" : "assistant", content: MAX_STEPS })
         }
@@ -1674,10 +1693,19 @@ const message = await createUserMessage(input)
         plan,
         surface: promptSurface,
         guidance: lean ? "lean" : undefined,
+        guidanceContextFile,
+        onRejected: contextEdit && (async (reason) => {
+          const note = await contextEdit.reject(reason)
+          // The file still holds the refused edit; it must not be taken up again.
+          if (note) await contextEdit.publish(storedHistory(model, plan), model, [...tail, note])
+          return note
+        }),
         guidanceEnvironment: session.environment?.id ?? "local",
       }).finally(() => {
         if (deadlineTimer !== undefined) clearTimeout(deadlineTimer)
       })
+
+      if (contextEdit && !processor.message.error && !abort.aborted) await contextEdit.accept()
 
       if (answerGuard.required && (abort.aborted || processor.message.error || guard.trip)) {
         await answerGuard.interrupted(processor.message, abort.aborted ? 'Turn cancelled before answer validation.' : guard.trip ? 'A runtime limit ended the turn before answer validation.' : 'The provider failed before answer validation.');
@@ -1956,7 +1984,9 @@ const message = await createUserMessage(input)
         { state: wrapUp.done ? "wrapped" : "paused", window },
       )
     }
-    SessionCompaction.prune({ sessionID })
+    // Lean decides what leaves its context. Clearing old results here would also
+    // change the conversation its edit was based on, and end the edit.
+    if (!lean) SessionCompaction.prune({ sessionID })
     // WP-R1 (O14): label the turn's ROUTE decision from what it actually did.
     if (TurnRouter.current(sessionID)) {
       void (async () => {
@@ -2001,6 +2031,7 @@ const message = await createUserMessage(input)
     bypassAgentCheck: boolean
     messages: MessageV2.WithParts[]
     lean?: boolean
+    guidanceContext?: boolean
     remainingMs?: () => number
   }) {
     using _ = log.time("resolveTools")
@@ -2058,7 +2089,7 @@ const message = await createUserMessage(input)
       abort: options.abortSignal!,
       messageID: input.processor.message.id,
       callID: options.toolCallId,
-      extra: { guidanceCapabilityToken, remainingMs: input.lean ? input.remainingMs : undefined, model: input.model, bypassAgentCheck: input.bypassAgentCheck, location: TurnLocations.get(input.session.id) },
+      extra: { guidanceCapabilityToken, guidanceContext: input.guidanceContext, remainingMs: input.lean ? input.remainingMs : undefined, model: input.model, bypassAgentCheck: input.bypassAgentCheck, location: TurnLocations.get(input.session.id) },
       agent: input.agent.name,
       messages: input.messages,
       metadata: async (val: { title?: string; metadata?: any }) => {

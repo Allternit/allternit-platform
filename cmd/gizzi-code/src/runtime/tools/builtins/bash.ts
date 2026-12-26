@@ -1,4 +1,5 @@
 import { GuidanceShell } from "@/runtime/session/guidance-shell"
+import { GuidanceContext } from "@/runtime/session/guidance-context"
 import z from "zod/v4"
 import { LabelField } from "@/runtime/primitives/gap-types"
 import { spawn } from "child_process"
@@ -144,6 +145,11 @@ export const BashTool = Tool.define("bash", async () => {
       const floor = Catastrophic.check(params.command, { parseError: tree.rootNode.hasError })
       if (floor) throw new PermissionNext.FloorError(floor.reason, params.command)
       const directories = new Set<string>()
+      // Lean: the model's own editable context is not an outside folder. Only
+      // this session's, and only for path checks; the command itself still asks.
+      const contextDirectory = ctx.extra?.guidanceContext === true
+        ? await fs.promises.realpath(GuidanceContext.directory(ctx.sessionID)).catch(() => undefined)
+        : undefined
       // Folders granted with folder_access skip the external_directory ask.
       if (!Instance.containsPath(cwd) && !FolderGrants.find(ctx.sessionID, cwd)) directories.add(cwd)
       const patterns = new Set<string>()
@@ -188,7 +194,9 @@ export const BashTool = Tool.define("bash", async () => {
                 process.platform === "win32" && resolved.match(/^\/[a-z]\//)
                   ? resolved.replace(/^\/([a-z])\//, (_, drive) => `${drive.toUpperCase()}:\\`).replace(/\//g, "\\")
                   : resolved
-              if (!Instance.containsPath(normalized) && !FolderGrants.find(ctx.sessionID, normalized)) {
+              const ownContext = contextDirectory !== undefined &&
+                (normalized === contextDirectory || normalized.startsWith(contextDirectory + path.sep))
+              if (!ownContext && !Instance.containsPath(normalized) && !FolderGrants.find(ctx.sessionID, normalized)) {
                 const dir = (await Filesystem.isDir(normalized)) ? normalized : path.dirname(normalized)
                 directories.add(dir)
               }
@@ -403,6 +411,10 @@ export const BashTool = Tool.define("bash", async () => {
       const grants = FolderGrants.list(ctx.sessionID)
       if (sandboxState?.enabled && grants.length > 0) {
         for (const g of grants) FolderGrants.allowSandboxWrites(ctx.sessionID, g.root)
+        sandboxState = SessionSandbox.getEffective(ctx.sessionID) ?? sandboxState
+      }
+      if (sandboxState?.enabled && contextDirectory !== undefined) {
+        FolderGrants.allowSandboxWrites(ctx.sessionID, contextDirectory)
         sandboxState = SessionSandbox.getEffective(ctx.sessionID) ?? sandboxState
       }
       const sandboxEnabled = sandboxState?.enabled ?? false

@@ -670,8 +670,6 @@ struct CodeModeView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await loadSessions() }
 
-            GuidanceInitialPicker().padding(.horizontal, 14)
-
             CodeLaunchComposer(
                 text: $draft,
                 folder: folder,

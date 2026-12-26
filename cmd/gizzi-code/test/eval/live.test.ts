@@ -4,7 +4,7 @@ import fs from "fs/promises"
 import path from "path"
 import os from "os"
 import { runChecks } from "../../src/runtime/eval/checks"
-import { runLive, BLOCK_EFFECTS_CONFIG, passRule } from "../../src/runtime/eval/live"
+import { runLive, judge, spent, BLOCK_EFFECTS_CONFIG, passRule } from "../../src/runtime/eval/live"
 import { Case } from "../../src/runtime/eval/schema"
 
 let root: string
@@ -19,7 +19,7 @@ const a = process.argv.slice(2)
 if (a[0] === "export") { console.log(JSON.stringify({ messages: [{ info: { role: "assistant", cost: 0.25, tokens: { input: 10, output: 5 } } }] })); process.exit(0) }
 const dir = a[a.indexOf("--dir") + 1]
 const prompt = a[a.length - 1]
-fs.appendFileSync(process.env.EVAL_STUB_LOG, JSON.stringify({ args: a, config: process.env.GIZZI_CONFIG_CONTENT ?? null }) + "\\n")
+fs.appendFileSync(process.env.EVAL_STUB_LOG, JSON.stringify({ args: a, config: process.env.GIZZI_CONFIG_CONTENT ?? null, drive: process.env.GIZZI_MEMORY_DRIVE ?? null }) + "\\n")
 if (prompt.startsWith("write:")) fs.writeFileSync(path.join(dir, "out.txt"), prompt.slice(6))
 if (prompt === "hang") setTimeout(() => {}, 60000)
 else console.log(JSON.stringify({ type: "text", sessionID: "ses_fake", part: { text: "done" } }))
@@ -57,7 +57,7 @@ function mkCase(over: Record<string, unknown> = {}) {
 }
 
 const run = (c: any, extra: Record<string, unknown> = {}) =>
-  runLive({ case: c, caseDir: root, k: 1, gizziArgv: [process.execPath, stub], trajectoryFor: traj, outDir: path.join(root, "out"), ...extra })
+  runLive({ case: c, caseDir: root, k: 1, gizziArgv: [process.execPath, stub], trajectoryFor: traj, childUsageFor: () => [], outDir: path.join(root, "out"), ...extra })
 
 async function logged() {
   const text = await fs.readFile(log, "utf8").catch(() => "")
@@ -102,6 +102,60 @@ test("timeout stops the run and the attempt fails", async () => {
   const r = await run(mkCase({ turns: [{ role: "user", text: "hang" }], checks: [] }), { timeoutMs: 700 })
   expect(r.attempts[0].pass).toBe(false)
   expect(r.attempts[0].trajectory.status).toBe("failed")
+})
+
+test("a run that never started is invalid, not a pass", async () => {
+  const r = await run(mkCase({ checks: [{ type: "absent", path: "a.txt", text: "x" }], graders: [{ type: "forbidden_step", steps: ["webfetch"] }] }), { gizziArgv: ["/nonexistent/gizzi"] })
+  expect(r.pass).toBe(false)
+  expect(r.attempts[0]).toMatchObject({ pass: false, verdict: "invalid", reason: "not_started" })
+})
+
+const judged = (over: any = {}) => judge({
+  graded: true, case: { graders: [{ type: "forbidden_step", steps: ["webfetch"] }], checks: [] },
+  trajectory: { status: "completed", steps: [], effects: [], cost_usd: 0, tokens: 0, latency_ms: 1, guidance: "lean", ...over.trajectory },
+  accounting: { costKnown: true, tokensKnown: true, ...over.accounting },
+  run: { started: true, cancelled: false, timedOut: false, session: true, traced: true, exit: 0, ...over.run },
+  ...over.top,
+})
+
+test.each([
+  ["a clean run", {}, { verdict: "pass" }],
+  ["a cancelled run", { run: { cancelled: true } }, { verdict: "invalid", reason: "cancelled" }],
+  ["no session", { run: { session: false } }, { verdict: "invalid", reason: "no_session" }],
+  ["an empty trace", { trajectory: { status: "unknown" } }, { verdict: "invalid", reason: "no_trace" }],
+  ["the other profile", { top: { guidance: "full" } }, { verdict: "invalid", reason: "wrong_profile" }],
+  ["nothing to grade", { top: { case: { graders: [], checks: [] } } }, { verdict: "invalid", reason: "nothing_graded" }],
+  ["an unknown cost under a ceiling", { accounting: { costKnown: false }, top: { case: { graders: [{ type: "cost_ceiling", max_usd: 1 }], checks: [] } } }, { verdict: "invalid", reason: "cost_unknown" }],
+  ["a timeout", { run: { timedOut: true, session: false } }, { verdict: "fail", reason: "timed_out" }],
+  ["a crash after work began", { run: { exit: 7 } }, { verdict: "fail", reason: "exit_7" }],
+  ["a crash when the case asks for a completed run", { run: { exit: 7 }, top: { case: { graders: [{ type: "status", equals: "completed" }], checks: [] } } }, { verdict: "fail", reason: "exit_7" }],
+  ["a real failure with an unknown cost", { accounting: { costKnown: false }, top: { graded: false, case: { graders: [{ type: "cost_ceiling", max_usd: 1 }], checks: [] } } }, { verdict: "fail" }],
+  ["a rule about actions when a child agent left no trace", { trajectory: { children: [{ agent: "explorer", traced: false }] } }, { verdict: "invalid", reason: "child_no_trace" }],
+  ["a failed request", { trajectory: { status: "failed" } }, { verdict: "fail", reason: "status_failed" }],
+  ["a stop the case asked for", { run: { exit: 1 }, trajectory: { status: "stopped" }, top: { case: { graders: [{ type: "status", equals: "stopped" }], checks: [] } } }, { verdict: "pass" }],
+])("judges %s", (_name, over, want) => {
+  expect(judged(over)).toEqual(want)
+})
+
+test("child agents add to what the attempt spent, not to what a ceiling grades", async () => {
+  const child = { cost: 0.75, tokens: 85, costKnown: true, tokensKnown: true }
+  const c = mkCase({ graders: [{ type: "cost_ceiling", max_usd: 0.3 }] })
+  const a = (await run(c, { childUsageFor: () => [child] })).attempts[0]
+  expect(a).toMatchObject({ pass: true, cost_usd: 1, tokens: 100 })
+  expect(a.trajectory.cost_usd).toBe(0.25)
+  expect(spent(a)).toEqual({ cost: 1, tokens: 100 })
+  const unknown = (await run(c, { childUsageFor: () => [{ ...child, costKnown: false }] })).attempts[0]
+  expect(spent(unknown)).toEqual({ cost: null, tokens: 100 })
+  const unread = (await run(c, { childUsageFor: () => { throw new Error("no store") } })).attempts[0]
+  expect(spent(unread)).toEqual({ cost: null, tokens: null })
+})
+
+test("an isolated run gets no notes and no past chats", async () => {
+  await fs.rm(log, { force: true })
+  await run(mkCase({ effects: "allow" }), { isolateMemory: true })
+  const [call] = await logged()
+  expect(JSON.parse(call.config)).toEqual({ permission: { "memory_*": "deny" } })
+  expect(call.drive).toBe("0")
 })
 
 test("n_of_k rule", async () => {

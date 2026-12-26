@@ -124,6 +124,12 @@ class ChatViewModel(
         }
     }
 
+    /** Runs in the chat's own scope, so closing the sheet does not cancel the choice. */
+    fun chooseGuidance(mode: String) {
+        val id = currentSessionId
+        scope.launch { if (currentSessionId == id) selectGuidance(mode) }
+    }
+
     suspend fun selectGuidance(mode: String) {
         guidanceStartup?.takeIf { it.first == currentSessionId }?.let { guidanceStartup = it.first to mode }
         guidance.select(mode)

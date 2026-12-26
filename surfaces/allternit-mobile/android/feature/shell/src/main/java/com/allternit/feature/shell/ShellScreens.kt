@@ -309,6 +309,7 @@ internal fun ShellHome(
         if (mode == ShellMode.Code && codeHome != null && codeActions != null) {
             CodeLaunchComposer(models = models, noComputer = store.noComputer, actions = codeActions, onSend = onNewChat, onOpenSection = onOpenSection)
         } else if (mode == ShellMode.Home || (mode == ShellMode.Code && codeHome != null)) {
+            CompositionLocalProvider(com.allternit.feature.chat.LocalGuidance provides remember { com.allternit.feature.chat.GuidanceHost(null) }) {
             Composer(
                 models = models,
                 noComputer = store.noComputer,
@@ -327,6 +328,7 @@ internal fun ShellHome(
                 onRemoveAttachment = onRemoveAttachment,
                 onRetryAttachment = onRetryAttachment,
             )
+            }
         } else {
             Spacer(Modifier.navigationBarsPadding())
         }

@@ -931,6 +931,8 @@ internal fun Composer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ComposerPlusButton(open = plusOpen) { plusOpen = true }
+                // Guidance lives in the + sheet; the tag shows only when it isn't Full.
+                com.allternit.feature.chat.LocalGuidance.current?.let { com.allternit.feature.chat.GuidanceTag(it) }
                 Spacer(Modifier.weight(1f))
                 if (deck != ComposerDeck.None) ControlGlyph(DesignR.drawable.ph_sliders_horizontal,
                     if (deckOpen) "Hide tools" else "Show tools", "composerTools") { setDeckFolded(!deckFolded) }
@@ -1702,6 +1704,8 @@ internal fun CodeLaunchComposer(
                 }
             }
             Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Code's + has no This chat group, so the icon stays here.
+                com.allternit.feature.chat.GuidanceTag(remember { com.allternit.feature.chat.GuidanceHost(null) }, always = true, short = true)
                 Box(
                     Modifier.size(40.dp).testTag("codeVoice").clickable(role = Role.Button, onClickLabel = if (dictation.isRecording) "Stop voice input" else "Start voice mode") { toggleDictation() },
                     contentAlignment = Alignment.Center,

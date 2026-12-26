@@ -17,6 +17,7 @@ import { Plugin } from "@/runtime/integrations/plugin"
 import { Config } from "@/runtime/context/config/config"
 import { ProviderTransform } from "@/runtime/providers/adapters/transform"
 import { SessionTrace } from "@/runtime/session/trace"
+import { GuidanceContext } from "@/runtime/session/guidance-context"
 import { Todo } from "@/runtime/session/todo"
 import { HookDispatcher } from "@/runtime/hooks/dispatcher"
 import { SleepTriggers } from "@/runtime/memory/sleep/triggers"
@@ -213,7 +214,10 @@ export namespace SessionCompaction {
       ? ["Preserve this durable TODO list verbatim in the summary:", ...todos.map((todo) => `- [${todo.status}] (${todo.priority}) ${todo.content}`)].join("\n")
       : ""
     const promptText = compacting.prompt ?? [defaultPrompt, todoPrompt, ...compacting.context].filter(Boolean).join("\n\n")
-    let history = MessageV2.toModelMessages(input.messages, model, { flattenAsync: true })
+    // A Lean session summarizes what the model was really sent. The stored
+    // conversation can be far larger than the window once the model has edited it.
+    let history = (await GuidanceContext.load(input.sessionID)).view(
+      MessageV2.toModelMessages(input.messages, model, { flattenAsync: true }), model)
     let result: SessionProcessor.Result = "stop"
     let recoveryAttempts = 0
     let summary = ""

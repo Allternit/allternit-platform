@@ -111,6 +111,8 @@ struct CodeLaunchComposer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 4) {
+                    // The Code home's + opens a thread, not the + sheet, so the icon stays there.
+                    GuidanceTag(always: sessionId == nil, short: true, tint: ink.secondary)
                     Button(action: toggleDictation) {
                         Image(systemName: dictation.isRecording ? "waveform.circle.fill" : "waveform")
                             .font(.system(size: 15, weight: .bold))

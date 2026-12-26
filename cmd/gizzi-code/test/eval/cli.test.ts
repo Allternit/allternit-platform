@@ -9,7 +9,7 @@ import { Session } from "../../src/runtime/session"
 import { SessionTrace } from "../../src/runtime/session/trace"
 import { Identifier } from "../../src/shared/id/id"
 import { EvalStore } from "../../src/runtime/eval/store"
-import { runSave, runList, runRemove, runExport, runRun, sampleIds, selectCases, enrichReport, compareReports, baselineFrom, EvalCliError } from "../../src/cli/commands/eval"
+import { runCompare, runSave, runList, runRemove, runExport, runRun, sampleIds, selectCases, enrichReport, compareReports, baselineFrom, EvalCliError } from "../../src/cli/commands/eval"
 import { parseTestcaseArgs } from "../../src/cli/ui/ink-app/commands/testcase/testcase"
 import { tmpdir } from "../fixture/fixture"
 
@@ -197,6 +197,58 @@ test("live without --yes on a non-TTY shows the price, then refuses and starts n
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
+})
+
+// Stands in for gizzi: one reply that costs $0.10 in Full and $0.05 in Lean.
+async function compareWith(over: any = {}) {
+  const dir = await tempSuite((_id, c) => {
+    c.graders = [{ type: "status", equals: "completed" }]
+    c.turns = [{ role: "user", text: "go" }]
+  })
+  const stub = path.join(dir, "stub.js")
+  await fs.writeFile(stub, `
+const a = process.argv.slice(2)
+if (a[0] === "export") console.log(JSON.stringify({ messages: [{ info: { role: "assistant", cost: a[1] === "ses_lean" ? 0.05 : 0.1, tokens: { input: 10, output: 5 } } }] }))
+else console.log(JSON.stringify({ type: "text", sessionID: "ses_" + a[a.indexOf("--guidance") + 1] }))
+`)
+  const seen = collect()
+  const asked: string[] = []
+  try {
+    const report = await runCompare({ suiteDir: dir, model: "acme/big", ...over.args }, seen.out, {
+      isTTY: true,
+      outRoot: path.join(dir, "out"),
+      confirm: async (q) => (asked.push(q), over.answers?.[asked.length - 1] ?? true),
+      estimate: async (input: any) => {
+        expect(input.k).toBe(2)
+        return { estimate_id: "e", expires_at: 0, suite: "shared.v1", case_ids: ["case_shared_session_good", "case_shared_session_bad"], cases: 2, k: 2, attempts: 4, tokens_est: 60, minutes_est: 1, billing: "metered", probe_required: true, ...over.estimate } as any
+      },
+      live: {
+        gizziArgv: [process.execPath, stub],
+        childUsageFor: () => [],
+        trajectoryFor: (id: string) => ({ status: "completed", steps: [], effects: [], cost_usd: 0, tokens: 0, latency_ms: 1, guidance: over.external ? "external" : id.slice(4) }) as any,
+      },
+    })
+    return { report, asked, lines: seen.lines }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
+test("compare runs both modes on every case after showing the first pair's real cost", async () => {
+  const { report, asked, lines } = await compareWith()
+  expect(asked).toHaveLength(2)
+  expect(lines).toContain("The first pair cost $0.1500. All 2 would cost about $0.30.")
+  expect(report).toMatchObject({ complete: true, autoEligible: false, summary: { tasks: 2, validPairs: 2, difference: 0, cost_ratio: 0.5 } })
+  expect(lines).toContain("This does not change Auto.")
+})
+
+test("compare stops after one pair when asked, when nobody can approve the price, and when the mode did not run", async () => {
+  expect((await compareWith({ answers: [true, false] })).report).toMatchObject({ complete: false, stopped: "declined", summary: { pairs: 1 } })
+  expect((await compareWith({ args: { yes: true } })).report).toMatchObject({ stopped: "no_price", summary: { pairs: 1 } })
+  expect((await compareWith({ args: { yes: true }, estimate: { usd_est: 0.1 } })).report.stopped).toBe("price_check")
+  expect((await compareWith({ args: { yes: true, maxUsd: 0.2 } })).report.stopped).toBe("max_usd")
+  expect((await compareWith({ args: { yes: true, maxUsd: 0.5 } })).report.complete).toBe(true)
+  expect((await compareWith({ external: true })).report).toMatchObject({ stopped: "setup: wrong_profile", summary: { pairs: 1, difference: null } })
 })
 
 test("the seeded fraction picks the same ids twice and honours the split", async () => {

@@ -50,6 +50,7 @@ struct ComposerPlusSheet: View {
     @State private var isTypingFolder = false
     @ReducedMotion private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.guidanceHost) private var guidanceHost
 
     @State private var page: ComposerPlusPage
     /// Which way the last page change went (push = forward).
@@ -282,6 +283,7 @@ struct ComposerPlusSheet: View {
         switch page {
         case .root: rootPage
         case .permission: permissionPage
+        case .guidance: GuidanceOptions(host: guidanceHost) { startedNewChat in startedNewChat ? dismiss() : returnToRoot() }
         case .computer: computerPage
         case .folder: folderPage
         case .project: projectPage
@@ -475,6 +477,10 @@ struct ComposerPlusSheet: View {
                     PlusRow(icon: "checkmark.shield", title: "Permission settings", chevron: true) {
                         isPermissionSettingsPresented = true
                     }
+                }
+                if let guidanceHost {
+                    PlusDivider()
+                    GuidancePlusRow(host: guidanceHost) { go(.guidance) }
                 }
             }
 

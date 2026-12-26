@@ -114,7 +114,10 @@ import { count } from './utils/array.js'
 import { untilToolAbort } from './utils/toolApprovalLifetime'
 import { beginInkGuidance } from './utils/guidanceClient'
 import { isCliBrainModel } from './services/api/cliBrain'
-import { leanTools, LEAN_PROMPT, LEAN_MAX_TURNS, LEAN_DEADLINE_MS } from './query/guidance'
+import { Guidance } from '@/runtime/session/guidance'
+import { leanPrompt, leanTools } from './query/guidance'
+import { loadInkContext } from './query/guidanceContext'
+import { leanContextFile } from './utils/guidanceContextPath'
 import { getWorkspaceSystemPrompt } from '../../../runtime/session/session-context.js'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -202,7 +205,7 @@ export type QueryParams = {
   // from cumulative API usage. See configureTaskBudgetParams in claude.ts.
   taskBudget?: { total: number }
   deps?: QueryDeps
-  inkGuidance?: { seenUsage: Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>; lean: boolean; meter: () => string; usage: { input: number; cacheRead: number; cacheWrite: number; output: number } }
+  inkGuidance?: { seenUsage: Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>; lean: boolean; meter: (contextTokens?: number) => string; usage: { input: number; cacheRead: number; cacheWrite: number; output: number } }
 }
 
 // -- query loop state
@@ -243,11 +246,17 @@ export async function* query(
   let guidance: Awaited<ReturnType<typeof beginInkGuidance>> | undefined
   let lean = false
   const started = Date.now()
-  const deadline = started + LEAN_DEADLINE_MS
-  let timeout: ReturnType<typeof setTimeout> | undefined
   const seenUsage = new Map<string, { input: number; cacheRead: number; cacheWrite: number; output: number }>()
   const usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
-  const meter = () => `Guidance meter: elapsed_ms=${Date.now() - started}; input_tokens=${usage.input}; cache_read_tokens=${usage.cacheRead}; cache_write_tokens=${usage.cacheWrite}; output_tokens=${usage.output}; cost=unknown; child_usage=unknown; limit_ms=${LEAN_DEADLINE_MS}; max_iterations=${Math.min(params.maxTurns ?? LEAN_MAX_TURNS, LEAN_MAX_TURNS)}`
+  let lastContext = 0
+  // Freehand's status line. Cost is left out: Ink has no price for every model.
+  const meter = (contextTokens?: number) => {
+    if (contextTokens !== undefined) lastContext = contextTokens
+    return Guidance.meterLine({
+      turn: seenUsage.size, contextTokens: lastContext, input: usage.input + usage.cacheRead + usage.cacheWrite,
+      cached: usage.cacheRead, output: usage.output, elapsedMs: Date.now() - started,
+    })
+  }
   try {
     guidance = !sleepAgentId && (params.querySource.startsWith('repl_main_thread') || params.querySource === 'sdk')
       ? await beginInkGuidance(params.messages.some(m => m.type === 'assistant'), isCliBrainModel(params.toolUseContext.options.mainLoopModel))
@@ -258,16 +267,13 @@ export async function* query(
     if (lean) {
       const context = params.toolUseContext
       const originalCanUseTool = params.canUseTool
-      const tools = leanTools(context, guidance!.scope, deadline, meter)
+      const tools = leanTools(context, guidance!.scope, meter)
       // Freeze this request/tool profile for the trajectory. Refresh affects the
       // wrapped catalog, never replaces shell-only exposure with Full tools.
-      params = { ...params, canUseTool: (...args) => untilToolAbort(context.abortController.signal, () => originalCanUseTool(...args)), systemPrompt: asSystemPrompt([LEAN_PROMPT, ...(context.options.customSystemPrompt ? [context.options.customSystemPrompt] : []), ...(context.options.appendSystemPrompt ? [context.options.appendSystemPrompt] : [])]),
-        maxTurns: Math.min(params.maxTurns ?? LEAN_MAX_TURNS, LEAN_MAX_TURNS),
+      params = { ...params, canUseTool: (...args) => untilToolAbort(context.abortController.signal, () => originalCanUseTool(...args)), systemPrompt: asSystemPrompt([leanPrompt(leanContextFile()), ...(context.options.customSystemPrompt ? [context.options.customSystemPrompt] : []), ...(context.options.appendSystemPrompt ? [context.options.appendSystemPrompt] : [])]),
         toolUseContext: { ...context, options: { ...context.options, guidanceProfile: 'lean', tools, refreshTools: () => tools } },
         inkGuidance: { lean: true, meter, usage, seenUsage },
       }
-      timeout = setTimeout(() => context.abortController.abort(new Error('Lean turn time budget exhausted')), LEAN_DEADLINE_MS)
-      timeout.unref?.()
     }
     if (!lean) await sleepReminderStart(sleepAgentId, params.toolUseContext.options.mainLoopModel)
     const terminal = yield* queryLoop(params, consumedCommandUuids)
@@ -281,7 +287,6 @@ export async function* query(
     }
     return terminal
   } finally {
-    if (timeout) clearTimeout(timeout)
     await guidance?.end()
     sleepTurnEnded(sleepAgentId)
     sleepReminderEnd(sleepAgentId)
@@ -485,16 +490,22 @@ async function* queryLoop(
       appendSystemContext(systemPrompt, systemContext),
     )
 
+    // Lean: take up what the model changed in its context during the last turn.
+    // The transcript keeps every message; only what is sent changes.
+    const leanContext = lean ? await loadInkContext(toolUseContext.options.mainLoopModel, toolUseContext.options.tools) : undefined
+    const contextNote = await leanContext?.adopt(messagesForQuery)
+    let leanMessages = leanContext?.view(messagesForQuery)
+
     queryCheckpoint('query_autocompact_start')
-    const { compactionResult, consecutiveFailures } = lean ? {} : await deps.autocompact(
-      messagesForQuery,
+    const { compactionResult, consecutiveFailures } = await deps.autocompact(
+      leanMessages ?? messagesForQuery,
       toolUseContext,
       {
         systemPrompt,
         userContext,
         systemContext,
         toolUseContext,
-        forkContextMessages: messagesForQuery,
+        forkContextMessages: leanMessages ?? messagesForQuery,
       },
       querySource,
       tracking,
@@ -577,6 +588,7 @@ async function* queryLoop(
 
       // Continue on with the current query call using the post compact messages
       messagesForQuery = postCompactMessages
+      leanMessages = leanContext?.view(messagesForQuery)
     } else if (consecutiveFailures !== undefined) {
       // Autocompact failed — propagate failure count so the circuit breaker
       // can stop retrying on the next iteration.
@@ -666,7 +678,7 @@ async function* queryLoop(
       )
     ) {
       const { isAtBlockingLimit } = calculateTokenWarningState(
-        tokenCountWithEstimation(messagesForQuery) - snipTokensFreed,
+        tokenCountWithEstimation(leanMessages ?? messagesForQuery) - snipTokensFreed,
         toolUseContext.options.mainLoopModel,
       )
       if (isAtBlockingLimit) {
@@ -680,9 +692,14 @@ async function* queryLoop(
 
     if (lean && isCliBrainModel(currentModel)) throw new Error('Lean cannot execute through an external CLI harness; start a new native conversation')
     if (lean) {
-      const meterMessage = createUserMessage({ content: `${params.inkGuidance!.meter()}; iteration=${turnCount}; context_tokens_estimate=${tokenCountWithEstimation(messagesForQuery)}; context_source=provider_usage_plus_tail_estimate_or_transcript_estimate`, isMeta: true })
-      messagesForQuery.push(meterMessage)
-      yield meterMessage
+      const line = [contextNote, params.inkGuidance!.seenUsage.size ? params.inkGuidance!.meter(tokenCountWithEstimation(leanMessages!)) : undefined].filter(Boolean).join('\n')
+      if (line) {
+        const meterMessage = createUserMessage({ content: line, isMeta: true })
+        messagesForQuery.push(meterMessage)
+        yield meterMessage
+      }
+      leanMessages = leanContext!.view(messagesForQuery)
+      await leanContext!.publish(messagesForQuery)
     }
     let attemptWithFallback = true
 
@@ -694,7 +711,7 @@ async function* queryLoop(
           let streamingFallbackOccured = false
           queryCheckpoint('query_api_streaming_start')
           for await (const message of deps.callModel({
-            messages: lean ? prependUserContext(messagesForQuery, userContext) : withSleepReminders(prependUserContext(messagesForQuery, userContext), toolUseContext.agentId),
+            messages: lean ? prependUserContext(leanMessages!, userContext) : withSleepReminders(prependUserContext(messagesForQuery, userContext), toolUseContext.agentId),
             systemPrompt: fullSystemPrompt,
             thinkingConfig: toolUseContext.options.thinkingConfig,
             tools: toolUseContext.options.tools,
@@ -747,6 +764,19 @@ async function* queryLoop(
               }),
             },
           })) {
+            // The provider refused the model's own context edit: restore the last
+            // accepted one and send again, instead of ending the turn.
+            if (leanContext?.pending && assistantMessages.length === 0 && message.type === 'assistant' &&
+                message.isApiErrorMessage && message.error === 'invalid_request' && !isPromptTooLongMessage(message)) {
+              const text = message.message.content.flatMap(b => b.type === 'text' ? [b.text] : []).join(' ')
+              const restored = createUserMessage({ content: await leanContext.reject(text), isMeta: true })
+              messagesForQuery.push(restored)
+              yield restored
+              leanMessages = leanContext.view(messagesForQuery)
+              await leanContext.publish(messagesForQuery)
+              attemptWithFallback = true
+              break
+            }
             // We won't use the tool_calls from the first attempt
             // We could.. but then we'd have to merge assistant messages
             // with different ids and double up on full the tool_results
@@ -897,6 +927,7 @@ async function* queryLoop(
               }
             }
           }
+          if (leanContext?.pending && assistantMessages.some(m => !m.isApiErrorMessage)) await leanContext.accept()
           for (const message of assistantMessages) {
               if (params.inkGuidance && message.message.usage) {
                 const u = message.message.usage

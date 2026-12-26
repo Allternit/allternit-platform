@@ -454,6 +454,7 @@ struct ChatContentView: View {
                 sessionLayout
             }
         }
+        .guidance(viewModel, onNewChat: onNewChat)
         .animation(.easeOut(duration: 0.2), value: voiceHost.presentation)
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(
@@ -752,10 +753,8 @@ struct ChatContentView: View {
     private var sessionLayout: some View {
         if !isTerminal, let binding = startStore.binding(for: viewModel.currentSessionId),
            binding.kind == .terminal, binding.terminalId != nil {
-            VStack(spacing: 0) {
-                GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
-                BoundTerminalThread(binding: binding)
-            }
+            // A CLI's own terminal: it uses its own instructions, so no Guidance here.
+            BoundTerminalThread(binding: binding)
         } else if let binding = startStore.binding(for: viewModel.currentSessionId),
                   binding.kind == .engine, binding.sessionId != nil {
             // Approvals come from the bound computer, not the app's current one.
@@ -932,8 +931,6 @@ struct ChatContentView: View {
                 .sheet(item: $connectSheet) { sheet in
                     ConnectSheetView(sheet: sheet, store: ConnectionsStore.shared)
                 }
-
-            GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
 
             if isTerminal {
                 codeComposer(terminal: true)
