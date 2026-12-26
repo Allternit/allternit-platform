@@ -1,0 +1,49 @@
+---
+title: "Design for the Allternit workspace"
+description: "Keep app content recognizable across desktop, narrow panes and phones while preserving the shared workspace."
+---
+
+An account app can have its own identity inside Allternit. The host supplies navigation, account controls, conversation and permission prompts. Keep the app’s tools beside the content they affect.
+
+## Give each action one home
+
+For a delivery report, put the date filter and refresh action beside the report title. Align the first row and the empty state with that title. Leave Chat, Browser and Computer in the workspace controls. If a computer disconnects, keep the saved report visible and offer a retry next to the action that needs it.
+
+Use one primary action per task. Group related controls closely and leave more room between groups. Keep status text near the item it describes. Use text as well as color for failures. When space runs short, let filters move to another line before hiding an action.
+
+## Preserve familiar controls
+
+The [standard view header](/guides/sidebar-navigation#the-standard-view-header) keeps Search, Filter, Layout and New in order when available. The [layout button](/architecture/view-switch) changes the arrangement while the same items and filters stay in place. A [session deck](/guides/session-overview#list-grid-or-deck) wraps tall cards. The [composer deck](/guides/chat-composer#the-bottom-deck) holds tools attached to the input.
+
+When reviewing a hosted app, open Chat and try an empty draft, a multiline draft and an attachment. Check that the runtime selector clears the input, the keyboard focus stays visible and the app’s own controls remain reachable after switching panes.
+
+## Respond to app settings
+
+On releases with [app workspace settings](/guides/app-workspaces), participating web and desktop apps can use these optional CSS properties. Keep your defaults when a property is missing.
+
+| Property | How to use it |
+| --- | --- |
+| `--allternit-app-space` | Use the selected 8px or 16px gap between related items. |
+| `--allternit-app-radius` | Respect square corners at 0px and rounded corners at 12px. |
+| `--allternit-app-accent` | Use the supplied color for emphasis. System mode can omit it. Check contrast with the chosen background. |
+| `--allternit-app-layout` | Treat list, grid or deck as a layout preference. Choose a supported arrangement that fits the available width. |
+
+For an app that already defines its own spacing, corner and accent tokens, scope the mapping to its content.
+
+```css
+.report {
+  display: grid;
+  gap: var(--allternit-app-space, var(--report-gap));
+}
+.report-item {
+  border-radius: var(--allternit-app-radius, var(--report-radius));
+  border-inline-start: thin solid var(--allternit-app-accent, var(--report-accent));
+}
+```
+
+## Review the real workspace
+
+1. Start with the app alone. Open an enabled pane and drag the divider. Check headings, row alignment, button labels and scroll areas at the narrowest usable size.
+2. Open the phone layout on a touch device. Rotate it, focus a field and check that the keyboard leaves the active action reachable. A narrow desktop window exercises a different layout.
+3. Check keyboard focus, light and dark appearance, compact spacing and reduced motion. Try a long title, an empty list, slow loading and a denied request.
+4. Capture the same view before and after a change using non-sensitive content. Compare alignment, whitespace and emphasis. Fix visible problems and repeat the capture.
