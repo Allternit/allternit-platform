@@ -135,7 +135,11 @@ export interface ExecutorClient {
   approveWith?(approvalId: string, scope: "once" | "task", signal?: AbortSignal): Promise<ApproveReply>
   deny?(approvalId: string, signal?: AbortSignal): Promise<boolean>
   events?(computerId: string, signal: AbortSignal): AsyncIterable<ComputerEvent>
-  humanDone?(computerId: string, signal?: AbortSignal): Promise<boolean>
+  /**
+   * `askId` completes only that ask; 409 `ask_changed` / `no_open_ask` (false
+   * here) means it was already answered. Without it, the oldest open ask.
+   */
+  humanDone?(computerId: string, signal?: AbortSignal, askId?: string): Promise<boolean>
   /** The masked secret box: `{ text }` or `{ cancel: true }`. Never logs the value. */
   supplySecret?(computerId: string, body: { text: string } | { cancel: true }, signal?: AbortSignal): Promise<boolean>
   blockResolve?(
@@ -246,8 +250,8 @@ export const httpExecutor: ExecutorClient = {
       reader.cancel().catch(() => {})
     }
   },
-  async humanDone(computerId, signal) {
-    const res = await platformFetch("POST", `/api/v1/computers/${enc(computerId)}/human-done`, {}, { signal, timeoutMs: 10_000 })
+  async humanDone(computerId, signal, askId) {
+    const res = await platformFetch("POST", `/api/v1/computers/${enc(computerId)}/human-done`, askId ? { ask_id: askId } : {}, { signal, timeoutMs: 10_000 })
     return res.ok
   },
   async supplySecret(computerId, body, signal) {

@@ -9,7 +9,13 @@
  *   `batchAsk` below; Approve N / For this task (only when offered) / Deny;
  * - `request_human` (`computer.human_requested`, and the masked box
  *   `computer.secret_requested`): Continue or Stop; the secret is typed into a
- *   masked field and goes straight to POST /computers/:id/secret;
+ *   masked field and goes straight to POST /computers/:id/secret. An ask with
+ *   an `ask_id` names the app ("Safari needs you", Click when done or Stop)
+ *   and its prompt is withdrawn when `computer.human_resumed` names that id.
+ *   gizzi offers no "Bring here" and no picture: POST
+ *   /computers/:id/human-window needs a person's proof, which gizzi's token
+ *   is not, so done still goes to POST /computers/:id/human-done (with
+ *   the `ask_id`, so it can only complete that ask);
  * - a held block (`computer.block_detected`): Continue / Re-run on my Mac /
  *   Stop through POST /computers/:id/block-resolve.
  *
@@ -260,7 +266,52 @@ async function pump(computerId: string, w: Watch, executor: ExecutorClient) {
   }
 }
 
+/** Needs-you asks with a prompt open here, by the server's `ask_id`. */
+const openAsks = new Map<string, { requestID?: string; closed: boolean }>()
+
+function withdrawAsk(requestID: string) {
+  void PermissionNext.withdraw(requestID).catch(() => {})
+}
+
+/** Follow one ask's prompt so it can be taken back if the ask closes somewhere else. */
+function trackAsk(askId: string, sessionID: string) {
+  const open: { requestID?: string; closed: boolean } = { closed: false }
+  openAsks.set(askId, open)
+  let off: (() => void) | undefined
+  try {
+    off = Bus.subscribe(PermissionNext.Event.Asked, (e) => {
+      if (e.properties.sessionID !== sessionID || e.properties.metadata?.ask_id !== askId) return
+      open.requestID = e.properties.id
+      if (open.closed) withdrawAsk(open.requestID)
+    })
+  } catch {
+    // No instance (a bare test call): there is no prompt to take back.
+  }
+  return {
+    get closed() {
+      return open.closed
+    },
+    release() {
+      off?.()
+      if (openAsks.get(askId) === open) openAsks.delete(askId)
+    },
+  }
+}
+
+/** Answered on another surface, timed out or cancelled. */
+function closeAsk(askId: string) {
+  const open = openAsks.get(askId)
+  if (!open) return
+  open.closed = true
+  if (open.requestID) withdrawAsk(open.requestID)
+}
+
 async function route(computerId: string, w: Watch, ev: ComputerEvent) {
+  // Before the listener lookup: the call that asked may already have returned.
+  if (ev.type === "computer.human_resumed") {
+    if (typeof ev.data?.ask_id === "string") closeAsk(ev.data.ask_id)
+    return
+  }
   const runId = typeof ev.data?.run_id === "string" ? ev.data.run_id : undefined
   if (!runId) return
   const listener = w.listeners.get(runId)
@@ -309,27 +360,48 @@ function stopped(what: string) {
 
 async function onHuman(computerId: string, l: Listener, ev: ComputerEvent) {
   const reason = String(ev.data.reason ?? "").trim().slice(0, 300) || "it needs a hand"
-  // Safari setup on the Mac: show the driver's steps; Continue after the person has done them.
+  // Set by a server that names the ask and the app; without it the prompt is the older one.
+  const askId = typeof ev.data.ask_id === "string" && ev.data.ask_id ? ev.data.ask_id : undefined
+  const app = askId && typeof ev.data.app?.name === "string" ? ev.data.app.name.trim().slice(0, 80) : ""
+  const done = askId ? "Click when done" : "Continue"
+  // Safari setup on the Mac: show the driver's steps; the person answers after doing them.
   const steps: string[] = ev.data.kind === "safari_profile" && Array.isArray(ev.data.steps)
     ? ev.data.steps.map((x: unknown) => (typeof x === "string" ? x : String((x as any)?.text ?? (x as any)?.title ?? ""))).filter(Boolean)
     : []
   const summary =
-    `${l.botName} needs you: ${reason}` +
-    (steps.length ? `\n${steps.map((t, i) => `${i + 1}. ${t}`).join("\n")}\nDo these on your Mac, then choose Continue.` : "")
-  const answer = await askButtons(
-    l,
-    HUMAN_PERMISSION,
-    `human:${ev.data.run_id}`,
-    summary,
-    [
-      { reply: "once", label: "Continue" },
-      { reply: "reject", label: "Stop" },
-    ],
-    { kind: "human", reason, computer: computerId, live_view: true, ...(steps.length ? { human_kind: "safari_profile", steps } : {}) },
-  )
-  if (answer === "nobody") return
-  // Continue and Stop both release the waiting call; Stop then ends it.
-  await l.executor.humanDone?.(computerId, l.ctx.abort).catch(() => false)
+    `${app || l.botName} needs you: ${reason}` +
+    (steps.length ? `\n${steps.map((t, i) => `${i + 1}. ${t}`).join("\n")}\nDo these on your Mac, then choose ${done}.` : "") +
+    // A terminal cannot show the picture; say where it is.
+    (askId && ev.data.picture === true ? `\nTo see ${app || "it"} and type into it, open this run in the Allternit app (desktop, web or phone).` : "")
+  const open = askId ? trackAsk(askId, l.ctx.sessionID) : undefined
+  let answer: Awaited<ReturnType<typeof askButtons>>
+  try {
+    answer = await askButtons(
+      l,
+      HUMAN_PERMISSION,
+      `human:${ev.data.run_id}`,
+      summary,
+      [
+        { reply: "once", label: done },
+        { reply: "reject", label: "Stop" },
+      ],
+      {
+        kind: "human",
+        reason,
+        computer: computerId,
+        live_view: true,
+        ...(askId ? { ask_id: askId, ...(app ? { app } : {}) } : {}),
+        ...(steps.length ? { human_kind: "safari_profile", steps } : {}),
+      },
+    )
+  } finally {
+    open?.release()
+  }
+  // Closed elsewhere: there is nothing left to answer.
+  if (answer === "nobody" || open?.closed) return
+  // Done and Stop both release the waiting call; Stop then ends it.
+  // With `ask_id`, a 409 (already answered) changes nothing on the server: no other ask is completed.
+  await l.executor.humanDone?.(computerId, l.ctx.abort, askId).catch(() => false)
   if (answer.reply === "reject") l.stop(stopped("The person stopped the run at a human hand-off."))
 }
 
