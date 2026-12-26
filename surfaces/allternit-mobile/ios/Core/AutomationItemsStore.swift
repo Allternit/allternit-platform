@@ -95,6 +95,7 @@ final class AutomationItemsStore: ObservableObject {
     }
 
     private func settle() {
+        TaskNames.remember(definitions.mapValues(\.name))
         tappedEnabled = tappedEnabled.filter { busy.contains($0.key) }
         phase = .ready
     }
@@ -281,6 +282,33 @@ final class AutomationItemsStore: ObservableObject {
 
     func move(_ flowId: String, cron: String, timezone: String) async {
         await edit(flowId) { $0.with(cron: cron, timezone: timezone) }
+    }
+
+    /// The editor's save. Throws `FlowFailure.stale` when the version it read is old.
+    func save(_ definition: FlowDefinition) async throws -> FlowDefinition {
+        let saved = definition.id.isEmpty ? try await client.create(definition, api) : try await client.save(definition, api)
+        definitions[saved.id] = saved
+        await load()
+        return saved
+    }
+
+    func delete(_ definition: FlowDefinition) async throws {
+        try await client.delete(definition.id, version: definition.version, api)
+        definitions[definition.id] = nil
+        await load()
+    }
+
+    /// The answer to a run's question, or whether a lost send went out. Nil when it worked.
+    func answer(_ request: AutomationReviewRequest, yes: Bool, note: String?) async -> String? {
+        do {
+            let run = request.reason == "result_unknown"
+                ? try await client.resolveUnknown(request.runId, step: request.stepId, wentOut: yes)
+                : try await client.answer(request.runId, step: request.stepId, yes: yes, note: note)
+            runs[run.id] = runs[run.id]?.updated(with: run) ?? run
+            return nil
+        } catch {
+            return Self.message(error)
+        }
     }
 
     /// Changes the version the server has now, so only this field moves.

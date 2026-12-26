@@ -33,9 +33,9 @@ private struct RoundIcon: View {
 }
 
 /// The wide button at the foot of a task and a run.
-private struct FlowFootButton: View {
+struct FlowFootButton: View {
     let title: String
-    let icon: String
+    let icon: String?
     var strong = true
     var busy = false
     let action: () -> Void
@@ -46,7 +46,7 @@ private struct FlowFootButton: View {
             action()
         } label: {
             HStack(spacing: 8) {
-                if busy { ProgressView().controlSize(.small).tint(Color(strong ? "BgPrimary" : "TextPrimary")) } else { Image(systemName: icon) }
+                if busy { ProgressView().controlSize(.small).tint(Color(strong ? "BgPrimary" : "TextPrimary")) } else if let icon { Image(systemName: icon) }
                 Text(title)
             }
             .font(.system(.callout, weight: .semibold))
@@ -125,7 +125,10 @@ struct AutomationFlowSheet: View {
                         }
                     })
                 case .review(let request):
-                    AutomationReviewScreen(request: request)
+                    AutomationReviewScreen(store: store, request: request) {
+                        if path.last == .review(request) { path.removeLast() }
+                        Task { _ = await store.loadRun(request.runId) }
+                    }
                 }
             }
         }

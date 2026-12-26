@@ -11,23 +11,26 @@ struct AutomationReviewRequest: Identifiable, Hashable {
     var id: String { "\(runId)/\(stepId)" }
 }
 
-/// STEP I1b CONNECTS HERE. The run view's Review button opens this screen and
-/// nothing else in the app does. I1b replaces the body with the full review:
-/// every recipient and text, then Approve or Reject (contract section 6).
-/// Until then it says where to answer; it can't approve anything.
+/// What the Review button of a run opens: the full review of an approval, or a
+/// question with its answers.
 struct AutomationReviewScreen: View {
+    @ObservedObject var store: AutomationItemsStore
     let request: AutomationReviewRequest
+    let done: () -> Void
 
     var body: some View {
-        ScrollView {
-            FriendlyStateView(
-                icon: "hand.raised",
-                title: "Answer this on your computer",
-                message: "\(request.message) Open Allternit on your computer to read all of it before you answer."
-            )
+        if request.reason != "approval" {
+            AutomationQuestionView(store: store, request: request, done: done)
+        } else if let id = request.approvalId {
+            AutomationApprovalView(approvalId: id, done: done)
+        } else {
+            ScrollView {
+                FriendlyStateView(icon: "hand.raised", title: "Couldn't find what this asks",
+                                  message: "Go back and pull down to load the run again.")
+            }
+            .navigationTitle("Review")
+            .navigationBarTitleDisplayMode(.inline)
+            .background(Color("BgPrimary"))
         }
-        .navigationTitle("Review")
-        .navigationBarTitleDisplayMode(.inline)
-        .background(Color("BgPrimary"))
     }
 }

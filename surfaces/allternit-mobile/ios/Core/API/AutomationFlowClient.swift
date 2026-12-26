@@ -9,6 +9,10 @@ enum FlowFailure: Error, Equatable, Sendable {
     /// The answer was lost, so the call may have gone through.
     case lostAnswer(String)
     case refused(code: String, message: String)
+    /// The task was changed somewhere else since it was read.
+    case stale(FlowDefinition)
+    /// What the server found wrong, step by step.
+    case problems([FlowProblem], message: String)
 
     static let updateComputer = "Update Allternit on your computer"
 
@@ -17,7 +21,8 @@ enum FlowFailure: Error, Equatable, Sendable {
         case .oldVersion: return Self.updateComputer
         case .noComputer: return "Your computer is off. Turn it on and try again."
         case .lostAnswer(let message): return message
-        case .refused(_, let message): return message
+        case .refused(_, let message), .problems(_, let message): return message
+        case .stale: return "This was changed somewhere else since you opened it."
         }
     }
 
@@ -25,6 +30,13 @@ enum FlowFailure: Error, Equatable, Sendable {
         if case .refused(let code, _) = self { return code }
         return nil
     }
+}
+
+/// One thing to fix before a task can be saved. No step: the task itself.
+struct FlowProblem: Equatable, Sendable {
+    let stepId: String?
+    let field: String
+    let message: String
 }
 
 /// The contract's routes. `.computer` goes through `APIClient.shared` (so the
@@ -111,6 +123,61 @@ final class AutomationFlowClient: Sendable {
         let data = try await send(.computer, "POST",
                                   "automation/runs/\(settingsPathSegment(runId))/steps/\(settingsPathSegment(step))/retry")
         return try Self.decode(RunBody.self, data).run
+    }
+
+    // MARK: Approvals (section 6)
+
+    /// The whole approval, read as its review screen opens. This also makes the
+    /// 30-minute jobs for texts from the person's own phone.
+    func openApproval(_ id: String) async throws -> AutomationApproval {
+        try Self.approval(try await send(.computer, "POST", "automation/approvals/\(settingsPathSegment(id))/prepare",
+                                         body: Data("{}".utf8)), id)
+    }
+
+    /// The only way this app answers an approval. `shown` is what was on
+    /// screen: its hash goes along, so words that changed since are refused.
+    func decide(_ shown: AutomationApproval, _ decision: String, note: String? = nil) async throws -> AutomationApproval {
+        var body = ["decision": decision, "hash": shown.hash]
+        if let note { body["note"] = note }
+        return try Self.approval(try await send(.computer, "POST", "automation/approvals/\(settingsPathSegment(shown.id))/decision",
+                                                body: try JSONEncoder().encode(body)), shown.id)
+    }
+
+    private static func approval(_ data: Data, _ id: String) throws -> AutomationApproval {
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard let approval = AutomationApproval(object?["approval"]), approval.id == id else {
+            throw FlowFailure.refused(code: "unreadable", message: "This app can't show everything in it. Update Allternit, or open it on your computer.")
+        }
+        return approval
+    }
+
+    /// A question of the run, never an approval.
+    func answer(_ runId: String, step: String, yes: Bool, note: String?) async throws -> FlowRun {
+        var body = ["answer": yes ? "yes" : "no"]
+        if let note, !note.isEmpty { body["note"] = note }
+        let data = try await send(.computer, "POST",
+                                  "automation/runs/\(settingsPathSegment(runId))/steps/\(settingsPathSegment(step))/answer",
+                                  body: try JSONEncoder().encode(body))
+        return try Self.decode(RunBody.self, data).run
+    }
+
+    func resolveUnknown(_ runId: String, step: String, wentOut: Bool) async throws -> FlowRun {
+        let data = try await send(.computer, "POST",
+                                  "automation/runs/\(settingsPathSegment(runId))/steps/\(settingsPathSegment(step))/resolve-unknown",
+                                  body: try JSONEncoder().encode(["wentOut": wentOut]))
+        return try Self.decode(RunBody.self, data).run
+    }
+
+    // MARK: Creating and removing
+
+    func create(_ definition: FlowDefinition, _ place: Place) async throws -> FlowDefinition {
+        struct Body: Codable { let definition: FlowDefinition }
+        let data = try await send(place, "POST", Self.root(place), body: try JSONEncoder().encode(Body(definition: definition)))
+        return try Self.decode(Body.self, data).definition
+    }
+
+    func delete(_ id: String, version: Int, _ place: Place) async throws {
+        _ = try await send(place, "DELETE", "\(Self.root(place))/\(settingsPathSegment(id))?version=\(version)")
     }
 
     // MARK: Live events (section 11)
@@ -252,6 +319,17 @@ final class AutomationFlowClient: Sendable {
         guard let code else {
             if status == 404 || status == 405 { return .oldVersion }
             return status >= 500 ? .lostAnswer(message) : .refused(code: status == 401 ? "unauthorized" : "", message: message)
+        }
+        let details = nested?["details"] as? [String: Any]
+        if code == "stale_version", let current = details?["current"], JSONSerialization.isValidJSONObject(current),
+           let raw = try? JSONSerialization.data(withJSONObject: current),
+           let definition = try? JSONDecoder().decode(FlowDefinition.self, from: raw) {
+            return .stale(definition)
+        }
+        if let list = details?["problems"] as? [[String: Any]], !list.isEmpty {
+            return .problems(list.map {
+                FlowProblem(stepId: $0["stepId"] as? String, field: $0["field"] as? String ?? "", message: $0["message"] as? String ?? message)
+            }, message: message)
         }
         // Both mean "it may have started": the same key is safe to send again.
         return code == "computer_timeout" || code == "internal" ? .lostAnswer(message) : .refused(code: code, message: message)
