@@ -55,8 +55,8 @@ impl Bench {
 // ─── iPhone ────────────────────────────────────────────────────────────────
 
 /// Only one test at a time holds this account's phone.
-static ONE_PHONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-const PHONE: &str = "7d0f4c1e-0b5a-4f57-9a3e-2f1b8c6d5e40";
+pub(super) static ONE_PHONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) const PHONE: &str = "7d0f4c1e-0b5a-4f57-9a3e-2f1b8c6d5e40";
 
 struct Phone {
     /// Every shortcut it was told to run.

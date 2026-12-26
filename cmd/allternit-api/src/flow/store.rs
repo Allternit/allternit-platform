@@ -1025,6 +1025,15 @@ pub fn lose_sending(tx: &Transaction<'_>, run_id: &str, step_id: &str) -> Result
     Ok(rows > 0)
 }
 
+/// Whether something of this run is going out or going on.
+pub fn has_sending(tx: &Transaction<'_>, run_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_effects WHERE run_id = ?1 AND state = 'sending')",
+        [run_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// The same for runs that ended while something was going out. For the engine's restart only.
 pub fn lose_ended_sending(db: &DbHandle) -> Result<()> {
     db.connect()?.execute(

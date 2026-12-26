@@ -165,6 +165,9 @@ pub trait Driver: Send + Sync + 'static {
     async fn collect(&self, job: &Job, step: &BotStep, session_id: &str) -> Collected;
     /// End a session whose step was stopped.
     async fn abort(&self, owner: &str, session_id: &str);
+    /// The run ended, or its step ran out of time, while something approved was going on: end a
+    /// call and write down how each of them really ended.
+    async fn left_going(&self, _owner: &str, _run_id: &str) {}
 
     // Later steps. The real driver passes these on to effects.rs, phone.rs, iphone.rs, replay.rs
     // and plan.rs. Until it does, each says honestly that it can't.
@@ -242,6 +245,8 @@ struct Halt {
 struct Moves {
     halt: Vec<Halt>,
     launch: Vec<Launch>,
+    /// Something approved is still going on and nobody waits for it any more.
+    left_going: bool,
 }
 
 /// A claimed step either ends on the spot or needs work done.
@@ -642,6 +647,7 @@ impl Engine {
         }
         if Utc::now() >= deadline(&w.def.steps[i], &w.steps[i]) {
             // Something handed over and never heard of again, like a call, did not simply fail.
+            m.left_going |= store::has_sending(tx, &w.run.id)?;
             if store::lose_sending(tx, &w.run.id, &w.steps[i].step_id)? {
                 return self.apply(tx, w, i, Outcome::Unknown, m);
             }
@@ -905,6 +911,7 @@ impl Engine {
         }
         // Nothing lined up in this same change may start any more.
         m.launch.clear();
+        m.left_going |= store::has_sending(tx, &w.run.id)?;
         let now = store::stamp(Utc::now());
         w.run.state = state;
         w.run.needs_you = None;
@@ -934,6 +941,11 @@ impl Engine {
                 let (driver, owner) = (self.driver.clone(), owner.to_string());
                 tokio::spawn(async move { driver.abort(&owner, &session).await });
             }
+        }
+        if moves.left_going {
+            let driver = self.driver.clone();
+            let (owner, run_id) = (owner.to_string(), run_id.to_string());
+            tokio::spawn(async move { driver.left_going(&owner, &run_id).await });
         }
         for launch in moves.launch {
             let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -1619,6 +1631,13 @@ impl From<Missing> for Outcome {
             retryable: true,
         }
     }
+}
+
+/// The goes of a step that has run, as it was filled in then.
+pub(super) fn goes_of(w: &Work, step_id: &str) -> Result<Vec<Item>> {
+    let step = w.def.step(step_id);
+    let step = step.ok_or_else(|| FlowError::new("internal"))?;
+    expand(&step.kind, &context(w)).map_err(|_| FlowError::new("bad_reference"))
 }
 
 /// Every go at a step: one, or one per `forEach` item.

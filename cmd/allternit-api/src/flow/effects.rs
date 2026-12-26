@@ -280,6 +280,11 @@ pub async fn send(state: &Arc<AppState>, job: &Job, items: &[Item], each: bool) 
             Sent::Sent { .. } | Sent::Failed { .. } => {}
             Sent::Unknown => return Ok(Outcome::Unknown),
             Sent::Going { check_after, .. } => {
+                // The run was stopped while this was handed over, so nothing looks at it again.
+                if has_ended(db, &job.run_id)? {
+                    phone::see_out(state, &job.owner, &job.run_id).await;
+                    return Ok(Outcome::failed("step_failed", false));
+                }
                 return Ok(match go.kind {
                     "call" => waiting("call", "On a call.", check_after),
                     _ => waiting("event", "Your phone is sending this.", check_after),
@@ -350,6 +355,14 @@ fn expire(db: &DbHandle, job: &Job) -> Result<bool> {
         params![job.run_id, job.step_id, store::stamp(Utc::now())],
     )?;
     Ok(rows > 0)
+}
+
+fn has_ended(db: &DbHandle, run_id: &str) -> Result<bool> {
+    Ok(db.connect()?.query_row(
+        "SELECT ended_at IS NOT NULL FROM flow_runs WHERE id = ?1",
+        [run_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Call off what this step has not sent. `why` is kept with each one.

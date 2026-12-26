@@ -1151,6 +1151,10 @@ impl Driver for RealDriver {
         stop_turn(&self.state.db, session_id).await;
     }
 
+    async fn left_going(&self, owner: &str, run_id: &str) {
+        phone::see_out(&self.state, owner, run_id).await;
+    }
+
     async fn request_approval(&self, job: &Job, covered: &[Covered]) -> Result<Outcome> {
         approvals::request_approval(&self.state, job, covered).await
     }

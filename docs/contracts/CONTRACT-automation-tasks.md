@@ -534,9 +534,10 @@ A runtime without this feature answers `GET /api/v1/automation/items` with 404 o
 
 ## 17. To confirm
 
-- TO CONFIRM (owner step B4): for bot-number calls the `room` returned by `/phone/calls/outbound` equals the `callId` in `call.ended` (`phone_outbound.rs` assumes it), and one real unanswered call reports `no_answer`.
-- TO CONFIRM (owner step B4): how allternit-api sends the `hangup` control for a call it placed.
-- TO CONFIRM (owner step B4): own-Android texts go through the same `phone-messages` jobs as iPhone.
+- Settled (step B4): the `room` returned by `/phone/calls/outbound` is not the `callId`. cloud-api makes the `callId` when the line comes up; allternit-api finds it through its `voice_calls` row, which holds both. Still TO CONFIRM: that one real unanswered call reports `no_answer`.
+- Settled (step B4): `hangup` goes to cloud-api `POST /api/v1/voice/calls/:callId/control` with this computer's own device token. cloud-api takes that token for `hangup` only, and only for a call of that computer.
+- Settled (step B4): `no_consent`, `opted_out` and `sms_not_active` are checked before asking with cloud-api `POST /api/v1/phone/numbers/:id/check` `{to, channel: "sms"|"call"}` → `{ok: true}` or 403 with the send route's own `error`. It sends nothing and the send checks again.
+- TO CONFIRM (owners: iPhone and Android lanes): own-phone texts. allternit-api calls `device.messages.send.execute` as in CONTRACT-native-bridge, with principal `workflow:<automationId>`. For a typed number it adds `to` (E.164) and `conversation_id` is `tel:<to>`, which `payload_hash` covers; the phone must accept that without a shared chat, and answer `device.messages.read` for the same `conversation_id` when a step waits for a reply. Android has no `device.messages.*` handler yet.
 - TO CONFIRM (owner step G1): terminal person proof (section 15).
 - Settled (step B7): `device` on cloud-api is the paired computer's existing signed request, `x-allternit-runtime-id`, `-ts`, `-sig` (HMAC over method, path without query, and body; 300 s window), the scheme of `/api/v1/account-projects`. allternit-api sends `relay_auth::signed_headers` plus its runtime id. Owner and runtime id come from the `runtime_devices` row that verified the signature, never from the body.
 - TO CONFIRM (owner step B9): the provider ids for a vendor's own program on the computer.
@@ -555,6 +556,9 @@ A runtime without this feature answers `GET /api/v1/automation/items` with 404 o
 8. A machine answering gets the worker's existing short message; no per-step voicemail setting.
 9. Second call try is 2 minutes after the first.
 10. `declined` is reserved and not produced today.
-11. Third-party app `send` intents on iPhone are allowed but ask every time; only the four built-in send actions are refused.
-12. Siri/Shortcuts and iPhone automations share one client source (`shortcuts`); the definition's start decides the label.
-13. Manual run is always available, so `ask` is only the "no automatic start" case.
+11. A `wait` for replies ends when everyone who was texted has answered, or when its time is up. `replied` is true when at least one has. Whoever the text did not reach is in neither list. Without a `forEach`, `unreplied[]` holds `{to}`.
+12. Own phone: the phone paired last on that platform sends. If another one is paired after the question, the yes no longer fits (`approval_changed`).
+13. A text the phone passed on (`submitted_to_os`: the person tapped Send, or the shortcut reported it) counts as `sent`.
+14. Third-party app `send` intents on iPhone are allowed but ask every time; only the four built-in send actions are refused.
+15. Siri/Shortcuts and iPhone automations share one client source (`shortcuts`); the definition's start decides the label.
+16. Manual run is always available, so `ask` is only the "no automatic start" case.
