@@ -1219,7 +1219,7 @@ struct VaultBot: Decodable, Identifiable, Equatable, Sendable {
     var isBeforeRules: Bool { ruleSource == "before_rules" }
     /// nil while the bot has no rule of its own to show as picked.
     var current: VaultRule? { isBeforeRules ? nil : (rule.flatMap(VaultRule.init(rawValue:)) ?? .ask) }
-    var label: String { current?.label ?? "Set before rules" }
+    var label: String { current?.label ?? "No rule yet" }
 
     /// The second line under the bot's name.
     var note: String? {
@@ -1535,23 +1535,27 @@ struct VaultSettingsPage: View {
 
     var body: some View {
         PhoneSettingsPage(title: "Vault") {
-            SettingsDescription(text: "Logins and keys your bots can use. A saved password or key is never shown again. This list belongs to the computer you have selected.")
-            switch load {
-            case .loading:
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityLabel("Loading your vault")
-            case .signedOut:
-                state("Sign in to see your vault", "Logins and keys are saved to your account on your computer.")
-            case .noComputer:
-                state("No computer connected", "Logins and keys are saved on a computer. Connect one to add them.",
-                      action: openPage.map { open in ("Open Computers", { open(.computers) }) })
-            case .oldComputer:
-                state("Update this computer", "The selected computer's Allternit doesn't have Vault yet. Update it, then try again.",
-                      action: ("Try again", { retry() }))
-            case .failed(let message):
-                state("Couldn't load your vault", message, action: ("Try again", { retry() }))
-            case .ready(let items):
-                list(items)
+            // The scroll view already insets by 14: 16 from the screen edge, like Devices.
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsDescription(text: "Logins and keys your bots can use. A saved password or key is never shown again. This list belongs to the computer you have selected.")
+                switch load {
+                case .loading:
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityLabel("Loading your vault")
+                case .signedOut:
+                    state("Sign in to see your vault", "Logins and keys are saved to your account on your computer.")
+                case .noComputer:
+                    state("No computer connected", "Logins and keys are saved on a computer. Connect one to add them.",
+                          action: openPage.map { open in ("Open Computers", { open(.computers) }) })
+                case .oldComputer:
+                    state("Update this computer", "The selected computer's Allternit doesn't have Vault yet. Update it, then try again.",
+                          action: ("Try again", { retry() }))
+                case .failed(let message):
+                    state("Couldn't load your vault", message, action: ("Try again", { retry() }))
+                case .ready(let items):
+                    list(items)
+                }
             }
+            .padding(.horizontal, -14)
         }
         .task { await reload() }
         .sheet(item: $opened) { target in
@@ -1591,6 +1595,7 @@ struct VaultSettingsPage: View {
                 }
                 .buttonStyle(SettingsQuietButtonStyle())
                 .accessibilityLabel(tab == .key ? "Add a key" : "Add a login")
+                .padding(.bottom, 12)
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                 if index > 0 { PhoneCardDivider() }
@@ -1625,6 +1630,7 @@ struct VaultSettingsPage: View {
                 }
                 PhoneRowChevron()
             }
+            .padding(.vertical, 8)
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }
