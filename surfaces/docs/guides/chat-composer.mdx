@@ -170,6 +170,14 @@ Tap the mic in the text box. A panel opens above the box with a thin live line t
 
 After **Stop**, an **Undo dictation** pill shows for a few seconds. Tap it to restore the draft you had before. It goes away on send. The live line asks for no new permission: if the mic is not already allowed, the line stays flat and calm. Dictation does not rewrite your words.
 
+## Point at something on screen
+
+In Allternit Desktop, the message box that opens from Gizzi (the HUD) has a box button. Press it, then click a thing on your screen or drag a box around it. Each mark shows as a numbered chip you can remove. Nothing is sent until you press Send. See [Point and ask](/surfaces/desktop#point-and-ask) for the keys, permissions and what is never read.
+
+The web app, the phone layout and the m.allternit.com app have no box button, because a web page can't see other apps. A chat with marks opens there with the marks as ordinary attachments. Not in a release yet.
+
+For developers: the button shows only when `window.allternit.point` exists. Each mark is one attachment with the id `point-<id>`, cleared on send.
+
 ## Follow-up pills
 
 When a reply ends with a next step, one to three pills sit under the newest reply, on the right. Tap one and it floats up and sends. The pills are hidden while the reply is still coming in and on older replies. **They show only when the reply includes follow-ups.** On iPhone they come from a closing "Next step:" line, and Android does not show them. A pill that fails to send comes back with a short message.

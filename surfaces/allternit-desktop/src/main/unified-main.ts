@@ -13,7 +13,7 @@ import { setLinuxAutostart, isLinuxAutostartEnabled, launchedHidden } from './li
 import { macLaunchedAtLogin } from './platform-macos.js';
 import { noteShortcutResult } from './shortcut-notice.js';
 import { warnIfNoKeyring } from './keyring-notice.js';
-import { app, shell, BrowserWindow, desktopCapturer, ipcMain, nativeTheme, Notification, powerMonitor, session, Tray, webContents, Menu, dialog, globalShortcut, screen, protocol, nativeImage, type WebContents } from 'electron';
+import { app, shell, BrowserWindow, desktopCapturer, ipcMain, nativeTheme, Notification, powerMonitor, session, Tray, webContents, Menu, dialog, globalShortcut, screen, systemPreferences, protocol, nativeImage, type WebContents } from 'electron';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openPrivacySettings as openPrivacySettingsHelper, messagesAccessHint as messagesAccessHintHelper } from './messages-permissions.js';
 import { dirname, join, resolve, basename } from 'node:path';
@@ -23,7 +23,7 @@ import { installSocketQosGuard } from './socket-qos.js';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import * as os from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { runAciImage, cancelAciImage, teardownAciImages, showAciImageBrowser, readAciImageArtifact } from './aci-image.js';
 import { createMotionRender } from './motion-render.js';
 import Store from 'electron-store';
@@ -33,11 +33,14 @@ import { passAppImageSandboxGate } from './appimage-sandbox.js';
 import fixPath from 'fix-path';
 import { installDesktopCompanion } from './desktop-companion.js';
 import type { SystemTab } from './system-summary.js';
-import { offerCarryContext, readBotCarryContext, type BotCarryContext } from './bot-carry-context.js';
+import { captureWindow, offerCarryContext, type BotCarryContext } from './bot-carry-context.js';
+import { startDockWatcher } from './dock-spot.js';
+import { installPointOverlay, pointableWindows, windowAccess } from './point-overlay.js';
+import type { LookWindow } from './pet-look.js';
 import { driverCall } from './driver-rpc.js';
 import {
   HUD_MAX_HEIGHT, HUD_MAX_WIDTH, HUD_MIN_HEIGHT, HUD_MIN_WIDTH,
-  applyHudBounds, clampHudBounds, debounce, defaultHudBounds, hudBoundsForDisplay, keepHudReachable,
+  applyHudBounds, clampHudBounds, debounce, defaultHudBounds, hudBoundsForDisplay, hudBoundsFromPet, hudBoundsNearRect, keepHudReachable,
   mergeHudBounds, parseHudBoundsByDisplay, resizeHudFromBottom, type HudBoundsByDisplay, type HudRect,
 } from './hud-geometry.js';
 import { cursorPointInWindow } from './hud-cursor.js';
@@ -115,7 +118,7 @@ import { createStartupWindow } from './startup-window.js';
 import { notebookManager } from './notebook-manager.js';
 import { voiceManager } from './voice-manager.js';
 import { installTeachRecorder, registerTeachHotkey, abortTeach } from './teach-recorder.js';
-import { createIslandHotkey, createLiveTypeToggle, type IslandHotkeyStatus } from './island-hotkey.js';
+import { createGlobalHotkey, createHotkeyClaims, createIslandHotkey, createLiveTypeToggle, migrateIslandDefault, type HotkeyDeps, type HotkeyStatus, type IslandHotkeyStatus } from './island-hotkey.js';
 import { installLiveNative } from './live-native.js';
 import { createIslandBarWindow, isIslandBarDeepLink, islandBarDeepLinkQuery } from './island-bar-window.js';
 import { clampControlBadge, controlTrayTitle, controlTrayTooltip, createControlTrayWindow, parseOpenControl, type OpenControlDetail } from './control-tray-window.js';
@@ -480,6 +483,8 @@ let officeWindow: BrowserWindow | null = null;
 let botsWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
 let annotationWindow: BrowserWindow | null = null;
+/** Startup has reached the global shortcuts (and the Island key has been migrated). */
+let gizziHotkeyReady = false;
 let remoteControlWindow: BrowserWindow | null = null;
 /** Active session id reported by the HUD renderer for app-window handoff. */
 let hudSessionId: string | null = null;
@@ -886,6 +891,12 @@ interface StoreSchema {
   islandBarShortcut?: string;
   /** The picked Island bar key the "pick your shortcut" notice was shown for (island-hotkey.ts). */
   islandBarNoticeShownFor?: string;
+  /** Settings → Shortcuts: the Call Gizzi key. Unset = the default. */
+  gizziShortcut?: string;
+  /** The picked Call Gizzi key the "pick your shortcut" notice was shown for. */
+  gizziNoticeShownFor?: string;
+  /** The one-time move of the Island bar's default key has run (migrateIslandDefault). */
+  shortcutDefaultsV2?: boolean;
   theme: 'light' | 'dark' | 'system';
   backend: {
     mode: 'bundled' | 'remote' | 'development';
@@ -974,14 +985,34 @@ function openExternalLink(url: string): void {
 // Main Window
 // ============================================================================
 
+/** Read another app's window through the bundled Allternit Driver. Rejects when it is not running. */
+const companionDriver = (method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> => {
+  const endpoint = computerUseDriverManager.getAllternitDriverEndpoint();
+  return endpoint ? driverCall(endpoint, method, params, timeoutMs) : Promise.reject(new Error('The Allternit Driver is not running.'));
+};
+
 const desktopCompanion = installDesktopCompanion({
   origin: () => activePlatformUrl,
   main: () => mainWindow,
   preload: join(__dirname, '../preload/index.js'),
   showMain: () => showOrReopenMainWindow(),
-  openHud: (agentId, anchor) => openHudForCompanion(agentId, anchor),
-  onPetLanded: (petBounds) => { void sendBotCarryContext(petBounds); },
+  openHud: (agentId, pet, toggle) => openHudForCompanion(agentId, pet, toggle),
+  onPetLanded: (petBounds) => { petDrop = null; void sendBotCarryContext(windowUnder(petBounds)); },
+  onPetDropped: (petBounds) => { petDrop = petBounds ? windowUnder(petBounds) : null; },
+  // Where our Dock icon is (dock-spot.ts). A missing helper or permission just means no reading.
+  dock: isMac && osHostPlan.companionWindow ? (onReading) => startDockWatcher({
+    spawn,
+    ...(app.isPackaged
+      ? { binary: join(process.resourcesPath, 'native', 'dock-spot', 'DockSpot') }
+      : { binary: join(app.getPath('userData'), 'dock-spot', 'DockSpot'), source: join(__dirname, '..', '..', 'native', 'dock-spot', 'DockSpot.swift') }),
+    // Allternit.app/Contents/MacOS/<executable>
+    bundlePath: resolve(process.execPath, '..', '..', '..'),
+    onReading,
+    log: (message) => log.debug(message),
+  }) : undefined,
   onSystem: () => { void updateTrayMenu(); },
+  // Call Gizzi works only while there is a Gizzi to call.
+  onChange: () => syncGizziHotkey(),
   openSystem: (tab) => openSystemDrawer(tab),
   closeHud: () => hideHudWindow(),
   // Pet offers: the pet reads other apps' windows through the bundled
@@ -993,22 +1024,20 @@ const desktopCompanion = installDesktopCompanion({
       return list.filter((w) => w.pid !== process.pid)
         .map((w) => ({ app: w.app, appId: '', pid: w.pid, id: w.id, title: w.title, bounds: w.bounds }));
     },
-    driver: (method, params) => {
-      const endpoint = computerUseDriverManager.getAllternitDriverEndpoint();
-      return endpoint ? driverCall(endpoint, method, params) : Promise.reject(new Error('The Allternit Driver is not running.'));
-    },
+    driver: (method, params) => companionDriver(method, params),
     // Agent cursors are up on any display while a computer-use run drives this computer.
     computerUseActive: () => agentCursorWindow.anyVisible(),
   },
   acceptOffer: (offer) => {
+    petDrop = null;
     botCarryContext = offerCarryContext(offer);
     if (isHudAlive()) hudWindow!.webContents.send('shell:hud:carry-context', botCarryContext);
   },
   requestAccessibility: () => { void presentGuide('accessibility').catch((err) => log.warn('[Main] accessibility prompt failed', err)); },
-  moveHudWithPet: (dx, dy) => {
-    if (hudCompanionAgentId === undefined || !hudWindow || hudWindow.isDestroyed() || !hudWindow.isVisible()) return false;
-    const bounds = hudWindow.getBounds();
-    hudWindow.setPosition(bounds.x + dx, bounds.y + dy);
+  moveHudWithPet: (petBounds) => {
+    if (hudCompanionAgentId === undefined || !isHudAlive() || !hudWindow!.isVisible()) return false;
+    // A box the person moved, or that belongs to a mark, stays where it is.
+    if (hudAnchor?.on === 'pet' && !hudAnchor.moved) anchorHud('pet', petBounds);
     return true;
   },
 });
@@ -1159,6 +1188,9 @@ function keepHiddenWhileInBackground<T extends BrowserWindow>(win: T): T {
 function enterBackgroundMode(): void {
   if (backgroundMode) return;
   backgroundMode = true;
+  // First: a window that is only hidden here would come back over the desktop later.
+  pointOverlay.abort('background mode');
+  syncGizziHotkey();
   log.info('[Background] Quit: windows closed; backends and the cloud relay keep running (reachable from other devices)');
   const mainWindows = new Set<BrowserWindow>(listMainWindows().map((entry) => entry.window));
   hiddenForBackground = [];
@@ -1186,6 +1218,7 @@ function leaveBackgroundMode(): void {
     if (!win.isDestroyed()) win.showInactive();
   }
   hiddenForBackground = [];
+  syncGizziHotkey();
   desktopCompanion.start(); // the pet, if it is on and was never made (hidden login start)
   void updateTrayMenu();
 }
@@ -2123,6 +2156,7 @@ async function initializeBundledMode(): Promise<void> {
     mainWindow.webContents.on('did-finish-load', () => {
       if (mainWindow && !isPrePairingPage(mainWindow.webContents.getURL())) workspaceLoadFailed = false;
       prewarmHudWindowSoon();
+      pointOverlay.prewarm();
       prewarmControlTraySoon();
       mainWindowLoaded = true;
       log.info('[Main] Window finished loading');
@@ -2827,6 +2861,8 @@ registerPresenceIpc(ipcMain, (event) => Boolean(
 ));
 
 async function updateTrayMenu(): Promise<void> {
+  // Runs every 10 s and on every change of account, so a sign-in turns the key on here.
+  syncGizziHotkey();
   if (!tray) return;
 
   const backend = store.get('backend');
@@ -3665,8 +3701,19 @@ app.whenReady().then(async () => {
   // Global hotkey: ⌘/Ctrl+Shift+R → toggle Teach recording (+ floating record bar)
   registerTeachHotkey();
 
-  // Global hotkey: ⌥Space / Alt+Space → Island bar (flag bar.island; island-hotkey.ts).
+  // Global hotkeys, both changeable in Settings (island-hotkey.ts):
+  // ⌥Space / Alt+Space → Call Gizzi (signed in, pet on); ⌥⇧Space / Alt+Shift+Space → Island bar (flag bar.island).
+  // Whoever used the Island bar on ⌥Space before Gizzi got that key keeps it.
+  const keepIslandKey = migrateIslandDefault({
+    migrated: store.get('shortcutDefaultsV2') === true,
+    barIslandOn: featureFlagManager.get<boolean>('bar.island') === true,
+    saved: store.get('islandBarShortcut'),
+  });
+  if (keepIslandKey) store.set('islandBarShortcut', keepIslandKey);
+  store.set('shortcutDefaultsV2', true);
   syncIslandBarWithFlag();
+  gizziHotkeyReady = true;
+  syncGizziHotkey();
 
   // Fallback global hotkey for users who expect the earlier Alt+Shift+H binding.
   const hudHotkeyFallbackRegistered = globalShortcut.register(HUD_HOTKEY_FALLBACK, onHudHotkey);
@@ -4638,12 +4685,53 @@ function hudBoundsAtCursor(): HudRect {
   return hudBoundsForDisplay(display.workArea, loadHudBoundsByDisplay()[String(display.id)]);
 }
 
+/**
+ * The box was opened from the pet or a mark and sits there until it closes.
+ * That spot is never saved: the person's own spot stays theirs.
+ */
+let hudAnchor: {
+  on: 'pet' | 'mark';
+  grow: 'up' | 'down';
+  top: number;
+  /** The person dragged the box: it no longer follows, and grows from the bottom as ever. */
+  moved: boolean;
+  /** The person changed the width: the new size is kept, the saved spot is not touched. */
+  resized: boolean;
+} | null = null;
+
 const persistHudBounds = debounce(() => {
-  if (!isHudAlive()) return;
+  if (!isHudAlive() || (hudAnchor && !hudAnchor.resized)) return;
   const bounds = hudWindow!.getBounds();
   const display = screen.getDisplayMatching(bounds);
-  store.set('hudBounds', { ...loadHudBoundsByDisplay(), [String(display.id)]: bounds });
+  const all = loadHudBoundsByDisplay();
+  const key = String(display.id);
+  if (hudAnchor) {
+    const own = hudBoundsForDisplay(display.workArea, all[key]);
+    store.set('hudBounds', { ...all, [key]: clampHudBounds({ x: own.x, y: own.y + own.height - bounds.height, width: bounds.width, height: bounds.height }, display.workArea) });
+  } else {
+    store.set('hudBounds', { ...all, [key]: bounds });
+  }
 }, 400);
+
+/** Put the box beside the pet or a mark. Wayland places windows itself. */
+function anchorHud(on: 'pet' | 'mark', rect: HudRect): void {
+  if (!hudWindowing.clientPlacement) return;
+  const display = screen.getDisplayMatching(rect);
+  const size = isHudAlive() ? hudWindow!.getBounds() : hudBoundsForDisplay(display.workArea, loadHudBoundsByDisplay()[String(display.id)]);
+  // A change of the person's own spot that is still waiting is saved first.
+  if (!hudAnchor) persistHudBounds.flush();
+  const { bounds, grow } = on === 'pet'
+    ? hudBoundsFromPet(rect, size, display.workArea)
+    : hudBoundsNearRect(rect, size, display.workArea, desktopCompanion.enabled() ? desktopCompanion.side() : 0);
+  hudAnchor = { on, grow, top: bounds.y, moved: false, resized: hudAnchor?.resized ?? false };
+  if (isHudAlive()) setHudBounds(bounds);
+  else hudInitialBounds = bounds;
+}
+
+/** A box hanging below the pet or a mark grows downward: its top edge stays put. */
+function growFromAnchor(next: HudRect): HudRect {
+  return hudAnchor && !hudAnchor.moved && hudAnchor.grow === 'down' ? { ...next, y: hudAnchor.top } : next;
+}
 
 function setHudBounds(bounds: HudRect): void {
   if (isHudAlive()) applyHudBounds(hudWindow!, bounds);
@@ -4731,16 +4819,22 @@ function showHudWindow({ place = true }: { place?: boolean } = {}): void {
     log.debug(`[HUD] hotkey→shown ${(performance.now() - hudHotkeyAt).toFixed(1)} ms`);
     hudHotkeyAt = null;
   }
-  if (hudCompanionAgentId !== undefined) desktopCompanion.attachPetToHud(hudWindow!.getBounds());
+  if (hudCompanionAgentId !== undefined) desktopCompanion.attachPetToHud(hudWindow!.getBounds(), hudAnchor?.on === 'mark');
   startHudCursorFeed();
   startHudGameOverlay();
   pushHudState();
 }
 
 function hideHudWindow(): void {
+  pointOverlay.hudHidden();
   if (isHudAlive()) {
     persistHudBounds.flush();
     hudWindow!.hide();
+  }
+  if (hudAnchor) {
+    hudAnchor = null;
+    // Back to the person's own spot, for the next plain open.
+    if (isHudAlive()) setHudBounds(hudBoundsAtCursor());
   }
   hudSuppressBlur = 0;
   hudMoveOrigin = null;
@@ -4756,47 +4850,128 @@ function hudUrl(): string {
 }
 
 /**
- * Open Quick Work for the pet's bot. `anchor` is where a bot carried out of
- * the app was dropped: the HUD opens under it so the pet stays where it landed
- * (attachPetToHud puts the pet at the HUD's top-right corner).
+ * Open Quick Work for the pet's bot, above or below where the pet stands.
+ * `toggle` (a click on the pet) closes it when it is already open. The first
+ * open after a drop attaches the window the pet was dropped on.
  */
-function openHudForCompanion(agentId: string | null, anchor?: Electron.Rectangle): void {
+function openHudForCompanion(agentId: string | null, pet?: Electron.Rectangle, toggle = false): void {
   if (!mayOpenHud(authManager.hasSession())) return;
-  if (!anchor && hudCompanionAgentId === agentId && isHudAlive() && hudWindow!.isVisible()) {
+  if (toggle && hudCompanionAgentId === agentId && isHudAlive() && hudWindow!.isVisible()) {
     hideHudWindow();
     return;
   }
-  const changed = hudCompanionAgentId !== agentId;
-  hudCompanionAgentId = agentId;
-  if (changed) botCarryContext = null;
-  if (changed && isHudAlive()) void hudWindow!.loadURL(hudUrl());
-  if (anchor) placeHudUnderPet(anchor);
-  openHudWindow({ place: !anchor });
+  setHudCompanion(agentId);
+  if (pet) anchorHud('pet', pet);
+  openHudWindow({ place: !hudAnchor });
+  if (toggle && petDrop) {
+    const drop = petDrop;
+    petDrop = null;
+    void sendBotCarryContext(drop);
+  }
 }
 
-function placeHudUnderPet(pet: Electron.Rectangle): void {
-  const area = screen.getDisplayMatching(pet).workArea;
-  const size = isHudAlive() ? hudWindow!.getBounds() : defaultHudBounds(area);
-  const width = Math.min(size.width, area.width);
-  const height = Math.min(size.height, area.height);
-  const bounds = {
-    width, height,
-    x: Math.round(Math.max(area.x, Math.min(pet.x + pet.width + 24 - width, area.x + area.width - width))),
-    y: Math.round(Math.max(area.y, Math.min(pet.y + pet.height - 20, area.y + area.height - height))),
-  };
-  if (isHudAlive()) setHudBounds(bounds);
-  else hudInitialBounds = bounds;
+/** Open the box beside what was just marked; the pet stands beside it. */
+function openHudAtMark(rect: HudRect): void {
+  if (!mayOpenHud(authManager.hasSession())) return;
+  petDrop = null;
+  setHudCompanion(desktopCompanion.agentId());
+  anchorHud('mark', rect);
+  openHudWindow({ place: !hudAnchor });
+}
+
+function setHudCompanion(agentId: string | null): void {
+  if (hudCompanionAgentId === agentId) return;
+  hudCompanionAgentId = agentId;
+  botCarryContext = null;
+  carryRead++;
+  if (isHudAlive()) void hudWindow!.loadURL(hudUrl());
 }
 
 // What the pet is sitting on, for Quick Work (see bot-carry-context.ts). The
 // HUD asks for the latest on load and gets each new one pushed.
 let botCarryContext: BotCarryContext | null = null;
-async function sendBotCarryContext(petBounds: Electron.Rectangle): Promise<void> {
-  const context = await readBotCarryContext(petBounds).catch(() => null);
-  if (!context) return;
-  botCarryContext = context;
-  if (isHudAlive()) hudWindow!.webContents.send('shell:hud:carry-context', context);
+/** The window the pet was dropped on while the box was closed: attached at the next click, once. */
+let petDrop: Promise<LookWindow | null> | null = null;
+
+/** X11 reports physical pixels too; only the point version of the conversion exists there. */
+function x11ToDip(rect: Electron.Rectangle): Electron.Rectangle {
+  const from = screen.screenToDipPoint({ x: rect.x, y: rect.y });
+  const to = screen.screenToDipPoint({ x: rect.x + rect.width, y: rect.y + rect.height });
+  return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
 }
+
+/** Every window front to back, in points. Titles come only with a Screen Recording permission that is already there; never prompts. */
+async function windowsInPoints(): Promise<LookWindow[] | null> {
+  const titles = !isMac || systemPreferences.getMediaAccessStatus('screen') === 'granted';
+  const list = await enumerateWindowsFrontToBack(process.pid, titles).catch(() => null);
+  if (!list || enumerationFailed(list)) return null;
+  return list.map((w) => ({
+    app: w.app, appId: '', pid: w.pid, id: w.id, title: w.title,
+    // Windows reports physical pixels; everything here is in points.
+    bounds: process.platform === 'win32' ? screen.screenToDipRect(null, w.bounds)
+      : process.platform === 'linux' && hudWindowing.clientPlacement ? x11ToDip(w.bounds) : w.bounds,
+  }));
+}
+
+/** The other app's window under the middle of `rect`, or null: the desktop, or a window of our own. */
+async function windowUnder(rect: Electron.Rectangle): Promise<LookWindow | null> {
+  const x = rect.x + rect.width / 2;
+  const y = rect.y + rect.height / 2;
+  const hit = pointableWindows((await windowsInPoints()) ?? [])
+    .find(({ bounds: b }) => x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height);
+  return hit && hit.pid !== process.pid ? hit : null;
+}
+
+let carryRead = 0;
+/** Attach a window to the box. The block list and private windows apply here as in every other read. */
+async function sendBotCarryContext(found: Promise<LookWindow | null>): Promise<void> {
+  const read = ++carryRead;
+  const target = await found.catch(() => null);
+  // It may have closed or changed its title since the drop.
+  const now = target && (await windowsInPoints())?.find((w) => w.id === target.id && w.pid === target.pid);
+  if (!now) return;
+  const access = await windowAccess(now, desktopCompanion.blockList(), companionDriver);
+  const named = (app: string, title: string) => offerCarryContext({ app, title, text: '', intent: '', computer: false, kind: '' });
+  let context: BotCarryContext & { error?: string };
+  if (access.access === 'blocked') context = { ...named(now.app, ''), error: 'this window is off limits' };
+  else if (access.access === 'outline') context = named(access.app, '');
+  else context = { ...named(access.app, access.title), image: await captureWindow(now.id, now.bounds) };
+  // A newer drop, a closed box or another bot since: this one is stale.
+  if (read !== carryRead || !isHudAlive() || !hudWindow!.isVisible()) return;
+  botCarryContext = context;
+  hudWindow!.webContents.send('shell:hud:carry-context', context);
+}
+// ── Point and ask (point-overlay.ts) ────────────────────────────────────────
+const pointOverlay = installPointOverlay({
+  origin: () => activePlatformUrl,
+  preload: join(__dirname, '../preload/index.js'),
+  supported: osHostPlan.windowHotkeys && !HEADLESS,
+  clientPlacement: hudWindowing.clientPlacement,
+  allowed: () => platformUiResolved && !backgroundMode && authManagerReady && mayOpenHud(authManager.hasSession())
+    && (app as unknown as { isQuitting?: boolean }).isQuitting !== true,
+  guardNavigation: installWillNavigateGuard,
+  windows: windowsInPoints,
+  driver: companionDriver,
+  blockList: () => desktopCompanion.blockList(),
+  hud: () => (isHudAlive() ? hudWindow : null),
+  hideHud: () => hideHudWindow(),
+  openHudAt: openHudAtMark,
+  attachWindow: (target) => {
+    petDrop = null;
+    openHudForCompanion(desktopCompanion.agentId(), desktopCompanion.bounds() ?? undefined);
+    if (target && target.pid !== process.pid) void sendBotCarryContext(Promise.resolve(target));
+  },
+  attachMark: (mark) => {
+    botCarryContext = {
+      ...offerCarryContext({ app: mark.app, title: mark.title, text: '', intent: '', computer: false, kind: '' }),
+      ...(mark.image ? { image: mark.image } : {}),
+    };
+    sendToHud('shell:hud:carry-context', botCarryContext);
+  },
+  pet: { follow: () => desktopCompanion.startFollowing(), release: () => desktopCompanion.stopFollowing(), raise: () => desktopCompanion.raise() },
+  log,
+});
+
 ipcMain.handle('shell:hud:carry-context', (event) => {
   if (!fromHud(event)) return null;
   return botCarryContext;
@@ -4885,6 +5060,9 @@ function ensureHudWindow({ show }: { show: boolean }): BrowserWindow {
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
     log.error('[HUD] Failed to load HUD window:', errorCode, errorDescription);
   });
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) pointOverlay.hudNavigated();
+  });
   win.webContents.on('did-finish-load', () => {
     log.info('[HUD] HUD window finished loading', { url: win.webContents.getURL() });
   });
@@ -4908,6 +5086,8 @@ function ensureHudWindow({ show }: { show: boolean }): BrowserWindow {
   });
   win.on('blur', () => {
     if (store.get('hudHideOnBlur') !== true || hudSuppressBlur > 0 || hudMoveOrigin) return;
+    // Pointing for the box takes the keyboard; the box stays.
+    if (pointOverlay.active()) return;
     // A blur right after show is the OS settling focus, not the user leaving.
     if (Date.now() - hudShownAt < 200) return;
     if (annotationWindow && !annotationWindow.isDestroyed() && annotationWindow.isVisible()) return;
@@ -4915,8 +5095,9 @@ function ensureHudWindow({ show }: { show: boolean }): BrowserWindow {
     hideHudWindow();
   });
   const onGeometry = () => {
-    if (hudCompanionAgentId !== undefined) desktopCompanion.attachPetToHud(win.getBounds());
-    if (win.isVisible()) persistHudBounds();
+    if (!win.isVisible()) return;
+    if (hudCompanionAgentId !== undefined) desktopCompanion.attachPetToHud(win.getBounds(), hudAnchor?.on === 'mark');
+    persistHudBounds();
   };
   win.on('move', onGeometry);
   win.on('resize', onGeometry);
@@ -5002,6 +5183,7 @@ ipcMain.handle('shell:show-hud', () => openHudWindow());
 let hudMoveOrigin: { cursorX: number; cursorY: number; x: number; y: number; width: number; height: number } | null = null;
 ipcMain.handle('shell:hud:begin-move', (event) => {
   if (!fromHud(event)) return;
+  if (hudAnchor) hudAnchor.moved = true;
   const cursor = screen.getCursorScreenPoint();
   hudMoveOrigin = { cursorX: cursor.x, cursorY: cursor.y, ...hudWindow!.getBounds() };
   hudWindow!.setIgnoreMouseEvents(false);
@@ -5025,6 +5207,7 @@ ipcMain.handle('shell:move-hud', (event, delta: { dx?: number; dy?: number; x?: 
   const width = delta?.width !== undefined ? Number(delta.width) : currentWidth;
   const height = delta?.height !== undefined ? Number(delta.height) : currentHeight;
   if (![dx, dy, width, height].every(Number.isFinite)) return;
+  if (hudAnchor) hudAnchor.moved = true;
   const [x, y] = hudMoveOrigin ? [hudMoveOrigin.x, hudMoveOrigin.y] : hudWindow!.getPosition();
   const target = { x: Math.round(x + dx), y: Math.round(y + dy), width: Math.round(width), height: Math.round(height) };
   // During a drag stay lenient (cross displays, hang off an edge) against the
@@ -5040,11 +5223,17 @@ ipcMain.handle('shell:resize-hud', (event, bounds: { height: number }) => {
   if (!Number.isFinite(requested)) return;
   // Bottom edge stays put so the bar grows/collapses upward, stopping at the
   // top of its own display's work area (not y=0 of the primary).
-  setHudBounds(resizeHudFromBottom(current, requested, workAreaFor(current)));
+  // Below the pet or a mark the top edge stays put instead.
+  const area = workAreaFor(current);
+  const next = resizeHudFromBottom(current, requested, area);
+  setHudBounds(clampHudBounds(growFromAnchor(next), area));
 });
 ipcMain.handle('shell:set-hud-bounds', (event, bounds: { x?: number; y?: number; width?: number; height?: number }) => {
   if (!fromHud(event)) return;
-  const next = mergeHudBounds(hudWindow!.getBounds(), bounds);
+  const current = hudWindow!.getBounds();
+  const next = growFromAnchor(mergeHudBounds(current, bounds));
+  // Fitting the content only changes the height; a new width is the person's.
+  if (hudAnchor && next.width !== current.width) hudAnchor.resized = true;
   setHudBounds(clampHudBounds(next, workAreaFor(next)));
 });
 
@@ -5054,6 +5243,7 @@ ipcMain.handle('shell:hud:reset-layout', () => {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const { [String(display.id)]: _dropped, ...rest } = loadHudBoundsByDisplay();
   store.set('hudBounds', rest);
+  hudAnchor = null;
   setHudBounds(defaultHudBounds(display.workArea));
   return { ok: true };
 });
@@ -5104,7 +5294,7 @@ function hudPrefs(): HudPrefs {
   };
 }
 // ============================================================================
-// Island bar (⌥Space / Alt+Space; program "Island bar + Team map", lane 28)
+// Island bar (⌥⇧Space / Alt+Shift+Space; program "Island bar + Team map", lane 28)
 // ============================================================================
 
 const islandBar = createIslandBarWindow({
@@ -5196,23 +5386,66 @@ const islandPill = createIslandPillWindow({
   log,
 });
 
-const islandHotkey = createIslandHotkey({
+/** What the two changeable shortcuts share. */
+const hotkeyDeps: Pick<HotkeyDeps, 'platform' | 'sessionType' | 'register' | 'unregister' | 'notify' | 'log'> = {
   platform: process.platform,
   sessionType: process.env.XDG_SESSION_TYPE,
   register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
   unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
+  log: (message) => log.warn(message),
+};
+/** One table, so Gizzi and the Island bar never hold the same key. */
+const hotkeyClaims = createHotkeyClaims();
+
+const islandHotkey = createIslandHotkey({
+  ...hotkeyDeps,
   readSaved: () => store.get('islandBarShortcut'),
   save: (shortcut) => { if (shortcut) store.set('islandBarShortcut', shortcut); else store.delete('islandBarShortcut'); },
   readNoticeShownFor: () => store.get('islandBarNoticeShownFor'),
   saveNoticeShownFor: (shortcut) => { if (shortcut) store.set('islandBarNoticeShownFor', shortcut); else store.delete('islandBarNoticeShownFor'); },
-  notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
   onPress: () => pressIslandHotkey(),
   onChange: (status: IslandHotkeyStatus) => {
     log.info('[IslandBar] hotkey', status);
     broadcastToMainWindows('island-bar:hotkey-changed', status);
   },
-  log: (message) => log.warn(message),
+}, hotkeyClaims);
+
+// ─── Call Gizzi (point and ask) ──────────────────────────────────────────────
+const gizziHotkey = createGlobalHotkey({
+  ...hotkeyDeps,
+  owner: 'gizzi',
+  claims: hotkeyClaims,
+  readSaved: () => store.get('gizziShortcut'),
+  save: (shortcut) => { if (shortcut) store.set('gizziShortcut', shortcut); else store.delete('gizziShortcut'); },
+  readNoticeShownFor: () => store.get('gizziNoticeShownFor'),
+  saveNoticeShownFor: (shortcut) => { if (shortcut) store.set('gizziNoticeShownFor', shortcut); else store.delete('gizziNoticeShownFor'); },
+  onPress: () => pointOverlay.pressKey(),
+  onChange: (status: HotkeyStatus) => {
+    log.info('[Gizzi] hotkey', status);
+    broadcastToMainWindows('point:hotkey-changed', status);
+  },
 });
+
+/** Hold the key only while there is a Gizzi to call: signed in, pet on, app not in the background. */
+function syncGizziHotkey(): void {
+  if (gizziHotkeyReady && osHostPlan.windowHotkeys && !HEADLESS && !backgroundMode
+    && authManagerReady && mayOpenHud(authManager.hasSession()) && desktopCompanion.enabled()) gizziHotkey.start();
+  else gizziHotkey.stop();
+}
+
+/** Settings lives in the app windows; only their own page may read or change the key. */
+function handleFromMainWindow(channel: string, fn: (value: unknown) => unknown): void {
+  handleGuarded(channel, (event, value: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || !listMainWindows().some((entry) => entry.window.webContents === event.sender)) {
+      throw new Error(`Untrusted IPC sender for channel "${channel}"`);
+    }
+    return fn(value);
+  });
+}
+handleFromMainWindow('point:get-hotkey', () => gizziHotkey.status());
+handleFromMainWindow('point:set-hotkey', (shortcut) => gizziHotkey.set(typeof shortcut === 'string' && shortcut.length <= 60 ? shortcut : null));
+handleFromMainWindow('point:suspend-hotkey', (suspended) => { gizziHotkey.suspend(suspended === true); });
 
 // ─── Allternit Live (PLAN steps 5, 7, 10; live-native.ts) ────────────────────
 const liveFlagOn = () => featureFlagManager.get<boolean>('bar.island') === true && featureFlagManager.get<boolean>('live.island') === true;
@@ -5864,6 +6097,9 @@ handleGuarded('aci-image:show', () => showAciImageBrowser());
 handleGuarded('aci-image:cancel', (event, requestId: string) => cancelAciImage(event.sender, requestId));
 
 handleGuarded('auth:sign-out', async () => {
+  pointOverlay.abort('sign-out');
+  gizziHotkeyReady = false;
+  syncGizziHotkey();
   await teardownAciImages();
   // First, while the Clerk session can still revoke the Files key: removes
   // every Finder location of the account and the files macOS kept for them.
@@ -6214,9 +6450,11 @@ ipcMain.handle('app:complete-onboarding', () => {
 
 ipcMain.handle('permission-guide:check', async () => checkPermissions());
 
-handleGuarded('permission-guide:present', async (_event, panel: 'accessibility' | 'screen-recording') =>
-  presentGuide(panel)
-);
+handleGuarded('permission-guide:present', async (_event, panel: 'accessibility' | 'screen-recording') => {
+  // The guide and System Settings must not open under a window that takes every click.
+  pointOverlay.abort('permission guide');
+  return presentGuide(panel);
+});
 
 ipcMain.handle('permission-guide:dismiss', () => dismissGuide());
 

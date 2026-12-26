@@ -19,6 +19,9 @@ resources/computer-use/cua-driver
 # Compiled native dictation helper (built from native/dictation-helper/DictationHelper.swift)
 native/dictation-helper/DictationHelper
 
+# Compiled Dock icon reader (prepare:dock-spot)
+native/dock-spot/build/
+
 # Logs
 *.log
 

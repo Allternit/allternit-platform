@@ -3,6 +3,8 @@ import {
   clampHudBounds,
   defaultHudBounds,
   hudBoundsForDisplay,
+  hudBoundsFromPet,
+  hudBoundsNearRect,
   keepHudReachable,
   parseHudBoundsByDisplay,
   resizeHudFromBottom,
@@ -55,5 +57,35 @@ describe('hud geometry', () => {
     expect(Object.keys(saved)).toEqual(['7']);
     expect(hudBoundsForDisplay(primary, saved['7'])).toEqual({ x: 1300, y: 860, width: 620, height: 220 });
     expect(hudBoundsForDisplay(primary, saved['9'])).toEqual(defaultHudBounds(primary));
+  });
+});
+
+describe('the message box opened from Gizzi or a mark', () => {
+  const size = { width: 620, height: 220 };
+
+  it('opens above the pet, and below it when there is no room above', () => {
+    // On the Dock: standing on the bottom edge of the primary display.
+    const onDock = hudBoundsFromPet({ x: 900, y: 984, width: 96, height: 96 }, size, primary);
+    expect(onDock).toEqual({ bounds: { x: 638, y: 756, width: 620, height: 220 }, grow: 'up' });
+    const nearTop = hudBoundsFromPet({ x: 20, y: 60, width: 96, height: 96 }, size, primary);
+    expect(nearTop).toEqual({ bounds: { x: 0, y: 164, width: 620, height: 220 }, grow: 'down' });
+  });
+
+  it('stays on the display the pet is on', () => {
+    const { bounds } = hudBoundsFromPet({ x: -1270, y: 900, width: 96, height: 96 }, size, left);
+    expect(bounds.x).toBe(-1280);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(900);
+  });
+
+  it('opens below a mark, then to its right, then above', () => {
+    expect(hudBoundsNearRect({ x: 300, y: 200, width: 200, height: 40 }, size, primary)).toEqual({ bounds: { x: 300, y: 248, width: 620, height: 220 }, grow: 'down' });
+    expect(hudBoundsNearRect({ x: 300, y: 800, width: 200, height: 200 }, size, primary).bounds).toMatchObject({ x: 508, y: 800 });
+    expect(hudBoundsNearRect({ x: 1500, y: 900, width: 300, height: 100 }, size, primary)).toMatchObject({ bounds: { x: 1300, y: 672 }, grow: 'up' });
+  });
+
+  it('leaves room for the pet on the right, and stays on screen over a mark that fills it', () => {
+    expect(hudBoundsNearRect({ x: 1800, y: 100, width: 100, height: 40 }, size, primary, 96).bounds.x).toBe(1920 - 620 - 96);
+    const { bounds } = hudBoundsNearRect(primary, size, primary, 96);
+    expect(bounds).toEqual(clampHudBounds(bounds, primary));
   });
 });
