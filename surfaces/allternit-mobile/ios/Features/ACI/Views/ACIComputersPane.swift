@@ -14,8 +14,19 @@ struct ACIComputersPane: View {
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var files = FilesDrive.shared
     @State private var isPairOpen = false
-    @State private var isScreenPickerOpen = false
+    private struct ScreenPicker: Identifiable {
+        let id = UUID()
+        let runtimeId: String?
+    }
+    @State private var screenPicker: ScreenPicker?
     @State private var openComputer: ComputerRecord? = nil
+    @State private var openingScreen: String?
+    private var quickScreen: RelayRuntimeDevice? {
+        let online = relay.devices.filter(\.isOnline)
+        let id = ComputerScreenRoute.shortcut(online: online.map(\.id),
+            selected: relay.selectedRuntimeId ?? EnvironmentStore.shared.pairedRuntimeId)
+        return online.first { $0.id == id }
+    }
     /// A computer with the Files drive on opens its detail (design 4A).
     @State private var detailComputer: RelayRuntimeDevice? = nil
     @State private var toast: ACIToast.Message? = nil
@@ -132,7 +143,22 @@ struct ACIComputersPane: View {
                             .padding(.bottom, 8)
                     }
                     if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
-                    ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
+                    if let device = quickScreen {
+                        ACIWideButton(systemName: "display", title: openingScreen == nil
+                            ? "View " + device.displayName : "Connecting…") {
+                            Task { await openDesktop(device) }
+                        }
+                        .disabled(openingScreen != nil)
+                        Button("Other screens") {
+                            screenPicker = ScreenPicker(runtimeId: device.id)
+                        }
+                        .font(.footnote).padding(.bottom, 12)
+                    } else {
+                        ACIWideButton(systemName: "display", title: "View a computer's screen") {
+                            screenPicker = ScreenPicker(runtimeId: relay.selectedRuntimeId
+                                ?? EnvironmentStore.shared.pairedRuntimeId ?? relay.activeRuntimeId)
+                        }
+                    }
                     // Termius-style Quick connect (I6): user@host parses live; Connect opens the add sheet with it.
                     if auth.isSignedIn { ACIQuickConnectField { addRequest = AddRequest(text: $0) } }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
@@ -261,7 +287,9 @@ struct ACIComputersPane: View {
         }
         // The existing hosted-computer flow (the add sheet's Cloud tile).
         .sheet(isPresented: $isCloudOpen) { ComputeGateSheet() }
-        .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet() }
+        .sheet(item: $screenPicker) { picker in
+            ACIComputerScreenSheet(runtimeId: picker.runtimeId)
+        }
         .fullScreenCover(item: $openComputer) { computer in
             ACIComputerDesktopCover(computer: computer, backTitle: "Computers")
         }
@@ -536,7 +564,7 @@ struct ACIComputersPane: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(device.displayName)
+                Text(openingScreen == device.id ? "Connecting…" : device.displayName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                     .multilineTextAlignment(.leading)
@@ -569,16 +597,17 @@ struct ACIComputersPane: View {
         return "Last seen \(text)"
     }
 
-    /// The web opens the computer's live desktop (PhoneDesktopOverlay). The
-    /// app's desktop viewer is keyed by the computers registry, so find the
-    /// paired computer's record there; without one, offer the screen picker.
     private func openDesktop(_ device: RelayRuntimeDevice) async {
-        let computers = (try? await BotModeClient.shared.listComputers()) ?? []
-        if let match = computers.first(where: { $0.id == device.id })
-            ?? computers.first(where: { $0.name == device.displayName || ($0.host != nil && $0.host == device.hostname) }) {
-            openComputer = match
+        guard openingScreen == nil else { return }
+        openingScreen = device.id
+        defer { openingScreen = nil }
+        let account = NativeAccountSessionIdentity.current
+        let records = try? await ComputerScreenRoute.list(on: device.id)
+        guard !Task.isCancelled, account == .current, detailComputer == nil, screenPicker == nil else { return }
+        if let host = ComputerScreenRoute.host(in: records ?? []) {
+            openComputer = host
         } else {
-            isScreenPickerOpen = true
+            screenPicker = ScreenPicker(runtimeId: device.id)
         }
     }
 }
@@ -737,6 +766,8 @@ struct ACIPairComputerSheet: View {
 /// "View a computer's screen" (PhoneComputerViewOverlay): pick any computer
 /// — cloud, a bot's, or a paired Mac — and watch or drive its live screen.
 struct ACIComputerScreenSheet: View {
+    @State private var resolvedRuntime: String?
+    let runtimeId: String?
     @Environment(\.dismiss) private var dismiss
     @State private var computers: [ComputerRecord] = []
     @State private var isLoading = true
@@ -788,7 +819,21 @@ struct ACIComputerScreenSheet: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            computers = try await BotModeClient.shared.listComputers()
+            // The sheet can open before the first device refresh completes.
+            // Once resolved, keep this picker on the same Mac through retries.
+            let account = NativeAccountSessionIdentity.current
+            if resolvedRuntime == nil {
+                if let runtimeId {
+                    resolvedRuntime = runtimeId
+                } else {
+                    let active = await RuntimeRelayStore.shared.resolveActiveRuntimeId()
+                    try Task.checkCancellation()
+                    guard account == .current else { throw CancellationError() }
+                    resolvedRuntime = active
+                }
+            }
+            guard let resolvedRuntime else { throw RuntimeRelayError.noComputer }
+            computers = try await ComputerScreenRoute.list(on: resolvedRuntime)
             error = nil
         } catch is CancellationError {
         } catch {
@@ -805,7 +850,7 @@ struct ACIComputerDesktopCover: View {
 
     var body: some View {
         NavigationStack {
-            ComputerDriveView(computer: computer)
+            ComputerDriveView(computer: computer, closeCover: { dismiss() })
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { dismiss() } label: {

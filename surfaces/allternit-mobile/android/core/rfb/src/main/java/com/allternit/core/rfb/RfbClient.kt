@@ -15,6 +15,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -361,7 +362,14 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
         val creds = credentials
         connectJob = scope.launch {
             try {
-                withContext(Dispatchers.IO) { c.connect(wsPath, creds) }
+                val connected = withTimeoutOrNull(15_000L) {
+                    withContext(Dispatchers.IO) { c.connect(wsPath, creds) }
+                }
+                if (connected == null && client === c && !intentionalClose) {
+                    stop()
+                    state = State.Failed("Screen connection timed out. Check that the computer is awake and retry.")
+                    return@launch
+                }
                 if (intentionalClose || client !== c) return@launch
                 reconnectAttempt = 0
                 state = State.Live

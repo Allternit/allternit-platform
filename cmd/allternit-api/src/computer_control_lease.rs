@@ -156,6 +156,19 @@ pub fn may_preempt(taker: &Holder, holder: &Holder) -> bool {
     }
 }
 
+/// A heartbeat can extend only the lease that started its timer.
+pub(crate) fn renew(conn: &mut Connection, computer_id: &str, taker: &Holder, acquired: &str, now: i64) -> Result<Option<Lease>, TakeError> {
+    let db_error = |e: rusqlite::Error| TakeError::Db(e.to_string());
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_error)?;
+    let Some(active) = current(&tx, computer_id, now).map_err(db_error)? else { return Ok(None) };
+    if !active.holder.same_as(taker) || active.acquired_at != acquired {
+        return Ok(None);
+    }
+    let renewed = take(&tx, computer_id, taker, now)?;
+    tx.commit().map_err(db_error)?;
+    Ok(Some(renewed))
+}
+
 /// Take (or renew) control. Fails with the current lease when it's held by
 /// someone the caller may not preempt.
 pub fn take(conn: &Connection, computer_id: &str, taker: &Holder, now: i64) -> Result<Lease, TakeError> {
@@ -195,6 +208,16 @@ pub fn take(conn: &Connection, computer_id: &str, taker: &Holder, now: i64) -> R
     )
     .map_err(|e| TakeError::Db(e.to_string()))?;
     Ok(Lease { computer_id: computer_id.to_string(), holder: taker.clone(), acquired_at, expires_at })
+}
+
+/// A delayed release must never delete a successor's lease. Match in the
+/// DELETE itself so a handoff cannot interleave with a separate check.
+pub(crate) fn release_matching(conn: &Connection, computer_id: &str, holder: &Holder, acquired: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM computer_control_leases WHERE computer_id = ?1 AND holder_kind = ?2
+         AND holder_id = ?3 AND device_id IS ?4 AND acquired_at = ?5",
+        params![computer_id, holder.kind.as_str(), holder.id, holder.device_id, acquired],
+    )? > 0)
 }
 
 /// Hand control back. Only the holder (or a person who could take it over)
@@ -980,6 +1003,32 @@ mod tests {
 
     fn agent(id: &str) -> Holder {
         Holder { kind: HolderKind::Agent, id: id.into(), label: Some("Researcher".into()), device_id: None }
+    }
+
+    #[test]
+    fn heartbeat_cannot_reclaim_a_transferred_or_expired_lease() {
+        let mut conn = db();
+        let first = user("u1", "laptop");
+        let next = user("u1", "phone");
+        let lease = take(&conn, "c1", &first, 1000).unwrap();
+        assert!(renew(&mut conn, "c1", &first, &lease.acquired_at, 1001).unwrap().is_some());
+        let moved = take(&conn, "c1", &next, 1002).unwrap();
+        assert!(renew(&mut conn, "c1", &first, &lease.acquired_at, 1003).unwrap().is_none());
+        assert_eq!(current(&conn, "c1", 1004).unwrap().unwrap().holder, next);
+        assert!(renew(&mut conn, "c1", &next, &moved.acquired_at, 1003 + LEASE_TTL_SECS).unwrap().is_none());
+    }
+
+    #[test]
+    fn delayed_release_preserves_the_new_controller() {
+        let conn = db();
+        let phone = user("u1", "phone");
+        let mac = user("u1", "mac");
+        let old = take(&conn, "c1", &phone, 1000).unwrap();
+        let moved = take(&conn, "c1", &mac, 1001).unwrap();
+        assert!(!release_matching(&conn, "c1", &phone, &moved.acquired_at).unwrap());
+        let new = take(&conn, "c1", &phone, 1002).unwrap();
+        assert!(!release_matching(&conn, "c1", &phone, &old.acquired_at).unwrap());
+        assert!(release_matching(&conn, "c1", &phone, &new.acquired_at).unwrap());
     }
 
     #[test]

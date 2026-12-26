@@ -51,7 +51,7 @@ struct ACIComputerDetailCover: View {
         }
         .tint(Color("TextPrimary"))
         .sheet(item: $model.wakePrompt) { prompt in FilesWakeSheet(model: model, prompt: prompt) }
-        .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet() }
+        .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet(runtimeId: computerId) }
         .fullScreenCover(isPresented: $isScannerOpen) {
             FilesDocumentScanner { pdf in
                 isScannerOpen = false
@@ -262,9 +262,8 @@ struct ACIComputerDetailCover: View {
     private func resolveDesktop() async {
         isResolvingDesktop = true
         defer { isResolvingDesktop = false }
-        let computers = (try? await BotModeClient.shared.listComputers()) ?? []
-        desktop = computers.first(where: { $0.id == computerId })
-            ?? computers.first(where: { $0.name == name || ($0.host != nil && $0.host == device?.hostname) })
+        let computers = (try? await ComputerScreenRoute.list(on: computerId)) ?? []
+        desktop = ComputerScreenRoute.host(in: computers)
     }
 
     private func openDesktop() async {
