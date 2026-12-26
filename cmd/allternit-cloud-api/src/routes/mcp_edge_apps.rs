@@ -62,6 +62,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::routes::artifacts_v2::artifact_data_access::{shared_data_open, DataAction, OWNER_ONLY};
+use crate::routes::artifacts_v2::artifact_runtime::capability_set;
 
 pub const APP_URI_PREFIX: &str = "ui://allternit/apps/";
 pub const MCP_APP_MIME: &str = "text/html;profile=mcp-app";
@@ -305,27 +306,6 @@ fn exportable(app: &ExportedApp, domain: Option<&str>) -> bool {
 }
 
 // ─── gate ─────────────────────────────────────────────────────────────────────
-
-/// Capability names a snapshot or grant names (#2928 `capability_set`).
-fn capability_set(snapshot: &Value) -> std::collections::BTreeSet<String> {
-    let mut out = std::collections::BTreeSet::new();
-    for key in ["storage", "ai", "tasks", "events", "skill"] {
-        if snapshot.get(key).and_then(Value::as_bool).unwrap_or(false) {
-            out.insert(key.to_string());
-        }
-    }
-    for entry in snapshot.get("connectors").and_then(Value::as_array).into_iter().flatten() {
-        let Some(connector) = entry.get("connector").and_then(Value::as_str) else { continue };
-        let tools: Vec<&str> = entry.get("tools").and_then(Value::as_array).map(|t| t.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        if tools.is_empty() {
-            out.insert(format!("connector:{connector}/*"));
-        }
-        for tool in tools {
-            out.insert(format!("connector:{connector}/{tool}"));
-        }
-    }
-    out
-}
 
 fn capability_tier(name: &str) -> Tier {
     match name {
@@ -596,8 +576,8 @@ async fn call_mirror(store: &dyn AppsStore, user_id: &str, tool: &str, args: &Va
     if tool == AI_COMPLETE {
         return store.ai_complete(&app, user_id, args).await;
     }
-    // Shared writes need no separate consent: the install grant is the
-    // consent (#2928), and `mirror_gate` checked it.
+    // The install grant is the consent to shared writes (`mirror_gate` checked
+    // it) until the viewer answers for themselves (`require_shared_consent`).
     let op = storage_op(tool, args)?;
     store.storage(&app, user_id, op).await
 }
@@ -676,6 +656,31 @@ fn db_error(e: sqlx::Error) -> MirrorError {
 }
 
 type AppRow = (String, String, String, String, String, String, Option<Value>, Option<String>, Option<String>, Option<Value>);
+
+/// A viewer's own "no" to shared writes wins over the install grant, as in a page.
+async fn require_shared_consent(db: &sqlx::PgPool, app: &ExportedApp, user_id: &str, scope: crate::artifacts::runtime::Scope) -> Result<(), MirrorError> {
+    use crate::artifacts::runtime as rules;
+    if scope != rules::Scope::Shared {
+        return Ok(());
+    }
+    let answer = sqlx::query_scalar::<_, bool>("SELECT granted FROM artifact_consents WHERE artifact_id = $1 AND user_id = $2 AND capability = $3")
+        .bind(&app.artifact_id)
+        .bind(user_id)
+        .bind(rules::CAP_STORAGE_SHARED)
+        .fetch_optional(db)
+        .await
+        .map_err(db_error)?;
+    if shared_write_allowed(answer) {
+        return Ok(());
+    }
+    Err(MirrorError::new("consent_required", "You chose not to let this app change shared data. Open the app in Allternit to allow it.")
+        .with("capability", json!(rules::CAP_STORAGE_SHARED)))
+}
+
+/// `answer`: the viewer's own choice, if they made one.
+fn shared_write_allowed(answer: Option<bool>) -> bool {
+    answer.unwrap_or(true)
+}
 
 #[async_trait::async_trait]
 impl AppsStore for PgAppsStore<'_> {
@@ -779,6 +784,7 @@ impl AppsStore for PgAppsStore<'_> {
                 if !rules::valid_key(&key) {
                     return Err(bad_key());
                 }
+                require_shared_consent(db, app, user_id, scope).await?;
                 let mut tx = db.begin().await.map_err(db_error)?;
                 sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))").bind(&app.artifact_id).execute(&mut *tx).await.map_err(db_error)?;
                 require_shared_audience(&mut *tx, app, scope, DataAction::Write).await?;
@@ -803,6 +809,7 @@ impl AppsStore for PgAppsStore<'_> {
                 }
                 let owner = scope.owner_column(user_id);
                 let new_bytes = rules::entry_bytes(&key, &value);
+                require_shared_consent(db, app, user_id, scope).await?;
                 // One writer per artifact at a time (same 20 MB cap as the page runtime).
                 let mut tx = db.begin().await.map_err(db_error)?;
                 sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))").bind(&app.artifact_id).execute(&mut *tx).await.map_err(db_error)?;

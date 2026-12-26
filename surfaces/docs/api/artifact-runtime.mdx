@@ -95,7 +95,8 @@ const r = await allternit.connectors.call('github', 'list_issues', { repo: 'a/b'
 | `tool_needs_approval` | The tool asks for approval before each action, so it can't run in a page. |
 | `storage_full` / `value_too_large` | Account quota for personal app data, 20 MiB for shared app data or standalone artifacts, 5 MiB per value. |
 | `rate_limited` | More than 30 AI calls a minute for this viewer on this page, or too many requests in flight. |
-| `bad_request` / `failed` | A malformed call, or any other failure. A shared storage call the owner [keeps to themselves](#who-can-reach-this) is a `failed` with a message that says so. |
+| `data_owner_only` | The owner [keeps this shared data to themselves](#who-can-reach-this). The message says so. |
+| `bad_request` / `failed` | A malformed call, or any other failure. |
 
 ### Wire format
 
@@ -220,7 +221,9 @@ The rule applies to the storage routes above and to the MCP tools
 `app_storage_get`, `app_storage_set`, `app_storage_delete` and
 `app_storage_list`. A refused call gets `403 data_owner_only` with the
 `action`. Listing keys counts as reading, and deleting counts as writing.
-Personal storage is not affected. The rule can't take back a copy that someone
+Personal storage is not affected. Over MCP, a viewer who chose **Don't allow**
+for shared data gets `consent_required` on a write, even if the app is
+installed. The rule can't take back a copy that someone
 already read.
 
 Rules are in `artifact_data_rules` (migration `210_artifact_data_rules.sql`).
