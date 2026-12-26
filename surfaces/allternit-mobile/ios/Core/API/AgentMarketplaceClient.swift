@@ -55,7 +55,7 @@ final class AgentMarketplaceClient: @unchecked Sendable {
     /// into a new agent the calling user owns; returns its id.
     @discardableResult
     func install(id: String) async throws -> String {
-        let response: InstallListingResponse = try await client.post(
+        let response: InstallListingResponse = try await client.postAsPerson(
             path: "agent-marketplace/listings/\(Self.escape(id))/install",
             body: EmptyBody()
         )

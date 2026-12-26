@@ -309,8 +309,8 @@ object BotsApi {
             else -> BotsResult.Failed(r.friendly(doing), (r as? ApiResult.HttpError)?.status)
         }
 
-    private suspend fun send(method: String, path: String, body: JsonElement?, doing: String): BotsResult<JsonElement> =
-        when (val r = LibraryNet.send(method, path, body)) {
+    private suspend fun send(method: String, path: String, body: JsonElement?, doing: String, byPerson: Boolean = false): BotsResult<JsonElement> =
+        when (val r = if (byPerson) LibraryNet.sendAsPerson(method, path, body) else LibraryNet.send(method, path, body)) {
             is ApiResult.Ok -> BotsResult.Ok(r.value)
             else -> BotsResult.Failed(r.friendly(doing), (r as? ApiResult.HttpError)?.status)
         }
@@ -327,24 +327,25 @@ object BotsApi {
         createAgentRaw(body).also { if (it is BotsResult.Ok) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom")) }
 
     private suspend fun createAgentRaw(body: JsonObject): BotsResult<String> {
-        when (val r = send("POST", "agents", body, "create the bot")) {
+        when (val r = send("POST", "agents", body, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { return BotsResult.Ok(it) }
             is BotsResult.Failed -> if (r.status != 400 && r.status != 422) return r
         }
         val keys = listOf("name", "description", "type", "model", "provider", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile", "config", "system_prompt")
         val minimal = JsonObject(body.filterKeys { it in keys })
-        return when (val r = send("POST", "agents", minimal, "create the bot")) {
+        return when (val r = send("POST", "agents", minimal, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { BotsResult.Ok(it) } ?: BotsResult.Failed("The bot wasn't created.")
             is BotsResult.Failed -> r
         }
     }
 
     /** `PATCH agents/:id`, falling back to PUT on runtimes without PATCH (iOS MeetAgentsAPI.update). */
-    suspend fun updateAgent(id: String, body: JsonObject): BotsResult<Unit> =
-        when (val r = send("PATCH", "agents/${esc(id)}", body, "save the bot")) {
+    /** [byPerson] false is for a save the app makes on its own: it then can't raise the bot's limits. */
+    suspend fun updateAgent(id: String, body: JsonObject, byPerson: Boolean = true): BotsResult<Unit> =
+        when (val r = send("PATCH", "agents/${esc(id)}", body, "save the bot", byPerson)) {
             is BotsResult.Ok -> BotsResult.Ok(Unit)
             is BotsResult.Failed -> if (r.status == 404 || r.status == 405) {
-                when (val p = send("PUT", "agents/${esc(id)}", body, "save the bot")) {
+                when (val p = send("PUT", "agents/${esc(id)}", body, "save the bot", byPerson)) {
                     is BotsResult.Ok -> BotsResult.Ok(Unit)
                     is BotsResult.Failed -> p
                 }
@@ -371,7 +372,7 @@ object BotsApi {
     private suspend fun createFromTemplateRaw(templateId: String): BotsResult<String> =
         if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
             BundledTemplates.createBody(templateId)?.let { createAgent(it, templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
-        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
+        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
@@ -681,7 +682,7 @@ object BotsApi {
         }
 
     suspend fun install(id: String): BotsResult<String> =
-        when (val r = send("POST", "agent-marketplace/listings/${esc(id)}/install", null, "install the agent")) {
+        when (val r = send("POST", "agent-marketplace/listings/${esc(id)}/install", null, "install the agent", byPerson = true)) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.str("agent_id") ?: r.value.obj?.child("agent")?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
@@ -885,7 +886,7 @@ class BotModeStore(private val context: Context) {
         if (result is BotsResult.Ok) {
             remember(result.value, bot.id)
             // The server pin, so every device opens the same main chat (iOS writeServerPin).
-            BotsApi.updateAgent(bot.id, buildJsonObject { put("config", JsonObject(bot.config + ("canonicalThreadId" to JsonPrimitive(result.value)))) })
+            BotsApi.updateAgent(bot.id, buildJsonObject { put("config", JsonObject(bot.config + ("canonicalThreadId" to JsonPrimitive(result.value)))) }, byPerson = false)
         }
         result
     }

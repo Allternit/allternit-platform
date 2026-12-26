@@ -35,6 +35,34 @@ Each built-in template has a default character (its `look`, one of the Gizzi You
 
 A bot template creates one bot and opens its main chat with the bot's greeting (the template's `welcome`). Nothing is sent for you: the template's first task is the first suggestion chip under the greeting, followed by its starter prompts, so the bot only starts work when you tap or type. See [Bots greet you first](/surfaces/bots#bots-greet-you-first). If the chat cannot open, the bot is still created; open its bot screen and check the connected runtime before retrying.
 
+## Office templates
+
+These bots cover everyday company work. The last column says what each one may do before it needs you. Every connection is optional.
+
+| Bot | What it does | Needs you for |
+| --- | --- | --- |
+| **Answer Writer** | Drafts clear replies to customer and community questions, from your own docs. | Sending or filing: it only drafts |
+| **Guide Writer** | Writes help pages, how-to guides, short courses and quizzes. | Anything past your limits |
+| **Refund Helper** | Checks a refund request against your policy and prepares it for your yes. | Every send or action |
+| **Feedback Sorter** | Groups feedback and issues, finds repeats, and shows what matters most. | Anything past your limits |
+| **Customer Success Helper** | Welcomes new customers, spots quiet accounts and drafts renewals. | Every send or action |
+| **Project Planner** | Turns a goal into a plan with owners, dates and risks. | Anything past your limits |
+| **Spec Writer** | Turns a request into a short spec that someone can build and check. | Anything past your limits |
+| **Release Manager** | Gets a release ready: checks, notes and a way back. | Every send or action |
+| **Meeting Notes** | Turns a meeting into decisions, actions and open questions. | Anything past your limits |
+| **Booking Desk** | Handles bookings, guest lists and the order of the day. | Every send or action |
+| **Contract Reader** | Reads a contract and shows what you agree to, in plain words. | Any change: it only reads |
+| **Deadline Keeper** | Keeps the dates you can’t miss: renewals, bills and filings. | Sending or filing: it only drafts |
+| **Buyer** | Compares sellers, venues and quotes so you can choose. | Every send or action |
+| **People Assistant** | Helps with leave, policy questions, forms and review drafts. | Every send or action |
+| **Hiring Assistant** | Writes job posts, keeps applicants informed and plans interviews. | Every send or action |
+| **Script Writer** | Writes scripts and shot lists that fit the running time. | Anything past your limits |
+| **Home Planner** | Keeps family dates, bills, trips and lists in one place. | Every send or action |
+| **Help Desk** | Answers staff IT questions and keeps account and device checklists. | Every send or action |
+| **Security Checker** | Sorts security alerts and reviews who has access to what. Read only. | Any change: it only reads |
+| **Order Keeper** | Keeps track of orders, stock, parcels and returns. | Every send or action |
+| **Compliance Checker** | Collects proof for each requirement and finds gaps in your policies. | Sending or filing: it only drafts |
+
 ## Engineering templates
 
 Four templates cover routine engineering upkeep. Each works on your GitHub repo and opens pull requests. None of them merges, pushes to main or deploys: the merge stays with you.

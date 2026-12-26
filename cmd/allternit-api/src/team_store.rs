@@ -126,7 +126,7 @@ fn new_id(prefix: &str) -> String {
 
 /// Run `f` inside a SAVEPOINT so it is atomic whether or not the caller already
 /// holds a transaction (`unchecked_transaction` cannot nest).
-fn atomically<T>(conn: &Connection, name: &str, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+pub(crate) fn atomically<T>(conn: &Connection, name: &str, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
     conn.execute_batch(&format!("SAVEPOINT {name}"))?;
     match f() {
         Ok(v) => {
@@ -171,8 +171,65 @@ fn grant_from_row(row: &Row<'_>) -> rusqlite::Result<BotAppGrant> {
     })
 }
 
-/// The live (not revoked) grant for a bot on an app. `None` = the bot may not
-/// call the app (fail closed).
+/// Id prefix of grants written since "no grant row = today's access". Rows with
+/// any other id (`bag_…`) are older and keep their owner strict: see
+/// [`app_access`].
+const GRANT_ID_PREFIX: &str = "bag2";
+
+/// What the grant rows say about one bot on one app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppAccess {
+    /// A live grant, at this level.
+    Level(GrantLevel),
+    /// Nobody set anything for this bot and app: the bot keeps the access it
+    /// has without the team map.
+    Open,
+    /// The grant was removed, or the owner has older grants and never let this
+    /// bot use this app.
+    Refused,
+}
+
+/// The owner has a grant from before [`GRANT_ID_PREFIX`] (live or revoked) on
+/// any of their bots. Those owners were promised "no grant = no access", so a
+/// missing row stays a refusal for them until they give the bot a level.
+fn owner_is_strict(conn: &Connection, owner_user_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_app_grants g JOIN agents a ON a.id = g.bot_id
+                       WHERE g.bot_kind = 'agent' AND a.user_id = ?1 AND substr(g.id, 1, length(?2)) <> ?2)",
+        params![owner_user_id, GRANT_ID_PREFIX],
+        |r| r.get(0),
+    )
+}
+
+/// May this bot use this app? A live grant decides by its level; a removed one
+/// refuses; no row at all is [`AppAccess::Open`], except for an owner with
+/// older grants ([`owner_is_strict`]). A grant on one bot or app never changes
+/// the answer for another.
+pub fn app_access(
+    conn: &Connection,
+    owner_user_id: &str,
+    bot_kind: BotKind,
+    bot_id: &str,
+    app_kind: AppKind,
+    app_ref: &str,
+) -> rusqlite::Result<AppAccess> {
+    if let Some(live) = get_live_grant(conn, bot_kind, bot_id, app_kind, app_ref)? {
+        return Ok(AppAccess::Level(live.level));
+    }
+    let removed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_app_grants
+                       WHERE bot_kind = ?1 AND bot_id = ?2 AND app_kind = ?3 AND app_ref = ?4)",
+        params![bot_kind.as_str(), bot_id, app_kind.as_str(), app_ref],
+        |r| r.get(0),
+    )?;
+    if removed || owner_is_strict(conn, owner_user_id)? {
+        return Ok(AppAccess::Refused);
+    }
+    Ok(AppAccess::Open)
+}
+
+/// The live (not revoked) grant for a bot on an app. `None` alone does not say
+/// whether the bot may call the app: [`app_access`] does.
 pub fn get_live_grant(
     conn: &Connection,
     bot_kind: BotKind,
@@ -236,7 +293,7 @@ pub fn upsert_grant(
                 params![live.id],
             )?;
         }
-        let id = new_id("bag");
+        let id = new_id(GRANT_ID_PREFIX);
         conn.execute(
             "INSERT INTO bot_app_grants (id, bot_id, bot_kind, app_kind, app_ref, level, granted_by)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -861,6 +918,46 @@ mod tests {
         assert!(revoke_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "gmail").unwrap());
         assert!(get_live_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "gmail").unwrap().is_none());
         assert!(list_grants_for_bot(&conn, BotKind::Agent, "bot-1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn app_access_is_per_bot_and_app_and_strict_only_for_older_grants() {
+        let conn = db();
+        for (bot, owner) in [("bot-1", "u1"), ("bot-2", "u1"), ("bot-9", "u9")] {
+            conn.execute("INSERT OR IGNORE INTO users (id, email) VALUES (?1, ?1 || '@x.test')", params![owner]).unwrap();
+            conn.execute(
+                "INSERT INTO agents (id, user_id, name, model, provider, is_bot) VALUES (?1, ?2, 'B', 'm', 'p', 1)",
+                params![bot, owner],
+            )
+            .unwrap();
+        }
+        let access = |owner: &str, bot: &str, app: &str| {
+            app_access(&conn, owner, BotKind::Agent, bot, AppKind::Connector, app).unwrap()
+        };
+        assert_eq!(access("u1", "bot-1", "gmail"), AppAccess::Open);
+        let g = upsert_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "gmail", GrantLevel::App, "u1").unwrap();
+        assert!(g.id.starts_with("bag2_"), "{}", g.id);
+        assert_eq!(access("u1", "bot-1", "gmail"), AppAccess::Level(GrantLevel::App));
+        assert_eq!(access("u1", "bot-1", "slack"), AppAccess::Open);
+        assert_eq!(access("u1", "bot-2", "gmail"), AppAccess::Open);
+        revoke_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "gmail").unwrap();
+        assert_eq!(access("u1", "bot-1", "gmail"), AppAccess::Refused);
+        assert_eq!(access("u1", "bot-2", "gmail"), AppAccess::Open);
+
+        // One grant from before the new prefix, even a revoked one: strict for
+        // that owner only.
+        conn.execute(
+            "INSERT INTO bot_app_grants (id, bot_id, bot_kind, app_kind, app_ref, level, granted_by, revoked_at)
+             VALUES ('bag_0123', 'bot-9', 'agent', 'connector', 'gmail', 'full', 'u9', CURRENT_TIMESTAMP)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(access("u9", "bot-9", "slack"), AppAccess::Refused);
+        assert_eq!(access("u1", "bot-2", "slack"), AppAccess::Open);
+        // Letting the bot use one app again opens that app, not the others.
+        upsert_grant(&conn, BotKind::Agent, "bot-9", AppKind::Connector, "slack", GrantLevel::Full, "u9").unwrap();
+        assert_eq!(access("u9", "bot-9", "slack"), AppAccess::Level(GrantLevel::Full));
+        assert_eq!(access("u9", "bot-9", "gmail"), AppAccess::Refused);
     }
 
     fn seed_org(conn: &Connection, org: &str, users: &[&str]) {

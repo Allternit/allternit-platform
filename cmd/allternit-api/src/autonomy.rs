@@ -27,6 +27,12 @@
 //! email (`agent_email_routes::send_email_inner` / reply plan) and the vendor connector tools
 //! (they run through the channel-start / phone / email paths above).
 //!
+//! **Who may loosen it.** The bot runtime signs in with the owner's token, so "is the owner"
+//! is not enough: a change to a policy, an envelope, a spend limit (`spend_limits`), app
+//! access or a team rule (`team_routes`) that is not provably tighter needs the person's own
+//! session ([`by_person`]), else 403 `person_required`. Tightening needs only the owner.
+//! A bot that no signed-in person added starts limited (`new_bot_limits`).
+//!
 //! Most specific policy wins: person > bot > channel-exact > channel-class > everything.
 //! Defaults when nothing is set: email = Ask first, SMS and calls = Send and tell me,
 //! chat channels = Act within limits.
@@ -39,17 +45,18 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Extension, Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get},
     Json, Router,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::AuthUser;
 use crate::db::DbHandle;
+use crate::enterprise_auth::CredentialContext;
 use crate::AppState;
 
 pub const LEVELS: [&str; 4] = ["draft", "ask", "tell", "limits"];
@@ -299,11 +306,19 @@ fn tighten(cur: Verdict, next: Verdict) -> Verdict {
 
 /// The bot's envelope (`agents.config.envelope`), `act_within_scope` when unset.
 pub fn envelope_of(db: &DbHandle, bot_id: &str) -> String {
-    db.connect()
-        .ok()
-        .and_then(|c| c.query_row("SELECT json_extract(config, '$.envelope') FROM agents WHERE id = ?1", params![bot_id], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten())
-        .filter(|e| ENVELOPES.contains(&e.as_str()))
-        .unwrap_or_else(|| DEFAULT_ENVELOPE.to_string())
+    db.connect().and_then(|c| stored_envelope(&c, bot_id)).unwrap_or_else(|_| DEFAULT_ENVELOPE.to_string())
+}
+
+fn stored_envelope(conn: &Connection, bot_id: &str) -> rusqlite::Result<String> {
+    let raw: Option<String> = conn
+        .query_row("SELECT json_extract(config, '$.envelope') FROM agents WHERE id = ?1", params![bot_id], |r| r.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten();
+    Ok(known_envelope(raw.as_deref()).to_string())
+}
+
+fn known_envelope(raw: Option<&str>) -> &str {
+    raw.filter(|e| ENVELOPES.contains(e)).unwrap_or(DEFAULT_ENVELOPE)
 }
 
 /// Secret patterns: always block. PII (`us_ssn`, `credit_card`) asks.
@@ -626,7 +641,143 @@ fn verb(a: &Action<'_>) -> &'static str {
     }
 }
 
+// ---------------------------------------------------------------- loosen or tighten
+
+/// Did a signed-in person make this request? The same two gates as the kernel's autonomy level
+/// and task grants: no machine credential, then the D16 person proof.
+pub(crate) async fn by_person(state: &AppState, headers: &HeaderMap, api_credential: bool, user_id: &str) -> bool {
+    if let Some((_, reason)) = crate::authority::routes::machine_marker(headers, api_credential, user_id) {
+        tracing::debug!(reason, "limit change: machine caller");
+        return false;
+    }
+    match crate::subscription_routes::person_acted(state, headers, user_id).await {
+        Ok(()) => true,
+        Err(reason) => {
+            tracing::debug!(reason, "limit change: no person's session");
+            false
+        }
+    }
+}
+
+pub(crate) const PERSON_REQUIRED: &str = "person_required";
+pub(crate) const PERSON_REQUIRED_MESSAGE: &str = "Only a signed-in person can allow this. Open Allternit and make the change there.";
+
+pub(crate) fn person_required(what: &str) -> Response {
+    tracing::warn!(what, "refused to loosen a limit without a person's session");
+    (StatusCode::FORBIDDEN, Json(json!({ "error": PERSON_REQUIRED, "message": PERSON_REQUIRED_MESSAGE }))).into_response()
+}
+
+/// `None` is "no limit": removing a limit raises it.
+fn raises(new: Option<i64>, old: Option<i64>) -> bool {
+    match (new, old) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(n), Some(o)) => n > o,
+    }
+}
+
+fn limits_loosen(new: &Limits, old: &Limits) -> bool {
+    raises(new.max_messages_per_day, old.max_messages_per_day)
+        || raises(new.max_spend_cents_per_day, old.max_spend_cents_per_day)
+        || new.allowed_actions.iter().any(|a| !old.allowed_actions.contains(a))
+}
+
+/// `tell` and `limits` share a rank: neither is provably tighter than the other.
+fn level_rank(level: &str) -> u8 {
+    match level {
+        "block" => 0,
+        "draft" => 1,
+        "ask" => 2,
+        _ => 3,
+    }
+}
+
+/// Could `new` allow anything `old` did not? A doubt answers yes.
+fn level_loosens(new: &Policy, old: &Policy) -> bool {
+    match level_rank(&new.level).cmp(&level_rank(&old.level)) {
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Equal => new.level != old.level || (new.level == "limits" && limits_loosen(&new.limits, &old.limits)),
+    }
+}
+
+/// Could saving `new` let a bot do more than it may now? An existing row is compared with
+/// itself. A new row takes over from every broader row and default it could apply over, so it
+/// must be no looser than any of them.
+fn policy_loosens(conn: &Connection, owner: &str, new: &Policy) -> rusqlite::Result<bool> {
+    let mut q = conn.prepare("SELECT id, bot_id, channel, person, level, limits_json FROM autonomy_policies WHERE owner = ?1")?;
+    let rows: Vec<Policy> = q
+        .query_map(params![owner], |r| {
+            Ok(Policy {
+                id: Some(r.get(0)?),
+                bot_id: r.get(1)?,
+                channel: r.get(2)?,
+                person: r.get(3)?,
+                level: r.get(4)?,
+                limits: Limits::from_json(&serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or(Value::Null)),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if let Some(old) = rows.iter().find(|p| p.bot_id == new.bot_id && p.channel == new.channel && p.person == new.person) {
+        // Same level: the stored limits are the only change, so they may not grow either.
+        return Ok(level_loosens(new, old) || (new.level == old.level && limits_loosen(&new.limits, &old.limits)));
+    }
+    let overlaps = |p: &Policy| {
+        (new.bot_id.is_empty() || p.bot_id.is_empty() || p.bot_id == new.bot_id)
+            && (new.channel.is_empty() || p.channel.is_empty() || class_of(&p.channel) == class_of(&new.channel))
+    };
+    for old in rows.iter().filter(|p| overlaps(p)) {
+        // Factory approvals read only a `factory` row, so covering one with another row drops it.
+        if level_loosens(new, old) || (old.channel == "factory" && new.channel != "factory") {
+            return Ok(true);
+        }
+    }
+    let classes = if new.channel.is_empty() { vec!["email", "sms", "call", "chat", "peer_agent"] } else { vec![class_of(&new.channel)] };
+    Ok(classes.into_iter().any(|class| {
+        // With no policy a stranger's agent is refused (`peer_verdict`), which is what `draft` does.
+        let level = if class == "peer_agent" { "draft" } else { default_level(class) };
+        let default = Policy { id: None, bot_id: String::new(), channel: class.into(), person: String::new(), level: level.into(), limits: default_limits(class) };
+        level_loosens(new, &default)
+    }))
+}
+
+/// The envelope a parsed `agents.config` sets.
+pub(crate) fn envelope_in(config: &Value) -> &str {
+    known_envelope(config["envelope"].as_str())
+}
+
+pub(crate) fn envelope_rank(envelope: &str) -> usize {
+    ENVELOPES.iter().position(|e| *e == envelope).unwrap_or(ENVELOPES.len())
+}
+
+/// Would replacing a bot's whole stored config (`agents.config`) with `new` loosen its envelope
+/// or its spend limit? For the routes that write the config itself: pass the config as it will
+/// be stored, so a key that is gone counts as removed and an unchanged one as unchanged. Pass
+/// parsed JSON, never text: SQLite reads the first of two equal keys and serde the last.
+pub(crate) fn config_loosens(old: &Value, new: &Value) -> bool {
+    envelope_rank(envelope_in(new)) > envelope_rank(envelope_in(old))
+        || crate::spend_limits::config_limit_raised(old, new)
+}
+
+/// Does this config patch name a key [`config_loosens`] compares? Saves looking for a person
+/// on a save that can't loosen anything.
+pub(crate) fn names_limits(patch: Option<&Value>) -> bool {
+    patch.is_some_and(|c| c.get("envelope").is_some() || c.get("spendLimit").is_some())
+}
+
+/// SQL for a config written from scratch over a stored one: `new` (which never sets them
+/// itself) plus the envelope and spend limit in `old`, so the rewrite can't drop them.
+pub(crate) fn keep_limits_sql(new: &str, old: &str) -> String {
+    format!(
+        "json_patch({new}, CASE WHEN json_valid({old}) THEN json_object('envelope', json_extract({old}, '$.envelope'), 'spendLimit', json_extract({old}, '$.spendLimit')) ELSE '{{}}' END)"
+    )
+}
+
 // ---------------------------------------------------------------- HTTP
+
+fn db_error() -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "database error" }))).into_response()
+}
 
 fn bad(msg: &str) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response()
@@ -685,7 +836,13 @@ struct PutBody {
     limits: Value,
 }
 
-async fn put_h(State(st): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<PutBody>) -> Response {
+async fn put_h(
+    State(st): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
+    Json(b): Json<PutBody>,
+) -> Response {
     let peer = class_of(&norm(&b.channel)) == "peer_agent";
     if !LEVELS.contains(&b.level.as_str()) && !(peer && b.level == "block") {
         return bad("level must be draft, ask, tell or limits (block for peer_agent)");
@@ -697,25 +854,44 @@ async fn put_h(State(st): State<Arc<AppState>>, Extension(user): Extension<AuthU
     if b.person.len() > 254 || channel.len() > 40 {
         return bad("person or channel is too long");
     }
-    let limits = Limits::from_json(&b.limits);
-    let Ok(conn) = st.db.connect() else { return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "database error" }))).into_response() };
-    let person = norm(&b.person);
+    let by_person = by_person(&st, &headers, credential.is_some(), &user.user_id).await;
+    let new = Policy { id: None, bot_id: b.bot_id, channel, person: norm(&b.person), level: b.level, limits: Limits::from_json(&b.limits) };
+    // One transaction, so the row that was compared is the row that is replaced.
+    let Ok(conn) = st.db.connect() else { return db_error() };
+    let Ok(tx) = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate) else { return db_error() };
+    if !by_person {
+        match policy_loosens(&tx, &user.user_id, &new) {
+            Ok(false) => {}
+            Ok(true) => return person_required("autonomy policy"),
+            Err(_) => return db_error(),
+        }
+    }
     let now = crate::agent_gateway_routes::now();
-    let res = conn.execute(
+    let res = tx.execute(
         "INSERT INTO autonomy_policies (id, owner, bot_id, channel, person, level, limits_json, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)
          ON CONFLICT(owner, bot_id, channel, person) DO UPDATE SET level = excluded.level, limits_json = excluded.limits_json, updated_at = excluded.updated_at",
-        params![crate::agent_gateway_routes::id("pol"), user.user_id, b.bot_id, channel, person, b.level, limits.to_json().to_string(), now],
+        params![crate::agent_gateway_routes::id("pol"), user.user_id, new.bot_id, new.channel, new.person, new.level, new.limits.to_json().to_string(), now],
     );
-    if res.is_err() {
+    if res.and_then(|_| tx.commit()).is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "could not save the policy" }))).into_response();
     }
     let id: Option<String> = conn
-        .query_row("SELECT id FROM autonomy_policies WHERE owner = ?1 AND bot_id = ?2 AND channel = ?3 AND person = ?4", params![user.user_id, b.bot_id, channel, person], |r| r.get(0))
+        .query_row("SELECT id FROM autonomy_policies WHERE owner = ?1 AND bot_id = ?2 AND channel = ?3 AND person = ?4", params![user.user_id, new.bot_id, new.channel, new.person], |r| r.get(0))
         .ok();
-    Json(Policy { id, bot_id: b.bot_id, channel, person, level: b.level, limits }.to_json()).into_response()
+    Json(Policy { id, ..new }.to_json()).into_response()
 }
 
-async fn delete_h(State(st): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>) -> Response {
+/// Removing a policy falls back to a broader one or the default, so it always needs the person.
+async fn delete_h(
+    State(st): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !by_person(&st, &headers, credential.is_some(), &user.user_id).await {
+        return person_required("autonomy policy removal");
+    }
     let n = st.db.connect().ok().and_then(|c| c.execute("DELETE FROM autonomy_policies WHERE id = ?1 AND owner = ?2", params![id, user.user_id]).ok()).unwrap_or(0);
     if n == 0 {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "policy not found" }))).into_response();
@@ -767,16 +943,33 @@ async fn envelope_get_h(State(st): State<Arc<AppState>>, Extension(user): Extens
     Json(json!({ "envelope": envelope_of(&st.db, &id), "known": ENVELOPES })).into_response()
 }
 
-async fn envelope_put_h(State(st): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(id): Path<String>, Json(b): Json<EnvelopeBody>) -> Response {
+async fn envelope_put_h(
+    State(st): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<EnvelopeBody>,
+) -> Response {
     if id.is_empty() || !owns_bot(&st.db, &user.user_id, &id) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "bot not found" }))).into_response();
     }
     if !ENVELOPES.contains(&b.envelope.as_str()) {
         return bad("envelope must be read_only, draft, act_after_approval or act_within_scope");
     }
-    let Ok(conn) = st.db.connect() else { return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "database unavailable" }))).into_response() };
-    if conn
+    let by_person = by_person(&st, &headers, credential.is_some(), &user.user_id).await;
+    let Ok(conn) = st.db.connect() else { return db_error() };
+    let Ok(tx) = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate) else { return db_error() };
+    if !by_person {
+        match stored_envelope(&tx, &id) {
+            Ok(current) if envelope_rank(&b.envelope) <= envelope_rank(&current) => {}
+            Ok(_) => return person_required("bot envelope"),
+            Err(_) => return db_error(),
+        }
+    }
+    if tx
         .execute("UPDATE agents SET config = json_set(COALESCE(NULLIF(config, ''), '{}'), '$.envelope', ?1) WHERE id = ?2 AND user_id = ?3", params![b.envelope, id, user.user_id])
+        .and_then(|_| tx.commit())
         .is_err()
     {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "couldn't save the envelope" }))).into_response();
@@ -811,6 +1004,128 @@ mod tests {
 
     fn act<'a>(channel: &'a str, persons: &[&str], action: &'a str) -> Action<'a> {
         Action { owner: "user-a", bot_id: "bot-1", channel, persons: persons.iter().map(|s| s.to_string()).collect(), action, amount_cents: 0 }
+    }
+
+    fn owner() -> AuthUser {
+        AuthUser { user_id: "user-a".into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None }
+    }
+
+    /// The owner's token as the bot runtime sends it: right account, no person.
+    fn runtime_token() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("authorization", "Bearer runtime-token".parse().unwrap());
+        h
+    }
+
+    fn person() -> HeaderMap {
+        let mut h = runtime_token();
+        h.insert(crate::subscription_routes::HUMAN_PROOF_HEADER, crate::subscription_routes::test_desktop_proof().parse().unwrap());
+        h
+    }
+
+    async fn put(st: &Arc<AppState>, headers: HeaderMap, body: Value) -> StatusCode {
+        put_h(State(st.clone()), Extension(owner()), None, headers, Json(serde_json::from_value(body).unwrap())).await.status()
+    }
+
+    #[tokio::test]
+    async fn loosening_a_policy_needs_a_person_and_tightening_does_not() {
+        let st = setup("person-policy").await;
+        let slack = |level: &str, limits: Value| json!({ "botId": "bot-1", "channel": "slack", "level": level, "limits": limits });
+        let limits = |messages: Value, spend: Value, actions: Value| slack("limits", json!({ "maxMessagesPerDay": messages, "maxSpendCentsPerDay": spend, "allowedActions": actions }));
+        set(&st, "bot-1", "slack", "", "limits", json!({ "maxMessagesPerDay": 10, "maxSpendCentsPerDay": 500, "allowedActions": ["message"] }));
+        for looser in [
+            limits(json!(11), json!(500), json!(["message"])),
+            limits(json!(10), json!(501), json!(["message"])),
+            limits(json!(10), json!(500), json!(["message", "booking"])),
+            // Null, negative and missing all mean "no limit".
+            limits(Value::Null, json!(500), json!(["message"])),
+            limits(json!(10), json!(-1), json!(["message"])),
+            slack("limits", Value::Null),
+            slack("tell", Value::Null),
+        ] {
+            assert_eq!(put(&st, runtime_token(), looser.clone()).await, StatusCode::FORBIDDEN, "{looser}");
+        }
+        let stored = find_policy(&st.db, "user-a", "bot-1", "slack", &[]).unwrap();
+        assert_eq!((stored.level.as_str(), stored.limits.max_messages_per_day), ("limits", Some(10)), "refused changes write nothing");
+
+        assert_eq!(put(&st, runtime_token(), limits(json!(5), json!(500), json!(["message"]))).await, StatusCode::OK);
+        assert_eq!(put(&st, runtime_token(), slack("ask", Value::Null)).await, StatusCode::OK);
+        assert_eq!(put(&st, runtime_token(), slack("draft", Value::Null)).await, StatusCode::OK);
+        assert_eq!(put(&st, runtime_token(), slack("ask", Value::Null)).await, StatusCode::FORBIDDEN);
+        assert_eq!(put(&st, person(), slack("tell", Value::Null)).await, StatusCode::OK);
+        // An agent credential cannot borrow the proof.
+        let mut agent = person();
+        agent.insert("x-allternit-agent-id", "bot-1".parse().unwrap());
+        assert_eq!(put(&st, agent, slack("limits", Value::Null)).await, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_new_policy_may_not_undercut_a_broader_one_or_the_default() {
+        let st = setup("person-new-policy").await;
+        let body = |bot: &str, channel: &str, who: &str, level: &str| json!({ "botId": bot, "channel": channel, "person": who, "level": level });
+        // Over the defaults: email asks, texts send, a stranger's agent is refused.
+        assert_eq!(put(&st, runtime_token(), body("bot-1", "email", "", "tell")).await, StatusCode::FORBIDDEN);
+        assert_eq!(put(&st, runtime_token(), body("bot-1", "peer_agent", "", "ask")).await, StatusCode::FORBIDDEN);
+        assert_eq!(put(&st, runtime_token(), body("bot-1", "sms", "", "ask")).await, StatusCode::OK);
+        // Over a broader row: "Draft only everywhere" is not undone by one person's exception.
+        set(&st, "", "", "", "draft", json!({}));
+        assert_eq!(put(&st, runtime_token(), body("bot-1", "slack", "u9", "ask")).await, StatusCode::FORBIDDEN);
+        assert_eq!(put(&st, runtime_token(), body("bot-1", "slack", "u9", "draft")).await, StatusCode::OK);
+        assert_eq!(put(&st, person(), body("bot-1", "slack", "u8", "ask")).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn removing_a_policy_needs_a_person() {
+        let st = setup("person-delete").await;
+        set(&st, "bot-1", "sms", "", "draft", json!({}));
+        let id = find_policy(&st.db, "user-a", "bot-1", "sms", &[]).unwrap().id.unwrap();
+        let refused = delete_h(State(st.clone()), Extension(owner()), None, runtime_token(), Path(id.clone())).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(find_policy(&st.db, "user-a", "bot-1", "sms", &[]).is_some());
+        let removed = delete_h(State(st.clone()), Extension(owner()), None, person(), Path(id)).await;
+        assert_eq!(removed.status(), StatusCode::OK);
+        assert!(find_policy(&st.db, "user-a", "bot-1", "sms", &[]).is_none());
+    }
+
+    #[test]
+    fn a_whole_config_is_compared_as_it_will_be_stored() {
+        let old = json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20 }, "botProfile": { "tagline": "a" } });
+        let with = |envelope: Value, usd: Value| json!({ "envelope": envelope, "spendLimit": { "monthlyUsd": usd }, "botProfile": { "tagline": "b" } });
+        for same_or_tighter in [with(json!("draft"), json!(20.0)), with(json!("read_only"), json!(20)), with(json!("draft"), json!(5))] {
+            assert!(!config_loosens(&old, &same_or_tighter), "{same_or_tighter}");
+        }
+        for looser in [
+            with(json!("act_after_approval"), json!(20)),
+            with(Value::Null, json!(20)),
+            with(json!("anything"), json!(20)),
+            with(json!("draft"), json!(21)),
+            with(json!("draft"), Value::Null),
+            // Enforced as "no limit".
+            with(json!("draft"), json!(-1)),
+            with(json!("draft"), json!("20")),
+            json!({ "envelope": "draft" }),
+            json!({ "envelope": "draft", "spendLimit": null }),
+            json!({}),
+            Value::Null,
+        ] {
+            assert!(config_loosens(&old, &looser), "{looser}");
+        }
+        assert!(!config_loosens(&json!({}), &old), "a first limit is tighter than none");
+        assert!(!config_loosens(&Value::Null, &json!({})));
+    }
+
+    #[tokio::test]
+    async fn a_wider_envelope_needs_a_person() {
+        let st = setup("person-envelope").await;
+        let put = |headers: HeaderMap, envelope: &str| {
+            envelope_put_h(State(st.clone()), Extension(owner()), None, headers, Path("bot-1".to_string()), Json(EnvelopeBody { envelope: envelope.into() }))
+        };
+        assert_eq!(put(runtime_token(), "draft").await.status(), StatusCode::OK, "unset is the widest");
+        assert_eq!(put(runtime_token(), "act_within_scope").await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(envelope_of(&st.db, "bot-1"), "draft");
+        assert_eq!(put(runtime_token(), "read_only").await.status(), StatusCode::OK);
+        assert_eq!(put(person(), "act_within_scope").await.status(), StatusCode::OK);
+        assert_eq!(envelope_of(&st.db, "bot-1"), "act_within_scope");
     }
 
     #[tokio::test]

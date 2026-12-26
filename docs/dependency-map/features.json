@@ -580,6 +580,7 @@
         "allternit/cmd/allternit-api/src/task_grants.rs",
         "allternit/cmd/allternit-api/migrations/V276__task_grants.sql",
         "allternit/cmd/allternit-api/src/autonomy.rs",
+        "allternit/cmd/allternit-api/src/new_bot_limits.rs",
         "allternit/cmd/gizzi-code/src/runtime/tools/builtins/grant-task-permission.ts",
         "allternit-ai/src/components/bot-chat/TaskGrantChip.tsx",
         "allternit/surfaces/docs/guides/bot-autonomy.mdx"

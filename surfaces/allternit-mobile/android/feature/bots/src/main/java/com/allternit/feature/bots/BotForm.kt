@@ -829,7 +829,7 @@ private fun VendorProductSheet(p: ConnectProduct, offerMain: Boolean, onDismiss:
                 if (makeMain) put("makeMain", true)
                 fields.value.filterValues { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { f -> put("fields", buildJsonObject { f.forEach { (k, v) -> put(k, v) } }) }
             }
-            when (val r = LibraryNet.send("POST", "gateway/connect", body)) {
+            when (val r = LibraryNet.sendAsPerson("POST", "gateway/connect", body)) {
                 is ApiResult.Ok -> {
                     val o = r.value.obj
                     result = o

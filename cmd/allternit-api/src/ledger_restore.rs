@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 
 use crate::db::DbHandle;
 use crate::memory_drive_service::{Result, ServiceError};
+use crate::new_bot_limits::{add_limited, AddedBy};
 
 const LEFT_OUT_PREFIX: &str = "[left out";
 pub const MAX_FILES: usize = 5000;
@@ -138,8 +139,18 @@ fn to_sql(v: &Value) -> SqlValue {
     }
 }
 
-/// Insert one record for `owner`, paused where its kind runs on a schedule.
-fn insert(conn: &Connection, owner: &str, rec: &Record<'_>) -> rusqlite::Result<()> {
+/// Insert one record for `owner`, paused where its kind runs on a schedule. A bot that no
+/// signed-in person restored or created starts limited (`new_bot_limits`).
+fn insert(conn: &Connection, owner: &str, rec: &Record<'_>, by_person: bool) -> rusqlite::Result<()> {
+    if rec.target.table != "agents" {
+        return insert_row(conn, owner, rec);
+    }
+    let id = rec.row.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let by = AddedBy::person_or_unknown(by_person);
+    add_limited(conn, owner, &by, || insert_row(conn, owner, rec).map(|_| id)).map(|_| ())
+}
+
+fn insert_row(conn: &Connection, owner: &str, rec: &Record<'_>) -> rusqlite::Result<()> {
     let cols = columns(conn, rec.target.table);
     let mut names = vec!["user_id".to_string()];
     let mut values: Vec<String> = vec!["?".into()];
@@ -165,11 +176,11 @@ fn insert(conn: &Connection, owner: &str, rec: &Record<'_>) -> rusqlite::Result<
 /// Insert a new record into `table` for `owner`, paused where that kind runs
 /// on a schedule (the same rules a restore uses). Shared with ledger edits
 /// that create a new thing.
-pub(crate) fn insert_new(conn: &Connection, owner: &str, table: &'static str, row: &Map<String, Value>) -> rusqlite::Result<()> {
+pub(crate) fn insert_new(conn: &Connection, owner: &str, table: &'static str, row: &Map<String, Value>, by_person: bool) -> rusqlite::Result<()> {
     static AGENTS: Target = Target { dir: "bots/", table: "agents", pause: &[], label: "bot" };
     let target = TARGETS.iter().find(|t| t.table == table).unwrap_or(&AGENTS);
     let target = if target.table == table { target } else { return Err(rusqlite::Error::InvalidQuery) };
-    insert(conn, owner, &Record { target, path: String::new(), row: row.clone(), needs: vec![] })
+    insert(conn, owner, &Record { target, path: String::new(), row: row.clone(), needs: vec![] }, by_person)
 }
 
 /// A relative path inside the ledger, safe to join under a folder.
@@ -191,6 +202,7 @@ pub fn restore(
     skills_root: Option<&Path>,
     bot_workspace: impl Fn(&str) -> PathBuf,
     apply: bool,
+    by_person: bool,
 ) -> Result<Plan> {
     if files.len() > MAX_FILES {
         return Err(ServiceError::Provenance(format!("A ledger can have up to {MAX_FILES} files.")));
@@ -252,7 +264,7 @@ pub fn restore(
                     item.reason = Some("another account on this computer already has it".into());
                 }
                 None if apply => {
-                    if let Err(e) = insert(conn, owner, rec) {
+                    if let Err(e) = insert(conn, owner, rec, by_person) {
                         item.action = "skip";
                         item.reason = Some(format!("couldn't be restored: {e}"));
                     }
@@ -310,10 +322,10 @@ pub fn restore(
 }
 
 /// Restore for `owner` through the API: their skills folder and bot workspaces.
-pub fn restore_for(db: &DbHandle, owner: &str, files: &BTreeMap<String, String>, apply: bool) -> Result<Plan> {
+pub fn restore_for(db: &DbHandle, owner: &str, files: &BTreeMap<String, String>, apply: bool, by_person: bool) -> Result<Plan> {
     let conn = db.connect()?;
     let skills = crate::ledger::skill_dirs().into_iter().next();
-    restore(&conn, owner, files, skills.as_deref(), crate::agent_workspace_paths::workspace_dir_for, apply)
+    restore(&conn, owner, files, skills.as_deref(), crate::agent_workspace_paths::workspace_dir_for, apply, by_person)
 }
 
 #[cfg(test)]
@@ -358,7 +370,7 @@ mod tests {
             ("projects/broken.json", "{not json"),
         ]);
 
-        let preview = restore(&conn, "u1", &ledger, Some(&skills), |id| ws.join(id), false).unwrap();
+        let preview = restore(&conn, "u1", &ledger, Some(&skills), |id| ws.join(id), false, true).unwrap();
         let act = |p: &str| preview.items.iter().find(|i| i.path == p).map(|i| i.action).unwrap();
         assert_eq!(act("bots/matt-ag1/bot.json"), "add");
         assert_eq!(act("routines/daily-rt1.json"), "add");
@@ -374,7 +386,7 @@ mod tests {
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM agents", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert!(!ws.join("ag_1/SOUL.md").exists());
 
-        restore(&conn, "u1", &ledger, Some(&skills), |id| ws.join(id), true).unwrap();
+        restore(&conn, "u1", &ledger, Some(&skills), |id| ws.join(id), true, true).unwrap();
         let (owner, config): (String, String) = conn.query_row("SELECT user_id, config FROM agents WHERE id='ag_1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(owner, "u1");
         assert!(config.contains("\"model\"") && !config.contains("api_key") && !config.contains("left out"));
@@ -385,7 +397,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(skills.join("existing/SKILL.md")).unwrap(), "mine", "never overwrites");
 
         // Running it again restores nothing new.
-        let again = restore(&conn, "u1", &ledger, Some(&skills), |id| ws.join(id), false).unwrap();
+        let again = restore(&conn, "u1", &ledger, Some(&skills), |id| ws.join(id), false, true).unwrap();
         assert!(again.items.iter().filter(|i| i.path.starts_with("bots/") || i.path.starts_with("routines/")).all(|i| i.action == "already_here"));
         assert_eq!(again.files_added, 0);
     }
@@ -399,7 +411,7 @@ mod tests {
             ("bots/b/bot.json", r#"{"id":"../../etc","name":"Bad"}"#),
             ("bots/b/workspace/x.md", "hi"),
         ]);
-        let plan = restore(&conn, "u1", &ledger, None, |id| tmp.path().join(id), true).unwrap();
+        let plan = restore(&conn, "u1", &ledger, None, |id| tmp.path().join(id), true, true).unwrap();
         assert_eq!(plan.files_added, 0);
         assert!(!tmp.path().join("../etc/x.md").exists());
     }

@@ -9,6 +9,20 @@ An owner decides how far a bot may go on its own: `draft`, `ask`, `tell` or `lim
 
 All routes are under `/api/v1` and need the owner's session.
 
+### Changes that need a person
+
+A bot authenticates as its owner, so a change that loosens a policy, the envelope or a spend limit also needs a person's session proof (the `X-Allternit-Human-Proof` header or a Clerk session token). Without it the answer is `403 person_required` and nothing is written. Tightening, and saving the same values again, needs no proof.
+
+### Bots added without a person
+
+Adding a bot is never refused for a missing proof, but the new bot starts limited:
+
+- **Envelope:** `act_after_approval` at most. A bot added with the `bot_create` tool gets at most the envelope of the bot that added it.
+- **Spend limit:** no higher than the adding bot's. When the server can't tell which bot added it, no higher than the lowest limit on any of your bots, recently deleted ones included.
+- **Apps and rules:** apps the adding bot was removed from or held to a lower level on, and the approval rules set on it, carry over. When the adding bot isn't known, those of all your bots do.
+
+A setting that was already tighter stays. This covers `POST /agents`, prototypes, subagents, templates, marketplace installs, bot packages, `POST /gateway/connect`, and creating or restoring a bot through the ledger. It does not cover a project's own workers, Factory bots, the Companion or inline cloud agents.
+
 ## Levels
 
 | `level` | Effect |
@@ -48,11 +62,11 @@ Creates or replaces the policy for `(botId, channel, person)`.
   "limits": { "maxMessagesPerDay": 50, "maxSpendCentsPerDay": 2000, "allowedActions": ["message", "booking"] } }
 ```
 
-Answers the saved policy. `400` for an unknown level, `404` for a bot that is not the caller's.
+Answers the saved policy. `400` for an unknown level, `404` for a bot that is not the caller's, `403 person_required` when the new policy is looser than what applies now.
 
 ### `DELETE /autonomy/policies/{id}`
 
-`{ "ok": true }`, or `404`. The place goes back to the default.
+`{ "ok": true }`, or `404`. The place goes back to the default. Needs a person's proof.
 
 ### `GET /autonomy/effective?botId=<id>&channel=<channel>&person=<id>`
 
@@ -67,7 +81,7 @@ Today's actions (UTC day) by channel and outcome (`sent`, `held`, `drafted`).
 
 ## Envelope and guards
 
-`GET /api/v1/agents/{id}/envelope` returns `{envelope, known}`; `PUT` with `{envelope}` sets it. Values: `read_only` (the check returns `Block`), `draft`, `act_after_approval`, `act_within_scope` (default). It is stored at `agents.config.envelope`.
+`GET /api/v1/agents/{id}/envelope` returns `{envelope, known}`; `PUT` with `{envelope}` sets it. Values: `read_only` (the check returns `Block`), `draft`, `act_after_approval`, `act_within_scope` (default). It is stored at `agents.config.envelope`. Widening it needs a person's proof here and on every route that saves a bot's config (`PUT` and `PATCH /agents/{id}`, `PUT /agents/{id}/package`, `PUT /memory/drive/ledger/file`). The same holds for `agents.config.spendLimit`.
 
 On top of the place level, `evaluate_ctx` applies three guards that can only tighten the verdict: the envelope, the thread's `trust_floor` (a tainted thread holds every send), and egress (a secret in the text blocks and opens an `egress_held` attention item; PII, internal paths, and a destination outside `agents.config.egressAllowlist` that is not an existing counterparty hold). Every egress check is written to `egress_decisions`. A blocked send returns a `Block` verdict (HTTP 403 `egress_blocked` on email). See [Prompt injection defense](/guides/injection-defense).
 

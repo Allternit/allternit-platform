@@ -202,7 +202,7 @@ internal object MeetAgentsApi {
 
     /** `POST agents`; a 422 retries with the minimal body older runtimes accept. */
     suspend fun create(body: JsonObject): String = try {
-        SetupHttp.v1("POST", "agents", body)["agent"]["id"].str() ?: throw SetupError(null, null, "The bot wasn't created.")
+        SetupHttp.v1("POST", "agents", body, asPerson = true)["agent"]["id"].str() ?: throw SetupError(null, null, "The bot wasn't created.")
     } catch (e: SetupError) {
         if (e.status != 422) throw e
         val keys = listOf("name", "description", "type", "model", "provider", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile")
@@ -214,16 +214,16 @@ internal object MeetAgentsApi {
                 body["config"]["avatar"]?.let { put("avatar", it) }
             })
         }
-        SetupHttp.v1("POST", "agents", JsonObject(minimal))["agent"]["id"].str() ?: throw SetupError(null, null, "The bot wasn't created.")
+        SetupHttp.v1("POST", "agents", JsonObject(minimal), asPerson = true)["agent"]["id"].str() ?: throw SetupError(null, null, "The bot wasn't created.")
     }
 
     /** `PATCH agents/:id`, falling back to PUT on runtimes without PATCH. */
     suspend fun update(id: String, body: JsonObject) {
         try {
-            SetupHttp.v1("PATCH", "agents/$id", body)
+            SetupHttp.v1("PATCH", "agents/$id", body, asPerson = true)
         } catch (e: SetupError) {
             if (e.status !in setOf(404, 405, 422)) throw e
-            SetupHttp.v1("PUT", "agents/$id", body)
+            SetupHttp.v1("PUT", "agents/$id", body, asPerson = true)
         }
     }
 }

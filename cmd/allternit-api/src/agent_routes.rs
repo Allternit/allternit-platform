@@ -15,6 +15,7 @@ use axum::{
 };
 use rusqlite::params;
 use rusqlite::OptionalExtension;
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::io::Write;
@@ -24,6 +25,9 @@ use tracing::warn;
 
 use crate::auth::get_user;
 use crate::auth::AuthUser;
+use crate::autonomy;
+use crate::enterprise_auth::CredentialContext;
+use crate::new_bot_limits::{add_limited, AddedBy};
 use crate::AppState;
 use allternit_factory_engine::LedgerQuery;
 
@@ -924,7 +928,12 @@ fn persist_agent(
     conn: &rusqlite::Connection,
     user_id: &str,
     body: CreateAgentBody,
+    by: &AddedBy,
 ) -> Result<String, rusqlite::Error> {
+    add_limited(conn, user_id, by, || insert_agent(conn, user_id, body))
+}
+
+fn insert_agent(conn: &rusqlite::Connection, user_id: &str, body: CreateAgentBody) -> Result<String, rusqlite::Error> {
     let id = uuid::Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
@@ -973,13 +982,14 @@ fn persist_agent(
 }
 
 /// `POST /agents` for in-process callers (the gateway's one-step connect):
-/// the same validation, row and side effects, from a JSON body.
-pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+/// the same validation, row and side effects, from a JSON body. `by` says who
+/// is adding the bot, which decides the limits it starts with.
+pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body: serde_json::Value, by: AddedBy) -> (StatusCode, serde_json::Value) {
     let body: CreateAgentBody = match serde_json::from_value(body) {
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, json!({ "error": e.to_string() })),
     };
-    let resp = create_agent(State(state), Extension(user), HeaderMap::new(), Json(body)).await.into_response();
+    let resp = create_agent_as(state, user, body, by).await;
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
     (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
@@ -988,9 +998,15 @@ pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body
 async fn create_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(body): Json<CreateAgentBody>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
+    create_agent_as(state, user, body, by).await
+}
+
+async fn create_agent_as(state: Arc<AppState>, user: AuthUser, body: CreateAgentBody, by: AddedBy) -> axum::response::Response {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
     }
@@ -1066,6 +1082,7 @@ async fn create_agent(
         }
 
         let final_id = requested_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        add_limited(&conn, &user_id_for_db, &by, || {
         conn.execute(
             "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
                                 capabilities, system_prompt, tools, max_iterations, temperature, config,
@@ -1108,6 +1125,8 @@ async fn create_agent(
                 json!(body.owns.unwrap_or_default()).to_string(),
             ],
         )?;
+        Ok(final_id.clone())
+        })?;
         persist_agent_secrets(&conn, &final_id, &user_id_for_db, secret_refs.as_ref())?;
         persist_agent_identity_channels(&conn, &final_id, &user_id_for_db, identity_channels.as_ref())?;
 
@@ -1295,7 +1314,8 @@ fn prototype_example(agent_id: &str) -> serde_json::Value {
 async fn create_prototype_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(body): Json<CreatePrototypeBody>,
 ) -> impl IntoResponse {
     let name = body.name.trim().to_string();
@@ -1325,6 +1345,7 @@ async fn create_prototype_agent(
     }
     let tools = body.tools.clone().unwrap_or_else(|| json!([]));
 
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let db = state.db.clone();
     let user_id = user.user_id;
     let user_id_for_db = user_id.clone();
@@ -1346,10 +1367,14 @@ async fn create_prototype_agent(
 
         let final_id = match existing {
             Some(id) => {
+                // The draft's config is rebuilt; its envelope and spend limit stay.
                 conn.execute(
-                    "UPDATE agents SET description = ?1, system_prompt = ?2, model = ?3,
-                             temperature = ?4, tools = ?5, config = ?6, updated_at = CURRENT_TIMESTAMP
-                     WHERE id = ?7",
+                    &format!(
+                        "UPDATE agents SET description = ?1, system_prompt = ?2, model = ?3,
+                             temperature = ?4, tools = ?5, config = {}, updated_at = CURRENT_TIMESTAMP
+                         WHERE id = ?7",
+                        autonomy::keep_limits_sql("?6", "config")
+                    ),
                     params![
                         description,
                         system_prompt,
@@ -1401,7 +1426,7 @@ async fn create_prototype_agent(
                     vm_operator: None,
                     owns: None,
                 };
-                persist_agent(&conn, &user_id_for_db, body)?
+                persist_agent(&conn, &user_id_for_db, body, &by)?
             }
         };
 
@@ -1625,7 +1650,8 @@ async fn list_subagents(
 async fn create_subagent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(parent_id): Path<String>,
     Json(mut body): Json<CreateAgentBody>,
 ) -> impl IntoResponse {
@@ -1633,6 +1659,7 @@ async fn create_subagent(
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
     }
 
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let id = uuid::Uuid::new_v4().to_string();
     let db = state.db.clone();
     let id2 = id.clone();
@@ -1654,6 +1681,7 @@ async fn create_subagent(
         if !parent_exists {
             return Ok::<_, rusqlite::Error>(false);
         }
+        add_limited(&conn, &user_id_for_db, &by, || {
         conn.execute(
             "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
                                 capabilities, system_prompt, tools, max_iterations, temperature, config,
@@ -1694,6 +1722,8 @@ async fn create_subagent(
                 "subagent".to_string(),
             ],
         )?;
+        Ok(id2.clone())
+        })?;
         Ok::<_, rusqlite::Error>(true)
     })
     .await;
@@ -1804,9 +1834,11 @@ async fn list_templates(
 async fn instantiate_template(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(body): Json<InstantiateBody>,
 ) -> impl IntoResponse {
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let db = state.db.clone();
     let user_id = user.user_id;
 
@@ -1882,14 +1914,14 @@ async fn instantiate_template(
 
             // Phase 2: persist orchestrator, then subagents wired to it.
             let orch_name = orch.name.clone();
-            let orch_id = persist_agent(&conn, &user_id, orch).map_err(|e| {
+            let orch_id = persist_agent(&conn, &user_id, orch, &by).map_err(|e| {
                 (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()}))
             })?;
             let mut subs: Vec<serde_json::Value> = Vec::new();
             for mut s in sub_bodies {
                 s.parent_agent_id = Some(orch_id.clone());
                 let name = s.name.clone();
-                let id = persist_agent(&conn, &user_id, s).map_err(|e| {
+                let id = persist_agent(&conn, &user_id, s, &by).map_err(|e| {
                     (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()}))
                 })?;
                 subs.push(json!({ "id": id, "name": name }));
@@ -2618,7 +2650,8 @@ async fn put_bot_abilities(
             let update: UpdateAgentBody =
                 serde_json::from_value(json!({ "config": { "abilities": abilities } }))
                     .map_err(|e| rusqlite::Error::InvalidParameterName(e.to_string()))?;
-            apply_agent_update(&tx, &bot_id, &user_id, &update)?;
+            // Only `abilities` changes here, so no limit can.
+            apply_agent_update(&tx, &bot_id, &user_id, &update, false)?;
             changed = true;
         }
         if changed {
@@ -2698,11 +2731,17 @@ struct UpdateAgentBody {
 /// provided fields change (COALESCE), `is_bot` writes through to both the
 /// first-class column and the legacy config blob, and `version` bumps.
 /// Returns the number of affected rows (0 = not found / not owned).
+///
+/// A config that would loosen the bot's envelope or spend limit is refused
+/// unless a signed-in person sent it (`by_person`): nothing is written and the
+/// error is `InvalidParameterName(autonomy::PERSON_REQUIRED)`. Call it in an
+/// immediate transaction, so the config compared is the one replaced.
 fn apply_agent_update(
     conn: &rusqlite::Connection,
     id: &str,
     user_id: &str,
     body: &UpdateAgentBody,
+    by_person: bool,
 ) -> rusqlite::Result<usize> {
     let has_primitives = body.is_bot.is_some()
         || body.bot_profile.is_some()
@@ -2737,8 +2776,9 @@ fn apply_agent_update(
                     Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
                 },
             )
-            .ok()
+            .optional()?
             .flatten();
+        let before = stored_config.clone().unwrap_or_default();
         let stored_stage = stored_config
             .as_ref()
             .and_then(|c| c.get("botProfile"))
@@ -2759,6 +2799,9 @@ fn apply_agent_update(
             if let Some(config) = merged.as_mut() {
                 keep_stored_bot_stage(config, stored_stage);
             }
+        }
+        if !by_person && merged.as_ref().is_some_and(|after| autonomy::config_loosens(&before, after)) {
+            return Err(rusqlite::Error::InvalidParameterName(autonomy::PERSON_REQUIRED.to_string()));
         }
         merged
     } else {
@@ -2923,10 +2966,16 @@ fn validate_agent_update_body(body: &UpdateAgentBody) -> Result<(), axum::respon
     Ok(())
 }
 
+/// Did a signed-in person send this agent update? Looked up only when it names a limit.
+async fn update_by_person(state: &AppState, headers: &HeaderMap, api_credential: bool, user_id: &str, body: &UpdateAgentBody) -> bool {
+    autonomy::names_limits(body.config.as_ref()) && autonomy::by_person(state, headers, api_credential, user_id).await
+}
+
 async fn update_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<UpdateAgentBody>,
 ) -> impl IntoResponse {
@@ -2941,6 +2990,7 @@ async fn update_agent(
         crate::cli_catalog::runtime_registry(),
         crate::bot_brain::tool_installed,
     );
+    let by_person = update_by_person(&state, &headers, credential.is_some(), &user.user_id, &body).await;
 
     let db = state.db.clone();
     let user_id = user.user_id;
@@ -2953,11 +3003,12 @@ async fn update_agent(
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        apply_agent_update(&conn, &id, &user_id, &body)?;
-        persist_agent_secrets(&conn, &id, &user_id, secret_refs.as_ref())?;
-        persist_agent_identity_channels(&conn, &id, &user_id, identity_channels.as_ref())?;
-        snapshot_agent_version(&conn, &id, &user_id)?;
-        Ok::<_, rusqlite::Error>(())
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        apply_agent_update(&tx, &id, &user_id, &body, by_person)?;
+        persist_agent_secrets(&tx, &id, &user_id, secret_refs.as_ref())?;
+        persist_agent_identity_channels(&tx, &id, &user_id, identity_channels.as_ref())?;
+        snapshot_agent_version(&tx, &id, &user_id)?;
+        tx.commit()
     })
     .await;
 
@@ -2975,6 +3026,9 @@ async fn update_agent(
                 resp["warnings"] = json!(install_warnings);
             }
             Json(resp).into_response()
+        }
+        Ok(Err(rusqlite::Error::InvalidParameterName(code))) if code == autonomy::PERSON_REQUIRED => {
+            autonomy::person_required("bot config")
         }
         Ok(Err(e)) => {
             warn!("DB error updating agent: {}", e);
@@ -3003,7 +3057,8 @@ async fn update_agent(
 async fn patch_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<UpdateAgentBody>,
 ) -> impl IntoResponse {
@@ -3018,6 +3073,7 @@ async fn patch_agent(
         crate::cli_catalog::runtime_registry(),
         crate::bot_brain::tool_installed,
     );
+    let by_person = update_by_person(&state, &headers, credential.is_some(), &user.user_id, &body).await;
 
     let db = state.db.clone();
     let user_id = user.user_id;
@@ -3029,14 +3085,17 @@ async fn patch_agent(
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        let affected = apply_agent_update(&conn, &id, &user_id, &body)?;
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        let affected = apply_agent_update(&tx, &id, &user_id, &body, by_person)?;
         if affected == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
-        persist_agent_secrets(&conn, &id, &user_id, secret_refs.as_ref())?;
-        persist_agent_identity_channels(&conn, &id, &user_id, identity_channels.as_ref())?;
-        snapshot_agent_version(&conn, &id, &user_id)?;
-        Ok::<_, rusqlite::Error>(load_agent_row(&conn, &id, &user_id)?)
+        persist_agent_secrets(&tx, &id, &user_id, secret_refs.as_ref())?;
+        persist_agent_identity_channels(&tx, &id, &user_id, identity_channels.as_ref())?;
+        snapshot_agent_version(&tx, &id, &user_id)?;
+        let agent = load_agent_row(&tx, &id, &user_id)?;
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(agent)
     })
     .await;
 
@@ -3057,6 +3116,9 @@ async fn patch_agent(
         }
         Ok(Err(rusqlite::Error::QueryReturnedNoRows)) => {
             (StatusCode::NOT_FOUND, Json(json!({"error": "not_found"}))).into_response()
+        }
+        Ok(Err(rusqlite::Error::InvalidParameterName(code))) if code == autonomy::PERSON_REQUIRED => {
+            autonomy::person_required("bot config")
         }
         Ok(Err(e)) => {
             warn!("DB error patching agent: {}", e);
@@ -5024,8 +5086,11 @@ async fn unpublish_listing(
 async fn install_listing(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let db = state.db.clone();
     let user_id = user.user_id;
 
@@ -5049,7 +5114,7 @@ async fn install_listing(
             return Ok::<_, rusqlite::Error>(Err(msg));
         }
 
-        let new_agent_id = persist_agent(&conn, &user_id, body)?;
+        let new_agent_id = persist_agent(&conn, &user_id, body, &by)?;
 
         conn.execute(
             "INSERT INTO agent_marketplace_installs (id, listing_id, user_id, installed_agent_id)
@@ -5521,6 +5586,136 @@ mod tests {
         assert_eq!(config["botBrain"]["mode"], "allternit_cloud", "{config}");
         assert_eq!(config["botProfile"]["displayName"], "Gizzi", "{config}");
         assert_eq!(config["avatar"]["type"], "mascot", "{config}");
+    }
+
+    /// A bot with a `draft` envelope and a 20 USD limit, and a way to save its config with or
+    /// without a signed-in person.
+    async fn limited_bot(tag: &str) -> (Arc<AppState>, Router, String) {
+        let temp = beta_test::temp_dir(tag);
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let mut body = full_agent_body("Limited Bot");
+        body["config"] = json!({ "isBot": true, "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } });
+        let id = create_agent(&router, &body, "user-a").await;
+        (state, router, id)
+    }
+
+    async fn save_config(router: &Router, method: &str, id: &str, config: serde_json::Value, by_person: bool) -> (StatusCode, serde_json::Value) {
+        let body = json!({ "name": "Renamed Bot", "config": config });
+        let mut req = request(&format!("/agents/{id}"), method, &body, "user-a");
+        if by_person {
+            req.headers_mut().insert(
+                crate::subscription_routes::HUMAN_PROOF_HEADER,
+                crate::subscription_routes::test_desktop_proof().parse().unwrap(),
+            );
+        }
+        let response = router.clone().oneshot(req).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    fn stored_agent(state: &AppState, id: &str) -> (String, i64, serde_json::Value) {
+        state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT name, version, config FROM agents WHERE id = ?1", params![id], |r| {
+                Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap()))
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn saving_a_looser_config_needs_a_person() {
+        let (state, router, id) = limited_bot("limits-refused").await;
+        let before = stored_agent(&state, &id);
+        for method in ["PATCH", "PUT"] {
+            for looser in [
+                json!({ "envelope": "act_within_scope" }),
+                json!({ "envelope": null }),
+                json!({ "spendLimit": { "monthlyUsd": 21 } }),
+                json!({ "spendLimit": { "monthlyUsd": null } }),
+                json!({ "spendLimit": null }),
+                json!({ "envelope": "read_only", "spendLimit": {} }),
+            ] {
+                let (status, payload) = save_config(&router, method, &id, looser.clone(), false).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{method} {looser}: {payload}");
+                assert_eq!(payload["error"], "person_required");
+                assert_eq!(stored_agent(&state, &id), before, "{method} {looser} wrote something");
+            }
+        }
+        let (status, payload) =
+            save_config(&router, "PATCH", &id, json!({ "envelope": "act_within_scope", "spendLimit": { "monthlyUsd": 50 } }), true).await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let (_, _, config) = stored_agent(&state, &id);
+        assert_eq!((&config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!("act_within_scope"), &json!(50)));
+    }
+
+    #[tokio::test]
+    async fn a_new_bot_starts_limited_unless_a_person_made_it() {
+        let (state, router, _) = limited_bot("limits-new-bot").await;
+        let create = |by_person: bool| {
+            let mut body = full_agent_body("Second Bot");
+            body["config"] = json!({ "isBot": true, "envelope": "act_within_scope" });
+            let mut req = request("/agents", "POST", &body, "user-a");
+            if by_person {
+                req.headers_mut().insert(
+                    crate::subscription_routes::HUMAN_PROOF_HEADER,
+                    crate::subscription_routes::test_desktop_proof().parse().unwrap(),
+                );
+            }
+            let router = router.clone();
+            async move {
+                let response = router.oneshot(req).await.unwrap();
+                assert_eq!(response.status(), StatusCode::CREATED);
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["agent"]["id"].as_str().unwrap().to_string()
+            }
+        };
+        let (_, _, config) = stored_agent(&state, &create(false).await);
+        assert_eq!((&config["envelope"], config["spendLimit"]["monthlyUsd"].as_f64()), (&json!("act_after_approval"), Some(20.0)));
+        let (_, _, config) = stored_agent(&state, &create(true).await);
+        assert_eq!((&config["envelope"], config.get("spendLimit")), (&json!("act_within_scope"), None));
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_or_tighter_save_needs_no_person() {
+        let (state, router, id) = limited_bot("limits-kept").await;
+        for (method, config) in [
+            // A rename that resends the whole config, one that sends other keys only, a tightening.
+            ("PATCH", json!({ "isBot": true, "envelope": "draft", "spendLimit": { "monthlyUsd": 20 }, "avatar": { "type": "mascot" } })),
+            ("PUT", json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20.0 } })),
+            ("PATCH", json!({ "avatar": { "type": "orb" } })),
+        ] {
+            let (status, payload) = save_config(&router, method, &id, config, false).await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+        }
+        let (name, _, config) = stored_agent(&state, &id);
+        assert_eq!((name.as_str(), &config["envelope"], config["spendLimit"]["monthlyUsd"].as_f64()), ("Renamed Bot", &json!("draft"), Some(20.0)));
+
+        let (status, payload) = save_config(&router, "PATCH", &id, json!({ "envelope": "read_only", "spendLimit": { "monthlyUsd": 5 } }), false).await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let (_, _, config) = stored_agent(&state, &id);
+        assert_eq!((&config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!("read_only"), &json!(5)));
+    }
+
+    #[tokio::test]
+    async fn a_studio_save_keeps_the_limits_it_would_overwrite() {
+        let temp = beta_test::temp_dir("prototype-limits");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let (_, first) = post_json(&router, "/agents/prototype", &prototype_body(), "user-a").await;
+        let id = first["agent"]["id"].as_str().unwrap().to_string();
+        assert_eq!(stored_agent(&state, &id).2["envelope"], "act_after_approval", "no person made this draft");
+        let (status, _) = save_config(&router, "PATCH", &id, json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } }), false).await;
+        assert_eq!(status, StatusCode::OK);
+        // The save matches on the name, so put it back.
+        state.db.connect().unwrap().execute("UPDATE agents SET name = ?1 WHERE id = ?2", params![prototype_body()["name"].as_str(), id]).unwrap();
+        let (_, second) = post_json(&router, "/agents/prototype", &prototype_body(), "user-a").await;
+        assert_eq!(second["agent"]["id"], id.as_str());
+        let (_, _, config) = stored_agent(&state, &id);
+        assert_eq!((&config["prototype"], &config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!(true), &json!("draft"), &json!(20)));
     }
 
     #[tokio::test]

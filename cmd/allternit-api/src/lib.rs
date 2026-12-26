@@ -175,6 +175,7 @@ pub mod channel_whatsapp_personal;
 pub mod channel_whatsapp_app;
 pub mod spend_limits;
 pub mod autonomy;
+pub(crate) mod new_bot_limits;
 pub mod task_chain;
 pub mod task_grants;
 pub mod team_rules;
