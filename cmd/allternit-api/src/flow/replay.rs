@@ -341,7 +341,8 @@ fn follow(db: &DbHandle, job: &Job, found: &Row) -> Result<Outcome> {
             Ok(Outcome::Failed {
                 code: "step_failed",
                 message: why(found),
-                retryable: !job.approved,
+                // Whatever was asked before: what is done must not happen again by itself.
+                retryable: !job.approved && told(&found.log, false).is_none(),
             })
         }
         state => {
@@ -359,7 +360,10 @@ fn follow(db: &DbHandle, job: &Job, found: &Row) -> Result<Outcome> {
             if !job.approved {
                 return Ok(Outcome::Failed {
                     code: "timed_out",
-                    message: "Allternit Desktop stopped in the middle of this.".into(),
+                    message: stopped(
+                        Some("Allternit Desktop stopped in the middle of this."),
+                        &found.log,
+                    ),
                     retryable: false,
                 });
             }
