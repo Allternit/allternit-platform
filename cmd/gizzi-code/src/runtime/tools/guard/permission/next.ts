@@ -124,6 +124,9 @@ export namespace PermissionNext {
    * `app_install` gates the shell tool's install_app and fork_app (AllternitOS
    * CONTRACT section 12): a person approves every call until the app sandbox exists.
    *
+   * `message_unchecked` gates an agent's message to another computer when the local runtime could
+   * not check the peer-agent policy and loop limit: builtins/message-agent.ts.
+   *
    * `computer.access` gates a computer access tier for an app (request_access,
    * or the ask an access_required step raises); computer-toolset/index.ts.
    *
@@ -136,6 +139,7 @@ export namespace PermissionNext {
     "project_send",
     "folder_access",
     "app_install",
+    "message_unchecked",
     "computer.access",
     "computer.credential",
     "computer.human",

@@ -3462,6 +3462,29 @@
       ]
     },
     {
+      "id": "feature:agent-rooms",
+      "label": "Agent rooms and kept messages",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One post in a room reaches every coding agent and bot in it, and a message to a computer that is off is kept for 7 days and delivered when it returns. Contract in contracts/agent-rooms. Gizzi Code has `gizzi room` (reading, adding agents and leaving; what only the person may do opens the app), `gizzi team sent`/`cancel` and room tools in `gizzi team-mcp`. Rooms sit next to today's group chats and do not replace them.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api",
+        "allternit/cmd/gizzi-code/src/cli",
+        "allternit/cmd/gizzi-code/src/runtime/live"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Rooms extend group chats: existing group chats, their data, screens and API keep working unchanged. Defaults until Eoj decides: undelivered messages kept 7 days, room history 30 days, an agent's post wakes only the agents it names."
+        }
+      ],
+      "evidence": [
+        "allternit/contracts/agent-rooms/README.md",
+        "allternit/cmd/gizzi-code/src/cli/commands/room.ts",
+        "allternit/cmd/gizzi-code/src/runtime/live/team-mcp.ts"
+      ]
+    },
+    {
       "id": "feature:team-roster",
       "label": "Team roster of teammates' live sessions",
       "product": "product:ai-allternit",

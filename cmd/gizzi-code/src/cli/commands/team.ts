@@ -3,19 +3,21 @@
  *
  *   gizzi team list                       people → machines → sessions and bots
  *   gizzi team send <address> <message>   message a teammate's session (person/session)
+ *   gizzi team sent [--state]             your sent messages and where each one is
+ *   gizzi team cancel <messageId>         cancel a kept message that isn't being delivered yet
  *   gizzi team map [--json]               people → bots → sub-bots, with asks and waiting jobs
  *   gizzi team asks [--approve <id> | --decline <id>]
  *   gizzi team rules [list|add|rm]        approval rules (add: --app --tool --field --op --value --approver)
  *   gizzi team grant <bot> <app> <browser|app|full>
  *
- * list/send: allternit-cloud-api /api/v1/team/roster and /api/v1/team/send.
+ * list/send/sent/cancel: allternit-cloud-api /api/v1/team/roster, /send and /messages.
  * map/asks/rules/grant: runtime api (local allternit-api, else the cloud relay), see runtime-client.ts.
  */
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { UI } from "@/cli/ui"
 import { EOL } from "os"
-import { formatRoster, formatTeamMap, formatAsks, formatRules, teamErrorMessage, type Roster, type TeamMap, type AskRow, type RuleRow } from "@/cli/commands/team-format"
+import { formatRoster, formatTeamMap, formatAsks, formatRules, formatSendResult, formatTeamMessages, teamErrorMessage, type SendResult, type TeamMessage, type Roster, type TeamMap, type AskRow, type RuleRow } from "@/cli/commands/team-format"
 import { Flag } from "@/runtime/context/flag/flag"
 import { runtimeJson, setComputer } from "@/cli/commands/runtime-client"
 
@@ -34,7 +36,7 @@ async function token(): Promise<string | undefined> {
   }
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
   const t = await token()
   if (!t) throw new Error("Not signed in. Run `gizzi auth login` first.")
   let res: Response
@@ -57,7 +59,8 @@ async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, 
       code = j?.code ?? (typeof e === "string" ? e : e?.data?.code ?? e?.code)
       msg = j?.message ?? (typeof e === "string" && e !== code ? e : e?.message ?? "")
     } catch {}
-    throw new Error(teamErrorMessage(res.status, code, msg || `HTTP ${res.status}${text ? `: ${text}` : ""}`))
+    const message = teamErrorMessage(res.status, code, msg || `HTTP ${res.status}${text ? `: ${text}` : ""}`)
+    throw Object.assign(new Error(message), { status: res.status })
   }
   return (await res.json()) as T
 }
@@ -100,12 +103,42 @@ const TeamSendCommand = cmd({
       .positional("message", { type: "string", array: true, demandOption: true })
       .option("reply-to", { type: "string", describe: "hop id this replies to" }),
   async handler(args) {
-    const r = await call<{ hopId: string | null; state: string; tier: string; note: string }>("POST", "/api/v1/team/send", {
+    const { namingSender } = await import("@/runtime/live/team-mcp")
+    const body = {
       to: String(args.address),
       message: (args.message as string[]).join(" "),
       replyTo: args["reply-to"] as string | undefined,
-    })
-    UI.println(`${r.state} (${r.tier}): ${r.note}${r.hopId ? `  [hop ${r.hopId}]` : ""}`)
+      idempotencyKey: crypto.randomUUID(),
+    }
+    // Only when a session says who it is: a person's terminal must not borrow a session's name.
+    const r = await namingSender(process.env.ALLTERNIT_LIVE_ADDRESS, (from) =>
+      call<SendResult>("POST", "/api/v1/team/send", { ...body, ...from }),
+    )
+    UI.println(formatSendResult(r).split("\n").join(EOL))
+  },
+})
+
+const TeamSentCommand = cmd({
+  command: "sent",
+  describe: "your sent messages: kept, delivered, held or failed",
+  builder: (y: Argv) =>
+    y
+      .option("state", { type: "string", describe: "only this state, e.g. queued" })
+      .option("json", { type: "boolean", describe: "print raw JSON" }),
+  async handler(args) {
+    const q = args.state ? `?state=${encodeURIComponent(String(args.state))}` : ""
+    const r = await call<{ messages: TeamMessage[] }>("GET", `/api/v1/team/messages${q}`)
+    UI.println(args.json ? JSON.stringify(r, null, 2) : formatTeamMessages(r.messages).join(EOL))
+  },
+})
+
+const TeamCancelCommand = cmd({
+  command: "cancel <messageId>",
+  describe: "cancel a kept message that isn't being delivered yet",
+  builder: (y: Argv) => y.positional("messageId", { type: "string", demandOption: true }),
+  async handler(args) {
+    const m = await call<TeamMessage>("DELETE", `/api/v1/team/messages/${encodeURIComponent(String(args.messageId))}`)
+    UI.println(`Cancelled ${m.messageId} to ${m.to}.`)
   },
 })
 
@@ -239,6 +272,8 @@ export const TeamCommand = cmd({
       .middleware((a: any) => setComputer(a.computer))
       .command(TeamListCommand)
       .command(TeamSendCommand)
+      .command(TeamSentCommand)
+      .command(TeamCancelCommand)
       .command(TeamMapCommand)
       .command(TeamAsksCommand)
       .command(TeamRulesCommand)

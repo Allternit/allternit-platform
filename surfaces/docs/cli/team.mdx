@@ -3,11 +3,13 @@ title: "gizzi team"
 description: "List teammates and message them, see the team map, decide asks, manage approval rules and grant a bot access to an app."
 ---
 
-`gizzi team` works with your organization. The older `list` and `send` subcommands are unchanged. The new ones use the same routes as the [team map](/guides/team-map).
+`gizzi team` works with your organization: see and message teammates' sessions, then use the [team map](/guides/team-map). For a post that reaches several agents at once, see [agent rooms](/guides/agent-rooms) and `gizzi room`.
 
 ```bash
 gizzi team list
 gizzi team send maya/session "Can you look at this?"
+gizzi team sent
+gizzi team cancel msg_123
 gizzi team map
 gizzi team asks
 gizzi team asks --approve ask_123
@@ -21,7 +23,9 @@ gizzi team grant refunds stripe app
 | Command | What it does |
 | --- | --- |
 | `gizzi team list [--json]` | Teammates' live sessions: people, machines, sessions and bots. |
-| `gizzi team send <address> <message..> [--reply-to <hop>]` | Message a teammate's session or bot. |
+| `gizzi team send <address> <message..> [--reply-to <hop>]` | Message a teammate's session or bot. If their computer is off, the message is kept. |
+| `gizzi team sent [--state <state>] [--json]` | Your sent messages and where each one is. |
+| `gizzi team cancel <messageId>` | Cancel a kept message. Once delivery has started it can't be cancelled. |
 | `gizzi team map [--json]` | The tree of people, bots and sub-bots, with asks and waiting jobs marked. |
 | `gizzi team asks [--approve <id> \| --decline <id>] [--json]` | Asks waiting on you. With a flag, decide one. |
 | `gizzi team rules [list \| add \| rm <id>]` | Approval rules. `add` needs `--op` and `--approver`. |
@@ -38,6 +42,10 @@ gizzi team grant refunds stripe app
 | `--value` | The value to compare. Numbers are sent as numbers. |
 | `--approver` | `owner`, `manager` or a user id. |
 | `--bot` | Limit the rule to one bot. The default is the whole organization. |
+
+In a session with `ALLTERNIT_LIVE_ADDRESS` set, `gizzi team send` names that session as the sender so the receiver can answer it. If the name is refused, the message is sent without it.
+
+A kept message whose computer answers with an error is tried again, with longer waits, until its 7 days end.
 
 `--computer <id>` picks the computer for `map`, `asks`, `rules` and `grant` when more than one is online.
 

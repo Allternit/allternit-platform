@@ -1,0 +1,56 @@
+{
+  "name": "room-get-old-runtime",
+  "endpoint": "GET /api/v1/agent-rooms/:id",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "Room",
+    "body": {
+      "roomId": "room_1",
+      "name": "Release",
+      "ownerId": "user_eoj",
+      "paused": null,
+      "people": [
+        {
+          "userId": "user_eoj",
+          "display": "Eoj",
+          "role": "owner",
+          "status": "joined"
+        },
+        {
+          "userId": "user_sam",
+          "display": "Sam",
+          "role": "member",
+          "status": "joined"
+        }
+      ],
+      "members": [
+        {
+          "memberId": "mem_1",
+          "ownerId": "user_eoj",
+          "address": "eoj/web-claude",
+          "runtimeId": "rt_mac",
+          "harness": "claude",
+          "display": "web-claude",
+          "joinedAt": "2026-12-25T12:00:00Z",
+          "online": true,
+          "needsUpdate": false
+        },
+        {
+          "memberId": "mem_2",
+          "ownerId": "user_sam",
+          "address": "sam/api-codex",
+          "runtimeId": "rt_studio",
+          "harness": "codex",
+          "display": "api-codex",
+          "joinedAt": "2026-12-25T12:00:00Z",
+          "online": true,
+          "needsUpdate": true,
+          "note": "Update Allternit on this computer"
+        }
+      ],
+      "createdAt": "2026-12-25T12:00:00Z",
+      "unread": 0
+    }
+  }
+}

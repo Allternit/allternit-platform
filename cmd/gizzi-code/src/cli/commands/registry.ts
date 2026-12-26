@@ -78,6 +78,7 @@ import { CronLegacyStartCommand } from "@/cli/commands/cron"
 import { BotPauseAliasCommand } from "@/cli/commands/bot"
 import { AgentsCommand } from "@/cli/commands/factory/agents"
 import { TeamCommand } from "@/cli/commands/team"
+import { RoomCommand } from "@/cli/commands/room"
 import { OrchestrationCommand } from "@/cli/commands/factory/orchestration"
 import { WorkflowsCommand } from "@/cli/commands/factory/workflows"
 import { WorkspaceCommand } from "@/cli/commands/factory/workspace"
@@ -116,6 +117,7 @@ export const COMMANDS: RegisteredCommand[] = [
   // cowork, cowork-team) are folded in under these.
   AgentsCommand,
   TeamCommand,
+  RoomCommand,
   OrchestrationCommand,
   WorkflowsCommand,
   WorkspaceCommand,
