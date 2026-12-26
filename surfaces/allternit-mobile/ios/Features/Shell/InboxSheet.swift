@@ -718,9 +718,13 @@ private struct InboxRow: View {
                 if !item.isDenyOnly {
                     Button { primaryTapped() } label: {
                         Text(busy ? "Working…" : (item.needsReviewScreen ? "Review" : item.primary.label))
-                            .font(.subheadline.weight(.medium)).frame(minHeight: 34)
+                            .font(.subheadline.weight(.medium))
+                            // The accent is near white in dark mode, where the system's white label vanished.
+                            .foregroundColor(Color("BgPrimary"))
+                            .frame(minHeight: 34)
                     }
                         .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
                         .tint(Color("AccentPrimary"))
                         .disabled(busy)
                 }
@@ -730,10 +734,16 @@ private struct InboxRow: View {
                             if item.isPeerHeld { try await client.dismiss(item.id) } else { try await client.deny(item.id) }
                         }
                     } label: {
-                        Text(denyLabel).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary")).frame(minHeight: 34)
+                        Text(denyLabel)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 14)
+                            .frame(minWidth: 44, minHeight: 48)
+                            .background(Color("FillNeutral"), in: Capsule())
+                            .overlay(Capsule().stroke(Color("BorderSubtle")))
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.bordered)
-                    .tint(Color("TextPrimary"))
+                    .buttonStyle(.plain)
                     .disabled(busy)
                 }
             }
@@ -973,7 +983,9 @@ private struct KernelApprovalSheet: View {
                     HStack(spacing: 10) {
                         Button(working == false ? "Denying…" : "Deny") { answer(approve: false) }
                             .buttonStyle(.bordered)
-                        Button(working == true ? "Approving…" : "Approve") { answer(approve: true) }
+                        Button { answer(approve: true) } label: {
+                            Text(working == true ? "Approving…" : "Approve").foregroundColor(Color("BgPrimary"))
+                        }
                             .buttonStyle(.borderedProminent)
                             .tint(Color("AccentPrimary"))
                             .disabled(!appLock.deviceSecure)
