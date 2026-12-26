@@ -301,7 +301,7 @@ Texts of a task with `from: "my_android"` do not use the Phone Link lane above. 
 
 | App | Has | Does |
 |---|---|---|
-| The paired helper (`com.allternit.app.helper`, sideloaded) | the control socket to the computer; no SMS permission | `TextsBridge` passes each `device.messages.*` call on and returns the answer |
+| The paired helper (`com.allternit.app.helper`, sideloaded) | the control socket to the computer; no `SEND_SMS` | `TextsBridge` passes each `device.messages.*` call on and returns the answer |
 | The native Allternit app (`com.allternit.app`) | `SEND_SMS`, `RECEIVE_SMS`, the Messages switch | `OwnTextService` (bound service) checks the call and answers it; `OwnTextJobs` keeps the jobs and sends |
 
 - The app answers only a caller signed with its own key. The Messages switch is in the native app and off until the person turns it on there; no call can turn it on. The helper reports `messages` on only while the app answers `describe` with `available: true` (switch on, Android's permission given, a default SIM for texts).
