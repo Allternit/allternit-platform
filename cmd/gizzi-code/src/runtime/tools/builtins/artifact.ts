@@ -1,5 +1,6 @@
 import z from "zod/v4"
 import { Tool } from "@/runtime/tools/builtins/tool"
+import { runningAgent } from "@/runtime/tools/computer-toolset"
 import { Artifacts } from "@/runtime/integrations/artifacts"
 import { Flag } from "@/runtime/context/flag/flag"
 import type { MessageV2 } from "@/runtime/session/message-v2"
@@ -81,6 +82,25 @@ export async function agentName(ctx: Tool.Context): Promise<string> {
     return findBotByCanonicalSession(ctx.sessionID)
   })
   return bot?.title?.trim() || bot?.name?.trim() || DEFAULT_AGENT_NAME
+}
+
+/**
+ * The bot a saved version is credited to: the bot this turn runs as, else the
+ * bot whose canonical chat this is, else the one the bot runner put in the env.
+ * None for a plain gizzi session.
+ */
+export async function authorBot(ctx: Tool.Context): Promise<Artifacts.AuthorBot | undefined> {
+  const named = (id: string | undefined, name: string | undefined) =>
+    id && name?.trim() ? { id, name: name.trim().slice(0, 60) } : undefined
+  const marked = BotTurn.resolve(ctx.sessionID, ctx.messages ?? [])
+  if (marked) return named(marked.id, marked.name)
+  const bot = await within(300, async () => {
+    const { findBotByCanonicalSession } = await import("@/runtime/bots/canonical-chat")
+    return findBotByCanonicalSession(ctx.sessionID)
+  })
+  if (bot) return named(bot.platform?.id ?? bot.name, bot.title?.trim() || bot.name)
+  const { agent_id, agent_name } = runningAgent()
+  return named(agent_id, agent_name)
 }
 
 /** The session's model cost so far in USD; undefined when nothing was metered (e.g. a subscription CLI brain). */
@@ -506,6 +526,7 @@ export const ArtifactCreateTool = Tool.define("artifact_create", {
         body_format: bodyFormat,
         icon: params.icon?.trim() || undefined,
         meta: params.meta,
+        authorBot: await authorBot(ctx),
         origin: {
           surface: "gizzi",
           client: Flag.GIZZI_CLIENT || undefined,
@@ -559,7 +580,7 @@ export const ArtifactUpdateTool = Tool.define("artifact_update", {
       }
     }
     const artifact = await Artifacts.update(
-      { id: params.id, body: params.body, base_version: params.base_version, note: params.note, known },
+      { id: params.id, body: params.body, base_version: params.base_version, note: params.note, authorBot: await authorBot(ctx), known },
       ctx.abort,
     )
     return {

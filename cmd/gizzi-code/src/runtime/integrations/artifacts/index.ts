@@ -262,12 +262,26 @@ export namespace Artifacts {
     icon?: string
     meta?: Record<string, unknown>
     origin?: Record<string, unknown>
+    /** The running bot's own identity. Never taken from the model. */
+    authorBot?: AuthorBot
+  }
+
+  export interface AuthorBot {
+    id: string
+    name: string
+  }
+
+  /** `meta.author_bot` is a label saying which bot wrote a version: only the runtime sets it. */
+  function versionMeta(meta: Record<string, unknown> | undefined, bot: AuthorBot | undefined): Record<string, unknown> {
+    const { author_bot: _claimed, ...rest } = meta ?? {}
+    return bot ? { ...rest, author_bot: { id: bot.id, name: bot.name } } : rest
   }
 
   export async function create(input: CreateInput, abort?: AbortSignal): Promise<Payload> {
     const invalid = validate(input.kind, input.body_format, input.body)
     if (invalid) throw new RejectedError(422, invalid)
     const id = input.id ?? mintId()
+    const meta = versionMeta(input.meta, input.authorBot)
     const local: Payload = {
       id,
       kind: input.kind,
@@ -276,7 +290,7 @@ export namespace Artifacts {
       version: 1,
       body: input.body,
       body_format: input.body_format,
-      meta: input.meta ?? {},
+      meta,
       persisted: false,
     }
     const res = await cloud(
@@ -290,7 +304,7 @@ export namespace Artifacts {
         origin: input.origin ?? {},
         body: input.body,
         body_format: input.body_format,
-        meta: input.meta ?? {},
+        meta,
         runtime_version: 2,
       },
       abort,
@@ -309,6 +323,8 @@ export namespace Artifacts {
     body: string
     base_version: number
     note?: string
+    /** The running bot's own identity. Never taken from the model. */
+    authorBot?: AuthorBot
     /** From the transcript when known, so an offline result is complete. */
     known?: Payload
   }
@@ -318,7 +334,8 @@ export namespace Artifacts {
       const invalid = validate(input.known.kind, input.known.body_format, input.body)
       if (invalid) throw new RejectedError(422, invalid)
     }
-    const meta: Record<string, unknown> = { ...(input.known?.meta ?? {}) }
+    // The earlier version's note and author don't carry over.
+    const meta = versionMeta(input.known?.meta, input.authorBot)
     delete meta.note
     if (input.note) meta.note = input.note
     const local: Payload = {
