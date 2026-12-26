@@ -944,6 +944,27 @@ pub fn lose_sending(tx: &Transaction<'_>, run_id: &str, step_id: &str) -> Result
     Ok(rows > 0)
 }
 
+/// The same for runs that ended while something was going out. For the engine's restart only.
+pub fn lose_ended_sending(db: &DbHandle) -> Result<()> {
+    db.connect()?.execute(
+        "UPDATE flow_effects SET state = 'result_unknown', updated_at = ?1
+         WHERE state = 'sending'
+           AND run_id IN (SELECT id FROM flow_runs WHERE ended_at IS NOT NULL)",
+        [stamp(Utc::now())],
+    )?;
+    Ok(())
+}
+
+/// Whether a step still has something a person said yes to that has not gone out.
+pub fn has_approved(tx: &Transaction<'_>, run_id: &str, step_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_effects
+                        WHERE run_id = ?1 AND step_id = ?2 AND state = 'approved')",
+        params![run_id, step_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// The person said whether an unknown effect went out.
 pub fn settle_unknown(
     tx: &Transaction<'_>,

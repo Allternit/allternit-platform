@@ -56,7 +56,7 @@ Whole file max 256 KiB.
 | `title` | 1 to 80 characters |
 | `after` | ids of steps that must end first; `[]` = first. No cycles |
 | `branch` | optional `{of: <if step id>, is: "yes"|"no"}`; `of` MUST be in `after` |
-| `timeoutMinutes` | 1 to 10080. Default 30; `wait`, `text`, `iphone`, `replay`: 1440. Ignored on `ask` (it uses `stopAfterHours`) and on `wait.forSeconds`. The time starts again with every try and does not count while the step is `needs_you` or `waiting` `computer_busy`. A `wait` that times out ends `done` with `timedOut: true` |
+| `timeoutMinutes` | 1 to 10080. Default 30; `wait`, `text`, `call`, `iphone`, `replay`: 1440. Ignored on `ask` (it uses `stopAfterHours`) and on `wait.forSeconds`. The time starts again with every try and does not count while the step is `needs_you` or `waiting` `computer_busy`. A `wait` that times out ends `done` with `timedOut: true` |
 | `onFail` | `{do: "retry"|"ask"|"stop", goTo?, maxTries}`; default `{do:"stop"}`. `maxTries` 1 to 10, default 3. `goTo` only with `retry`, names this step or an ancestor ("repeat until"). Never `retry` on `text`, `call`, or an `app`/`iphone` step that is not read-only |
 
 ### 2.2 Starts
@@ -186,7 +186,8 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 | `result_unknown` | `sent`, `failed` | the person says whether it went out (route `resolve-unknown`) |
 
 - `result_unknown` is never repeated for sends, calls or create actions.
-- After `failed`, sending again means a new effect and a new approval.
+- After `failed`, sending again means a new effect and a new approval. Items of the same step that already went out in this run (same action hash) are not asked for or sent again.
+- When the person says an unknown effect went out, the rest of the approved set goes on under the same yes. When they say it did not, the step fails.
 - At the send point allternit-api recomputes the action hash from the arguments it is about to use. A mismatch cancels the effect (`approval_changed`).
 
 ### 4.4 Restart, stop, limits, test runs
@@ -278,7 +279,7 @@ Only allternit-api computes hashes. cloud-api signs and clients echo them unchan
 
 `{decision: "approve"|"reject"|"send_back", hash, note?}`. `note` max 2000, required for `send_back`, which needs `canSendBack`.
 
-- All or nothing: one decision covers all items.
+- All or nothing: one decision covers all items. The answer and the run moving on are stored in one transaction.
 - `approve` moves each effect `frozen` → `approved` with `decidedAt`.
 - `send_back` cancels the frozen effects, passes `note` to `sendBackTo`, uses one try of it; the next approval is new.
 - `reject` cancels and stops the run.

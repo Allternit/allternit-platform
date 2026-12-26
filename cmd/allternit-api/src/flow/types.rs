@@ -446,7 +446,10 @@ impl Kind {
 impl Step {
     pub fn timeout(&self) -> chrono::Duration {
         let default = match self.kind {
-            Kind::Wait(_) | Kind::Text(_) | Kind::Iphone(_) | Kind::Replay(_) => 1440,
+            // A call has its own limits (`maxMinutes`, `tries`); this is only the outer one.
+            Kind::Wait(_) | Kind::Text(_) | Kind::Call(_) | Kind::Iphone(_) | Kind::Replay(_) => {
+                1440
+            }
             _ => 30,
         };
         chrono::Duration::minutes(self.timeout_minutes.unwrap_or(default))

@@ -395,6 +395,11 @@ impl Engine {
                 return Err(FlowError::new("already_resolved"));
             }
             store::settle_unknown(tx, run_id, step_id, went_out)?;
+            if went_out && store::has_approved(tx, run_id, step_id)? {
+                // The rest of the set still has its yes: go on with it. `send` skips what is sent.
+                give_back(&mut w.steps[i]);
+                return Ok(());
+            }
             if went_out {
                 finish(
                     &mut w.steps[i],
@@ -412,15 +417,18 @@ impl Engine {
         store::run_json(&self.db, owner, run_id)
     }
 
-    /// For effects.rs only, after it stored a person's yes: go on. The stored approval is checked
-    /// again here, so nothing gets past a question without a `flow_approvals` row that says
-    /// `approved` for exactly the approval this step shows.
+    /// For effects.rs only: a person said yes. `record` stores that (approval, effects, and the
+    /// `jti` of a queued decision) in the same transaction, so a crash can't leave an answered
+    /// approval beside a run that still asks. The stored approval is checked again here, so
+    /// nothing gets past a question without a `flow_approvals` row that says `approved` for
+    /// exactly the approval this step shows.
     pub fn approved(
         &self,
         owner: &str,
         run_id: &str,
         step_id: &str,
         note: Option<&str>,
+        record: impl FnOnce(&Transaction<'_>) -> Result<()>,
     ) -> Result<()> {
         self.change(owner, run_id, |tx, w, _| {
             let i = w.index(step_id)?;
@@ -428,6 +436,7 @@ impl Engine {
             if w.steps[i].state != StepState::NeedsYou {
                 return Err(FlowError::new("already_resolved"));
             }
+            record(tx)?;
             if !store::is_approved(tx, w, &approval)? {
                 return Err(FlowError::new("forbidden_caller"));
             }
@@ -446,9 +455,34 @@ impl Engine {
         })
     }
 
+    /// For effects.rs only: a person said no. `record` as in [`Engine::approved`].
+    pub fn reject(
+        &self,
+        owner: &str,
+        run_id: &str,
+        step_id: &str,
+        record: impl FnOnce(&Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
+        self.change(owner, run_id, |tx, w, m| {
+            let i = w.index(step_id)?;
+            if w.run.state.is_final() || w.steps[i].state != StepState::NeedsYou {
+                return Err(FlowError::new("already_resolved"));
+            }
+            record(tx)?;
+            self.end(tx, w, RunState::Stopped, None, m)
+        })
+    }
+
     /// For effects.rs only: the person sent the work back with a note. Uses one try of the step
-    /// it goes back to.
-    pub fn send_back(&self, owner: &str, run_id: &str, step_id: &str, note: &str) -> Result<()> {
+    /// it goes back to. `record` as in [`Engine::approved`].
+    pub fn send_back(
+        &self,
+        owner: &str,
+        run_id: &str,
+        step_id: &str,
+        note: &str,
+        record: impl FnOnce(&Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
         self.change(owner, run_id, |tx, w, m| {
             let i = w.index(step_id)?;
             if w.run.state.is_final() || w.steps[i].state != StepState::NeedsYou {
@@ -460,6 +494,7 @@ impl Engine {
             }
             .ok_or_else(|| FlowError::new("usage"))?;
             let t = w.index(&target)?;
+            record(tx)?;
             if w.steps[t].tries >= w.def.steps[t].on_fail.max_tries {
                 return self.end(tx, w, RunState::OutOfTries, Some(no_tries_left()), m);
             }
@@ -562,6 +597,10 @@ impl Engine {
             return Ok(());
         }
         if Utc::now() >= deadline(&w.def.steps[i], &w.steps[i]) {
+            // Something handed over and never heard of again, like a call, did not simply fail.
+            if store::lose_sending(tx, &w.run.id, &w.steps[i].step_id)? {
+                return self.apply(tx, w, i, Outcome::Unknown, m);
+            }
             return self.apply(tx, w, i, Outcome::failed("timed_out", true), m);
         }
         let Some(permit) = self.permit(&w.def.steps[i].kind) else {
@@ -673,8 +712,10 @@ impl Engine {
             }
             Outcome::Unknown => {
                 store::lose_sending(tx, &w.run.id, &step.id)?;
+                let mut detail = json!({});
+                keep_yes(row, &mut detail);
+                row.detail = has_yes(row).then_some(detail);
                 row.state = StepState::ResultUnknown;
-                row.detail = None;
                 row.error = Some(json!({
                     "code": "result_unknown",
                     "message": errors::message("result_unknown"),
@@ -911,6 +952,10 @@ impl Engine {
             let i = w.index(&job.step_id)?;
             let row = &w.steps[i];
             if row.state != StepState::Running || row.tries != job.attempt {
+                // Stopped meanwhile. What was going out is still unknown.
+                if outcome == Outcome::Unknown {
+                    store::lose_sending(tx, &job.run_id, &job.step_id)?;
+                }
                 return Ok(());
             }
             self.apply(tx, w, i, outcome, m)
@@ -1082,6 +1127,12 @@ impl Engine {
     /// Nothing is running yet, so every `running` step was cut off (contract 4.4). Call before the
     /// first [`Engine::tick`], and only then.
     pub fn recover(&self) {
+        if let Err(e) = store::lose_ended_sending(&self.db) {
+            tracing::warn!(
+                code = e.code,
+                "could not settle sends of ended automation runs"
+            );
+        }
         for (owner, run_id) in self.unfinished(None) {
             let done = self.change(&owner, &run_id, |tx, w, m| {
                 for i in 0..w.steps.len() {

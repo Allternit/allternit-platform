@@ -1,10 +1,13 @@
 //! Approvals and effects (contract sections 4.3 and 6). Step B3 fills this in.
 //!
 //! `request_approval` freezes one `flow_effects` row per item, opens one approval and returns
-//! `NeedsYou { reason: "approval", approval_id }`. `decide` stores a person's answer in
-//! `flow_approvals`, then calls `Engine::approved`, `Engine::send_back` or `Engine::stop`. `send`
-//! moves each effect `approved` -> `sending` with one conditional update and hands it to `phone.rs`
-//! or the app; it must skip effects already `sent`, because it is called again after a wait.
+//! `NeedsYou { reason: "approval", approval_id }`. An item that already went out in this run (same
+//! step, same action hash, effect `sent`) is not frozen again when a failed step asks once more;
+//! `send` counts it as sent. `decide` hands the writing of a person's answer to `Engine::approved`,
+//! `Engine::send_back` or `Engine::reject` as `record`: answer and next move are one transaction.
+//! `send` moves each effect `approved` -> `sending` with one conditional update and hands it to
+//! `phone.rs` or the app. It must skip effects already `sent`, because it is called again after a
+//! wait, a restart, and after a person settled an unknown one. It stops at the first unknown one.
 //! Until then nothing can be approved, so nothing can be sent.
 
 use super::engine::{Covered, Engine, Item, Job, Outcome};

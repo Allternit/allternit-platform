@@ -499,7 +499,10 @@ async fn nothing_is_sent_while_nobody_can_say_yes() {
     assert_eq!(seen["needsYou"]["stepId"], "yes");
     assert!(b.engine.answer(ME, &run, "yes", true, None).is_err());
     assert!(b.engine.retry(ME, &run, "yes").is_err());
-    assert!(b.engine.approved(ME, &run, "yes", None).is_err());
+    assert!(b
+        .engine
+        .approved(ME, &run, "yes", None, |_| Ok(()))
+        .is_err());
     b.engine.tick();
     assert_eq!(b.fake.count("send"), 0);
     assert_eq!(b.see(&run)["state"], "needs_you");
@@ -534,14 +537,22 @@ async fn a_send_goes_out_once_and_only_after_a_stored_yes() {
     let run = b.run(text_task());
     let seen = b.until(&run, "needs_you").await;
     assert_eq!(seen["needsYou"]["approvalId"], YES_ID);
-    let refused = b.engine.approved(ME, &run, "yes", None).unwrap_err();
+    let refused = b
+        .engine
+        .approved(ME, &run, "yes", None, |_| Ok(()))
+        .unwrap_err();
     assert_eq!(refused.code, "forbidden_caller");
     assert_eq!(b.fake.count("send"), 0);
 
     store_yes(&b, &run);
-    b.engine.approved(ME, &run, "yes", None).unwrap();
+    b.engine
+        .approved(ME, &run, "yes", None, |_| Ok(()))
+        .unwrap();
     b.until(&run, "done").await;
-    assert!(b.engine.approved(ME, &run, "yes", None).is_err());
+    assert!(b
+        .engine
+        .approved(ME, &run, "yes", None, |_| Ok(()))
+        .is_err());
     assert_eq!(b.fake.count("send"), 1);
 }
 
@@ -553,14 +564,79 @@ async fn sending_back_uses_a_try_and_then_runs_out() {
     });
     let run = b.run(text_task());
     b.until(&run, "needs_you").await;
-    b.engine.send_back(ME, &run, "yes", "Shorter").unwrap();
+    b.engine
+        .send_back(ME, &run, "yes", "Shorter", |_| Ok(()))
+        .unwrap();
     let seen = b.until(&run, "needs_you").await;
     assert_eq!(row(&seen, "write")["tries"], 2);
     let last = b.fake.calls.lock().unwrap().last().cloned().unwrap();
     assert_eq!(last, ("write".to_string(), 2, Some("Shorter".to_string())));
-    b.engine.send_back(ME, &run, "yes", "Again").unwrap();
+    b.engine
+        .send_back(ME, &run, "yes", "Again", |_| Ok(()))
+        .unwrap();
     b.until(&run, "out_of_tries").await;
     assert_eq!(b.fake.count("send"), 0);
+}
+
+/// A text task whose yes is given, up to the outcome of its first send.
+async fn approved_send(first: Outcome, state: &str) -> (Bench, String) {
+    let fake = Fake {
+        can_ask: true,
+        ..Fake::default()
+    };
+    let b = bench(fake.says("send", vec![first]));
+    let run = b.run(text_task());
+    b.until(&run, "needs_you").await;
+    store_yes(&b, &run);
+    b.engine
+        .approved(ME, &run, "yes", None, |_| Ok(()))
+        .unwrap();
+    b.until(&run, state).await;
+    (b, run)
+}
+
+#[tokio::test]
+async fn the_rest_of_a_set_still_goes_out_after_an_unknown_one_is_settled() {
+    let (b, run) = approved_send(Outcome::Unknown, "needs_you").await;
+    b.sql(
+        "INSERT INTO flow_effects (id, run_id, step_id, item_index, state, action, action_hash,
+                                   updated_at)
+         VALUES ('eff_1', ?1, 'send', 0, 'result_unknown', '{}', '', ''),
+                ('eff_2', ?1, 'send', 1, 'approved', '{}', '', '')",
+        &run,
+    );
+    b.engine.resolve_unknown(ME, &run, "send", true).unwrap();
+    let seen = b.until(&run, "done").await;
+    assert_eq!(b.fake.count("send"), 2);
+    assert_eq!(seen["effects"][0]["state"], "sent");
+}
+
+#[tokio::test]
+async fn a_call_that_never_reports_back_is_unknown_not_failed() {
+    let going = Outcome::Waiting {
+        reason: "call",
+        message: "On a call.".into(),
+        check_after: Duration::from_secs(60),
+        partial: None,
+    };
+    let (b, run) = approved_send(going, "waiting").await;
+    b.sql(
+        "INSERT INTO flow_effects (id, run_id, step_id, item_index, state, action, action_hash,
+                                   updated_at)
+         VALUES ('eff_1', ?1, 'send', 0, 'sending', '{}', '', '')",
+        &run,
+    );
+    b.sql(
+        "UPDATE flow_steps SET started_at = '2020-01-01T00:00:00.000Z',
+                               wake_at = '2020-01-01T00:00:00.000Z'
+         WHERE run_id = ?1 AND step_id = 'send'",
+        &run,
+    );
+    b.engine.tick();
+    let seen = b.see(&run);
+    assert_eq!(seen["needsYou"]["reason"], "result_unknown");
+    assert_eq!(seen["effects"][0]["state"], "result_unknown");
+    assert_eq!(b.fake.count("send"), 1);
 }
 
 // ─── Stop, wait and limits ─────────────────────────────────────────────────
