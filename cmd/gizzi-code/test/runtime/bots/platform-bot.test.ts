@@ -60,6 +60,8 @@ describe("platformBotFields", () => {
     expect([f.model, f.provider]).toEqual(["", ""])
     expect(f.is_bot).toBe(true)
     expect(f.config).toEqual({ localBot: "ab" })
+    // No avatar is sent, so the API gives the new bot its own character.
+    expect("avatar" in f).toBe(false)
   })
 
   test("a pinned model is sent as provider and model", () => {

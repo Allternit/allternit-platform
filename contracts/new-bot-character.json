@@ -1,0 +1,523 @@
+{
+  "version": 1,
+  "description": "The character a new bot gets when nobody picked one. Shared by web, iOS, Android and allternit-api: keep every copy identical.",
+  "rule": [
+    "Worn = sheetUrl of each live bot on the account (config.avatar.pet.spriteUrl), compared by path ending, so absolute URLs count.",
+    "Pick the character worn by the fewest bots; ties go to the earliest in pool order.",
+    "A template look (preferred) wins only when it is among the least worn.",
+    "An avatar somebody chose, Gizzi included, is never replaced."
+  ],
+  "pool": [
+    {
+      "id": "gizzi-youtube/goldie",
+      "name": "Goldie",
+      "pack": "gizzi-youtube",
+      "sprite": "goldie",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/goldie-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/rimraf",
+      "name": "Rimraf",
+      "pack": "gizzi-youtube",
+      "sprite": "rimraf",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/rimraf-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/yessir",
+      "name": "Yessir",
+      "pack": "gizzi-youtube",
+      "sprite": "yessir",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/yessir-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/modem",
+      "name": "Modem",
+      "pack": "gizzi-youtube",
+      "sprite": "modem",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/modem-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/spicy",
+      "name": "The Spicy One",
+      "pack": "gizzi-youtube",
+      "sprite": "spicy",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/spicy-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/gem",
+      "name": "Gem",
+      "pack": "gizzi-youtube",
+      "sprite": "gem",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/gem-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/host",
+      "name": "The Host",
+      "pack": "gizzi-youtube",
+      "sprite": "host",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/host-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/moon",
+      "name": "Sister Crescent",
+      "pack": "gizzi-youtube",
+      "sprite": "moon",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/moon-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/drop",
+      "name": "Dropsy",
+      "pack": "gizzi-youtube",
+      "sprite": "drop",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/drop-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/acolyte",
+      "name": "Acolyte",
+      "pack": "gizzi-youtube",
+      "sprite": "acolyte",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/acolyte-sheet.webp"
+    },
+    {
+      "id": "gizzi-youtube/ini",
+      "name": "Ini",
+      "pack": "gizzi-youtube",
+      "sprite": "ini",
+      "sheetUrl": "/avatar-packs/gizzi-youtube/ini-sheet.webp"
+    },
+    {
+      "id": "originals/cubo",
+      "name": "Cubo",
+      "pack": "originals",
+      "sprite": "cubo",
+      "sheetUrl": "/avatar-packs/originals/cubo-sheet.webp"
+    },
+    {
+      "id": "originals/drip",
+      "name": "Drip",
+      "pack": "originals",
+      "sprite": "drip",
+      "sheetUrl": "/avatar-packs/originals/drip-sheet.webp"
+    },
+    {
+      "id": "originals/lozen",
+      "name": "Lozen",
+      "pack": "originals",
+      "sprite": "lozen",
+      "sheetUrl": "/avatar-packs/originals/lozen-sheet.webp"
+    },
+    {
+      "id": "originals/ova",
+      "name": "Ova",
+      "pack": "originals",
+      "sprite": "ova",
+      "sheetUrl": "/avatar-packs/originals/ova-sheet.webp"
+    },
+    {
+      "id": "originals/pip",
+      "name": "Pip",
+      "pack": "originals",
+      "sprite": "pip",
+      "sheetUrl": "/avatar-packs/originals/pip-sheet.webp"
+    },
+    {
+      "id": "originals/hex",
+      "name": "Hex",
+      "pack": "originals",
+      "sprite": "hex",
+      "sheetUrl": "/avatar-packs/originals/hex-sheet.webp"
+    },
+    {
+      "id": "originals/nimbo",
+      "name": "Nimbo",
+      "pack": "originals",
+      "sprite": "nimbo",
+      "sheetUrl": "/avatar-packs/originals/nimbo-sheet.webp"
+    },
+    {
+      "id": "originals/tri",
+      "name": "Tri",
+      "pack": "originals",
+      "sprite": "tri",
+      "sheetUrl": "/avatar-packs/originals/tri-sheet.webp"
+    },
+    {
+      "id": "creatures/fern",
+      "name": "Fern the Fox",
+      "pack": "creatures",
+      "sprite": "fern",
+      "sheetUrl": "/avatar-packs/creatures/fern-sheet.webp"
+    },
+    {
+      "id": "creatures/axi",
+      "name": "Axi the Axolotl",
+      "pack": "creatures",
+      "sprite": "axi",
+      "sheetUrl": "/avatar-packs/creatures/axi-sheet.webp"
+    },
+    {
+      "id": "creatures/otis",
+      "name": "Otis the Owl",
+      "pack": "creatures",
+      "sprite": "otis",
+      "sheetUrl": "/avatar-packs/creatures/otis-sheet.webp"
+    },
+    {
+      "id": "creatures/milo",
+      "name": "Milo the Cat",
+      "pack": "creatures",
+      "sprite": "milo",
+      "sheetUrl": "/avatar-packs/creatures/milo-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/bolt",
+      "name": "Bolt",
+      "pack": "alloy-classic",
+      "sprite": "bolt",
+      "sheetUrl": "/avatar-packs/alloy-classic/bolt-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/dial",
+      "name": "Dial",
+      "pack": "alloy-classic",
+      "sprite": "dial",
+      "sheetUrl": "/avatar-packs/alloy-classic/dial-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/clank",
+      "name": "Clank",
+      "pack": "alloy-classic",
+      "sprite": "clank",
+      "sheetUrl": "/avatar-packs/alloy-classic/clank-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/fable",
+      "name": "Fable",
+      "pack": "alloy-classic",
+      "sprite": "fable",
+      "sheetUrl": "/avatar-packs/alloy-classic/fable-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/hertz",
+      "name": "Hertz",
+      "pack": "alloy-classic",
+      "sprite": "hertz",
+      "sheetUrl": "/avatar-packs/alloy-classic/hertz-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/gasket",
+      "name": "Gasket",
+      "pack": "alloy-classic",
+      "sprite": "gasket",
+      "sheetUrl": "/avatar-packs/alloy-classic/gasket-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/echo-unit",
+      "name": "Echo",
+      "pack": "alloy-classic",
+      "sprite": "echo-unit",
+      "sheetUrl": "/avatar-packs/alloy-classic/echo-unit-sheet.webp"
+    },
+    {
+      "id": "alloy-classic/atlas",
+      "name": "Atlas",
+      "pack": "alloy-classic",
+      "sprite": "atlas",
+      "sheetUrl": "/avatar-packs/alloy-classic/atlas-sheet.webp"
+    },
+    {
+      "id": "magic/emberwhelp",
+      "name": "Emberwhelp",
+      "pack": "magic",
+      "sprite": "emberwhelp",
+      "sheetUrl": "/avatar-packs/magic/emberwhelp-sheet.webp"
+    },
+    {
+      "id": "magic/moss-golem",
+      "name": "Moss Golem",
+      "pack": "magic",
+      "sprite": "moss-golem",
+      "sheetUrl": "/avatar-packs/magic/moss-golem-sheet.webp"
+    },
+    {
+      "id": "magic/wisp-lantern",
+      "name": "Wisp Lantern",
+      "pack": "magic",
+      "sprite": "wisp-lantern",
+      "sheetUrl": "/avatar-packs/magic/wisp-lantern-sheet.webp"
+    },
+    {
+      "id": "magic/runefox",
+      "name": "Runefox",
+      "pack": "magic",
+      "sprite": "runefox",
+      "sheetUrl": "/avatar-packs/magic/runefox-sheet.webp"
+    },
+    {
+      "id": "soft-vinyl/jun",
+      "name": "Jun",
+      "pack": "soft-vinyl",
+      "sprite": "jun",
+      "sheetUrl": "/avatar-packs/soft-vinyl/jun-sheet.webp"
+    },
+    {
+      "id": "soft-vinyl/ama",
+      "name": "Ama",
+      "pack": "soft-vinyl",
+      "sprite": "ama",
+      "sheetUrl": "/avatar-packs/soft-vinyl/ama-sheet.webp"
+    },
+    {
+      "id": "soft-vinyl/nova",
+      "name": "Nova",
+      "pack": "soft-vinyl",
+      "sprite": "nova",
+      "sheetUrl": "/avatar-packs/soft-vinyl/nova-sheet.webp"
+    },
+    {
+      "id": "soft-vinyl/theo",
+      "name": "Theo",
+      "pack": "soft-vinyl",
+      "sprite": "theo",
+      "sheetUrl": "/avatar-packs/soft-vinyl/theo-sheet.webp"
+    }
+  ],
+  "cases": [
+    {
+      "name": "no bots yet",
+      "worn": [],
+      "expect": "gizzi-youtube/goldie"
+    },
+    {
+      "name": "first taken",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp"
+      ],
+      "expect": "gizzi-youtube/rimraf"
+    },
+    {
+      "name": "gap is filled",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp",
+        "/avatar-packs/gizzi-youtube/yessir-sheet.webp"
+      ],
+      "expect": "gizzi-youtube/rimraf"
+    },
+    {
+      "name": "absolute URL counts as worn",
+      "worn": [
+        "https://ai.allternit.com/avatar-packs/gizzi-youtube/goldie-sheet.webp"
+      ],
+      "expect": "gizzi-youtube/rimraf"
+    },
+    {
+      "name": "characters outside the pool are ignored",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/gizzi-sheet.webp",
+        "/avatar-packs/gizzi-brawl/muse-sheet.webp"
+      ],
+      "expect": "gizzi-youtube/goldie"
+    },
+    {
+      "name": "all taken once: starts again",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp",
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+        "/avatar-packs/gizzi-youtube/yessir-sheet.webp",
+        "/avatar-packs/gizzi-youtube/modem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/spicy-sheet.webp",
+        "/avatar-packs/gizzi-youtube/gem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/host-sheet.webp",
+        "/avatar-packs/gizzi-youtube/moon-sheet.webp",
+        "/avatar-packs/gizzi-youtube/drop-sheet.webp",
+        "/avatar-packs/gizzi-youtube/acolyte-sheet.webp",
+        "/avatar-packs/gizzi-youtube/ini-sheet.webp",
+        "/avatar-packs/originals/cubo-sheet.webp",
+        "/avatar-packs/originals/drip-sheet.webp",
+        "/avatar-packs/originals/lozen-sheet.webp",
+        "/avatar-packs/originals/ova-sheet.webp",
+        "/avatar-packs/originals/pip-sheet.webp",
+        "/avatar-packs/originals/hex-sheet.webp",
+        "/avatar-packs/originals/nimbo-sheet.webp",
+        "/avatar-packs/originals/tri-sheet.webp",
+        "/avatar-packs/creatures/fern-sheet.webp",
+        "/avatar-packs/creatures/axi-sheet.webp",
+        "/avatar-packs/creatures/otis-sheet.webp",
+        "/avatar-packs/creatures/milo-sheet.webp",
+        "/avatar-packs/alloy-classic/bolt-sheet.webp",
+        "/avatar-packs/alloy-classic/dial-sheet.webp",
+        "/avatar-packs/alloy-classic/clank-sheet.webp",
+        "/avatar-packs/alloy-classic/fable-sheet.webp",
+        "/avatar-packs/alloy-classic/hertz-sheet.webp",
+        "/avatar-packs/alloy-classic/gasket-sheet.webp",
+        "/avatar-packs/alloy-classic/echo-unit-sheet.webp",
+        "/avatar-packs/alloy-classic/atlas-sheet.webp",
+        "/avatar-packs/magic/emberwhelp-sheet.webp",
+        "/avatar-packs/magic/moss-golem-sheet.webp",
+        "/avatar-packs/magic/wisp-lantern-sheet.webp",
+        "/avatar-packs/magic/runefox-sheet.webp",
+        "/avatar-packs/soft-vinyl/jun-sheet.webp",
+        "/avatar-packs/soft-vinyl/ama-sheet.webp",
+        "/avatar-packs/soft-vinyl/nova-sheet.webp",
+        "/avatar-packs/soft-vinyl/theo-sheet.webp"
+      ],
+      "expect": "gizzi-youtube/goldie"
+    },
+    {
+      "name": "all taken, first two twice",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp",
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+        "/avatar-packs/gizzi-youtube/yessir-sheet.webp",
+        "/avatar-packs/gizzi-youtube/modem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/spicy-sheet.webp",
+        "/avatar-packs/gizzi-youtube/gem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/host-sheet.webp",
+        "/avatar-packs/gizzi-youtube/moon-sheet.webp",
+        "/avatar-packs/gizzi-youtube/drop-sheet.webp",
+        "/avatar-packs/gizzi-youtube/acolyte-sheet.webp",
+        "/avatar-packs/gizzi-youtube/ini-sheet.webp",
+        "/avatar-packs/originals/cubo-sheet.webp",
+        "/avatar-packs/originals/drip-sheet.webp",
+        "/avatar-packs/originals/lozen-sheet.webp",
+        "/avatar-packs/originals/ova-sheet.webp",
+        "/avatar-packs/originals/pip-sheet.webp",
+        "/avatar-packs/originals/hex-sheet.webp",
+        "/avatar-packs/originals/nimbo-sheet.webp",
+        "/avatar-packs/originals/tri-sheet.webp",
+        "/avatar-packs/creatures/fern-sheet.webp",
+        "/avatar-packs/creatures/axi-sheet.webp",
+        "/avatar-packs/creatures/otis-sheet.webp",
+        "/avatar-packs/creatures/milo-sheet.webp",
+        "/avatar-packs/alloy-classic/bolt-sheet.webp",
+        "/avatar-packs/alloy-classic/dial-sheet.webp",
+        "/avatar-packs/alloy-classic/clank-sheet.webp",
+        "/avatar-packs/alloy-classic/fable-sheet.webp",
+        "/avatar-packs/alloy-classic/hertz-sheet.webp",
+        "/avatar-packs/alloy-classic/gasket-sheet.webp",
+        "/avatar-packs/alloy-classic/echo-unit-sheet.webp",
+        "/avatar-packs/alloy-classic/atlas-sheet.webp",
+        "/avatar-packs/magic/emberwhelp-sheet.webp",
+        "/avatar-packs/magic/moss-golem-sheet.webp",
+        "/avatar-packs/magic/wisp-lantern-sheet.webp",
+        "/avatar-packs/magic/runefox-sheet.webp",
+        "/avatar-packs/soft-vinyl/jun-sheet.webp",
+        "/avatar-packs/soft-vinyl/ama-sheet.webp",
+        "/avatar-packs/soft-vinyl/nova-sheet.webp",
+        "/avatar-packs/soft-vinyl/theo-sheet.webp",
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp",
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp"
+      ],
+      "expect": "gizzi-youtube/yessir"
+    },
+    {
+      "name": "template look is free",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp"
+      ],
+      "preferred": "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+      "expect": "gizzi-youtube/rimraf"
+    },
+    {
+      "name": "template look is taken: next free",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp"
+      ],
+      "preferred": "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+      "expect": "gizzi-youtube/goldie"
+    },
+    {
+      "name": "template look taken, everything taken once: template look",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp",
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+        "/avatar-packs/gizzi-youtube/yessir-sheet.webp",
+        "/avatar-packs/gizzi-youtube/modem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/spicy-sheet.webp",
+        "/avatar-packs/gizzi-youtube/gem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/host-sheet.webp",
+        "/avatar-packs/gizzi-youtube/moon-sheet.webp",
+        "/avatar-packs/gizzi-youtube/drop-sheet.webp",
+        "/avatar-packs/gizzi-youtube/acolyte-sheet.webp",
+        "/avatar-packs/gizzi-youtube/ini-sheet.webp",
+        "/avatar-packs/originals/cubo-sheet.webp",
+        "/avatar-packs/originals/drip-sheet.webp",
+        "/avatar-packs/originals/lozen-sheet.webp",
+        "/avatar-packs/originals/ova-sheet.webp",
+        "/avatar-packs/originals/pip-sheet.webp",
+        "/avatar-packs/originals/hex-sheet.webp",
+        "/avatar-packs/originals/nimbo-sheet.webp",
+        "/avatar-packs/originals/tri-sheet.webp",
+        "/avatar-packs/creatures/fern-sheet.webp",
+        "/avatar-packs/creatures/axi-sheet.webp",
+        "/avatar-packs/creatures/otis-sheet.webp",
+        "/avatar-packs/creatures/milo-sheet.webp",
+        "/avatar-packs/alloy-classic/bolt-sheet.webp",
+        "/avatar-packs/alloy-classic/dial-sheet.webp",
+        "/avatar-packs/alloy-classic/clank-sheet.webp",
+        "/avatar-packs/alloy-classic/fable-sheet.webp",
+        "/avatar-packs/alloy-classic/hertz-sheet.webp",
+        "/avatar-packs/alloy-classic/gasket-sheet.webp",
+        "/avatar-packs/alloy-classic/echo-unit-sheet.webp",
+        "/avatar-packs/alloy-classic/atlas-sheet.webp",
+        "/avatar-packs/magic/emberwhelp-sheet.webp",
+        "/avatar-packs/magic/moss-golem-sheet.webp",
+        "/avatar-packs/magic/wisp-lantern-sheet.webp",
+        "/avatar-packs/magic/runefox-sheet.webp",
+        "/avatar-packs/soft-vinyl/jun-sheet.webp",
+        "/avatar-packs/soft-vinyl/ama-sheet.webp",
+        "/avatar-packs/soft-vinyl/nova-sheet.webp",
+        "/avatar-packs/soft-vinyl/theo-sheet.webp"
+      ],
+      "preferred": "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+      "expect": "gizzi-youtube/rimraf"
+    },
+    {
+      "name": "template look worn twice, others once",
+      "worn": [
+        "/avatar-packs/gizzi-youtube/goldie-sheet.webp",
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+        "/avatar-packs/gizzi-youtube/yessir-sheet.webp",
+        "/avatar-packs/gizzi-youtube/modem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/spicy-sheet.webp",
+        "/avatar-packs/gizzi-youtube/gem-sheet.webp",
+        "/avatar-packs/gizzi-youtube/host-sheet.webp",
+        "/avatar-packs/gizzi-youtube/moon-sheet.webp",
+        "/avatar-packs/gizzi-youtube/drop-sheet.webp",
+        "/avatar-packs/gizzi-youtube/acolyte-sheet.webp",
+        "/avatar-packs/gizzi-youtube/ini-sheet.webp",
+        "/avatar-packs/originals/cubo-sheet.webp",
+        "/avatar-packs/originals/drip-sheet.webp",
+        "/avatar-packs/originals/lozen-sheet.webp",
+        "/avatar-packs/originals/ova-sheet.webp",
+        "/avatar-packs/originals/pip-sheet.webp",
+        "/avatar-packs/originals/hex-sheet.webp",
+        "/avatar-packs/originals/nimbo-sheet.webp",
+        "/avatar-packs/originals/tri-sheet.webp",
+        "/avatar-packs/creatures/fern-sheet.webp",
+        "/avatar-packs/creatures/axi-sheet.webp",
+        "/avatar-packs/creatures/otis-sheet.webp",
+        "/avatar-packs/creatures/milo-sheet.webp",
+        "/avatar-packs/alloy-classic/bolt-sheet.webp",
+        "/avatar-packs/alloy-classic/dial-sheet.webp",
+        "/avatar-packs/alloy-classic/clank-sheet.webp",
+        "/avatar-packs/alloy-classic/fable-sheet.webp",
+        "/avatar-packs/alloy-classic/hertz-sheet.webp",
+        "/avatar-packs/alloy-classic/gasket-sheet.webp",
+        "/avatar-packs/alloy-classic/echo-unit-sheet.webp",
+        "/avatar-packs/alloy-classic/atlas-sheet.webp",
+        "/avatar-packs/magic/emberwhelp-sheet.webp",
+        "/avatar-packs/magic/moss-golem-sheet.webp",
+        "/avatar-packs/magic/wisp-lantern-sheet.webp",
+        "/avatar-packs/magic/runefox-sheet.webp",
+        "/avatar-packs/soft-vinyl/jun-sheet.webp",
+        "/avatar-packs/soft-vinyl/ama-sheet.webp",
+        "/avatar-packs/soft-vinyl/nova-sheet.webp",
+        "/avatar-packs/soft-vinyl/theo-sheet.webp",
+        "/avatar-packs/gizzi-youtube/rimraf-sheet.webp"
+      ],
+      "preferred": "/avatar-packs/gizzi-youtube/rimraf-sheet.webp",
+      "expect": "gizzi-youtube/goldie"
+    }
+  ]
+}

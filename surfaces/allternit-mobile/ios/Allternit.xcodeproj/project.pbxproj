@@ -1284,6 +1284,9 @@
 		C26D4CF9466C7406F9F61E14 /* LocationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EAFA1D84807DB93BEA19C8 /* LocationProvider.swift */; };
 		D7E9213568E3B5C158D6539D /* RemindersProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD8316B7C306574E0B89F07 /* RemindersProvider.swift */; };
 		8700C7B6F4F9B738B291A348 /* MacSwitchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */; };
+		4D859244313E6F93AC6C8C28 /* NewBotCharacter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF87A4DBE2FF4E35874F8472 /* NewBotCharacter.swift */; };
+		7FF5C884A8501A86FE8E6450 /* NewBotCharacterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 241F5161028B682470BDB5DD /* NewBotCharacterTests.swift */; };
+		079E74793A6C6145C10F561A /* new-bot-character.json in Resources */ = {isa = PBXBuildFile; fileRef = 653B8E6F198B5E06F1DD5E4F /* new-bot-character.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2539,6 +2542,9 @@
 		963F9242ABCAA8C37D9B0A49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		532D3D785F4D4FF26F4791E9 /* AllternitMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AllternitMac.entitlements; sourceTree = "<group>"; };
 		697CB5CFE04816290876567D /* Allternit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Allternit.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF87A4DBE2FF4E35874F8472 /* NewBotCharacter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewBotCharacter.swift; sourceTree = "<group>"; };
+		241F5161028B682470BDB5DD /* NewBotCharacterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewBotCharacterTests.swift; sourceTree = "<group>"; };
+		653B8E6F198B5E06F1DD5E4F /* new-bot-character.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "new-bot-character.json"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2828,6 +2834,7 @@
 				B0EC1FBB82D99499B31954CB /* CreateBot */,
 				0A709BD119F373BDE0447A49 /* Look */,
 				BF5F1D4D2F5252C0A27C10DE /* Settings */,
+				BF87A4DBE2FF4E35874F8472 /* NewBotCharacter.swift */,
 			);
 			path = Bots;
 			sourceTree = "<group>";
@@ -3577,6 +3584,7 @@
 				60650EE2A089756331A8E36C /* Tests */,
 				81BC9F98A3EDD9FE122FE8FE /* Frameworks */,
 				D0DFF4C5CD5504689090FDDE /* Products */,
+				EABAB45FCEF892D4DE5D806A /* contracts */,
 			);
 			sourceTree = "<group>";
 		};
@@ -3737,6 +3745,7 @@
 				E9AB58D0E21B85752E398114 /* WaitingGamesRulesTests.swift */,
 				046EBF3CAA8ECED2E27827AA /* Fixtures */,
 				2E275E4D84D4CE1367392A25 /* OnDevice */,
+				241F5161028B682470BDB5DD /* NewBotCharacterTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -4968,6 +4977,15 @@
 			path = AllternitMac;
 			sourceTree = "<group>";
 		};
+		EABAB45FCEF892D4DE5D806A /* contracts */ = {
+			isa = PBXGroup;
+			children = (
+				653B8E6F198B5E06F1DD5E4F /* new-bot-character.json */,
+			);
+			name = contracts;
+			path = ../../../contracts;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -5417,6 +5435,7 @@
 				053E05B77570A3B941DBF647 /* session-start.start.response.engine.json in Resources */,
 				EF2884D4FC051082965BAAE9 /* session-start.start.response.terminal.json in Resources */,
 				EC59D0BB436F53C8A5D90BAF /* voice-handoff-vectors.json in Resources */,
+				079E74793A6C6145C10F561A /* new-bot-character.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -5681,6 +5700,7 @@
 				A06384AC4D74A5073384FC5A /* VoiceSessionProtocolTests.swift in Sources */,
 				14A285650642A5A693DED2E8 /* VoiceVendorClientTests.swift in Sources */,
 				6E8262BDDCC40F9B71F5F4F4 /* WaitingGamesRulesTests.swift in Sources */,
+				7FF5C884A8501A86FE8E6450 /* NewBotCharacterTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -6597,6 +6617,7 @@
 				6DDA4F8D234EF56C1549B8F4 /* WorkspaceStore.swift in Sources */,
 				CD08A177CE2BAAD6C79D73DE /* WorktreeCard.swift in Sources */,
 				7C6D9AF60ED970CB6AF2D873 /* WritingDraftCard.swift in Sources */,
+				4D859244313E6F93AC6C8C28 /* NewBotCharacter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

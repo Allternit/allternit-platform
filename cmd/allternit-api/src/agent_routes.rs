@@ -659,6 +659,9 @@ struct CreateAgentBody {
     /// Worker bots (V282): kinds of tasks this bot owns.
     #[serde(default)]
     owns: Option<Vec<String>>,
+    /// Set by in-process callers only (vendor bots): don't assign a character.
+    #[serde(skip)]
+    no_character: bool,
 }
 
 fn json_to_string(value: Option<serde_json::Value>) -> Option<String> {
@@ -923,8 +926,17 @@ fn validate_agent_against_checklist(body: &CreateAgentBody) -> Result<(), String
 fn persist_agent(
     conn: &rusqlite::Connection,
     user_id: &str,
-    body: CreateAgentBody,
+    mut body: CreateAgentBody,
 ) -> Result<String, rusqlite::Error> {
+    // Template and marketplace bots with no look get a character of their own too.
+    if !body.no_character {
+        let subagent = crate::new_bot_character::is_subagent(
+            body.agent_type.as_deref(),
+            body.mode.as_deref(),
+            body.parent_agent_id.as_deref(),
+        );
+        crate::new_bot_character::assign(conn, user_id, body.is_bot.unwrap_or(false), subagent, &mut body.avatar, &mut body.config);
+    }
     let id = uuid::Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
@@ -974,11 +986,13 @@ fn persist_agent(
 
 /// `POST /agents` for in-process callers (the gateway's one-step connect):
 /// the same validation, row and side effects, from a JSON body.
-pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
-    let body: CreateAgentBody = match serde_json::from_value(body) {
+/// `assign_character: false` leaves a bot sent without an avatar as it is.
+pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body: serde_json::Value, assign_character: bool) -> (StatusCode, serde_json::Value) {
+    let mut body: CreateAgentBody = match serde_json::from_value(body) {
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, json!({ "error": e.to_string() })),
     };
+    body.no_character = !assign_character;
     let resp = create_agent(State(state), Extension(user), HeaderMap::new(), Json(body)).await.into_response();
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
@@ -1065,6 +1079,24 @@ async fn create_agent(
             }
         }
 
+        // A new bot nobody picked a look for gets a character of its own.
+        let mut avatar = body.avatar;
+        if !body.no_character {
+            let subagent = crate::new_bot_character::is_subagent(
+                body.agent_type.as_deref(),
+                body.mode.as_deref(),
+                body.parent_agent_id.as_deref(),
+            );
+            crate::new_bot_character::assign(
+                &conn,
+                &user_id_for_db,
+                body.is_bot.unwrap_or(false),
+                subagent,
+                &mut avatar,
+                &mut merged_config,
+            );
+        }
+
         let final_id = requested_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         conn.execute(
             "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
@@ -1091,7 +1123,7 @@ async fn create_agent(
                 json_to_string(merged_config),
                 body.status.unwrap_or_else(|| "idle".to_string()),
                 body.workspace_id,
-                body.avatar,
+                avatar,
                 body.identity_key,
                 body.trust_tier.unwrap_or_else(|| "standard".to_string()),
                 json_to_string(body.harness_config),
@@ -1400,6 +1432,7 @@ async fn create_prototype_agent(
                     identity_channels: None,
                     vm_operator: None,
                     owns: None,
+                    no_character: false,
                 };
                 persist_agent(&conn, &user_id_for_db, body)?
             }

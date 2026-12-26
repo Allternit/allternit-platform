@@ -3,6 +3,7 @@ package com.allternit.feature.shell.firstrun
 import android.content.Context
 import com.allternit.core.api.ApiConfig
 import com.allternit.core.api.ApiJson
+import com.allternit.feature.bots.NewBotCharacter
 import java.time.Instant
 import java.util.TimeZone
 import kotlinx.serialization.json.JsonArray
@@ -109,7 +110,9 @@ internal class MeetBotCatalog(val primary: MeetBotTemplate, val templates: List<
 }
 
 /** A bot on the account (`GET /api/v1/agents`, bots only). */
-internal data class MeetRosterBot(val id: String, val name: String, val profile: JsonObject, val config: JsonObject, val enabledModes: List<String>) {
+internal data class MeetRosterBot(val id: String, val name: String, val profile: JsonObject, val config: JsonObject, val enabledModes: List<String>, val archived: Boolean = false) {
+    /** The sprite sheet it wears, when it counts for a new bot's pick. */
+    val wornSheet: String? get() = if (archived) null else NewBotCharacter.wornSheet(config)
     val displayName: String get() = profile["displayName"].str()?.takeIf { it.isNotBlank() } ?: name
     val templateId: String? get() = config["templateId"].str()?.takeIf { it.isNotEmpty() }
     val isMain: Boolean get() = profile["chiefOfStaff"].bool() == true || config["botProfile"]["chiefOfStaff"].bool() == true
@@ -151,6 +154,8 @@ internal data class MeetFinishInput(
     val primaryName: String? = null,
     val routines: List<MeetRoutineDraft>,
     val job: Pair<String, String>?,
+    /** Template id → the sprite sheet its tile showed; the bot is saved wearing it. */
+    val sheets: Map<String, String> = emptyMap(),
 )
 
 /** What a run already did, so Retry only redoes what didn't finish. */
@@ -196,7 +201,7 @@ internal object MeetAgentsApi {
             val profile = row["bot_profile"].asObject() ?: config["botProfile"].asObject()
             val isBot = profile != null || row["is_bot"].bool() == true || config["isBot"].bool() == true
             if (!isBot) return@mapNotNull null
-            MeetRosterBot(id, row["name"].str() ?: id, profile ?: JsonObject(emptyMap()), config, row["enabled_modes"].asStrings() ?: listOf("chat"))
+            MeetRosterBot(id, row["name"].str() ?: id, profile ?: JsonObject(emptyMap()), config, row["enabled_modes"].asStrings() ?: listOf("chat"), row["status"].str() == "archived")
         }
     }
 
@@ -307,7 +312,8 @@ internal data class SelectedModel(val id: String?) {
 }
 
 internal object MeetTemplateCreate {
-    suspend fun create(t: MeetBotTemplate, models: SelectedModel, name: String? = null, makeMain: Boolean): String {
+    /** [sheet] replaces the template's own look when another bot wears it. */
+    suspend fun create(t: MeetBotTemplate, models: SelectedModel, name: String? = null, makeMain: Boolean, sheet: String? = null): String {
         val model = models.pair ?: ("" to "")
         var body = (t.createBody?.let { fill(it, model) } as? JsonObject)
             ?: throw SetupError(null, null, "This bot template can’t be created on this device.")
@@ -320,6 +326,7 @@ internal object MeetTemplateCreate {
                 (body["config"] as? JsonObject)?.let { body = JsonObject(body + ("config" to JsonObject(it + ("botProfile" to p)))) }
             }
         }
+        if (sheet != null) body = NewBotCharacter.wearing(body, sheet)
         return MeetAgentsApi.create(body)
     }
 
@@ -430,7 +437,7 @@ internal object MeetFinish {
             }
             try {
                 val makeMain = roster.none { it.isMain } && state.mainBotId == null
-                val botId = MeetTemplateCreate.create(t, models, makeMain = makeMain)
+                val botId = MeetTemplateCreate.create(t, models, makeMain = makeMain, sheet = input.sheets[id])
                 state.botIds[id] = botId
                 state.created += id
                 set(key, MeetItemStatus.Ok, detail = "Added to your bots")

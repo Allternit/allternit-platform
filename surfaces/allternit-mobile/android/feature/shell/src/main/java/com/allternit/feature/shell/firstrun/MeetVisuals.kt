@@ -108,10 +108,11 @@ private fun Sprite(url: String, size: Dp) {
 
 /** A template's tile: its colour with its look's sprite, else its initial (iOS MeetTemplateTile). */
 @Composable
-internal fun MeetTemplateTile(color: String, look: String?, label: String, size: Dp = 40.dp) {
+internal fun MeetTemplateTile(color: String, look: String?, label: String, size: Dp = 40.dp, sheet: String? = null) {
     val shape = RoundedCornerShape(size * 0.28f)
     Box(Modifier.size(size).clip(shape).background(hexColor(color), shape).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        if (look != null) Sprite(MeetBotCatalog.spriteUrl(look), size)
+        val url = sheet?.let { if (it.startsWith("/")) "https://ai.allternit.com$it" else it } ?: look?.let(MeetBotCatalog::spriteUrl)
+        if (url != null) Sprite(url, size)
         else Text(label.take(1).uppercase(), fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }
@@ -145,7 +146,9 @@ private fun MarkOrb(size: Dp, live: Boolean) {
 /** A bot already on the account: its look's sprite, else its colour and initial. */
 @Composable
 internal fun MeetBotTile(bot: MeetRosterBot, size: Dp = 40.dp) {
-    MeetTemplateTile(bot.color ?: "#E4E4E7", bot.look, bot.displayName, size)
+    // A character a new bot was given has no `look` id: draw its sheet.
+    val assigned = bot.wornSheet.takeIf { bot.config["avatar"]["assigned"] != null }
+    MeetTemplateTile(bot.color ?: "#E4E4E7", bot.look, bot.displayName, size, assigned)
 }
 
 // Start: the bots network (iOS MeetNetworkView)
@@ -241,6 +244,8 @@ internal fun MeetTeamGrid(
     locked: Set<String>,
     onRemove: (String) -> Unit,
     size: Dp = 52.dp,
+    /** Template id → the character its bot wears. */
+    sheets: Map<String, String> = emptyMap(),
 ) {
     val c = setupColors
     BoxWithConstraints(Modifier.fillMaxSize().background(meetSoft)) {
@@ -273,7 +278,7 @@ internal fun MeetTeamGrid(
                         .popIn(i * 30),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    MeetTemplateTile(t.color, t.look, t.name, size)
+                    MeetTemplateTile(t.color, t.look, t.name, size, sheets[id])
                     Text(t.name, fontSize = 10.5.sp, color = c.sub, maxLines = 1, modifier = Modifier.widthIn(max = 84.dp))
                 }
             }

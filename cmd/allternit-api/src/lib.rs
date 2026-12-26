@@ -36,6 +36,7 @@ pub mod answer_shapes;
 pub mod answer_pages;
 pub mod agent_cloud_routes;
 pub mod agent_routes;
+pub mod new_bot_character;
 pub mod bot_brain;
 pub mod agent_runtime_routes;
 pub mod agent_session_routes;

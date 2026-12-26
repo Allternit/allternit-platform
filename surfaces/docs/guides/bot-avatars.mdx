@@ -5,6 +5,12 @@ description: Pick a character, describe a new one, make one from a photo, and se
 
 Every bot has an avatar. It shows in bot chips, the rail, thread headers, and as the on-screen guide when the bot is selected.
 
+## A new bot's character
+
+A new bot gets its own character, so your bots are easy to tell apart. It is one your other bots don't wear; once every character in the set is taken, it is one of the least used. A bot made from a template keeps the template's character unless another bot already wears it.
+
+You can change it at any time under **Look**. Gizzi is still in the **Library** if you want it, and a look you choose is never replaced. Bots you already have keep the look they have.
+
 ## Choose a look
 
 Open **Create bot** (or **Edit bot**) and go to **Look**. It has four tabs: **Library**, **Describe**, **Your photo** and **Initials**.
@@ -239,6 +245,17 @@ The photo itself is not saved on the bot. The bot keeps the generated image, the
 Photo avatars are still portraits; animated sheets aren't made from photos.
 
 ## For developers
+
+### The character a new bot is given
+
+The pool and the rule are in `contracts/new-bot-character.json`, shared by the web app, iOS, Android and `allternit-api`; keep every copy identical.
+
+- A character is worn when a live bot's `config.avatar.pet.spriteUrl` ends with its sheet path, so absolute URLs count.
+- The pick is the character worn by the fewest bots. Ties go to the earliest in pool order.
+- A template's own look wins only when it is among the least worn.
+- An avatar somebody chose, Gizzi included, is never replaced.
+
+An avatar that was given to a bot, not chosen for it, carries `"assigned": true` and no `look` key. It is not treated as the owner's choice, so a bot later bound to a vendor still shows that vendor's character.
 
 - **Resolution:** `resolveBotAvatarConfig` (`src/lib/agents/bot-avatar-config.ts`) reads the edited `config.avatar` first, then the decoded legacy column, then the deterministic profile. `BotAvatar` and `ActiveAgentMascot` share it.
 - **Mascot:** `useActiveSurfaceAgent(surface)` (`src/lib/agents/surface-agent-context.ts`) resolves which bot represents a surface (surface selection, then open bot-thread metadata, then none). `<ActiveAgentMascot>` (`src/views/bots/ActiveAgentMascot.tsx`) renders `VendorAgentAvatar` for connected bots, animates sheet avatars (`avatar.pet.spriteUrl`) on canvas driven by `MascotActivityState`, and otherwise delegates to `BotAvatar`. Callers: `AgentModeGizzi` and `BotStage` (the launch header and empty bot chats). It honors a look picked for the A:// main bot, the same rule as `BotAvatar` (`showsPrimaryOrb`).
