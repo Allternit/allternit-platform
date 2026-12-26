@@ -7,6 +7,10 @@ The Studio host runs inside each computer's Allternit API under `/api/v1/studio`
 
 From the terminal, use [`gizzi studio`](/cli/studio). For the user flow, see [Freeweights Studio](/surfaces/model-lab#training). The contract lives in `services/studio-spec` in the platform repository: `openapi/studio-api.yaml` and `openapi/engine-api.yaml`.
 
+## Recovery after a host restart
+
+The host checks the saved engine process and probes its loopback API using the job token. A missed probe gets one retry after 250 ms. A responding engine with a recorded job ID resumes event polling. The host does not submit a second training job. If recovery fails, inspect the job error and the engine log before restarting training.
+
 ## Routes
 
 | Method | Path | Description |

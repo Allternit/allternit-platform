@@ -136,9 +136,28 @@ Freeweights accounts are Allternit accounts. Every public read and download stay
 - The iPhone app shows the last answer it saved, with its age.
 - The [status page](https://status.allternit.com) has a Freeweights component with four probes.
 
+## Checking client and server support
+
+Check `fw --help` before using a new command. Older packages can lack upload, inspection and appeal commands. A command appearing locally does not establish server support.
+
+- **Gizzi search.** Updated clients follow the catalog’s next-page links when matching Freeweights entries. Use `gizzi models search <name> --catalog-source freeweights` to narrow results. A badge indicates catalog membership. Check the manifest and signature separately.
+- **Dataset reads.** On a hub that supports curated datasets, use `GET /api/datasets?search=gsm8k` and `GET /api/datasets/openai/gsm8k`. Match the returned SHA to the signed manifest. Use the dataset prefix for downloads, for example `/datasets/openai/gsm8k/resolve/main/README.md`. A link-only entry requires the publisher's site.
+- **Mirror checks.** `fw mirror-check org/model model.safetensors --mirror https://hub.example.org` checks signed manifest metadata against a direct HEAD response. Use an exact path. Verify the file separately after downloading it.
+- **Weight inspection.** With a supporting client, `fw inspect file.safetensors` checks header dimensions and offsets. Clients with GGUF layout support check little-endian v2 and v3 metadata, block sizes, tensor offsets and file length. Look for `header and layout` in the inspection result. Older clients only check the prefix. The directory limit is 32 MiB. Use `fw verify` for signed byte verification.
+- **Storage.** The optional `storage_access` field on `GET /api/fw/v1/account` distinguishes a verified entitlement from unavailable billing information. The remaining account allowance includes reservations for files still being scanned. Service-wide limits can also restrict uploads. Do not offer private uploads when `private_repos_enabled` is absent or false.
+- **Appeals.** When the server supports repository appeals, use the stable repository ID from `GET /api/fw/v1/repos`. Submit a written explanation with `fw appeal rp_EXAMPLE --file appeal.txt` and check status with `fw appeal rp_EXAMPLE`. The account that owns the repository must submit the request within 30 days of an eligible removal. Servers with receipt history let the owner check the latest appeal after restoration. A subsequent removal has a new appeal window. For other cases, use the [takedown procedure](https://freeweights.allternit.com/docs/takedowns/).
+
 ## Related pages
 
 - [Local Engine](/tools/local-engine)
 - [Local Engine API](/api/local-engine)
 - [Models and providers](/cli/models)
 - [Freeweights Studio](/surfaces/model-lab)
+
+### Owner access to private files
+
+Private repositories are opt-in. Check `storage_access.private_repos_enabled` before offering creation. The signed `private_cap_bytes` limit applies across the owner's private repositories, including reservations awaiting scans. Site and account limits still apply.
+
+Use `fw repo create handle/project --private` and retain the returned ID. Use `fw upload ./folder handle/project --private-repo rp_ID` for uploads. API clients must include the matching `private_repo` query parameter on preupload, LFS batch and commit. Visibility cannot change after creation.
+
+Use `fw repo files rp_ID` or GET `/api/fw/v1/repos/{repo_id}/files` to list the current scanned head. POST its commit and path to the same endpoint. Fetch the five-minute URL separately without the account token. Keep the URL out of logs and verify file size and SHA-256. If the head changes, refresh the listing before retrying.
