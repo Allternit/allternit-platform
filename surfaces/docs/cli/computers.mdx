@@ -16,6 +16,12 @@ description: "gizzi computers agents lists the agents driving your computers and
 
 `gizzi computers stop <computer>` stops a computer, not an agent run. To stop one run, use `gizzi computers agents stop <run_id>`.
 
+## Erasing a cloud computer
+
+`gizzi computers erase <computer>` erases nothing. It explains what erasing does (the computer and its files are deleted and a fresh one starts), tells you to download what you need first because it can't be undone, says whether that computer can be erased right now and why not, and opens the Computers page on the web. There you open the computer's **Settings** and erase it yourself. The server takes an erase only from a person signed in to Allternit, with the computer's name, so no agent or terminal can do it.
+
+Like the other Computers console commands, it needs `GIZZI_COMPUTERS_CONSOLE=1`.
+
 ## The Agents view in the TUI
 
 In the terminal app, type `/computers`, then press `a` for **Agents**, or `n` to add a computer over SSH (the same steps as `gizzi computers add`). It lists each run with its bot, app and computer, status, step number and latest step. It updates live and checks again every 5 seconds if the live stream drops.

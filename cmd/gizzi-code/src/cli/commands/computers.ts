@@ -11,6 +11,9 @@ import { formatAgentsTable, listAgents, stopAgent, stopAll, type AgentsFilter } 
 import {
   Asleep,
   bytes,
+  checkErase,
+  ERASE_PAGE,
+  formatErase,
   consoleEnabled,
   listBackups,
   restoreBackup,
@@ -644,6 +647,26 @@ const ComputersRestoreCommand = cmd({
   }),
 })
 
+const ComputersEraseCommand = cmd({
+  command: "erase <computer>",
+  describe: consoleEnabled() ? "what erasing a cloud computer does, and the web page where you do it" : false,
+  builder: (y: Argv) => y.positional("computer", { type: "string", demandOption: true }),
+  handler: (args) => gated(async () => {
+    const row = await resolveRow(String(args.computer))
+    let problem: string | undefined
+    const check = await checkErase(row.id).catch((e) => {
+      problem = (e as Error).message
+      return undefined
+    })
+    process.stdout.write(formatErase(row.name, check, problem) + "\n")
+    if (!check) return
+    try {
+      const { default: open } = await import("open")
+      await open(ERASE_PAGE)
+    } catch {}
+  }),
+})
+
 const ComputersForwardCommand = cmd({
   command: "forward <computer> <remotePort> [localPort]",
   describe: consoleEnabled() ? "forward a local port to a port on a computer (default local port = remote port)" : false,
@@ -938,6 +961,7 @@ export const ComputersCommand = cmd({
       .command(ComputersSnapshotCommand)
       .command(ComputersBackupsCommand)
       .command(ComputersRestoreCommand)
+      .command(ComputersEraseCommand)
       .command(ComputersForwardCommand)
       .command(ComputersKeysCommand)
       .command(ComputersSnippetCommand)

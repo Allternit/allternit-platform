@@ -126,6 +126,36 @@ export async function restoreBackup(id: string, backupId: string): Promise<void>
   })
 }
 
+/** `GET /api/v1/computers/:id/rebuild`: may this computer be erased now. Changes nothing and never wakes it. */
+export type EraseCheck = { allowed: boolean; reason?: string | null; unfinished?: boolean }
+
+export async function checkErase(id: string): Promise<EraseCheck> {
+  return (await (await backupsRequest(`/api/v1/computers/${encodeURIComponent(id)}/rebuild`)).json()) as EraseCheck
+}
+
+/** Where a person erases a computer. There is no erase call in Gizzi: the server takes it only from a signed-in person. */
+export const ERASE_PAGE = "https://ai.allternit.com/shell?view=computers"
+
+export function formatErase(name: string, check: EraseCheck | undefined, problem?: string): string {
+  const now = !check
+    ? `Couldn't check whether it can be erased now: ${problem}`
+    : check.unfinished
+      ? "An earlier erase didn't finish. Erasing again only starts the new computer."
+      : check.allowed
+        ? "It can be erased now."
+        : `It can't be erased now. ${check.reason ?? ""}`.trim()
+  return [
+    `Erasing ${name} deletes the computer and its files, then starts a fresh one.`,
+    "This can't be undone. Download what you need first.",
+    "",
+    now,
+    "",
+    "Gizzi can't erase a computer. Do it yourself, signed in to Allternit:",
+    `  ${ERASE_PAGE}`,
+    `Open ${name}, then Settings.`,
+  ].join("\n")
+}
+
 /** Server-sent events: yields one parsed `LogLine` per `data:` line. */
 export async function* streamLogs(id: string, unit: string, signal?: AbortSignal): AsyncGenerator<LogLine> {
   const res = await request(`/api/v1/computers/${encodeURIComponent(id)}/host/logs/stream?unit=${encodeURIComponent(unit)}`, {
