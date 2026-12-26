@@ -1185,6 +1185,7 @@ enum VaultPolicy {
     /// Whether a key (not a login) may be set looser than Ask. The person
     /// confirms `keyWarning` first.
     static let keysMayLoosen = true
+    static let loginWarning = "Text the bot reads, like a web page or an email, could trick it into misusing this login. If it can run commands on its computer, it could also read the password."
     static let keyWarning = "Text the bot reads, like a web page or an email, could trick it into giving this key away. A key it already has can't be taken back in that session."
     /// What a rule covers, on every Vault screen.
     static let ruleScope = "A rule covers only using the login or key. Sending a text, call, email or post always asks you, whatever the rule."
@@ -1501,11 +1502,11 @@ struct VaultRuleMenu: View {
             .disabled(busy)
             .accessibilityLabel("Rule for \(bot.name)")
             .accessibilityValue(bot.label)
-            .alert("Give \(bot.name) this key without asking?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { rule in
+            .alert("Give \(bot.name) this \(item.isKey ? "key" : "login") without asking?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { rule in
                 Button(rule == .day ? "Allow for a day" : "Always allow") { set(rule) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text(VaultPolicy.keyWarning)
+                Text(item.isKey ? VaultPolicy.keyWarning : VaultPolicy.loginWarning)
             }
         }
     }
@@ -1513,7 +1514,7 @@ struct VaultRuleMenu: View {
     private func pick(_ rule: VaultRule) {
         guard rule != bot.current else { return }
         // Always to a day is tighter, so only a looser rule warns.
-        if item.isKey, rule != .ask, bot.current != .always { asking = rule } else { set(rule) }
+        if rule != .ask, bot.current != .always { asking = rule } else { set(rule) }
     }
 
     private func set(_ rule: VaultRule) {
