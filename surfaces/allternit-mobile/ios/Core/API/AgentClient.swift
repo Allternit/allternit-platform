@@ -52,20 +52,25 @@ final class AgentClient: @unchecked Sendable {
 
     /// Updates an agent (`PUT /api/v1/agents/:id` → `{"success": true}`).
     /// Every field is optional; nil keys are omitted from the body so the
-    /// stored value stays untouched.
+    /// stored value stays untouched. `byPerson: false` is for a save the app
+    /// makes on its own: it then can't raise the bot's limits.
     func updateAgent(id: String, name: String? = nil, description: String? = nil,
                      model: String? = nil, provider: String? = nil,
                      systemPrompt: String? = nil, avatar: String? = nil,
                      enabledModes: [String]? = nil,
-                     config: [String: JSONValue]? = nil) async throws {
-        try await client.put(
-            path: "agents/\(Self.escape(id))",
-            body: UpdateAgentBody(
-                name: name, description: description, model: model, provider: provider,
-                systemPrompt: systemPrompt, avatar: avatar, enabledModes: enabledModes,
-                config: config
-            )
+                     config: [String: JSONValue]? = nil,
+                     byPerson: Bool = true) async throws {
+        let path = "agents/\(Self.escape(id))"
+        let body = UpdateAgentBody(
+            name: name, description: description, model: model, provider: provider,
+            systemPrompt: systemPrompt, avatar: avatar, enabledModes: enabledModes,
+            config: config
         )
+        if byPerson {
+            try await client.writeAsPerson(path: path, method: "PUT", body: body)
+        } else {
+            try await client.put(path: path, body: body)
+        }
     }
 
     /// `DELETE /api/v1/agents/:id` → `{"success": true}`.

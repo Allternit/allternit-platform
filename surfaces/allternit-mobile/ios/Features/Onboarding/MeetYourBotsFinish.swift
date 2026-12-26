@@ -186,9 +186,9 @@ enum MeetAgentsAPI {
     static func update(id: String, body: [String: JSONValue]) async throws {
         let path = "agents/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)"
         do {
-            try await APIClient.shared.patch(path: path, body: body)
+            try await APIClient.shared.writeAsPerson(path: path, method: "PATCH", body: body)
         } catch APIError.httpError(statusCode: let status, message: _) where [404, 405, 422].contains(status) {
-            try await APIClient.shared.put(path: path, body: body)
+            try await APIClient.shared.writeAsPerson(path: path, method: "PUT", body: body)
         }
     }
 

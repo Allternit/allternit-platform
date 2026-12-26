@@ -313,7 +313,11 @@ fn stored_envelope(conn: &Connection, bot_id: &str) -> rusqlite::Result<String> 
         .query_row("SELECT json_extract(config, '$.envelope') FROM agents WHERE id = ?1", params![bot_id], |r| r.get::<_, Option<String>>(0))
         .optional()?
         .flatten();
-    Ok(raw.filter(|e| ENVELOPES.contains(&e.as_str())).unwrap_or_else(|| DEFAULT_ENVELOPE.to_string()))
+    Ok(known_envelope(raw.as_deref()).to_string())
+}
+
+fn known_envelope(raw: Option<&str>) -> &str {
+    raw.filter(|e| ENVELOPES.contains(e)).unwrap_or(DEFAULT_ENVELOPE)
 }
 
 /// Secret patterns: always block. PII (`us_ssn`, `credit_card`) asks.
@@ -740,6 +744,29 @@ fn envelope_rank(envelope: &str) -> usize {
     ENVELOPES.iter().position(|e| *e == envelope).unwrap_or(ENVELOPES.len())
 }
 
+/// Would replacing a bot's whole stored config (`agents.config`) with `new` loosen its envelope
+/// or its spend limit? For the routes that write the config itself: pass the config as it will
+/// be stored, so a key that is gone counts as removed and an unchanged one as unchanged. Pass
+/// parsed JSON, never text: SQLite reads the first of two equal keys and serde the last.
+pub(crate) fn config_loosens(old: &Value, new: &Value) -> bool {
+    envelope_rank(known_envelope(new["envelope"].as_str())) > envelope_rank(known_envelope(old["envelope"].as_str()))
+        || crate::spend_limits::config_limit_raised(old, new)
+}
+
+/// Does this config patch name a key [`config_loosens`] compares? Saves looking for a person
+/// on a save that can't loosen anything.
+pub(crate) fn names_limits(patch: Option<&Value>) -> bool {
+    patch.is_some_and(|c| c.get("envelope").is_some() || c.get("spendLimit").is_some())
+}
+
+/// SQL for a config written from scratch over a stored one: `new` (which never sets them
+/// itself) plus the envelope and spend limit in `old`, so the rewrite can't drop them.
+pub(crate) fn keep_limits_sql(new: &str, old: &str) -> String {
+    format!(
+        "json_patch({new}, CASE WHEN json_valid({old}) THEN json_object('envelope', json_extract({old}, '$.envelope'), 'spendLimit', json_extract({old}, '$.spendLimit')) ELSE '{{}}' END)"
+    )
+}
+
 // ---------------------------------------------------------------- HTTP
 
 fn db_error() -> Response {
@@ -1052,6 +1079,33 @@ mod tests {
         let removed = delete_h(State(st.clone()), Extension(owner()), None, person(), Path(id)).await;
         assert_eq!(removed.status(), StatusCode::OK);
         assert!(find_policy(&st.db, "user-a", "bot-1", "sms", &[]).is_none());
+    }
+
+    #[test]
+    fn a_whole_config_is_compared_as_it_will_be_stored() {
+        let old = json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20 }, "botProfile": { "tagline": "a" } });
+        let with = |envelope: Value, usd: Value| json!({ "envelope": envelope, "spendLimit": { "monthlyUsd": usd }, "botProfile": { "tagline": "b" } });
+        for same_or_tighter in [with(json!("draft"), json!(20.0)), with(json!("read_only"), json!(20)), with(json!("draft"), json!(5))] {
+            assert!(!config_loosens(&old, &same_or_tighter), "{same_or_tighter}");
+        }
+        for looser in [
+            with(json!("act_after_approval"), json!(20)),
+            with(Value::Null, json!(20)),
+            with(json!("anything"), json!(20)),
+            with(json!("draft"), json!(21)),
+            with(json!("draft"), Value::Null),
+            // Enforced as "no limit".
+            with(json!("draft"), json!(-1)),
+            with(json!("draft"), json!("20")),
+            json!({ "envelope": "draft" }),
+            json!({ "envelope": "draft", "spendLimit": null }),
+            json!({}),
+            Value::Null,
+        ] {
+            assert!(config_loosens(&old, &looser), "{looser}");
+        }
+        assert!(!config_loosens(&json!({}), &old), "a first limit is tighter than none");
+        assert!(!config_loosens(&Value::Null, &json!({})));
     }
 
     #[tokio::test]

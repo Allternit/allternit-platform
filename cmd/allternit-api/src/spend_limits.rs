@@ -88,6 +88,17 @@ fn raises(new: Option<f64>, old: Option<f64>) -> bool {
     }
 }
 
+/// Is the monthly limit in the config `new` higher than in `old`, or gone? Anything that isn't a
+/// number from 0 up is enforced as no limit, so writing one over a limit removes it.
+pub(crate) fn config_limit_raised(old: &Value, new: &Value) -> bool {
+    let (old, new) = (&old["spendLimit"]["monthlyUsd"], &new["spendLimit"]["monthlyUsd"]);
+    if old.is_null() || old == new {
+        return false;
+    }
+    // A stored value that isn't a number can't be compared.
+    old.as_f64().map_or(true, |o| raises(new.as_f64().filter(|n| *n >= 0.0), Some(o)))
+}
+
 /// Store the bot's limit (`None` clears it). Compared and written in one transaction.
 fn save_bot_limit(conn: &Connection, user_id: &str, bot_id: &str, monthly_usd: Option<f64>, by_person: bool) -> Result<(), Response> {
     let failed = |e: rusqlite::Error| {
