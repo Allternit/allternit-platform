@@ -60,6 +60,54 @@ function executor(extra: Record<string, unknown> = {}) {
 }
 
 describe("computer toolset G2", () => {
+  test("an ask answered somewhere else takes its prompt back and sends no human-done", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        const asked = Promise.withResolvers<void>()
+        const withdrawn = Promise.withResolvers<void>()
+        let done = 0
+        const fake = executor({
+          async run() {
+            await withdrawn.promise
+            return ok("resumed")
+          },
+          async *events() {
+            const data = { run_id: session.id, ask_id: "ask_1", reason: "sign in", app: { name: "Safari" } }
+            yield { type: "computer.human_requested", ts: "1", data }
+            await asked.promise
+            yield { type: "computer.human_resumed", ts: "2", data }
+            await new Promise(() => {})
+          },
+          async humanDone() {
+            done++
+            return "ok" as const
+          },
+        })
+        let summary = ""
+        const { ctx } = makeCtx(session.id)
+        ctx.ask = async (req: any) => {
+          summary = req.metadata.summary
+          const reply = PermissionNext.ask({
+            ...req,
+            sessionID: session.id,
+            ruleset: [{ permission: req.permission, pattern: "*", action: "ask" }],
+          })
+          reply.catch(() => withdrawn.resolve())
+          setTimeout(() => asked.resolve(), 50)
+          await reply
+        }
+        const deps = { executor: fake.client, computerId: "elsewhere", grid: false }
+        const out = await runToolsetCall("computer", { action: "request_human", reason: "sign in" }, ctx as any, deps)
+        expect(out.output).toContain("resumed")
+        expect(summary).toBe("Safari needs you: sign in")
+        expect(done).toBe(0)
+      },
+    })
+  })
+
   test("a call from a grandchild session sends the root session as session_id and keeps its own run_id", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({
@@ -189,54 +237,6 @@ describe("computer toolset G2", () => {
           expect(JSON.stringify(sent.input)).toBe(JSON.stringify(listed.input))
           expect(Object.keys(sent.input)).toEqual(Object.keys(fake.preflights[0].calls[i].input))
         }
-      },
-    })
-  })
-
-  test("an ask answered somewhere else takes its prompt back and sends no human-done", async () => {
-    await using tmp = await tmpdir({ git: true })
-    await Instance.provide({
-      directory: tmp.path,
-      fn: async () => {
-        const session = await Session.create({})
-        const asked = Promise.withResolvers<void>()
-        const withdrawn = Promise.withResolvers<void>()
-        let done = 0
-        const fake = executor({
-          async run() {
-            await withdrawn.promise
-            return ok("resumed")
-          },
-          async *events() {
-            const data = { run_id: session.id, ask_id: "ask_1", reason: "sign in", app: { name: "Safari" } }
-            yield { type: "computer.human_requested", ts: "1", data }
-            await asked.promise
-            yield { type: "computer.human_resumed", ts: "2", data }
-            await new Promise(() => {})
-          },
-          async humanDone() {
-            done++
-            return "ok" as const
-          },
-        })
-        let summary = ""
-        const { ctx } = makeCtx(session.id)
-        ctx.ask = async (req: any) => {
-          summary = req.metadata.summary
-          const reply = PermissionNext.ask({
-            ...req,
-            sessionID: session.id,
-            ruleset: [{ permission: req.permission, pattern: "*", action: "ask" }],
-          })
-          reply.catch(() => withdrawn.resolve())
-          setTimeout(() => asked.resolve(), 50)
-          await reply
-        }
-        const deps = { executor: fake.client, computerId: "elsewhere", grid: false }
-        const out = await runToolsetCall("computer", { action: "request_human", reason: "sign in" }, ctx as any, deps)
-        expect(out.output).toContain("resumed")
-        expect(summary).toBe("Safari needs you: sign in")
-        expect(done).toBe(0)
       },
     })
   })
