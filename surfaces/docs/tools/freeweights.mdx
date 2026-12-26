@@ -136,6 +136,15 @@ Freeweights accounts are Allternit accounts. Every public read and download stay
 - The iPhone app shows the last answer it saved, with its age.
 - The [status page](https://status.allternit.com) has a Freeweights component with four probes.
 
+## Checking client and server support
+
+Check `fw --help` before using a new command. Older packages can lack upload, inspection and appeal commands. A command appearing locally does not establish server support.
+
+- **Dataset reads.** On a hub that supports curated datasets, use `GET /api/datasets?search=gsm8k` and `GET /api/datasets/openai/gsm8k`. Match the returned SHA to the signed manifest. Use the dataset prefix for downloads, for example `/datasets/openai/gsm8k/resolve/main/README.md`. A link-only entry requires the publisher's site.
+- **Weight inspection.** With a supporting client, `fw inspect file.safetensors` checks header dimensions and offsets. For GGUF v2 and v3 it reads only the prefix. Use `fw verify` for signed byte verification.
+- **Storage.** The optional `storage_access` field on `GET /api/fw/v1/account` distinguishes a verified entitlement from unavailable billing information. The remaining account allowance includes reservations for files still being scanned. Service-wide limits can also restrict uploads. Do not offer private uploads when `private_repos_enabled` is absent or false.
+- **Appeals.** When the server supports repository appeals, use the stable repository ID from `GET /api/fw/v1/repos`. Submit a written explanation with `fw appeal rp_EXAMPLE --file appeal.txt` and check status with `fw appeal rp_EXAMPLE`. The account that owns the repository must submit the request within 30 days of an eligible removal. For other cases, use the [takedown procedure](https://freeweights.allternit.com/docs/takedowns/).
+
 ## Related pages
 
 - [Local Engine](/tools/local-engine)
