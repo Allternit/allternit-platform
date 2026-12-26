@@ -1,0 +1,48 @@
+---
+title: Set up an Allternit app
+description: Choose an app icon, install a launcher, add a widget and review releases.
+---
+
+Open a page you own and choose **Make it an app**. Check the audience, choose a name and icon, then review where it runs and what it can use. A private page keeps its existing audience. Saving creates the account app. Installing on a computer is a separate choice.
+
+On desktop and web, choose the app icon with the sliders in **Your apps** to return to setup even when the app cannot load. From inside the app, open **Settings → Sharing & releases**. Other viewers use **My preferences**. The controls you see depend on your account, device and release.
+
+## Change the name or icon
+
+Open **Name and icon**. Upload a picture or choose the available preview. Check the square crop in **Launcher preview**. Choose **Save name and icon**. Your app keeps its address, release and saved data. Refresh each installed launcher to pick up changes. If another editor has changed the release, reopen setup before saving again.
+
+## Install on this device
+
+Review the access level. On Allternit Desktop for Mac, you can choose to keep an item in the menu bar after closing the app window. Reinstalling can close the existing window, so save any pending changes first. Choose **Install**, then **Open app**.
+
+- On Mac, choose **Show in Finder** or look in **Applications → Allternit Apps** in your home folder. Open the app, then use **Options → Keep in Dock** on its Dock icon. Use the system's login items settings if you want it to open at sign-in.
+- Windows creates a Start menu shortcut. Linux creates an applications menu entry.
+- In a browser, open the app while signed in and check the install preview for the app’s name and icon. Install from that page if your browser offers it. If you see the workspace instead, cancel and reopen the app online. Safari uses **Add to Dock** on Mac or **Add to Home Screen** on iOS.
+
+If the account grant succeeded and launcher creation failed, choose **Retry launcher only**. If a different app has the same launcher name, rename yours first. **Remove launcher** removes the local shortcut. It leaves account access and saved data in place.
+
+## Get a small view
+
+Open **Widgets** in the app toolbar. Choose **Manage widgets** and expand **Widgets** to create a counter, toggle or shortcut. Counters and toggles hold their own state. See [widget setup and live readings](/guides/app-workspaces) for phone connection and data sources.
+
+In the updated Mac helper, choose **View → Toggle Compact Window** to float a small window above other apps. Open **Widgets** and opt in beside a counter to show its number on the Dock and in the menu bar if enabled. Numbers above 999 display as 999+. The count is visible to anyone looking at the screen. Leave the widget view to stop displaying it. This is a compact window, separate from the system widget gallery.
+
+On iOS or native Android, open the app's settings from **Your apps**. Follow the setup link to edit a widget, return to the phone, load your widgets, connect one and add **App widget** through the home screen picker.
+
+## Choose an address or move files
+
+- **Share app link** keeps the app's current audience. A recipient may need to sign in.
+- **Add a website shortcut** saves an HTTPS origin like `https://example.org` to your account. Open it in Browser from Website shortcuts. The original host still runs the site.
+- **Public website** is for eligible public content. See [public sites](/guides/public-sites) for managed addresses and available domain controls. A private app stays private.
+- **Import HTML project** in the library creates a separate private page from a self-contained HTML file.
+- **Move a static app** accepts an exported output folder with `index.html` at its root where uploads are enabled. Check the file list and remove credentials and personal data. Upload privately and verify the saved file count and bytes. Where releases are enabled, review permissions and the destination again before installing or publishing. Public files can be read by anyone with their URLs.
+
+Keep the original available until you have checked sign-in, records, integrations and the new installed app. A folder upload does not migrate a database, user accounts, provider credentials or scheduled tasks.
+
+## Review a release
+
+Compare the published and draft versions, review the audience and permissions, then preview the selected version. Save or discard identity edits first. Publishing updates the existing app. An enabled website can follow the same release. Restore an older version to roll back content. Review saved data separately.
+
+Open the installed app after publishing. If the version lock points to an older release, choose **Unlock and follow published releases** only if you want that installation to follow updates. A navigation pin only controls the shortcut.
+
+From Gizzi Code use `gizzi app setup <slug>` or `/app setup <slug>` to inspect account installation and open settings. The command leaves account and device settings unchanged.

@@ -4,6 +4,8 @@
  *   gizzi app capabilities [id] [--copy | --json]
  *   gizzi app workspace <slug> [--activity] [--start app|chat|browser|computer] [--resume on|off]
  *   gizzi app widgets <slug> [--snapshot id | --spec file.json [--edit id --revision number]]
+ *   gizzi app setup <slug>
+ *   gizzi app domains <slug>
  *   gizzi app list
  *   gizzi app open <slug>
  *   gizzi app install <slug> [--level browser|app|full]
@@ -57,6 +59,30 @@ const Capabilities = cmd({
     } catch (e) {
       fail(e)
     }
+  },
+})
+
+const Setup = cmd({
+  command: "setup <slug>",
+  describe: "inspect installation, release and widget setup",
+  builder: (y: Argv) => slugArg(y),
+  handler: async (args: { slug: string }) => {
+    try {
+      const { setupStatus } = await import("@/cli/apps/setup")
+      process.stdout.write(await setupStatus(args.slug) + "\n")
+    } catch (e) { fail(e) }
+  },
+})
+
+const Domains = cmd({
+  command: "domains <slug>",
+  describe: "check custom domains and open owner settings",
+  builder: (y: Argv) => slugArg(y),
+  handler: async (args: { slug: string }) => {
+    try {
+      const { domainStatus } = await import("@/cli/apps/site-domains")
+      process.stdout.write(await domainStatus(args.slug) + "\n")
+    } catch (e) { fail(e) }
   },
 })
 
@@ -246,7 +272,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, workspace, widgets, pin, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Catalog).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, setup, workspace, widgets, pin, domains, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Catalog).command(Setup).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Domains).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

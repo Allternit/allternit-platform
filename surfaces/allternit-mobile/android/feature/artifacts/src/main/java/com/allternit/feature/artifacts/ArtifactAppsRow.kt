@@ -1,5 +1,6 @@
 package com.allternit.feature.artifacts
 
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -53,14 +54,15 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 
 /** One row of the combined Artifacts shelf (the same shelf the ACI Apps page reads, feature/computer AciAppsShelf). */
-data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean, val ref: String = slug, val navigationPinned: Boolean = false, val owned: Boolean = false) {
+data class AppShelfRow(val kind: String, val slug: String, val name: String, val icon: String?, val link: String?, val installed: Boolean, val ref: String = slug, val navigationPinned: Boolean = false, val owned: Boolean = false, val domainRef: String? = null) {
     /** The API ref identifies the record. The slug identifies its launch URL. */
     val artifactId: String? get() = ref.takeIf { kind == "artifact" && it.isNotBlank() }
 
     companion object {
         fun from(o: kotlinx.serialization.json.JsonObject): AppShelfRow {
             val slug = o.str("slug").orEmpty()
-            return AppShelfRow(o.str("kind") ?: "artifact", slug, o.str("name") ?: slug, o.str("icon"), o.str("link"), o.bool("installed") ?: false, o.str("ref") ?: slug, o.bool("navigation_pinned") ?: false, o.str("provenance") == "you")
+            return AppShelfRow(o.str("kind") ?: "artifact", slug, o.str("name") ?: slug, o.str("icon"), o.str("link"), o.bool("installed") ?: false, o.str("ref") ?: slug, o.bool("navigation_pinned") ?: false, o.str("provenance") == "you",
+                o.str("ref")?.takeIf { o.str("kind") == "artifact" && o.str("provenance") == "you" && it.matches(Regex("[A-Za-z0-9_-]+")) })
         }
     }
 }
@@ -137,18 +139,42 @@ fun ArtifactAppsRow(
             items(rows.orEmpty(), key = { it.kind + ":" + it.slug }) { app ->
                 val shape = RoundedCornerShape(14.dp)
                 val artifact = app.artifactId?.let { id -> artifacts.firstOrNull { it.id == id } }
-                Row(
-                    Modifier.width(240.dp).height(60.dp).clip(shape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), shape)
-                        .testTag("artifactApp${app.slug}").clickable(onClickLabel = "Open ${app.name}") { onOpen(app) }.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    val glyph = app.icon?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 2 } ?: app.name.take(1).uppercase()
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(c.fillNeutral), contentAlignment = Alignment.Center) {
-                        Text(glyph, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Column {
+                    Row(
+                        Modifier.width(240.dp).height(60.dp).clip(shape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), shape)
+                            .testTag("artifactApp${app.slug}").clickable(onClickLabel = "Open ${app.name}") { onOpen(app) }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val glyph = app.icon?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 2 } ?: app.name.take(1).uppercase()
+                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                            val artwork = remember(app.kind, app.icon) {
+                                app.icon?.takeIf { app.kind == "artifact" && it.length < 100100 && it.startsWith("data:image/png;base64,") }?.let {
+                                    runCatching {
+                                        val bytes = android.util.Base64.decode(it.substringAfter(','), android.util.Base64.DEFAULT)
+                                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                                        if (bounds.outMimeType == "image/png" && bounds.outWidth in 1..128 && bounds.outHeight == bounds.outWidth) {
+                                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        } else null
+                                    }.getOrNull()
+                                }
+                            }
+                            if (artwork != null) androidx.compose.foundation.Image(artwork, contentDescription = null, modifier = Modifier.size(32.dp))
+                            else Text(glyph, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(appSubtitle(app, artifact), color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(appSubtitle(app, artifact), color = c.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    app.domainRef?.let { id ->
+                        val browser = androidx.compose.ui.platform.LocalUriHandler.current
+                        var unavailable by remember { mutableStateOf(false) }
+                        Text("Domains & publishing", color = c.textPrimary, fontSize = 14.sp,
+                            modifier = Modifier.clickable(onClickLabel = "Manage domains for ${app.name}") {
+                                unavailable = runCatching { browser.openUri("https://ai.allternit.com/publish/$id/domains") }.isFailure
+                            }.padding(14.dp))
+                        if (unavailable) Text("Could not open browser. Try again.", color = c.textSecondary, fontSize = 12.sp)
                     }
                     if (app.artifactId != null) {
                         Text("⚙", color = c.textPrimary, fontSize = 18.sp, modifier = Modifier
@@ -315,6 +341,13 @@ private fun WorkspaceSettings(app: AppShelfRow, close: () -> Unit) {
                 } else {
                     Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
                     var options by remember(app.ref) { mutableStateOf(emptyList<Pair<String,String>>()) }
+                    if (app.slug.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
+                        val browser = androidx.compose.ui.platform.LocalUriHandler.current
+                        TextButton(onClick = {
+                            runCatching { browser.openUri("https://ai.allternit.com/app/${app.slug}?settings=1&setup=1") }
+                                .onFailure { widgetNotice = "Could not open app setup. Retry in your browser." }
+                        }) { Text(if (snapshot.bool("owner") == true) "App setup, widgets and publishing" else "Create or edit a widget") }
+                    }
                     Text("Choose a widget for 30 days. It replaces the current selection on this phone.")
                     TextButton(enabled = !saving, onClick = {
                         saving = true

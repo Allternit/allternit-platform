@@ -182,6 +182,8 @@ struct ShelfArtifact {
     app_icon: Option<String>,
     app_slug: String,
     app_permission_tier: Option<String>,
+    published_version: Option<i32>,
+    locked_version: Option<i32>,
     installed: bool,
     pinned: bool,
     granted_tier: Option<String>,
@@ -210,7 +212,7 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
     let org = caller.organization_id.as_deref();
 
     let artifacts: Vec<ShelfArtifact> = sqlx::query_as(
-        "SELECT a.id, a.owner_id, a.org_id, a.title, a.app_name, a.app_icon, a.app_slug, a.app_permission_tier, \
+        "SELECT a.id, a.owner_id, a.org_id, a.title, a.app_name, a.app_icon, a.app_slug, a.app_permission_tier, a.app_pinned_version AS published_version, CASE WHEN i.pinned THEN i.pinned_version END AS locked_version, \
                 (i.id IS NOT NULL) AS installed, COALESCE(i.pinned, false) AS pinned, i.granted_tier \
            FROM artifacts a \
            LEFT JOIN app_installs i ON i.user_id = $1 AND i.app_kind = 'artifact' AND i.app_ref = a.id \
@@ -246,6 +248,8 @@ async fn shelf(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result
                 "installed": a.installed,
                 "granted_tier": a.granted_tier,
                 "pinned": a.pinned,
+                "published_version": a.published_version,
+                "locked_version": a.locked_version,
                 "link": artifact_link(&a.app_slug),
             })
         })

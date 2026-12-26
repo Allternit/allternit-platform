@@ -45,7 +45,20 @@ struct ArtifactAppsRow: View {
                             .frame(width: Self.cardWidth, height: 64)
                             .accessibilityLabel("Loading your apps")
                     }
-                    ForEach(model.artifactShelf) { row in appCard(row) }
+                    ForEach(model.artifactShelf) { row in
+                        VStack(alignment: .leading, spacing: 0) {
+                            appCard(row)
+                            if row.kind == "artifact", row.provenance == "you",
+                               let id = row.artifactRef,
+                               id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+                               let url = URL(string: "https://ai.allternit.com/publish/\(id)/domains") {
+                                Link("Domains & publishing", destination: url)
+                                    .font(.subheadline)
+                                    .frame(minHeight: 44)
+                                    .accessibilityLabel("Manage domains for \(row.name)")
+                            }
+                        }
+                    }
                 }
             }
             if let failure = model.failure, model.artifactShelf.isEmpty {
@@ -64,11 +77,16 @@ struct ArtifactAppsRow: View {
     private func appCard(_ row: AppsShelfRow) -> some View {
         Button { Haptics.light(); onOpen(row) } label: {
             HStack(spacing: 12) {
-                Text(String(row.name.prefix(1)).uppercased())
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("FillNeutral")))
+                if let bytes = row.artwork, let image = UIImage(data: bytes) {
+                    Image(uiImage: image).resizable().frame(width: 34, height: 34)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else {
+                    Text(String(row.name.prefix(1)).uppercased())
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 34, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("FillNeutral")))
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.name).font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text(Self.subtitle(row, meta: meta)).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
@@ -256,6 +274,9 @@ private struct AccountWorkspaceSettings: View {
                         }
                     }
                     Section("Home screen widget") {
+                        if let url = row.setupAddress {
+                            Link(current.owner ? "App setup, widgets and publishing" : "Create or edit a widget", destination: url)
+                        }
                         Text("Choose one widget. This replaces the current selection on this phone for 30 days.")
                         Button("Load my widgets") {
                             busy = true

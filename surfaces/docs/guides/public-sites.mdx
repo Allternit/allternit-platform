@@ -26,3 +26,19 @@ Disable the website from its settings to stop serving the page. Separately revok
 ## Find capabilities
 
 On desktop, web and the web app on your phone, use **Make app → Public website**. On iOS and Android open **Public site capabilities** from Your apps or the Apps shelf, then follow the library link to edit on the web. In Gizzi Code use `gizzi app capabilities`, `gizzi app capabilities forms --copy` or `/app capabilities` in the terminal interface. The [developer reference](/api/apps-mcp-2026#public-site-runtime) covers the SDK.
+
+## Connect a domain you own
+
+In **Make app → Public website → Domains & publishing**, check the Allternit address and published release. On iOS or Android, choose **Domains & publishing** under your app in **Your apps**. The mobile shortcut opens the owner controls in your browser. Sign in with the account that owns the app.
+
+1. Enable the public website first. If custom setup is off, the Allternit address still works.
+2. Enter a hostname such as `www.example.com`. Add the root separately if your DNS provider supports it. Keep your current website running during verification.
+3. Select **Get verification record** and add the exact TXT name and value to your DNS provider. Some providers add the domain automatically. Keep the TXT record in place. **Refresh status** reads the latest automatic check.
+4. When ownership is verified, save your current routing records before switching. Only change the web hostname displayed. Leave mail and other records alone. Use the CNAME target shown in the panel. For a root domain, use supported CNAME flattening or connect www and set a root redirect with your DNS provider. Switching a live website can interrupt access while HTTPS activates.
+5. Wait for **Connected · HTTPS active**, open the page from another browser and test public navigation before sharing. Choose **Show QR code** or copy the address.
+
+Up to five exact hostnames, including pending requests, can point to one website. All use the same published version. A domain does not grant access to private apps. To disconnect, remove the web routing record or restore your old site first, then confirm **Disconnect** and remove the proof. Disabling publication stops all addresses. Transfer of the source artifact removes the connections.
+
+**Site usage** reports approximate HTML reads today in UTC across all addresses, including bots, and published HTML bytes. When a managed service is connected, owners can see saved media bytes and their enabled analysis request count. These counters are for activity monitoring and can miss reads under load. Use your billing records for charges.
+
+For a read-only summary run `gizzi app domains <slug>` or `/app domains <slug>` in the terminal UI. The output includes the owner settings link. DNS proof values appear only in owner settings.

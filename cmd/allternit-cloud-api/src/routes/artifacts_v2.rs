@@ -119,6 +119,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v2/public/artifacts/:id", get(public_artifact))
         // Apps + MCP 2026 (migration 161): make an artifact an app, and the
         // public app record by its slug (no auth).
+        .route("/api/v2/artifacts/:id/app/identity", axum::routing::put(update_app_identity))
         .route("/api/v2/artifacts/:id/app", get(get_app).put(put_app).patch(publish_version))
         .route("/api/v2/public/apps/:slug", get(public_app))
         .route("/api/v2/public/apps/:slug/content", get(public_app_content))
@@ -1610,6 +1611,67 @@ async fn publish_version(
     Ok(Json(json!({"app":app})))
 }
 
+// App artwork is separate from the short icon word on an artifact.
+fn check_app_icon(raw: &str) -> Result<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let invalid = || ArtifactError::unprocessable("invalid_icon", "Choose a square PNG of at most 128 pixels.");
+    let Some(encoded) = raw.strip_prefix("data:image/png;base64,") else {
+        if raw.contains(':') { return Err(invalid()); }
+        return check_icon(raw);
+    };
+    if encoded.len() > 100_000 { return Err(invalid()); }
+    let data = STANDARD.decode(encoded).map_err(|_| invalid())?;
+    let reader = image::io::Reader::with_format(std::io::Cursor::new(&data), image::ImageFormat::Png);
+    let (w, h) = reader.into_dimensions().map_err(|_| invalid())?;
+    if w == 0 || w != h || w > 128 { return Err(invalid()); }
+    let mut reader = image::io::Reader::with_format(std::io::Cursor::new(&data), image::ImageFormat::Png);
+    let mut limits = image::io::Limits::default();
+    limits.max_image_width = Some(128);
+    limits.max_image_height = Some(128);
+    limits.max_alloc = Some(4 * 1024 * 1024);
+    reader.limits(limits);
+    let pixels = reader.decode().map_err(|_| invalid())?.into_rgba8();
+    let mut png = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut png, image::ImageOutputFormat::Png).map_err(|_| invalid())?;
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(png.into_inner())))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityChange {
+    expected_version: i32,
+    expected_name: String,
+    expected_icon: Option<String>,
+    name: String,
+    icon: Option<String>,
+}
+
+async fn update_app_identity(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let caller = caller(&state, &headers).await?;
+    let req: IdentityChange = parse_json(&body)?;
+    let (row, access) = load_with_access(&state.db, &id, &caller).await?;
+    require(access, Access::Owner, "Editing the app name and icon")?;
+    let name = check_app_name(&req.name)?;
+    let icon = req.icon.as_deref().map(check_app_icon).transpose()?;
+    let changed = sqlx::query_as::<_, AppRow>(&format!(
+        "UPDATE artifacts SET app_name=$3, app_icon=$4, updated_at=now()
+         WHERE id=$1 AND owner_id=$2 AND app_slug IS NOT NULL AND app_pinned_version=$5
+           AND app_name=$6 AND app_icon IS NOT DISTINCT FROM $7
+         RETURNING {APP_COLUMNS}"
+    ))
+    .bind(&row.id).bind(&caller.id).bind(name).bind(icon)
+    .bind(req.expected_version).bind(req.expected_name).bind(req.expected_icon)
+    .fetch_optional(&state.db).await?
+    .ok_or_else(|| ArtifactError::coded(StatusCode::CONFLICT, "identity_conflict",
+        "The app changed. Reload it before editing the name or icon."))?;
+    Ok(Json(json!({ "app": changed.json() })))
+}
+
 async fn put_app(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
@@ -1634,7 +1696,7 @@ async fn put_app(
     }
 
     let name = check_app_name(&req.name)?;
-    let icon = req.icon.as_deref().map(check_icon).transpose()?;
+    let icon = req.icon.as_deref().map(check_app_icon).transpose()?;
     if !APP_TIERS.contains(&req.tier.as_str()) {
         return Err(ArtifactError::unprocessable("invalid_tier", "tier is browser, app or full"));
     }
