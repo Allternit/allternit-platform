@@ -259,7 +259,7 @@ internal fun AciConsoleDetail(computer: ConsoleComputer, restorePoints: (@Compos
                     DetailTab.Access -> AccessTab(computer)
                     DetailTab.Backups -> BackupsTab(computer, restorePoints)
                     DetailTab.Health -> HealthTab(computer)
-                    DetailTab.Settings -> SettingsTab(current, onChanged, onDone, onWholeDisk = { current = current.copy(wholeDisk = it) })
+                    DetailTab.Settings -> SettingsTab(current, onChanged, onDone, onOpenFiles = { tab = DetailTab.Files }, onWholeDisk = { current = current.copy(wholeDisk = it) })
                 }
             }
             }

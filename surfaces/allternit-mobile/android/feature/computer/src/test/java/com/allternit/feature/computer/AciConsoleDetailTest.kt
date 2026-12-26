@@ -42,13 +42,28 @@ class AciConsoleManageTest {
     private fun obj(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as kotlinx.serialization.json.JsonObject
     private val now = java.time.Instant.parse("2026-11-20T12:00:00Z")
 
-    @Test fun freshBackupIsNewestUnder24Hours() {
+    @Test fun freshBackupIsNewestUnder48Hours() {
         val old = CloudBackup("a", "2026-11-18T12:00:00Z", null)
-        val fresh = CloudBackup("b", "2026-11-20T01:00:00Z", 10.0)
+        val fresh = CloudBackup("b", "2026-11-18T12:30:00+00:00", 10.0)
         val fresher = CloudBackup("c", "2026-11-20T09:00:00Z", null)
         assertEquals("c", consoleFreshBackup(listOf(old, fresh, fresher), now)?.id)
+        assertEquals("b", consoleFreshBackup(listOf(old, fresh), now)?.id)
         assertNull(consoleFreshBackup(listOf(old), now))
         assertNull(consoleFreshBackup(emptyList(), now))
+    }
+
+    @Test fun eraseNameCountsCapitalsButNotCurlyQuotesOrATrailingSpace() {
+        assertEquals(true, eraseNameMatches("Eoj\u2019s box ", "Eoj's box"))
+        assertEquals(false, eraseNameMatches("eoj's box", "Eoj's box"))
+        assertEquals(false, eraseNameMatches("", ""))
+    }
+
+    @Test fun onlyAnUnexplainedServerErrorLeavesTheEraseUnclear() {
+        assertEquals(true, EraseCall.Failed(null, null, null).unclear)
+        assertEquals(true, EraseCall.Failed(503, "unavailable", null).unclear)
+        assertEquals(false, EraseCall.Failed(503, "erase_failed", null).unclear)
+        assertEquals(false, EraseCall.Failed(409, "busy", null).unclear)
+        assertEquals(false, EraseCall.Failed(401, null, null).unclear)
     }
 
     @Test fun keyValidationRefusesPrivateKeysAndNeedsPublicPrefix() {
