@@ -131,7 +131,6 @@ fun ModelsRoot(host: ModelsHost) {
     var filter by remember { mutableStateOf(FwFilter.Fits) }
     var face by remember { mutableStateOf(Face.Grid) }
     var query by remember { mutableStateOf("") }
-    var maker by remember { mutableStateOf<String?>(null) }
     var catalog by remember { mutableStateOf<List<FwRow>>(emptyList()) }
     var ranked by remember { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -161,16 +160,11 @@ fun ModelsRoot(host: ModelsHost) {
 
     val byId = remember(catalog) { catalog.associateBy { it.id } }
     val q = query.trim().lowercase()
-    val listed: List<FwRow> = when (filter) {
+    val shown: List<FwRow> = when (filter) {
         FwFilter.Everything -> ranked.mapNotNull { byId[it] ?: FwRow(it, null, null, null, null, null, emptyList(), null) }
         FwFilter.Fits -> catalog.filter { (it.totalSize ?: Long.MAX_VALUE) <= budget && it.kindIsModel() }
         FwFilter.PhoneCollection -> catalog.filter { it.section == "phone" }
     }.filter { q.isEmpty() || filter == FwFilter.Everything || it.id.lowercase().contains(q) || it.name.lowercase().contains(q) }
-    // Who publishes the models in the list, most models first (web `makersOf`).
-    val makers = listed.groupingBy { it.publisher }.eachCount().filterKeys { it.isNotEmpty() }.entries
-        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-    val makerIndex = makers.indexOfFirst { it.key == maker } // -1 = every maker, also when a filter took the picked one away
-    val shown = if (makerIndex < 0) listed else listed.filter { it.publisher == makers[makerIndex].key }
     val visible = if (filter == FwFilter.Everything) shown else shown.take(limit)
 
     val scroll = rememberScrollState()
@@ -194,11 +188,6 @@ fun ModelsRoot(host: ModelsHost) {
                             LibrarySearchField(query, "Search Freeweights", "modelsSearch") { query = it; limit = 40 }
                             SlidingSegmented(Face.entries.map { it.label }, face.ordinal, { face = Face.entries[it] }, Modifier.testTag("modelsFace"), itemTag = { "modelsFace${Face.entries[it].raw}" })
                             FilterPills(FwFilter.entries.map { it.label }, filter.ordinal, { filter = FwFilter.entries[it]; limit = 40 }, Modifier.testTag("modelsFilter"), itemTag = { "modelsFilter${FwFilter.entries[it].name}" })
-                            if (makers.size > 1) FilterPills(
-                                listOf("All makers") + makers.map { "${it.key} ${it.value}" }, makerIndex + 1,
-                                { maker = makers.getOrNull(it - 1)?.key; limit = 40 }, Modifier.testTag("modelsMaker"),
-                                itemTag = { "modelsMaker$it" },
-                            )
                             SectionLabel("Models")
                             when {
                                 loading && catalog.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 40.dp), Alignment.Center) { CircularProgressIndicator(color = c.textSecondary) }
