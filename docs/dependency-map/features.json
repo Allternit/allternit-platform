@@ -7956,10 +7956,7 @@
         "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
       ],
       "decisions": [
-        {
-          "on": "2026-12-20",
-          "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."
-        },
+        {"on": "2026-12-20", "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."},
         {
           "on": "2026-12-03",
           "note": "Spec 'Allternit Inference Fabric' slice 1: no company-held free tier passed the 2026-12-03 terms review (resale bans, free-tier training, card-required, unreadable terms), so every company route ships disabled; only user_byok and user_device routes are eligible. Opt-in header; non-opt-in path unchanged; /v1/responses refuses the header."
