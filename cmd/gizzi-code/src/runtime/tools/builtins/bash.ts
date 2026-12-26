@@ -284,6 +284,8 @@ export const BashTool = Tool.define("bash", async () => {
       await using _bridge = { [Symbol.asyncDispose]: async () => { await bridge?.dispose() } }
       const childEnv = ShellEnv.child(process.env, { ...shellEnv.env, ...sessionEnv }, passthrough, approvedSecrets)
       if (bridge) Object.assign(childEnv, bridge.env, { PATH: `${bridge.env.ALLTERNIT_GUIDANCE_BIN}${path.delimiter}${childEnv.PATH ?? process.env.PATH ?? ""}` })
+      // The marker Gizzi's other shells set (ink-app/utils/Shell.ts): a command can tell an agent runs it.
+      childEnv.GIZZI_CODE = "1"
       redactor = new SecretRedactor(ShellEnv.secretValues(childEnv))
 
       // ── VM Session execution ───────────────────────────────────────────────

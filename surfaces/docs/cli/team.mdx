@@ -43,6 +43,10 @@ gizzi team grant refunds stripe app
 | `--approver` | `owner`, `manager` or a user id. |
 | `--bot` | Limit the rule to one bot. The default is the whole organization. |
 
+In a session with `ALLTERNIT_LIVE_ADDRESS` set, `gizzi team send` names that session as the sender so the receiver can answer it. If the name is refused, the message is sent without it.
+
+A kept message whose computer answers with an error is tried again, with longer waits, until its 7 days end.
+
 `--computer <id>` picks the computer for `map`, `asks`, `rules` and `grant` when more than one is online.
 
 A grant above the owner's ceiling is refused, and `full` still confirms each call. See [levels](/guides/team-map#levels).

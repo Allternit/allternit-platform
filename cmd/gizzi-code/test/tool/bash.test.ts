@@ -433,6 +433,7 @@ describe("tool.bash environment", () => {
           expect(result.metadata.exit).toBe(0)
           expect(result.output).toContain("PATH=")
           expect(result.output).toContain("HOME=")
+          expect(result.output).toContain("GIZZI_CODE=1")
           expect(result.output).not.toContain("OPENROUTER_API_KEY")
           expect(result.output).not.toContain("ANTHROPIC_API_KEY")
           expect(result.output).not.toContain("HOMEBREW_GITHUB_API_TOKEN")

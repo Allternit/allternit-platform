@@ -8,7 +8,7 @@
  *   gizzi room cancel <room> <postId> <agent>   cancel one agent's kept copy; the post stays
  *
  * Talks to cloud-api /api/v1/agent-rooms as the signed-in person (contracts/agent-rooms).
- * Agent sessions use the room tools of `gizzi team-mcp` instead.
+ * Agent sessions use the room tools of `gizzi team-mcp` instead; `post` and `resume` refuse there.
  */
 import type { Argv } from "yargs"
 import { EOL } from "os"
@@ -24,6 +24,7 @@ import {
   formatRoom,
   formatRoomList,
   mentionIds,
+  readAllPosts,
   type Post,
   type Posts,
   type Receipt,
@@ -40,6 +41,15 @@ const rooms = async () => (await call<{ rooms: RoomSummary[] }>("GET", BASE)).ro
 const summary = async (ref: unknown) => findRoom(String(ref), await rooms())
 /** The full room. Not for an invitation: only joined people can read it. */
 const open = async (ref: unknown) => call<Room>("GET", at((await summary(ref)).roomId))
+
+/**
+ * These run under the person's sign-in, so the server would take an agent's post for the person's:
+ * it wakes everyone, and can end a pause. Only checked here; the server can't tell the two apart.
+ */
+async function personOnly(why: string): Promise<void> {
+  const { inAgentSession } = await import("@/runtime/live/team-mcp")
+  if (inAgentSession()) throw new Error(`${why} If you are a person, run this in your own terminal, outside the agent's session.`)
+}
 
 const withRoom = (y: Argv) => y.positional("room", { type: "string", demandOption: true, describe: "room name or id" })
 
@@ -184,6 +194,9 @@ const PostCommand = cmd({
       .option("mention", { type: "string", array: true, describe: 'agent to name, or "everyone"' })
       .option("reply-to", { type: "string", describe: "post id this answers" }),
   async handler(args) {
+    await personOnly(
+      "Not posted: this is an agent's session, and `gizzi room post` posts as your user. Post as this session with the `post_to_room` tool of `gizzi team-mcp` (call `join_room` first).",
+    )
     const room = await open(args.room)
     const body = await call<{ post: Post; receipts: Receipt[] }>("POST", at(room.roomId, "/posts"), {
       text: (args.message as string[]).join(" "),
@@ -204,9 +217,10 @@ const Read = cmd({
       .option("json", { type: "boolean" }),
   async handler(args) {
     const room = await open(args.room)
-    const body = await call<Posts>("GET", at(room.roomId, `/posts?after=${Number(args.after) || 0}`))
+    const body = await readAllPosts((after) => call<Posts>("GET", at(room.roomId, `/posts?after=${after}`)), Number(args.after) || 0)
     if (args.json) return UI.println(JSON.stringify(body, null, 2))
     print(formatPosts(body, room.members))
+    if (body.more) UI.println(`Stopped after ${body.posts.length} posts; there may be newer ones. Go on with \`gizzi room read ${room.roomId} --after ${body.nextAfter}\`.`)
   },
 })
 
@@ -247,6 +261,9 @@ const Resume = cmd({
   describe: "let agents wake each other again after a room paused",
   builder: withRoom,
   async handler(args) {
+    await personOnly(
+      "Not resumed: this is an agent's session, and only a person can end a room's pause. Ask your user to choose Resume in the room, or to run this themselves. You can still post with the `post_to_room` tool of `gizzi team-mcp`.",
+    )
     const room = await call<Room>("POST", at((await summary(args.room)).roomId, "/resume"), {})
     UI.println(`Resumed ${room.name}.`)
   },

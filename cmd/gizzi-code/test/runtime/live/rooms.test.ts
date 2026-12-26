@@ -1,13 +1,18 @@
 // @ts-nocheck
 /** Agent room tools and kept messages, against contracts/agent-rooms/fixtures (the server's shapes). */
-import { afterAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import yargs from "yargs"
 
 process.env.ALLTERNIT_FACTORY_HOME = mkdtempSync(join(tmpdir(), "gizzi-rooms-"))
 process.env.ALLTERNIT_API_TOKEN = "test-token"
-const { handle, toolList } = await import("../../../src/runtime/live/team-mcp")
+const { handle, inAgentSession, toolList } = await import("../../../src/runtime/live/team-mcp")
+const { RoomCommand } = await import("../../../src/cli/commands/room")
+const { TeamCommand } = await import("../../../src/cli/commands/team")
+const { UI } = await import("../../../src/cli/ui")
+const { Pairing } = await import("../../../src/runtime/services/pairing/pairing")
 const { defang, formatSendResult, formatTeamMessages, teamErrorMessage } = await import("../../../src/cli/commands/team-format")
 
 const fixture = (name: string) =>
@@ -291,5 +296,89 @@ describe("gizzi team sent and cancel", () => {
     expect(formatSendResult(fixture("send-failed-not-kept").response.body)).toBe(
       "failed (pull): Their computer is off and this server can't keep messages.",
     )
+  })
+})
+
+describe("the gizzi room and gizzi team commands", () => {
+  // The tests may themselves run inside an agent's session.
+  const MARKERS = ["GIZZI_CODE", "GIZZI_SESSION_ID", "ALLTERNIT_LIVE_ADDRESS", "ALLTERNIT_SESSION_START_DEPTH", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AI_AGENT"]
+  const saved = Object.fromEntries(MARKERS.map((k) => [k, process.env[k]]))
+  let printed: string[] = []
+  let spies: { mockRestore(): void }[] = []
+  beforeEach(() => {
+    for (const k of MARKERS) delete process.env[k]
+    printed = []
+    spies = [spyOn(UI, "println").mockImplementation((...m: string[]) => void printed.push(m.join(" ")))]
+  })
+  afterEach(() => {
+    for (const s of spies) s.mockRestore()
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  const run = (...argv: string[]) => yargs(argv).command(RoomCommand).command(TeamCommand).exitProcess(false).fail(false).parseAsync()
+
+  const post = (seq: number) => ({ ...fixture("posts-get").response.body.posts[0], postId: `post_${seq}`, seq, text: `text ${seq}`, receipts: [] })
+  const page = (after: number, seqs: number[], olderCount = 0) => {
+    routes[`GET /api/v1/agent-rooms/room_1/posts?after=${after}`] = [200, { posts: seqs.map(post), nextAfter: seqs.at(-1) ?? after, olderCount }]
+  }
+
+  test("read follows every page to the newest post", async () => {
+    page(0, [1, 2])
+    page(2, [3, 4], 2)
+    page(4, [], 4)
+    await run("room", "read", "Release")
+    const out = printed.join("\n")
+    for (const n of [1, 2, 3, 4]) expect(out).toContain(`text ${n}`)
+    expect(out).not.toContain("not shown")
+    expect(out).not.toContain("Stopped after")
+  })
+
+  test("a page that fails keeps what was read and says where to go on", async () => {
+    page(0, [1, 2])
+    routes["GET /api/v1/agent-rooms/room_1/posts?after=2"] = [500, { error: "internal" }]
+    await run("room", "read", "Release")
+    const out = printed.join("\n")
+    expect(out).toContain("text 2")
+    expect(out).toContain("gizzi room read room_1 --after 2")
+  })
+
+  test("read stops at a limit and says so", async () => {
+    for (let n = 0; n < 40; n++) page(n, [n + 1])
+    await run("room", "read", "Release")
+    expect(calls.filter((c) => c.path.includes("/posts?")).length).toBe(30)
+    expect(printed.join("\n")).toContain("--after 30")
+  })
+
+  test.each(MARKERS)("%s marks an agent's session", (name) => {
+    expect(inAgentSession({})).toBe(false)
+    expect(inAgentSession({ [name]: "0" })).toBe(true)
+  })
+
+  test("post and resume refuse in an agent's session and send nothing", async () => {
+    process.env.GIZZI_CODE = "1"
+    await expect(run("room", "post", "Release", "hi")).rejects.toThrow("post_to_room")
+    await expect(run("room", "resume", "Release")).rejects.toThrow("only a person")
+    expect(calls).toEqual([])
+  })
+
+  test("a person's own terminal still posts", async () => {
+    routes["POST /api/v1/agent-rooms/room_1/posts"] = reply("post-agent")
+    await run("room", "post", "Release", "hi")
+    expect(calls.at(-1)!.body.text).toBe("hi")
+  })
+
+  test("team send names this computer, and a refused name still sends", async () => {
+    process.env.ALLTERNIT_LIVE_ADDRESS = "eoj/web-claude"
+    spies.push(spyOn(Pairing, "load").mockResolvedValue({ runtimeId: "rt_1" } as any))
+    const answers = [[403, { error: "not_your_address", message: "no", code: "not_your_address" }], reply("send-queued-cloud")]
+    Object.defineProperty(routes, "POST /api/v1/team/send", { get: () => answers.shift() })
+    await run("team", "send", "sam/api-codex", "hi")
+    const [first, second] = sentToCloud().map((c) => c.body)
+    expect(first).toMatchObject({ fromAddress: "eoj/web-claude", fromRuntimeId: "rt_1" })
+    expect(second.fromAddress).toBeUndefined()
+    expect(second.fromRuntimeId).toBeUndefined()
+    expect(second.idempotencyKey).toBe(first.idempotencyKey)
   })
 })

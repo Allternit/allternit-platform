@@ -103,14 +103,17 @@ const TeamSendCommand = cmd({
       .positional("message", { type: "string", array: true, demandOption: true })
       .option("reply-to", { type: "string", describe: "hop id this replies to" }),
   async handler(args) {
-    const r = await call<SendResult>("POST", "/api/v1/team/send", {
+    const { namingSender } = await import("@/runtime/live/team-mcp")
+    const body = {
       to: String(args.address),
       message: (args.message as string[]).join(" "),
       replyTo: args["reply-to"] as string | undefined,
       idempotencyKey: crypto.randomUUID(),
-      // Only when a session says who it is: a person's terminal must not borrow a session's name.
-      fromAddress: process.env.ALLTERNIT_LIVE_ADDRESS || undefined,
-    })
+    }
+    // Only when a session says who it is: a person's terminal must not borrow a session's name.
+    const r = await namingSender(process.env.ALLTERNIT_LIVE_ADDRESS, (from) =>
+      call<SendResult>("POST", "/api/v1/team/send", { ...body, ...from }),
+    )
     UI.println(formatSendResult(r).split("\n").join(EOL))
   },
 })

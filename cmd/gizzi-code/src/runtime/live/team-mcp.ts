@@ -141,6 +141,27 @@ export function isPushSession(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!env.CLAUDE_CODE_MESSAGING_SOCKET || env.ALLTERNIT_LIVE_TIER === "push"
 }
 
+/**
+ * What an agent sets for the commands it runs: Gizzi's own shells, a session started by
+ * `gizzi start` or named for the live roster, and the markers Claude Code, Codex and others set.
+ * New terminals drop the latter (`INHERITED_AGENT_SESSION_ENV` in factory/pane/src/pane.rs).
+ */
+const AGENT_SESSION_ENV = [
+  "GIZZI_CODE",
+  "GIZZI_SESSION_ID",
+  "ALLTERNIT_LIVE_ADDRESS",
+  "ALLTERNIT_SESSION_START_DEPTH",
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CODEX_THREAD_ID",
+  "AI_AGENT",
+]
+
+/** Is this command running in an agent's session? A hint to keep honest agents honest: an agent can unset it. */
+export function inAgentSession(env: NodeJS.ProcessEnv = process.env): boolean {
+  return AGENT_SESSION_ENV.some((name) => !!env[name])
+}
+
 export function toolList(env: NodeJS.ProcessEnv = process.env) {
   return isPushSession(env) ? TOOLS.filter((t) => t.name !== "check_inbox") : TOOLS
 }
@@ -225,20 +246,28 @@ export interface SendOptions {
 }
 
 /**
- * The cloud send, naming this session so the receiver can answer it (contract PROPOSED 19). The
- * name is never worth losing the message: unknown, or refused as `not_your_address`, sends without.
+ * A cloud send that names the session it comes from, so the receiver can answer it (contract
+ * PROPOSED 19); this computer's id picks it when the address is on two. The name is never worth
+ * losing the message: unknown, or refused as `not_your_address`, sends without.
  */
-async function sendElsewhere(to: string, message: string, opts: SendOptions & { idempotencyKey: string }): Promise<SendResult> {
-  const body = { to, message, replyTo: opts.replyTo, idempotencyKey: opts.idempotencyKey }
-  if (!opts.fromAddress) return sendViaCloud(body)
+export async function namingSender<T>(
+  address: string | undefined,
+  send: (from: { fromAddress?: string; fromRuntimeId?: string }) => Promise<T>,
+): Promise<T> {
+  if (!address) return send({})
   const fromRuntimeId = (await Pairing.load().catch(() => undefined))?.runtimeId
   try {
-    return await sendViaCloud({ ...body, fromAddress: opts.fromAddress, fromRuntimeId })
+    return await send({ fromAddress: address, fromRuntimeId })
   } catch (e) {
-    if (e instanceof ApiCallError && e.status === 403) return sendViaCloud(body)
+    if ((e as { status?: number }).status === 403) return send({})
     throw e
   }
 }
+
+const sendElsewhere = (to: string, message: string, opts: SendOptions & { idempotencyKey: string }): Promise<SendResult> =>
+  namingSender(opts.fromAddress, (from) =>
+    sendViaCloud({ to, message, replyTo: opts.replyTo, idempotencyKey: opts.idempotencyKey, ...from }),
+  )
 
 /**
  * The owner's peer-agent policy, decided as a local agent send decides it (allternit-api

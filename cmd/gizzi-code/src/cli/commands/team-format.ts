@@ -161,6 +161,23 @@ export type Post = {
 }
 export type Posts = { posts: Post[]; nextAfter: number; olderCount: number }
 
+/** Pages one read follows: more than a room keeps, unless its posts are very long. */
+const READ_PAGES_MAX = 30
+
+/** Every page after `after`, as one. `more`: it stopped at the limit or a page failed, so newer posts may be left. */
+export async function readAllPosts(page: (after: number) => Promise<Posts>, after: number): Promise<Posts & { more?: true }> {
+  const all = await page(after)
+  for (let n = 1; all.posts.length; n++) {
+    if (n === READ_PAGES_MAX) return { ...all, more: true }
+    const next = await page(all.nextAfter).catch(() => undefined)
+    if (!next) return { ...all, more: true }
+    if (!next.posts.length || next.nextAfter <= all.nextAfter) break
+    all.posts.push(...next.posts)
+    all.nextAfter = next.nextAfter
+  }
+  return all
+}
+
 /** The line a send ends with: how it landed, and whether the cloud is keeping it. */
 export function formatSendResult(r: SendResult): string {
   const state = r.state === "verified" ? "delivered" : (r.state ?? "failed")
