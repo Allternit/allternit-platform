@@ -866,6 +866,8 @@ const PLATFORM_SEND_TOOLS: [&str; 4] = ["*phone_text*", "*phone_call*", "*allter
 /// was allowed: gizzi applies the last matching rule, so an `ask` on a tool the agent
 /// lacks would loosen that tool's deny. Channel tool rules are owner settings a synthetic
 /// project owner can't make, and are not read for it.
+///
+/// A bot with a seat cap also gets the cap's asks on top (`seat_caps::with_cap`).
 pub fn session_rules(db: &DbHandle, bot_id: &str, channel: &str, tainted: bool) -> Option<Value> {
     let platform = db
         .connect()
@@ -877,7 +879,7 @@ pub fn session_rules(db: &DbHandle, bot_id: &str, channel: &str, tainted: bool) 
     } else {
         crate::channel_tools::channel_rules(db, bot_id, channel).and_then(|v| v.as_array().cloned()).unwrap_or_default()
     };
-    let envelope = crate::autonomy::envelope_of(db, bot_id);
+    let envelope = crate::autonomy::own_envelope_of(db, bot_id);
     let action = match envelope.as_str() {
         "read_only" => Some("deny"),
         "draft" | "act_after_approval" => Some("ask"),
@@ -892,6 +894,9 @@ pub fn session_rules(db: &DbHandle, bot_id: &str, channel: &str, tainted: bool) 
         for tool in tighten {
             rules.push(json!({ "permission": tool, "action": action, "pattern": "*" }));
         }
+    }
+    if crate::seat_caps::effective_of(db, bot_id).is_some() {
+        rules = crate::seat_caps::with_cap(&rules);
     }
     (!rules.is_empty()).then(|| Value::Array(rules))
 }

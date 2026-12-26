@@ -89,6 +89,8 @@ tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 futures = "0.3"
 # Meetings bot host: unpacks the bot account's Chrome profile (tar.zst).
 tar = { workspace = true }
+# account_sync: the company row is gzipped JSON.
+flate2 = { workspace = true }
 zstd = { workspace = true }
 
 # SQLite

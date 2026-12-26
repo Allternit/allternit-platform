@@ -883,6 +883,7 @@
                   "api/phone-invites",
                   "api/people",
                   "api/autonomy",
+                  "api/seat-caps",
                   "api/inapp-calls",
                   "api/web-push",
                   "api/ios-push",

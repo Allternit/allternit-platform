@@ -673,9 +673,17 @@ async fn drive_turn(
     body: &Value,
 ) -> Result<(String, Value), GizziError> {
     let url = |sid: &str| format!("{gizzi}/v1/session/{}/message", urlencoding::encode(sid));
-    match gizzi_post(client, url(&session_id), &agent.id, task_id, body).await {
+    // A capped bot's session asks before it writes, or the turn does not run (`seat_caps`).
+    let db = &owner.0.db;
+    let first = match crate::seat_caps::hold_turn(db, &session_id, &session_id, Some(&agent.id)).await {
+        Ok(()) => gizzi_post(client, url(&session_id), &agent.id, task_id, body).await,
+        // A reused session may be gone from Gizzi: start over on a fresh one, as below.
+        Err(message) => Err(GizziError::Http(if reused { 404 } else { 409 }, message)),
+    };
+    match first {
         Err(GizziError::Http(404, _)) if reused => {
             let fresh = create_gizzi_session(client, gizzi, agent, task_id, guidance, owner).await?;
+            crate::seat_caps::hold_turn(db, &fresh, &fresh, Some(&agent.id)).await.map_err(|message| GizziError::Http(409, message))?;
             let message = gizzi_post(client, url(&fresh), &agent.id, task_id, body).await?;
             Ok((fresh, message))
         }

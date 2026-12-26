@@ -5652,6 +5652,29 @@ mod tests {
         assert_eq!((&config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!("act_within_scope"), &json!(50)));
     }
 
+    /// A seat cap is not part of the config: sending the config again, a looser one, or one that
+    /// names a cap leaves it alone.
+    #[tokio::test]
+    async fn resending_a_config_leaves_the_seat_cap() {
+        let (state, router, id) = limited_bot("limits-seat-cap").await;
+        let conn = state.db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO bot_seat_caps (bot_id, owner, mode, version, created_at, updated_at) VALUES (?1,'user-a','ask',1,'t','t')",
+            params![id],
+        )
+        .unwrap();
+        for method in ["PATCH", "PUT"] {
+            for config in [json!({ "envelope": "draft" }), json!({ "envelope": "act_within_scope", "seatCap": null, "spendLimit": null })] {
+                let (status, payload) = save_config(&router, method, &id, config, true).await;
+                assert_eq!(status, StatusCode::OK, "{payload}");
+                let cap = crate::seat_caps::effective(&conn, &id).expect("still capped");
+                assert_eq!((cap.rule, cap.version), (Some(crate::seat_caps::Rule::Ask), 1));
+            }
+        }
+        assert_eq!(crate::autonomy::own_envelope_of(&state.db, &id), "act_within_scope");
+        assert_eq!(crate::autonomy::envelope_of(&state.db, &id), "act_after_approval", "the cap still asks");
+    }
+
     #[tokio::test]
     async fn a_new_bot_starts_limited_unless_a_person_made_it() {
         let (state, router, _) = limited_bot("limits-new-bot").await;
@@ -5677,6 +5700,82 @@ mod tests {
         assert_eq!((&config["envelope"], config["spendLimit"]["monthlyUsd"].as_f64()), (&json!("act_after_approval"), Some(20.0)));
         let (_, _, config) = stored_agent(&state, &create(true).await);
         assert_eq!((&config["envelope"], config.get("spendLimit")), (&json!("act_within_scope"), None));
+    }
+
+    /// A capped bot can't work through a new bot with no cap.
+    #[tokio::test]
+    async fn a_new_bot_gets_the_seat_cap_of_whoever_added_it() {
+        use crate::seat_caps::{effective, Rule};
+        let (state, router, id) = limited_bot("limits-new-bot-cap").await;
+        let free = create_agent(&router, &full_agent_body("Free Bot"), "user-a").await;
+        let conn = state.db.connect().unwrap();
+        let cap = |bot: &str, mode: &str, item: Option<i64>, day: Option<i64>| {
+            conn.execute(
+                "INSERT OR REPLACE INTO bot_seat_caps (bot_id, owner, mode, per_item_cents, per_day_cents, seat_id, org, version, created_at, updated_at)
+                 VALUES (?1,'user-a',?2,?3,?4,'s1','org_1',1,'t','t')",
+                params![bot, mode, item, day],
+            )
+            .unwrap();
+        };
+        let new_body = || {
+            let mut body = full_agent_body("Added Bot");
+            body["config"] = json!({ "isBot": true });
+            body
+        };
+        // What gizzi's `bot_create` calls, for the bot whose session asked.
+        let by_bot = |bot: &str| {
+            let (state, by) = (state.clone(), AddedBy::Bot(bot.to_string()));
+            let body = new_body();
+            async move {
+                let (status, made) = create_agent_json(state, beta_test::test_user("user-a"), body, by).await;
+                assert_eq!(status, StatusCode::CREATED, "{made}");
+                made["agent"]["id"].as_str().unwrap().to_string()
+            }
+        };
+        let posted = |by_person: bool| {
+            let mut req = request("/agents", "POST", &new_body(), "user-a");
+            if by_person {
+                req.headers_mut().insert(
+                    crate::subscription_routes::HUMAN_PROOF_HEADER,
+                    crate::subscription_routes::test_desktop_proof().parse().unwrap(),
+                );
+            }
+            let router = router.clone();
+            async move {
+                let response = router.oneshot(req).await.unwrap();
+                assert_eq!(response.status(), StatusCode::CREATED);
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["agent"]["id"].as_str().unwrap().to_string()
+            }
+        };
+        let rule = |bot: &str| effective(&conn, bot).and_then(|c| c.rule);
+
+        // Nobody is capped: neither is a new bot.
+        assert_eq!(rule(&posted(false).await), None);
+
+        cap(&id, "limit", Some(5000), None);
+        let copied = effective(&conn, &by_bot(&id).await).expect("capped like its adder");
+        assert_eq!((copied.rule, copied.seat_id, copied.org.as_deref()), (Some(Rule::Limit { item: 5000, day: None }), None, Some("org_1")));
+        assert_eq!(rule(&by_bot(&free).await), None, "an uncapped bot adds an uncapped one");
+        assert_eq!(rule(&posted(true).await), None, "a person's bot is what they made it");
+
+        // Nobody says who: the tightest of them all.
+        cap(&free, "limit", Some(9000), Some(10_000));
+        assert_eq!(rule(&posted(false).await), Some(Rule::Limit { item: 5000, day: Some(10_000) }));
+
+        // An amount nobody can read copies as ask. Deleting the capped bot first changes nothing.
+        conn.execute("UPDATE bot_seat_caps SET per_item_cents = 'lots' WHERE bot_id = ?1", params![id]).unwrap();
+        assert_eq!(rule(&by_bot(&id).await), Some(Rule::Ask));
+        conn.execute("DELETE FROM bot_seat_caps WHERE bot_id <> ?1", params![id]).unwrap();
+        let undo = crate::trash::take_tree(&conn, "agents", "id = ?1", params![id]).unwrap();
+        crate::trash::put(&conn, crate::trash::Entry { kind: "bot".into(), id: id.clone(), owner: "user-a".into(), name: "B".into(), undo, ..Default::default() }).unwrap();
+        assert_eq!(rule(&posted(false).await), Some(Rule::Ask));
+
+        // Restoring it from Recently deleted leaves its own cap as it was.
+        cap(&id, "limit", Some(5000), None);
+        crate::trash::restore(&conn, "user-a", "bot", &id).unwrap();
+        let own = effective(&conn, &id).unwrap();
+        assert_eq!((own.rule, own.version), (Some(Rule::Limit { item: 5000, day: None }), 1));
     }
 
     #[tokio::test]

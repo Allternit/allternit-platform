@@ -12,7 +12,8 @@
 //! `act_after_approval` asks, `act_within_scope` leaves the level alone) and the thread's
 //! **trust floor** (a tainted thread asks before every send). Outbound text and destination
 //! also run through **egress** checks: secrets block, PII and internal paths ask, a destination
-//! outside `egressAllowlist` that is not an existing counterparty asks. Guards only tighten.
+//! outside `egressAllowlist` that is not an existing counterparty asks. A seat cap (`seat_caps`)
+//! asks before every send. Guards only tighten.
 //!
 //! Payments are never autonomous: action `payment` is held for approval at every level.
 //!
@@ -304,8 +305,20 @@ fn tighten(cur: Verdict, next: Verdict) -> Verdict {
     }
 }
 
-/// The bot's envelope (`agents.config.envelope`), `act_within_scope` when unset.
+/// The envelope the bot works under: its own, or `act_after_approval` when its seat cap
+/// (`seat_caps`) is tighter than that.
 pub fn envelope_of(db: &DbHandle, bot_id: &str) -> String {
+    const CAPPED: &str = "act_after_approval";
+    let own = own_envelope_of(db, bot_id);
+    if envelope_rank(&own) > envelope_rank(CAPPED) && crate::seat_caps::effective_of(db, bot_id).is_some() {
+        return CAPPED.to_string();
+    }
+    own
+}
+
+/// The bot's own envelope (`agents.config.envelope`), `act_within_scope` when unset. Whatever shows,
+/// compares or saves the bot's setting reads this one, never the capped one.
+pub fn own_envelope_of(db: &DbHandle, bot_id: &str) -> String {
     db.connect().and_then(|c| stored_envelope(&c, bot_id)).unwrap_or_else(|_| DEFAULT_ENVELOPE.to_string())
 }
 
@@ -356,11 +369,14 @@ fn is_counterparty(conn: &rusqlite::Connection, a: &Action<'_>, thread_id: Optio
 fn guards(db: &DbHandle, a: &Action<'_>, ctx: &Ctx<'_>, cur: Verdict) -> (Verdict, bool) {
     let mut v = cur;
     let mut fired = false;
-    match envelope_of(db, a.bot_id).as_str() {
+    match own_envelope_of(db, a.bot_id).as_str() {
         "read_only" => (fired, v) = (true, tighten(v, Verdict::Block { reason: "This bot is read-only: it can't send anything.".into() })),
         "draft" => (fired, v) = (true, tighten(v, Verdict::Draft { reason: "This bot's envelope is draft-only: it writes it, you send it.".into() })),
         "act_after_approval" => (fired, v) = (true, tighten(v, Verdict::Hold { reason: "This bot's envelope asks you before every action.".into() })),
         _ => {}
+    }
+    if crate::seat_caps::effective_of(db, a.bot_id).is_some() {
+        (fired, v) = (true, tighten(v, Verdict::Hold { reason: "This bot's seat asks you before every action.".into() }));
     }
     let Ok(conn) = db.connect() else { return (v, fired) };
     if let Some(floor) = ctx.thread_id.and_then(|t| crate::netops::provenance::trust_floor(&conn, t)).filter(|f| f.tainted()) {
@@ -668,7 +684,7 @@ pub(crate) fn person_required(what: &str) -> Response {
 }
 
 /// `None` is "no limit": removing a limit raises it.
-fn raises(new: Option<i64>, old: Option<i64>) -> bool {
+pub(crate) fn raises(new: Option<i64>, old: Option<i64>) -> bool {
     match (new, old) {
         (_, None) => false,
         (None, Some(_)) => true,
@@ -940,7 +956,7 @@ async fn envelope_get_h(State(st): State<Arc<AppState>>, Extension(user): Extens
     if id.is_empty() || !owns_bot(&st.db, &user.user_id, &id) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "bot not found" }))).into_response();
     }
-    Json(json!({ "envelope": envelope_of(&st.db, &id), "known": ENVELOPES })).into_response()
+    Json(json!({ "envelope": own_envelope_of(&st.db, &id), "known": ENVELOPES })).into_response()
 }
 
 async fn envelope_put_h(

@@ -1237,6 +1237,7 @@ async fn main() {
         .merge(allternit_api::spend_limits::spend_limit_router())
         .merge(allternit_api::channel_tools::channel_tools_router())
         .merge(allternit_api::autonomy::autonomy_router())
+        .merge(allternit_api::seat_caps::seat_caps_router())
         .merge(allternit_api::task_grants::task_grants_router())
         .merge(allternit_api::templates_routes::templates_router())
         .merge(allternit_api::memory_curation::memory_curation_router())

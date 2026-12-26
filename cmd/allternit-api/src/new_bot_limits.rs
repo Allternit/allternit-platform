@@ -10,6 +10,8 @@
 //!   the lowest limit among the owner's bots, recently deleted ones included.
 //! * **App access and bot rules:** apps the adding bot (or, when unknown, any of the owner's
 //!   bots) was refused or held to a lower level on, and the approval rules set on it.
+//! * **Seat cap:** the adding bot's, or when unknown the tightest among the owner's bots,
+//!   recently deleted ones included (`seat_caps::copy_to_new_bot`).
 //!
 //! It never refuses the bot and never gives it more than it asked for. Rows that aren't a bot
 //! somebody added are left alone: a project's own workers, Factory bots, the Companion, inline
@@ -65,7 +67,8 @@ fn limit_new_bot(conn: &Connection, owner: &str, bot_id: &str, by: &AddedBy) -> 
     };
     limit_config(conn, owner, bot_id, adder)?;
     limit_apps(conn, owner, bot_id, adder)?;
-    copy_rules(conn, owner, bot_id, adder)
+    copy_rules(conn, owner, bot_id, adder)?;
+    crate::seat_caps::copy_to_new_bot(conn, owner, bot_id, adder)
 }
 
 fn parsed(raw: Option<String>) -> Value {

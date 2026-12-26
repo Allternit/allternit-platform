@@ -14,7 +14,8 @@
 //!    matched on the call's arguments (`field` + `op` against `value_json`;
 //!    number compare, unit label only, no currency conversion). Rules always
 //!    win over the level: a matching rule asks whatever the level is. Rules
-//!    only add asks, never remove one.
+//!    only add asks, never remove one. A bot with a seat cap (`seat_caps`) has
+//!    one more rule: its owner approves every tool not marked read-only.
 //! 3. **Approver.** owner → the bot's `agents.user_id` (for a person, the org
 //!    owner); manager → the actor's `reports_to_user_id` (for a bot, its
 //!    owner's); user → the named user; none found → the org owner; solo → self.
@@ -664,6 +665,62 @@ fn needs_owner(
     })
 }
 
+/// The rule a bot's seat cap (`seat_caps`) adds to every write: its owner approves it. `None` for a
+/// person, an uncapped bot or a read-only tool. Not stored: the id only ties asks to the cap.
+fn seat_cap_rule(conn: &Connection, actor: &Actor, app_kind: AppKind, app_ref: &str, read_only: bool) -> Option<ApprovalRule> {
+    let bot = actor.bot_id.as_deref().filter(|_| !read_only)?;
+    crate::seat_caps::effective(conn, bot)?;
+    Some(ApprovalRule {
+        id: format!("seat_cap:{bot}"),
+        org_id: None,
+        owner_user_id: actor.person_user_id.clone(),
+        scope_kind: ScopeKind::Bot,
+        scope_ref: Some(BotKind::Agent.node_ref(bot)),
+        app_kind: Some(app_kind),
+        app_ref: Some(app_ref.to_string()),
+        tool: "*".into(),
+        field: None,
+        op: RuleOp::Always,
+        value: None,
+        unit_label: None,
+        approver_kind: ApproverKind::Owner,
+        approver_user_id: None,
+        enabled: true,
+        created_by: actor.person_user_id.clone(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    })
+}
+
+/// A capped bot's write on a path with no confirmation of its own and no way to name an approval
+/// (`seat_caps::connector_gate`): always a routed ask to the bot's owner, and the same call again
+/// finds the owner's yes by its arguments. `Allow` when the bot is not capped.
+pub(crate) fn gate_seat_write(conn: &Connection, call: &GateCall<'_>) -> rusqlite::Result<Decision> {
+    let actor = resolve_actor(conn, call.user_id, call.bot_id)?;
+    let Some(rule) = seat_cap_rule(conn, &actor, call.app_kind, call.app_ref, call.tool_read_only) else {
+        return Ok(Decision::Allow);
+    };
+    let approver = resolve_approver(conn, &rule, &actor)?;
+    let hash = args_hash(call.app_kind, call.app_ref, call.tool, call.args);
+    let approved: Vec<String> = conn
+        .prepare(&format!(
+            "SELECT id FROM cowork_approvals
+             WHERE source = '{ROUTED_SOURCE}' AND rule_id = ?1 AND user_id = ?2 AND bot_id IS ?3 AND decision = 'approved'
+               AND json_extract(content, '$.argsHash') = ?4 AND json_extract(content, '$.usedAt') IS NULL
+             ORDER BY created_at LIMIT 20"
+        ))?
+        .query_map(params![rule.id, call.user_id, call.bot_id, hash], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in approved {
+        let ids = [id];
+        // `find_approved` has the full test (approver, 24 hours, not held by another call).
+        if find_approved(conn, &GateCall { approval_ids: &ids, ..call.clone() }, &rule.id, &approver, &hash)?.is_some() && claim(conn, &ids[0])? {
+            return Ok(Decision::AllowClaimed(ids.to_vec()));
+        }
+    }
+    needs_owner(conn, call, &rule, &approver, &hash)
+}
+
 /// The gate. See the module docs for the order. With no grant row for the bot
 /// on this app, no older grants of its owner and no rule rows for the actor,
 /// this returns `Allow`: today's behaviour.
@@ -685,7 +742,8 @@ pub fn gate_call(conn: &Connection, call: &GateCall<'_>) -> rusqlite::Result<Dec
         person_user_id: &actor.person_user_id,
         bot: call.bot_id.map(|b| (BotKind::Agent, b)),
     };
-    let candidates = team_store::list_rules_for_call(conn, &rule_actor, call.app_kind, call.app_ref, call.tool)?;
+    let mut candidates = team_store::list_rules_for_call(conn, &rule_actor, call.app_kind, call.app_ref, call.tool)?;
+    candidates.extend(seat_cap_rule(conn, &actor, call.app_kind, call.app_ref, call.tool_read_only));
     if candidates.is_empty() {
         return Ok(Decision::Allow);
     }
@@ -802,7 +860,9 @@ pub fn preview_call(
         bot: bot_id.map(|b| (BotKind::Agent, b)),
     };
     let mut matches = Vec::new();
-    for rule in team_store::list_rules_for_call(conn, &rule_actor, app_kind, app_ref, tool)? {
+    let mut candidates = team_store::list_rules_for_call(conn, &rule_actor, app_kind, app_ref, tool)?;
+    candidates.extend(seat_cap_rule(conn, &actor, app_kind, app_ref, tool_read_only));
+    for rule in candidates {
         if rule_matches(&rule, args) {
             let approver = resolve_approver(conn, &rule, &actor)?;
             matches.push((rule, approver));

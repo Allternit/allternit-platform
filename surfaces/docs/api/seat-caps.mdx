@@ -1,0 +1,77 @@
+---
+title: Seat caps API
+description: The rule a bot's company seat puts on it, kept and enforced by the runtime.
+---
+
+## Overview
+
+A seat cap is one rule per bot. It only tightens: the runtime (allternit-api) uses the stricter of the cap and the bot's own settings. See [What your bot can do on its own](/guides/bot-autonomy) for those settings.
+
+| `mode` | Effect |
+| --- | --- |
+| `ask` | Every write needs the owner's approval. |
+| `limit` | A listed money tool may run inside the amounts. Every other write needs approval. |
+| `none` | No cap. |
+
+Amounts are whole US cents. A day is a UTC day. A cap that can't be read counts as `ask`.
+
+Both routes are under `/api/v1` and need the owner's session.
+
+## `GET /office/seat-caps`
+
+```json
+{
+  "caps": [
+    { "botId": "bot-1", "mode": "limit", "perItemCents": 5000, "perDayCents": 20000, "spentTodayCents": 0,
+      "seatId": "s1", "org": "personal", "version": 3, "updatedAt": "2026-12-26T10:00:00Z" }
+  ],
+  "moneyTools": []
+}
+```
+
+`moneyTools` lists the connector actions (`app`, `tool`) whose amount the runtime can read. It is empty today, so `limit` asks before every write.
+
+## `PUT /office/seat-caps/:botId`
+
+```json
+{ "mode": "limit", "perItemCents": 5000, "perDayCents": null, "seatId": "s1", "org": "personal", "version": 3 }
+```
+
+- `version` is the one you last read, or `null` when the bot has no cap.
+- `perDayCents: null` means no daily amount. A `limit` with no `perItemCents` is stored as 0, so everything asks.
+- Send both amounts as `null` with `ask` and `none`.
+- Loosening or removing a cap needs proof of the signed-in person, as in the [Autonomy API](/api/autonomy). A device token can only tighten.
+
+The answer is the cap as stored.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `bad_request` | Unknown mode, or a negative amount. |
+| 403 | `person_required` | The change loosens the cap and no person's proof came with it. |
+| 404 | `bot_not_found` | The bot isn't on this account. A 404 without this code is a runtime that has no seat caps. |
+| 409 | `version_conflict` | The cap changed since you read it. `cap` holds the current one. |
+
+## The company record
+
+When the runtime syncs [account projects](/api/account-projects), it reads the seats in the company record. A seat held by a bot creates or tightens that bot's cap. It never loosens one, and an unchanged seat does not bring back a cap a person removed. A seat with no rule means `ask`. A bot in two seats gets the stricter rule.
+
+## A bot added by a bot
+
+A new bot that no signed-in person added starts with the cap of the bot that added it. When that isn't known, or it was asked for in a room where another bot is capped, it gets the strictest cap among the owner's bots, those in Recently deleted included.
+
+## What it covers
+
+- Messages, email, calls and channel posts.
+- Commands, file edits, sub-agents and other write tools in the bot's sessions, and in rooms it is in.
+- Writes through the owner's MCP connectors and the catalog connectors.
+
+A turn is refused with 409 `seat_cap_not_applied` when the runtime can't put the cap on its session. That includes a bot that works in a terminal pane or a vendor's app: it does not run while it has a cap.
+
+## What it does not cover
+
+- Payments made in a browser, and workflow steps.
+- Connector calls that don't say which bot makes them, such as `POST /connectors/:id/execute` or a script using the device token.
+- Permissions a person already gave with "always".
+- A connector that marks a writing tool as read-only.
+- Workers a project starts for itself, and bots already deleted for good, which no longer count for a new bot.
+- The Meetings and default Slack assistants, whose sessions belong to no bot.

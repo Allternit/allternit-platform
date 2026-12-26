@@ -166,7 +166,8 @@ async fn create_route(State(state): State<Arc<AppState>>, Extension(user): Exten
         "trust_tier": "standard",
         "owns": owns,
     });
-    let (status, created) = crate::agent_routes::create_agent_json(state.clone(), owner(&c), create, crate::new_bot_limits::AddedBy::Bot(c.bot_id.clone())).await;
+    let by = crate::seat_caps::adder_in_session(&state.db, &body.session_id, &c.bot_id);
+    let (status, created) = crate::agent_routes::create_agent_json(state.clone(), owner(&c), create, by).await;
     if !status.is_success() {
         let message = created.get("error").and_then(Value::as_str).unwrap_or("couldn't create the bot").to_string();
         return err(status, message);
