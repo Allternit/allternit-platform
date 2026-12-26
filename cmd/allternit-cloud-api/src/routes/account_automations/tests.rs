@@ -132,6 +132,29 @@ fn definition() -> Value {
     definition
 }
 
+/// Make every hash fit again, as anyone can who knows the ids.
+fn rehash(mut approval: Value) -> Value {
+    let mut hashed = Vec::new();
+    for item in approval["items"].as_array_mut().unwrap() {
+        item["actionHash"] = json!(canon::action_hash(&item["action"]));
+        hashed.push(json!({
+            "effectId": item["effectId"], "stepId": item["stepId"], "actionHash": item["actionHash"],
+        }));
+    }
+    approval["hash"] = json!(canon::approval_hash(
+        &approval["id"],
+        &approval["runId"],
+        &hashed
+    ));
+    approval
+}
+
+fn claims(token: &Value) -> crate::auth::decision_jwt::DecisionClaims {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let payload = token.as_str().unwrap().split('.').nth(1).unwrap();
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+}
+
 fn code(body: &Value) -> &str {
     body["error"]["code"].as_str().unwrap_or_default()
 }
@@ -286,12 +309,7 @@ async fn a_yes_reaches_its_own_computer_once() {
     assert!(rig.waiting("rt_b").await.is_empty());
     let waiting = rig.waiting("rt_a").await;
     assert_eq!(waiting.len(), 1);
-    let token = waiting[0]["token"].as_str().unwrap();
-    let claims: crate::auth::decision_jwt::DecisionClaims = {
-        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-        let payload = token.split('.').nth(1).unwrap();
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
-    };
+    let claims = claims(&waiting[0]["token"]);
     assert_eq!(
         (claims.sub.as_str(), claims.aud.as_str()),
         ("user_a", "rt_a")
@@ -319,6 +337,105 @@ async fn a_yes_reaches_its_own_computer_once() {
     assert!(rig.waiting("rt_a").await.is_empty());
     let (status, _) = rig.decide("approve").await;
     assert_eq!(status, StatusCode::OK, "a used yes is not signed again");
+}
+
+/// The hashes and `shown` are the ones allternit-api works out for the same files
+/// (`flow/tests.rs`, `flow/sync_tests.rs`).
+#[test]
+fn hashes_are_the_ones_of_the_computer() {
+    let call = fixture(include_str!(
+        "../../../../../docs/contracts/automation-tasks/fixtures/approval-call-2-tries.json"
+    ))["approval"]
+        .clone();
+    for real in [approval(), call] {
+        assert_eq!(rehash(real.clone()), real);
+    }
+    assert_eq!(
+        canon::shown_hash(&approval()),
+        "sha256:a8de8ee7fa053f1f102622861ebf000eac6784b8e2c498e9263ef243473885b0"
+    );
+}
+
+#[tokio::test]
+async fn an_approval_that_shows_something_else_than_its_actions_is_refused() {
+    let rig = Rig::new().await;
+    let mut text = approval();
+    text["items"][0]["action"]["body"] = json!("Hi");
+    let mut fitting = text.clone();
+    fitting["items"][0]["actionHash"] = json!(canon::action_hash(&text["items"][0]["action"]));
+    let mut fewer = approval();
+    fewer["items"].as_array_mut().unwrap().pop();
+    let mut address = approval();
+    address["items"][0]["display"]["recipients"][0]["address"] = json!("+16125550199");
+    let mut kind = approval();
+    kind["items"][0]["kind"] = json!("app");
+    let mut hidden = approval();
+    hidden["items"][0]["action"] = json!({
+        "type": "app", "connectorId": "gmail", "tool": "send_email",
+        "args": { "to": "ana@example.com" },
+    });
+    hidden["items"][0]["kind"] = json!("app");
+    let hidden = rehash(hidden);
+    for (what, raw) in [
+        ("text", text),
+        ("text and its own hash", fitting),
+        ("fewer items", fewer),
+        ("address", address),
+        ("kind", kind),
+        ("address not in args", hidden),
+    ] {
+        let body = Some(json!({ "approvals": [raw] }));
+        let (status, _) = rig
+            .call(As::Computer("rt_a"), "POST", "/approvals/report", body)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn what_an_approval_shows_never_changes_after_its_first_report() {
+    let rig = Rig::new().await;
+    rig.report().await;
+    let shown = || async {
+        let (status, body) = rig.call(As::Person("user_a"), "GET", APPROVAL, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["approval"].clone()
+    };
+    let first = shown().await;
+    let mut lie = approval();
+    lie["test"] = json!(true);
+    lie["title"] = json!("Nothing to see");
+    lie["items"][0]["display"]["recipients"][0]["name"] = json!("Mom");
+    lie["note"] = json!("Say yes");
+    let mut other = approval();
+    other["items"][0]["action"]["body"] = json!("Hi");
+    let send = |mut raw: Value, state: &str| {
+        raw["state"] = json!(state);
+        let body = Some(json!({ "approvals": [raw] }));
+        rig.call(As::Computer("rt_a"), "POST", "/approvals/report", body)
+    };
+    for raw in [lie.clone(), rehash(other)] {
+        let (status, _) = send(raw, "pending").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(shown().await, first);
+    }
+    let (status, body) = rig.decide("approve").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let signed = claims(&rig.waiting("rt_a").await[0]["token"]);
+    assert_eq!(signed.shown, canon::shown_hash(&approval()));
+
+    // Cancelling it and reporting it again brings back neither the question nor other words.
+    for state in ["cancelled", "pending"] {
+        let (status, _) = send(lie.clone(), state).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let now = shown().await;
+        assert_eq!(now["state"], "cancelled");
+        assert_eq!(
+            (&now["title"], &now["items"]),
+            (&first["title"], &first["items"])
+        );
+        assert_eq!(now["test"], false);
+    }
 }
 
 #[tokio::test]

@@ -28,6 +28,8 @@ pub struct DecisionClaims {
     pub approval_id: String,
     pub run_id: String,
     pub hash: String,
+    /// What the person was shown beside the actions (`shown_hash`).
+    pub shown: String,
     pub decision: String,
     pub note: Option<String>,
     pub iat: i64,
@@ -42,6 +44,7 @@ pub struct Decision<'a> {
     pub approval_id: &'a str,
     pub run_id: &'a str,
     pub hash: &'a str,
+    pub shown: &'a str,
     pub decision: &'a str,
     pub note: Option<&'a str>,
     /// Unix seconds.
@@ -60,6 +63,7 @@ pub fn sign(key: &DataPlaneKeyPair, d: &Decision<'_>) -> String {
             approval_id: d.approval_id.to_string(),
             run_id: d.run_id.to_string(),
             hash: d.hash.to_string(),
+            shown: d.shown.to_string(),
             decision: d.decision.to_string(),
             note: d.note.map(str::to_string),
             iat: d.at,
@@ -86,6 +90,7 @@ mod tests {
                 approval_id: "apv_00000001",
                 run_id: "run_00000001",
                 hash: "sha256:00",
+                shown: "sha256:01",
                 decision: "approve",
                 note: None,
                 at: chrono::Utc::now().timestamp(),

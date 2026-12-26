@@ -15,6 +15,7 @@
 //! - person **or** device, where the contract says so ([`caller`]).
 
 mod approvals;
+mod canon;
 mod consents;
 mod definitions;
 pub(crate) mod relay;

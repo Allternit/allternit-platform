@@ -2,8 +2,9 @@
 //! (contract sections 6.1 to 6.5).
 //!
 //! The computer is the authority: it froze the actions, made the hash and
-//! checks both again before anything goes out. This side checks the person,
-//! the hash they saw and the one-decision rule, then signs.
+//! checks both again before anything goes out. This side keeps the first
+//! report of an approval as it is, if its hashes fit its actions, checks the
+//! person, the hash they saw and the one-decision rule, then signs.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use serde_json::{json, Map, Value};
 use sqlx::PgConnection;
 
 use super::{
-    answer, bytes, device, has_nul, new_id, parse, path_id, person, rfc3339, time, valid_id,
+    answer, bytes, canon, device, has_nul, new_id, parse, path_id, person, rfc3339, time, valid_id,
     Answer, Body, Refusal,
 };
 use crate::auth::dataplane_jwt::DataPlaneKeyPair;
@@ -142,15 +143,47 @@ struct Snapshot {
     detail: Value,
 }
 
-fn valid_hash(hash: &Value) -> bool {
-    hash.as_str()
-        .and_then(|h| h.strip_prefix("sha256:"))
-        .is_some_and(|hex| {
-            hex.len() == 64
-                && hex
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
+/// Whether every hash is the one of what the report itself holds.
+fn hashes_fit(raw: &Value, items: &[Value]) -> bool {
+    let mut hashed = Vec::with_capacity(items.len());
+    for item in items {
+        let hash = canon::action_hash(&item["action"]);
+        if item["actionHash"] != json!(hash) {
+            return false;
+        }
+        hashed.push(json!({
+            "effectId": item["effectId"], "stepId": item["stepId"], "actionHash": hash,
+        }));
+    }
+    raw["hash"] == json!(canon::approval_hash(&raw["id"], &raw["runId"], &hashed))
+}
+
+fn holds(value: &Value, text: &str) -> bool {
+    match value {
+        Value::String(s) => s.contains(text),
+        Value::Array(all) => all.iter().any(|one| holds(one, text)),
+        Value::Object(fields) => fields.values().any(|one| holds(one, text)),
+        _ => false,
+    }
+}
+
+/// Whether an item is what it says it is, for the address in its action.
+fn shows_its_action(item: &Value) -> bool {
+    let action = &item["action"];
+    if item["kind"] != action["type"] {
+        return false;
+    }
+    let shown: Option<Vec<&str>> = item["display"]["recipients"]
+        .as_array()
+        .and_then(|all| all.iter().map(|r| r["address"].as_str()).collect());
+    let Some(shown) = shown else {
+        return false;
+    };
+    if action["type"] == "app" {
+        return shown.iter().all(|one| holds(&action["args"], one));
+    }
+    let to = action["to"].as_str().or(action["chatId"].as_str());
+    to.is_some_and(|to| shown == [to])
 }
 
 /// Check one reported approval. Nothing in it is cut short: what can't be kept
@@ -166,15 +199,19 @@ fn snapshot(raw: Value, runtime: &str) -> Option<Snapshot> {
     raw["runId"].as_str().filter(|id| valid_id(id, "run_"))?;
     let state = raw["state"].as_str().filter(|s| STATES.contains(s))?;
     let title = raw["title"].as_str()?;
-    if title.is_empty() || title.chars().count() > 200 || !valid_hash(&raw["hash"]) {
+    if title.is_empty() || title.chars().count() > 200 {
         return None;
     }
     time(&raw["createdAt"])?;
     if !raw["expiresAt"].is_null() {
         time(&raw["expiresAt"])?;
     }
+    let items = raw["items"].as_array().filter(|items| !items.is_empty())?;
+    if !hashes_fit(&raw, items) || !items.iter().all(shows_its_action) {
+        return None;
+    }
     let (mut texts, mut calls, mut apps) = (0, 0, 0);
-    for item in raw["items"].as_array().filter(|items| !items.is_empty())? {
+    for item in items {
         match item["kind"].as_str()? {
             "text" => texts += 1,
             "call" => calls += 1,
@@ -191,6 +228,11 @@ fn snapshot(raw: Value, runtime: &str) -> Option<Snapshot> {
     let (id, automation_id, state) = (id.to_string(), automation_id.to_string(), state.to_string());
     let mut detail = raw;
     detail["runtimeId"] = json!(runtime);
+    if state == "pending" {
+        for key in ["decidedAt", "validUntil", "note"] {
+            detail[key] = Value::Null;
+        }
+    }
     Some(Snapshot {
         id,
         automation_id,
@@ -222,14 +264,20 @@ pub(super) async fn report(
     }
     let mut tx = state.db.begin().await?;
     for s in &snapshots {
-        // Another computer's approval is left alone, and a late report never
-        // reopens an answered one.
+        // What an approval shows is kept from its first report: the hash the
+        // person says yes to must stay the hash of what they read. Later only
+        // the state changes, with the time and note of the answer. Another
+        // computer's approval is left alone, and a late report never reopens an
+        // answered one.
         sqlx::query(
             "INSERT INTO automation_approval_snapshots AS s \
                (approval_id, user_id, runtime_id, automation_id, detail, counts, state) \
              VALUES ($1, $2, $3, $4, $5, $6, $7) \
              ON CONFLICT (approval_id) DO UPDATE SET \
-               detail = EXCLUDED.detail, counts = EXCLUDED.counts, state = EXCLUDED.state, updated_at = now() \
+               detail = CASE WHEN EXCLUDED.state = 'pending' THEN s.detail \
+                 ELSE s.detail || jsonb_build_object('decidedAt', EXCLUDED.detail->'decidedAt', \
+                   'validUntil', EXCLUDED.detail->'validUntil', 'note', EXCLUDED.detail->'note') END, \
+               state = EXCLUDED.state, updated_at = now() \
              WHERE s.user_id = EXCLUDED.user_id AND s.runtime_id = EXCLUDED.runtime_id \
                AND s.automation_id = EXCLUDED.automation_id \
                AND (s.state = 'pending' OR EXCLUDED.state <> 'pending')",
@@ -419,6 +467,7 @@ pub(super) async fn decide(
             approval_id: &id,
             run_id: approval["runId"].as_str().unwrap_or_default(),
             hash: &ask.hash,
+            shown: &canon::shown_hash(&row.detail),
             decision: &ask.decision,
             note,
             at,

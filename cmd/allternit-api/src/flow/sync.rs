@@ -8,11 +8,11 @@
 //! Answers given while this computer was off come first. Until they were fetched, the engine
 //! keeps questions open that would otherwise run out (`Engine::hold_questions`).
 
-use super::approvals::{self, Answer, Decision, Queued};
+use super::approvals::{self, Answer, Applied, Decision, Queued};
 use super::engine::Engine;
 use super::errors::FlowError;
 use super::store::{self, Result};
-use super::{consents, events, routes, starts, validate};
+use super::{canon, consents, events, routes, starts, validate};
 use crate::account_sync::{AccountCloud, SignedAccountCloud};
 use crate::db::DbHandle;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -220,15 +220,19 @@ impl Copier {
         // Fetched each time there is something to check, so a key that was taken back is of no use.
         let keys = read_keys(&self.fetched(JWKS).await?);
         for token in tokens {
-            let queued = match read_decision(token, &keys, me, Utc::now()) {
-                Ok(queued) => queued,
+            let (queued, shown) = match read_decision(token, &keys, me, Utc::now()) {
+                Ok(read) => read,
                 Err(why) => {
                     tracing::warn!(why, "a queued answer was refused; nothing was done");
                     continue;
                 }
             };
-            let result = approvals::decide_queued(engine.db(), engine, &me.owner, &queued)
-                .map_err(failed)?;
+            let result = if shown_as_asked(engine.db(), me, &queued, &shown).map_err(failed)? {
+                approvals::decide_queued(engine.db(), engine, &me.owner, &queued).map_err(failed)?
+            } else {
+                tracing::warn!(approval = %queued.approval_id, "a queued answer was given to something else than was asked here; nothing was done");
+                Applied::RefusedHash
+            };
             let said = self
                 .ask(
                     "POST",
@@ -471,6 +475,7 @@ struct Claims {
     approval_id: String,
     run_id: String,
     hash: String,
+    shown: String,
     decision: String,
     #[serde(default)]
     note: Option<String>,
@@ -509,15 +514,48 @@ fn read_keys(jwks: &Value) -> HashMap<String, VerifyingKey> {
     keys
 }
 
+/// The hash of everything a person reads in an approval that its own `hash` does not cover: names,
+/// the title, the notices, whether it is only a test. cloud-api signs the same one for what it
+/// showed (`account_automations/canon.rs`: change both or neither). Left out is what changes with
+/// the answer, what the account sets, and `expiresAt`, which is checked here anyway.
+pub(super) fn shown_hash(approval: &Value) -> String {
+    let mut shown = approval.clone();
+    if let Some(fields) = shown.as_object_mut() {
+        for key in [
+            "state",
+            "decidedAt",
+            "validUntil",
+            "note",
+            "runtimeId",
+            "expiresAt",
+        ] {
+            fields.remove(key);
+        }
+    }
+    canon::sha256(&canon::canonical(&shown))
+}
+
+/// Whether the person was shown the approval as it was made here. The account only has what was
+/// reported to it, and anything holding this computer's token can report first. An approval that
+/// isn't here is for `decide_queued` to refuse.
+fn shown_as_asked(db: &DbHandle, me: &Me, queued: &Queued, shown: &str) -> Result<bool> {
+    match approvals::full(db, &me.owner, &queued.approval_id) {
+        Ok(asked) => Ok(shown_hash(&asked) == shown),
+        Err(e) if e.code == "not_found" => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
 /// Check a decision token completely: who signed it, what it is, for whom, about whom and from
-/// when. Only then does it become something `decide_queued` may use. One that is too old passes
-/// here and is answered with `expired` there, so the account hears of it.
+/// when. Only then does it become something `decide_queued` may use, with the hash of what the
+/// person was shown. One that is too old passes here and is answered with `expired` there, so the
+/// account hears of it.
 fn read_decision(
     token: &str,
     keys: &HashMap<String, VerifyingKey>,
     me: &Me,
     now: DateTime<Utc>,
-) -> std::result::Result<Queued, &'static str> {
+) -> std::result::Result<(Queued, String), &'static str> {
     let (signed, signature) = token.rsplit_once('.').ok_or("not a token")?;
     let (header, claims) = signed.split_once('.').ok_or("not a token")?;
     let decode = |part: &str| URL_SAFE_NO_PAD.decode(part).map_err(|_| "not a token");
@@ -565,7 +603,7 @@ fn read_decision(
         "send_back" => Decision::SendBack,
         _ => return Err("the answer isn't known"),
     };
-    Ok(Queued {
+    let queued = Queued {
         jti: claims.jti,
         approval_id: claims.approval_id,
         run_id: claims.run_id,
@@ -575,7 +613,8 @@ fn read_decision(
             note: claims.note,
         },
         iat: DateTime::from_timestamp(claims.iat, 0).ok_or("the time is wrong")?,
-    })
+    };
+    Ok((queued, claims.shown))
 }
 
 // ─── Tasks in the store ────────────────────────────────────────────────────

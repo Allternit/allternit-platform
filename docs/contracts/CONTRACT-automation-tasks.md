@@ -286,7 +286,9 @@ hash       = "sha256:" + hex(sha256(canonical({"v":1,"approvalId":id,"runId":run
                "items":[{"effectId":…,"stepId":…,"actionHash":…}, …in items order]})))
 ```
 
-Only allternit-api computes hashes. cloud-api signs and clients echo them unchanged.
+allternit-api makes the hashes and clients echo them unchanged. cloud-api works them out again from every reported approval and refuses a report they do not fit, or one whose `recipients[].address` is not the address in its `action`.
+
+`shown` = `"sha256:" + hex(sha256(canonical(approval without state, decidedAt, validUntil, note, runtimeId, expiresAt)))`. It covers what `hash` does not: names, `fromLabel`, `title`, `notices`, `test`.
 
 ### 6.4 Decision
 
@@ -306,12 +308,13 @@ Only allternit-api computes hashes. cloud-api signs and clients echo them unchan
 
 ```
 {iss, sub (user id), aud (runtimeId), typ: "allternit.automation.decision.v1",
- jti (dec_…), approvalId, runId, hash, decision, note, iat, exp = iat + 86400}
+ jti (dec_…), approvalId, runId, hash, shown, decision, note, iat, exp = iat + 86400}
 ```
 
 - It is **not** the data-plane token in `auth_dp_jwt.rs`: it has no `scope` claim, so that verifier cannot accept it, and the decision verifier rejects any token without this `typ`.
 - The computer pulls it, verifies signature, `typ`, `aud` = itself, `sub` = its paired owner, `exp`, and recomputes every `actionHash` from the frozen effects and the `hash`. It inserts `jti` into `flow_consumed_decisions` (primary key) in the same transaction that resolves the approval. A second use does nothing.
 - `validUntil` = `iat` + 24 h; `approved` → `sending` uses the earlier time. Past it: `expired`, ask again.
+- `shown` (6.3) is made by cloud-api from the approval it showed. The computer compares it with its own approval; a difference does nothing and is reported as `refused_hash`. So whoever holds a computer's token and reports first can not get a yes for the right texts under a wrong name, title or "only a test".
 - Result is reported back: `applied`, `expired`, `refused_hash`, `refused_state`.
 - Every other claim is checked too: `iss`, `kid` (the digest of its key in the account's JWKS, fetched for each check), `exp` = `iat` + 86400, `iat` at most 5 minutes ahead, no claim that isn't listed. A token that fails does nothing and is not reported.
 - **Answers first.** After a start, after sleep and while the account can't be reached, the computer starts its engine at once but keeps unanswered questions open that would run out, until it has fetched and used the waiting answers. Without an account it does not wait. A question is kept open at most 24 hours past its time. A yes counts when it was given (`iat`) before the question ran out.
@@ -424,7 +427,7 @@ Notes on the cloud-api account routes:
 
 - No or a bad sign-in: 401 with `error.code: "unauthorized"`.
 - A `device` MAY send the `id` and `version` its allternit-api already assigned in `POST /api/v1/account-automations` (a task made signed out). The same `id` again returns the stored task (200); a deleted one is 404. A person's POST with either is `usage`.
-- `approvals/report` always stores `runtimeId` = the signing runtime. A late `pending` never reopens an answered approval.
+- `approvals/report` always stores `runtimeId` = the signing runtime. What an approval shows is kept from its first report: a later one changes only the state, with `decidedAt`, `validUntil` and `note`. A late `pending` never reopens an answered approval.
 - A waiting decision is served until it has a result, 24 hours pass, or the task is deleted. After `expired`, `refused_hash` or `refused_state` a still pending approval can be decided again; the new decision replaces the old one.
 - The last 50 versions of each task are kept. There is no route to read them yet.
 

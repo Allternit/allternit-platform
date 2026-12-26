@@ -4,7 +4,7 @@
 use super::effects_tests::{times, Asked};
 use super::routes_tests::{bench, started, Bench};
 use super::store;
-use super::sync::{Copier, Me};
+use super::sync::{shown_hash, Copier, Me};
 use crate::account_sync::AccountCloud;
 use crate::db::DbHandle;
 use async_trait::async_trait;
@@ -361,7 +361,8 @@ fn claims(asked: &Asked, jti: &str) -> Value {
         "iss": "allternit-cloud-api", "sub": "me", "aud": HERE,
         "typ": "allternit.automation.decision.v1", "jti": jti,
         "approvalId": asked.approval["id"], "runId": asked.run,
-        "hash": asked.approval["hash"], "decision": "approve", "note": null,
+        "hash": asked.approval["hash"], "shown": shown_hash(&asked.approval),
+        "decision": "approve", "note": null,
         "iat": iat, "exp": iat + 86400
     })
 }
@@ -440,6 +441,36 @@ async fn only_a_fresh_signed_answer_for_this_computer_counts_and_only_once() {
     assert_eq!(
         results,
         [result("dec_good", "applied"), result("dec_good", "applied")]
+    );
+}
+
+/// The account showed the real texts and the real hash, but called it only a test.
+#[tokio::test]
+async fn a_yes_to_an_approval_shown_differently_does_nothing() {
+    let p = pair().await;
+    let asked = p.b.ask(&["ana@shown"]).await;
+    let mut other = asked.approval.clone();
+    other["test"] = json!(true);
+    let mut lied = claims(&asked, "dec_lied");
+    lied["shown"] = json!(shown_hash(&other));
+    p.account.kept().tokens = vec![token(&key(1), header(), &lied)];
+    p.synced().await;
+    let refused = ("dec_lied".to_string(), json!("refused_hash"));
+    assert_eq!(p.account.kept().results, [refused]);
+    assert_eq!(p.b.run_now(&asked.run).await["state"], "needs_you");
+    assert_eq!(times("ana@shown"), 0);
+}
+
+/// The same number as in cloud-api's `account_automations/tests.rs`.
+#[test]
+fn what_was_shown_hashes_as_in_the_account() {
+    let file: Value = serde_json::from_str(include_str!(
+        "../../../../docs/contracts/automation-tasks/fixtures/approval-text-3.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        shown_hash(&file["approval"]),
+        "sha256:a8de8ee7fa053f1f102622861ebf000eac6784b8e2c498e9263ef243473885b0"
     );
 }
 
