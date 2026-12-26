@@ -41,7 +41,7 @@ private fun FlowItem.asTask(type: TaskType): AutoTask {
     return AutoTask(
         type, refId, name, summary, if (enabled) "active" else "paused",
         if (time) s.str("type") ?: "cron" else "manual", if (time) s.str("expression").orEmpty() else "",
-        null, null, nextRunAt, lastRun?.at, null,
+        null, null, nextRunAt ?: s.str("expression").takeIf { time && s.str("type") == "once" }, lastRun?.at, null,
         listOfNotNull(lastRun?.let { RunTick(it.id.orEmpty(), it.state, it.at, null, null) }), "",
         progress = progress, targetDate = dueDate, item = this, zone = if (time) s.str("timezone") else null,
     )

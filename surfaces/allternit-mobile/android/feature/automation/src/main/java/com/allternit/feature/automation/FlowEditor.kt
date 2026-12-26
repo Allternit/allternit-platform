@@ -74,7 +74,7 @@ internal fun TaskSheet(store: AutomationStore, state: EditorState, onRun: (Strin
     val id = step.str("id").orEmpty()
     var leaving by remember { mutableStateOf(false) }
     var shown by remember { mutableIntStateOf(0) }
-    val leave = { if (state.changed) leaving = true else onClose() }
+    val leave: () -> Unit = { if (state.changed) leaving = true else onClose() }
     // Swiping the sheet away and then staying opens it again.
     key(shown) { LibrarySheet(title = if (state.saved) "Task" else "New task", testTag = "automationTaskSheet", onDismiss = leave, trailing = LibrarySheetAction("Close", testTag = "automationTaskClose", onClick = leave)) {
         Column(
@@ -108,7 +108,7 @@ internal fun WorkflowScreen(store: AutomationStore, state: EditorState, onRun: (
     var open by remember { mutableStateOf<String?>(null) }
     var starting by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
-    val leave = { if (state.changed) leaving = true else onClose() }
+    val leave: () -> Unit = { if (state.changed) leaving = true else onClose() }
     AutoScaffold(state.def.name.ifBlank { "New workflow" }, onBack = leave, backTag = "automationWorkflowBack") {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
             EditorNotices(state)
