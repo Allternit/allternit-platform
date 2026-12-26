@@ -16,6 +16,18 @@ description: "gizzi computers agents lists the agents driving your computers and
 
 `gizzi computers stop <computer>` stops a computer, not an agent run. To stop one run, use `gizzi computers agents stop <run_id>`.
 
+## The Agents view in the TUI
+
+In the terminal app, type `/computers`, then press `a` for **Agents**, or `n` to add a computer over SSH (the same steps as `gizzi computers add`). It lists each run with its bot, app and computer, status, step number and latest step. It updates live and checks again every 5 seconds if the live stream drops.
+
+| Key | Action |
+|---|---|
+| `x` | Stop the selected run. |
+| `X` | Stop all agents, with no confirmation. Prints "Stopped N agents". |
+| `r` | Resume after a pause. |
+
+When agents are paused, the view shows a line such as "Paused · reason · r to resume".
+
 ## Saved logins and bot keys
 
 ```bash
@@ -29,18 +41,6 @@ gizzi computers logins ask OPENAI_API_KEY --bot Ada
 `ask <name>` sets the rule back to Ask, for every bot that has the item or for one with `--bot`. A key with no rule stays unusable until you choose a rule in the app. A key a bot already received stays with it for that session.
 
 The terminal can only tighten a rule. **For a day** and **Always** are set in the Allternit app. See [Vault](/security/vault). These commands need allternit-api running on this computer.
-
-## The Agents view in the TUI
-
-In the terminal app, type `/computers`, then press `a` for **Agents**, or `n` to add a computer over SSH (the same steps as `gizzi computers add`). It lists each run with its bot, app and computer, status, step number and latest step. It updates live and checks again every 5 seconds if the live stream drops.
-
-| Key | Action |
-|---|---|
-| `x` | Stop the selected run. |
-| `X` | Stop all agents, with no confirmation. Prints "Stopped N agents". |
-| `r` | Resume after a pause. |
-
-When agents are paused, the view shows a line such as "Paused · reason · r to resume".
 
 ## Resuming
 
