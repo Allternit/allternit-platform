@@ -336,6 +336,9 @@ export function installPointOverlay(options: PointOverlayOptions) {
   // ── Start and end ─────────────────────────────────────────────────────────
   const cursorDisplay = () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds;
 
+  /** The marks as they were when the shortcut started pointing. */
+  let keysFrom = marks.position();
+
   async function start(from: PointFrom): Promise<void> {
     if (session || starting || picking) return;
     if (quitting || !options.supported || !options.allowed()) return;
@@ -343,7 +346,8 @@ export function installPointOverlay(options: PointOverlayOptions) {
     if (!options.clientPlacement) { if (from === 'box') await pickWithSystem(); return; }
     const mine = ++token;
     starting = from;
-    if (from === 'keys') { options.hideHud(); marks.discard(); }
+    // Marks already waiting in the box stay; cancelling takes away only what is marked from here on.
+    if (from === 'keys') { options.hideHud(); keysFrom = marks.position(); }
     changed();
     const all = await options.windows().catch(() => null);
     if (mine !== token) return;
@@ -423,6 +427,8 @@ export function installPointOverlay(options: PointOverlayOptions) {
     if (Date.now() - s.lastInput > IDLE_MS) return abort('nobody pointed');
     for (const pane of s.panes) {
       if (!pane.shown || pane.win.isDestroyed()) continue;
+      // A script waits for the page to finish loading, which is not a hang. Esc and the idle limit still work.
+      if (pane.pingAt === null && pane.win.webContents.isLoadingMainFrame()) continue;
       if (pane.pingAt !== null) {
         if (Date.now() - pane.pingAt > PING_MS) return abort('its page hangs');
         continue;
@@ -459,7 +465,7 @@ export function installPointOverlay(options: PointOverlayOptions) {
     const from = session?.from ?? starting;
     if (!from) return;
     log.info(`[Point] Stopped: ${why}`);
-    if (from === 'keys') marks.discard();
+    if (from === 'keys') marks.rewind(keysFrom);
     end();
   }
 
@@ -467,7 +473,7 @@ export function installPointOverlay(options: PointOverlayOptions) {
   function cancel(): void {
     const from = session?.from ?? starting;
     if (!from) return;
-    if (from === 'keys') marks.discard();
+    if (from === 'keys') marks.rewind(keysFrom);
     end();
     const hud = options.hud();
     if (from === 'box' && hud && !hud.isDestroyed() && hud.isVisible()) { hud.focus(); hud.webContents.focus(); }

@@ -38,7 +38,7 @@ Defaults from `src/main/config.ts`:
 
 The Quick Chat window loads the workspace UI with `/?mini=1`.
 
-If another app already owns the Quick Chat or HUD chord, Allternit can't register it and the shortcut does nothing. For Call Gizzi and the Island bar, see [Change the shortcuts](#change-the-shortcuts). The tray menu then lists the chord as "in use by another app", and the HUD shows a notice naming the chord that failed, so you can free it in the other app or use the fallback. Developers: `shell.hud.getPrefs()` returns `hotkeys: [{ accelerator, registered }]` for the HUD and Quick Chat chords.
+If another app already owns the Quick Chat or HUD chord, Allternit can't register it and the shortcut does nothing. The tray menu then lists the chord as "in use by another app", and the HUD shows a notice naming the chord that failed, so you can free it in the other app or use the fallback. For Call Gizzi and the Island bar, see [Change the shortcuts](#change-the-shortcuts). Developers: `shell.hud.getPrefs()` returns `hotkeys: [{ accelerator, registered }]` for the HUD and Quick Chat chords.
 
 ### Stop all
 
@@ -119,7 +119,7 @@ Show Gizzi what you mean instead of describing it.
 | The whole window | Press **Enter** |
 | Nothing | Press **Esc** |
 
-Each mark gets a number and shows in the message box as a chip. Remove a chip to drop that mark. The others keep their numbers. If you started with the keys, the box opens beside what you marked. If you started from the box button, the box stays where it is.
+Each mark gets a number and shows in the message box as a chip. Remove a chip to drop that mark. The others keep their numbers. If you started with the keys, the box opens beside what you marked. Marks that were already in the box stay there, and **Esc** only drops the new ones. If you started from the box button, the box stays where it is.
 
 **Nothing is sent until you press Send.** A mark can carry the name and text of what you marked, and a picture cut from that one window. It is never a picture of your whole screen.
 

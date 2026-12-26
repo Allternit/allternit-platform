@@ -300,6 +300,18 @@ export class PointMarkList {
     this.countFrom = this.nextId;
   }
 
+  /** Where the list stands now, for `rewind`. */
+  position(): { id: number; n: number } {
+    return { id: this.nextId, n: this.nextN };
+  }
+
+  /** Drop the marks made since `from`; the ones before it keep their place and number. */
+  rewind(from: { id: number; n: number }): void {
+    this.current = this.current.filter(e => Number(e.mark.id) < from.id);
+    // The numbers restarted since then (a send went through): they start at 1 again.
+    this.nextN = this.countFrom >= from.id ? 1 : from.n;
+  }
+
   marks(): PointMark[] {
     return this.current.map(e => e.mark);
   }

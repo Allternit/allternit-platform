@@ -12,7 +12,6 @@
 import { desktopCapturer, systemPreferences, type NativeImage } from 'electron';
 
 import { cropRect, type Rect } from './point-marks.js';
-import { readWindowBelow } from './window-below.js';
 
 export interface BotCarryContext {
   /** Changes each time; the HUD replaces its previous context with this one. */
@@ -90,22 +89,6 @@ export async function cropCapture(id: number, window: { width: number; height: n
 }
 
 let seq = 0;
-
-/** The window under `petBounds`, or null when none (desktop, own window) or enumeration can't run. */
-export async function readBotCarryContext(petBounds: { x: number; y: number; width: number; height: number }): Promise<BotCarryContext | null> {
-  const allowed = screenAllowed();
-  // Only the centre of the pet counts: a pet straddling two windows sits on the one under its middle.
-  const centre = { x: Math.round(petBounds.x + petBounds.width / 2), y: Math.round(petBounds.y + petBounds.height / 2), width: 1, height: 1 };
-  const result = await readWindowBelow(process.pid, centre, allowed);
-  if ('error' in result || !result.window) return null;
-  const { window } = result;
-  return {
-    seq: ++seq,
-    app: window.app || 'App',
-    title: window.title,
-    image: allowed ? await captureWindow(window.id, window.bounds) : undefined,
-  };
-}
 
 /** Quick Work context for a pet offer the user accepted (desktop-companion.ts acceptOffer). */
 export function offerCarryContext(offer: { app: string; title: string; text: string; intent: string; computer: boolean; kind: string }): BotCarryContext {

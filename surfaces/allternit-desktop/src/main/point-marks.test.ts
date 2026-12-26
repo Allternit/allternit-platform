@@ -91,6 +91,24 @@ describe('PointMarkList', () => {
     expect(list.resolve('3')).toBeNull();
     expect(list.add(draft()).n).toBe(1);
   });
+
+  it('a cancelled run gives back only its own marks and numbers', () => {
+    const list = new PointMarkList();
+    list.add(draft());
+    const from = list.position();
+    list.add(draft());
+    list.rewind(from);
+    expect(list.marks().map(m => m.n)).toEqual([1]);
+    expect(list.add(draft()).n).toBe(2);
+
+    // A send went through while pointing: the numbers had restarted.
+    const later = list.position();
+    list.clear();
+    list.add(draft());
+    list.rewind(later);
+    expect(list.marks()).toEqual([]);
+    expect(list.add(draft()).n).toBe(1);
+  });
 });
 
 describe('pointAccess: gate order', () => {
