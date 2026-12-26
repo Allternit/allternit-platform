@@ -76,13 +76,15 @@ struct OrderedBy: Decodable, Hashable, Sendable {
         "phone": "phone", "outside_app": "an outside app", "terminal": "the terminal",
     ]
 
-    /// "Ann · chat", "Not recorded · an outside app".
+    /// "Ann · chat", or "Not recorded" (web `orderText`). Never a raw id, and never a guess.
     var text: String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let named = trimmed.isEmpty ? nil : trimmed
         let who: String
         switch kind {
-        case "person": who = name ?? "A person"
-        case "bot": who = name ?? "A bot"
-        default: who = "Not recorded"
+        case "person": who = named ?? "A person"
+        case "bot": who = named ?? "A bot"
+        default: return "Not recorded"
         }
         return [who, via.flatMap { Self.viaWords[$0] }].compactMap { $0 }.joined(separator: " · ")
     }
