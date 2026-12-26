@@ -58,6 +58,7 @@ All endpoints require a valid Bearer token in the `Authorization` header. See [A
 | GET | `/cowork/sessions/:id/dag` | Session execution DAG. |
 | GET | `/cowork/connectors` | List cowork connectors. |
 | GET | `/cowork/approvals` | List pending approvals. |
+| POST | `/cowork/approvals` | Approve, reject or dismiss one. [Mail asks](/api/connectors#mail-and-calendar-sends) can't be changed once answered. |
 | GET | `/cowork/suggestions` | List suggestions. |
 | POST | `/cowork/suggestions` | Create a suggestion. |
 | POST | `/cowork/team-execute` | Queue a team execution. |

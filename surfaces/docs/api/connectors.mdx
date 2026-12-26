@@ -295,6 +295,52 @@ curl -X POST http://127.0.0.1:8013/api/v1/connectors/github/execute \
 }
 ```
 
+## Mail and calendar sends
+
+Gmail, Outlook, Google Calendar and email accounts pass one gate. A send that needs approval is held as an ask, and the caller gets `approval_required`. After the person approves, the caller makes the same call again.
+
+### Decide an ask
+
+```http
+POST /api/v1/cowork/approvals
+```
+
+```json
+{ "actionId": "apr_mail_1", "decision": "approved" }
+```
+
+`decision` is `approved` or `rejected`. Approving needs the signed-in person's proof (`x-allternit-human-proof`), else `403 person_required`. Rejecting never needs it. When a team rule names someone else as the approver, approving answers `403 approver_required`.
+
+An approval works once, and your own expires after 5 minutes. Until a send uses it, `rejected` takes it back. Sending the same decision again changes nothing. Anything else on a closed ask answers `409`:
+
+```json
+{
+  "error": "ask_closed",
+  "code": "ask_closed",
+  "message": "This was already approved and used. It may have been sent.",
+  "decision": "approved",
+  "used": true
+}
+```
+
+`decision` is `approved`, `rejected`, `sent_by_person` or `closed` (nobody answered). `used: true` means a send took the approval first, so the mail may have gone out.
+
+### Waiting asks
+
+`GET /api/v1/connectors/mail-asks` lists the sends agents are waiting on, with their contents. `createdAt` is RFC 3339 in UTC. `POST /api/v1/connectors/mail-asks/:id/close` with `{"as":"sent_by_person"}` closes one the person sent themself, and withdraws an approval no send has used. An ask that is already answered or used answers `409 ask_closed`. Both routes need the person's proof.
+
+### When a send has no clear answer
+
+A send can take up to 3 minutes. If it times out, loses its connection, or gets a `408`, a `5xx` or an answer that can't be read, `POST /api/mcp/apps` answers `502`:
+
+```json
+{ "error": "This may have gone out. Check Sent before you send it again.", "code": "send_unconfirmed" }
+```
+
+Don't retry it automatically. The approval stays used. `connector_error` on a send means the provider clearly refused it and nothing went out.
+
+An agent that repeats a send within a day gets `already_sent` if it went out, or `send_unconfirmed` if nobody knows.
+
 ## Disconnect a connector
 
 ```http
@@ -349,10 +395,14 @@ curl -X POST http://127.0.0.1:8013/api/v1/connectors/mcp \
 | `404 Not Found` | `connector_not_found` | Connector id not in catalog or sidecar. |
 | `404 Not Found` | `account_not_found` | `connection_id` or `account` matches none of the caller's accounts; the body lists them. |
 | `409 Conflict` | `not_connected` | Execute or refresh called before connect. |
+| `403 Forbidden` | `person_required` | Only the signed-in person can do this, such as approve a mail. |
+| `409 Conflict` | `ask_closed` | The mail ask was already answered; `decision` and `used` say how. |
+| `409 Conflict` | `already_sent` | An agent repeated a mail that went out. |
 | `409 Conflict` | `duplicate_name` | Server-side naming conflict. |
 | `409 Conflict` | `managed_auth_failed` | Managed sign-in was refused; `code` and `message` say why. |
 | `409 Conflict` | `managed_use_mcp` | Execute on a managed connection whose tools run through its MCP server. |
 | `502 Bad Gateway` | `sidecar_unavailable` | The open-connector sidecar is unreachable. |
+| `502 Bad Gateway` | `send_unconfirmed` | The send may have gone out. Check Sent before sending again. An agent's repeat gets it as `409`. |
 | `502 Bad Gateway` | `provider_request_failed` | Upstream provider request failed. |
 
 ## Related pages

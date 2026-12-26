@@ -1236,6 +1236,7 @@
         "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
         "allternit-ai/src/lib/ai/mcp",
         "allternit/cmd/allternit-api/src/mcp_*",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
         "allternit/cmd/allternit-api/src/events_*",
         "allternit/sdk/apps-server",
         "allternit/sdk/apps-ui",
@@ -1277,6 +1278,10 @@
         {
           "on": "2026-09-30",
           "note": "The program ships under the name MCP Apps."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Mail and calendar for apps and agents (Unified Inbox 1.6, built, not live): /api/mcp/apps serves gmail, outlook, generic_email and googlecalendar from the connector sidecar. One gate covers the app bridge, /connectors/mcp and /connectors/:id/execute: agent access per account (off, read, draft, ask; V349) and a one-use approval from the person for every send. There is no level that sends alone."
         },
         {
           "on": "2026-10-06",
