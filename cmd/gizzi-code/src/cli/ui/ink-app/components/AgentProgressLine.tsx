@@ -18,6 +18,8 @@ type Props = {
   shouldAnimate: boolean;
   lastToolInfo?: string | null;
   hideType?: boolean;
+  /** The newest line between this agent and another. */
+  lastMessage?: { from: string; to: string; text: string } | null;
 };
 export function AgentProgressLine({
     agentType,
@@ -32,7 +34,8 @@ export function AgentProgressLine({
     isResolved,
     isAsync: t1,
     lastToolInfo,
-    hideType: t2
+    hideType: t2,
+    lastMessage
 }: Props) {
   const isAsync = t1 === undefined ? false : t1;
   const hideType = t2 === undefined ? false : t2;
@@ -62,7 +65,9 @@ export function AgentProgressLine({
 
   const t10 = !isBackgrounded && <Box paddingLeft={3} flexDirection="row"><Text dimColor={true}>{isLast ? "   \u23BF  " : "\u2502  \u23BF  "}</Text><Text dimColor={true}>{getStatusText()}</Text></Box>;
 
-  const t11 = <Box flexDirection="column">{t9}{t10}</Box>;
+  const message = lastMessage && <Box paddingLeft={3} flexDirection="row"><Text dimColor={true} wrap="truncate-end">{isLast ? "      " : "\u2502     "}{lastMessage.from} → {lastMessage.to}: {lastMessage.text.replace(/\s+/g, " ").trim().slice(0, 200)}</Text></Box>;
+
+  const t11 = <Box flexDirection="column">{t9}{t10}{message}</Box>;
 
   return t11;
 }

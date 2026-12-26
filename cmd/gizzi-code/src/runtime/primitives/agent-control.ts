@@ -30,7 +30,7 @@ import { Database, eq } from "@/runtime/session/storage/db"
 import { SessionTable } from "@/runtime/session/session.sql"
 import { HookDispatcher } from "@/runtime/hooks/dispatcher"
 import { SteerSignal } from "@/runtime/primitives/steer-signal"
-import { RESULT_INSTRUCTION, parseResultBlock } from "@/runtime/tools/builtins/subagent-result"
+import { FOLLOWUP_PREFIX, RESULT_INSTRUCTION, parseResultBlock } from "@/runtime/tools/builtins/subagent-result"
 import { throwIfSubagentMessageFailed } from "@/runtime/agents/subagent-run-contract"
 import {
   TASK_NAME_PATTERN,
@@ -491,7 +491,6 @@ export namespace AgentControl {
   // -------------------------------------------------------------------------
 
   const RESUME_TEXT = "Continue the task where you left off. Your earlier run was interrupted."
-  const FOLLOWUP_PREFIX = "A follow-up from your parent agent:\n\n"
 
   async function list(callerID: string, pathPrefix?: string): Promise<AgentNode[]> {
     const nodes: AgentNode[] = []

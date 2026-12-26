@@ -14,6 +14,9 @@ export interface SubagentResult {
   artifacts: string[]
 }
 
+/** How a follow-up from the parent opens in the child's transcript. */
+export const FOLLOWUP_PREFIX = "A follow-up from your parent agent:\n\n"
+
 export const RESULT_INSTRUCTION = [
   "",
   "When you finish, end your final reply with a result block the parent can read at a glance:",
