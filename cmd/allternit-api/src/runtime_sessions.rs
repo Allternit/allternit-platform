@@ -1751,14 +1751,27 @@ async fn stop(
     reply(mark_stopped(&state.db, &user.user_id, &id))
 }
 
+/// A terminal is a shell on this computer, so an API key, an agent, a run or an MCP client doesn't
+/// get one. Not `gateway::first_party_refusal`: that also asks for a session proof when the kernel
+/// enforces, which a phone's terminal doesn't carry.
+fn machine_refusal(headers: &HeaderMap, api_key: bool, user: &AuthUser) -> Option<Response> {
+    let (_, why) = crate::authority::routes::machine_marker(headers, api_key, &user.user_id)?;
+    warn!(why, "terminal refused: not the person's own app");
+    Some(reply(Err(fail(StatusCode::FORBIDDEN, "first_party_only", "Open terminals from an Allternit app."))))
+}
+
 async fn attach(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     peer: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     Path(id): Path<String>,
     body: Option<Json<AttachBody>>,
 ) -> Response {
+    if let Some(refused) = machine_refusal(&headers, credential.is_some(), &user) {
+        return refused;
+    }
     // Start anywhere safety switch (D6), as `POST /terminal/create`.
     if let Some(refused) = crate::session_start_routes::refuse_if_off(&headers, peer.map(|c| c.0)) {
         return refused;
@@ -1772,8 +1785,13 @@ async fn attach(
 async fn detach(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
+    if let Some(refused) = machine_refusal(&headers, credential.is_some(), &user) {
+        return refused;
+    }
     reply(detach_terminal(&state.db, &state.terminal_sessions, &user.user_id, &id).await)
 }
 

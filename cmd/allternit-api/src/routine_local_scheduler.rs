@@ -72,7 +72,7 @@
 //!   `disabled`. Occurrences missed while the computer slept aren't recorded:
 //!   a loop just runs again on waking. Each due loop runs in its own task.
 
-use chrono::{DateTime, Offset, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Offset, TimeZone, Utc};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -132,12 +132,18 @@ pub fn moved_to(conn: &rusqlite::Connection, routine_id: &str) -> rusqlite::Resu
 
 /// Next run strictly after `after`, or `None` when the routine is not
 /// tick-scheduled (manual, or a one-shot that already ran). A cron line reads
-/// in the task's saved timezone, or this runtime's zone when it has none.
+/// in the task's saved timezone, or this runtime's zone when it has none. `None` too for an
+/// interval past the year 9999: stored times are compared as text, and a longer year sorts first.
 pub fn next_run(schedule_type: &str, expression: &str, after: DateTime<Utc>, first: bool, timezone: Option<&str>) -> Option<DateTime<Utc>> {
     match schedule_type {
         "interval" => {
             let secs = crate::automation_routes::parse_interval_seconds(expression)?;
-            (secs > 0).then(|| after + chrono::Duration::seconds(secs))
+            if secs <= 0 {
+                return None;
+            }
+            after
+                .checked_add_signed(chrono::Duration::try_seconds(secs)?)
+                .filter(|t| t.year() <= 9999)
         }
         "cron" => match timezone.and_then(|t| t.parse::<chrono_tz::Tz>().ok()) {
             Some(zone) => next_cron_in_zone(expression, after, zone),
@@ -2664,6 +2670,11 @@ mod tests {
         let t = DateTime::parse_from_rfc3339("2026-09-27T10:00:00Z").unwrap().with_timezone(&Utc);
         assert_eq!(next_run("interval", "30m", t, false, None), Some(t + chrono::Duration::minutes(30)));
         assert_eq!(next_run("interval", "bogus", t, false, None), None);
+        // More seconds than chrono holds, and a time that would sort before every other one.
+        for too_long in ["99999999999999d", "9999999d"] {
+            let next = next_run("interval", too_long, t, false, None);
+            assert_eq!(next, None, "{too_long}");
+        }
         assert_eq!(next_run("manual", "", t, true, None), None);
         assert_eq!(next_run("once", "", t, true, None), Some(t));
         assert_eq!(next_run("once", "", t, false, None), None);

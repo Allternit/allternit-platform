@@ -156,6 +156,9 @@ pub struct Copier {
     cloud: Arc<dyn AccountCloud>,
     /// What one side refused, by task and version, and when.
     refused: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Edits only the person can save in the account, by task and version. Asking again gives the
+    /// same answer, so they wait here until the task is changed.
+    persons: Mutex<HashSet<String>>,
 }
 
 impl Copier {
@@ -163,6 +166,7 @@ impl Copier {
         Self {
             cloud,
             refused: Mutex::default(),
+            persons: Mutex::default(),
         }
     }
 
@@ -179,10 +183,17 @@ impl Copier {
     }
 
     /// `Err` also for answers that say nothing about the request itself (not signed in, too many
-    /// requests, a broken server).
+    /// requests, a broken server). `needs_person` is about the request: this computer is known, and
+    /// the task is another one's.
     async fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Pass<(u16, Value)> {
         let bytes = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
         let (status, answer) = self.cloud.send(method, path, bytes).await?;
+        if status == 403 {
+            let answer: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
+            if answer["error"]["code"] == "needs_person" {
+                return Ok((status, answer));
+            }
+        }
         if matches!(status, 401 | 403 | 408 | 429) || !(200..500).contains(&status) {
             return Err(format!("{method} {path}: {status}"));
         }
@@ -316,6 +327,16 @@ impl Copier {
             .is_some_and(|at| (Utc::now() - *at).num_seconds().abs() < REFUSED_FOR_SECS)
     }
 
+    fn wait_for_person(&self, what: &str) {
+        let mut persons = self.persons.lock().unwrap_or_else(|e| e.into_inner());
+        persons.insert(what.to_string());
+    }
+
+    fn waits_for_person(&self, what: &str) -> bool {
+        let persons = self.persons.lock().unwrap_or_else(|e| e.into_inner());
+        persons.contains(what)
+    }
+
     // ── Tasks, runs and questions: up ──
 
     /// Send what changed here. Tasks first: the account ignores runs of a task it doesn't know.
@@ -357,7 +378,7 @@ impl Copier {
                 return Ok(());
             }
             let what = format!("up {id} {}", row.version);
-            if self.was_refused(&what) {
+            if self.was_refused(&what) || self.waits_for_person(&what) {
                 return Ok(());
             }
             if !sending(db, &me.owner, id, &row).map_err(failed)? {
@@ -391,6 +412,18 @@ impl Copier {
                     return Ok(());
                 }
                 404 => return gone(engine, me, id).map_err(failed),
+                403 => {
+                    self.wait_for_person(&what);
+                    if row.edited() {
+                        let name = row.definition["name"].as_str().unwrap_or("A task");
+                        let line = format!("Your change to \"{name}\" is saved on this computer only, because the task runs on another computer. Open it in the Allternit app, signed in, and save it there.");
+                        tell(db, &me.owner, NOT_SAVED, id, &line);
+                    } else {
+                        // Only the version number differs from the account's.
+                        saved_after_all(db, &me.owner, id).map_err(failed)?;
+                    }
+                    return Ok(());
+                }
                 _ => {
                     self.first_time(&what);
                     let why = answer["error"]["message"].as_str().unwrap_or("");
@@ -744,6 +777,12 @@ fn sent(db: &DbHandle, owner: &str, id: &str, stored: &Value) -> Result<()> {
     Ok(())
 }
 
+/// The account has what is here, so a notice that it doesn't is over.
+fn saved_after_all(db: &DbHandle, owner: &str, id: &str) -> Result<()> {
+    crate::netops::alerts::resolve_source(&db.connect()?, owner, NOT_SAVED, id, "fixed");
+    Ok(())
+}
+
 /// The account no longer has it, and it is deleted here.
 fn forget(db: &DbHandle, owner: &str, id: &str) -> Result<()> {
     db.connect()?.execute(
@@ -818,6 +857,8 @@ fn settle(db: &DbHandle, me: &Me, remote: &Value, saved: Option<DateTime<Utc>>) 
                  WHERE id = ?1 AND owner = ?2",
                 params![id, owner, version, remote.to_string()],
             )?;
+            // The person may have saved in the app what this computer was not allowed to send.
+            crate::netops::alerts::resolve_source(&tx, owner, NOT_SAVED, id, "fixed");
             tx.commit()?;
             return Ok(());
         }

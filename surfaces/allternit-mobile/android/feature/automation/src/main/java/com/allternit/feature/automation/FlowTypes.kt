@@ -139,7 +139,11 @@ internal fun runStateWords(state: String): String = when (state) {
 
 // MARK: - Approvals (section 6)
 
-data class ApprovalItem(val effectId: String, val kind: String, val fromLabel: String, val recipients: List<Pair<String?, String>>, val action: JsonObject)
+data class ApprovalItem(
+    val effectId: String, val kind: String, val fromLabel: String, val recipients: List<Pair<String?, String>>, val action: JsonObject,
+    /** Business profile values a recorded task types, name to value, as the computer read them just now. Null when it didn't: another copy of this question has only the names. */
+    val profile: Map<String, String?>? = null,
+)
 
 data class Approval(
     val id: String, val runId: String, val automationName: String, val state: String, val test: Boolean, val title: String,
@@ -148,7 +152,20 @@ data class Approval(
     /** False when a part of it could not be read, so it must not be approved here. */
     val whole: Boolean,
 ) {
+    /** A text goes to a chat that has no name yet. It can't be approved; "Don't send" and "Send back" still work. */
+    val unnamedChat: Boolean get() = items.any { isUnnamedChat(it) }
+
+    /** A recorded task would type something else than it would have when this was asked. */
+    val profileChanged: Boolean get() = items.any { profileChanged(it) }
+
     companion object {
+        /** The names of the business profile values a recorded task types. */
+        private fun profileNames(i: ApprovalItem): Set<String> = i.action.child("args").child("profile")?.keys.orEmpty()
+
+        private fun isRecorded(a: JsonObject): Boolean = a.str("type") == "app" && a.str("connectorId") == "replay"
+
+        private fun profileChanged(i: ApprovalItem): Boolean = i.profile != null && profileNames(i).any { i.profile[it] == null }
+
         fun parse(o: JsonObject): Approval? {
             val id = o.str("id") ?: return null
             val raw = (o["items"] as? JsonArray).orEmpty()
@@ -159,6 +176,7 @@ data class Approval(
                 ApprovalItem(
                     i.str("effectId").orEmpty(), i.str("kind") ?: action.str("type").orEmpty(), d.str("fromLabel").orEmpty(),
                     d.list("recipients").map { it.str("name") to it.str("address").orEmpty() }, action,
+                    if (d?.get("profile") is JsonArray) d.list("profile").mapNotNull { p -> p.str("name")?.let { it to p.str("value") } }.toMap() else null,
                 )
             }
             val hash = o.str("hash").orEmpty()
@@ -172,11 +190,64 @@ data class Approval(
 
         /** Every part a person must read is there. An action type this build does not know can't be approved here. */
         private fun shown(i: ApprovalItem): Boolean = when (i.action.str("type")) {
-            "text" -> !i.action.str("body").isNullOrBlank() && addresses(i).isNotEmpty()
+            // A chat's id is not who it is: a chat needs a name.
+            "text" -> !i.action.str("body").isNullOrBlank() && if (i.action.str("chatId").isNullOrBlank()) addresses(i).isNotEmpty() else chatNames(i).isNotEmpty()
             "call" -> !i.action.str("purpose").isNullOrBlank() && !i.action.str("to").isNullOrBlank() && i.action.num("maxMinutes") != null
-            "app" -> !i.action.str("tool").isNullOrBlank()
+            "app" -> !i.action.str("tool").isNullOrBlank() && replyShown(i.action.child("args")) && !profileChanged(i)
             else -> false
         }
+
+        private fun chatNames(i: ApprovalItem): List<String> = i.recipients.mapNotNull { (name, _) -> name?.takeIf { it.isNotBlank() } }
+
+        private fun isUnnamedChat(i: ApprovalItem): Boolean =
+            i.action.str("type") == "text" && !i.action.str("chatId").isNullOrBlank() && chatNames(i).isEmpty()
+
+        /** A mail reply or saved draft carries what will be sent in `args.approvedReply`: every part of it must be readable. */
+        private fun replyShown(args: JsonObject?): Boolean {
+            val raw = args?.get("approvedReply") ?: return true
+            val reply = raw as? JsonObject ?: return false
+            var people = 0
+            for (key in listOf("to", "cc", "bcc")) {
+                val list = (reply[key] ?: continue) as? JsonArray ?: return false
+                if (list.any { mailPerson(it) == null }) return false
+                people += list.size
+            }
+            val files = reply["files"]
+            if (files != null && (files !is JsonArray || files.any { fileName(it) == null })) return false
+            return people > 0 && reply.str("subject") != null && reply.str("body") != null
+        }
+
+        /** An address as plain text, or `{name, address}`. */
+        private fun mailPerson(e: JsonElement): String? {
+            if (e is JsonPrimitive) return e.contentOrNull?.takeIf { it.isNotBlank() }
+            val o = e as? JsonObject ?: return null
+            val address = (o.str("address") ?: o.str("email"))?.takeIf { it.isNotBlank() } ?: return null
+            return listOfNotNull(o.str("name")?.takeIf { it.isNotBlank() }, address).joinToString("\n")
+        }
+
+        private fun fileName(e: JsonElement): String? =
+            (e as? JsonObject).let { it.str("name") ?: it.str("filename") }?.takeIf { it.isNotBlank() }
+
+        private fun replyRows(reply: JsonObject): List<Pair<String, String>> {
+            val out = ArrayList<Pair<String, String>>()
+            listOf("to" to "To", "cc" to "Cc", "bcc" to "Bcc").forEach { (key, label) ->
+                (reply[key] as? JsonArray).orEmpty().forEach { out += label to (mailPerson(it) ?: plainValue(it)) }
+            }
+            out += "Subject" to reply.str("subject").orEmpty().ifEmpty { "No subject" }
+            out += "Text" to reply.str("body").orEmpty()
+            val files = (reply["files"] as? JsonArray).orEmpty()
+            if (files.isNotEmpty()) out += "Files" to files.joinToString("\n") { fileName(it) ?: plainValue(it) }
+            (reply.keys - REPLY_KNOWN).forEach { k -> out += plainKey(k) to plainValue(reply[k]) }
+            return out
+        }
+
+        /** Said by the rows above, or a hash that means nothing to a person. */
+        private val RECORDED_KNOWN = setOf("title", "source", "content", "profile")
+
+        /** Which email it is, as ids. The rows say it in words. */
+        private val MAIL_IDS = setOf("threadId", "draftId", "messageId")
+
+        private val REPLY_KNOWN = setOf("to", "cc", "bcc", "subject", "body", "files", "threadId", "draftId", "contentSha256")
 
         /** Who it goes to: the server's names, plus any address in the action that the names leave out. */
         fun addresses(i: ApprovalItem): List<Pair<String?, String>> {
@@ -211,10 +282,30 @@ data class Approval(
                 }
                 "app" -> {
                     a.child("account")?.let { acc -> out += "Account" to (acc.str("name") ?: acc.str("id").orEmpty()) }
-                    out += "App" to a.str("connectorId").orEmpty()
-                    out += "Does" to a.str("tool").orEmpty()
-                    i.recipients.filter { it.second.isNotBlank() }.forEach { (n, addr) -> out += "To" to listOfNotNull(n?.takeIf { it.isNotBlank() }, addr).joinToString("\n") }
-                    a.child("args").orEmpty().forEach { (k, v) -> out += plainKey(k) to plainValue(v) }
+                    val recorded = isRecorded(a)
+                    if (!recorded) out += "App" to a.str("connectorId").orEmpty()
+                    val args = a.child("args")
+                    val reply = args.child("approvedReply")
+                    out += "Does" to when {
+                        recorded -> "Recorded task: " + (args.str("title")?.takeIf { it.isNotBlank() } ?: a.str("tool").orEmpty())
+                        reply == null -> a.str("tool").orEmpty()
+                        reply.str("draftId") != null -> "Send a saved draft"
+                        else -> "Reply to an email"
+                    }
+                    if (reply != null) out += replyRows(reply)
+                    else i.recipients.filter { it.second.isNotBlank() }.forEach { (n, addr) -> out += "To" to listOfNotNull(n?.takeIf { it.isNotBlank() }, addr).joinToString("\n") }
+                    args.orEmpty().forEach { (k, v) ->
+                        // The reply's own rows already say these.
+                        val said = reply != null && (k == "approvedReply" || k in MAIL_IDS || v == reply["body"])
+                        val inWords = recorded && k in RECORDED_KNOWN
+                        if (!said && !inWords) out += plainKey(k) to plainValue(v)
+                    }
+                    if (recorded) profileNames(i).forEach { name ->
+                        out += "From your business profile" to plainKey(name) + ": " + when {
+                            i.profile == null -> "shown when that computer is on"
+                            else -> i.profile[name] ?: "changed since this was asked"
+                        }
+                    }
                     if (a["args"] != null && a["args"] !is JsonObject && a["args"] !is JsonNull) out += "Details" to plainValue(a["args"])
                 }
             }

@@ -9,6 +9,7 @@ struct AutomationEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var hub = AgentHubStore.shared
     @ObservedObject private var models = ModelStore.shared
+    @ObservedObject private var computers = RuntimeRelayStore.shared
     @State private var draft: FlowDefinition
     @State private var opened: FlowDefinition
     @State private var path: [String] = []
@@ -16,6 +17,10 @@ struct AutomationEditSheet: View {
     @State private var message: String?
     @State private var newer: FlowDefinition?
     @State private var saving = false
+    /// The computer this phone is connected to.
+    @State private var here: String?
+    @State private var address: AutomationFlowClient.Address?
+    @State private var makingAddress = false
     @State private var confirmLeave = false
     @State private var confirmDelete = false
 
@@ -36,7 +41,10 @@ struct AutomationEditSheet: View {
                     problem(nil, "name")
                 }
                 .listRowBackground(Color("FillNeutral"))
-                AutomationStartFields(draft: $draft, problem: problems.first { $0.stepId == nil && $0.field.hasPrefix("start") }?.message)
+                AutomationStartFields(draft: $draft, problem: problems.first { $0.stepId == nil && $0.field.hasPrefix("start") }?.message,
+                                      isHere: draft.runsOn == nil || draft.runsOn == here, isMoving: isMoving, isSaved: !isNew && draft == opened,
+                                      address: address, making: makingAddress) { Task { await makeAddress() } }
+                runsOn
                 Section("Brain for its steps") {
                     AutomationBrainPicker(brain: $draft.optionalText("brain"), none: "Your computer's default")
                 }
@@ -56,7 +64,7 @@ struct AutomationEditSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { if draft == opened { dismiss() } else { confirmLeave = true } }
+                    Button(!isNew && draft == opened ? "Close" : "Cancel") { if draft == opened { dismiss() } else { confirmLeave = true } }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if saving { ProgressView() } else {
@@ -81,6 +89,47 @@ struct AutomationEditSheet: View {
             hub.fetchAgentsIfNeeded()
             models.fetchModelsIfNeeded()
         }
+        .task {
+            await computers.refresh()
+            here = await AutomationFlowClient.computerInUse()
+        }
+        .task {
+            guard draft.start?.source == "webhook", !draft.needsAddress else { return }
+            do { address = try await AutomationFlowClient.shared.address(of: draft) } catch is CancellationError {} catch {
+                address = .init(task: draft, problem: AutomationItemsStore.message(error))
+            }
+        }
+    }
+
+    // MARK: Where it runs
+
+    /// A saved task that gets another computer.
+    private var isMoving: Bool { !isNew && opened.runsOn != nil && draft.runsOn != opened.runsOn }
+
+    @ViewBuilder
+    private var runsOn: some View {
+        let now = draft.runsOn ?? here ?? ""
+        let device = computers.devices.first { $0.id == now }
+        if !computers.devices.isEmpty || !now.isEmpty {
+            Section("Runs on") {
+                Picker("Computer", selection: Binding(get: { now }, set: { draft.fields["runsOn"] = $0.isEmpty ? .null : .string($0) })) {
+                    if now.isEmpty || (here == nil && opened.runsOn == nil) { Text("The connected computer").tag("") }
+                    if !now.isEmpty, device == nil { Text("A computer that isn't here").tag(now) }
+                    ForEach(computers.devices) { Text(Self.isUp($0) ? $0.displayName : "\($0.displayName) (off)").tag($0.id) }
+                }
+                if let device, !Self.isUp(device) { hint("That computer is off. The task can't run until it is on.") }
+                if isMoving { hint("It moves there about a minute after you save.") }
+                problem(nil, "runsOn")
+            }
+            .listRowBackground(Color("FillNeutral"))
+        }
+    }
+
+    /// A cloud computer that sleeps wakes up by itself.
+    private static func isUp(_ device: RelayRuntimeDevice) -> Bool { device.isOnline || device.isWakeable }
+
+    private func hint(_ words: String) -> some View {
+        Text(words).font(.footnote).foregroundColor(Color("TextSecondary"))
     }
 
     @ViewBuilder
@@ -99,7 +148,7 @@ struct AutomationEditSheet: View {
         } else if let message {
             Section {
                 Label(message, systemImage: "exclamationmark.circle")
-                ForEach(Array(problems.filter { $0.stepId == nil && $0.field != "name" && !$0.field.hasPrefix("start") }.enumerated()), id: \.offset) {
+                ForEach(Array(problems.filter { $0.stepId == nil && $0.field != "name" && $0.field != "runsOn" && !$0.field.hasPrefix("start") }.enumerated()), id: \.offset) {
                     Text($1.message)
                 }
             }
@@ -128,6 +177,13 @@ struct AutomationEditSheet: View {
                         } else {
                             Menu("Add a step after this") { kinds(after: step.id) }
                         }
+                        // The same kinds as on the web: a text or call has its "You say yes" step before it.
+                        if ["bot", "code", "app", "command"].contains(step.kind) {
+                            Button("Add a step beside it", systemImage: "square.split.2x1") {
+                                message = nil
+                                path.append(draft.addBeside(step.id))
+                            }
+                        }
                         if draft.canRemove(step.id) {
                             Button("Remove", systemImage: "trash", role: .destructive) { remove(step.id) }
                         }
@@ -151,12 +207,12 @@ struct AutomationEditSheet: View {
     private func row(_ step: FlowStep) -> some View {
         let known = FlowStep.names.first { $0.kind == step.kind }
         let found = problems.first { $0.stepId == step.id }
-        let check = step.branch.flatMap { branch in draft.step(branch.of).map { "If \($0.title): \(branch.is)" } }
+        let notes = notes(step)
         return HStack(spacing: 12) {
             Image(systemName: known?.icon ?? "questionmark.circle").frame(width: 24).foregroundColor(Color("TextSecondary"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(step.title).foregroundColor(Color("TextPrimary"))
-                if let check { Text(check).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                ForEach(notes, id: \.self) { Text($0).font(.footnote).foregroundColor(Color("TextSecondary")) }
                 if let found { Text(found.message).font(.footnote).foregroundColor(Theme.statusError) }
             }
             Spacer(minLength: 0)
@@ -166,11 +222,26 @@ struct AutomationEditSheet: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Where a step sits when it isn't simply after the one above it.
+    private func notes(_ step: FlowStep) -> [String] {
+        var out: [String] = []
+        if let branch = step.branch, let check = draft.step(branch.of) { out.append("If \(check.title): \(branch.is)") }
+        let before = step.after.compactMap { draft.step($0)?.title }
+        if before.count > 1 { out.append("After \(before.formatted(.list(type: .and)))") }
+        if draft.hasCompany(step.id) { out.append("At the same time") }
+        return out
+    }
+
     @ViewBuilder
     private func kinds(after id: String?, branch: String? = nil) -> some View {
         ForEach(FlowStep.names, id: \.kind) { kind in
-            // "Wait for all" joins side by side steps, which are laid out on the computer's canvas.
-            if kind.kind != "all" {
+            // A "Wait for all" comes with the two steps it waits for.
+            if kind.kind == "all" {
+                Button("Side by side", systemImage: "square.split.2x1") {
+                    message = nil
+                    path.append(draft.insertSideBySide(after: id, branch: branch))
+                }
+            } else {
                 Button(kind.name, systemImage: kind.icon) {
                     message = nil
                     path.append(draft.insert(kind.kind, after: id, branch: branch))
@@ -203,12 +274,28 @@ struct AutomationEditSheet: View {
         }
         saving = true
         message = nil
+        var ready = definition
+        // The address belongs to the computer it was made on. The next one makes its own.
+        if isMoving, ready.start?.source == "webhook", var start = ready.fields["start"]?.fields {
+            start["triggerId"] = nil
+            ready.fields["start"] = .object(start)
+        }
+        let placed = isNew || isMoving
         Task {
             defer { saving = false }
             do {
-                _ = try await store.save(definition)
+                let saved = try await store.save(ready)
                 Haptics.light()
-                dismiss()
+                if placed, let on = saved.runsOn, let here = await AutomationFlowClient.computerInUse(), on != here {
+                    let name = computers.devices.first { $0.id == on }?.displayName ?? "The other computer"
+                    store.notice = "Saved. \(name) picks it up in about a minute, and it shows here after that."
+                }
+                guard saved.needsAddress else { return dismiss() }
+                draft = saved
+                opened = saved
+                address = nil
+                path = []
+                await makeAddress()
             } catch FlowFailure.stale(let current) {
                 newer = current
                 path = []
@@ -221,6 +308,29 @@ struct AutomationEditSheet: View {
                 path = []
             }
         }
+    }
+
+    /// Making the webhook writes its id into the task, as a new version.
+    private func makeAddress() async {
+        guard !makingAddress else { return }
+        makingAddress = true
+        defer { makingAddress = false }
+        let secret = address?.secret
+        var made = await AutomationFlowClient.shared.makeAddress(for: opened)
+        made.secret = made.secret ?? secret
+        address = made
+        guard made.task.version != opened.version else { return }
+        if draft == opened {
+            draft = made.task
+        } else {
+            draft.fields["version"] = made.task.fields["version"]
+            if draft.start?.source == "webhook", var start = draft.fields["start"]?.fields {
+                start["triggerId"] = made.task.start?.triggerId.map(JSONValue.string)
+                draft.fields["start"] = .object(start)
+            }
+        }
+        opened = made.task
+        await store.load()
     }
 
     private func delete() {
@@ -280,8 +390,17 @@ struct AutomationBrainPicker: View {
 private struct AutomationStartFields: View {
     @Binding var draft: FlowDefinition
     let problem: String?
+    /// It runs on the connected computer, so what that one listens to counts.
+    let isHere: Bool
+    let isMoving: Bool
+    let isSaved: Bool
+    let address: AutomationFlowClient.Address?
+    let making: Bool
+    let makeAddress: () -> Void
 
     @Environment(\.openURL) private var openURL
+    /// What was filled in for each way to start, kept while another is tried.
+    @State private var tried: [String: [String: JSONValue]] = [:]
 
     /// iOS lets no app make an automation or fill in its action.
     private var setUpWords: String {
@@ -309,6 +428,11 @@ private struct AutomationStartFields: View {
 
     private func set(_ fields: [String: JSONValue]) { draft.fields["start"] = .object(fields) }
 
+    private func change(to key: String, _ fresh: [String: JSONValue]) {
+        tried[kind == "event" ? source : kind] = start
+        set(tried[key] ?? fresh)
+    }
+
     private func field(_ key: String) -> Binding<String> {
         Binding(get: { start[key]?.text ?? "" }, set: { value in
             var next = start
@@ -335,29 +459,35 @@ private struct AutomationStartFields: View {
     private func pick(_ next: String) {
         switch next {
         case "time":
-            set(["kind": .string("time"), "schedule": .object([
+            change(to: next, ["kind": .string("time"), "schedule": .object([
                 "type": .string("cron"), "expression": .string("0 9 * * 1-5"), "timezone": .string(TimeZone.current.identifier),
             ])])
-        case "event": set(["kind": .string("event"), "source": .string("allternit"), "event": .string("bot.needs_you")])
-        default: set(["kind": .string("ask")])
+        case "event": pickSource("allternit")
+        default: change(to: "ask", ["kind": .string("ask")])
         }
+    }
+
+    private func pickSource(_ next: String) {
+        var fresh: [String: JSONValue] = ["kind": .string("event"), "source": .string(next)]
+        switch next {
+        case "allternit": fresh["event"] = .string("bot.needs_you")
+        case "iphone": fresh["event"] = .string("alarm_stopped")
+        case "github": fresh.merge(["event": .string("issues.opened"), "repo": .string("")]) { $1 }
+        case "app": fresh.merge(["connectorId": .string(""), "event": .string("")]) { $1 }
+        default: break
+        }
+        change(to: next, fresh)
     }
 
     @ViewBuilder
     private var event: some View {
-        Picker("Where", selection: Binding(get: { source }, set: { next in
-            switch next {
-            case "iphone": set(["kind": .string("event"), "source": .string(next), "event": .string("alarm_stopped")])
-            case "github": set(["kind": .string("event"), "source": .string(next), "event": .string("issues.opened"), "repo": .string("")])
-            default: set(["kind": .string("event"), "source": .string("allternit"), "event": .string("bot.needs_you")])
-            }
-        })) {
+        Picker("Where", selection: Binding(get: { source }, set: pickSource)) {
             Text("In Allternit").tag("allternit")
+            Text("In another app").tag("app")
             Text("On my iPhone").tag("iphone")
             Text("On GitHub").tag("github")
-            if !["allternit", "iphone", "github"].contains(source) {
-                Text(source == "app" ? "In an app" : (source == "webhook" ? "A webhook" : "Something newer")).tag(source)
-            }
+            Text("A webhook").tag("webhook")
+            if !["allternit", "app", "iphone", "github", "webhook"].contains(source) { Text("Something newer").tag(source) }
         }
         switch source {
         case "allternit", "iphone":
@@ -380,8 +510,142 @@ private struct AutomationStartFields: View {
                 ForEach(Self.github, id: \.0) { Text($0.1).tag($0.0) }
             }
             if start["event"]?.text == "issues.labeled" { TextField("Which label", text: field("label")).textInputAutocapitalization(.never) }
+        case "app":
+            AutomationAppStartFields(connectorId: start["connectorId"]?.text ?? "", event: start["event"]?.text ?? "", isHere: isHere) { app, event in
+                set(["kind": .string("event"), "source": .string("app"), "connectorId": .string(app), "event": .string(event)])
+            }
+        case "webhook":
+            webhook
         default:
             hint("\(AutomationWords.start(draft.start)). Change its details on your computer.")
+        }
+    }
+
+    /// The task's own address. The computer it runs on makes it once the task is saved.
+    @ViewBuilder
+    private var webhook: some View {
+        if making {
+            HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Getting the address") }
+        } else if draft.needsAddress, !isSaved {
+            hint("It gets an address of its own. Save to get the address. Anything that can send a POST there starts this task.")
+        } else if isMoving {
+            hint("Its address belongs to the computer it runs on now. Saving makes a new one on the other computer. The old one won't start this task any more.")
+        } else if let url = address?.url, !url.isEmpty {
+            copied("Send a POST to this address", url)
+            if let secret = address?.secret { copied("Its secret, shown only now", secret) }
+        } else if let problem = address?.problem {
+            hint(draft.needsAddress ? "Saved, but its address isn't ready. \(problem)" : problem)
+            Button("Try again", action: makeAddress)
+        } else if address != nil || draft.needsAddress {
+            hint("No public address yet.")
+            Button("Make the address", action: makeAddress)
+        } else {
+            HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Getting the address") }
+        }
+    }
+
+    private func copied(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(value).font(.system(.footnote, design: .monospaced)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+            Button {
+                UIPasteboard.general.string = value
+                Haptics.light()
+            } label: {
+                Image(systemName: "doc.on.doc").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(Color("TextSecondary"))
+            .accessibilityLabel("Copy")
+        }
+    }
+
+    private func hint(_ words: String) -> some View {
+        Text(words).font(.footnote).foregroundColor(Color("TextSecondary"))
+    }
+}
+
+/// What happens in a connected app, from the event list the account has.
+private struct AutomationAppStartFields: View {
+    let connectorId: String
+    let event: String
+    let isHere: Bool
+    let put: (_ connectorId: String, _ event: String) -> Void
+
+    @State private var events: [AutomationFlowClient.AppEvent] = []
+    @State private var phase = "loading"
+    @State private var started = false
+    /// What the connected computer listens to, as "app event". Nil while unknown: then nothing is claimed.
+    @State private var heard: Set<String>?
+
+    private var apps: [String] {
+        let all = Set(events.flatMap(\.servers) + (connectorId.isEmpty ? [] : [connectorId]))
+        return all.filter { id in !["allternit", "github"].contains { id.lowercased().hasPrefix($0) } }.sorted { name($0) < name($1) }
+    }
+
+    private func name(_ id: String) -> String { McpEventsStore.label(id) }
+
+    private func title(_ event: AutomationFlowClient.AppEvent) -> String {
+        (event.title ?? "").isEmpty ? McpWatchStrip.eventTitle(event.name) : event.title ?? ""
+    }
+
+    var body: some View {
+        Group {
+            if phase == "loading", connectorId.isEmpty {
+                HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Loading your apps") }
+            } else if phase == "failed", connectorId.isEmpty {
+                hint("Couldn't load your apps.")
+                Button("Try again") { Task { await load() } }
+            } else if apps.isEmpty {
+                hint("No connected app sends events yet.")
+                NavigationLink("Connect an app") { ConnectionsSettingsView() }
+            } else {
+                let list = events.filter { $0.servers.contains(connectorId) }
+                Picker("App", selection: Binding(get: { connectorId }, set: { put($0, "") })) {
+                    if connectorId.isEmpty { Text("Pick an app").tag("") }
+                    ForEach(apps, id: \.self) { Text(name($0)).tag($0) }
+                }
+                if !connectorId.isEmpty {
+                    Picker("What", selection: Binding(get: { event }, set: { put(connectorId, $0) })) {
+                        if event.isEmpty { Text("Pick what happens").tag("") } else if !list.contains(where: { $0.name == event }) {
+                            Text(McpWatchStrip.eventTitle(event)).tag(event)
+                        }
+                        ForEach(list, id: \.name) { Text(title($0)).tag($0.name) }
+                    }
+                }
+                if phase == "failed" {
+                    hint("Couldn't load your apps.")
+                    Button("Try again") { Task { await load() } }
+                }
+                if isHere, let heard, !event.isEmpty, !heard.contains("\(connectorId) \(event)") {
+                    hint("This computer isn't listening for this yet, so it won't start the task. Turn the event on for \(name(connectorId)) first.")
+                    NavigationLink("Open Connections") { ConnectionsSettingsView() }
+                }
+            }
+        }
+        // A Form puts this on every row, and rows come and go while it loads.
+        .onAppear {
+            guard !started else { return }
+            started = true
+            Task { await load() }
+        }
+    }
+
+    private func load() async {
+        phase = "loading"
+        do {
+            events = try await AutomationFlowClient.shared.appEvents()
+            phase = "ready"
+        } catch is CancellationError {
+            return
+        } catch {
+            phase = "failed"
+        }
+        if let overview = try? await McpServersClient.shared.eventsOverview() {
+            heard = Set(overview.subscriptions.filter { $0.status == "active" }.map { "\($0.connectorId) \($0.name)" })
         }
     }
 

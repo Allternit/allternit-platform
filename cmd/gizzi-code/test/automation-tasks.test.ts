@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import path from "node:path"
 import { COMMANDS } from "../src/cli/commands/registry"
+import { Instance } from "../src/runtime/context/project/instance"
 import { AutomationTasks } from "../src/runtime/primitives/automation-tasks"
-import { reviewBlocked, reviewLines, taskApprovalOf } from "../src/runtime/services/api/automation-review"
+import { GrepTool, isEnvFile } from "../src/runtime/tools/builtins/grep"
+import { PermissionNext } from "../src/runtime/tools/guard/permission/next"
+import { tmpdir } from "./fixture/fixture"
+import { answered, approvalLink, approveBlocked, reviewBlocked, reviewLines, taskApprovalOf, waitForAnswer } from "../src/runtime/services/api/automation-review"
 import { answerReadyApprove } from "../src/runtime/services/api/inbox-ready"
 import type { Approval } from "../src/runtime/services/api/automations"
 
@@ -39,6 +43,69 @@ describe("a review in the terminal", () => {
     const said = structuredClone(approval)
     said.items[0]!.action.body = "ok\u001b[2K\u202egnp"
     expect(reviewLines(said).join("\n")).toContain("ok<U+001B>[2K<U+202E>gnp")
+  })
+
+  test("a chat without a name can be turned down but not approved", async () => {
+    const chat = structuredClone(await fixture("approval-text-3.json"))
+    chat.items[0]!.action.chatId = "chat-77"
+    delete chat.items[0]!.action.to
+    chat.items[0]!.display.recipients = [{ address: "chat-77" }]
+    expect(reviewBlocked(chat)).toBeNull()
+    expect(approveBlocked(chat)).toContain("has no name")
+    chat.items[0]!.display.recipients = [{ name: "Sam", address: "chat-77" }]
+    expect(approveBlocked(chat)).toBeNull()
+  })
+
+  test("a recorded task shows the profile values, never hashes, and a changed one takes no yes", async () => {
+    const approval = structuredClone(await fixture("approval-text-3.json"))
+    const args = { title: "File the report", profile: { ein: "hmac-sha256:aaa" }, content: "sha256:bbb" }
+    const item = { ...approval.items[0]!, kind: "app", display: {} as any, action: { type: "app", connectorId: "replay", tool: "sk_1", args } }
+    approval.items = [item]
+    const seen = () => reviewLines(approval).join("\n")
+    expect(seen()).toContain("recorded task: File the report")
+    expect(seen()).toContain("when the computer that runs this is on")
+    expect(approveBlocked(approval)).toBeNull()
+    item.display = { profile: [{ name: "ein", value: "12-3456789" }] }
+    expect(seen()).toContain("ein: 12-3456789")
+    expect(seen()).not.toContain("sha256")
+    expect(approveBlocked(approval)).toBeNull()
+    item.display = { profile: [{ name: "ein" }] }
+    expect(seen()).toContain("ein: changed since this was asked")
+    expect(approveBlocked(approval)).not.toBeNull()
+  })
+
+  test("an email reply shows who gets it and what it says, and a missing part takes no yes", async () => {
+    const approval = structuredClone(await fixture("approval-text-3.json"))
+    const approvedReply = {
+      to: [{ address: "sam@example.com", name: "Sam" }],
+      cc: [],
+      bcc: [{ address: "boss@example.com" }],
+      subject: "Re: invoice",
+      body: "Paid today.\nThanks",
+      files: [{ name: "receipt.pdf", sha256: "abc123" }],
+      threadId: "th_9",
+      contentSha256: "def456",
+      replyTo: "other@example.com",
+    }
+    approval.items = [{ ...approval.items[0]!, kind: "app", display: {}, action: { type: "app", tool: "reply_to_thread", args: { approvedReply, threadId: "th_9" } } }]
+    const shown = reviewLines(approval).join("\n")
+    for (const said of ["Sam <sam@example.com>", "boss@example.com", "Re: invoice", "Paid today.\nThanks", "receipt.pdf", "other@example.com"]) expect(shown).toContain(said)
+    for (const id of ["th_9", "def456", "abc123"]) expect(shown).not.toContain(id)
+    expect(approveBlocked(approval)).toBeNull()
+    delete (approvedReply as Partial<typeof approvedReply>).body
+    expect(approveBlocked(approval)).not.toBeNull()
+    expect(reviewLines(approval).join("\n")).not.toContain("def456")
+  })
+
+  test("the browser link names the approval and nothing in it", () => {
+    expect(approvalLink("apv_1")).toBe("https://ai.allternit.com/?allternit_approval=apv_1")
+  })
+
+  test("waiting reports the answer, also after a look that failed, and says when there is none", async () => {
+    const looks = [() => Promise.reject(new Error("offline")), async () => [{ id: "apv_1", state: "sent_back" }]]
+    expect(await waitForAnswer("apv_1", () => looks.shift()!(), { everyMs: 1 })).toBe("sent_back")
+    expect(await waitForAnswer("apv_1", async () => [{ id: "apv_1", state: "pending" }], { everyMs: 1, forMs: 5 })).toBeNull()
+    expect(answered({ state: "pending", expiresAt: "2020-01-01T00:00:00Z" })).toBe("expired")
   })
 
   test("only a task's inbox row opens it", () => {
@@ -88,6 +155,55 @@ describe("the automation tool on tasks", () => {
     // A terminal the engine doesn't know: its own id would be refused.
     await AutomationTasks.send({ action: "start_task", task: "atm_chaseinv01" }, { sessionID: "0b8f8a52-6a7e-4a2e-9a55-0d6f3a7c1b11", callID: "c1", fromAutomation: false })
     expect(seen[1]!.get("x-allternit-session-id")).toBeNull()
+  })
+})
+
+describe("grep and .env files", () => {
+  const search = (directory: string, target: string | undefined, rules: Record<string, unknown> = {}) =>
+    Instance.provide({
+      directory,
+      fn: async () => {
+        const tool = await GrepTool.init()
+        const set = PermissionNext.fromConfig(rules as any)
+        const ctx = {
+          sessionID: "ses_grep",
+          messageID: "msg_grep",
+          agent: "build",
+          abort: new AbortController().signal,
+          messages: [],
+          metadata: () => {},
+          ask: async (req: { permission: string; patterns: string[] }) => {
+            if (req.permission === "read" && PermissionNext.evaluate("read", req.patterns[0]!, set).action === "deny") {
+              throw new PermissionNext.DeniedError(set)
+            }
+          },
+        }
+        return (await tool.execute({ pattern: "TOKEN", path: target }, ctx as any)).output
+      },
+    })
+  const files = async (dir: string) => {
+    await Bun.write(path.join(dir, ".env"), "API_TOKEN=hunter2-very-secret\n")
+    await Bun.write(path.join(dir, ".env.example"), "API_TOKEN=put-yours-here\n")
+  }
+
+  test("a folder search leaves .env out, and a denied one can't be named", async () => {
+    await using tmp = await tmpdir({ init: files })
+    const all = await search(tmp.path, undefined)
+    expect(all).toContain(".env.example")
+    expect(all).not.toContain("hunter2")
+    await expect(search(tmp.path, path.join(tmp.path, ".env"), { read: { "*": "allow", "*.env": "deny" } })).rejects.toThrow()
+  })
+
+  test("a named .env that read may open shows names, never values", async () => {
+    await using tmp = await tmpdir({ init: files })
+    const one = await search(tmp.path, path.join(tmp.path, ".env"))
+    expect(one).toContain("API_TOKEN")
+    expect(one).not.toContain("hunter2")
+  })
+
+  test("which files count", () => {
+    for (const name of [".env", "prod.env", ".env.local"]) expect(isEnvFile(`/a/${name}`)).toBe(true)
+    for (const name of [".env.example", ".env.sample", "next.env.d.ts", "env.ts"]) expect(isEnvFile(`/a/${name}`)).toBe(false)
   })
 })
 

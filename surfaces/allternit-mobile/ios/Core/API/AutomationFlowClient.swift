@@ -92,8 +92,59 @@ final class AutomationFlowClient: Sendable {
     }
 
     /// Sends the version it read; a newer one on the server is `stale_version`.
+    ///
+    /// A computer writes only its own tasks. One that runs on another computer,
+    /// or is moved to or from one, is saved in the account with the person's own
+    /// session, and the computers take it over from there.
     @discardableResult
     func save(_ definition: FlowDefinition, _ place: Place) async throws -> FlowDefinition {
+        guard place == .computer else { return try await put(definition, place) }
+        let stored = try await storedHere(definition.id)
+        guard await Self.isElsewhere(definition.runsOn, stored?.runsOn) else { return try await put(definition, place) }
+        return try await put(try await inAccount(definition, stored), .account)
+    }
+
+    /// The connected computer's copy. Nil when it has none.
+    private func storedHere(_ id: String) async throws -> FlowDefinition? {
+        do { return try await flow(id, .computer) } catch FlowFailure.refused(code: "not_found", _) { return nil }
+    }
+
+    /// Whether one of these computers is not the one `.computer` calls reach.
+    /// When that one can't be told, a move still is.
+    private static func isElsewhere(_ owners: String?...) async -> Bool {
+        let named = Set(owners.compactMap { $0 }.filter { !$0.isEmpty })
+        guard let here = await computerInUse() else { return named.count > 1 }
+        return named.contains { $0 != here }
+    }
+
+    /// The id of the computer `.computer` calls reach. Nil when it can't be told.
+    @MainActor
+    static func computerInUse() async -> String? {
+        if EnvironmentStore.shared.environment == .cloud { return EnvironmentStore.shared.pairedRuntimeId }
+        guard AppConfig.apiBaseURL.host == AppConfig.cloudAPIBaseURL.host else { return nil }
+        return await RuntimeRelayStore.shared.resolveActiveRuntimeId()
+    }
+
+    /// The same edit with the account's version number: each side counts its own.
+    private func inAccount(_ mine: FlowDefinition, _ stored: FlowDefinition?) async throws -> FlowDefinition {
+        let kept: FlowDefinition
+        do { kept = try await flow(mine.id, .account) } catch FlowFailure.refused(code: "not_found", _) {
+            throw FlowFailure.refused(code: "not_found", message: "This task isn't in your account yet. Try again in a minute.")
+        }
+        if let stored, stored.version == mine.version {
+            // It was read on the computer: that copy has to be the account's too.
+            guard stored.isSame(as: kept) else {
+                throw FlowFailure.refused(code: "syncing", message: "The last change to this task is still on its way to your account. Try again in a minute.")
+            }
+        } else if mine.version != kept.version {
+            throw FlowFailure.stale(kept)
+        }
+        var next = mine
+        next.fields["version"] = kept.fields["version"]
+        return next
+    }
+
+    private func put(_ definition: FlowDefinition, _ place: Place) async throws -> FlowDefinition {
         struct Body: Codable { let definition: FlowDefinition }
         let data = try await send(place, "PUT", "\(Self.root(place))/\(settingsPathSegment(definition.id))",
                                   body: try JSONEncoder().encode(Body(definition: definition)))
@@ -202,14 +253,98 @@ final class AutomationFlowClient: Sendable {
 
     // MARK: Creating and removing
 
-    func create(_ definition: FlowDefinition, _ place: Place) async throws -> FlowDefinition {
+    /// A task for another computer is made in the account.
+    func create(_ definition: FlowDefinition, _ asked: Place) async throws -> FlowDefinition {
         struct Body: Codable { let definition: FlowDefinition }
+        let elsewhere = await Self.isElsewhere(definition.runsOn)
+        let place = elsewhere ? .account : asked
         let data = try await send(place, "POST", Self.root(place), body: try JSONEncoder().encode(Body(definition: definition)))
         return try Self.decode(Body.self, data).definition
     }
 
-    func delete(_ id: String, version: Int, _ place: Place) async throws {
+    func delete(_ id: String, version: Int, _ asked: Place) async throws {
+        var place = asked, version = version
+        if asked == .computer, let stored = try await storedHere(id), await Self.isElsewhere(stored.runsOn) {
+            var mine = stored
+            mine.fields["version"] = .number(Double(version))
+            version = try await inAccount(mine, stored).version
+            place = .account
+        }
         _ = try await send(place, "DELETE", "\(Self.root(place))/\(settingsPathSegment(id))?version=\(version)")
+    }
+
+    // MARK: Starts
+
+    /// What a connected app can report, from the account's list.
+    struct AppEvent: Decodable, Equatable, Sendable {
+        let name: String
+        let title: String?
+        let servers: [String]
+    }
+
+    func appEvents() async throws -> [AppEvent] {
+        struct Body: Decodable { let events: LossyList<AppEvent> }
+        let body: Body = try await read(.account, "events/catalog")
+        return body.events.values
+    }
+
+    /// A webhook start's address.
+    struct Address: Equatable, Sendable {
+        /// The task as it is after its webhook was made: a new version.
+        var task: FlowDefinition
+        var url: String?
+        /// Given once, when the webhook is made.
+        var secret: String?
+        /// Why there is no address yet.
+        var problem: String?
+    }
+
+    /// The address a task has. It lives on the computer the task runs on.
+    func address(of task: FlowDefinition) async throws -> Address {
+        let trigger = try await trigger(task.start?.triggerId ?? "", on: task.runsOn)
+        return Address(task: task, url: trigger.publicUrl)
+    }
+
+    /// Makes what is missing of a saved task's webhook and public address. It
+    /// can be called again: what was made before a failure is used.
+    func makeAddress(for task: FlowDefinition) async -> Address {
+        var made = Address(task: task)
+        do {
+            let path = "automation/flows/\(settingsPathSegment(task.id))"
+            struct Body: Decodable { let definition: FlowDefinition }
+            let on = task.runsOn
+            made.task = try Self.decode(Body.self, try await send(.computer, "GET", path, on: on)).definition
+            let hook: WebhookTrigger
+            if made.task.needsAddress {
+                let body = try JSONEncoder().encode(["name": task.name, "automation_id": task.id])
+                let created = try Self.decode(WebhookTriggerCreated.self, try await send(.computer, "POST", "webhook-triggers", body: body, on: on))
+                made.secret = created.secret
+                hook = created.trigger
+                made.task = try Self.decode(Body.self, try await send(.computer, "GET", path, on: on)).definition
+            } else {
+                hook = try await trigger(made.task.start?.triggerId ?? "", on: on)
+            }
+            if let url = hook.publicUrl, !url.isEmpty {
+                made.url = url
+                return made
+            }
+            let here = await Self.computerInUse()
+            guard let runtime = on ?? here else { throw FlowFailure.noComputer }
+            struct Route: Codable { let id: String; let url: String }
+            let ask = try JSONEncoder().encode(["runtimeId": runtime, "provider": "webhook_trigger", "label": task.name, "botId": ""])
+            let route = try Self.decode(Route.self, try await send(.account, "POST", "channel-inbound-routes", body: ask))
+            let change = try JSONEncoder().encode(UpdateWebhookTriggerBody(routeId: route.id, publicUrl: route.url))
+            _ = try await send(.computer, "PATCH", "webhook-triggers/\(settingsPathSegment(hook.id))", body: change, on: on)
+            made.url = route.url
+        } catch {
+            made.problem = (error as? FlowFailure)?.message ?? CalmCopy.fallback
+        }
+        return made
+    }
+
+    private func trigger(_ id: String, on runtimeId: String?) async throws -> WebhookTrigger {
+        struct Body: Decodable { let trigger: WebhookTrigger }
+        return try Self.decode(Body.self, try await send(.computer, "GET", "webhook-triggers/\(settingsPathSegment(id))", on: runtimeId)).trigger
     }
 
     // MARK: Live events (section 11)
@@ -297,7 +432,11 @@ final class AutomationFlowClient: Sendable {
         try Self.decode(T.self, try await send(place, "GET", path))
     }
 
-    private func send(_ place: Place, _ method: String, _ path: String, body: Data? = nil, key: String? = nil) async throws -> Data {
+    /// `on`: a computer other than the connected one, reached through the account's relay.
+    private func send(_ place: Place, _ method: String, _ path: String, body: Data? = nil, key: String? = nil,
+                      on runtimeId: String? = nil) async throws -> Data {
+        var other: String?
+        if place == .computer, let runtimeId, let here = await Self.computerInUse(), here != runtimeId { other = runtimeId }
         let data: Data, response: URLResponse
         do {
             var request: URLRequest
@@ -316,14 +455,18 @@ final class AutomationFlowClient: Sendable {
             request.httpBody = body
             if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
             if let key { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
-            (data, response) = try await (place == .computer ? APIClient.shared.send(request) : URLSession.shared.data(for: request))
+            if let other {
+                (data, response) = try await RuntimeRelayClient.shared.send(request, runtimeId: other)
+            } else {
+                (data, response) = try await (place == .computer ? APIClient.shared.send(request) : URLSession.shared.data(for: request))
+            }
         } catch let failure as FlowFailure {
             throw failure
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
-        } catch let error as RuntimeRelayError where error == .noComputer {
+        } catch let error as RuntimeRelayError where error == .noComputer || (error == .unreachable && other != nil) {
             throw FlowFailure.noComputer
         } catch APIError.httpError(503, _) {
             // `APIRoute.unavailable`: nothing was sent.
@@ -339,6 +482,14 @@ final class AutomationFlowClient: Sendable {
         throw Self.failure(status: http.statusCode, data: data)
     }
 
+    /// For an answer that came without its own words.
+    private static let words = [
+        "needs_person": "This task runs on another computer. Change it yourself in the Allternit app.",
+        "recipient_unnamed": "Only your phone can say who this chat is with. Open Allternit on it, then review this again.",
+        "phone_not_chosen": "Several phones are connected, and this skill doesn't say which one it is for. Connect only that phone, or save the skill again from a run on it.",
+        "web_with_outside_data": FlowDefinition.webIsOff,
+    ]
+
     /// The error envelope is `{error: {code, message}}`; the relay's own
     /// answers are `{error: "runtime_offline"}`.
     static func failure(status: Int, data: Data) -> FlowFailure {
@@ -347,7 +498,7 @@ final class AutomationFlowClient: Sendable {
         let relay = object?["error"] as? String ?? ""
         let code = nested?["code"] as? String
         if relay.hasPrefix("runtime_") || code == "computer_offline" || code == "compute_required" { return .noComputer }
-        let message = nested?["message"] as? String ?? statusSentence(status) ?? CalmCopy.fallback
+        let message = nested?["message"] as? String ?? code.flatMap { words[$0] } ?? statusSentence(status) ?? CalmCopy.fallback
         guard let code else {
             if status == 404 || status == 405 { return .oldVersion }
             return status >= 500 ? .lostAnswer(message) : .refused(code: status == 401 ? "unauthorized" : "", message: message)

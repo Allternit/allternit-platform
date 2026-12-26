@@ -780,7 +780,7 @@ fn every_reply_action_is_resolved_and_carries_the_approved_reply() {
         assert_eq!(classify(service, "resolve_reply", &Value::Null, None), Class::Read, "{service}");
     }
     let reply = reply_to("cleo@example.invalid", "m1");
-    let permit = Permit { alias: "a".into(), spent: vec![], reply: Some(reply.clone()) };
+    let permit = Permit { alias: "a".into(), timeout: FILE_CALL_TIMEOUT, send: true, spent: vec![], reply: Some(reply.clone()) };
     let mut wrapped = json!({ "params": { "name": "execute_action", "arguments": { "actionId": "gmail.reply_email", "input": { "body": "Yes" } } } });
     permit.pin_mcp(&mut wrapped);
     assert_eq!(wrapped["params"]["arguments"]["input"], json!({ "body": "Yes", "approvedReply": reply }));

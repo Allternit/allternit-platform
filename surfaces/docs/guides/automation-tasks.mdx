@@ -32,7 +32,7 @@ Each task or workflow has one start. You can also run any of them by hand.
 
 ### On a time
 
-Once, every day, on weekdays, on the days you pick, every month, or every few hours. Times use the timezone saved with the task.
+Once, every day, on weekdays, on the days you pick, every month, or every few hours. The longest gap is 366 days. Times use the timezone saved with the task.
 
 If the computer was asleep or off when runs were due, one run stands for all of them and you get a notice. A one-time task that is more than 12 hours late does not run.
 
@@ -46,7 +46,11 @@ If the computer was asleep or off when runs were due, one run stands for all of 
 | Webhook | A request sent to the task's own address |
 | Your iPhone | An alarm stops, you arrive, you leave, a Focus turns on, a message arrives, you open an app, you tap an NFC tag, CarPlay connects, your iPhone starts charging |
 
-The same event delivered twice starts one run. While all bots are paused, times and events pass by.
+The same event delivered twice starts one run.
+
+**Webhooks with no id and no time.** Some services send a message with no id and no signed time. Allternit can only compare what is in it. The same message starts the task once in 24 hours. After that, the same message starts it again. This also means someone who copied one of those messages could send it again a day later. Sends inside the task still wait for your yes.
+
+While all bots are paused, times and events pass by.
 
 **iPhone starts** need one setup step. In Apple's Shortcuts app, make a personal automation for the event you want and add Allternit's **Run a Task or Workflow** action. Allternit cannot create that automation or see it.
 
@@ -58,7 +62,7 @@ Choose **Run now**, ask Siri or use Shortcuts with **Run a Task or Workflow**, o
 
 | Step | What it does |
 | --- | --- |
-| A bot | Your bot does what you write. It can read from your apps but cannot send or change anything there |
+| A bot | Your bot does what you write. It can use [the web or your apps](#the-web-or-your-apps), not both. It cannot send or change anything in your apps |
 | Change code | A bot works on code on your computer |
 | An app | Does one thing in a connected app, once or for each item in a list |
 | A command | Runs a command on your computer |
@@ -75,7 +79,22 @@ Choose **Run now**, ask Siri or use Shortcuts with **Run a Task or Workflow**, o
 
 A step can use what an earlier step produced, such as each customer's name in each text. A command cannot have results typed into it. It gets them as environment values.
 
-A bot, a plan or a code step can read from your apps but cannot send. Sending belongs in text, call and app steps. A command or code step can do what your own shell can do, including reaching the network. Allternit does not ask before a command runs. Your yes covers app, text, call and iPhone steps.
+A bot, a plan or a code step cannot send. Sending belongs in text, call and app steps. A command or code step can do what your own shell can do, including reaching the network. Allternit does not ask before a command runs. Your yes covers app, text, call and iPhone steps.
+
+### The web or your apps
+
+A bot, plan or code step has a choice called **This step can use**:
+
+- **The web:** it can search and open web pages. It cannot look in your apps.
+- **Your apps:** it can read your mail, calendar, files and other connected apps. It cannot open web pages.
+
+A step never gets both. A web page or a message can hold hidden instructions. With both, those instructions could send your private information out to a web address.
+
+A step that works from something other people wrote can't open web pages. That includes what started the task, what an app or a call brought back, and what another step found in your apps. The app says: "This step reads outside data, so it can't open web pages. Do the research in a step before it." So do the research in one step, then use what it found in the next one.
+
+When a step could not use one of the two, the run says so: "Web was off for this step." or "Your apps were off for this step." If you make a choice yourself, check that it fits what you asked for.
+
+Bot, plan and code steps also cannot read or search `.env` files, where programs keep passwords and keys.
 
 **If a step does not work** you choose: stop, ask you, or try again up to 10 times. A step can also send the work back to an earlier step, such as running the fix again until the tests pass. Texts, calls and anything that writes are never tried again by themselves. Most steps stop after 30 minutes unless you set a longer time. Steps that wait on people or phones have a day.
 
@@ -84,6 +103,8 @@ A bot, a plan or a code step can read from your apps but cannot send. Sending be
 From your bot's number, a person must have texted or called that number first, a reply of STOP is final, and the number must be registered for US texts. Consent and STOP are checked before you are asked, and again when the text goes.
 
 **From your iPhone** works with chats you shared and with any number you type. It asks for a yes every time, and each approved text goes out once. It needs Messages turned on on the iPhone: **Settings, Device Access, Messages**. Without the **Allternit Send Texts** shortcut, each approved text opens on your iPhone and you tap Send there too. See [how to set both up](/guides/iphone-native-bridge#text-from-a-task). Each text can be 4,000 characters, with at most 5 texts per conversation per hour. A text step reaches at most 50 items from a list, or 25 numbers you type.
+
+**Texting a chat.** To approve a text to a chat, open Allternit on your iPhone first. The review has to show the chat's name, and only your iPhone knows it. Without the name you cannot say yes. **Don't send** and **Send back** still work. If your computer is off, a text to a chat cannot be approved until it is back.
 
 **From your Android phone** works with numbers you type, not with chats. It needs two apps on the phone: the native Allternit app, with Messages turned on, and the helper app from allternit.com/android, [linked to your computer](/guides/phone-link). The app from Google Play cannot do it alone. If the helper is not connected, the step waits and shows your phone as offline. Later steps can use replies only from people the task texted, and only replies that came in after its text.
 
@@ -99,7 +120,11 @@ Texting, emailing and calling are not iPhone actions. Use a text, call or app st
 
 ### Teach recordings
 
-A Teach recording plays in the Allternit Desktop window, so Allternit Desktop must be open. Otherwise the step waits and says "Open Allternit Desktop". An unsafe step always asks you, even if the recording was set to run unsafe steps without asking.
+A Teach recording plays in the Allternit Desktop window, so Allternit Desktop must be open. Otherwise the step waits and says "Open Allternit Desktop". It plays in the background and your view does not change. A notice tells you it is playing. **Show** floats the live page over what you are doing.
+
+If a recording types your saved details, your yes covers those details. If one of them changes after your yes, you are asked again. The review shows you those details on your computer's word at that moment, and they are not saved with the review.
+
+A phone skill uses your phone when only one is paired; with more than one, a skill that names no phone cannot run until one is chosen. An unsafe step always asks you, even if the recording was set to run unsafe steps without asking.
 
 ## Brains and plans
 
@@ -121,13 +146,15 @@ Anything that sends a text, makes a call, sends an email or posts asks you every
 
 Adding a text or call step adds its **You say yes** step for you.
 
-**The review screen** shows everything in full: every recipient and every text. For a call it shows who, why, the longest length, and "up to 2 tries" when set. For an email, post or app action it shows exactly what will be done and from which account. One yes covers the whole set on that screen. You can:
+**The review screen** shows everything in full: every recipient and every text. For a call it shows who, why, the longest length, and "up to 2 tries" when set. For an email, post or app action it shows exactly what will be done and from which account. For a reply or a saved draft it shows who it goes to, including copies, the subject, the whole message and the names of any files. If the draft or the conversation changes after your yes, it does not go out and you review it again. If Allternit cannot read the draft or the conversation, the step is refused. One yes covers the whole set on that screen. You can:
 
 - approve,
 - choose **Don't send**, which stops the run,
 - **Send back** with a note, when the workflow has a step to send it back to. You are asked again with the new version.
 
 You approve only on this screen, signed in as yourself. A notification, widget, Siri, shortcut, list row, chat reply, bot or API key cannot approve.
+
+**From the terminal.** `gizzi automations review` opens the review in your browser. You read it and answer there, and the terminal shows what you chose. See [Automation Tasks in Gizzi Code](/cli/automations#approving).
 
 **A yes lasts 24 hours.** This includes the time your computer is off. If it comes back within 24 hours of your yes, the text or call still goes out. After that it expires and you are asked again. The screen says this before you tap.
 
@@ -165,6 +192,8 @@ Each task has a daily run limit, 20 unless you change it, up to 500.
 
 Each task runs on one computer, shown under **Runs on**. It runs only while that computer is awake and online. A cloud computer stays on for you.
 
+One of your computers cannot change a task that runs on another one. If it tries, the change stays on that computer and you get a notice. Make the change in the app, signed in as yourself.
+
 With **no computer connected** you can create and edit tasks, turn them on or off, read recent runs and answer approvals. They start when a computer connects. Making steps from words and running now need the computer.
 
 **After you pair a computer again,** it counts as a new computer. Your tasks that ran on it do not start until you open each one and choose a computer. Allternit cannot tell whether the old one is still running, so it does not move them for you. Runs already going finish. A yes given for the old pairing is refused.
@@ -178,11 +207,19 @@ With **no computer connected** you can create and edit tasks, turn them on or of
 | Desktop | Everything, including replaying Teach recordings |
 | ai.allternit.com | The same, except recordings replay on your computer |
 | Phone web and m.allternit.com | List, calendar, edit, run and approve |
-| iPhone | List, calendar, edit, run and approve on the Automation Tasks screen, plus Siri, Shortcuts and iPhone starts |
+| iPhone | List, calendar, edit, run and approve on the Automation Tasks screen, plus Siri, Shortcuts and iPhone starts. You can set app and webhook starts, pick the computer a task runs on and put steps side by side |
 | Android | List, calendar, edit, run and approve. Texts from your own number need the paired helper app too. No Siri or Shortcuts actions |
-| Gizzi Code | [`gizzi automations`](/cli/automations) to list, show, run and stop tasks and see runs, and `/automations` in a session. It tells you when a task waits for your yes; approve it in the Allternit app |
+| Gizzi Code | [`gizzi automations`](/cli/automations) to list, show, run and stop tasks and see runs, and `/automations` in a session. It tells you when a task waits for your yes and opens the review in your browser |
 
 If your computer runs an older Allternit, the apps say **Update Allternit on your computer** and keep showing your routines, loops and goals.
+
+## API keys
+
+An API key can list your tasks, start one and read its runs. It cannot:
+
+- create, change or delete a task, routine, loop or goal,
+- approve anything,
+- open a terminal on your computer, or type into a session's window.
 
 ## Limits
 

@@ -12,8 +12,11 @@ import {
   type Approval, type ApprovalSummary, type TaskItem,
 } from '@/runtime/services/api/automations'
 import {
-  CANT_PROVE, needsYouLine, oneLine, reviewBlocked, reviewLines, runLine, stateWord, stepLines, taskLine,
+  approvalLink, approveBlocked, CANT_PROVE, needsYouLine, oneLine, outcomeLine, ANSWER_THERE, reviewBlocked, reviewLines, runLine,
+  stateWord, stepLines, taskLine, waitForAnswer,
 } from '@/runtime/services/api/automation-review'
+import { approvalStates } from '@/cli/commands/automations'
+import { openBrowser } from '../../utils/browser'
 import { useLoaded, WorkPane } from '../work/WorkPane'
 
 /** This session, when the engine knows it: a run's session can't start or stop anything. */
@@ -28,6 +31,9 @@ export function TaskReview({ id, onClose }: { id: string; onClose: (notice?: str
   const { columns, rows } = useTerminalSize()
   const [approval, setApproval] = useState<Approval>()
   const [failure, setFailure] = useState<string>()
+  // Set when this terminal isn't the person: they answer in the browser, and this waits.
+  const [link, setLink] = useState<string>()
+  const [waited, setWaited] = useState<string>()
   const [top, setTop] = useState(0)
   const [read, setRead] = useState(false)
   const [note, setNote] = useState<string>()
@@ -37,9 +43,21 @@ export function TaskReview({ id, onClose }: { id: string; onClose: (notice?: str
     setApproval(undefined)
     setTop(0)
     setRead(false)
-    reviewApproval(id).then(setApproval, e => setFailure(e instanceof TasksError && e.code === 'forbidden_caller' ? CANT_PROVE : said(e)))
+    reviewApproval(id).then(setApproval, e => {
+      if (e instanceof TasksError && e.code === 'forbidden_caller') setLink(approvalLink(id))
+      else setFailure(said(e))
+    })
   }, [id])
   useEffect(open, [open])
+  useEffect(() => {
+    if (!link) return
+    const stop = new AbortController()
+    void openBrowser(link)
+    void waitForAnswer(id, approvalStates, { signal: stop.signal }).then(state => {
+      if (!stop.signal.aborted) setWaited(outcomeLine(state))
+    })
+    return () => stop.abort()
+  }, [id, link])
 
   const lines = useMemo(
     () => (approval ? reviewLines(approval).flatMap(l => wrapAnsi(l, Math.max(20, columns - 4), { hard: true, trim: false }).split('\n')) : []),
@@ -49,6 +67,7 @@ export function TaskReview({ id, onClose }: { id: string; onClose: (notice?: str
   const last = Math.max(0, lines.length - page)
   const at = Math.min(top, last)
   const blocked = approval ? reviewBlocked(approval) : null
+  const noYes = approval && !blocked ? approveBlocked(approval) : null
   // A narrower window makes more lines: what was read before stays read, the text is the same.
   useEffect(() => {
     if (approval && at >= last) setRead(true)
@@ -83,17 +102,26 @@ export function TaskReview({ id, onClose }: { id: string; onClose: (notice?: str
     if (input === ' ' || key.pageDown) return setTop(Math.min(last, at + page))
     if (key.pageUp) return setTop(Math.max(0, at - page))
     if (!approval || blocked || !read) return
-    if (input === 'y') answer('approve')
+    if (input === 'y' && !noYes) answer('approve')
     else if (input === 'n') answer('reject')
     else if (input === 'b' && approval.canSendBack) setNote('')
   })
 
-  const hint = !approval || blocked ? 'esc close' : read ? `y approve · n don't · ${approval.canSendBack ? 'b send back · ' : ''}↑/↓ read · esc close` : '↓ or space to read the rest before you answer · esc close'
+  const hint = !approval || blocked ? 'esc close' : read ? `${noYes ? '' : 'y approve · '}n don't · ${approval.canSendBack ? 'b send back · ' : ''}↑/↓ read · esc close` : '↓ or space to read the rest before you answer · esc close'
   return (
     <Pane>
-      {approval ? lines.slice(at, at + page).map((l, i) => <Text key={at + i}>{l || ' '}</Text>) : failure ? null : <Text dimColor>Loading…</Text>}
+      {approval ? lines.slice(at, at + page).map((l, i) => <Text key={at + i}>{l || ' '}</Text>) : failure || link ? null : <Text dimColor>Loading…</Text>}
       {approval && last > 0 ? <Text dimColor>{`Lines ${at + 1} to ${Math.min(lines.length, at + page)} of ${lines.length}`}</Text> : null}
       {blocked ? <Text color="warning">{blocked}</Text> : null}
+      {noYes ? <Text color="warning">{noYes}</Text> : null}
+      {link ? (
+        <>
+          <Text>{CANT_PROVE}</Text>
+          <Text>{link}</Text>
+          <Text dimColor>{ANSWER_THERE}</Text>
+          <Text color={waited ? undefined : 'warning'}>{waited ?? 'Waiting for your answer, up to 10 minutes…'}</Text>
+        </>
+      ) : null}
       {failure ? <Text color="warning">{failure}</Text> : null}
       {note !== undefined ? <Text>What should change? {note}▏</Text> : null}
       <Box marginTop={1}>

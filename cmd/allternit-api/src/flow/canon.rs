@@ -91,3 +91,27 @@ pub fn approval_hash(
         &json!({ "v": 1, "approvalId": approval_id, "runId": run_id, "items": items }),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without serde_json's `float_roundtrip`, reading each of these back from the database gives
+    /// its neighbour, and a yes to exactly what was shown was `approval_changed`. cloud-api tests
+    /// the same list.
+    #[test]
+    fn a_long_decimal_keeps_its_hash_when_it_is_stored_and_read() {
+        for f in [
+            1234.5678901234567_f64,
+            1.7976931348623157,
+            9.204938554384977,
+            0.0009522444552911937,
+        ] {
+            let action = json!({ "args": { "amount": f } });
+            for text in [action.to_string(), canonical(&action)] {
+                let read: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(action_hash(&read), action_hash(&action), "{text}");
+            }
+        }
+    }
+}

@@ -367,7 +367,8 @@ pub struct StepRow {
     pub tries: i64,
     pub result: Option<Value>,
     pub error: Option<Value>,
-    /// `{reason, message, approvalId?, until?, partial?}` while it waits or needs the person.
+    /// `{reason, message, approvalId?, until?, partial?}` while it waits or needs the person, and
+    /// `last: true` while a `wait` looks one last time after its time was up.
     pub detail: Option<Value>,
     pub wake_at: Option<String>,
     pub session_id: Option<String>,
@@ -1080,6 +1081,16 @@ pub fn is_approved(tx: &Transaction<'_>, work: &Work, approval_id: &str) -> Resu
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM flow_approvals
                         WHERE id = ?1 AND run_id = ?2 AND owner = ?3 AND state = 'approved')",
+        params![approval_id, work.run.id, work.run.owner],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether exactly this approval was called off, so that nobody can answer it any more.
+pub fn is_called_off(tx: &Transaction<'_>, work: &Work, approval_id: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_approvals
+                        WHERE id = ?1 AND run_id = ?2 AND owner = ?3 AND state = 'cancelled')",
         params![approval_id, work.run.id, work.run.owner],
         |r| r.get(0),
     )?)

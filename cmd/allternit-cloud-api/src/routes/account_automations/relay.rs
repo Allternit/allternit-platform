@@ -16,7 +16,8 @@ use serde_json::{Map, Value};
 use super::{answer, bytes, parse, path_id, person, runs, Answer, Body, Refusal};
 use crate::error::ApiError;
 use crate::routes::runtime_relay::{
-    relay_request_no_wake, relay_signed_request_to_runtime_with, NoWakeRelay, RelayRequest,
+    relay_request_no_wake, relay_signed_request_to_runtime_with, required_capability, NoWakeRelay,
+    RelayRequest,
 };
 use crate::ApiState;
 
@@ -50,26 +51,97 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<&str, Refusal> {
 }
 
 /// Whether an API key may send this through the computer relay: it starts tasks
-/// and reads them, nothing else (contract section 10). It has to be decided
-/// here, because the relay client on the computer signs every request in with
-/// the computer's own token, so allternit-api no longer sees that it was a key.
+/// and reads them, and opens no terminal (contract section 10). It has to be
+/// decided here, because the relay client on the computer signs every request in
+/// with the computer's own token, so allternit-api no longer sees that it was a
+/// key.
 pub(crate) fn key_may_relay(method: &str, path: &str) -> bool {
-    // Read as the computer will: its fetch resolves `/./`, `%2e%2e` and `\`.
+    // Read as the computer will: its fetch resolves `/./`, `%2e%2e` and `\`, and
+    // gizzi's router also reads `%70ty` as `pty`.
     let Ok(url) = url::Url::parse(&format!("http://computer{path}")) else {
         return false;
     };
-    let Some(route) = url.path().strip_prefix("/api/v1/") else {
-        return true;
+    let Ok(route) = urlencoding::decode(url.path()) else {
+        return false;
     };
+    let route = route.to_ascii_lowercase();
+    if opens_terminal(&route) {
+        return false;
+    }
+    let reads = method.eq_ignore_ascii_case("GET");
+    let posts = method.eq_ignore_ascii_case("POST");
     let parts: Vec<&str> = route.split('/').filter(|part| !part.is_empty()).collect();
-    match parts.as_slice() {
-        ["automation", "flows", _, "run"] if method.eq_ignore_ascii_case("POST") => true,
-        ["account-automations", ..]
-        | ["automation", "items" | "flows" | "runs" | "approvals" | "replay-jobs", ..] => {
-            method.eq_ignore_ascii_case("GET")
+    // The same routes answer with and without the prefix.
+    let parts = match parts.as_slice() {
+        ["api", "v1", rest @ ..] | ["api", rest @ ..] | ["v1", rest @ ..] => rest,
+        rest => rest,
+    };
+    match parts {
+        // Clicks and typing in a bot's live window are the person's own.
+        [.., "window", "input"] => false,
+        ["automation", "flows", _, "run"] if posts => true,
+        // `automations` and `cron` are gizzi's own routes to the same routines.
+        ["automation" | "automations", "routines" | "loops" | "goals", _, "run"]
+        | ["cron", "jobs", _, "run"]
+            if posts =>
+        {
+            true
         }
+        ["account-automations", ..]
+        | ["automation", "items" | "flows" | "runs" | "approvals" | "replay-jobs", ..]
+        | ["automation" | "automations", "routines" | "loops" | "goals", ..]
+        | ["cron", ..] => reads,
         _ => true,
     }
+}
+
+/// The same two things asked for as an MCP tool, where the path doesn't show it:
+/// `/mcp/runtimes` and the app bridge. The computer refuses them to a key it can
+/// see; through the relay it takes the call for the person's own.
+pub(crate) fn key_may_call(path: &str, body: &[u8]) -> bool {
+    const TOOLS: [&str; 2] = ["runtime_session_terminal", "runtime_session_window_input"];
+    fn names_one(value: &Value) -> bool {
+        match value {
+            Value::Array(items) => items.iter().any(names_one),
+            Value::Object(fields) => {
+                let named = fields.get("name").and_then(Value::as_str);
+                named.is_some_and(|name| TOOLS.contains(&name)) || fields.values().any(names_one)
+            }
+            _ => false,
+        }
+    }
+    let to_mcp =
+        urlencoding::decode(path).is_ok_and(|path| path.to_ascii_lowercase().contains("mcp"));
+    !to_mcp || !serde_json::from_slice::<Value>(body).is_ok_and(|call| names_one(&call))
+}
+
+/// Whether this decoded, lower-case path leads to a shell on the computer.
+fn opens_terminal(route: &str) -> bool {
+    // A file or an app here may be called "terminal"; none of these opens one.
+    // `/session-start` only names the folder a session begins in.
+    let named = [
+        "files/v2",
+        "computer-files",
+        "drive",
+        "trash",
+        "bot-routing/drive",
+        "bar/apps",
+        "session-start",
+    ];
+    let inside = |rest: &str| {
+        named.iter().any(|name| {
+            rest.strip_prefix(name)
+                .is_some_and(|after| after.is_empty() || after.starts_with('/'))
+        })
+    };
+    if route.strip_prefix("/api/v1/").is_some_and(inside) {
+        return false;
+    }
+    // By segment too: `required_capability` looks for "provider" first.
+    required_capability(route, "POST") == "runtime:terminal"
+        || route
+            .split('/')
+            .any(|part| matches!(part, "terminal" | "pty" | "panes"))
 }
 
 /// The computer's refusal, or the relay's own when it never answered.

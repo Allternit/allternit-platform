@@ -986,7 +986,7 @@ async fn call_tool_inner(state: &Arc<AppState>, user_id: &str, client: Option<&s
             let id = session_id_arg(args)?;
             let cols = args.get("cols").and_then(Value::as_u64).unwrap_or(100).clamp(20, 500);
             let rows = args.get("rows").and_then(Value::as_u64).unwrap_or(30).clamp(5, 300);
-            Ok(from_route(api(state, user_id, Method::POST, &format!("/runtime-sessions/{id}/terminal"), Some(json!({ "cols": cols, "rows": rows }))).await, "Terminal attached."))
+            Ok(from_route(api_from(state, user_id, origin, Method::POST, &format!("/runtime-sessions/{id}/terminal"), Some(json!({ "cols": cols, "rows": rows }))).await, "Terminal attached."))
         }
         "runtime_session_connect" => {
             if client.is_some() {

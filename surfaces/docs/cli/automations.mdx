@@ -17,7 +17,7 @@ It is not the local queue of [`gizzi tasks`](/cli/tasks), and not [`gizzi workfl
 | `gizzi automations stop <run>` | Stop a run |
 | `gizzi automations runs [task]` | Recent runs |
 | `gizzi automations watch <run>` | Follow a run until it ends |
-| `gizzi automations review [approval]` | What waits for your yes |
+| `gizzi automations review [approval]` | What waits for your yes. With an approval id, opens it in your browser |
 
 `<task>` is a task's id or its exact name. Add `--json` to `list`, `show`, `runs` and `run` for scripts.
 
@@ -27,7 +27,15 @@ In a session, `/automations` shows the same list and follows a run live.
 
 A review shows every person it goes to, the whole text, the account it is sent from, and the notices, before it takes an answer. For a call it shows who is called, why and the longest it can last.
 
-Only you can answer, and Allternit has to know it is you. A terminal signed in with `gizzi login` can't prove that, so it lists what waits and says **Approve it in the Allternit app**. Gizzi itself can never approve.
+Only you can answer, and Allternit has to know it is you. A terminal signed in with `gizzi login` can't prove that, so you answer in the browser:
+
+```bash
+gizzi automations review            # what waits
+gizzi automations review apv_…      # open one in the browser
+gizzi automations review apv_… --no-open   # print the link instead
+```
+
+The terminal waits up to 10 minutes and prints what you chose. Gizzi itself can never approve.
 
 A task's row in `gizzi inbox` and `/inbox` opens the same review. You can say no from the row, but never yes.
 

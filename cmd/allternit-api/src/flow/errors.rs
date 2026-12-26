@@ -83,6 +83,26 @@ const CODES: &[(&str, u16, &str)] = &[
     ),
     ("no_brain", 409, "Connect a brain to do this."),
     (
+        "recipient_unnamed",
+        409,
+        "Only your phone can say who this chat is with. Open Allternit on it, then review this again.",
+    ),
+    (
+        "needs_person",
+        403,
+        "This task runs on another computer. Change it yourself in the Allternit app.",
+    ),
+    (
+        "web_with_outside_data",
+        422,
+        "This step reads outside data, so it can't open web pages. Do the research in a step before it.",
+    ),
+    (
+        "phone_not_chosen",
+        422,
+        "Several phones are connected, and this skill doesn't say which one it is for. Connect only that phone, or save the skill again from a run on it.",
+    ),
+    (
         "approval_expired",
         410,
         "That yes is more than 24 hours old. Review it again.",

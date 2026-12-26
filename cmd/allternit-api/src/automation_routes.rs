@@ -667,7 +667,8 @@ pub(crate) fn parse_interval_seconds(expression: &str) -> Option<i64> {
         "d" | "day" | "days" => 60 * 60 * 24,
         _ => return None,
     };
-    Some(num * multiplier)
+    // A huge number must not wrap round to a small interval.
+    num.checked_mul(multiplier)
 }
 
 /// Build the schedule payload expected by Gizzi's CronService.
@@ -2609,6 +2610,23 @@ pub fn automation_router() -> Router<Arc<AppState>> {
         .route("/automation/loops/:id/live", get(live_loop_run))
         // Local scheduler poll endpoint
         .route("/automation/local-schedules", get(list_local_schedules))
+        .route_layer(axum::middleware::from_fn(key_reads_and_runs))
+}
+
+/// An API key reads goals, routines and loops and runs them, nothing else, as with tasks
+/// (docs/contracts/CONTRACT-automation-tasks.md section 10). A key that comes through the cloud's
+/// relay isn't seen here, so cloud-api holds it to the same (`key_may_relay`).
+async fn key_reads_and_runs(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::http::Method;
+    let key = request.extensions().get::<crate::enterprise_auth::CredentialContext>().is_some();
+    let method = request.method();
+    let allowed = method == Method::GET
+        || method == Method::HEAD
+        || (method == Method::POST && request.uri().path().ends_with("/run"));
+    if key && !allowed {
+        return axum::response::IntoResponse::into_response(crate::flow::errors::FlowError::new("forbidden_caller"));
+    }
+    next.run(request).await
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2639,6 +2657,33 @@ mod tests {
 
     fn cleanup(path: &str) {
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn an_api_key_starts_and_reads_routines_but_never_changes_them() {
+        use axum::{body::Body, http::Request, Extension};
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(dir.path()).await;
+        let key = crate::enterprise_auth::CredentialContext {
+            credential_id: "key-1".into(),
+            kind: "access",
+            scopes: vec!["*".into()],
+        };
+        let app = automation_router().layer(Extension(key)).with_state(state);
+        for (method, path, refused) in [
+            ("POST", "/automation/routines", true),
+            ("PUT", "/automation/loops/l1", true),
+            ("DELETE", "/automation/goals/g1", true),
+            ("PUT", "/automation/routines/run", true),
+            ("POST", "/automation/routines/r1/runs/x1/cancel", true),
+            ("GET", "/automation/routines", false),
+            ("POST", "/automation/routines/none/run", false),
+        ] {
+            let request = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
+            let status = app.clone().oneshot(request).await.unwrap().status();
+            assert_eq!(status == StatusCode::FORBIDDEN, refused, "{method} {path}: {status}");
+        }
     }
 
     fn insert_test_routine(conn: &rusqlite::Connection, id: &str, user_id: &str) {

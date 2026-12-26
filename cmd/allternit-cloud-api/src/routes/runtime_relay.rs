@@ -1069,12 +1069,13 @@ async fn create_socket_ticket(
     headers: HeaderMap,
     Path(runtime_id): Path<String>,
     Json(request): Json<CreateSocketTicketRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let user_id = crate::auth::resolve_user_scoped(&state.db, &headers, "compute")
-        .await?
-        .id;
-    let ticket = issue_socket_ticket(&state, &user_id, &runtime_id, request.path).await?;
-    Ok(Json(ticket))
+) -> Result<Response, ApiError> {
+    let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    if let Some(refused) = refuse_by_key(&user, "GET", &request.path) {
+        return Ok(refused);
+    }
+    let ticket = issue_socket_ticket(&state, &user.id, &runtime_id, request.path).await?;
+    Ok(Json(ticket).into_response())
 }
 
 async fn connect_browser_socket(
@@ -1524,7 +1525,7 @@ async fn proxy_projects_no_wake(
     Json(request): Json<BrowserProxyRequest>,
 ) -> Result<Response, ApiError> {
     let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
-    if let Some(refused) = refuse_task_change_by_key(&user, &request) {
+    if let Some(refused) = refuse_request_by_key(&user, &request) {
         return Ok(refused);
     }
     let user_id = user.id;
@@ -1541,14 +1542,24 @@ async fn proxy_projects_no_wake(
     }
 }
 
-/// 403 when an API key would do more with automation tasks than start and read them.
-fn refuse_task_change_by_key(user: &crate::auth::resolve::ResolvedUser, request: &BrowserProxyRequest) -> Option<Response> {
+/// 403 when an API key would do more with automation tasks than start and read them, or open a terminal.
+fn refuse_by_key(user: &crate::auth::resolve::ResolvedUser, method: &str, path: &str) -> Option<Response> {
     use crate::routes::account_automations::{relay::key_may_relay, Refusal};
     // Only an API key has permissions of its own; a person's session has none.
-    if user.token_permissions.is_none() || key_may_relay(&request.method, &request.path) {
+    if user.token_permissions.is_none() || key_may_relay(method, path) {
         return None;
     }
     Some(Refusal::new("forbidden_caller").into_response())
+}
+
+/// [`refuse_by_key`] for a whole request: its body can name a tool that does the same.
+fn refuse_request_by_key(user: &crate::auth::resolve::ResolvedUser, request: &BrowserProxyRequest) -> Option<Response> {
+    use crate::routes::account_automations::{relay::key_may_call, Refusal};
+    refuse_by_key(user, &request.method, &request.path).or_else(|| {
+        let refused = user.token_permissions.is_some()
+            && !key_may_call(&request.path, &decode_relay_body(&request.body, &request.body_encoding));
+        refused.then(|| Refusal::new("forbidden_caller").into_response())
+    })
 }
 
 async fn proxy_to_runtime(
@@ -1558,7 +1569,7 @@ async fn proxy_to_runtime(
     Json(request): Json<BrowserProxyRequest>,
 ) -> Result<Response, ApiError> {
     let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
-    if let Some(refused) = refuse_task_change_by_key(&user, &request) {
+    if let Some(refused) = refuse_request_by_key(&user, &request) {
         return Ok(refused);
     }
     let user_id = user.id;
@@ -2166,7 +2177,7 @@ fn is_card_or_board_route(route: &str) -> bool {
         || route == "/mcp/runtimes"
 }
 
-fn required_capability(path: &str, method: &str) -> &'static str {
+pub(crate) fn required_capability(path: &str, method: &str) -> &'static str {
     let normalized = path.to_ascii_lowercase();
     // Start anywhere: session start (POST) and its options (GET, which
     // lists folder names) come FIRST, before the substring checks below
@@ -2461,19 +2472,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_api_key_only_starts_and_reads_tasks_through_the_relay() {
-        use super::{refuse_task_change_by_key, BrowserProxyRequest};
+    fn an_api_key_starts_and_reads_tasks_through_the_relay_and_opens_no_terminal() {
         let caller = |token_permissions: Option<Vec<String>>| crate::auth::resolve::ResolvedUser {
             id: "user_a".into(), email: None, name: None, image_url: None,
             organization_id: None, org_role: None, token_permissions,
         };
         let person = caller(None);
         let refused = |key: &crate::auth::resolve::ResolvedUser, method: &str, path: &str| {
-            let request = BrowserProxyRequest {
-                method: method.into(), path: path.into(), headers: Default::default(),
-                body: String::new(), body_encoding: String::new(),
-            };
-            refuse_task_change_by_key(key, &request).map(|r| r.status().as_u16())
+            refuse_by_key(key, method, path).map(|r| r.status().as_u16())
         };
         for key in [caller(Some(vec!["compute".into()])), caller(Some(vec!["*".into()]))] {
             for (method, path) in [
@@ -2489,6 +2495,26 @@ mod tests {
                 ("POST", "/api/v1/trash/%2e%2e/automation/flows"),
                 ("POST", "/api/v1\\automation\\flows"),
                 ("POST", "/api/v1/auto\tmation/flows"),
+                ("POST", "/api/v1/automation/routines"),
+                ("PUT", "/api/v1/automation/loops/l1"),
+                ("DELETE", "/api/v1/automation/goals/g1"),
+                ("POST", "/api/v1/automation/routines/r1/runs/x1/cancel"),
+                ("POST", "/automation/routines"),
+                ("POST", "/v1/automations/routines"),
+                ("POST", "/v1/cron/jobs"),
+                // Terminals, also as a socket ticket (GET).
+                ("GET", "/v1/pty/p1/connect"),
+                ("GET", "/api/v1/computers/c1/pty"),
+                ("POST", "/terminal/create"),
+                ("POST", "/terminal/create?for=provider"),
+                ("POST", "/terminal/provider"),
+                ("GET", "/panes"),
+                ("POST", "/v1/%70ty"),
+                ("POST", "/api/v1/session-start/%2e%2e/runtime-sessions/rs_1/terminal"),
+                ("DELETE", "/api/v1/runtime-sessions/rs_1/terminal"),
+                // Typing in a bot's window.
+                ("POST", "/api/v1/runtime-sessions/rs_1/window/input"),
+                ("GET", "/api/runtime-sessions/rs_1/window/input/"),
             ] {
                 assert_eq!(refused(&key, method, path), Some(403), "{method} {path}");
                 assert_eq!(refused(&person, method, path), None, "{method} {path}");
@@ -2497,12 +2523,30 @@ mod tests {
                 ("POST", "/api/v1/automation/flows/atm_00000001/run"),
                 ("GET", "/api/v1/automation/items"),
                 ("GET", "/api/v1/automation/runs/run_00000001"),
-                ("POST", "/api/v1/automation/routines"),
+                ("GET", "/api/v1/automation/routines"),
+                ("POST", "/api/v1/automation/routines/r1/run"),
+                ("POST", "/v1/cron/jobs/j1/run"),
+                // What `gizzi run --on`, `gizzi files` and `gizzi do` send with a key.
+                ("POST", "/api/v1/session-start"),
                 ("POST", "/api/v1/agent-sessions"),
                 ("POST", "/v1/session"),
+                ("PATCH", "/v1/session/ses_1"),
+                ("PUT", "/api/v1/files/v2/roots/r1/content?name=terminal.md"),
+                ("POST", "/api/v1/bar/apps/mcp/terminal/tools"),
             ] {
                 assert_eq!(refused(&key, method, path), None, "{method} {path}");
             }
+            let call = |tool: &str| {
+                let body = serde_json::json!({ "method": "tools/call", "params": { "name": tool, "arguments": {} } }).to_string();
+                let request = BrowserProxyRequest {
+                    method: "POST".into(), path: "/mcp/runtimes".into(), headers: Default::default(),
+                    body: STANDARD.encode(body), body_encoding: "base64".into(),
+                };
+                (refuse_request_by_key(&key, &request).is_some(), refuse_request_by_key(&person, &request).is_some())
+            };
+            assert_eq!(call("runtime_session_terminal"), (true, false));
+            assert_eq!(call("runtime_session_window_input"), (true, false));
+            assert_eq!(call("send_to_runtime_session"), (false, false));
         }
     }
 

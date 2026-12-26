@@ -5,6 +5,9 @@
 //! checks both again before anything goes out. This side keeps the first
 //! report of an approval as it is, if its hashes fit its actions, checks the
 //! person, the hash they saw and the one-decision rule, then signs.
+//!
+//! A text to a chat holds only the chat's id: its name is on the phone, and the
+//! computer never sends it here. So nobody can say yes to one on this side.
 
 use std::sync::Arc;
 
@@ -43,9 +46,13 @@ const STATES: [&str; 6] = [
 const RESULTS: [&str; 4] = ["applied", "expired", "refused_hash", "refused_state"];
 
 /// Joins and conditions every read of a snapshot `s` goes through: its computer
-/// is still this person's and not revoked, and its task was not deleted.
+/// is still this person's and not revoked, and its task was not deleted. A yes
+/// to a text to a chat that was stored before those were refused counts as not
+/// given, unless the computer has said already what it did with it.
 const LIVE: &str = "JOIN runtime_devices r ON r.id = s.runtime_id AND r.user_id = s.user_id AND r.revoked_at IS NULL \
      LEFT JOIN automation_queued_decisions d ON d.approval_id = s.approval_id AND d.user_id = s.user_id AND d.runtime_id = s.runtime_id \
+       AND NOT (d.result IS NULL AND d.approval->>'state' = 'approved' \
+         AND jsonb_path_exists(d.approval, '$.items[*].action.chatId ? (@ != null)')) \
      WHERE s.user_id = $1 AND NOT EXISTS (SELECT 1 FROM account_automations a \
        WHERE a.id = s.automation_id AND a.user_id = s.user_id AND a.deleted_at IS NOT NULL)";
 
@@ -165,6 +172,12 @@ fn holds(value: &Value, text: &str) -> bool {
         Value::Object(fields) => fields.values().any(|one| holds(one, text)),
         _ => false,
     }
+}
+
+/// Whether one of its texts goes to a chat, which only the phone can name.
+fn texts_a_chat(approval: &Value) -> bool {
+    let items = approval["items"].as_array();
+    items.is_some_and(|all| all.iter().any(|i| !i["action"]["chatId"].is_null()))
 }
 
 /// Whether an item is what it says it is, for the address in its action.
@@ -448,6 +461,14 @@ pub(super) async fn decide(
     if decided == "sent_back" && approval["canSendBack"] != json!(true) {
         return Err(Refusal::usage("this approval can't be sent back"));
     }
+    if decided == "approved" && texts_a_chat(&row.detail) {
+        return Err(Refusal {
+            status: StatusCode::CONFLICT,
+            code: "recipient_unnamed",
+            message: "Only your phone can say who this chat is with. Turn on your computer and open Allternit on your phone, then review this again.",
+            details: None,
+        });
+    }
 
     // Whole seconds, so the token, the row and the answer name the same moment.
     let at = now.timestamp();
@@ -563,4 +584,135 @@ pub(super) async fn result(
         return Err(Refusal::new("not_found"));
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routes::test_support::{seed_runtime_device, test_state, MockGateway};
+    use axum::{body::Body as Sent, http::Request, Router};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    /// The contract's own approval, with its first text to a chat instead of a number.
+    fn to_a_chat() -> Value {
+        let mut approval: Value = serde_json::from_str::<Value>(include_str!(
+            "../../../../../docs/contracts/automation-tasks/fixtures/approval-text-3.json"
+        ))
+        .unwrap()["approval"]
+            .take();
+        let first = &mut approval["items"][0];
+        first["action"] = json!({
+            "type": "text", "from": "my_iphone", "phoneId": "p1", "chatId": "c1", "body": "Hi",
+        });
+        // The task's own list has a name for it. That is not the phone's.
+        first["display"]["recipients"] = json!([{ "name": "Mom", "address": "c1" }]);
+        first["actionHash"] = json!(canon::action_hash(&first["action"]));
+        let hashed: Vec<Value> = approval["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                json!({ "effectId": i["effectId"], "stepId": i["stepId"],
+                        "actionHash": i["actionHash"] })
+            })
+            .collect();
+        let hash = canon::approval_hash(&approval["id"], &approval["runId"], &hashed);
+        approval["hash"] = json!(hash);
+        approval
+    }
+
+    async fn call(
+        app: &Router,
+        request: axum::http::request::Builder,
+        body: &Value,
+    ) -> (u16, Value) {
+        let body = match body {
+            Value::Null => Sent::empty(),
+            body => Sent::from(body.to_string()),
+        };
+        let answer = app
+            .clone()
+            .oneshot(request.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = answer.status().as_u16();
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn nobody_says_yes_here_to_a_chat_and_a_yes_from_before_is_not_handed_out() {
+        let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
+        let sql = include_str!("../../../migrations_pg/209_account_automations.sql");
+        sqlx::raw_sql(sql).execute(&state.db).await.unwrap();
+        seed_runtime_device(&state.db, "rt_a", "user_a").await;
+        let asked = snapshot(to_a_chat(), "rt_a").unwrap();
+        sqlx::query(
+            "INSERT INTO automation_approval_snapshots \
+               (approval_id, user_id, runtime_id, automation_id, detail, counts, state) \
+             VALUES ($1, 'user_a', 'rt_a', $2, $3, $4, 'pending')",
+        )
+        .bind(&asked.id)
+        .bind(&asked.automation_id)
+        .bind(&asked.detail)
+        .bind(&asked.counts)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        // Given before such a yes was refused.
+        let mut yes = asked.detail.clone();
+        yes["state"] = json!("approved");
+        sqlx::query(
+            "INSERT INTO automation_queued_decisions \
+               (jti, approval_id, user_id, runtime_id, token, approval, exp) \
+             VALUES ('dec_old', $1, 'user_a', 'rt_a', 'old', $2, now() + interval '1 hour')",
+        )
+        .bind(&asked.id)
+        .bind(&yes)
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+        let app = super::super::routes().with_state(state);
+        let base = "/api/v1/account-automations";
+        let pulled = || {
+            let key = crate::routes::runtime_pairing::sha256_hex(b"token-of-rt_a");
+            let (path, ts) = (format!("{base}/decisions"), Utc::now().timestamp());
+            let sign = crate::routes::runtime_relay::sign_runtime_request;
+            Request::get(&path)
+                .header("x-allternit-runtime-id", "rt_a")
+                .header("x-allternit-runtime-ts", ts.to_string())
+                .header("x-allternit-runtime-sig", sign(&key, ts, "GET", &path, b""))
+        };
+        let (status, waiting) = call(&app, pulled(), &Value::Null).await;
+        assert_eq!((status, &waiting["decisions"]), (200, &json!([])));
+
+        let decide = |decision: &str| {
+            let path = format!("{base}/approvals/{}/decision", asked.id);
+            let request = Request::post(path).header("x-test-session-user", "user_a");
+            let body = json!({ "decision": decision, "hash": asked.detail["hash"] });
+            (request, body)
+        };
+        let (request, body) = decide("approve");
+        let (status, answer) = call(&app, request, &body).await;
+        assert_eq!(
+            (status, &answer["error"]["code"]),
+            (409, &json!("recipient_unnamed")),
+            "{answer}"
+        );
+        // Don't send needs no name, and it reaches the computer.
+        let (request, body) = decide("reject");
+        let (status, answer) = call(&app, request, &body).await;
+        assert_eq!(status, 202, "{answer}");
+        let (_, waiting) = call(&app, pulled(), &Value::Null).await;
+        assert_eq!(
+            waiting["decisions"].as_array().unwrap().len(),
+            1,
+            "{waiting}"
+        );
+    }
 }

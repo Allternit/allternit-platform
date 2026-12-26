@@ -158,6 +158,35 @@ class FlowTest {
         assertEquals("x", rows["Extra"])
     }
 
+    private fun approval(action: String, recipients: String = "[]"): Approval = Approval.parse(
+        step("""{"id":"a1","hash":"h","notices":[],"items":[{"action":$action,"display":{"recipients":$recipients}}]}"""),
+    )!!
+
+    @Test fun `a chat with no name can't be approved, a named one can`() {
+        val text = """{"type":"text","chatId":"chat-9","body":"Running late"}"""
+        val unnamed = approval(text, """[{"address":"chat-9"}]""")
+        assertFalse(unnamed.whole)
+        assertTrue(unnamed.unnamedChat)
+        assertFalse(Approval.rows(unnamed.items.single()).any { "chat-9" in it.second })
+        val named = approval(text, """[{"name":"Ana","address":"chat-9"}]""")
+        assertTrue(named.whole)
+        assertFalse(named.unnamedChat)
+    }
+
+    @Test fun `a reply shows who gets it, what it says and its files`() {
+        val a = approval(
+            """{"type":"app","connectorId":"gmail","tool":"reply","args":{"body":"See attached","approvedReply":{"to":[{"address":"ana@x.com"}],"cc":["bo@x.com"],"bcc":[],"subject":"Re: Invoice","body":"See attached","files":[{"name":"inv.pdf","sha256":"ab"}],"threadId":"t1"}}}""",
+        )
+        assertTrue(a.whole)
+        val rows = Approval.rows(a.items.single())
+        listOf("To" to "ana@x.com", "Cc" to "bo@x.com", "Subject" to "Re: Invoice", "Text" to "See attached", "Files" to "inv.pdf").forEach { assertTrue(it.first, it in rows) }
+        assertEquals(1, rows.count { it.second == "See attached" })
+    }
+
+    @Test fun `a reply with a part that can't be read can't be approved`() {
+        assertFalse(approval("""{"type":"app","connectorId":"gmail","tool":"reply","args":{"approvedReply":{"to":[{"name":"Ana"}],"subject":"Re","body":"Hi"}}}""").whole)
+    }
+
     @Test fun `the items list becomes rows, and a moved routine shows once`() {
         val items = fixture("items-list").list("items").mapNotNull { FlowItem.parse(it) }
         assertTrue(items.isNotEmpty())

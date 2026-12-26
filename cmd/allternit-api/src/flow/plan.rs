@@ -10,12 +10,13 @@
 //! future is dropped and with it every helper; the engine ends the session it was told about.
 
 use super::driver::{
-    failed, model_ref, read_answer, tool_rules, turn_failed, turn_marker, Loose, RealDriver,
+    failed, model_ref, read_answer, reads_note, tool_rules, turn_failed, turn_marker, with_reads,
+    Loose, RealDriver,
 };
 use super::engine::{Job, OnSession, Outcome};
 use super::refs;
 use super::store::Result;
-use super::types::PlanStep;
+use super::types::{PlanStep, Reads};
 use crate::agent_session_routes as sessions;
 use crate::AppState;
 use chrono::{Duration as Span, Utc};
@@ -30,7 +31,7 @@ const ANSWER_MAX: usize = 12_000;
 
 type Either<T> = std::result::Result<T, Outcome>;
 
-/// Done: `{plan: […], result}`. One entry of `plan` is `{title, ok, answer}`.
+/// Done: `{plan: […], result, reads}`. One entry of `plan` is `{title, ok, answer}`.
 pub async fn run(
     state: &Arc<AppState>,
     job: &Job,
@@ -41,9 +42,13 @@ pub async fn run(
         .deadline
         .min(Utc::now() + Span::minutes(step.max_minutes));
     let left = (end - Utc::now()).to_std().unwrap_or_default();
-    let work = plan(state, job, step, on_session);
+    let reads = match RealDriver::new(state.clone()).reads(job) {
+        Ok(reads) => reads,
+        Err(gone) => return Ok(gone),
+    };
+    let work = plan(state, job, step, reads, on_session);
     Ok(match tokio::time::timeout(left, work).await {
-        Ok(Ok(outcome) | Err(outcome)) => outcome,
+        Ok(Ok(outcome) | Err(outcome)) => with_reads(outcome, reads),
         Err(_) => Outcome::failed("timed_out", true),
     })
 }
@@ -53,6 +58,7 @@ struct Work<'a> {
     state: &'a Arc<AppState>,
     job: &'a Job,
     brain: String,
+    reads: Reads,
     rules: Value,
 }
 
@@ -65,6 +71,7 @@ async fn plan(
     state: &Arc<AppState>,
     job: &Job,
     step: &PlanStep,
+    reads: Reads,
     on_session: OnSession<'_>,
 ) -> Either<Outcome> {
     let driver = RealDriver::new(state.clone());
@@ -87,7 +94,13 @@ async fn plan(
         state,
         job,
         brain,
-        rules: tool_rules(false, false, &driver.app_tools(&job.owner).await),
+        reads,
+        rules: tool_rules(
+            false,
+            false,
+            reads,
+            &driver.app_tools_for(&job.owner, reads).await,
+        ),
     };
     let main = work.open(bot.zip(name.as_deref()), &job.title).await?;
     if !on_session(main.id()) {
@@ -96,7 +109,9 @@ async fn plan(
     let main = main.keep();
 
     let most = usize::try_from(step.max_helpers).unwrap_or(1).max(1);
-    let answer = work.turn(&main, bot, &plan_prompt(job, step, most)).await?;
+    let answer = work
+        .turn(&main, bot, &plan_prompt(job, step, reads, most))
+        .await?;
     let parts = read_plan(&answer, most).map_err(|why| failed(why, true))?;
 
     let mut done: Vec<Either<String>> = Vec::with_capacity(parts.len());
@@ -193,9 +208,10 @@ impl Work<'_> {
         let session = self.open(None, &part.title).await?;
         let text = format!(
             "You are a helper with one part of a bigger piece of work. Nobody is there to answer \
-             questions. You can read apps, files and the web, but not send or change anything, \
-             and you can't make or run tasks.\n{}\n\nYour part: {}\n\nEnd with everything you \
-             found out that the others need. They see only your answer.",
+             questions. You can read files, but not send or change anything, and you can't make \
+             or run tasks. {}\n{}\n\nYour part: {}\n\nEnd with everything you found out that the \
+             others need. They see only your answer.",
+            reads_note(self.reads),
             refs::DATA_NOTE,
             part.task
         );
@@ -204,14 +220,16 @@ impl Work<'_> {
     }
 }
 
-fn plan_prompt(job: &Job, step: &PlanStep, most: usize) -> String {
+fn plan_prompt(job: &Job, step: &PlanStep, reads: Reads, most: usize) -> String {
     let mut text = format!(
         "[routine: {}]\nYou are planning the step \"{}\" of an automatic task. Nobody is there to \
-         answer questions. You and your helpers can read apps, files and the web, but not send or \
-         change anything, and you can't make or run tasks. If something has to be sent, prepare \
-         its words: a later step sends it after your person says yes.\n{}\n\nThe goal: {}",
+         answer questions. You and your helpers can read files, but not send or change anything, \
+         and you can't make or run tasks. If something has to be sent, prepare its words: a later \
+         step sends it after your person says yes. This is true for all of you: {}\n{}\n\nThe \
+         goal: {}",
         job.automation_name.replace([']', '\n'], " "),
         job.title,
+        reads_note(reads),
         refs::DATA_NOTE,
         step.goal
     );

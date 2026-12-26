@@ -211,10 +211,85 @@ async fn an_old_version_never_overwrites_and_other_people_see_nothing() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = rig.call(me(), "DELETE", &current, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    renamed["runsOn"] = json!("rt_a");
     let (status, _) = rig
         .call(As::Computer("rt_a"), "POST", "", save(&renamed))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// One computer in the wrong hands must not become all of them.
+#[tokio::test]
+async fn a_computer_changes_only_its_own_tasks() {
+    let rig = Rig::new().await;
+    let save = |d: &Value| Some(json!({ "definition": d }));
+    let on = |computer: Value| {
+        let mut task = definition();
+        task["id"] = json!("atm_otherone01");
+        task["runsOn"] = computer;
+        task
+    };
+    let refused = (StatusCode::FORBIDDEN, "needs_person");
+    let make = save(&on(json!("rt_a2")));
+    let (status, body) = rig.call(As::Computer("rt_a"), "POST", "", make).await;
+    assert_eq!((status, code(&body)), refused);
+
+    let make = save(&on(json!("rt_a")));
+    let (status, body) = rig.call(As::Computer("rt_a"), "POST", "", make).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let mut task = body["definition"].clone();
+    let path = "/atm_otherone01";
+    task["name"] = json!("Mine");
+    let (status, body) = rig
+        .call(As::Computer("rt_a"), "PUT", path, save(&task))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    task = body["definition"].clone();
+    // Giving it away, and taking or changing the other one's.
+    let mut given = task.clone();
+    given["runsOn"] = json!("rt_a2");
+    let mut unset = task.clone();
+    unset["runsOn"] = Value::Null;
+    for (who, sent) in [
+        ("rt_a", &given),
+        ("rt_a2", &given),
+        ("rt_a2", &task),
+        ("rt_a2", &unset),
+    ] {
+        let (status, body) = rig.call(As::Computer(who), "PUT", path, save(sent)).await;
+        assert_eq!((status, code(&body)), refused, "{who}");
+    }
+    let (_, body) = rig.call(As::Computer("rt_a"), "GET", path, None).await;
+    assert_eq!(body["definition"], task);
+    // The person may move it.
+    let (status, body) = rig
+        .call(As::Person("user_a"), "PUT", path, save(&given))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_step_reads_the_web_or_apps_and_nothing_else() {
+    let rig = Rig::new().await;
+    let with = |kind: &str, reads: &str| {
+        let mut task = definition();
+        task["steps"] = json!([{
+            "id": "look", "kind": kind, "title": "Look", "after": [], "reads": reads,
+        }]);
+        Some(json!({ "definition": task }))
+    };
+    for (kind, reads, wanted) in [
+        ("bot", "web", StatusCode::CREATED),
+        ("code", "apps", StatusCode::CREATED),
+        ("plan", "web", StatusCode::CREATED),
+        ("bot", "both", StatusCode::UNPROCESSABLE_ENTITY),
+        ("command", "web", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (status, body) = rig
+            .call(As::Person("user_a"), "POST", "", with(kind, reads))
+            .await;
+        assert_eq!(status, wanted, "{kind} {reads}: {body}");
+    }
 }
 
 #[tokio::test]
@@ -462,6 +537,7 @@ async fn deleting_the_task_stops_a_waiting_yes() {
     let rig = Rig::new().await;
     let mut mine = definition();
     mine["id"] = approval()["automationId"].clone();
+    mine["runsOn"] = json!("rt_a");
     let (status, body) = rig
         .call(
             As::Computer("rt_a"),
@@ -485,6 +561,7 @@ async fn run_reports_keep_fifty_and_never_a_message_text() {
     let rig = Rig::new().await;
     let mut mine = definition();
     mine["id"] = json!("atm_runs00001");
+    mine["runsOn"] = json!("rt_a");
     rig.call(
         As::Computer("rt_a"),
         "POST",

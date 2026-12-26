@@ -66,10 +66,38 @@ struct AutomationApproval: Equatable, Sendable {
         let phoneName: String?
         /// What an app or iPhone action is given.
         let args: [ReviewField]
+        /// The email that goes out, part by part. Nil for anything else.
+        let reply: Reply?
+        /// There is an email, but a part of it is missing or unreadable. It is in `args` as it came.
+        let replyUnreadable: Bool
         /// Everything in the item that has no row of its own.
         let extra: [ReviewField]
         /// False when this build can't say what the item does.
         let isKnown: Bool
+
+        /// A text to a chat nobody has named: the person can't see who gets it.
+        let isUnnamedChat: Bool
+        /// What a recorded task types from the person's business profile.
+        let profile: [ProfileValue]
+    }
+
+    struct ProfileValue: Equatable, Sendable {
+        enum State: Equatable, Sendable {
+            case now(String)
+            /// It isn't the value that was asked about any more.
+            case changed
+            /// Only the computer can say it, and it hasn't.
+            case unseen
+        }
+        let name: String
+        let state: State
+    }
+
+    /// `args.approvedReply`: a reply or saved draft as the computer read it before asking.
+    struct Reply: Equatable, Sendable {
+        /// A saved draft that is sent, not a new reply.
+        let isDraft: Bool
+        let rows: [ReviewField]
     }
 
     let id: String
@@ -90,7 +118,13 @@ struct AutomationApproval: Equatable, Sendable {
 
     var isPending: Bool { state == "pending" }
     /// Only then may Approve be shown: it is all here, and all of it is understood.
-    var canApprove: Bool { isPending && !hash.isEmpty && !items.isEmpty && items.allSatisfy(\.isKnown) }
+    var canApprove: Bool { isPending && !hasUnreadable && !hasUnnamedChat && !hasChangedProfile }
+    /// A text here goes to a chat that has no name yet. Only the other answers work.
+    var hasUnnamedChat: Bool { items.contains(where: \.isUnnamedChat) }
+    /// It would type something else than what was asked about.
+    var hasChangedProfile: Bool { items.contains { $0.profile.contains { $0.state == .changed } } }
+    /// This build can't show or understand some part of it.
+    var hasUnreadable: Bool { hash.isEmpty || items.isEmpty || items.contains { !$0.isKnown || $0.replyUnreadable } }
 
     /// Nil when anything the person must read is missing or misshapen.
     init?(_ raw: Any?) {
@@ -146,6 +180,8 @@ extension AutomationApproval.Item {
         var to: String?, isChat = false, words: String?, minutes: Int?, tries: Int?
         var connector: String?, tool: String?, account: String?, phone: String?
         var args: [ReviewField] = [], more: [ReviewField] = []
+        var reply: AutomationApproval.Reply?, badReply = false
+        var profile: [AutomationApproval.ProfileValue] = [], badProfile = false
         switch type {
         case "text":
             to = text("to")
@@ -169,6 +205,30 @@ extension AutomationApproval.Item {
                 // An iPhone action keeps its own values one level down.
                 if connector == "iphone", let params = given["params"] as? [String: Any] {
                     args = ReviewField.all(given, except: ["params"]) + ReviewField.all(params)
+                } else if connector == "replay" {
+                    // Hashes are for the computer. The profile gets its own rows.
+                    let hash = (given["content"] as? String)?.contains("sha256:") ?? false
+                    var quiet: Set<String> = hash ? ["profile", "content"] : ["profile"]
+                    // "From" already says which of the two it is.
+                    if from?.isEmpty == false, ["teach", "phone_skill"].contains(given["source"] as? String) { quiet.insert("source") }
+                    args = ReviewField.all(given, except: quiet)
+                    let sealed = given["profile"] as? [String: Any]
+                    let lines = display["profile"] as? [[String: Any]]
+                    badProfile = (given["profile"] != nil && sealed == nil) || (display["profile"] != nil && lines == nil)
+                        || (lines ?? []).contains { !($0["name"] is String) }
+                    var values: [String: String] = [:]
+                    for line in lines ?? [] { if let name = line["name"] as? String { values[name] = line["value"] as? String } }
+                    let names = Set((sealed ?? [:]).keys).union((lines ?? []).compactMap { $0["name"] as? String })
+                    profile = names.sorted().map { name in
+                        .init(name: name, state: lines == nil ? .unseen : values[name].map { .now($0) } ?? .changed)
+                    }
+                } else if let mail = given["approvedReply"] {
+                    reply = .init(mail)
+                    badReply = reply == nil
+                    // The email's own rows already say these.
+                    let body = reply == nil ? nil : (mail as? [String: Any])?["body"] as? String
+                    let said = Set(given.keys.filter { key in body.map { $0 == given[key] as? String } ?? false })
+                    args = ReviewField.all(given, except: reply == nil ? [] : said.union(["approvedReply", "threadId", "draftId", "messageId"]))
                 } else {
                     args = ReviewField.all(given)
                 }
@@ -179,12 +239,12 @@ extension AutomationApproval.Item {
                 put(name)
                 more += ReviewField.all(named, except: ["id", "name"]).map { ReviewField(key: "\(key) \($0.key)", value: $0.value) }
             }
-            known = connector != nil && tool != nil && (action["args"] == nil || shown.contains("args"))
+            known = connector != nil && tool != nil && (action["args"] == nil || shown.contains("args")) && !badProfile
         default: break
         }
         more = ReviewField.all(action, except: shown) + more
             + ReviewField.all(object, except: ["effectId", "stepId", "kind", "display", "action", "actionHash"])
-            + ReviewField.all(display, except: ["fromLabel", "recipients"])
+            + ReviewField.all(display, except: connector == "replay" ? ["fromLabel", "recipients", "profile"] : ["fromLabel", "recipients"])
         for row in rows { more += ReviewField.all(row, except: ["name", "address"]) }
         self.to = to
         self.isChat = isChat
@@ -196,7 +256,45 @@ extension AutomationApproval.Item {
         accountName = account
         phoneName = phone
         self.args = args
+        self.reply = reply
+        replyUnreadable = badReply
+        self.profile = profile
         extra = more
         isKnown = known
+        func filled(_ text: String?) -> Bool { !(text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        isUnnamedChat = type == "text" && filled(action["chatId"] as? String) && !recipients.contains { filled($0.name) }
+    }
+}
+
+extension AutomationApproval.Reply {
+    /// Nil when any part is missing or misshapen, or when it goes to nobody.
+    init?(_ raw: Any) {
+        func filled(_ value: Any?) -> String? {
+            guard let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return text
+        }
+        guard let mail = raw as? [String: Any], let subject = mail["subject"] as? String, let body = mail["body"] as? String,
+              filled(mail["threadId"]) != nil || filled(mail["draftId"]) != nil,
+              let files = mail["files"] as? [[String: Any]] else { return nil }
+        var rows: [ReviewField] = []
+        for (key, label) in [("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")] {
+            guard let people = mail[key] as? [[String: Any]] else { return nil }
+            for person in people {
+                let name = person["name"]
+                guard let address = filled(person["address"]), name == nil || name is NSNull || name is String else { return nil }
+                rows.append(.init(key: label, value: .text([filled(name), address].compactMap { $0 }.joined(separator: ", "))))
+            }
+        }
+        guard !rows.isEmpty else { return nil }
+        let names = files.compactMap { filled($0["sha256"]) == nil ? nil : filled($0["name"]) }
+        guard names.count == files.count else { return nil }
+        rows.append(.init(key: "Subject", value: .text(subject.isEmpty ? "No subject" : subject)))
+        rows.append(.init(key: "Text", value: .text(body)))
+        if !names.isEmpty { rows.append(.init(key: "Files", value: .text(names.joined(separator: "\n")))) }
+        rows += ReviewField.all(mail, except: [
+            "to", "cc", "bcc", "subject", "body", "files", "threadId", "draftId", "messageId", "contentSha256",
+        ])
+        self.rows = rows
+        isDraft = filled(mail["draftId"]) != nil
     }
 }

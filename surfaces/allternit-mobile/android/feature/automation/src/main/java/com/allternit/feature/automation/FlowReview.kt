@@ -58,6 +58,7 @@ fun AutomationReviewSheet(backend: ChatBackend, approvalId: String, onAnswered: 
     var loadError by remember(approvalId) { mutableStateOf<String?>(null) }
     var notice by remember(approvalId) { mutableStateOf<String?>(null) }
     var busy by remember(approvalId) { mutableStateOf(false) }
+    var checking by remember(approvalId) { mutableStateOf(false) }
     var sendingBack by remember(approvalId) { mutableStateOf(false) }
     var note by remember(approvalId) { mutableStateOf("") }
     var again by remember(approvalId) { mutableIntStateOf(0) }
@@ -78,6 +79,20 @@ fun AutomationReviewSheet(backend: ChatBackend, approvalId: String, onAnswered: 
     }
 
     LaunchedEffect(approvalId, again) { loadError = null; loadError = read() }
+
+    /** Asks the computer again who a chat is, keeping what is on screen. */
+    fun checkAgain() {
+        if (busy) return
+        busy = true
+        checking = true
+        notice = null
+        scope.launch {
+            read()?.let { notice = it }
+            if (notice == null && shown?.unnamedChat == true) notice = "Still no name for this chat."
+            checking = false
+            busy = false
+        }
+    }
 
     fun decide(decision: String) {
         val a = shown ?: return
@@ -123,12 +138,18 @@ fun AutomationReviewSheet(backend: ChatBackend, approvalId: String, onAnswered: 
                     if (a.test) NoticeLine("This is a test. Nothing is sent, whatever you answer.", error = false)
                     if (place == FlowClient.Place.Account && a.state == "pending") NoticeLine("Your computer is off. Your answer is kept and used when it comes back.", error = false)
                     a.items.forEachIndexed { i, item -> ReviewItem(i + 1, a.items.size, item) }
-                    if (!a.whole && a.state == "pending") NoticeLine("A part of this can't be shown here, so it can't be approved here. Update Allternit, or answer it on your computer.")
+                    if (a.unnamedChat && a.state == "pending") NoticeLine(
+                        "Approve is off because this chat has no name yet, so you can't see who gets the text. Open Allternit on that phone, then check again. Don't send and Send back still work.",
+                        action = if (checking) "Checking…" else "Check again", onAction = { checkAgain() },
+                    )
+                    else if (a.profileChanged && a.state == "pending") NoticeLine("Approve is off because your business profile changed since this was asked. Choose Don't send, then run the task again.")
+                    else if (!a.whole && a.state == "pending") NoticeLine("A part of this can't be shown here, so it can't be approved here. Update Allternit, or answer it on your computer.")
                     if (a.state != "pending") Outcome(a)
                 }
                 if (a.state == "pending") Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // The server's own lines, word for word, right above the buttons.
-                    a.notices.forEach { Text(it, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("automationReviewNotice")) }
+                    // Without an Approve there is no yes to keep.
+                    a.notices.filter { a.whole || "this yes is kept" !in it }.forEach { Text(it, color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("automationReviewNotice")) }
                     a.expiresAt?.let { at -> CronWords.nextLabel(at)?.let { Text("Answer before $it. After that it stops.", color = c.textSecondary, fontSize = 13.sp) } }
                     notice?.let { NoticeLine(it) }
                     if (sendingBack) {
@@ -140,7 +161,7 @@ fun AutomationReviewSheet(backend: ChatBackend, approvalId: String, onAnswered: 
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             FootButton("Don't send", "automationReviewReject", filled = false, enabled = !busy) { decide("reject") }
-                            FootButton(if (busy) "Working…" else "Approve", "automationReviewApprove", filled = true, enabled = !busy && a.whole) { decide("approve") }
+                            FootButton(if (busy && !checking) "Working…" else "Approve", "automationReviewApprove", filled = true, enabled = !busy && a.whole) { decide("approve") }
                         }
                         if (a.canSendBack) Row { FootButton("Send back with a note", "automationReviewSendBack", filled = false, enabled = !busy) { sendingBack = true } }
                     }

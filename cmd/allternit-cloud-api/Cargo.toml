@@ -40,7 +40,9 @@ tower-http = { workspace = true, features = ["cors", "trace"] }
 
 # Serialization
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `float_roundtrip`: a task's approval hash holds numbers as text. Without it, reading a long decimal
+# back can give the neighbouring number and another hash.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 jsonschema = { version = "0.58.6", default-features = false }
 
 # Async runtime

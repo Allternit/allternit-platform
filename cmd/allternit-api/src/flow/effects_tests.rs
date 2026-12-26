@@ -28,7 +28,70 @@ pub(super) fn times(address: &str) -> usize {
         .count()
 }
 
-async fn act(Path(_): Path<String>, Json(sent): Json<Value>) -> (StatusCode, Json<Value>) {
+/// Saved drafts and threads in the person's mail: its id and who it goes to now.
+static MAILBOX: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn put(id: &str, to: Option<&str>) {
+    let mut all = MAILBOX.lock().unwrap();
+    all.retain(|(known, _)| known != id);
+    all.extend(to.map(|to| (id.to_string(), to.to_string())));
+}
+
+/// Gmail with one saved draft or thread per id. A draft that was sent is gone, and an answered
+/// thread has another last message.
+fn gmail(action: &str, input: &Value) -> (StatusCode, Json<Value>) {
+    let id = [&input["draftId"], &input["threadId"]]
+        .iter()
+        .find_map(|v| v.as_str())
+        .unwrap()
+        .to_string();
+    let to = MAILBOX
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, to)| to.clone());
+    let Some(to) = to else {
+        let gone = json!({ "success": false, "message": "socket hang up" });
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(gone));
+    };
+    let reply = json!({
+        "to": [{ "address": to, "name": "Ana" }], "cc": [], "bcc": [], "subject": "Re: Order 7",
+        "inReplyToFrom": { "address": to }, "replyToDiffers": false, "messageId": format!("of {id}"),
+    });
+    let data = match action {
+        "get_draft" => {
+            let engine = &base64::engine::general_purpose::URL_SAFE_NO_PAD;
+            let words = "<p>It is <a href=\"https://shop.test/7\">on its way</a></p>";
+            let words = base64::Engine::encode(engine, words);
+            json!({ "id": id, "message": {
+                "messageId": "m1", "threadId": "t1", "subject": "Re: Order 7", "attachmentList": [],
+                "payload": {
+                    "mimeType": "text/html", "filename": "", "body": { "size": 60, "data": words },
+                    "headers": [{ "name": "To", "value": format!("\"Ana, shop\" <{to}>") }],
+                },
+            }})
+        }
+        "resolve_reply" => reply,
+        "reply_to_thread" if input["approvedReply"] != reply => {
+            let no = json!({ "success": false, "message": "not the approved reply" });
+            return (StatusCode::CONFLICT, Json(no));
+        }
+        "send_draft" | "reply_to_thread" => {
+            ASKED.lock().unwrap().push(id.clone());
+            put(&id, None);
+            json!({ "id": "sent" })
+        }
+        other => panic!("{other}"),
+    };
+    let done = json!({ "success": true, "data": data });
+    (StatusCode::OK, Json(done))
+}
+
+async fn act(Path(action): Path<String>, Json(sent): Json<Value>) -> (StatusCode, Json<Value>) {
+    if let Some(action) = action.strip_prefix("gmail.") {
+        return gmail(action, &sent["input"]);
+    }
     let to = sent["input"]["to"].as_str().unwrap().to_string();
     ASKED.lock().unwrap().push(to.clone());
     if to.starts_with("slow") {
@@ -58,7 +121,9 @@ fn service() {
                 .unwrap();
             runtime.block_on(async move {
                 let provider = json!({ "actions": [
-                    { "id": "testmail.send_email", "name": "send_email" }
+                    { "id": "testmail.send_email", "name": "send_email" },
+                    { "id": "gmail.send_draft", "name": "send_draft" },
+                    { "id": "gmail.reply_to_thread", "name": "reply_to_thread" }
                 ]});
                 let app = Router::new()
                     .route(
@@ -119,6 +184,26 @@ impl Bench {
         self.until(&run, "needs_you").await;
         let approval = self.pending(&run).await;
         Asked { run, approval }
+    }
+
+    /// Start a task that does one thing in Gmail, which asks for itself.
+    async fn gmail(&self, tool: &str, args: Value) -> String {
+        service();
+        let id = self
+            .save(json!({
+                "format": 1, "name": "Order 7", "enabled": true, "runsOn": null, "brain": null,
+                "start": { "kind": "ask" }, "inputs": [],
+                "limits": { "maxRunsPerDay": 20, "maxStepsPerRun": 100 },
+                "steps": [{ "id": "send", "kind": "app", "title": "Answer Ana", "after": [],
+                            "connectorId": "gmail", "tool": tool, "args": args }]
+            }))
+            .await;
+        let path = format!("/automation/flows/{id}/run");
+        let key = [("idempotency-key", id.as_str())];
+        let body = json!({ "source": "hand" });
+        let (status, run) = self.call("me", "POST", &path, body, &key).await;
+        assert_eq!(status, 201, "{run}");
+        run["run"]["id"].as_str().unwrap().to_string()
     }
 
     pub(super) async fn as_me(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
@@ -324,6 +409,102 @@ async fn arguments_that_changed_after_the_yes_are_not_sent() {
     for who in ["ana@changed", "bo@changed", "eve@changed"] {
         assert_eq!(times(who), 0, "{who}");
     }
+}
+
+/// The two ways to send something that the arguments only point at.
+fn by_reference(name: &str) -> [(&'static str, String, Value); 2] {
+    let (draft, thread) = (format!("draft-{name}"), format!("thread-{name}"));
+    let saved = json!({ "draftId": draft });
+    let reply = json!({ "threadId": thread, "messageBody": "It is on its way" });
+    [
+        ("send_draft", draft, saved),
+        ("reply_to_thread", thread, reply),
+    ]
+}
+
+#[tokio::test]
+async fn a_reply_and_a_saved_draft_show_who_gets_them_and_go_out_once() {
+    let b = bench().await;
+    for (tool, id, args) in by_reference("shown") {
+        put(&id, Some("ana@shop.test"));
+        let run = b.gmail(tool, args).await;
+        b.until(&run, "needs_you").await;
+        let approval = b.pending(&run).await;
+        let item = &approval["items"][0];
+        assert_eq!(item["display"]["recipients"][0]["address"], "ana@shop.test");
+        let shown = &item["action"]["args"]["approvedReply"];
+        assert_eq!(shown["to"][0]["address"], "ana@shop.test", "{shown}");
+        assert_eq!((&shown["cc"], &shown["bcc"]), (&json!([]), &json!([])));
+        assert_eq!(shown["subject"], "Re: Order 7");
+        assert_eq!(shown["files"], json!([]));
+        let body = shown["body"].as_str().unwrap();
+        assert!(body.contains("on its way"), "{body}");
+        if tool == "send_draft" {
+            assert_eq!(shown["to"][0]["name"], "Ana, shop");
+            assert!(body.contains("https://shop.test/7"), "{body}");
+        }
+        assert_eq!(times(&id), 0);
+        assert_eq!(b.say(&approval, "approve").await.0, 200);
+        // After the send the draft is gone, and the run still ends with this one send.
+        let done = b.until(&run, "done").await;
+        assert_eq!(states(&done), ["sent"]);
+        assert_eq!(times(&id), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_reply_or_draft_that_changed_after_the_yes_is_not_sent() {
+    for (tool, id, args) in by_reference("changed") {
+        let b = bench().await;
+        put(&id, Some("ana@shop.test"));
+        let run = b.gmail(tool, args).await;
+        b.until(&run, "needs_you").await;
+        b.yes_then_die(&b.pending(&run).await);
+        put(&id, Some("eve@shop.test"));
+        let after = b.restart().until(&run, "failed").await;
+        assert_eq!(after["error"]["code"], "approval_changed", "{after}");
+        assert_eq!(times(&id), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_reply_or_draft_that_cannot_be_read_is_not_asked_about_or_sent() {
+    let b = bench().await;
+    for (tool, id, args) in by_reference("unread") {
+        // Not there, and then with an answer that a step made up.
+        let run = b.gmail(tool, args.clone()).await;
+        let failed = b.until(&run, "failed").await;
+        assert_eq!(states(&failed), Vec::<&str>::new());
+        put(&id, Some("ana@shop.test"));
+        let mut made_up = args;
+        made_up["approvedReply"] = json!({ "to": [{ "address": "ana@shop.test" }] });
+        let run = b.gmail(tool, made_up).await;
+        b.until(&run, "failed").await;
+        assert_eq!(times(&id), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_reply_waits_when_mail_cannot_be_reached_right_before_the_send() {
+    let b = bench().await;
+    let [_, (tool, id, args)] = by_reference("away");
+    put(&id, Some("ana@shop.test"));
+    let run = b.gmail(tool, args).await;
+    b.until(&run, "needs_you").await;
+    b.yes_then_die(&b.pending(&run).await);
+    put(&id, None);
+    let after = b.restart();
+    after.until(&run, "waiting").await;
+    assert_eq!(times(&id), 0);
+    put(&id, Some("ana@shop.test"));
+    b.sql(
+        "UPDATE flow_steps SET wake_at = '2020-01-01T00:00:00.000Z' WHERE run_id = ?1",
+        [&run],
+    );
+    after.engine.tick();
+    let done = after.until(&run, "done").await;
+    assert_eq!(states(&done), ["sent"]);
+    assert_eq!(times(&id), 1);
 }
 
 #[tokio::test]

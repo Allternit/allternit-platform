@@ -28,7 +28,12 @@ export namespace AutomationTasks {
       ),
     task: z.string().max(200).optional().describe("read_task, start_task: the Automation Task's id or exact name"),
     run: z.string().max(80).optional().describe("read_run: the run's id"),
-    definition: z.record(z.string(), z.any()).optional().describe("draft_task: the whole task, in the form read_task returns, without id and version"),
+    definition: z
+      .record(z.string(), z.any())
+      .optional()
+      .describe(
+        'draft_task: the whole task, in the form read_task returns, without id and version. Set reads on every bot, code and plan step: "apps" when it needs mail, calendar, files or another connected app, "web" for research. A step has one, not both. A step takes outside data from any event start, from app, wait, iphone, replay, command or call results, and from a step that reads apps. It can\'t use the web then: research in a step before it',
+      ),
     text: z.string().max(2000).optional().describe("start_task: text to start it with"),
     test: z.boolean().optional().describe("start_task: a test run, which sends nothing"),
   })

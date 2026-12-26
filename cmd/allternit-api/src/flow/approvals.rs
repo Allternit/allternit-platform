@@ -2,8 +2,11 @@
 //!
 //! [`request_approval`] freezes one `flow_effects` row per outside action and opens one approval
 //! for all of them. A yes is only ever stored by [`settle`], and only two things call it with one:
-//! [`decide`], after the route has proven a person, and [`decide_queued`], after B8 has verified
-//! the signed decision a person gave while this computer was off. Nothing else may.
+//! [`decide_named`], after the route has proven a person, and [`decide_queued`], after B8 has
+//! verified the signed decision a person gave while this computer was off. Nothing else may.
+//!
+//! A text to a chat needs more than that: the phone has to say who the chat is with at the moment
+//! of the yes. Only [`decide_named`] can ask it, so [`settle`] refuses such a yes from anywhere else.
 //!
 //! The answer, the effects it covers, the `jti` of a queued decision and the run moving on are one
 //! transaction (`record` in `engine.rs`): there is no moment where a crash leaves half of it.
@@ -13,7 +16,7 @@ use super::engine::{Covered, Engine, Job, Outcome};
 use super::errors::FlowError;
 use super::store::{self, Result, StepState};
 use super::types::Kind;
-use super::{canon, effects, events, phone};
+use super::{canon, effects, events, phone, replay};
 use crate::auth::constant_time_eq;
 use crate::db::DbHandle;
 use crate::AppState;
@@ -38,7 +41,11 @@ pub async fn request_approval(
     let mut asked: Vec<(&Covered, Go)> = Vec::new();
     for step in covered {
         let mut sent = effects::sent_hashes(&state.db, &job.run_id, &step.step_id)?;
-        for go in actions::of(state, job, &step.items).await? {
+        let all = match actions::of(state, job, &step.items).await {
+            Ok(all) => all,
+            Err(e) => return replay::held_up(e),
+        };
+        for go in all {
             match sent.iter().position(|hash| *hash == go.hash) {
                 Some(at) => {
                     sent.swap_remove(at);
@@ -211,7 +218,9 @@ pub fn full(db: &DbHandle, owner: &str, id: &str) -> Result<Value> {
         .ok_or_else(|| FlowError::new("not_found"))
 }
 
-/// The review screen was opened: make the own-phone jobs. Returns the full approval.
+/// The review screen was opened: make the own-phone jobs, name the chats and show what a replay takes
+/// from the person's profile. Returns the full approval. The names and those values are only in this
+/// answer: they are not stored, so the account's copy doesn't have them.
 pub async fn prepare(state: &Arc<AppState>, owner: &str, id: &str) -> Result<Value> {
     let mut approval = full(&state.db, owner, id)?;
     let on_a_phone = approval["items"].as_array().is_some_and(|items| {
@@ -222,8 +231,16 @@ pub async fn prepare(state: &Arc<AppState>, owner: &str, id: &str) -> Result<Val
             )
         })
     });
-    if on_a_phone && approval["state"] == "pending" && approval["test"] != json!(true) {
+    if on_a_phone && approval["state"] == "pending" {
         phone::prepare(state, owner, &mut approval).await?;
+    }
+    if approval["state"] == "pending" {
+        let conn = state.db.connect()?;
+        for item in approval["items"].as_array_mut().into_iter().flatten() {
+            if let Some(lines) = replay::profile_lines(&conn, owner, &item["action"])? {
+                item["display"]["profile"] = lines;
+            }
+        }
     }
     Ok(approval)
 }
@@ -251,6 +268,8 @@ struct Via<'a> {
     at: DateTime<Utc>,
     /// The one-time id of a queued decision.
     jti: Option<&'a str>,
+    /// The phone has just said who every chat in it is.
+    named: bool,
 }
 
 fn now(name: &'static str) -> Via<'static> {
@@ -258,10 +277,39 @@ fn now(name: &'static str) -> Via<'static> {
         name,
         at: Utc::now(),
         jti: None,
+        named: false,
     }
 }
 
-/// A proven person's answer. The same answer again returns the approval as it is.
+/// A proven person's answer. The same answer again returns the approval as it is. For a yes, the
+/// phone is asked once more who its chats are: a chat nobody can name is `recipient_unnamed`. A
+/// profile value that changed since is `approval_changed`. No other answer needs either.
+pub async fn decide_named(
+    state: &Arc<AppState>,
+    engine: &Engine,
+    owner: &str,
+    id: &str,
+    answer: &Answer,
+) -> Result<Value> {
+    let mut named = false;
+    if answer.decision == Decision::Approve {
+        let asked = full(&state.db, owner, id)?;
+        // Anything else is refused, or was answered before, whoever the chats are.
+        if asked["state"] == "pending" && asked["hash"] == answer.hash.as_str() {
+            replay::profile_unchanged(&state.db.connect()?, owner, &asked)?;
+            phone::named(owner, &asked).await?;
+            named = true;
+        }
+    }
+    let via = Via {
+        named,
+        ..now("review")
+    };
+    settle(&state.db, engine, owner, id, answer, &via)?;
+    full(&state.db, owner, id)
+}
+
+/// The same without a phone to ask, so never a yes to a chat.
 pub fn decide(
     db: &DbHandle,
     engine: &Engine,
@@ -338,6 +386,9 @@ fn settle(
     if seen.state != "pending" {
         return answered(&seen, answer);
     }
+    if answer.decision == Decision::Approve && !via.named && texts_a_chat(db, id)? {
+        return Err(FlowError::new("recipient_unnamed"));
+    }
     let note = answer.note.as_deref().map(str::trim);
     let note = note.filter(|n| !n.is_empty());
     let (run, step) = (seen.run_id.as_str(), seen.step_id.as_str());
@@ -361,6 +412,17 @@ fn settle(
         }
         other => other,
     }
+}
+
+/// Goes by the frozen actions, which are what would go out.
+fn texts_a_chat(db: &DbHandle, id: &str) -> Result<bool> {
+    Ok(db.connect()?.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_effects
+                        WHERE approval_id = ?1 AND json_extract(action, '$.type') = 'text'
+                          AND json_extract(action, '$.chatId') IS NOT NULL)",
+        [id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Store an answer. Runs inside the engine's transaction; an error undoes all of it.
@@ -547,7 +609,8 @@ fn used(db: &DbHandle, jti: &str) -> Result<Option<Applied>> {
 
 /// Use a queued decision, once. Used again it does nothing and returns what it did the first time,
 /// so a report that got lost can be sent again. `Err` means that nothing was decided and the
-/// decision may be tried again.
+/// decision may be tried again. A yes to a text to a chat is refused: whoever gave it saw no name.
+/// The question stays open, for an answer with the phone at hand.
 pub fn decide_queued(
     db: &DbHandle,
     engine: &Engine,
@@ -562,6 +625,7 @@ pub fn decide_queued(
         // A clock that runs ahead must not make the yes last longer.
         at: queued.iat.min(Utc::now()),
         jti: Some(&queued.jti),
+        named: false,
     };
     let id = queued.approval_id.as_str();
     let done = if via.at + Duration::hours(VALID_HOURS) <= Utc::now() {

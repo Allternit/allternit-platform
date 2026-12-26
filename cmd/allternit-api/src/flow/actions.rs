@@ -8,7 +8,7 @@ use super::errors::FlowError;
 use super::store::Result;
 use super::types::{CallStep, IphoneStep, Kind, TextStep};
 use super::{app_write, canon, iphone, phone, replay, validate};
-use crate::AppState;
+use crate::{mail_connector_bridge as mail, AppState};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -70,7 +70,12 @@ async fn text(state: &Arc<AppState>, job: &Job, item: &Item, step: &TextStep) ->
         let mut action = json!({ "type": "text", "from": step.from, "body": step.body });
         action[id] = json!(from.id);
         action[key] = json!(to);
-        go("text", item, action, &from.label, person(item, to))
+        // A chat is only an id. Who it is with comes from the phone, never from the task's list.
+        let who = match key {
+            "chatId" => json!([{ "address": to }]),
+            _ => person(item, to),
+        };
+        go("text", item, action, &from.label, who)
     };
     if let Some(chat) = &step.chat_id {
         return Ok(vec![one("chatId", chat)]);
@@ -139,12 +144,17 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
                 if let Some(account) = account {
                     action["account"] = account;
                 }
-                let to = recipients(&action["args"]);
+                let args = if app_write::freeze(state, job, &mut action).await? {
+                    &action["args"][mail::APPROVED_REPLY]
+                } else {
+                    &action["args"]
+                };
+                let to = recipients(args);
                 all.push(go("app", item, action, &label, to));
             }
             Kind::Iphone(step) => all.push(on_iphone(state, job, item, step)?),
             Kind::Replay(step) => {
-                let action = replay::action(state, &job.owner, step)?;
+                let action = replay::action(state, job, step).await?;
                 let label = replay::label(&action);
                 all.push(go("app", item, action, label, json!([])));
             }

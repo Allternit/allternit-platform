@@ -28,8 +28,11 @@ const MAX_TEXT: usize = 8000;
 const LEDGER_BATCH: i64 = 200;
 const CURSOR: &str = "starts.ledger";
 /// Before the task and the key of a webhook's event that started it. Old runs are cleared away;
-/// a copy of a signed delivery stays good for ever.
+/// a copy of a signed delivery stays good for ever, so the mark stays too.
 const SEEN: &str = "starts.seen";
+/// Except for a message that nothing tells from a copy of it: the same words may well be meant
+/// again, so its mark counts this long.
+const SAME_MESSAGE_HOURS: i64 = 24;
 /// The ledger row of a failed run, for tasks that start on `task.failed`. It stays local.
 const RUN_FAILED: &str = "automation.run.failed";
 
@@ -66,9 +69,13 @@ pub fn spawn(engine: Engine) {
 
 /// One look. Returns the ids of the runs it started.
 pub fn look(db: &DbHandle, here: Option<&str>, now: DateTime<Utc>) -> Result<Vec<String>> {
-    arm(db, here, now)?;
-    let mut started = fire_due(db, here, now)?;
-    started.extend(read_ledger(db, here)?);
+    // Trouble in one of them must not hold up the next.
+    let armed = arm(db, here, now);
+    let due = fire_due(db, here, now);
+    let heard = read_ledger(db, here);
+    armed?;
+    let mut started = due?;
+    started.extend(heard?);
     Ok(started)
 }
 
@@ -100,34 +107,48 @@ pub fn arm(db: &DbHandle, here: Option<&str>, now: DateTime<Utc>) -> Result<()> 
         rows
     };
     for (id, owner, version, definition, saved, last) in rows {
-        let Some(times) = times(&definition) else {
-            continue;
-        };
-        let last = last.as_deref().and_then(store::read_stamp);
-        // A clock that was set back must not bring old times round again; one that ran ahead
-        // when the task was saved must not hold it up.
-        let saved = store::read_stamp(&saved).unwrap_or(now).min(now);
-        let after = last.map_or(saved, |t| t.max(saved));
-        let next = match times.kind.as_str() {
-            "once" => store::read_stamp(&times.expression).filter(|at| *at > after),
-            kind => next_run(
-                kind,
-                &times.expression,
-                after,
-                false,
-                Some(times.timezone.as_str()),
-            ),
-        };
-        if let Some(next) = next {
-            conn.execute(
-                "UPDATE flow_definitions SET next_run_at = ?4
-                 WHERE id = ?1 AND owner = ?2 AND version = ?3 AND next_run_at IS NULL
-                   AND deleted_at IS NULL",
-                params![id, owner, version, store::stamp(next)],
-            )?;
-        }
+        alone(&id, || {
+            let Some(times) = times(&definition) else {
+                return Ok(());
+            };
+            let last = last.as_deref().and_then(store::read_stamp);
+            // A clock that was set back must not bring old times round again; one that ran ahead
+            // when the task was saved must not hold it up.
+            let saved = store::read_stamp(&saved).unwrap_or(now).min(now);
+            let after = last.map_or(saved, |t| t.max(saved));
+            let next = match times.kind.as_str() {
+                "once" => store::read_stamp(&times.expression).filter(|at| *at > after),
+                kind => next_run(
+                    kind,
+                    &times.expression,
+                    after,
+                    false,
+                    Some(times.timezone.as_str()),
+                ),
+            };
+            if let Some(next) = next {
+                conn.execute(
+                    "UPDATE flow_definitions SET next_run_at = ?4
+                     WHERE id = ?1 AND owner = ?2 AND version = ?3 AND next_run_at IS NULL
+                       AND deleted_at IS NULL",
+                    params![id, owner, version, store::stamp(next)],
+                )?;
+            }
+            Ok(())
+        });
     }
     Ok(())
+}
+
+/// Look at one timed task. Whatever goes wrong with it, the others still get their turn.
+fn alone(id: &str, look: impl FnOnce() -> Result<()>) {
+    match std::panic::catch_unwind(AssertUnwindSafe(look)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::warn!(automation = %id, code = e.code, "could not look at a timed task")
+        }
+        Err(_) => tracing::error!(automation = %id, "looking at a timed task panicked"),
+    }
 }
 
 fn times(definition: &str) -> Option<types::Schedule> {
@@ -163,66 +184,70 @@ pub fn fire_due(db: &DbHandle, here: Option<&str>, now: DateTime<Utc>) -> Result
     };
     let mut started = Vec::new();
     for (id, owner, definition, slot) in due {
-        let times = times(&definition);
-        let next = times.as_ref().and_then(|t| {
-            next_run(
-                &t.kind,
-                &t.expression,
-                now,
-                false,
-                Some(t.timezone.as_str()),
-            )
-        });
-        if let (Some(times), Some(at)) = (&times, store::read_stamp(&slot)) {
-            let late = now - at;
-            let name = name_in(&definition);
-            if crate::bots_pause::is_paused(&conn, &owner) {
-                tracing::info!(automation = %id, "a time passed while all bots are paused");
-            } else if times.kind == "once" && late > Duration::seconds(ONE_SHOT_LATE_LIMIT_SECS) {
-                let line = format!("\"{name}\" didn't run: it was due more than 12 hours ago, while this computer was off or asleep.");
-                notice(&conn, &owner, MISSED, &id, "warn", &line);
-            } else {
-                let run = NewRun {
-                    owner: owner.clone(),
-                    automation_id: id.clone(),
-                    start: json!({ "kind": "time", "data": { "scheduledAt": slot } }),
-                    inputs: Map::new(),
-                    idempotency_key: format!("time:{slot}"),
-                    test: false,
-                };
-                match store::create_run(db, &run) {
-                    Ok((run_id, new)) => {
-                        if new {
-                            started.push(run_id);
+        alone(&id, || {
+            let times = times(&definition);
+            let next = times.as_ref().and_then(|t| {
+                next_run(
+                    &t.kind,
+                    &t.expression,
+                    now,
+                    false,
+                    Some(t.timezone.as_str()),
+                )
+            });
+            if let (Some(times), Some(at)) = (&times, store::read_stamp(&slot)) {
+                let late = now - at;
+                let name = name_in(&definition);
+                if crate::bots_pause::is_paused(&conn, &owner) {
+                    tracing::info!(automation = %id, "a time passed while all bots are paused");
+                } else if times.kind == "once" && late > Duration::seconds(ONE_SHOT_LATE_LIMIT_SECS)
+                {
+                    let line = format!("\"{name}\" didn't run: it was due more than 12 hours ago, while this computer was off or asleep.");
+                    notice(&conn, &owner, MISSED, &id, "warn", &line);
+                } else {
+                    let run = NewRun {
+                        owner: owner.clone(),
+                        automation_id: id.clone(),
+                        start: json!({ "kind": "time", "data": { "scheduledAt": slot } }),
+                        inputs: Map::new(),
+                        idempotency_key: format!("time:{slot}"),
+                        test: false,
+                    };
+                    match store::create_run(db, &run) {
+                        Ok((run_id, new)) => {
+                            if new {
+                                started.push(run_id);
+                            }
+                            let gap = next_run(
+                                &times.kind,
+                                &times.expression,
+                                at,
+                                false,
+                                Some(times.timezone.as_str()),
+                            )
+                            .map_or(0, |t| (t - at).num_seconds());
+                            if late > Duration::seconds(MIN_GRACE_SECS.max(gap / 10)) {
+                                let line = format!("\"{name}\" ran late: this computer was off or asleep when it was due.");
+                                notice(&conn, &owner, MISSED, &id, "warn", &line);
+                            } else {
+                                alerts::resolve_source(&conn, &owner, MISSED, &id, "fixed");
+                            }
+                            alerts::resolve_source(&conn, &owner, NOT_STARTED, &id, "fixed");
                         }
-                        let gap = next_run(
-                            &times.kind,
-                            &times.expression,
-                            at,
-                            false,
-                            Some(times.timezone.as_str()),
-                        )
-                        .map_or(0, |t| (t - at).num_seconds());
-                        if late > Duration::seconds(MIN_GRACE_SECS.max(gap / 10)) {
-                            let line = format!("\"{name}\" ran late: this computer was off or asleep when it was due.");
-                            notice(&conn, &owner, MISSED, &id, "warn", &line);
-                        } else {
-                            alerts::resolve_source(&conn, &owner, MISSED, &id, "fixed");
-                        }
-                        alerts::resolve_source(&conn, &owner, NOT_STARTED, &id, "fixed");
+                        // The time stays due and is tried again at the next look.
+                        Err(e) if e.code == "internal" => return Ok(()),
+                        Err(e) => not_started(&conn, &owner, &id, &name, &e.message),
                     }
-                    // The time stays due and is tried again at the next look.
-                    Err(e) if e.code == "internal" => continue,
-                    Err(e) => not_started(&conn, &owner, &id, &name, &e.message),
                 }
             }
-        }
-        // Only now: a crash before this line meets the same key again.
-        conn.execute(
-            "UPDATE flow_definitions SET next_run_at = ?4, last_slot_at = ?3
-             WHERE id = ?1 AND owner = ?2 AND next_run_at = ?3",
-            params![id, owner, slot, next.map(store::stamp)],
-        )?;
+            // Only now: a crash before this line meets the same key again.
+            conn.execute(
+                "UPDATE flow_definitions SET next_run_at = ?4, last_slot_at = ?3
+                 WHERE id = ?1 AND owner = ?2 AND next_run_at = ?3",
+                params![id, owner, slot, next.map(store::stamp)],
+            )?;
+            Ok(())
+        });
     }
     Ok(started)
 }
@@ -250,6 +275,9 @@ pub struct Happened {
     /// For a sender without ids or a signature, whose event is known by its content for a few minutes: the id it
     /// had in the minutes before. A run under that id is a run of the same event.
     pub event_id_before: Option<String>,
+    /// The sender signed neither an id nor a time, so the same content is the same event for
+    /// [`SAME_MESSAGE_HOURS`] only.
+    pub no_mark: bool,
     /// Untrusted; `{{start.*}}` reads it.
     pub data: Value,
     pub labels: Vec<String>,
@@ -314,9 +342,20 @@ pub fn fire_event(db: &DbHandle, here: Option<&str>, event: &Happened) -> Result
     let from_a_webhook = matches!(event.source, "webhook" | "github");
     for (id, definition) in listening {
         let mark = format!("{SEEN}:{id}:{key}");
-        if from_a_webhook && was_seen(&conn, &event.owner, &mark)? {
-            fired.before += 1;
-            continue;
+        let mut run_key = key.clone();
+        if from_a_webhook {
+            if let Some(at) = seen_at(&conn, &event.owner, &mark)? {
+                let counts = !event.no_mark
+                    || store::read_stamp(&at)
+                        .is_none_or(|at| Utc::now() - at < Duration::hours(SAME_MESSAGE_HOURS));
+                if counts {
+                    fired.before += 1;
+                    continue;
+                }
+                // Every copy that still finds this old mark makes the same key, so together, or
+                // after a crash before the new mark, they start one run.
+                run_key = format!("{key}:{at}");
+            }
         }
         if let Some(before) = &before {
             let ran: bool = conn.query_row(
@@ -335,7 +374,7 @@ pub fn fire_event(db: &DbHandle, here: Option<&str>, event: &Happened) -> Result
             automation_id: id.clone(),
             start: json!({ "kind": "event", "source": event.source, "data": data }),
             inputs: Map::new(),
-            idempotency_key: key.clone(),
+            idempotency_key: run_key,
             test: false,
         };
         match store::create_run(db, &run) {
@@ -363,17 +402,22 @@ pub fn fire_event(db: &DbHandle, here: Option<&str>, event: &Happened) -> Result
     Ok(fired)
 }
 
-fn was_seen(conn: &Connection, owner: &str, mark: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM flow_cache WHERE owner = ?1 AND key = ?2)",
-        params![owner, mark],
-        |r| r.get(0),
-    )?)
+/// When the event of this mark last started its task.
+fn seen_at(conn: &Connection, owner: &str, mark: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT updated_at FROM flow_cache WHERE owner = ?1 AND key = ?2",
+            params![owner, mark],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 fn keep_seen(conn: &Connection, owner: &str, mark: &str, run_id: &str) -> Result<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO flow_cache (owner, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO flow_cache (owner, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value,
+                                               updated_at = excluded.updated_at",
         params![owner, mark, run_id, store::stamp(Utc::now())],
     )?;
     Ok(())
@@ -619,12 +663,12 @@ fn read_ledger(db: &DbHandle, here: Option<&str>) -> Result<Vec<String>> {
                 |r| r.get(0),
             )
             .optional()?;
-        let place = place.and_then(|v| serde_json::from_str::<Value>(&v).ok());
+        let place = place
+            .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            .and_then(|p| Some((p["user"].as_i64()?, p["bot"].as_i64()?)));
+        let first = place.is_none();
         let (mut user, mut bot) = match place {
-            Some(p) => (
-                p["user"].as_i64().unwrap_or(0),
-                p["bot"].as_i64().unwrap_or(0),
-            ),
+            Some(place) => place,
             None => {
                 let ends = ledger_ends(&conn, &owner)?;
                 keep_place(&conn, &owner, ends)?;
@@ -642,9 +686,12 @@ fn read_ledger(db: &DbHandle, here: Option<&str>) -> Result<Vec<String>> {
                 continue;
             };
             let at = store::read_stamp(&row.at);
-            let old = at
-                .zip(store::read_stamp(&since))
-                .is_some_and(|(at, since)| at < since);
+            // Only the first look goes by the time of the save. After that the place says what is
+            // new: an edit also moves that time, past events nobody has looked at yet.
+            let old = first
+                && at
+                    .zip(store::read_stamp(&since))
+                    .is_some_and(|(at, since)| at < since);
             if row.private || old || ours(&conn, &owner, name, &row, at)? {
                 continue;
             }

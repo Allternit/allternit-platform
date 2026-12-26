@@ -45,6 +45,9 @@
 //! reply; that is shown, covered by the approval, and handed back with the send
 //! ([`Permit::pin`]), which the provider refuses when it would go to anyone else.
 //!
+//! **Automation tasks** ask on their own review (`flow/approvals.rs`) and use this file for the
+//! account, its level and what a reply or stored draft would send ([`task_access`], [`task_lookup`]).
+//!
 //! A person who sends an agent's draft themself closes its ask
 //! ([`close_ask_route`]), and the agent is told not to send it again.
 
@@ -86,7 +89,7 @@ pub(crate) const MAX_APP_REQUEST_BYTES: usize = MAX_ATTACHMENT_BYTES / 3 * 4 + 2
 const FILE_CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const EVENT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Contents larger than this cannot be shown in full, so they cannot be approved.
-const MAX_REVIEW_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_REVIEW_BYTES: usize = 512 * 1024;
 /// `:conn_id` in the access route for the connector-wide default.
 const DEFAULT_ACCOUNT: &str = "default";
 
@@ -178,10 +181,15 @@ const REPLIES: &[(&str, &str, &[&str])] = &[
 ];
 
 /// The argument that carries the approved reply to the provider. Set here, never by a caller.
-const APPROVED_REPLY: &str = "approvedReply";
+pub(crate) const APPROVED_REPLY: &str = "approvedReply";
 
 fn reply_fields(service: &str, action: &str) -> Option<&'static [&'static str]> {
     REPLIES.iter().find(|(s, a, _)| *s == service && *a == action).map(|(_, _, fields)| *fields)
+}
+
+/// A send whose arguments only point at what goes out: a reply or a stored draft.
+pub(crate) fn sends_by_reference(service: &str, action: &str) -> bool {
+    action == "send_draft" || reply_fields(service, action).is_some()
 }
 
 /// Event changes that touch an event that may already have guests.
@@ -1067,7 +1075,7 @@ pub(crate) async fn authorize(
     read_only: bool,
 ) -> Result<Permit, Refusal> {
     if !args[APPROVED_REPLY].is_null() {
-        return Err(Refusal::new(StatusCode::BAD_REQUEST, "approved_reply_reserved", format!("'{APPROVED_REPLY}' is set by Allternit. Leave it out.")));
+        return Err(reserved());
     }
     // The account and the level first: an account that is off is not even read below.
     let first_class = if read_only { Class::Read } else { classify(service, action, args, None) };
@@ -1104,7 +1112,7 @@ pub(crate) async fn authorize(
             return Err(Refusal::new(StatusCode::BAD_GATEWAY, "sidecar_unavailable", "The connector service on this computer is not running. Try again shortly."));
         }
         if action == "send_draft" {
-            let draft = read_draft(service, &account.alias, args).await.ok_or_else(|| {
+            let draft = read_draft(service, &account.alias, args).await.map_err(|_| {
                 Refusal::new(StatusCode::BAD_GATEWAY, "draft_unreadable", "The draft could not be read, so it can't be approved or sent.")
             })?;
             resolved = Some(Resolved::Draft(draft));
@@ -1156,10 +1164,10 @@ pub(crate) async fn background_reader(db: &DbHandle, user_id: &str, service: &'s
 }
 
 /// Whether an automation task may run this action: the sidecar connection to use and how long to
-/// wait, or why not. A task counts as an agent, so the account's level holds. The caller asks the
-/// person about every change on the task's own review; that review shows the arguments only, so an
-/// action whose recipients or contents they don't show (a reply, a stored draft) is refused.
-/// `connection_id`: the account that was approved; `None` = the default.
+/// wait, or why not. The caller asks the person about every change on the task's own review. A reply
+/// or a stored draft may run only with what that review showed: the `approvedReply` that
+/// `flow::app_write::freeze` put into the approved action. `connection_id`: the account that was
+/// approved; `None` = the default.
 pub(crate) async fn task_access(
     db: &DbHandle,
     user_id: &str,
@@ -1169,16 +1177,39 @@ pub(crate) async fn task_access(
     connection_id: Option<&str>,
     read_only: bool,
 ) -> Result<(String, Duration), Refusal> {
-    if !args[APPROVED_REPLY].is_null() {
-        return Err(Refusal::new(StatusCode::BAD_REQUEST, "approved_reply_reserved", format!("'{APPROVED_REPLY}' is set by Allternit. Leave it out.")));
+    let by_reference = !read_only && sends_by_reference(service, action);
+    if !by_reference && !args[APPROVED_REPLY].is_null() {
+        return Err(reserved());
     }
-    if !read_only && (action == "send_draft" || reply_fields(service, action).is_some()) {
-        return Err(Refusal::new(
-            StatusCode::FORBIDDEN,
-            "not_shown_in_full",
-            "A task can't send a reply or a saved draft, because its review can't show who gets it and what it says. Use a new message instead.",
-        ));
+    if by_reference && !args[APPROVED_REPLY].is_object() {
+        return Err(not_shown_in_full());
     }
+    task_account(db, user_id, service, action, args, connection_id, read_only).await
+}
+
+pub(crate) fn reserved() -> Refusal {
+    Refusal::new(StatusCode::BAD_REQUEST, "approved_reply_reserved", format!("'{APPROVED_REPLY}' is set by Allternit. Leave it out."))
+}
+
+pub(crate) fn not_shown_in_full() -> Refusal {
+    Refusal::new(
+        StatusCode::FORBIDDEN,
+        "not_shown_in_full",
+        "Who gets this reply or draft, and all it says, can't be shown to you right now, so a task can't send it. Nothing was sent. Try again, or use a new message instead.",
+    )
+}
+
+/// The account a task's action uses, if the person lets agents do this much with it. A task counts
+/// as an agent. This alone doesn't allow a send: that is [`task_access`].
+pub(crate) async fn task_account(
+    db: &DbHandle,
+    user_id: &str,
+    service: &'static str,
+    action: &str,
+    args: &Value,
+    connection_id: Option<&str>,
+    read_only: bool,
+) -> Result<(String, Duration), Refusal> {
     // An event that is changed may have guests, who would hear of it.
     let class = if read_only { Class::Read } else { classify(service, action, args, Some(EVENT_EDITS.contains(&action))) };
     let timeout = if class == Class::Send { FILE_CALL_TIMEOUT } else { sidecar::CALL_TIMEOUT };
@@ -1198,18 +1229,38 @@ pub(crate) async fn task_access(
     .await?
 }
 
-async fn read_data(action_id: &str, alias: &str, input: Value, timeout: Duration) -> Option<Value> {
-    let data = sidecar::execute_within(action_id, alias, input, timeout).await.ok()?.get("data")?.clone();
-    data.is_object().then_some(data)
+/// The provider answered, but not with all of it. As a 4xx: asking again gives the same.
+pub(crate) fn unreadable() -> sidecar::ProxyError {
+    sidecar::ProxyError { status: 422, message: "the message could not be read in full".into(), unreachable: false }
+}
+
+/// What a task's reply or stored draft would send, as the provider has it now: the resolved reply,
+/// or the draft with its files. Only a read, so whatever the error is, nothing was sent.
+pub(crate) async fn task_lookup(service: &str, action: &str, alias: &str, args: &Value) -> Result<Value, sidecar::ProxyError> {
+    let Some(fields) = reply_fields(service, action) else {
+        return read_draft(service, alias, args).await;
+    };
+    let reply = read_data(&format!("{service}.resolve_reply"), alias, pick_fields(args, fields), FILE_CALL_TIMEOUT).await?;
+    checked_reply(Some(reply)).map_err(|_| unreadable())
+}
+
+/// The files in an action's own arguments, each by name, type, size and SHA-256.
+pub(crate) fn attached(service: &str, args: &Value) -> Result<Vec<Value>, Refusal> {
+    Ok(shown_args(service, args)?["attachments"].as_array().cloned().unwrap_or_default())
+}
+
+async fn read_data(action_id: &str, alias: &str, input: Value, timeout: Duration) -> Result<Value, sidecar::ProxyError> {
+    let answer = sidecar::execute_within(action_id, alias, input, timeout).await?;
+    answer.get("data").filter(|data| data.is_object()).cloned().ok_or_else(unreadable)
 }
 
 async fn read_event(service: &str, alias: &str, args: &Value) -> Option<Value> {
-    read_data(&format!("{service}.get_event"), alias, pick_fields(args, &["calendarId", "eventId"]), EVENT_READ_TIMEOUT).await
+    read_data(&format!("{service}.get_event"), alias, pick_fields(args, &["calendarId", "eventId"]), EVENT_READ_TIMEOUT).await.ok()
 }
 
-/// The draft with its files under `files`, each by name, type, size and SHA-256. `None` when any
+/// The draft with its files under `files`, each by name, type, size and SHA-256. An error when any
 /// part can't be read: what the person can't see, they can't approve.
-async fn read_draft(service: &str, alias: &str, args: &Value) -> Option<Value> {
+async fn read_draft(service: &str, alias: &str, args: &Value) -> Result<Value, sidecar::ProxyError> {
     let (mut draft, message_id, listed) = match service {
         "gmail" => {
             let mut input = pick_fields(args, &["draftId"]);
@@ -1225,28 +1276,29 @@ async fn read_draft(service: &str, alias: &str, args: &Value) -> Option<Value> {
             let listed = read_data("outlook.list_attachments", alias, input, FILE_CALL_TIMEOUT).await?["attachments"].clone();
             (draft, args["messageId"].clone(), listed)
         }
-        _ => return None,
+        _ => return Err(unreadable()),
     };
-    let listed = listed.as_array()?;
-    if listed.len() > MAX_ATTACHMENTS {
-        return None;
-    }
+    let listed = listed.as_array().filter(|l| l.len() <= MAX_ATTACHMENTS).ok_or_else(unreadable)?;
     let mut files = Vec::with_capacity(listed.len());
     for file in listed {
         let input = json!({ "messageId": message_id, "attachmentId": file["attachmentId"] });
         let got = read_data(&format!("{service}.get_attachment"), alias, input, FILE_CALL_TIMEOUT).await?;
-        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, got["contentBase64"].as_str()?).ok()?;
-        files.push(file_line(got["filename"].as_str()?, got["contentType"].as_str()?, &bytes));
+        files.push(read_file(&got).ok_or_else(unreadable)?);
     }
     drop_download_tokens(&mut draft);
     draft["files"] = json!(files);
-    Some(draft)
+    Ok(draft)
+}
+
+fn read_file(got: &Value) -> Option<Value> {
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, got["contentBase64"].as_str()?).ok()?;
+    Some(file_line(got["filename"].as_str()?, got["contentType"].as_str()?, &bytes))
 }
 
 /// Who a reply goes to and its subject, from the provider code that also sends it.
 async fn read_reply(service: &str, alias: &str, args: &Value, fields: &[&str]) -> Result<Value, Refusal> {
     let reply = read_data(&format!("{service}.resolve_reply"), alias, pick_fields(args, fields), FILE_CALL_TIMEOUT).await;
-    checked_reply(reply)
+    checked_reply(reply.ok())
 }
 
 /// Refuse a reply whose recipients are not all there: what the person can't see, they can't approve.

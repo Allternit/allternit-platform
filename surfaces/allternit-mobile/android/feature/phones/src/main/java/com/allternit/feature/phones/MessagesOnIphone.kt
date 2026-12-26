@@ -34,6 +34,7 @@ import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
+import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.listUnder
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
@@ -41,6 +42,7 @@ import com.allternit.feature.chat.RuntimeCall
 import java.time.OffsetDateTime
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /*
@@ -57,7 +59,8 @@ internal data class MessageGrant(val principal: String, val canRead: Boolean, va
 internal data class MessageActivity(val id: String, val principal: String, val kind: String, val at: String)
 
 internal sealed interface MessagesLoad {
-    data class Ok(val grants: List<MessageGrant>, val activity: List<MessageActivity>) : MessagesLoad
+    /** [taskNames] is task id to name, for `workflow:` principals. */
+    data class Ok(val grants: List<MessageGrant>, val activity: List<MessageActivity>, val taskNames: Map<String, String> = emptyMap()) : MessagesLoad
     /** 404 not_enabled: the Native Bridge flag is off for this account. */
     data object NotEnabled : MessagesLoad
     data object NoComputer : MessagesLoad
@@ -77,8 +80,16 @@ internal fun grantFrom(o: JsonObject): MessageGrant? {
     )
 }
 
-/** "bot:abc" and "local:gizzi" are ids, not names: show the word after the colon, capitalised. */
-internal fun principalLabel(principal: String): String {
+/** Task id to name, from `GET /api/v1/automation/flows`. */
+internal fun taskNamesFrom(body: JsonElement?): Map<String, String> = body.listUnder("automations").mapNotNull { row ->
+    val d = row.child("definition")
+    val id = d.str("id") ?: return@mapNotNull null
+    val name = d.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+    id to name
+}.toMap()
+
+/** "bot:abc" and "local:gizzi" are ids, not names: show the word after the colon, capitalised. A task shows its name, never its id. */
+internal fun principalLabel(principal: String, taskNames: Map<String, String> = emptyMap()): String {
     val kind = principal.substringBefore(':', "")
     val name = principal.substringAfter(':', principal)
     return when {
@@ -86,6 +97,7 @@ internal fun principalLabel(principal: String): String {
         principal == "local:desktop" -> "Allternit Desktop"
         kind == "bot" -> "Bot $name"
         kind == "mcp" -> "Connected app $name"
+        kind == "workflow" -> taskNames[name] ?: "Automation task"
         else -> name.replaceFirstChar { it.uppercase() }
     }
 }
@@ -126,7 +138,10 @@ internal suspend fun ChatBackend.messagesLoad(): MessagesLoad {
     val activity = (runtimeJson("GET", "/api/v1/phone-messages/activity?limit=20") as? RuntimeCall.Ok)?.body.listUnder("activity").mapNotNull { o ->
         MessageActivity(o.str("id") ?: return@mapNotNull null, o.str("principal").orEmpty(), o.str("kind").orEmpty(), o.str("at").orEmpty())
     }.orEmpty()
-    return MessagesLoad.Ok(grants, activity)
+    // Task names are asked for only when a task is listed. Without them it reads "Automation task".
+    val hasTask = grants.any { it.principal.startsWith("workflow:") } || activity.any { it.principal.startsWith("workflow:") }
+    val names = if (hasTask) taskNamesFrom((runtimeJson("GET", "/api/v1/automation/flows") as? RuntimeCall.Ok)?.body) else emptyMap()
+    return MessagesLoad.Ok(grants, activity, names)
 }
 
 /** Revoke one agent's access (reduce only). Null = done, else the plain reason. */
@@ -155,10 +170,12 @@ fun MessagesOnIphoneScreen(host: PhonesHost, onBack: () -> Unit) {
     var attempt by remember { mutableStateOf(0) }
     var confirm by remember { mutableStateOf<MessageGrant?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var taskNames by remember { mutableStateOf(emptyMap<String, String>()) }
     LaunchedEffect(host.signedIn, attempt) {
         if (!host.signedIn) return@LaunchedEffect
         load = null
         load = host.backend.messagesLoad()
+        (load as? MessagesLoad.Ok)?.let { taskNames = it.taskNames }
     }
     Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().navigationBarsPadding().testTag("messagesOnIphone")) {
         LibraryHeader(title = "Messages on your iPhone", onBack = onBack, backTag = "messagesOnIphoneBack")
@@ -187,7 +204,7 @@ fun MessagesOnIphoneScreen(host: PhonesHost, onBack: () -> Unit) {
                     if (live.isEmpty()) Text("No agent can read your iPhone's messages. To share chats, open Allternit on your iPhone.", color = c.textSecondary, fontSize = 14.sp)
                     live.forEach { g ->
                         Column(Modifier.fillMaxWidth().testTag("messagesGrant_${g.principal}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(principalLabel(g.principal), color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(principalLabel(g.principal, taskNames), color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Text("${if (g.chats == 1) "1 chat" else "${g.chats} chats"} shared" + if (g.canAttachments) " · attachments" else "", color = c.textSecondary, fontSize = 13.sp)
                             Text(if (g.canSend) "Send texts (asks you every time)" else "Read only", color = c.textSecondary, fontSize = 13.sp)
                             Pill("Revoke", "messagesRevoke_${g.principal}", danger = true) { confirm = g }
@@ -197,7 +214,7 @@ fun MessagesOnIphoneScreen(host: PhonesHost, onBack: () -> Unit) {
                     if (l.activity.isEmpty()) Text("Nothing yet.", color = c.textSecondary, fontSize = 13.sp)
                     l.activity.forEach { a ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(listOf(activityWords(a.kind), a.principal.takeIf { it.isNotBlank() }?.let(::principalLabel)).filterNotNull().joinToString(" · "), color = c.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text(listOf(activityWords(a.kind), a.principal.takeIf { it.isNotBlank() }?.let { principalLabel(it, taskNames) }).filterNotNull().joinToString(" · "), color = c.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                             Text(activityAgo(a.at), color = c.textSecondary, fontSize = 12.sp)
                         }
                     }
@@ -208,7 +225,7 @@ fun MessagesOnIphoneScreen(host: PhonesHost, onBack: () -> Unit) {
     confirm?.let { g ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("Turn off access for ${principalLabel(g.principal)}?") },
+            title = { Text("Turn off access for ${principalLabel(g.principal, taskNames)}?") },
             text = { Text("It can no longer read your iPhone's messages. To give access back, add chats on your iPhone.") },
             confirmButton = {
                 TextButton(onClick = {

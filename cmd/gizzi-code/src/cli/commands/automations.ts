@@ -8,8 +8,8 @@
  *
  * A review is answered by a person at their own terminal, after all of it was printed, and only
  * when the server takes the request as that person's. `gizzi login` gives a device token, which it
- * does not: then this says where to approve. The guard keeps the model's shell from every verb here
- * that isn't a read.
+ * does not: then the review opens in the web app, the person answers there, and this waits and says
+ * what they answered. The guard keeps the model's shell from every verb here that isn't a read.
  */
 import { randomUUID } from "node:crypto"
 import { createInterface } from "node:readline"
@@ -17,8 +17,11 @@ import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import * as Tasks from "@/runtime/services/api/automations"
 import {
-  approvalLine, CANT_PROVE, needsYouLine, oneLine, reviewBlocked, reviewLines, runLine, stateWord, stepLines, taskLine,
+  answered, approvalLine, approvalLink, approveBlocked, CANT_PROVE, needsYouLine, oneLine, outcomeLine, ANSWER_THERE, reviewBlocked, reviewLines,
+  runLine, stateWord, stepLines, taskLine, waitForAnswer,
 } from "@/runtime/services/api/automation-review"
+import { platformFetch } from "@/runtime/bots/platform-api"
+import { openBrowser } from "@/shared/utils/browser"
 
 /** The session this shell belongs to, when it says so: the server looks up whether it works for a run. */
 const caller = () => ({ sessionID: process.env.GIZZI_SESSION_ID?.trim() || undefined })
@@ -51,8 +54,38 @@ async function watch(id: string): Promise<number> {
   }
 }
 
+/** Every approval and how it stands. A list: it carries no text of what would be sent. */
+export async function approvalStates(): Promise<Array<Tasks.ApprovalSummary & { expiresAt?: string | null }>> {
+  const response = await platformFetch("GET", "/api/v1/automation/approvals", undefined, { timeoutMs: 20_000 })
+  if (!response.ok) throw new Error(`Allternit answered ${response.status}.`)
+  return ((await response.json()) as { approvals: Tasks.ApprovalSummary[] }).approvals
+}
+
+/** For a terminal that isn't the person: they answer in the browser. This only waits and reports. */
+async function reviewInBrowser(id: string, open: boolean): Promise<number> {
+  const known = (await approvalStates()).find((a) => a.id === id)
+  if (!known) {
+    console.error(`No approval has the id ${oneLine(id)}.`)
+    return 1
+  }
+  console.log(approvalLine(known))
+  let state = answered(known)
+  if (!state) {
+    const url = approvalLink(id)
+    console.log(CANT_PROVE)
+    console.log(`Review it at: ${url}`)
+    // The address is above either way: with no display or over SSH nothing opens, and this still waits.
+    if (open) void openBrowser(url)
+    console.log(ANSWER_THERE)
+    console.log("Waiting up to 10 minutes. Ctrl+C stops the waiting, not the approval.")
+    state = await waitForAnswer(id, approvalStates)
+  }
+  console.log(outcomeLine(state))
+  return state === "approved" || state === "rejected" || state === "sent_back" ? 0 : 1
+}
+
 /** The whole review, then a person's answer. Also what `gizzi inbox approve` opens for a task. */
-export async function reviewTask(id: string): Promise<number> {
+export async function reviewTask(id: string, { open = true }: { open?: boolean } = {}): Promise<number> {
   // The guard and the server refuse this too; a person has their own terminal.
   if (process.env.GIZZI_CODE || process.env.GIZZI_SESSION_ID) {
     console.error("Gizzi can't answer a review. Open it in the Allternit app, or in a terminal of your own.")
@@ -63,10 +96,7 @@ export async function reviewTask(id: string): Promise<number> {
     approval = await Tasks.reviewApproval(id)
   } catch (e) {
     if (!(e instanceof Tasks.TasksError) || e.code !== "forbidden_caller") throw e
-    const known = (await Tasks.waitingApprovals().catch(() => [])).find((a) => a.id === id)
-    if (known) console.log(approvalLine(known))
-    console.error(CANT_PROVE)
-    return 1
+    return reviewInBrowser(id, open)
   }
   print(reviewLines(approval))
   console.log("")
@@ -75,14 +105,17 @@ export async function reviewTask(id: string): Promise<number> {
     console.error(blocked)
     return 1
   }
-  const answer = (await ask(approval.canSendBack ? "Approve? [y]es, [n]o, [b]ack with a note: " : "Approve? [y]es, [n]o: "))?.trim().toLowerCase()
+  const noYes = approveBlocked(approval)
+  if (noYes) console.log(noYes)
+  const choices = [...(noYes ? [] : ["[y]es"]), "[n]o", ...(approval.canSendBack ? ["[b]ack with a note"] : [])]
+  const answer = (await ask(`${noYes ? "Answer" : "Approve"}? ${choices.join(", ")}: `))?.trim().toLowerCase()
   if (answer === undefined) {
     console.error("Nothing was answered: this needs a terminal where you can type.")
     return 1
   }
   let decision: "approve" | "reject" | "send_back"
   let note: string | undefined
-  if (/^y(es)?$/.test(answer)) decision = "approve"
+  if (/^y(es)?$/.test(answer) && !noYes) decision = "approve"
   else if (/^no?$/.test(answer)) decision = "reject"
   else if (approval.canSendBack && /^b(ack)?$/.test(answer)) {
     note = (await ask("What should change? "))?.trim()
@@ -196,9 +229,12 @@ export const AutomationsCommand = cmd({
       .command({
         command: "review [approval]",
         describe: "what waits for your yes, in full",
-        builder: (y: Argv) => y.positional("approval", { type: "string", describe: "the approval's id" }),
+        builder: (y: Argv) =>
+          y
+            .positional("approval", { type: "string", describe: "the approval's id" })
+            .option("open", { type: "boolean", default: true, describe: "open the browser when you answer there (--no-open prints the address)" }),
         handler: verb(async (argv) => {
-          if (argv.approval) return reviewTask(String(argv.approval))
+          if (argv.approval) return reviewTask(String(argv.approval), { open: argv.open !== false })
           const all = await Tasks.waitingApprovals()
           print(all.length ? [...all.map(approvalLine), "", "Open one with: gizzi automations review <id>"] : ["Nothing waits for your yes."])
           return 0

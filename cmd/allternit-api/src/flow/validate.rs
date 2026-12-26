@@ -33,6 +33,7 @@ const LOCKED_ENV: &[&str] = &[
     "SHELL",
     "ENV",
     "BASH_ENV",
+    "ZDOTDIR",
     "IFS",
     "SHELLOPTS",
     "BASHOPTS",
@@ -64,6 +65,7 @@ const ALLTERNIT_EVENTS: &[&str] = &[
     "reminder.due",
 ];
 pub const MAX_BYTES: usize = 256 * 1024;
+const MAX_INTERVAL_SECONDS: i64 = 366 * 24 * 60 * 60;
 
 /// Read and check a definition in one go; the error is ready to answer with.
 pub fn check(value: &Value) -> Result<Definition, FlowError> {
@@ -182,7 +184,7 @@ fn start(start: &Start, out: &mut Vec<Problem>) {
                 && match s.kind.as_str() {
                     "once" => chrono::DateTime::parse_from_rfc3339(&s.expression).is_ok(),
                     "interval" => crate::automation_routes::parse_interval_seconds(&s.expression)
-                        .is_some_and(|secs| secs >= 60),
+                        .is_some_and(|secs| (60..=MAX_INTERVAL_SECONDS).contains(&secs)),
                     "cron" => crate::cron_lite::validate(&s.expression).is_ok(),
                     _ => false,
                 };
@@ -393,9 +395,11 @@ impl<'a> Check<'a> {
                 self.need(step, "botId", &b.bot_id);
                 self.limit(step, "instructions", &b.instructions, 1, 8000);
                 self.brain(step, b.brain.as_deref());
+                self.reads(step);
                 let mut names = HashSet::new();
                 let good = |n: &String| {
-                    n != "text"
+                    // Both are in the result already.
+                    !["text", "reads"].contains(&n.as_str())
                         && !n.is_empty()
                         && n.len() <= 64
                         && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -406,7 +410,7 @@ impl<'a> Check<'a> {
                     self.bad(
                         step,
                         "outputFields",
-                        "Up to 10 different one-word names, not \"text\".",
+                        "Up to 10 different one-word names, not \"text\" or \"reads\".",
                     );
                 }
             }
@@ -550,6 +554,7 @@ impl<'a> Check<'a> {
             Kind::Plan(p) => {
                 self.limit(step, "goal", &p.goal, 1, 2000);
                 self.brain(step, p.brain.as_deref());
+                self.reads(step);
                 if !(1..=6).contains(&p.max_helpers) {
                     self.bad(step, "maxHelpers", "1 to 6 helpers.");
                 }
@@ -570,6 +575,14 @@ impl<'a> Check<'a> {
         if chat_only(brain) {
             self.out
                 .push(Problem::new(Some(&step.id), "brain", "").code("brain_chat_only"));
+        }
+    }
+
+    /// Words from outside could make a turn that opens web pages tell somebody what it knows.
+    fn reads(&mut self, step: &Step) {
+        if step.kind.reads() == Some(Reads::Web) && self.def.takes_outside_data(step) {
+            self.out
+                .push(Problem::new(Some(&step.id), "reads", "").code("web_with_outside_data"));
         }
     }
 
@@ -738,15 +751,6 @@ impl<'a> Check<'a> {
                 }
             }
         }
-    }
-}
-
-fn strings<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
-    match value {
-        Value::String(s) => out.push(s),
-        Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
-        Value::Object(map) => map.values().for_each(|v| strings(v, out)),
-        _ => {}
     }
 }
 

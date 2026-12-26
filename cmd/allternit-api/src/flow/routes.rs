@@ -847,7 +847,8 @@ async fn decide(call: Call, Path(id): Path<String>, sent: Payload) -> Result<Jso
         hash,
         note,
     };
-    let approval = approvals::decide(call.db(), &call.engine, call.owner(), &id, &answer)?;
+    let approval =
+        approvals::decide_named(&call.state, &call.engine, call.owner(), &id, &answer).await?;
     Ok(Json(json!({ "approval": approval })))
 }
 

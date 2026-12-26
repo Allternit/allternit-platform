@@ -1,15 +1,21 @@
 //! The routes over a real database, engine and driver. The whole app router is put together inside
 //! `main`, which a test can't call, so this one merges the routers that share these paths.
 
+use super::approvals::{self, Answer, Applied, Decision, Queued};
 use super::driver::RealDriver;
+use super::effects_tests::states;
 use super::engine::Engine;
-use super::routes;
+use super::outside_tests::{ONE_PHONE, PHONE};
+use super::{canon, routes};
 use crate::auth::AuthUser;
+use crate::phone_app::{self, TestControl};
+use crate::phone_messages::{mirror_phone_grants, Grant, GrantSource};
 use crate::routine_local_scheduler::{execute, get_routine, GizziDriver, Trigger};
 use crate::AppState;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
 use axum::{Extension, Router};
+use chrono::Utc;
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -435,4 +441,235 @@ async fn pages_of_items_meet_without_a_gap() {
         }
     }
     assert_eq!(json!(seen), all["items"]);
+}
+
+// ─── A chat that only the phone can name ───────────────────────────────────
+
+/// A task that texts chat `c1` from the person's iPhone, run up to its question.
+async fn asks_about_a_chat(b: &Bench) -> (String, Value) {
+    let mut task = asks();
+    task["steps"] = json!([
+        { "id": "ask", "kind": "ask", "title": "You say yes", "after": [], "covers": ["do"],
+          "ifNoAnswer": "wait" },
+        { "id": "do", "kind": "text", "title": "Text Maria", "after": ["ask"],
+          "from": "my_iphone", "chatId": "c1", "body": "Running late" }
+    ]);
+    let id = b.save(task).await;
+    // The person shared this chat with this task, on the phone.
+    let shared = Grant::from_phone(&json!({
+        "principal": format!("workflow:{id}"), "can_read": true, "can_send": true,
+        "conversation_ids": ["c1"], "updated_at": "2026-12-01T10:00:00Z",
+    }));
+    let (db, from) = (&b.state.db, GrantSource::Iphone);
+    mirror_phone_grants(db, "me", PHONE, from, &[shared.unwrap()], None, Utc::now()).unwrap();
+    let (status, started) = b.start(&id, "k1").await;
+    assert_eq!(status, 201, "{started}");
+    let run = started["run"]["id"].as_str().unwrap().to_string();
+    b.until(&run, "needs_you").await;
+    let approval = b.pending(&run).await;
+    (run, approval)
+}
+
+async fn phone_that_knows_maria() -> TestControl {
+    phone_app::test_iphone("me", PHONE, |method, _| match method {
+        "device.messages.send.execute" => json!({ "outcome": "submitted_to_os", "evidence": {} }),
+        _ => json!({ "conversation": { "id": "c1", "title": "Maria Lopez", "is_group": false,
+                                       "message_count": 4, "service": "imessage" },
+                     "messages": [] }),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_chat_nobody_can_name_gets_no_yes_and_can_still_be_turned_down() {
+    let _one = ONE_PHONE.lock().await;
+    let b = bench().await;
+    b.pair(PHONE, "Mia's phone", "2026-12-01 10:00:00");
+    let (run, approval) = asks_about_a_chat(&b).await;
+    // The phone is away.
+    let (status, answer) = b.say(&approval, "approve").await;
+    assert_eq!((status, code(&answer)), (409, "recipient_unnamed"));
+    // The account took a yes for it before it knew better.
+    let queued = Queued {
+        jti: "dec_1".into(),
+        approval_id: approval["id"].as_str().unwrap().into(),
+        run_id: run.clone(),
+        answer: Answer {
+            decision: Decision::Approve,
+            hash: approval["hash"].as_str().unwrap().into(),
+            note: None,
+        },
+        iat: Utc::now(),
+    };
+    let result = approvals::decide_queued(&b.state.db, &b.engine, "me", &queued).unwrap();
+    assert_eq!(result, Applied::RefusedState);
+    let now = b.run_now(&run).await;
+    assert_eq!(now["state"], "needs_you", "{now}");
+    assert_eq!(states(&now), ["frozen"]);
+
+    // The phone is back and says who it is: the same question can have its yes.
+    let phone = phone_that_knows_maria().await;
+    let (status, answer) = b.say(&approval, "approve").await;
+    assert_eq!(status, 200, "{answer}");
+    phone.release().await;
+
+    let (run, approval) = asks_about_a_chat(&b).await;
+    let (status, answer) = b.say(&approval, "reject").await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(states(&b.run_now(&run).await), ["cancelled"]);
+}
+
+// ─── A recording that uses the business profile ────────────────────────────
+
+impl Bench {
+    fn shop(&self, value: &str) {
+        let profile = json!({ "values": { "shop": { "value": value } }, "updated_at": "now" });
+        self.sql(
+            "INSERT OR REPLACE INTO teach_profiles (user_id, body_json, updated_at)
+             VALUES ('me', ?1, 'now')",
+            [profile.to_string()],
+        );
+    }
+
+    /// A task that replays a recording with `{{ profile.shop }}` in it and one unsafe step.
+    async fn save_order(&self) -> String {
+        let skill = json!({
+            "id": "order", "title": "Order lunch", "steps": [], "inputs": [],
+            "workflow": { "version": 1, "steps": [
+                { "id": "s1", "kind": "goto", "url": "https://{{ profile.shop }}/new" },
+                { "id": "s2", "kind": "click", "target": { "text": "Order" }, "note": "Press Order",
+                  "unsafe_to_repeat": true }
+            ] }
+        });
+        self.sql(
+            "INSERT INTO teach_skills (id, user_id, body_json, created_at, updated_at)
+             VALUES ('order', 'me', ?1, 'now', 'now')",
+            [skill.to_string()],
+        );
+        let mut task = asks();
+        task["steps"] = json!([{ "id": "do", "kind": "replay", "title": "Order lunch", "after": [],
+                                 "source": "teach", "skillId": "order" }]);
+        self.save(task).await
+    }
+
+    async fn order(&self, id: &str, key: &str) -> String {
+        let (status, started) = self.start(id, key).await;
+        assert_eq!(status, 201, "{started}");
+        started["run"]["id"].as_str().unwrap().to_string()
+    }
+
+    /// Say yes to this run's replay, let `then` happen, and have a window claim it.
+    async fn claimed_after(&self, run: &str, then: impl FnOnce()) -> (Value, u16, Value) {
+        self.until(run, "needs_you").await;
+        let approval = self.pending(run).await;
+        let (status, answer) = self.say(&approval, "approve").await;
+        assert_eq!(status, 200, "{answer}");
+        self.until(run, "waiting").await;
+        let (_, all) = self
+            .get("me", "/automation/replay-jobs?state=pending")
+            .await;
+        let jobs = all["jobs"].as_array().unwrap();
+        let job = jobs.iter().find(|j| j["runId"] == *run).unwrap();
+        then();
+        let path = format!(
+            "/automation/replay-jobs/{}/claim",
+            job["id"].as_str().unwrap()
+        );
+        let device = json!({ "deviceId": "one" });
+        let (status, answer) = self.as_me("POST", &path, device).await;
+        (approval, status, answer)
+    }
+}
+
+#[tokio::test]
+async fn a_replay_uses_the_profile_values_that_were_approved() {
+    let b = bench().await;
+    let id = b.save_order().await;
+
+    // Not filled in: it says so, before it asks and before a window gets anything.
+    b.shop("");
+    let run = b.order(&id, "k1").await;
+    let failed = b.until(&run, "failed").await;
+    let said = failed["error"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("\"shop\"") && said.contains("isn't filled in"),
+        "{said}"
+    );
+    assert!(states(&failed).is_empty(), "{failed}");
+
+    b.shop("soup.example");
+    let run = b.order(&id, "k2").await;
+    let (_, status, answer) = b.claimed_after(&run, || b.shop("other.example")).await;
+    assert_eq!((status, code(&answer)), (409, "approval_changed"));
+
+    // Without the secret of this computer nobody can tell what was approved.
+    let run = b.order(&id, "k3").await;
+    let lost = || b.sql("DELETE FROM flow_cache WHERE key LIKE 'replay.%'", []);
+    let (_, status, answer) = b.claimed_after(&run, lost).await;
+    assert_eq!((status, code(&answer)), (409, "approval_changed"));
+
+    let run = b.order(&id, "k4").await;
+    let (_, status, answer) = b.claimed_after(&run, || {}).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["job"]["profile"], json!({ "shop": "other.example" }));
+}
+
+#[tokio::test]
+async fn only_the_open_review_shows_a_profile_value() {
+    let b = bench().await;
+    let id = b.save_order().await;
+    b.shop("soup.example");
+    let run = b.order(&id, "k1").await;
+    b.until(&run, "needs_you").await;
+    let approval = b.pending(&run).await;
+    let path = format!(
+        "/automation/approvals/{}/prepare",
+        approval["id"].as_str().unwrap()
+    );
+    let open = || b.as_me("POST", &path, json!({}));
+
+    let (status, opened) = open().await;
+    assert_eq!(status, 200, "{opened}");
+    let item = &opened["approval"]["items"][0];
+    let shown = json!([{ "name": "shop", "value": "soup.example" }]);
+    assert_eq!(item["display"]["profile"], shown, "{opened}");
+    let sealed = item["action"]["args"]["profile"]["shop"].as_str().unwrap();
+    assert!(sealed.starts_with("hmac-sha256:"), "{sealed}");
+
+    // It changed: the value isn't shown and there is no yes, but the question stays.
+    b.shop("other.example");
+    let (_, opened) = open().await;
+    let shown = &opened["approval"]["items"][0]["display"]["profile"];
+    assert_eq!(*shown, json!([{ "name": "shop" }]), "{opened}");
+    let (status, answer) = b.say(&approval, "approve").await;
+    assert_eq!((status, code(&answer)), (409, "approval_changed"));
+    b.shop("soup.example");
+    let (status, answer) = b.say(&approval, "approve").await;
+    assert_eq!(status, 200, "{answer}");
+
+    // `full` is what the account gets (`approvals_to_send` in `sync.rs`).
+    let id = approval["id"].as_str().unwrap();
+    let synced = approvals::full(&b.state.db, "me", id).unwrap().to_string();
+    let conn = b.state.db.connect().unwrap();
+    let stored: String = conn
+        .query_row(
+            "SELECT a.detail || group_concat(e.action) FROM flow_approvals a
+             JOIN flow_effects e ON e.approval_id = a.id WHERE a.id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let secret: String = conn
+        .query_row(
+            "SELECT value FROM flow_cache WHERE owner = 'me' AND key = 'replay.profile_secret'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    for kept in [synced, stored] {
+        assert!(kept.contains(sealed), "{kept}");
+        assert!(!kept.contains("soup.example"), "{kept}");
+        assert!(!kept.contains(&canon::sha256("soup.example")), "{kept}");
+        assert!(!kept.contains(&secret), "{kept}");
+    }
 }

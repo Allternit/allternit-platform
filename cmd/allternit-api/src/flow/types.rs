@@ -5,6 +5,9 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
+
+use super::refs::{self, Root};
 
 /// One thing wrong with a definition, in the shape of `details.problems`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -204,6 +207,32 @@ pub enum Kind {
     Plan(PlanStep),
 }
 
+/// What a bot's turn may read besides its own files: web pages or the person's apps. Never both,
+/// because words that came in from outside could make it put what it read into a web address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reads {
+    Web,
+    Apps,
+}
+
+impl Reads {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reads::Web => "web",
+            Reads::Apps => "apps",
+        }
+    }
+
+    /// What the person is told the step went without.
+    pub fn off(self) -> &'static str {
+        match self {
+            Reads::Web => "Your apps were off for this step.",
+            Reads::Apps => "Web was off for this step.",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BotStep {
@@ -213,6 +242,7 @@ pub struct BotStep {
     pub workdir: Option<String>,
     #[serde(default)]
     pub output_fields: Vec<String>,
+    pub reads: Option<Reads>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -396,6 +426,7 @@ pub struct PlanStep {
     pub max_minutes: i64,
     pub bot_id: Option<String>,
     pub brain: Option<String>,
+    pub reads: Option<Reads>,
 }
 
 fn default_helpers() -> i64 {
@@ -438,6 +469,15 @@ impl Kind {
         matches!(self, Kind::Text(_) | Kind::Call(_))
     }
 
+    /// The choice saved on a step that a model works on.
+    pub fn reads(&self) -> Option<Reads> {
+        match self {
+            Kind::Bot(s) | Kind::Code(s) => s.reads,
+            Kind::Plan(s) => s.reads,
+            _ => None,
+        }
+    }
+
     pub fn is_ask(&self) -> bool {
         matches!(self, Kind::Ask(_))
     }
@@ -464,8 +504,8 @@ impl Definition {
     }
 
     /// Every step that must end before `id`, directly or through others.
-    pub fn ancestors(&self, id: &str) -> std::collections::HashSet<String> {
-        let mut seen = std::collections::HashSet::new();
+    pub fn ancestors(&self, id: &str) -> HashSet<String> {
+        let mut seen = HashSet::new();
         let mut todo: Vec<&str> = self
             .step(id)
             .map(|s| s.after.iter().map(String::as_str).collect())
@@ -498,9 +538,76 @@ impl Definition {
             .find(|s| matches!(&s.kind, Kind::Ask(a) if a.covers.iter().any(|c| c == id)))
     }
 
+    /// Whether words from outside are filled into this step: from whatever event started the task,
+    /// or from the result of a step that brings such words in or passes them on.
+    pub fn takes_outside_data(&self, step: &Step) -> bool {
+        self.takes(step, &mut HashSet::new())
+    }
+
+    /// `seen`: steps already looked at. They gave nothing, or this wouldn't still be looking.
+    fn takes<'a>(&'a self, step: &'a Step, seen: &mut HashSet<&'a str>) -> bool {
+        seen.insert(&step.id);
+        let mut texts = Vec::new();
+        step.raw.values().for_each(|v| strings(v, &mut texts));
+        let found = texts.into_iter().filter_map(|t| refs::scan(t).ok());
+        found.flatten().any(|(_, r)| match &r.root {
+            Root::Start => matches!(self.start, Start::Event { .. }),
+            Root::Step(id) => self.step(id).is_some_and(|from| self.gives(from, seen)),
+            Root::Input(_) | Root::Item => false,
+        })
+    }
+
+    fn gives<'a>(&'a self, from: &'a Step, seen: &mut HashSet<&'a str>) -> bool {
+        match &from.kind {
+            Kind::App(_)
+            | Kind::Wait(_)
+            | Kind::Iphone(_)
+            | Kind::Replay(_)
+            | Kind::Command(_)
+            // What the other person said.
+            | Kind::Call(_) => true,
+            Kind::Bot(_) | Kind::Code(_) | Kind::Plan(_) if from.kind.reads().is_some() => {
+                from.kind.reads() == Some(Reads::Apps)
+            }
+            // A draft gives back the words that were filled into it.
+            Kind::Bot(_) | Kind::Code(_) | Kind::Plan(_) | Kind::Draft(_) => {
+                !seen.contains(from.id.as_str()) && self.takes(from, seen)
+            }
+            Kind::If(_) | Kind::All(_) | Kind::Ask(_) | Kind::Text(_) => false,
+        }
+    }
+
+    /// What a turn of this step reads: the person's choice, but never the web together with words
+    /// from outside. `again`: it runs again with a note, which may be what a later step printed.
+    pub fn reads(&self, step: &Step, again: bool) -> Reads {
+        let sent_back_by = |s: &Step| {
+            s.on_fail.action == FailAction::Retry
+                && s.id != step.id
+                && s.on_fail.go_to.as_deref() == Some(step.id.as_str())
+                && self.gives(s, &mut HashSet::new())
+        };
+        let outside =
+            || self.takes_outside_data(step) || again && self.steps.iter().any(sent_back_by);
+        if step.kind.reads() == Some(Reads::Apps) || outside() {
+            Reads::Apps
+        } else {
+            Reads::Web
+        }
+    }
+
     /// Steps the person sees as work; added "You say yes" steps don't count.
     pub fn step_count(&self) -> usize {
         self.steps.iter().filter(|s| !s.kind.is_ask()).count()
+    }
+}
+
+/// Every text in a value, at any depth.
+pub(super) fn strings<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
+    match value {
+        Value::String(s) => out.push(s),
+        Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
+        Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+        _ => {}
     }
 }
 

@@ -833,6 +833,86 @@ async fn stopping_a_plan_ends_its_helpers() {
     assert_eq!(model.all("ask").len(), 3);
 }
 
+/// The tools the first session of a step may use.
+fn allowed(model: &Model) -> Vec<String> {
+    let (_, limits) = model.all("limit").remove(0);
+    let rules = limits["permission"].as_array().unwrap().clone();
+    let on = rules.iter().filter(|r| r["action"] == "allow");
+    on.map(|r| r["permission"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_step_gets_the_web_or_the_apps_and_says_which() {
+    for (reads, prompt) in [("web", "apps are off"), ("apps", "web is off")] {
+        let model = model(|prompt| {
+            let plans = prompt.contains("You are planning");
+            Some(if plans { FOUR_PARTS } else { "Go by train." }.to_string())
+        })
+        .await;
+        let b = bench().await;
+        let mut step = plan();
+        step["reads"] = json!(reads);
+        let run = b.begin(step).await;
+        let done = b.until(&run, "done").await;
+        assert_eq!(done["steps"][0]["result"]["reads"], reads, "{done}");
+        let tools = allowed(&model);
+        for tool in ["webfetch", "websearch", "codesearch"] {
+            assert_eq!(tools.iter().any(|t| t == tool), reads == "web", "{tool}");
+        }
+        let apps = tools.iter().any(|t| t.contains("read_action"));
+        assert_eq!(apps, reads == "apps", "{tools:?}");
+        for told in &model.prompts()[..3] {
+            assert!(told.contains(prompt), "{told}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_step_with_outside_words_never_gets_the_web() {
+    let b = bench().await;
+    // The words go through a draft, which gives them back as its own.
+    let steps = |reads: &str| {
+        json!([
+            { "id": "log", "kind": "command", "title": "Read the log", "after": [], "command": "cat log" },
+            { "id": "note", "kind": "draft", "title": "Write it down", "after": ["log"],
+              "for": "post", "to": "The team", "body": "{{steps.log.stdout}}" },
+            { "id": "look", "kind": "plan", "title": "Look into it", "after": ["note"],
+              "goal": "Find out more: {{steps.note.text}}", "reads": reads },
+        ])
+    };
+    let mut task = task(plan());
+    task["steps"] = steps("web");
+    let body = json!({ "definition": task });
+    let (status, answer) = b.call("me", "POST", "/automation/flows", body, &[]).await;
+    assert_eq!(
+        (status, code(&answer)),
+        (422, "web_with_outside_data"),
+        "{answer}"
+    );
+    task["steps"] = steps("apps");
+    b.save(task).await;
+}
+
+#[tokio::test]
+async fn an_interval_longer_than_a_year_is_refused() {
+    let b = bench().await;
+    let every = |days: &str| {
+        let mut task = task(plan());
+        task["start"] = json!({ "kind": "time", "schedule": {
+            "type": "interval", "expression": days, "timezone": "Europe/Oslo" } });
+        task
+    };
+    let body = json!({ "definition": every("367d") });
+    let (status, answer) = b.call("me", "POST", "/automation/flows", body, &[]).await;
+    assert_eq!(
+        (status, code(&answer)),
+        (422, "invalid_definition"),
+        "{answer}"
+    );
+    b.save(every("366d")).await;
+}
+
 // ─── A task in words ───────────────────────────────────────────────────────
 
 /// What the model says: text somebody on Mondays, without asking first.

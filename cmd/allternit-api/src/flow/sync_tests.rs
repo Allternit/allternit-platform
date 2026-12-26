@@ -30,6 +30,8 @@ struct Kept {
     results: Vec<(String, Value)>,
     runs: Vec<Value>,
     approvals: Vec<Value>,
+    /// Saves of another computer's task that were refused.
+    refused: usize,
 }
 
 #[derive(Default)]
@@ -76,6 +78,8 @@ impl Account {
             let error = json!({ "code": "stale_version", "details": { "current": now } });
             (409, json!({ "error": error }))
         };
+        let elsewhere = |task: &Value| !task["runsOn"].is_null() && task["runsOn"] != HERE;
+        let needs_person = (403, json!({ "error": { "code": "needs_person" } }));
         match (method, parts.as_slice()) {
             ("GET", ["decisions"]) => {
                 let all: Vec<Value> = kept.tokens.iter().map(|t| json!({ "token": t })).collect();
@@ -107,6 +111,10 @@ impl Account {
             ("POST", []) => {
                 let task = sent["definition"].clone();
                 let id = task["id"].as_str().unwrap().to_string();
+                if elsewhere(&task) {
+                    kept.refused += 1;
+                    return needs_person;
+                }
                 match kept.tasks.get(&id) {
                     Some(None) => none,
                     Some(Some(there)) => (200, json!({ "definition": there })),
@@ -121,6 +129,10 @@ impl Account {
                     return none;
                 };
                 match method {
+                    "PUT" if elsewhere(&there) || elsewhere(&sent["definition"]) => {
+                        kept.refused += 1;
+                        needs_person
+                    }
                     "PUT" if sent["definition"]["version"] != there["version"] => stale(&there),
                     "PUT" => {
                         let mut task = sent["definition"].clone();
@@ -296,6 +308,45 @@ async fn an_edit_made_offline_or_whose_answer_got_lost_arrives_once() {
     assert_eq!(p.account.name(&id), "Orders 4");
     assert_eq!(p.names(), [("Orders 4".to_string(), true)]);
     assert!(p.notices(&id).is_empty());
+}
+
+#[tokio::test]
+async fn an_edit_of_another_computers_task_stays_here_and_holds_nothing_up() {
+    let p = pair().await;
+    let id = "atm_elsewhere01";
+    let mut task = waits("Orders");
+    (task["id"], task["version"], task["runsOn"]) = (json!(id), json!(1), json!("rt_other"));
+    task["migratedFrom"] = Value::Null;
+    p.account.kept().tasks.insert(id.into(), Some(task));
+    p.synced().await;
+    p.rename(id, "Orders, desk");
+    let mine = p.b.save(waits("Mine")).await;
+    p.synced().await;
+    p.synced().await;
+    assert_eq!(p.account.kept().refused, 1, "not asked again");
+    assert_eq!(p.account.name(id), "Orders");
+    assert_eq!(p.here(id).definition["name"], "Orders, desk");
+    assert_eq!(p.notices(id), ["automation_not_synced"]);
+    assert_eq!(p.account.name(&mine), "Mine");
+
+    // The person saves the same thing in the app.
+    p.account.edit(id, "Orders, desk");
+    p.synced().await;
+    assert!(p.notices(id).is_empty());
+
+    // Another edit here, and then a different one in the app: both are there afterwards.
+    p.rename(id, "Orders, desk 2");
+    p.synced().await;
+    p.account.edit(id, "Orders, phone");
+    p.synced().await;
+    let kept = [
+        ("Mine".to_string(), true),
+        ("Orders, desk 2 (your edit)".to_string(), false),
+        ("Orders, phone".to_string(), true),
+    ];
+    assert_eq!(p.names(), kept);
+    // The task here is the account's again, so nothing is said about it not being saved.
+    assert_eq!(p.notices(id), ["automation_two_edits"]);
 }
 
 #[tokio::test]

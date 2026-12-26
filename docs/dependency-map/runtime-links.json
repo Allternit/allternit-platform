@@ -1,5 +1,6 @@
 {
   "nodes": [
+    {"id": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs", "label": "mail connector bridge", "kind": "module", "path": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs"},
     {"id": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs", "label": "free.rs", "kind": "module", "path": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs"},
     {"id": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx", "label": "FreeKeySetup.tsx", "kind": "module", "path": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx"},
     {"id": "allternit-ai/src/lib/free-keys.ts", "label": "free-keys.ts", "kind": "module", "path": "allternit-ai/src/lib/free-keys.ts"},
@@ -2836,6 +2837,32 @@
         "allternit/services/freight/freight/oauth.py",
         "allternit/surfaces/docs/guides/freight-dat.mdx",
         "allternit/services/freight/deploy/README.md"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code",
+      "target": "allternit-ai/src/components/automations",
+      "kind": "opens a task review in the browser for the person to answer, then polls the approvals list",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/cli/commands/automations.ts",
+        "allternit/cmd/gizzi-code/src/runtime/services/api/automation-review.ts"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/components/automations",
+      "target": "allternit/cmd/allternit-api/src/phone_*",
+      "kind": "HTTP: phone skills for the Replay a recording picker (/api/v1/phones/skills)",
+      "evidence": [
+        "allternit-ai/src/components/automations/workflow/step-data.ts"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/flow",
+      "target": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
+      "kind": "reads a reply or saved draft before the review and sends only the approved one",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/flow/app_write.rs",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs"
       ]
     }
   ]

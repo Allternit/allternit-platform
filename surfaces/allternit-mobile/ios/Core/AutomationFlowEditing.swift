@@ -93,6 +93,107 @@ extension FlowDefinition {
         return id
     }
 
+    /// Two new steps at the same time, joined by a "Wait for all" that what
+    /// came next now follows. Returns the first one's id.
+    mutating func insertSideBySide(after from: String?, branch: String? = nil) -> String {
+        let join = insert("all", after: from, branch: branch)
+        guard let made = step(join) else { return join }
+        var taken = Set(steps.map(\.id))
+        let pair = (0..<2).map { _ -> FlowStep in
+            let id = newId("bot", taken)
+            taken.insert(id)
+            var fields = FlowStep.blank("bot", id: id).fields
+            fields["after"] = made.fields["after"]
+            fields["branch"] = made.fields["branch"]
+            return FlowStep(fields: fields)
+        }
+        edit(step: join) {
+            $0["after"] = .array(pair.map { .string($0.id) })
+            $0["branch"] = nil
+        }
+        var all = steps
+        all.insert(contentsOf: pair, at: all.firstIndex { $0.id == join } ?? all.endIndex)
+        put(all)
+        return pair[0].id
+    }
+
+    /// One more step at the same time as `id`. What followed `id` now waits for both.
+    mutating func addBeside(_ id: String) -> String {
+        guard let old = step(id) else { return id }
+        let new = newId("bot", Set(steps.map(\.id)))
+        var fields = FlowStep.blank("bot", id: new).fields
+        fields["after"] = .array(old.after.map(JSONValue.string))
+        fields["branch"] = old.fields["branch"]
+        put(steps.flatMap { step -> [FlowStep] in
+            if step.id == id { return [step, FlowStep(fields: fields)] }
+            guard step.after.contains(id), step.branch?.of != id else { return [step] }
+            return [FlowStep(fields: step.fields.merging(["after": .array((step.after + [new]).map(JSONValue.string))]) { $1 })]
+        })
+        return new
+    }
+
+    /// Whether another step starts at the same moment as this one.
+    func hasCompany(_ id: String) -> Bool {
+        func place(_ step: FlowStep) -> String {
+            // A text or call starts where its "You say yes" does.
+            let first = steps.first { $0.kind == "ask" && $0.covers.contains(step.id) } ?? step
+            return first.after.sorted().joined(separator: " ") + "|" + (first.branch.map { "\($0.of) \($0.is)" } ?? "")
+        }
+        guard let step = step(id), step.kind != "ask" else { return false }
+        let mine = place(step)
+        return steps.contains { $0.id != id && $0.kind != "ask" && place($0) == mine }
+    }
+
+    // MARK: What a bot's step can use
+
+    /// Whether words from outside are filled into this step: what an event start
+    /// brought, a result that comes from outside, or one that passes it on. Such
+    /// a step can't open web pages. The server's `takes_outside_data` is the same rule.
+    func takesOutsideData(_ id: String) -> Bool {
+        var seen: Set<String> = []
+        return takesOutsideData(id, &seen)
+    }
+
+    private func takesOutsideData(_ id: String, _ seen: inout Set<String>) -> Bool {
+        seen.insert(id)
+        for text in Self.texts(in: .object(step(id)?.fields ?? [:])) {
+            for path in Self.references(in: text).map(\.path) {
+                let parts = path.split(separator: ".").map(String.init)
+                if parts.first == "start", start?.kind == "event" { return true }
+                guard parts.count > 1, parts[0] == "steps", let from = step(parts[1]) else { continue }
+                switch from.kind {
+                case "app", "wait", "iphone", "replay", "command", "call":
+                    return true
+                case "bot", "code", "plan", "draft":
+                    if from.kind != "draft", let reads = from.fields["reads"]?.text {
+                        if reads == "apps" { return true }
+                    } else if !seen.contains(from.id), takesOutsideData(from.id, &seen) {
+                        return true
+                    }
+                default:
+                    continue
+                }
+            }
+        }
+        return false
+    }
+
+    /// `web` or `apps`: the person's pick, else what the computer will use.
+    func reads(_ id: String) -> String {
+        step(id)?.fields["reads"]?.text ?? (takesOutsideData(id) ? "apps" : "web")
+    }
+
+    static let webIsOff = "This step reads outside data, so it can't open web pages. Do the research in a step before it."
+
+    private static func texts(in value: JSONValue) -> [String] {
+        switch value {
+        case .string(let text): return [text]
+        case .array(let list): return list.flatMap(texts)
+        case .object(let fields): return fields.values.flatMap(texts)
+        default: return []
+        }
+    }
+
     // MARK: Removing
 
     /// The "You say yes" step of a text or call goes only with it.
@@ -159,6 +260,9 @@ extension FlowDefinition {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if title.isEmpty || title.count > 80 { out.append(.init(stepId: nil, field: "name", message: "Give it a name of up to 80 characters.")) }
         if steps.isEmpty { out.append(.init(stepId: nil, field: "steps", message: "Add a step first.")) }
+        if let start, start.kind == "event", start.source == "app", (start.connectorId ?? "").isEmpty || (start.event ?? "").isEmpty {
+            out.append(.init(stepId: nil, field: "start", message: "Pick an app and what happens in it."))
+        }
         for step in steps {
             func missing(_ field: String, _ words: String = "Fill this in.") { out.append(.init(stepId: step.id, field: field, message: words)) }
             for field in FlowStep.required[step.kind] ?? [] where step.fields[field]?.text?.isEmpty ?? true { missing(field) }
@@ -171,6 +275,8 @@ extension FlowDefinition {
                 if (step.fields["action"]?.text ?? "").isEmpty, (step.fields["shortcut"]?.text ?? "").isEmpty { missing("action", "Pick an action.") }
             case "command":
                 if step.fields["command"]?.text?.contains("{{") == true { missing("command", "Pass results in as values, not inside the command.") }
+            case "bot", "code", "plan":
+                if step.fields["reads"]?.text == "web", takesOutsideData(step.id) { missing("reads", Self.webIsOff) }
             default: break
             }
         }

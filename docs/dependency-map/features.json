@@ -16,7 +16,15 @@
         "allternit/surfaces/allternit-mobile/ios/Features/Automation",
         "allternit/surfaces/allternit-mobile/ios/Core/API/AutomationFlowClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/automation",
-        "allternit/surfaces/allternit-mobile/ios/Core/Device/phone-actions-catalog.json"
+        "allternit/surfaces/allternit-mobile/ios/Core/Device/phone-actions-catalog.json",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
+        "allternit/cmd/allternit-api/src/webhook_trigger_routes.rs",
+        "allternit/cmd/allternit-api/src/automation_routes.rs",
+        "allternit/cmd/allternit-api/src/aci_routes.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtime_relay.rs",
+        "allternit/domains/computer-use/core/gateway",
+        "allternit-ai/src/lib/api-capture",
+        "allternit/cmd/gizzi-code/src/cli/commands/automations.ts"
       ],
       "decisions": [
         {
@@ -42,6 +50,22 @@
         {
           "on": "2026-12-25",
           "note": "spend.alert and computer.offline starts are not offered: nothing on the computer reports them yet."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj: a text to a chat with no name cannot be approved anywhere; Don't send and Send back still work."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Remove the remaining limits: a bot, code or plan step uses the web or the apps, never both (field reads), and says which was off."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Remove the remaining limits: replies and saved drafts are shown in full and sent only as approved; a computer writes only its own tasks; API keys can't change routines, loops or goals or open a terminal."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Terminal approvals are confirmed in the browser. A webhook message with no id and no signed time starts again after 24 hours. The Android step editor was left out (Eoj: not now)."
         }
       ],
       "evidence": [

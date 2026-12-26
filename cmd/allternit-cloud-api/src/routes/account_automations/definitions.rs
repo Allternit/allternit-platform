@@ -21,6 +21,7 @@ use super::{
     answer, bytes, caller, has_nul, new_id, parse, path_id, rfc3339, valid_id, Answer, Body,
     Refusal,
 };
+use crate::routes::runtime_events::RUNTIME_ID_HEADER;
 use crate::ApiState;
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -345,6 +346,36 @@ fn step_problems(step: &Value, ids: &BTreeSet<&str>, out: &mut Vec<Value>) {
         "args",
         "This is over 32 KB.",
     );
+    check(
+        step["reads"].is_null()
+            || (matches!(step["reads"].as_str(), Some("web" | "apps"))
+                && matches!(step["kind"].as_str(), Some("bot" | "code" | "plan"))),
+        "reads",
+        "A step can use the web or your apps, and only a bot, code or plan step.",
+    );
+}
+
+/// A computer creates and changes only its own tasks: whoever controls one must
+/// not give work to another (contract section 10.2). `caller` has verified the
+/// signature for the id in this header.
+fn own_task(device: bool, headers: &HeaderMap, runs_on: &[&Value]) -> Result<(), Refusal> {
+    if !device {
+        return Ok(());
+    }
+    let me = headers
+        .get(RUNTIME_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or_default();
+    if runs_on.iter().all(|on| on.is_null() || **on == me) {
+        return Ok(());
+    }
+    Err(Refusal {
+        status: StatusCode::FORBIDDEN,
+        code: "needs_person",
+        message: "Make this change yourself in the Allternit app.",
+        details: None,
+    })
 }
 
 /// Lock and read a live definition.
@@ -433,6 +464,7 @@ pub(super) async fn create(
         (_, None, None) => (new_id("atm_"), 1),
         _ => return Err(Refusal::usage("a new task has no id or version")),
     };
+    own_task(who.device, &headers, &[&draft.fields["runsOn"]])?;
     let definition = draft.stored(&id, version);
     let mut tx = state.db.begin().await?;
     let others: i64 = sqlx::query_scalar(
@@ -531,6 +563,11 @@ pub(super) async fn update(
     if version != read {
         return Err(stale(current));
     }
+    own_task(
+        who.device,
+        &headers,
+        &[&current["runsOn"], &draft.fields["runsOn"]],
+    )?;
     let definition = draft.stored(&id, version + 1);
     sqlx::query(
         "UPDATE account_automations SET version = $2, definition = $3, updated_at = now() WHERE id = $1",

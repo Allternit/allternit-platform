@@ -7,7 +7,9 @@
 
 use super::engine::{Collected, Covered, Driver, Item, Job, OnSession, Outcome};
 use super::store::Result;
-use super::types::{AppStep, BotStep, CommandStep, IfStep, IphoneStep, PlanStep, ReplayStep};
+use super::types::{
+    self, AppStep, BotStep, CommandStep, IfStep, IphoneStep, PlanStep, Reads, ReplayStep,
+};
 use super::{approvals, consents, effects, errors, iphone, phone, plan, refs, replay};
 use crate::agent_session_routes::{self as sessions, TurnEnd};
 use crate::connector_routes as connectors;
@@ -233,17 +235,15 @@ fn closed_rules() -> Vec<Value> {
 }
 
 /// Everything is refused except what is listed; the runtime takes the last rule that matches.
-/// So no turn can send, ask, start another agent, or make, change or run a task.
-pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Value {
+/// So no turn can send, ask, start another agent, or make, change or run a task. It gets the web or
+/// the person's apps and drive, never both ([`Reads`]).
+pub(super) fn tool_rules(shell: bool, edits: bool, reads: Reads, app_tools: &[String]) -> Value {
     const READS: &[&str] = &[
         "read",
         "glob",
         "grep",
         "list",
         "lsp",
-        "codesearch",
-        "webfetch",
-        "websearch",
         "current_time",
         "todoread",
         "todowrite",
@@ -251,11 +251,12 @@ pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Valu
         "history_recall",
         "tool_search",
         "skill",
-        "drive_search",
-        "drive_read",
         "memory_list",
         "memory_recall",
     ];
+    // `codesearch` asks a search service on the web; it doesn't look in the person's files.
+    const WEB: &[&str] = &["webfetch", "websearch", "codesearch"];
+    const DRIVE: &[&str] = &["drive_search", "drive_read"];
     // The connector service's own tools; `read_action` refuses every request that writes.
     const APP_READS: &[&str] = &[
         "list_apps",
@@ -268,8 +269,14 @@ pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Valu
 
     let mut rules = closed_rules();
     rules.extend(READS.iter().map(|t| rule(t, "*", "allow")));
-    rules.extend(APP_READS.iter().map(|t| rule(&app(t), "*", "allow")));
-    rules.extend(app_tools.iter().map(|t| rule(&app(t), "*", "allow")));
+    match reads {
+        Reads::Web => rules.extend(WEB.iter().map(|t| rule(t, "*", "allow"))),
+        Reads::Apps => {
+            rules.extend(DRIVE.iter().map(|t| rule(t, "*", "allow")));
+            rules.extend(APP_READS.iter().map(|t| rule(&app(t), "*", "allow")));
+            rules.extend(app_tools.iter().map(|t| rule(&app(t), "*", "allow")));
+        }
+    }
     for (on, tool) in [(edits, "edit"), (edits, "apply_patch"), (shell, "bash")] {
         if on {
             rules.push(rule(tool, "*", "allow"));
@@ -282,13 +289,49 @@ pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Valu
     Value::Array(rules)
 }
 
-fn bot_prompt(job: &Job, step: &BotStep) -> String {
+/// What a turn is told about its own limits.
+pub(super) fn reads_note(reads: Reads) -> &'static str {
+    match reads {
+        Reads::Web => {
+            "You can search and open web pages. Your person's apps are off for this step, so you \
+             can't read their mail, calendar, drive or other apps. If the work needs them, say so \
+             in your answer."
+        }
+        Reads::Apps => {
+            "You can read your person's apps but not send or change anything in them. The web is \
+             off for this step: you can't search it or open pages, and don't try another way. If \
+             the work needs it, say so in your answer."
+        }
+    }
+}
+
+/// Say in the result, or in what went wrong, what this turn could read and what it went without.
+pub(super) fn with_reads(outcome: Outcome, reads: Reads) -> Outcome {
+    match outcome {
+        Outcome::Done(mut result) => {
+            result["reads"] = json!(reads.as_str());
+            Outcome::Done(result)
+        }
+        Outcome::Failed {
+            code,
+            message,
+            retryable,
+        } => Outcome::Failed {
+            code,
+            message: format!("{message} {}", reads.off()),
+            retryable,
+        },
+        other => other,
+    }
+}
+
+fn bot_prompt(job: &Job, step: &BotStep, reads: Reads) -> String {
     let mut text = format!(
         "[routine: {}]\nYou are doing the step \"{}\" of an automatic task. Nobody is there to \
-         answer questions. You can read apps but not send or change anything in them, and you \
-         can't make or run tasks.\n{}\n\n{}",
+         answer questions. You can't send anything, and you can't make or run tasks. {}\n{}\n\n{}",
         job.automation_name.replace([']', '\n'], " "),
         job.title,
+        reads_note(reads),
         refs::DATA_NOTE,
         step.instructions
     );
@@ -492,6 +535,31 @@ impl RealDriver {
         Ok(brain)
     }
 
+    /// What this go at a step reads, from the definition its run started with.
+    pub(super) fn reads(&self, job: &Job) -> std::result::Result<Reads, Outcome> {
+        let stored = self.state.db.connect().and_then(|conn| {
+            conn.query_row(
+                "SELECT definition FROM flow_runs WHERE id = ?1 AND owner = ?2",
+                params![job.run_id, job.owner],
+                |r| r.get::<_, String>(0),
+            )
+        });
+        let def = stored
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|value: Value| types::parse(&value).ok());
+        def.and_then(|def| Some(def.reads(def.step(&job.step_id)?, job.note.is_some())))
+            .ok_or_else(|| Outcome::failed("internal", true))
+    }
+
+    /// The app tools a turn gets: none while it has the web.
+    pub(super) async fn app_tools_for(&self, owner: &str, reads: Reads) -> Vec<String> {
+        match reads {
+            Reads::Web => Vec::new(),
+            Reads::Apps => self.app_tools(owner).await,
+        }
+    }
+
     /// `None`: a turn can start now.
     pub(super) async fn held_up(&self, owner: &str) -> Option<Outcome> {
         if crate::bots_pause::is_paused_db(&self.state.db, owner) {
@@ -506,7 +574,7 @@ impl RealDriver {
     }
 
     /// Tools of the person's own app connections that a turn may use with nobody there.
-    pub(super) async fn app_tools(&self, owner: &str) -> Vec<String> {
+    async fn app_tools(&self, owner: &str) -> Vec<String> {
         let actor = proxy::TokenActor::Person;
         let caller = proxy::RpcCaller::Turn {
             session_id: "",
@@ -551,7 +619,9 @@ impl RealDriver {
         }
         // `code` works in the shell. A `bot` step only edits files in a folder the step names.
         let edits = code || step.workdir.is_some();
-        let rules = tool_rules(code, edits, &self.app_tools(&job.owner).await);
+        let reads = self.reads(job)?;
+        let apps = self.app_tools_for(&job.owner, reads).await;
+        let rules = tool_rules(code, edits, reads, &apps);
 
         let made = {
             let (db, bot, name) = (db.clone(), bot.clone(), name.clone());
@@ -585,10 +655,10 @@ impl RealDriver {
         }
         let session = session.keep();
         let marker = turn_marker(job, &brain);
-        let text = bot_prompt(job, step);
+        let text = bot_prompt(job, step, reads);
         let turn =
             sessions::send_bot_turn_marked(db, &session, &bot, &text, Some(&brain), &marker).await;
-        Ok(match turn {
+        let end = match turn {
             Ok(answer) => answered(&answer, &step.output_fields),
             Err(error) => {
                 let digest = sessions::latest_turn_digest(db, &session).await;
@@ -602,7 +672,8 @@ impl RealDriver {
                     None => turn_failed(&error),
                 }
             }
-        })
+        };
+        Ok(with_reads(end, reads))
     }
 
     async fn yes_or_no(&self, job: &Job, step: &IfStep) -> std::result::Result<Outcome, Outcome> {
@@ -1184,13 +1255,17 @@ impl Driver for RealDriver {
         }
     }
 
-    async fn collect(&self, _job: &Job, step: &BotStep, session_id: &str) -> Collected {
-        match sessions::turn_end(&self.state.db, session_id).await {
-            TurnEnd::Busy => Collected::Busy,
-            TurnEnd::Gone => Collected::Gone,
-            TurnEnd::Ended(Ok(answer)) => Collected::Ended(answered(&answer, &step.output_fields)),
-            TurnEnd::Ended(Err(error)) => Collected::Ended(turn_failed(&error)),
-        }
+    async fn collect(&self, job: &Job, step: &BotStep, session_id: &str) -> Collected {
+        let end = match sessions::turn_end(&self.state.db, session_id).await {
+            TurnEnd::Busy => return Collected::Busy,
+            TurnEnd::Gone => return Collected::Gone,
+            TurnEnd::Ended(Ok(answer)) => answered(&answer, &step.output_fields),
+            TurnEnd::Ended(Err(error)) => turn_failed(&error),
+        };
+        Collected::Ended(match self.reads(job) {
+            Ok(reads) => with_reads(end, reads),
+            Err(_) => end,
+        })
     }
 
     async fn abort(&self, _owner: &str, session_id: &str) {

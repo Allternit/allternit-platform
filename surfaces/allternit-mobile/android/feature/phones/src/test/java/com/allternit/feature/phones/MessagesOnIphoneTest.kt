@@ -16,6 +16,13 @@ class MessagesOnIphoneTest {
     }
 
     @Test
+    fun aTaskShowsItsNameNeverItsId() {
+        val names = taskNamesFrom(Json.parseToJsonElement("""{"automations":[{"definition":{"id":"atm_1","name":"Chase invoices"}}]}"""))
+        assertEquals("Chase invoices", principalLabel("workflow:atm_1", names))
+        assertEquals("Automation task", principalLabel("workflow:atm_2", names))
+    }
+
+    @Test
     fun activityUsesPlainWords() {
         assertEquals("A text was not sent", activityWords("send.denied"))
         assertEquals("Activity", activityWords("something.new"))

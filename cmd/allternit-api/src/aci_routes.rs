@@ -1397,28 +1397,75 @@ struct AciApproveQuery {
     deny: Option<bool>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AciDecision {
+    Approve,
+    Deny,
+}
+
+/// The body may be left out. Fields not named here are ignored.
+#[derive(Default, Deserialize)]
+struct AciApproveBody {
+    decision: Option<AciDecision>,
+    comment: Option<String>,
+}
+
+/// The one way to answer a waiting run: a gateway that Desktop started takes answers only from here.
+/// Only a person says yes, as for a handoff ([`kernel_decide`]): agent, run, API-key, MCP and service
+/// credentials are refused in every kernel mode. A no does no harm, so it always goes through.
 async fn aci_approve(
     State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<AciApproveQuery>,
+    body: axum::body::Bytes,
 ) -> Response {
-    let decision = if query.deny.unwrap_or(false) {
-        "deny"
-    } else {
-        "approve"
+    let deny = query.deny.unwrap_or(false);
+    let body = match serde_json::from_slice::<AciApproveBody>(&body) {
+        Ok(body) => body,
+        Err(_) if body.is_empty() || deny => AciApproveBody::default(),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "bad_request", "message": "Send { decision: \"approve\" or \"deny\", comment? }."})),
+            )
+                .into_response();
+        }
     };
-    let acu = acu_base(&state);
-    let client = crate::net_client::client();
-    match client
-        .post(format!("{}/v1/computer-use/runs/{}/approve", acu, id))
-        .json(&json!({ "decision": decision, "comment": "" }))
-        .send()
-        .await
-    {
+    let decision = if deny || body.decision == Some(AciDecision::Deny) { "deny" } else { "approve" };
+    if decision == "approve" {
+        let gate = crate::authority::adapters::gate(&state, &headers, &user, credential.is_some()).await;
+        if let crate::authority::adapters::Gate::Refuse(why) = &gate {
+            warn!(run_id = %id, "run approval refused: not a person's session");
+            return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden_caller", "message": why}))).into_response();
+        }
+    }
+    let mut request = crate::net_client::client()
+        .post(format!("{}/v1/computer-use/runs/{}/approve", acu_base(&state), urlencoding::encode(&id)))
+        .json(&json!({ "decision": decision, "comment": body.comment.unwrap_or_default() }));
+    // Any process and any web page on this computer can reach the gateway's port, so one that
+    // Desktop started asks for the token Desktop gave both of us.
+    if let Some(token) = state.config.desktop_access_token() {
+        request = request.header("x-allternit-desktop-access-token", token);
+    }
+    match request.send().await {
         Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
             Ok(v) => Json(v).into_response(),
             Err(_) => Json(json!({"run_id": id, "decision": decision})).into_response(),
         },
+        Ok(r) if r.status().as_u16() == 404 => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "run_not_found", "message": "That run isn't there any more."})),
+        )
+            .into_response(),
+        Ok(r) if r.status().as_u16() == 409 => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "approval_not_pending", "message": "Nothing is waiting for an answer in this run."})),
+        )
+            .into_response(),
         Ok(r) => forward_acu_error(r).await,
         Err(e) => acu_unavailable(e),
     }
@@ -2282,6 +2329,45 @@ mod approval_http_tests {
     /// to pending -> approved via GET /api/aci/approvals/{id}, and an id
     /// unknown to every backend surfaces a real gateway error (not a decoy
     /// 200) when ACU is unreachable.
+    #[tokio::test]
+    async fn a_run_or_an_api_key_never_approves_a_waiting_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(temp.path()).await;
+        let user = crate::auth::AuthUser {
+            user_id: "user-1".into(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            tenant_id: None,
+            organization_id: None,
+            organization_role: None,
+            organization_slug: None,
+        };
+        let key = crate::enterprise_auth::CredentialContext {
+            credential_id: "key-1".into(),
+            kind: "access",
+            scopes: vec!["*".into()],
+        };
+        let app = aci_router().with_state(state).layer(Extension(user));
+        let by_run = Request::post("/aci/approve/run-1").header("x-allternit-run-id", "run-1").body(Body::empty()).unwrap();
+        let mut by_key = Request::post("/aci/approve/run-1").body(Body::empty()).unwrap();
+        by_key.extensions_mut().insert(key);
+        for request in [by_run, by_key] {
+            let resp = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            assert_eq!(body_json(resp.into_body()).await["error"], "forbidden_caller");
+        }
+        // Anyone signed in may say no; what comes back then is the gateway's.
+        let by_query = Request::post("/aci/approve/run-1?deny=true").header("x-allternit-run-id", "run-1").body(Body::empty()).unwrap();
+        let by_body = Request::post("/aci/approve/run-1").header("x-allternit-run-id", "run-1").body(Body::from(r#"{"decision":"deny"}"#)).unwrap();
+        for request in [by_query, by_body] {
+            let resp = app.clone().oneshot(request).await.unwrap();
+            assert_ne!(body_json(resp.into_body()).await["error"], "forbidden_caller");
+        }
+        let unclear = Request::post("/aci/approve/run-1").body(Body::from(r#"{"decision":"maybe"}"#)).unwrap();
+        assert_eq!(app.oneshot(unclear).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
+
     #[tokio::test]
     async fn unified_approval_status_over_http_via_handoff_store() {
         let temp = tempfile::tempdir().unwrap().keep();

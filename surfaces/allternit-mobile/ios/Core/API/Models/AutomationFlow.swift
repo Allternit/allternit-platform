@@ -47,6 +47,8 @@ struct FlowStart: Decodable, Equatable, Sendable {
     var repo: String? = nil
     var label: String? = nil
     var connectorId: String? = nil
+    /// The webhook whose address starts it. The computer sets it when it makes the address.
+    var triggerId: String? = nil
     var detail: String? = nil
     var phrase: String? = nil
     var schedule: Schedule? = nil
@@ -120,6 +122,17 @@ struct FlowDefinition: Codable, Equatable, Identifiable, Sendable {
         return try? JSONDecoder().decode(FlowStart.self, from: data)
     }
 
+    /// Starts on a webhook that has no address yet.
+    var needsAddress: Bool {
+        guard let start, start.kind == "event", start.source == "webhook" else { return false }
+        return (start.triggerId ?? "").isEmpty
+    }
+
+    /// The same task, whatever each side's version number is.
+    func isSame(as other: FlowDefinition) -> Bool {
+        fields.filter { $0.key != "version" } == other.fields.filter { $0.key != "version" }
+    }
+
     func with(enabled: Bool) -> FlowDefinition {
         var copy = self
         copy.fields["enabled"] = .bool(enabled)
@@ -162,6 +175,15 @@ struct FlowRun: Decodable, Equatable, Identifiable, Sendable {
         let result: JSONValue?
         let error: Problem?
         var id: String { stepId }
+
+        /// A bot's step has the web or the person's apps, never both: which one was off.
+        var offLine: String? {
+            switch result?.fields?["reads"]?.text {
+            case "web": return "Your apps were off for this step."
+            case "apps": return "Web was off for this step."
+            default: return nil
+            }
+        }
     }
 
     let id: String

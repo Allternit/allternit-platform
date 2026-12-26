@@ -5,7 +5,9 @@
 //! one transaction, [`log`] keeps its lease alive, and [`report`] ends it. A lease that runs out
 //! ends the job for good: nobody can say how far the window got, so it isn't started again.
 //!
-//! A `phone_skill` runs here, on the phone that the Desktop holds.
+//! A `phone_skill` runs here, on the phone that the Desktop holds. Which phone is part of the action:
+//! a skill that names none is for the one phone that is connected when it is first looked at, and
+//! that phone stays the one for the rest of the run ([`which_phone`]).
 //!
 //! A skill with steps that must not happen twice (submit, pay, send, delete) asks first, for this
 //! one time and with the exact inputs. Its effect row is what keeps it from happening twice:
@@ -22,13 +24,17 @@ use super::phone::Sent;
 use super::store::{self, Result};
 use super::types::{Kind, ReplayStep};
 use super::{approvals, canon};
+use crate::auth::constant_time_eq;
 use crate::db::DbHandle;
 use crate::phone_guard::{self, ApprovedRun, TaskCtx};
 use crate::{phone_replay, phone_runs, AppState};
 use chrono::{Duration as Span, Utc};
+use hmac::{Hmac, Mac};
+use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// `connectorId` of a replay in an approval.
@@ -38,12 +44,17 @@ const TEACH: &str = "teach";
 const LEASE_MINUTES: i64 = 5;
 /// `claim` and `report` wake the step, so this is only for a window that goes quiet.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+/// Desktop only lists the phones it holds.
+const LIST_WITHIN: Duration = Duration::from_secs(15);
+const DESKTOP_CLOSED: &str = "desktop_closed";
 const LOG_MAX: usize = 2000;
 const ENTRY_MAX: usize = 8 * 1024;
 const VARS_MAX: usize = 256 * 1024;
 const MESSAGE_MAX: usize = 500;
 const NAME_MAX: usize = 80;
 const NAMES_MAX: usize = 50;
+/// The row of `flow_cache` with this computer's [`secret`]. Nothing sends that table anywhere.
+const SECRET: &str = "replay.profile_secret";
 
 /// Done: `{vars, log, receiptHash}`.
 pub async fn run(state: &Arc<AppState>, job: &Job, step: &ReplayStep) -> Result<Outcome> {
@@ -58,7 +69,10 @@ pub async fn run(state: &Arc<AppState>, job: &Job, step: &ReplayStep) -> Result<
             return follow(&state.db, job, &found);
         }
     }
-    let action = action(state, &job.owner, step)?;
+    let action = match action(state, job, step).await {
+        Ok(action) => action,
+        Err(e) => return held_up(e),
+    };
     let item = Item {
         value: None,
         kind: Kind::Replay(step.clone()),
@@ -94,20 +108,94 @@ pub async fn run(state: &Arc<AppState>, job: &Job, step: &ReplayStep) -> Result<
 // ─── What it would do ──────────────────────────────────────────────────────
 
 /// The action a person approves. `args.steps` are the steps that must not happen twice, and
-/// `args.content` changes with anything the recording does.
-pub fn action(state: &AppState, owner: &str, step: &ReplayStep) -> Result<Value> {
+/// `args.content` changes with anything the recording does. `args.phone` is the one phone it is for,
+/// and `args.profile` holds a [`seal`] of each value it takes from the person's profile: the account
+/// gets a copy of the action, and a plain hash of a short value could be guessed.
+pub async fn action(state: &AppState, job: &Job, step: &ReplayStep) -> Result<Value> {
     let inputs = step.inputs.clone().unwrap_or_default();
     if step.source == TEACH {
-        return Ok(taught(&state.db.connect()?, owner, &step.skill_id, &inputs)?.0);
+        return Ok(taught(&state.db.connect()?, &job.owner, &step.skill_id, &inputs)?.0);
     }
     let Some(skill) = phone_replay::load(&state.data_dir, &step.skill_id) else {
         return Err(failure("This phone skill isn't on this computer any more."));
     };
-    on_a_phone(skill, step)
+    let phone = match its_phone(&skill) {
+        Some(phone) => phone.to_string(),
+        None => which_phone(state, job, &step.skill_id).await?,
+    };
+    on_a_phone(skill, step, &phone)
 }
 
-/// The same for a phone skill that was read already.
-fn on_a_phone(mut skill: phone_replay::Skill, step: &ReplayStep) -> Result<Value> {
+/// The phone a skill was recorded on, if it says so.
+fn its_phone(skill: &phone_replay::Skill) -> Option<&str> {
+    let serial = skill.serial.as_deref().map(str::trim);
+    serial.filter(|s| !s.is_empty())
+}
+
+/// The phone for a skill that names none: the one this run has asked about already, else the only one
+/// that is connected. With several, picking one would be a guess.
+async fn which_phone(state: &AppState, job: &Job, skill_id: &str) -> Result<String> {
+    if let Some(phone) = asked_about(&state.db, &job.run_id, skill_id)? {
+        return Ok(phone);
+    }
+    let listed = phone_replay::call_tool_within("phone.devices", json!({}), LIST_WITHIN).await;
+    let listed = listed.ok().filter(|answer| answer["ok"] != false);
+    let Some(listed) = listed else {
+        let closed =
+            FlowError::new("phone_not_chosen").details(json!({ "waitsFor": DESKTOP_CLOSED }));
+        return Err(FlowError {
+            message: "Open Allternit Desktop, so it can say which phone this is for.".into(),
+            ..closed
+        });
+    };
+    only_one(&listed)
+}
+
+fn asked_about(db: &DbHandle, run_id: &str, skill_id: &str) -> Result<Option<String>> {
+    Ok(db
+        .connect()?
+        .query_row(
+            "SELECT json_extract(action, '$.args.phone') FROM flow_effects
+             WHERE run_id = ?1 AND state NOT IN ('cancelled', 'expired')
+               AND json_extract(action, '$.connectorId') = ?2
+               AND json_extract(action, '$.tool') = ?3
+               AND json_extract(action, '$.args.phone') IS NOT NULL
+             ORDER BY rowid DESC LIMIT 1",
+            params![run_id, CONNECTOR, skill_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Desktop's `phone.devices`. Its `serials` are the phones only, without this computer itself.
+fn only_one(listed: &Value) -> Result<String> {
+    let phones = listed["serials"].as_array();
+    let phones: &[Value] = phones.map(Vec::as_slice).unwrap_or_default();
+    match phones {
+        [] => Err(failure(
+            "No phone is connected to Allternit Desktop. Connect the one this skill is for.",
+        )),
+        [Value::String(one)] => Ok(one.clone()),
+        _ => Err(FlowError::new("phone_not_chosen")),
+    }
+}
+
+/// An action that can't be made yet because Desktop is closed waits for it. Anything else fails.
+pub(super) fn held_up(e: FlowError) -> Result<Outcome> {
+    let waits = |d: &Value| d["waitsFor"] == DESKTOP_CLOSED;
+    if e.details.as_ref().is_some_and(waits) {
+        Ok(effects::held_up(DESKTOP_CLOSED))
+    } else {
+        Err(e)
+    }
+}
+
+/// The same for a phone skill that was read already. `phone` counts when the skill names none.
+fn on_a_phone(mut skill: phone_replay::Skill, step: &ReplayStep, phone: &str) -> Result<Value> {
+    let phone = its_phone(&skill).unwrap_or(phone).to_string();
+    if phone.is_empty() {
+        return Err(FlowError::new("phone_not_chosen"));
+    }
     let inputs = step.inputs.clone().unwrap_or_default();
     phone_replay::mark_sensitive(&mut skill);
     let mut steps = Vec::new();
@@ -139,18 +227,18 @@ fn on_a_phone(mut skill: phone_replay::Skill, step: &ReplayStep) -> Result<Value
         "type": "app", "connectorId": CONNECTOR, "tool": step.skill_id,
         "args": {
             "source": step.source, "title": skill.name, "inputs": inputs, "steps": steps,
-            "phone": skill.serial, "content": canon::sha256(&canon::canonical(&json!(does))),
+            "phone": phone, "content": canon::sha256(&canon::canonical(&json!(does))),
         },
     }))
 }
 
-/// The same for a taught skill, with the skill itself.
+/// The same for a taught skill, with the skill itself and what it takes from the person's profile.
 fn taught(
     conn: &Connection,
     owner: &str,
     skill_id: &str,
     inputs: &Map<String, Value>,
-) -> Result<(Value, Value)> {
+) -> Result<(Value, Value, BTreeMap<String, String>)> {
     let body: Option<String> = conn
         .query_row(
             "SELECT body_json FROM teach_skills WHERE user_id = ?1 AND id = ?2",
@@ -171,14 +259,181 @@ fn taught(
     unsafe_steps(&workflow["steps"], &mut steps);
     // Everything of the recording that the window goes by.
     let does = json!([workflow, skill["inputs"], skill["steps"], skill["domain"]]);
-    let action = json!({
+    let mut used = BTreeSet::new();
+    from_profile(&does, &mut used);
+    let profile = profile(conn, owner, used)?;
+    let mut action = json!({
         "type": "app", "connectorId": CONNECTOR, "tool": skill_id,
         "args": {
             "source": TEACH, "title": skill["title"], "inputs": inputs, "steps": steps,
             "content": canon::sha256(&canon::canonical(&does)),
         },
     });
-    Ok((action, skill))
+    if !profile.is_empty() {
+        let secret = secret(conn, owner)?;
+        let mut sealed = Map::new();
+        for (name, value) in &profile {
+            sealed.insert(name.clone(), json!(seal(&secret, name, value)?));
+        }
+        action["args"]["profile"] = Value::Object(sealed);
+    }
+    Ok((action, skill, profile))
+}
+
+/// The names in every `{{profile.name}}`, found the way the window finds them (`teach-runner.ts`).
+fn from_profile(value: &Value, names: &mut BTreeSet<String>) {
+    static USED: OnceLock<regex::Regex> = OnceLock::new();
+    match value {
+        Value::String(text) => {
+            let used = USED.get_or_init(|| {
+                regex::Regex::new(r"\{\{\s*profile\.([a-zA-Z0-9_.-]+)\s*\}\}").unwrap()
+            });
+            names.extend(used.captures_iter(text).map(|found| found[1].to_string()));
+        }
+        Value::Array(all) => all.iter().for_each(|one| from_profile(one, names)),
+        Value::Object(fields) => fields.values().for_each(|one| from_profile(one, names)),
+        _ => {}
+    }
+}
+
+/// These values of the person's profile, as they are now. One that isn't filled in refuses the whole
+/// replay, before the person is asked and before a window gets it: it would type nothing there.
+fn profile(
+    conn: &Connection,
+    owner: &str,
+    names: BTreeSet<String>,
+) -> Result<BTreeMap<String, String>> {
+    if names.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let kept = kept_profile(conn, owner)?;
+    let mut values = BTreeMap::new();
+    for name in names {
+        let Some(value) = filled_in(&kept, &name) else {
+            return Err(failure(&format!(
+                "This skill uses \"{name}\" from your business profile, and it isn't filled in. Fill it in, then try again. Nothing was done."
+            )));
+        };
+        let value = value.to_string();
+        values.insert(name, value);
+    }
+    Ok(values)
+}
+
+fn kept_profile(conn: &Connection, owner: &str) -> Result<Value> {
+    let body: Option<String> = conn
+        .query_row(
+            "SELECT body_json FROM teach_profiles WHERE user_id = ?1",
+            [owner],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let body: Option<Value> = body.and_then(|b| serde_json::from_str(&b).ok());
+    Ok(body.unwrap_or_default())
+}
+
+fn filled_in<'a>(kept: &'a Value, name: &str) -> Option<&'a str> {
+    let value = kept["values"][name]["value"].as_str();
+    value.filter(|v| !v.trim().is_empty())
+}
+
+/// What `args.profile` says of one value. Only this computer can make it or check a guess.
+fn seal(secret: &[u8], name: &str, value: &str) -> Result<String> {
+    let mac = Hmac::<sha2::Sha256>::new_from_slice(secret);
+    let mut mac = mac.map_err(|_| FlowError::new("internal"))?;
+    mac.update(canon::canonical(&json!([name, value])).as_bytes());
+    let sealed = hex::encode(mac.finalize().into_bytes());
+    Ok(format!("hmac-sha256:{sealed}"))
+}
+
+/// 32 random bytes of this computer, made when they are first needed. They must stay here: never
+/// synced, logged or part of an answer. If they get lost, new ones are made, and what was approved
+/// with the old ones is `approval_changed`.
+fn secret(conn: &Connection, owner: &str) -> Result<Vec<u8>> {
+    let read = || {
+        conn.query_row(
+            "SELECT value FROM flow_cache WHERE owner = ?1 AND key = ?2",
+            params![owner, SECRET],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+    };
+    let usable = |text: &str| hex::decode(text).ok().filter(|bytes| bytes.len() == 32);
+    let before = read()?;
+    if let Some(secret) = before.as_deref().and_then(usable) {
+        return Ok(secret);
+    }
+    let mut new = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut new);
+    // Only what was just read is replaced. Of two at the same time the first one's stays, and both
+    // read that one back.
+    conn.execute(
+        "INSERT INTO flow_cache (owner, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(owner, key) DO UPDATE SET value = excluded.value,
+                                               updated_at = excluded.updated_at
+         WHERE flow_cache.value = ?5",
+        params![
+            owner,
+            SECRET,
+            hex::encode(new),
+            store::stamp(Utc::now()),
+            before
+        ],
+    )?;
+    let kept = read()?;
+    kept.as_deref()
+        .and_then(usable)
+        .ok_or_else(|| FlowError::new("internal"))
+}
+
+/// For the open review screen only: `[{name, value}]`, what this replay would type from the
+/// person's profile. A value that isn't the one that was asked about any more is left out, and then
+/// nobody can say yes to it. Never store what this returns. `None`: it uses no profile.
+pub(super) fn profile_lines(
+    conn: &Connection,
+    owner: &str,
+    action: &Value,
+) -> Result<Option<Value>> {
+    let Some(asked) = action["args"]["profile"].as_object() else {
+        return Ok(None);
+    };
+    if !in_window(action) || asked.is_empty() {
+        return Ok(None);
+    }
+    let (kept, secret) = (kept_profile(conn, owner)?, secret(conn, owner)?);
+    let mut lines = Vec::with_capacity(asked.len());
+    for (name, sealed) in asked {
+        let mut line = json!({ "name": name });
+        if let Some(value) = filled_in(&kept, name) {
+            let now = seal(&secret, name, value)?;
+            if constant_time_eq(&now, sealed.as_str().unwrap_or_default()) {
+                line["value"] = json!(value);
+            }
+        }
+        lines.push(line);
+    }
+    Ok(Some(json!(lines)))
+}
+
+/// Asked again for a yes: every profile value in this approval must still be the one it was made
+/// with. The window's [`claim`] checks it once more.
+pub(super) fn profile_unchanged(conn: &Connection, owner: &str, approval: &Value) -> Result<()> {
+    for item in approval["items"].as_array().into_iter().flatten() {
+        let lines = profile_lines(conn, owner, &item["action"])?;
+        let lines = lines.as_ref().and_then(Value::as_array);
+        for line in lines.into_iter().flatten() {
+            if line["value"].is_null() {
+                let name = line["name"].as_str().unwrap_or_default();
+                return Err(FlowError {
+                    message: format!(
+                        "\"{name}\" in your business profile changed since this was asked. Change it back, or say no and run the task again. Nothing was done."
+                    ),
+                    ..FlowError::new("approval_changed")
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Steps in a `for_each` count as well.
@@ -547,8 +802,9 @@ fn settle(db: &DbHandle, found: &Row) -> Result<()> {
 /// Returns `{job, leaseUntil}`; a second claim is `already_claimed`. `job.skill` is the recording
 /// that was checked, and the one to run. For a step with a yes that is exactly what was approved,
 /// whatever the recording asks for by now; anything else is `approval_changed`.
-/// `job.unsafeApproved` says whether its `unsafe_to_repeat` steps have their yes; without it none
-/// of them may run.
+/// `job.profile` is `{name: value}`, what the recording takes from the person's profile, checked in
+/// the same way. `job.unsafeApproved` says whether its `unsafe_to_repeat` steps have their yes;
+/// without it none of them may run.
 pub async fn claim(
     state: &Arc<AppState>,
     owner: &str,
@@ -564,7 +820,7 @@ pub async fn claim(
     if !wanted(&tx, &found)? {
         return Err(FlowError::new("not_found"));
     }
-    let (action, skill) = taught(&tx, owner, &found.skill_id, &found.inputs)?;
+    let (action, skill, profile) = taught(&tx, owner, &found.skill_id, &found.inputs)?;
     let unsafe_approved = asks(&action);
     if (unsafe_approved || has_yes(&tx, &found)?)
         && !effects::claim_step(
@@ -594,6 +850,7 @@ pub async fn claim(
     found.state = "claimed".into();
     let mut job = found.json();
     job["skill"] = skill;
+    job["profile"] = json!(profile);
     job["unsafeApproved"] = json!(unsafe_approved);
     Ok(json!({ "job": job, "leaseUntil": lease }))
 }
@@ -733,7 +990,10 @@ pub async fn act(state: &Arc<AppState>, job: &Job, approved: &Value) -> Sent {
     // Read once: the copy that is compared with the yes is the copy that runs.
     let skill = phone_replay::load(&state.data_dir, &step.skill_id)
         .filter(|_| step.source != TEACH)
-        .filter(|s| on_a_phone(s.clone(), &step).ok().as_ref() == Some(approved));
+        .filter(|s| {
+            let phone = args["phone"].as_str().unwrap_or_default();
+            on_a_phone(s.clone(), &step, phone).ok().as_ref() == Some(approved)
+        });
     let Some(skill) = skill else {
         return Sent::Failed {
             code: "approval_changed",
@@ -935,5 +1195,84 @@ mod tests {
             "Already done: step 2 (Order). May be done: step 4 (Send). \
              Another go does all of it again."
         );
+    }
+
+    #[test]
+    fn everyone_who_needs_the_secret_at_once_gets_the_same_one() {
+        let db = DbHandle::new_memory().unwrap();
+        let get = |owner: &str| secret(&db.connect().unwrap(), owner).unwrap();
+        let all: Vec<Vec<u8>> = std::thread::scope(|s| {
+            let asked: Vec<_> = (0..8).map(|_| s.spawn(|| get("me"))).collect();
+            asked.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        assert!(all.iter().all(|one| *one == all[0] && one.len() == 32));
+        assert_ne!(get("you"), all[0]);
+        // One that can't be read is as good as lost.
+        let conn = db.connect().unwrap();
+        conn.execute("UPDATE flow_cache SET value = 'broken'", [])
+            .unwrap();
+        let new = get("me");
+        assert!(new != all[0] && new == get("me"));
+    }
+
+    #[tokio::test]
+    async fn a_skill_that_names_no_phone_is_for_the_one_that_was_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(dir.path()).await;
+        let tap = phone_replay::PStep {
+            op: "phone.find_and_tap".into(),
+            args: json!({ "match": "Delete" }),
+            label: "find \"Delete\"".into(),
+            ..Default::default()
+        };
+        let skill = phone_replay::Skill {
+            name: "tidy".into(),
+            steps: vec![tap],
+            ..Default::default()
+        };
+        phone_replay::store(&state.data_dir, &skill).unwrap();
+        let step = ReplayStep {
+            source: "phone_skill".into(),
+            skill_id: "tidy".into(),
+            inputs: None,
+        };
+        let job = Job {
+            owner: "me".into(),
+            run_id: "run_1".into(),
+            automation_id: "atm_1".into(),
+            automation_name: "Evening".into(),
+            step_id: "do".into(),
+            title: "Tidy up".into(),
+            attempt: 1,
+            test: false,
+            brain: None,
+            note: None,
+            deadline: Utc::now(),
+            expires_at: None,
+            approved: false,
+        };
+        let with = |serials: Value| {
+            let desktop: phone_replay::FakeTool = Arc::new(move |_: &str, _: &Value| {
+                Ok::<_, String>(json!({ "ok": true, "serials": serials }))
+            });
+            phone_replay::FAKE_TOOL.scope(desktop, action(&state, &job, &step))
+        };
+        let several = with(json!(["usb:1", "link:2"])).await.unwrap_err();
+        assert_eq!(several.code, "phone_not_chosen");
+        let asked = with(json!(["usb:1"])).await.unwrap();
+        assert_eq!(asked["args"]["phone"], "usb:1");
+        state
+            .db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO flow_effects (id, run_id, step_id, state, action, action_hash, updated_at)
+                 VALUES ('eff_1', 'run_1', 'do', 'approved', ?1, ?2, 'now')",
+                params![asked.to_string(), canon::action_hash(&asked)],
+            )
+            .unwrap();
+        // Another phone took its place after the yes. It must not do this.
+        let later = with(json!(["link:2"])).await.unwrap();
+        assert_eq!(later, asked);
     }
 }

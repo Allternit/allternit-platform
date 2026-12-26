@@ -519,11 +519,15 @@ async fn an_app_write_asks_by_itself() {
 }
 
 fn store_yes(b: &Bench, run: &str) {
+    store_approval(b, run, "approved");
+}
+
+fn store_approval(b: &Bench, run: &str, state: &str) {
     let conn = b.db.connect().unwrap();
     conn.execute(
         "INSERT INTO flow_approvals (id, owner, run_id, step_id, state, hash, detail, created_at)
-         VALUES (?1, ?2, ?3, 'yes', 'approved', '', '{}', '')",
-        params![YES_ID, ME, run],
+         VALUES (?1, ?2, ?3, 'yes', ?4, '', '{}', '')",
+        params![YES_ID, ME, run, state],
     )
     .unwrap();
 }
@@ -639,7 +643,117 @@ async fn a_call_that_never_reports_back_is_unknown_not_failed() {
     assert_eq!(b.fake.count("send"), 1);
 }
 
+#[tokio::test]
+async fn a_text_whose_question_was_skipped_is_skipped_too() {
+    let b = bench(Fake::default());
+    let branch = |id: &str, is: &str| {
+        let own = json!({ "covers": ["send"], "ifNoAnswer": "wait" });
+        let step = match id {
+            "yes" => step("yes", "ask", &["ok"], own),
+            _ => command(id, &["ok"]),
+        };
+        with(step, "branch", json!({ "of": "ok", "is": is }))
+    };
+    let text = json!({
+        "from": "bot_number", "botId": "bot_a", "to": "+16125550141", "body": "Hi"
+    });
+    let run = b.run(task(vec![
+        command("a", &[]),
+        went_well("ok", "a"),
+        branch("yes", "no"),
+        branch("other", "yes"),
+        step("send", "text", &["yes", "other"], text),
+        command("end", &["send", "other"]),
+    ]));
+    let run = b.until(&run, "done").await;
+    assert_eq!(row(&run, "send")["state"], "skipped");
+    assert_eq!(row(&run, "end")["state"], "done");
+    assert_eq!(b.fake.count("send"), 0);
+}
+
+#[tokio::test]
+async fn a_restart_stops_a_run_whose_task_was_deleted_while_it_asked() {
+    let b = bench(Fake {
+        can_ask: true,
+        ..Fake::default()
+    });
+    let id = b.save(text_task());
+    let run = id_of(&b.engine.start_run(&new_run(&id, "k")).unwrap().0);
+    b.until(&run, "needs_you").await;
+    store_approval(&b, &run, "pending");
+    let restart = || Engine::new(b.db.clone(), b.fake.clone()).recover();
+    restart();
+    assert_eq!(b.see(&run)["state"], "needs_you");
+
+    // The computer stops right after the delete, before the engine ends the run.
+    assert_eq!(store::delete(&b.db, ME, &id, 1).unwrap(), [run.clone()]);
+    assert_eq!(b.see(&run)["state"], "needs_you");
+    restart();
+    let seen = b.see(&run);
+    assert_eq!(seen["state"], "stopped");
+    assert!(seen["needsYou"].is_null());
+    assert_eq!(b.fake.count("send"), 0);
+}
+
 // ─── Stop, wait and limits ─────────────────────────────────────────────────
+
+fn checks_task() -> Value {
+    let event = json!({ "type": "github_checks", "repo": "octo/shop", "ref": "main" });
+    task(vec![step("c", "wait", &[], json!({ "event": event }))])
+}
+
+const TIME_IS_UP: &str = "UPDATE flow_steps SET started_at = '2020-01-01T00:00:00.000Z',
+                                                wake_at = '2020-01-01T00:00:00.000Z'
+                          WHERE run_id = ?1 AND step_id = 'c'";
+
+#[tokio::test]
+async fn a_wait_looks_once_more_when_its_time_is_up_and_then_ends() {
+    let not_yet = || Outcome::Waiting {
+        reason: "event",
+        message: "Waiting for the checks.".into(),
+        check_after: Duration::from_secs(60),
+        partial: None,
+    };
+    let passed = Outcome::Done(json!({ "passed": true, "timedOut": false }));
+    for (last, result) in [
+        (passed, json!({ "passed": true, "timedOut": false })),
+        (not_yet(), json!({ "timedOut": true })),
+        // GitHub can't be reached right after a sleep: no reason to fail the run.
+        (
+            Outcome::failed("step_failed", true),
+            json!({ "timedOut": true }),
+        ),
+    ] {
+        let b = bench(Fake::default().says("c", vec![not_yet(), last]));
+        let run = b.run(checks_task());
+        b.until(&run, "waiting").await;
+        b.sql(TIME_IS_UP, &run);
+        b.engine.tick();
+        let seen = b.until(&run, "done").await;
+        assert_eq!(row(&seen, "c")["result"], result);
+        assert_eq!(b.fake.count("c"), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_restart_during_a_look_does_not_give_a_wait_its_time_again() {
+    let b = bench(Fake::default().sticks(&["c"]));
+    let run = b.run(checks_task());
+    b.until_called("c").await;
+    b.sql(TIME_IS_UP, &run);
+    let not_yet = Outcome::Waiting {
+        reason: "event",
+        message: "Waiting for the checks.".into(),
+        check_after: Duration::from_secs(60),
+        partial: None,
+    };
+    let fresh = Arc::new(Fake::default().says("c", vec![not_yet]));
+    Engine::new(b.db.clone(), fresh.clone()).recover();
+    let seen = b.until(&run, "done").await;
+    assert_eq!(row(&seen, "c")["result"], json!({ "timedOut": true }));
+    assert_eq!(row(&seen, "c")["tries"], 1);
+    assert_eq!(fresh.count("c"), 1);
+}
 
 #[tokio::test]
 async fn stop_ends_live_work() {

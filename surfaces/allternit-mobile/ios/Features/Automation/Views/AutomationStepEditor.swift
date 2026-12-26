@@ -162,6 +162,8 @@ struct AutomationStepEditor: View {
         case "all":
             Section("Go on when") {
                 Picker("Go on when", selection: text("pass")) { Text("All pass").tag("all"); Text("One passes").tag("any") }.pickerStyle(.segmented)
+                let before = step.after.compactMap { draft.step($0)?.title }
+                if !before.isEmpty { hint("It waits for \(before.formatted(.list(type: .and))).") }
             }
         case "wait": wait
         case "ask": ask
@@ -176,6 +178,7 @@ struct AutomationStepEditor: View {
         }
     }
 
+    @ViewBuilder
     private var agent: some View {
         Section("What to do") {
             bot("Who does it", "botId")
@@ -183,7 +186,36 @@ struct AutomationStepEditor: View {
             problem("instructions")
             AutomationBrainPicker(brain: Binding(get: { step.fields["brain"]?.text }, set: { set("brain", $0.map(JSONValue.string)) }), none: "The task's brain")
             problem("brain")
-            hint("It can look things up in your apps. To send or change something, add a text, call or app step after it.")
+        }
+        canUse
+    }
+
+    /// The web or the person's apps: a turn never has both. It is stored only
+    /// when picked, so the computer decides for a step nobody set.
+    private var canUse: some View {
+        let outside = draft.takesOutsideData(stepId)
+        let now = draft.reads(stepId)
+        return Section("This step can use") {
+            ForEach([("web", "The web"), ("apps", "Your apps")], id: \.0) { value, name in
+                let off = value == "web" && outside
+                Button {
+                    Haptics.light()
+                    set("reads", .string(value))
+                } label: {
+                    HStack {
+                        Text(name).foregroundColor(Color(off ? "TextTertiary" : "TextPrimary"))
+                        Spacer()
+                        if now == value { Image(systemName: "checkmark").foregroundColor(Color("TextPrimary")) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(off)
+                .accessibilityAddTraits(now == value ? .isSelected : [])
+            }
+            if outside { hint(FlowDefinition.webIsOff) } else { problem("reads") }
+            hint((now == "apps" ? "It can look things up in your apps, not on the web." : "It can look things up on the web, not in your apps.")
+                + (step.kind == "plan" ? "" : " To send or change something, add a text, call or app step after it."))
         }
     }
 
@@ -218,6 +250,7 @@ struct AutomationStepEditor: View {
         }
     }
 
+    @ViewBuilder
     private var plan: some View {
         Section("What it should get done") {
             words("Check every page of my site and list the problems", text("goal", limit: 2000), lines: 3...10)
@@ -227,6 +260,7 @@ struct AutomationStepEditor: View {
             AutomationBrainPicker(brain: Binding(get: { step.fields["brain"]?.text }, set: { set("brain", $0.map(JSONValue.string)) }), none: "The task's brain")
             hint("Gizzi writes its own plan first, then splits the work between helpers.")
         }
+        canUse
     }
 
     @ViewBuilder

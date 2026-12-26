@@ -122,4 +122,20 @@ mod tests {
             "{\"A\":true,\"a\":\"é/\\\"\\n\",\"b\":[1,1.5,1e+21,null]}"
         );
     }
+
+    /// Without serde_json's `float_roundtrip`, reading each of these gives its neighbour, and a
+    /// report that holds one was refused because its hash didn't fit. Same list as allternit-api.
+    #[test]
+    fn a_long_decimal_from_the_computer_keeps_its_hash() {
+        for f in [
+            1234.5678901234567_f64,
+            1.7976931348623157,
+            9.204938554384977,
+            0.0009522444552911937,
+        ] {
+            let action = json!({ "args": { "amount": f } });
+            let read: Value = serde_json::from_str(&action.to_string()).unwrap();
+            assert_eq!(action_hash(&read), action_hash(&action), "{f}");
+        }
+    }
 }

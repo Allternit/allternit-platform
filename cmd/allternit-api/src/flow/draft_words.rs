@@ -9,8 +9,9 @@
 
 use super::driver::{brain_rule, BrainRule, OWN_PROGRAM};
 use super::errors::FlowError;
+use super::from_routine::reads_for;
 use super::store::Result;
-use super::types::{self, Problem};
+use super::types::{self, Definition, Kind, Problem, Reads};
 use super::{refs, routes, validate};
 use crate::usage_ledger::{self, LedgerCtx};
 use crate::{gizzi_completion, open_connector_proxy, phone_replay, structured_output, AppState};
@@ -60,9 +61,9 @@ start, exactly one:
 inputs: up to 10 of {"name","required","default"?}, asked for when the task starts. Use an input for a phone number or anything else you were not told. Never make up a number, an address or an id.
 
 steps: 1 to 50. Each has "id" (a-z, 0-9 and _, starts with a letter), "kind", "title" (what it does, a few words), "after" (ids of the steps that must end first, [] for the first) and may have "branch":{"of":ID,"is":"yes"|"no"} where ID is an "if" step in its "after". By kind:
-bot: "botId","instructions","outputFields"? (names) - one of the person's bots thinks, reads apps and writes text; it can't send. Gives text and its output fields
+bot: "botId","instructions","reads","outputFields"? (names) - one of the person's bots thinks, reads and writes text; it can't send. Gives text and its output fields
 code: the same as bot, for work on code
-plan: "goal","maxHelpers"? (1-6),"maxMinutes"? (1-120) - bigger research or thinking with helpers; it can't send. Gives result
+plan: "goal","reads","maxHelpers"? (1-6),"maxMinutes"? (1-120) - bigger research or thinking with helpers; it can't send. Gives result
 app: "connectorId","tool","args","forEach"? - one action in a connected app. Gives output
 if: "decide":"gizzi"|"me"|"rule","question","rule"? ({"path":"steps.a.output.total","op":eq|ne|gt|gte|lt|lte|contains|exists|empty,"value"?} for "rule"). Gives answer yes or no
 all: "pass":"all"|"any" - joins branches
@@ -74,6 +75,8 @@ call: "fromBot","to","purpose","maxMinutes"? (1-30),"tries"? (1-2),"forEach"?
 iphone: "app":"allternit","action","params"? or "app","shortcut" (one of the person's own shortcuts by name). It never sends a message, email or call
 replay: "source":"teach"|"phone_skill","skillId","inputs"?
 command: "command","env"? - a shell command, without references in it
+
+reads, on every bot, code and plan step, is what it can read, never both: "apps" for mail, calendar, files, drive or any other connected app; "web" for research, news and web pages. A step can't have "web" when it uses {{start...}} of an event, or the result of an app, wait, call, iphone, replay or command step, of a step with "apps", or of a draft made from those. If work needs both, do the research in a step before, with "web", and use its result in a step with "apps".
 
 An earlier step's result is used as {{steps.ID.field}}, an input as {{inputs.name}}, what started the task as {{start.field}}. forEach is one reference to a list; inside the step {{item}} is the element.
 
@@ -343,9 +346,40 @@ fn checked(
     if !problems.is_empty() {
         return Ok(Err(problems));
     }
+    choose_reads(&mut fields, &def, current);
     Ok(Ok(json!({
         "definition": fields, "changes": lines, "problems": [],
     })))
+}
+
+/// Say what every new bot, code and plan step reads where the model left it out. A step that didn't
+/// change stays as the person has it.
+fn choose_reads(
+    fields: &mut Map<String, Value>,
+    def: &Definition,
+    current: Option<&Map<String, Value>>,
+) {
+    let had = current.and_then(|c| c.get("steps")?.as_array());
+    let steps = fields.get_mut("steps").and_then(Value::as_array_mut);
+    for said in steps.into_iter().flatten() {
+        let Some(step) = said["id"].as_str().and_then(|id| def.step(id)) else {
+            continue;
+        };
+        let words = match &step.kind {
+            Kind::Bot(s) | Kind::Code(s) => &s.instructions,
+            Kind::Plan(s) => &s.goal,
+            _ => continue,
+        };
+        if step.kind.reads().is_some() || had.is_some_and(|had| had.contains(said)) {
+            continue;
+        }
+        let reads = if def.takes_outside_data(step) {
+            Reads::Apps
+        } else {
+            reads_for(words)
+        };
+        said["reads"] = json!(reads.as_str());
+    }
 }
 
 /// A webhook's id comes from the server. The model can't make one up or point at another.

@@ -32,6 +32,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const HEAVY_AT_ONCE: usize = 4;
 const TICK: Duration = Duration::from_secs(5);
 const BUSY_RETRY: Duration = Duration::from_secs(5);
+/// A look at what a `wait` waits for gets at least this long, also when its time is up.
+const LOOK: Duration = Duration::from_secs(60);
 /// After a start or a sleep: how long an unanswered question is kept open so that an answer given
 /// on the account can arrive first (contract 6.5). `sync.rs` ends it early or makes it longer.
 const ANSWERS_FIRST: Duration = Duration::from_secs(30);
@@ -655,6 +657,13 @@ impl Engine {
             return Ok(());
         }
         if Utc::now() >= deadline(&w.def.steps[i], &w.steps[i]) {
+            // What it waits for may have come in time, while this computer was asleep or between
+            // two looks. `apply` ends the step after this look, whatever it finds.
+            if waits_for_event(&w.def.steps[i].kind) {
+                let detail = w.steps[i].detail.get_or_insert_with(|| json!({}));
+                detail["last"] = json!(true);
+                return self.go(tx, w, i, None, m);
+            }
             // Something handed over and never heard of again, like a call, did not simply fail.
             m.left_going |= store::has_sending(tx, &w.run.id)?;
             if store::lose_sending(tx, &w.run.id, &w.steps[i].step_id)? {
@@ -717,6 +726,21 @@ impl Engine {
     ) -> Result<()> {
         let step = w.def.steps[i].clone();
         let row = &mut w.steps[i];
+        let outcome = match outcome {
+            Outcome::Done(result) => Outcome::Done(result),
+            // The last look found no end: the time is up, with whatever is known by now.
+            other if last_look(row) => {
+                if let Outcome::Waiting {
+                    partial: Some(partial),
+                    ..
+                } = other
+                {
+                    row.detail = Some(json!({ "partial": partial }));
+                }
+                Outcome::failed("timed_out", false)
+            }
+            other => other,
+        };
         match outcome {
             Outcome::Done(result) => finish(row, result),
             Outcome::Failed {
@@ -985,7 +1009,12 @@ impl Engine {
             // Finished work is collected before any time limit counts.
             Some(work.await)
         } else {
-            let left = (job.deadline - Utc::now()).to_std().unwrap_or_default();
+            let mut left = (job.deadline - Utc::now()).to_std().unwrap_or_default();
+            if matches!(&task, Task::Items { items, .. }
+                if items.iter().any(|i| waits_for_event(&i.kind)))
+            {
+                left = left.max(LOOK);
+            }
             tokio::time::timeout(left, work).await.ok()
         };
         let maybe_sent = sending.load(Ordering::SeqCst);
@@ -1212,10 +1241,20 @@ impl Engine {
         }
         for (owner, run_id) in self.unfinished(None) {
             let done = self.change(&owner, &run_id, |tx, w, m| {
+                // Its task was deleted, and this computer stopped before `delete` got to the run.
+                let mut called_off = false;
+                for row in w.steps.iter().filter(|s| s.state == StepState::NeedsYou) {
+                    if let Some(id) = approval_of(row) {
+                        called_off |= store::is_called_off(tx, w, &id)?;
+                    }
+                }
                 for i in 0..w.steps.len() {
                     if w.steps[i].state == StepState::Running {
                         self.recover_step(tx, w, i, m)?;
                     }
+                }
+                if called_off && !w.run.state.is_final() {
+                    return self.end(tx, w, RunState::Stopped, None, m);
                 }
                 Ok(())
             });
@@ -1254,11 +1293,16 @@ impl Engine {
                     permit: None,
                 });
             }
+            // Only the look was cut off. Its time began before it and goes on.
+            (Kind::Wait(_), _) => {
+                let row = &mut w.steps[i];
+                row.state = StepState::Waiting;
+                row.wake_at = Some(store::stamp(Utc::now()));
+            }
             // Nothing outside changed, or the effect rows say it never began: once more.
             (
                 Kind::If(_)
                 | Kind::All(_)
-                | Kind::Wait(_)
                 | Kind::Ask(_)
                 | Kind::Draft(_)
                 | Kind::App(_)
@@ -1294,6 +1338,15 @@ fn keep_yes(row: &StepRow, detail: &mut Value) {
         detail["approvalId"] = json!(approval_of(row));
         detail["approved"] = json!(true);
     }
+}
+
+/// This go at a `wait` began after its time was up ([`Engine::wake`] writes this).
+fn last_look(row: &StepRow) -> bool {
+    row.detail.as_ref().is_some_and(|d| d["last"] == true)
+}
+
+fn waits_for_event(kind: &Kind) -> bool {
+    matches!(kind, Kind::Wait(WaitStep { event: Some(_), .. }))
 }
 
 fn close(row: &mut StepRow, state: StepState) {
@@ -1444,11 +1497,17 @@ fn ready(w: &Work, i: usize) -> Option<bool> {
             _ => return None,
         }
     }
+    // Nobody was asked about this text or call, so it can't go out.
+    let not_asked = step.kind.sends()
+        && w.def
+            .asker_of(&step.id)
+            .and_then(|a| row_of(w, &a.id))
+            .is_some_and(|a| a.state == StepState::Skipped);
     let taken = step.branch.as_ref().is_none_or(|b| {
         row_of(w, &b.of)
             .is_some_and(|r| r.state == StepState::Done && field(r, "answer") == Some(&json!(b.is)))
     });
-    Some(finished && taken)
+    Some(finished && taken && !not_asked)
 }
 
 fn field<'r>(row: &'r StepRow, key: &str) -> Option<&'r Value> {

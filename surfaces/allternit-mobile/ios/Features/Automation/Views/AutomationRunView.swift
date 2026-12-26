@@ -463,6 +463,9 @@ private struct AutomationStepCard: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color("FillNeutral")))
                     .textSelection(.enabled)
             }
+            if ["bot", "code", "plan"].contains(step.kind), let off = state?.offLine {
+                Text(off).font(.system(.footnote)).foregroundColor(Color("TextSecondary"))
+            }
             if let retry {
                 Button {
                     Haptics.light()
@@ -575,7 +578,7 @@ enum AutomationStepWords {
         if let status = fields["status"]?.text { return status == "sent" ? "Sent" : status.replacingOccurrences(of: "_", with: " ").capitalized }
         if case .bool(true)? = fields["timedOut"] { return "No reply in time" }
         // Ids and digests are for the computer, not for reading.
-        let words = fields.keys.sorted().filter { !$0.hasSuffix("Id") }.compactMap { fields[$0]?.text.flatMap(clean) }
+        let words = fields.keys.sorted().filter { !$0.hasSuffix("Id") && $0 != "reads" }.compactMap { fields[$0]?.text.flatMap(clean) }
             .filter { !$0.hasPrefix("sha256:") }
         return words.isEmpty ? nil : words.prefix(3).joined(separator: "\n")
     }

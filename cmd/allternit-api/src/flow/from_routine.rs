@@ -7,7 +7,7 @@ use super::errors::FlowError;
 use super::items::{local_zone, name_of};
 use super::routes::ready;
 use super::store::{self, Result};
-use super::types::Problem;
+use super::types::{Problem, Reads};
 use super::validate;
 use crate::db::DbHandle;
 use crate::routine_local_scheduler::{moved_to, next_run};
@@ -97,6 +97,33 @@ fn cannot(field: &str, why: &str) -> FlowError {
     validate::refuse(&[Problem::new(None, field, why)])
 }
 
+/// Words that say the work is on the web, and words that say it is in the person's own things.
+const ON_THE_WEB: &str =
+    "web website websites webpage internet online google search research browse news headline \
+    headlines http https www url weather";
+const IN_THEIR_APPS: &str =
+    "app apps mail mails email emails inbox gmail outlook message messages calendar meeting \
+    meetings event events schedule agenda contact contacts file files folder folders drive \
+    dropbox onedrive document documents doc docs sheet sheets spreadsheet slack teams \
+    discord notion airtable github gitlab linear jira asana trello hubspot salesforce stripe \
+    shopify invoice invoices order orders ticket tickets issue issues crm task tasks";
+
+/// What a bot's step reads when nobody chose it: the web only when its words are clearly about the
+/// web and nothing else. A step without the web says so; one that quietly lost the person's mail
+/// would look like there was none.
+pub(super) fn reads_for(words: &str) -> Reads {
+    let words = words.to_lowercase();
+    let names = |list: &str| {
+        let mut all = words.split(|c: char| !c.is_alphanumeric());
+        all.any(|word| !word.is_empty() && list.split(' ').any(|one| one == word))
+    };
+    if names(ON_THE_WEB) && !names(IN_THEIR_APPS) {
+        Reads::Web
+    } else {
+        Reads::Apps
+    }
+}
+
 /// The routine as a one-step task. Anything a task would quietly do differently is refused, so
 /// the routine stays as it is.
 fn definition(r: &Routine) -> Result<Map<String, Value>> {
@@ -183,6 +210,7 @@ fn definition(r: &Routine) -> Result<Map<String, Value>> {
         "after": [],
         "botId": bot,
         "instructions": instructions,
+        "reads": reads_for(instructions).as_str(),
     });
     if let Some(seconds) = r.timeout_seconds.filter(|s| *s > 0) {
         step["timeoutMinutes"] = json!(((seconds + 59) / 60).clamp(1, 10080));

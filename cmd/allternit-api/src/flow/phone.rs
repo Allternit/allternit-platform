@@ -24,6 +24,7 @@ use crate::channel_gateway::SendOutcome;
 use crate::channel_phone::PhoneNumber;
 use crate::channel_transports::HttpSend;
 use crate::db::DbHandle;
+use crate::phone_messages::{self, AppPhone};
 use crate::phone_outbound::{self, OutError};
 use crate::AppState;
 use chrono::{TimeDelta, Utc};
@@ -134,8 +135,11 @@ pub async fn allowed(state: &Arc<AppState>, job: &Job, action: &Value) -> Result
 /// away doesn't keep the screen shut: `text` makes the job that is missing.
 ///
 /// A chat is only an id until its phone says who it is. That name goes on the answer for this screen
-/// and is not stored, so it isn't in the copy the cloud keeps.
+/// and is not stored, so it isn't in the copy the cloud keeps. Without it the chat stays nameless,
+/// even if the task's own list has a name for it: nobody can say yes to that one. The approval of a
+/// test gets its names and no jobs.
 pub async fn prepare(state: &Arc<AppState>, owner: &str, approval: &mut Value) -> Result<()> {
+    let test = approval["test"] == true;
     let automation = approval["automationId"]
         .as_str()
         .unwrap_or_default()
@@ -146,17 +150,67 @@ pub async fn prepare(state: &Arc<AppState>, owner: &str, approval: &mut Value) -
             continue;
         }
         let effect = item["effectId"].as_str().unwrap_or_default();
-        let found = own::prepare(state, owner, &automation, effect, action).await;
-        match found {
-            Ok(Some(name)) => {
-                let address = action["chatId"].clone();
-                item["display"]["recipients"] = json!([{ "name": name, "address": address }]);
-            }
-            Ok(None) => {}
-            Err(e) => own::no_job(effect, &e),
+        let name = if test {
+            chat_name(owner, &automation, action).await
+        } else {
+            let found = own::prepare(state, owner, &automation, effect, action).await;
+            found.unwrap_or_else(|e| {
+                own::no_job(effect, &e);
+                None
+            })
+        };
+        if !to_a_chat(action) {
+            continue;
         }
+        let address = action["chatId"].clone();
+        item["display"]["recipients"] = match name {
+            Some(name) => json!([{ "name": name, "address": address }]),
+            None => json!([{ "address": address }]),
+        };
     }
     Ok(())
+}
+
+/// Whether this action texts a chat, which is only an id to everyone but the phone.
+fn to_a_chat(action: &Value) -> bool {
+    action["type"] == "text" && !action["chatId"].is_null()
+}
+
+/// Asked again for a yes: the phone must still say who every chat in this approval is.
+pub(super) async fn named(owner: &str, approval: &Value) -> Result<()> {
+    let automation = approval["automationId"].as_str().unwrap_or_default();
+    let mut known: Vec<(&Value, &Value)> = Vec::new();
+    for item in approval["items"].as_array().into_iter().flatten() {
+        let action = &item["action"];
+        let chat = (&action["phoneId"], &action["chatId"]);
+        if !to_a_chat(action) || known.contains(&chat) {
+            continue;
+        }
+        if chat_name(owner, automation, action).await.is_none() {
+            return Err(FlowError::new("recipient_unnamed"));
+        }
+        known.push(chat);
+    }
+    Ok(())
+}
+
+/// What the phone calls the chat of this action, if it can be asked now and the chat is shared with
+/// this task. Makes no job.
+async fn chat_name(owner: &str, automation_id: &str, action: &Value) -> Option<String> {
+    let chat = action["chatId"].as_str()?;
+    let phone = AppPhone {
+        account: owner.to_string(),
+        phone_id: action["phoneId"].as_str()?.to_string(),
+    };
+    let who = own::principal(automation_id).as_string();
+    let asked = phone_messages::thread_facts(&phone, &who, chat).await;
+    let thread = asked.ok().filter(|t| t.shared)?;
+    let title = thread.title.filter(|t| !t.trim().is_empty())?;
+    Some(if thread.is_group {
+        format!("{title} (group chat)")
+    } else {
+        title
+    })
 }
 
 /// `action` is the text action of contract 6.1. `external_ref`: a text that was `Going`; then only

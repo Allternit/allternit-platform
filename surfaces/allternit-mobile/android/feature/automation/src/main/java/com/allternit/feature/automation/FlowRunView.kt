@@ -141,6 +141,7 @@ private fun RunStep(store: AutomationStore, run: FlowRun, step: JsonObject, stat
             }
         }
         state?.errorMessage?.let { Text(it, color = stateColor("failed"), fontSize = 13.sp) }
+        if (step.str("kind") in setOf("bot", "code", "plan")) readsLine(state?.result)?.let { Text(it, color = c.textTertiary, fontSize = 13.sp) }
         if (!output.isNullOrBlank()) {
             if (open) Text(output, color = c.textPrimary, fontSize = 14.sp, lineHeight = 20.sp)
             ActionLink(if (open) "Hide the result" else "Show the result", "automationRunResult_${step.str("id")}") { open = !open }
@@ -154,7 +155,14 @@ private fun RunStep(store: AutomationStore, run: FlowRun, step: JsonObject, stat
 /** A step's result in plain words: its own text first, otherwise every value it gave. */
 internal fun stepOutput(o: JsonObject): String? {
     val main = listOf("text", "summary", "stdout").firstNotNullOfOrNull { k -> o.str(k)?.takeIf { it.isNotBlank() } }
-    return main ?: plainValue(o).takeIf { it != "Nothing" }
+    return main ?: plainValue(JsonObject(o - "reads")).takeIf { it != "Nothing" }
+}
+
+/** A bot, code or plan step uses the web or the person's apps, never both: say which was off. */
+internal fun readsLine(result: JsonObject?): String? = when (result.str("reads")) {
+    "web" -> "Your apps were off for this step."
+    "apps" -> "Web was off for this step."
+    else -> null
 }
 
 @Composable

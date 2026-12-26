@@ -95,6 +95,30 @@ struct AutomationApprovalView: View {
         }
     }
 
+    /// Asks again who a chat is, and keeps what is on screen meanwhile.
+    private func checkAgain() {
+        guard busy == nil else { return }
+        busy = "check"
+        message = nil
+        Task {
+            defer { busy = nil }
+            do {
+                let read = try await AutomationFlowClient.shared.openApproval(approvalId)
+                // The name may have just come in: a second tap must not land on Approve.
+                held = true
+                approval = read
+                if read.isPending, read.hasUnnamedChat { message = "Still no name for this chat." }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    held = false
+                }
+            } catch is CancellationError {
+            } catch {
+                message = AutomationItemsStore.message(error)
+            }
+        }
+    }
+
     private func heading(_ approval: AutomationApproval) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(ReviewWords.visible(approval.title)).font(.system(.title2, weight: .semibold)).foregroundColor(Color("TextPrimary"))
@@ -109,12 +133,24 @@ struct AutomationApprovalView: View {
 
     private func answerArea(_ approval: AutomationApproval, _ scroll: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(approval.notices.enumerated()), id: \.offset) { _, notice in line(notice) }
+            // Without an Approve there is no yes to keep.
+            ForEach(Array(approval.notices.filter { approval.canApprove || !$0.contains("this yes is kept") }.enumerated()), id: \.offset) { _, notice in
+                line(notice)
+            }
             if let message { Label(message, systemImage: "exclamationmark.circle").foregroundColor(Color("TextPrimary")) }
             if approval.isPending {
                 if let until = approval.expiresAt { line("Answer before \(AutomationWords.when(until)).") }
-                if !approval.canApprove {
-                    line("This app is too old to understand everything here, so it can't approve it. Update Allternit, or open this on your computer.")
+                if approval.hasUnnamedChat {
+                    line("Approve is off because this chat has no name yet, so you can't see who gets the text. "
+                        + (approval.fromAccount ? "Turn your computer on, open Allternit on that phone, then check again. " : "Open Allternit on that phone, then check again. ")
+                        + (approval.canSendBack ? "Don't send and Send back still work." : "Don't send still works."))
+                    if note == nil { button("Check again", strong: false, doing: "check") { checkAgain() } }
+                }
+                if approval.hasChangedProfile {
+                    line("Approve is off because your business profile changed since this was asked. Change it back and open this again, or say no and run the task again.")
+                }
+                if approval.hasUnreadable {
+                    line("A part of this can't be shown here, so it can't be approved here. Update Allternit, or answer it on your computer.")
                 }
                 if let note { sendBack(approval, note, scroll) } else { choices(approval, scroll) }
             } else {
@@ -176,7 +212,8 @@ struct AutomationApprovalView: View {
                 if !answered.fromAccount { done() }
             } catch {
                 // What is on screen may be old, or the answer may have gone through: read it again.
-                message = AutomationItemsStore.message(error)
+                let unnamed = (error as? FlowFailure)?.code == "recipient_unnamed"
+                message = (unnamed ? "Your yes wasn't sent. " : "") + AutomationItemsStore.message(error)
                 held = true
                 note = nil
                 await load()
@@ -196,11 +233,12 @@ private struct AutomationApprovalItemCard: View {
     let total: Int
 
     private var isIPhone: Bool { item.connectorId == "iphone" }
+    private var isReplay: Bool { item.connectorId == "replay" }
     private var kind: String {
         switch item.type {
         case "text": return "Text"
         case "call": return "Call"
-        case "app": return isIPhone ? "iPhone action" : AutomationWords.appName(item.connectorId)
+        case "app": return isIPhone ? "iPhone action" : (isReplay ? "Recorded task" : AutomationWords.appName(item.connectorId))
         default: return "Something newer than this app"
         }
     }
@@ -208,19 +246,20 @@ private struct AutomationApprovalItemCard: View {
         switch item.type {
         case "text": return "message"
         case "call": return "phone"
-        case "app": return isIPhone ? "iphone" : "square.grid.2x2"
+        case "app": return isIPhone ? "iphone" : (isReplay ? "record.circle" : "square.grid.2x2")
         default: return "questionmark.circle"
         }
     }
 
     /// The address is the one in the action; `display` only adds a name.
     private var to: [String] {
+        if item.reply != nil { return [] }
         guard let target = item.to else {
             return item.recipients.map { [$0.name ?? "", $0.address].filter { !$0.isEmpty }.joined(separator: ", ") }
         }
         let names = item.recipients.filter { item.isChat || $0.address == target }.compactMap(\.name).filter { !$0.isEmpty }
         // A chat is only an id until the phone it is on says who it is.
-        if item.isChat { return names.isEmpty ? ["A chat on your phone. To see who it is, open Allternit there, then open this again."] : names }
+        if item.isChat { return names.isEmpty ? ["A chat with no name yet"] : names }
         return [(names + [target]).joined(separator: ", ")]
     }
 
@@ -244,11 +283,30 @@ private struct AutomationApprovalItemCard: View {
             .accessibilityAddTraits(.isHeader)
             who
             what
+            if let reply = item.reply { ForEach(Array(reply.rows.enumerated()), id: \.offset) { ReviewRow(field: $1) } }
             ForEach(Array((item.args + item.extra).enumerated()), id: \.offset) { ReviewRow(field: $1) }
+            if !item.profile.isEmpty { profile }
             if !item.isKnown {
                 Text("This app doesn't know this kind of step yet, so it shows it as it came.")
                     .font(.system(.footnote)).foregroundColor(Color("TextSecondary"))
             }
+        }
+    }
+
+    /// What a recorded task types from the business profile, never its hash.
+    @ViewBuilder
+    private var profile: some View {
+        Text("From your business profile").font(.system(.footnote, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+            .accessibilityAddTraits(.isHeader)
+        ForEach(item.profile, id: \.name) { value in
+            switch value.state {
+            case .now(let words): ReviewRow(value.name, words)
+            case .changed: ReviewRow(value.name, "It changed since this was asked")
+            case .unseen: Text(ReviewWords.visible(value.name)).font(.system(.callout)).foregroundColor(Color("TextPrimary"))
+            }
+        }
+        if item.profile.contains(where: { $0.state == .unseen }) {
+            Text("The values show when that computer is on.").font(.system(.footnote)).foregroundColor(Color("TextSecondary"))
         }
     }
 
@@ -267,7 +325,12 @@ private struct AutomationApprovalItemCard: View {
         if let tries = item.tries {
             ReviewRow("If nobody answers", tries > 1 ? "Calls again, up to \(tries) tries in all" : "Goes on without calling again")
         }
-        if let tool = item.tool { ReviewRow("Does", "\(ReviewWords.label(tool)) (\(tool))") }
+        if let reply = item.reply {
+            ReviewRow("Does", reply.isDraft ? "Send a saved draft" : "Reply to an email")
+        } else if isReplay {
+            // The recording's id says nothing to a person; its title is in the rows below.
+            ReviewRow("Does", "Repeats what you showed")
+        } else if let tool = item.tool { ReviewRow("Does", "\(ReviewWords.label(tool)) (\(tool))") }
     }
 }
 

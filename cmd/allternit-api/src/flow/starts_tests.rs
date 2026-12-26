@@ -44,10 +44,17 @@ fn timed(db: &DbHandle, kind: &str, expression: &str, saved: &str) -> String {
     id
 }
 
+/// A task's runs as they are stored, newest first.
+fn runs_of(db: &DbHandle, id: &str) -> Vec<store::RunRow> {
+    let conn = db.connect().unwrap();
+    let load = |run: &Value| store::load(&conn, ME, run["id"].as_str().unwrap()).unwrap();
+    let runs = store::runs(db, ME, Some(id), None, 100).unwrap();
+    runs.iter().map(|run| load(run).run).collect()
+}
+
 /// The times runs were started for, oldest first.
 fn slots(db: &DbHandle, id: &str) -> Vec<String> {
-    let mut all: Vec<String> = store::runs(db, ME, Some(id), None, 100)
-        .unwrap()
+    let mut all: Vec<String> = runs_of(db, id)
         .iter()
         .map(|r| r.start["data"]["scheduledAt"].as_str().unwrap().into())
         .collect();
@@ -151,6 +158,35 @@ fn after_a_long_sleep_one_run_stands_for_all_and_a_late_one_time_task_does_not_r
     assert!(notices(&db, &hourly).is_empty());
 }
 
+#[test]
+fn a_task_with_an_impossible_interval_does_not_stop_the_others() {
+    let db = DbHandle::new_memory().unwrap();
+    let saved = "2026-06-01T00:10:00Z";
+    let broken = timed(&db, "interval", "1h", saved);
+    let hourly = timed(&db, "cron", "0 * * * *", saved);
+    let conn = db.connect().unwrap();
+    // Saving refuses it; one from before that check, or from the account, may still be there.
+    conn.execute(
+        "UPDATE flow_definitions
+         SET definition = json_set(definition, '$.start.schedule.expression', '99999999999999d')
+         WHERE id = ?1",
+        [&broken],
+    )
+    .unwrap();
+    // Not armed yet, and with a time that has already come.
+    for due in [None, Some("2026-06-01T01:00:00.000Z")] {
+        conn.execute(
+            "UPDATE flow_definitions SET next_run_at = ?2 WHERE id = ?1",
+            params![broken, due],
+        )
+        .unwrap();
+        let now = at("2026-06-01T01:00:01Z") + Duration::hours(due.map_or(0, |_| 1));
+        starts::look(&db, Some(HERE), now - Duration::minutes(30)).unwrap();
+        starts::look(&db, Some(HERE), now).unwrap();
+    }
+    assert_eq!(slots(&db, &hourly).len(), 2);
+}
+
 fn signed(secret: &str, body: &str) -> String {
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(body.as_bytes());
@@ -232,7 +268,7 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
         send(&app, post(&opened(7, "idea"), &secret, "d0")).await.0,
         200
     );
-    assert!(store::runs(db, ME, Some(&bug), None, 9).unwrap().is_empty());
+    assert!(runs_of(db, &bug).is_empty());
 
     for delivery in ["d1", "d1", "someone changed this header"] {
         let (status, said) = send(&app, post(&opened(7, "bug"), &secret, delivery)).await;
@@ -242,7 +278,7 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
             "{said}"
         );
     }
-    let runs = store::runs(db, ME, Some(&bug), None, 9).unwrap();
+    let runs = runs_of(db, &bug);
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].start["data"]["number"], 7);
     // Nothing in it was read as a reference, and none of it is an input.
@@ -252,7 +288,7 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
     );
     assert!(runs[0].inputs.is_empty());
     send(&app, post(&opened(8, "bug"), &secret, "d2")).await;
-    assert_eq!(store::runs(db, ME, Some(&bug), None, 9).unwrap().len(), 2);
+    assert_eq!(runs_of(db, &bug).len(), 2);
 
     // A sender that signs only the body and gives it no id: the same content is the same event,
     // whatever the headers beside it say, and also when its run was cleared away since.
@@ -276,7 +312,7 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
         let answer = send(&app, post(signed(&secret, &body), delivery)).await;
         assert_eq!(answer.0, 200, "{}", answer.1);
     }
-    let runs = store::runs(db, ME, Some(&any), None, 9).unwrap();
+    let runs = runs_of(db, &any);
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].start["data"]["order"], 12);
     let conn = db.connect().unwrap();
@@ -288,7 +324,7 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
     let (_, said) = send(&app, post(signed(&secret, &body), "d3")).await;
     let why = said["reason"].as_str().unwrap();
     assert!(why.contains("eventId"), "{said}");
-    assert_eq!(store::runs(db, ME, Some(&any), None, 9).unwrap().len(), 1);
+    assert_eq!(runs_of(db, &any).len(), 1);
 
     // With a signed time the same content can start it again, and each copy still does so once.
     let now = Utc::now().timestamp();
@@ -297,7 +333,7 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
         let answer = send(&app, post(format!("t={at},{mac}"), "d4")).await;
         assert_eq!(answer.0, 200, "{}", answer.1);
     }
-    assert_eq!(store::runs(db, ME, Some(&any), None, 9).unwrap().len(), 3);
+    assert_eq!(runs_of(db, &any).len(), 3);
 }
 
 #[test]
@@ -319,8 +355,86 @@ fn a_task_that_starts_on_failures_does_not_start_itself() {
     failed("run_1");
     assert_eq!((look(), look()), (1, 0));
 
-    let run = store::runs(&db, ME, Some(id), None, 1).unwrap().remove(0);
+    let run = runs_of(&db, id).remove(0);
     assert_eq!(run.start["data"]["runId"], "run_1");
     starts::record_failed(&conn, &run).unwrap();
     assert_eq!(look(), 0);
+}
+
+#[test]
+fn an_event_just_before_an_edit_still_starts_the_task() {
+    let db = DbHandle::new_memory().unwrap();
+    let start = json!({ "kind": "event", "source": "allternit", "event": "task.failed" });
+    let mut watcher = store::create(&db, ME, &task(start, Some(HERE))).unwrap();
+    let id = watcher["id"].as_str().unwrap().to_string();
+    let conn = db.connect().unwrap();
+    let failed = |key: &str| {
+        let kind = "automation.run.failed";
+        let payload = json!({ "runId": key });
+        crate::runtime_events::record_user_event(&conn, ME, kind, None, &payload, Some(key))
+            .unwrap();
+        // The save after it has a later time.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let look = || starts::look(&db, Some(HERE), Utc::now()).unwrap().len();
+    failed("before anyone listened");
+    assert_eq!(look(), 0);
+
+    failed("run_1");
+    watcher["name"] = json!("New name");
+    store::update(&db, ME, &id, &watcher).unwrap();
+    assert_eq!((look(), look()), (1, 0));
+
+    // A place that can't be read is no place: nothing from before comes round again.
+    conn.execute(
+        "UPDATE flow_cache SET value = '{}' WHERE key = 'starts.ledger'",
+        [],
+    )
+    .unwrap();
+    assert_eq!((look(), look()), (0, 0));
+}
+
+#[test]
+fn the_same_unmarked_message_starts_the_task_again_after_a_day_and_then_once() {
+    let db = DbHandle::new_memory().unwrap();
+    let start = json!({ "kind": "event", "source": "webhook", "triggerId": "hook" });
+    store::create(&db, ME, &task(start, Some(HERE))).unwrap();
+    let unmarked = starts::Happened {
+        owner: ME.into(),
+        source: "webhook",
+        from: "hook".into(),
+        event_id: "same words".into(),
+        no_mark: true,
+        ..Default::default()
+    };
+    let signed_time = starts::Happened {
+        event_id: "signed time".into(),
+        no_mark: false,
+        ..unmarked.clone()
+    };
+    let send = |event: &starts::Happened| {
+        let fired = starts::fire_event(&db, Some(HERE), event).unwrap();
+        (fired.started.len(), fired.before)
+    };
+    let conn = db.connect().unwrap();
+    let last_seen = |at: DateTime<Utc>| {
+        conn.execute(
+            "UPDATE flow_cache SET updated_at = ?1 WHERE key LIKE 'starts.seen:%'",
+            [store::stamp(at)],
+        )
+        .unwrap();
+    };
+    assert_eq!((send(&unmarked), send(&unmarked)), ((1, 0), (0, 1)));
+    assert_eq!((send(&signed_time), send(&signed_time)), ((1, 0), (0, 1)));
+
+    last_seen(Utc::now() - Duration::hours(23));
+    assert_eq!(send(&unmarked), (0, 1));
+    let yesterday = Utc::now() - Duration::hours(25);
+    last_seen(yesterday);
+    assert_eq!((send(&unmarked), send(&unmarked)), ((1, 0), (0, 1)));
+    assert_eq!(send(&signed_time), (0, 1));
+
+    // It died after the run was made and before the new mark was.
+    last_seen(yesterday);
+    assert_eq!(send(&unmarked), (0, 1));
 }

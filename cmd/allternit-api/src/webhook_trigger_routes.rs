@@ -1239,6 +1239,7 @@ async fn start_tasks(
         names: names.to_vec(),
         event_id: id.clone(),
         event_id_before: before,
+        no_mark,
         data: Value::Object(data),
         task: task.map(str::to_string),
         ..Default::default()
@@ -1265,7 +1266,7 @@ async fn start_tasks(
     Ok(task.map(|_| match fired {
         starts::Fired { paused: true, .. } => ("accepted", "Skipped: all bots are paused."),
         starts::Fired { started, .. } if !started.is_empty() => ("accepted", "The task started."),
-        starts::Fired { before: 1.., .. } if no_mark => ("accepted", "The same message started this task before. For a new start, put a new eventId in it or sign the time."),
+        starts::Fired { before: 1.., .. } if no_mark => ("accepted", "The same message started this task in the last 24 hours. To start it again sooner, put a new eventId in it or sign the time."),
         starts::Fired { before: 1.., .. } => ("accepted", "Delivered before. The task ran once."),
         starts::Fired { refused: 1.., .. } => ("rejected", "The task couldn't start. Open it to see why."),
         _ => ("rejected", "Skipped: the task is off or deleted, waits for something else, or runs on another computer."),
