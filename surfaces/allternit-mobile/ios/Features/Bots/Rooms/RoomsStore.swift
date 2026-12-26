@@ -12,8 +12,13 @@ final class RoomsStore: ObservableObject {
     @Published private(set) var roster: TeamRoster?
     /// Copies with a cancel on the way, as "postId|memberId".
     @Published private(set) var cancelling: Set<String> = []
-    /// Receipts learned from a cancel, ahead of the next poll (older posts are never polled again).
+    /// Receipts learned from a cancel, ahead of the next poll (a poll reads only recent and unfinished posts).
     @Published private var learned: [String: RoomReceipt] = [:]
+
+    /// Messages this person sent to one agent, oldest first. The server lists them.
+    @Published private(set) var messages: [TeamSentMessage] = []
+    /// What was typed for them, by message id: the server never returns it.
+    @Published private(set) var texts: [String: String] = [:]
 
     private var account: String?
 
@@ -28,6 +33,8 @@ final class RoomsStore: ObservableObject {
         roster = nil
         cancelling = []
         learned = [:]
+        messages = []
+        texts = [:]
     }
 
     func refresh() async {
@@ -135,6 +142,64 @@ final class RoomsStore: ObservableObject {
             learned[key] = page?.posts.first { $0.postId == post.postId }?
                 .receipts?.first { $0.memberId == memberId }
             return "It was already being delivered, so it can't be cancelled."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// This person's messages to one member. The server names only the address, so the same address
+    /// on two computers shows both.
+    func messages(to member: RoomMember) -> [TeamSentMessage] {
+        messages.filter { $0.to.lowercased() == member.address.lowercased() }
+    }
+
+    /// Returns what to say when the list couldn't be read.
+    func refreshMessages() async -> String? {
+        checkAccount()
+        let started = account
+        do {
+            let listed = try await RoomsClient.sentMessages()
+            guard started == me else { return nil }
+            // Sent from here but not listed: newer than this answer, or past the server's limit.
+            let known = Set(listed.map(\.messageId))
+            let own = messages.filter { texts[$0.messageId] != nil && !known.contains($0.messageId) }
+            messages = (listed + own).sorted { $0.createdAt < $1.createdAt }
+            return nil
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return Task.isCancelled ? nil : "Couldn't load the messages you sent. \(error.localizedDescription)"
+        }
+    }
+
+    /// Sends to that member only, on that member's computer. Returns why it didn't go.
+    func sendMessage(_ text: String, to member: RoomMember) async -> String? {
+        let started = account
+        do {
+            let out = try await RoomsClient.teamSend(
+                TeamSendBody(to: member.address, toRuntimeId: member.runtimeId, message: text, idempotencyKey: UUID().uuidString))
+            guard started == me else { return nil }
+            if out.state == "failed" || out.state == "refused" { return out.note }
+            let id = out.messageId ?? UUID().uuidString
+            texts[id] = text
+            messages.removeAll { $0.messageId == id }
+            messages.append(TeamSentMessage(messageId: id, to: member.address, state: out.state, stage: out.stage, note: out.note,
+                                            createdAt: ISO8601DateFormatter().string(from: Date()), expiresAt: out.expiresAt))
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Cancels a message only the cloud has. Returns what to say when it didn't happen.
+    func cancelMessage(_ id: String) async -> String? {
+        do {
+            let done = try await RoomsClient.cancelMessage(id)
+            if let i = messages.firstIndex(where: { $0.messageId == id }) { messages[i] = done }
+            return nil
+        } catch let failure as RoomsClient.Failure where failure.status == 409 {
+            _ = await refreshMessages()
+            return failure.localizedDescription
         } catch {
             return error.localizedDescription
         }

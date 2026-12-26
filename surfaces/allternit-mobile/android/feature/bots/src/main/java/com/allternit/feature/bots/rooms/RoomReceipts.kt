@@ -30,6 +30,7 @@ internal enum class ReceiptState(val word: String, val short: String, val hollow
     Waiting("Waiting for the session", "waiting", true),
     Sending("Sending", "sending", true),
     NotWoken("Not woken", "not woken", true),
+    NeedsUpdate("Needs an update", "needs an update"),
     Kept("Kept until their computer is back", "kept"),
     Held("Held for approval", "held"),
     Refused("Refused", "refused"),
@@ -50,6 +51,8 @@ internal fun receiptState(r: Receipt, post: RoomPost, member: RoomMember?, answe
         "cancelled" -> ReceiptState.Cancelled
         else -> when {
             r.stage != "cloud" -> ReceiptState.Waiting
+            // Off or on, that computer can't take it before the update.
+            member?.needsUpdate == true -> ReceiptState.NeedsUpdate
             member?.online == false -> ReceiptState.Kept
             post.authorKind == "agent" && "everyone" !in post.mentions && r.memberId !in post.mentions -> ReceiptState.NotWoken
             else -> ReceiptState.Sending
@@ -73,7 +76,7 @@ internal fun stateOf(polled: Receipt, post: RoomPost, posts: List<RoomPost>, roo
 @Composable
 private fun stateColor(s: ReceiptState): Color = when (s) {
     ReceiptState.Answered, ReceiptState.Read, ReceiptState.Delivered -> AllternitStatic.StatusSuccess
-    ReceiptState.Kept, ReceiptState.Held -> AllternitStatic.StatusWarning
+    ReceiptState.Kept, ReceiptState.Held, ReceiptState.NeedsUpdate -> AllternitStatic.StatusWarning
     ReceiptState.Refused, ReceiptState.Failed -> AllternitStatic.StatusError
     ReceiptState.Working -> AllternitTheme.colors.textPrimary
     else -> AllternitTheme.colors.textTertiary

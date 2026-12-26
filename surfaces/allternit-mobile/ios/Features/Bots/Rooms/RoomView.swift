@@ -189,7 +189,7 @@ struct RoomView: View {
 
     static func summary(_ states: [RoomReceiptState]) -> String {
         let order: [RoomReceiptState] = [.answered, .working, .read, .delivered, .unconfirmed, .waiting,
-                                         .sending, .notWoken, .kept, .held, .refused, .failed, .expired, .cancelled]
+                                         .sending, .notWoken, .needsUpdate, .kept, .held, .refused, .failed, .expired, .cancelled]
         let parts = order.compactMap { s -> (Int, String)? in
             let n = states.filter { $0 == s }.count
             return n == 0 ? nil : (n, "\(n) \(s.short)")
@@ -337,8 +337,8 @@ struct RoomView: View {
         posts = byId.values.sorted { $0.seq < $1.seq }
     }
 
-    /// The last 30 posts are fetched again each time: their receipts move and
-    /// they can be deleted.
+    /// Recent posts, and any with an unfinished receipt, are fetched again each
+    /// time: their receipts move and they can be deleted.
     private func poll() async {
         var tick = 0
         while !Task.isCancelled {
@@ -347,20 +347,21 @@ struct RoomView: View {
                     try await rooms.refreshRoom(roomId)
                     await rooms.refreshRoster()
                 }
-                let from = loaded ? max(0, (posts.last?.seq ?? 0) - 30) : 0
+                let from = loaded ? posts.readFrom : 0
                 var after = from
                 var fresh: [RoomPost] = []
-                var older = 0
+                var older: Int?
                 for _ in 0..<40 {
                     let page = try await RoomsClient.posts(roomId, after: after)
                     fresh += page.posts
-                    older = max(older, page.olderCount)
+                    // Only the first page: later ones count the pages just read.
+                    older = older ?? page.olderCount
                     guard !page.posts.isEmpty, page.nextAfter > after else { break }
                     after = page.nextAfter
                 }
                 posts.removeAll { $0.seq > from }
                 merge(fresh)
-                if !loaded { olderCount = older }
+                if !loaded { olderCount = older ?? 0 }
                 loaded = true
                 if tick % 3 == 0 { error = nil }
             } catch is CancellationError {

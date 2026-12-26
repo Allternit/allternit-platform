@@ -62,6 +62,16 @@ internal data class RoomPost(
     val text: String, val mentions: List<String>, val replyTo: String?, val createdAt: String, val receipts: List<Receipt>,
 )
 
+/**
+ * Where a poll reads from, so every post that can still change is read again: the last 30, and back to
+ * the oldest unfinished receipt within 100 (web: `readFrom` in lib/agent-rooms/store.ts).
+ */
+internal fun readFrom(posts: List<RoomPost>): Long {
+    val recent = posts.takeLast(30).firstOrNull()?.seq ?: return 0
+    val open = posts.takeLast(100).firstOrNull { p -> p.receipts.any { it.state == "queued" || it.state == "pushed" } }?.seq
+    return minOf(open ?: recent, recent) - 1
+}
+
 internal data class RosterSession(val address: String, val harness: String, val botId: String?, val status: String?, val repo: String?, val branch: String?) {
     val shortName get() = address.substringAfter('/')
 }
@@ -71,7 +81,26 @@ internal data class RosterMachine(val userId: String, val person: String, val me
 /** One pickable agent: a session on a computer. */
 internal data class AgentPick(val address: String, val runtimeId: String)
 
-internal data class DirectResult(val state: String, val note: String, val messageId: String?, val kept: Boolean)
+internal data class DirectResult(val state: String, val stage: String?, val note: String, val messageId: String?)
+
+/** A message to one agent. The server lists it without its text. */
+internal data class SentMessage(val id: String, val to: String, val state: String, val stage: String?, val note: String, val createdAt: String) {
+    /** Only the cloud has it, so it can still be cancelled. */
+    val kept get() = state == "queued" && stage == "cloud"
+
+    /** How it ended, or where it is, in plain words. */
+    val title get() = when (state) {
+        "queued" -> if (kept) "Waiting to be delivered" else "On their computer"
+        "pushed" -> "Sent, not confirmed"
+        "delivered" -> "Delivered"
+        "read" -> "Read"
+        "held" -> "Waiting for approval"
+        "refused" -> "Refused, so not delivered"
+        "expired" -> "Expired, so not delivered"
+        "cancelled" -> "Cancelled, so not delivered"
+        else -> "Not delivered"
+    }
+}
 
 internal sealed interface RoomResult<out T> {
     data class Ok<T>(val value: T) : RoomResult<T>
@@ -177,11 +206,22 @@ internal object RoomsApi {
         }
     }
 
-    suspend fun direct(to: String, message: String, key: String): RoomResult<DirectResult> =
-        call("POST", listOf("team", "send"), buildJsonObject { put("to", to); put("message", message); put("idempotencyKey", key) }, doing = "send the message")
-            .map { o -> DirectResult(o.str("state") ?: "failed", o.str("note").orEmpty(), o.str("messageId"), o.bool("kept") ?: false) }
+    /** To that member only, on that member's computer: the address may be on two. */
+    suspend fun direct(to: RoomMember, message: String, key: String): RoomResult<DirectResult> =
+        call(
+            "POST", listOf("team", "send"),
+            buildJsonObject { put("to", to.address); put("toRuntimeId", to.runtimeId); put("message", message); put("idempotencyKey", key) }, doing = "send the message",
+        ).map { o -> DirectResult(o.str("state") ?: "failed", o.str("stage"), o.str("note").orEmpty(), o.str("messageId")) }
 
-    suspend fun cancelMessage(messageId: String) = call("DELETE", listOf("team", "messages", messageId), doing = "cancel the message")
+    private fun sentMessage(o: JsonObject): SentMessage? = o.str("messageId")?.let {
+        SentMessage(it, o.str("to").orEmpty(), o.str("state").orEmpty(), o.str("stage"), o.str("note").orEmpty(), o.str("createdAt").orEmpty())
+    }
+
+    suspend fun sentMessages(): RoomResult<List<SentMessage>> =
+        call("GET", listOf("team", "messages"), doing = "load the messages you sent").map { o -> o.list("messages").mapNotNull { sentMessage(it) } }
+
+    suspend fun cancelMessage(messageId: String): RoomResult<SentMessage> =
+        call("DELETE", listOf("team", "messages", messageId), doing = "cancel the message").map { sentMessage(it) }
 }
 
 /** The rooms shown in Group chats. [available] turns on only after the server answers; a 404 leaves the app as it was. */
@@ -195,8 +235,12 @@ internal object RoomsStore {
         private set
     /** Copies with a cancel on the way. */
     private val cancelling = mutableStateMapOf<String, Boolean>()
-    /** Receipts learned from a cancel, ahead of the next poll (older posts are never polled again). */
+    /** Receipts learned from a cancel, ahead of the next poll (a poll reads only recent and unfinished posts). */
     private val learned = mutableStateMapOf<String, Receipt>()
+    /** Messages this person sent to one agent, oldest first. The server lists them. */
+    private var messages by mutableStateOf<List<SentMessage>>(emptyList())
+    /** What was typed for them, by message id: the server never returns it. */
+    private val texts = mutableStateMapOf<String, String>()
 
     private var account: String? = null
 
@@ -211,6 +255,8 @@ internal object RoomsStore {
         roster = emptyList()
         cancelling.clear()
         learned.clear()
+        messages = emptyList()
+        texts.clear()
     }
 
     suspend fun refresh() {
@@ -288,6 +334,60 @@ internal object RoomsStore {
             }
         } finally {
             cancelling.remove(key)
+        }
+    }
+
+    /**
+     * This person's messages to one member. The server names only the address, so the same address on
+     * two computers shows both.
+     */
+    fun messagesTo(m: RoomMember): List<SentMessage> = messages.filter { it.to.equals(m.address, ignoreCase = true) }
+
+    fun textOf(messageId: String): String? = texts[messageId]
+
+    /** Returns what to say when the list couldn't be read. */
+    suspend fun refreshMessages(): String? {
+        checkAccount()
+        val started = account
+        return when (val r = RoomsApi.sentMessages()) {
+            is RoomResult.Ok -> {
+                if (started == me) {
+                    // Sent from here but not listed: newer than this answer, or past the server's limit.
+                    val known = r.value.map { it.id }.toSet()
+                    messages = (r.value + messages.filter { it.id in texts && it.id !in known }).sortedBy { it.createdAt }
+                }
+                null
+            }
+            is RoomResult.Failed -> r.message
+        }
+    }
+
+    /** Sends to that member only. Returns why it didn't go. */
+    suspend fun sendMessage(text: String, to: RoomMember): String? {
+        val started = account
+        return when (val r = RoomsApi.direct(to, text, java.util.UUID.randomUUID().toString())) {
+            is RoomResult.Ok -> {
+                val out = r.value
+                if (started != me) return null
+                if (out.state == "failed" || out.state == "refused") return out.note
+                val id = out.messageId ?: java.util.UUID.randomUUID().toString()
+                texts[id] = text
+                messages = messages.filter { it.id != id } + SentMessage(id, to.address, out.state, out.stage, out.note, java.time.Instant.now().toString())
+                null
+            }
+            is RoomResult.Failed -> r.message
+        }
+    }
+
+    /** Cancels a message only the cloud has. Returns what to say when it didn't happen. */
+    suspend fun cancelMessage(id: String): String? = when (val r = RoomsApi.cancelMessage(id)) {
+        is RoomResult.Ok -> {
+            messages = messages.map { if (it.id == id) r.value else it }
+            null
+        }
+        is RoomResult.Failed -> {
+            if (r.status == 409) refreshMessages()
+            r.message
         }
     }
 

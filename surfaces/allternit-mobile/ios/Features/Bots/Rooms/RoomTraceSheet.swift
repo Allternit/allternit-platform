@@ -16,18 +16,8 @@ struct RoomTraceSheet: View {
     @State private var error: String?
     /// Why a cancel didn't happen, by member.
     @State private var copyNotes: [String: String] = [:]
-    /// Private messages sent from this sheet (the server lists no bodies).
-    @State private var sent: [Direct] = []
-
-    private struct Direct: Identifiable {
-        let id = UUID()
-        let memberId: String
-        let text: String
-        var state: String
-        var note: String
-        let messageId: String?
-        var kept: Bool
-    }
+    /// Why the sent messages couldn't be loaded.
+    @State private var loadError: String?
 
     private var room: RoomDetail? { rooms.details[roomId] }
     private var post: RoomPost? { posts.first { $0.postId == target.postId } }
@@ -57,6 +47,12 @@ struct RoomTraceSheet: View {
             }
         }
         .onAppear { memberId = target.memberId }
+        .task {
+            while !Task.isCancelled {
+                loadError = await rooms.refreshMessages()
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
     }
 
     private func member(_ id: String) -> RoomMember? { room?.members.first { $0.memberId == id } }
@@ -108,7 +104,7 @@ struct RoomTraceSheet: View {
         let state = RoomView.state(receipt, post: post, posts: posts, room: room)
         let name = m?.display ?? "Removed member"
         let replies = posts.filter { $0.replyTo == post.postId && $0.author.memberId == receipt.memberId }
-        let direct = sent.filter { $0.memberId == receipt.memberId }
+        let direct = m.map { rooms.messages(to: $0) } ?? []
         return VStack(spacing: 0) {
             List {
                 Section {
@@ -131,6 +127,9 @@ struct RoomTraceSheet: View {
                     }
                     if let reply = replies.first { step("Answered", at: reply.createdAt, note: nil) }
                     if state == .working { step("Working", at: nil, note: nil) }
+                    if state == .needsUpdate {
+                        step(state.word, at: nil, note: m?.note ?? "Update Allternit on this computer")
+                    }
                     if state == .kept {
                         step("Kept for \(RoomDefaults.keptDays) days", at: nil, note: "That computer is off.")
                     }
@@ -146,11 +145,12 @@ struct RoomTraceSheet: View {
                     ForEach(replies) { reply in quote(reply) }
                     ForEach(direct) { d in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("You, only to \(name)")
+                            Text("You, only to \(name) · \(Self.time(d.createdAt))")
                                 .font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
-                            Text(d.text).font(.subheadline)
-                            Text(d.note).font(.caption).foregroundColor(Color("TextSecondary"))
-                            if d.kept, d.messageId != nil {
+                            if let text = rooms.texts[d.messageId] { Text(text).font(.subheadline) }
+                            Text(d.title).font(.subheadline.weight(.medium))
+                            if !d.note.isEmpty { Text(d.note).font(.caption).foregroundColor(Color("TextSecondary")) }
+                            if d.kept {
                                 Button("Cancel") { cancel(d) }
                                     .buttonStyle(.borderless)
                                     .frame(minHeight: 44)
@@ -158,6 +158,7 @@ struct RoomTraceSheet: View {
                             }
                         }
                     }
+                    if let loadError { Text(loadError).font(.caption).foregroundColor(Theme.statusError) }
                     if let error { Text(error).font(.caption).foregroundColor(Theme.statusError) }
                 }
             }
@@ -264,39 +265,13 @@ struct RoomTraceSheet: View {
         sending = true
         Task {
             defer { sending = false }
-            do {
-                let out = try await RoomsClient.teamSend(
-                    TeamSendBody(to: member.address, message: text, idempotencyKey: UUID().uuidString))
-                if out.state == "failed" || out.state == "refused" {
-                    draft = text
-                    error = out.note
-                } else {
-                    sent.append(Direct(memberId: member.memberId, text: text, state: out.state,
-                                       note: out.note, messageId: out.messageId, kept: out.kept == true))
-                }
-            } catch {
-                draft = text
-                self.error = error.localizedDescription
-            }
+            error = await rooms.sendMessage(text, to: member)
+            if error != nil { draft = text }
         }
     }
 
-    private func cancel(_ direct: Direct) {
-        guard let messageId = direct.messageId else { return }
+    private func cancel(_ message: TeamSentMessage) {
         error = nil
-        Task {
-            do {
-                try await RoomsClient.cancelMessage(messageId)
-                if let i = sent.firstIndex(where: { $0.id == direct.id }) {
-                    sent[i].kept = false
-                    sent[i].note = "Cancelled. It won't be sent."
-                }
-            } catch let failure as RoomsClient.Failure where failure.status == 409 {
-                if let i = sent.firstIndex(where: { $0.id == direct.id }) { sent[i].kept = false }
-                self.error = "It's already on its way, so it can't be cancelled."
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
+        Task { error = await rooms.cancelMessage(message.messageId) }
     }
 }

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What one member's receipt means, in words. The dot only repeats the word.
 enum RoomReceiptState: String {
-    case answered, working, read, delivered, unconfirmed, waiting, sending, notWoken, kept
+    case answered, working, read, delivered, unconfirmed, waiting, sending, notWoken, needsUpdate, kept
     case held, refused, failed, expired, cancelled
 
     var word: String {
@@ -15,6 +15,7 @@ enum RoomReceiptState: String {
         case .waiting: return "Waiting for the session"
         case .sending: return "Sending"
         case .notWoken: return "Not woken"
+        case .needsUpdate: return "Needs an update"
         case .kept: return "Kept until their computer is back"
         case .held: return "Held for approval"
         case .refused: return "Refused"
@@ -38,7 +39,7 @@ enum RoomReceiptState: String {
     var color: Color {
         switch self {
         case .answered, .read, .delivered: return Theme.statusSuccess
-        case .kept, .held: return Theme.statusWarning
+        case .kept, .held, .needsUpdate: return Theme.statusWarning
         case .refused, .failed: return Theme.statusError
         case .working: return Color("TextPrimary")
         default: return Color("TextTertiary")
@@ -67,6 +68,8 @@ enum RoomReceiptState: String {
         case "cancelled": return .cancelled
         default:
             guard receipt.stage == "cloud" else { return .waiting }
+            // Off or on, that computer can't take it before the update.
+            if member?.needsUpdate == true { return .needsUpdate }
             if member?.online == false { return .kept }
             let named = post.mentions.contains("everyone") || post.mentions.contains(receipt.memberId)
             return post.author.kind == "agent" && !named ? .notWoken : .sending

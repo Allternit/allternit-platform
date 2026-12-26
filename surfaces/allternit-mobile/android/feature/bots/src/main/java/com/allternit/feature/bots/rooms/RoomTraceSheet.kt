@@ -14,8 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +42,7 @@ import com.allternit.feature.bots.Hairline
 import com.allternit.feature.bots.Pill
 import com.allternit.feature.bots.RowGroup
 import com.allternit.feature.bots.SectionHeader
-import java.util.UUID
-
-/** A private message sent from this sheet (the server lists no bodies). */
-private data class Direct(val memberId: String, val text: String, val note: String, val messageId: String?, val kept: Boolean)
+import kotlinx.coroutines.delay
 
 private fun stepTitle(s: TraceStep): String = when (s.state) {
     "queued" -> when (s.stage) { "cloud" -> "Held by Allternit"; "computer" -> "Reached the computer"; else -> "Waiting for the session" }
@@ -67,7 +64,14 @@ internal fun RoomTraceSheet(
 ) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    val sent = remember(target.postId) { mutableStateListOf<Direct>() }
+    // Why the sent messages couldn't be loaded.
+    var loadError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            loadError = RoomsStore.refreshMessages()
+            delay(5_000)
+        }
+    }
     var sending by remember { mutableStateOf(false) }
     var error by remember(target) { mutableStateOf<String?>(null) }
     // Why a cancel didn't happen, by copy.
@@ -151,6 +155,7 @@ internal fun RoomTraceSheet(
                         .forEach { step(stepTitle(it), it.at, it.note) }
                     replies.firstOrNull()?.let { step("Answered", it.createdAt, null) }
                     if (s == ReceiptState.Working) step("Working", null, null)
+                    if (s == ReceiptState.NeedsUpdate) step(s.word, null, m?.note ?: "Update Allternit on this computer")
                     if (s == ReceiptState.Kept) step("Kept for ${RoomDefaults.KEPT_DAYS} days", null, "That computer is off.")
                     if (s == ReceiptState.NotWoken) step("Not woken", null, "This post did not name $name. It reads it at its next turn.")
                     val key = RoomsStore.copyKey(post.id, receipt.memberId)
@@ -172,36 +177,26 @@ internal fun RoomTraceSheet(
                     }
                     copyNotes[key]?.let { ErrorLine(it) }
                     SectionHeader("Thread with $name")
-                    val direct = sent.filter { it.memberId == receipt.memberId }
+                    val direct = m?.let { RoomsStore.messagesTo(it) }.orEmpty()
                     if (replies.isEmpty() && direct.isEmpty()) Text("No reply yet.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
                     replies.forEach { quote(it) }
                     direct.forEach { d ->
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("You, only to $name", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text(d.text, color = c.textPrimary, fontSize = 14.sp)
-                            Text(d.note, color = c.textSecondary, fontSize = 12.sp)
-                            val messageId = d.messageId
-                            if (d.kept && messageId != null) {
+                            Text("You, only to $name · ${clock(d.createdAt)}", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            RoomsStore.textOf(d.id)?.let { Text(it, color = c.textPrimary, fontSize = 14.sp) }
+                            Text(d.title, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            if (d.note.isNotEmpty()) Text(d.note, color = c.textSecondary, fontSize = 12.sp)
+                            if (d.kept) {
                                 Column(Modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
                                     Pill("Cancel", "roomCancelKept") {
                                         error = null
-                                        scope.launch {
-                                            val r = RoomsApi.cancelMessage(messageId)
-                                            val i = sent.indexOf(d)
-                                            if (r is RoomResult.Failed && r.status == 409) {
-                                                if (i >= 0) sent[i] = d.copy(kept = false)
-                                                error = "It's already on its way, so it can't be cancelled."
-                                            } else if (r is RoomResult.Failed) {
-                                                error = r.message
-                                            } else if (i >= 0) {
-                                                sent[i] = d.copy(kept = false, note = "Cancelled. It won't be sent.")
-                                            }
-                                        }
+                                        scope.launch { error = RoomsStore.cancelMessage(d.id) }
                                     }
                                 }
                             }
                         }
                     }
+                    loadError?.let { ErrorLine(it) }
                     error?.let { ErrorLine(it) }
                 }
             }
@@ -221,12 +216,7 @@ internal fun RoomTraceSheet(
                                 sending = true
                                 error = null
                                 scope.launch {
-                                    when (val r = RoomsApi.direct(m.address, text, UUID.randomUUID().toString())) {
-                                        is RoomResult.Ok ->
-                                            if (r.value.state == "failed" || r.value.state == "refused") { error = r.value.note; prefill = text }
-                                            else sent.add(Direct(m.id, text, r.value.note, r.value.messageId, r.value.kept))
-                                        is RoomResult.Failed -> { error = r.message; prefill = text }
-                                    }
+                                    RoomsStore.sendMessage(text, m)?.let { error = it; prefill = text }
                                     sending = false
                                 }
                             }

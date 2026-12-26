@@ -85,7 +85,7 @@ enum RoomsClient {
         let out: TeamSentMessages = try await get("team/messages")
         return out.messages
     }
-    static func cancelMessage(_ messageId: String) async throws {
-        _ = try await data("DELETE", "team/messages/\(messageId)")
+    static func cancelMessage(_ messageId: String) async throws -> TeamSentMessage {
+        try JSONDecoder().decode(TeamSentMessage.self, from: try await data("DELETE", "team/messages/\(messageId)"))
     }
 }

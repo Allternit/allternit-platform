@@ -100,6 +100,18 @@ struct RoomPost: Codable, Hashable, Identifiable, Sendable {
     var id: String { postId }
 }
 
+extension [RoomPost] {
+    /// Where a poll reads from, so every post that can still change is read again: the last 30, and
+    /// back to the oldest unfinished receipt within 100 (web: `readFrom` in lib/agent-rooms/store.ts).
+    var readFrom: Int {
+        guard let recent = suffix(30).first else { return 0 }
+        let open = suffix(100).first { post in
+            post.receipts?.contains { $0.state == "queued" || $0.state == "pushed" } ?? false
+        }
+        return Swift.min(open?.seq ?? recent.seq, recent.seq) - 1
+    }
+}
+
 struct RoomPostsPage: Codable, Sendable {
     let posts: [RoomPost]
     let nextAfter: Int
@@ -159,6 +171,8 @@ struct RoomAgentPick: Hashable, Identifiable, Sendable {
 
 struct TeamSendBody: Codable, Sendable {
     let to: String
+    /// Which computer, when the address is on two.
+    let toRuntimeId: String
     let message: String
     let idempotencyKey: String
 }
@@ -166,14 +180,39 @@ struct TeamSendBody: Codable, Sendable {
 struct TeamSendResult: Codable, Sendable {
     let state: String
     let note: String
-    var kept: Bool? = nil
     var messageId: String? = nil
+    var stage: String? = nil
+    var expiresAt: String? = nil
 }
 
-struct TeamSentMessage: Codable, Sendable {
+/// A message to one agent. The server lists it without its text.
+struct TeamSentMessage: Codable, Identifiable, Sendable {
     let messageId: String
+    let to: String
     let state: String
+    var stage: String? = nil
     let note: String
+    let createdAt: String
+    var expiresAt: String? = nil
+    var id: String { messageId }
+
+    /// Only the cloud has it, so it can still be cancelled.
+    var kept: Bool { state == "queued" && stage == "cloud" }
+
+    /// How it ended, or where it is, in plain words.
+    var title: String {
+        switch state {
+        case "queued": return kept ? "Waiting to be delivered" : "On their computer"
+        case "pushed": return "Sent, not confirmed"
+        case "delivered": return "Delivered"
+        case "read": return "Read"
+        case "held": return "Waiting for approval"
+        case "refused": return "Refused, so not delivered"
+        case "expired": return "Expired, so not delivered"
+        case "cancelled": return "Cancelled, so not delivered"
+        default: return "Not delivered"
+        }
+    }
 }
 
 struct TeamSentMessages: Codable, Sendable { let messages: [TeamSentMessage] }

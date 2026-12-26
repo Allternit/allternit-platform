@@ -120,17 +120,18 @@ internal fun AgentRoomScreen(roomId: String, host: BotsHost, store: BotModeStore
                 }
                 RoomsStore.refreshRoster()
             }
-            // The last 30 posts are fetched again each time: their receipts move and they can be deleted.
-            val from = if (loaded) maxOf(0L, (posts.lastOrNull()?.seq ?: 0L) - 30) else 0L
+            // Recent posts, and any with an unfinished receipt, are fetched again each time: their receipts move and they can be deleted.
+            val from = if (loaded) readFrom(posts) else 0L
             var after = from
             val fresh = mutableListOf<RoomPost>()
             var failed: String? = null
-            var olderCount = 0
+            var olderCount: Int? = null
             for (i in 0 until 40) {
                 when (val page = RoomsApi.posts(roomId, after)) {
                     is RoomResult.Ok -> {
                         fresh += page.value.posts
-                        olderCount = maxOf(olderCount, page.value.olderCount)
+                        // Only the first page: later ones count the pages just read.
+                        olderCount = olderCount ?: page.value.olderCount
                         if (page.value.posts.isEmpty() || page.value.nextAfter <= after) break
                         after = page.value.nextAfter
                     }
@@ -139,7 +140,7 @@ internal fun AgentRoomScreen(roomId: String, host: BotsHost, store: BotModeStore
             }
             if (failed == null) {
                 merge(fresh, from)
-                if (!loaded) older = olderCount
+                if (!loaded) older = olderCount ?: 0
                 loaded = true
                 if (tick % 3 == 0) error = null
             } else if (!loaded) error = failed

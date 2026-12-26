@@ -1070,6 +1070,7 @@
 		D2BB004CFCD9B0F3E9DD4B04 /* CloudComputerBackupsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BBD80F6F20C67C0DDB49E2D /* CloudComputerBackupsView.swift */; };
 		D3235FD40645B1E35C6D7D9E /* AnswerCardExtrasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2AF6F17B8DA929B9A1E24BB /* AnswerCardExtrasTests.swift */; };
 		D3393C5128D18740FC427E67 /* GenerationProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFAF2EB69C1281F58648C0BD /* GenerationProgressView.swift */; };
+		A6E27C41D09B4F3E8A51C702 /* AgentRoomRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E27C41D09B4F3E8A51C703 /* AgentRoomRulesTests.swift */; };
 		D35BC56A072C3888917691B1 /* DockMathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5929348826BFA6348D8251D /* DockMathTests.swift */; };
 		D3999C8472C451B307AFB623 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879AEECFFCCDD7AD3D79A2CA /* AppGroupStore.swift */; };
 		D3F8D1E73F813E13DAAFF1D2 /* LiveActivityManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3988B903632B3ADBE8074A /* LiveActivityManagerTests.swift */; };
@@ -2428,6 +2429,7 @@
 		E577369AFD00B502E994E337 /* CloudFilesClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFilesClient.swift; sourceTree = "<group>"; };
 		E57F3EA1718624922A08A5A7 /* RememberedAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RememberedAccounts.swift; sourceTree = "<group>"; };
 		E587D332DB32760202E22781 /* BadgePop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgePop.swift; sourceTree = "<group>"; };
+		A6E27C41D09B4F3E8A51C703 /* AgentRoomRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoomRulesTests.swift; sourceTree = "<group>"; };
 		E5929348826BFA6348D8251D /* DockMathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockMathTests.swift; sourceTree = "<group>"; };
 		E5C1F07E3B62EBB3EF55E2F4 /* RunCodeResultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunCodeResultTests.swift; sourceTree = "<group>"; };
 		E60A99D58765EBD570CC5278 /* PlanThreadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanThreadClient.swift; sourceTree = "<group>"; };
@@ -3713,6 +3715,7 @@
 				BE44ED582CA4DA23E6DADFBB /* DecideDelegateIntentRulesTests.swift */,
 				6D1CF76A3B4AF38B5A019D23 /* DeepLinkTests.swift */,
 				8AE0C8C2A5E821440A98185F /* DeliveryReviewTests.swift */,
+				A6E27C41D09B4F3E8A51C703 /* AgentRoomRulesTests.swift */,
 				E5929348826BFA6348D8251D /* DockMathTests.swift */,
 				DD7AEBB0FB7A8734D3B1DA5C /* EditHistoryTests.swift */,
 				2C74749389075E00DEF8A9CD /* FilesPackageManifestTests.swift */,
@@ -5658,6 +5661,7 @@
 				5C2093288994F432DB8B4804 /* DecideDelegateIntentRulesTests.swift in Sources */,
 				7A8A041B3D2EB92063AC4836 /* DeepLinkTests.swift in Sources */,
 				B7C1A25DB159BE08B0DF401F /* DeliveryReviewTests.swift in Sources */,
+				A6E27C41D09B4F3E8A51C702 /* AgentRoomRulesTests.swift in Sources */,
 				D35BC56A072C3888917691B1 /* DockMathTests.swift in Sources */,
 				4121CD4E66C00FEDC29BE409 /* EditHistoryTests.swift in Sources */,
 				E082B84ED85DE49C4C29F3A6 /* FilesPackageManifestTests.swift in Sources */,

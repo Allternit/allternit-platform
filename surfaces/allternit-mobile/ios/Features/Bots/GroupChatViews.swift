@@ -119,6 +119,11 @@ struct GroupsListView: View {
 
     private var listPage: some View {
         DockingTitleList(title: "Group chats") {
+            if let error = groupsFailed {
+                FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load group chats",
+                                  message: error, actionTitle: "Retry", action: { Task { await store.refreshGroups() } })
+                    .plainGroupRow(top: 0, bottom: 0, side: 0)
+            }
             if !store.groups.isEmpty || !rooms.rooms.isEmpty {
                 SectionLabel("\(store.groups.count + rooms.rooms.count) OPEN")
                     .plainGroupRow(top: 4, bottom: 4)
@@ -191,17 +196,18 @@ struct GroupsListView: View {
         }
     }
 
+    /// Group chats failed to load and there are none to show. Rooms below don't hide that.
+    private var groupsFailed: String? { store.groups.isEmpty ? store.groupsError : nil }
+
     @ViewBuilder
     private var groupRows: some View {
-        if let error = store.groupsError, store.groups.isEmpty, rooms.rooms.isEmpty {
-            FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load group chats",
-                              message: error, actionTitle: "Retry", action: { Task { await store.refreshGroups() } })
-                .plainGroupRow(top: 0, bottom: 0, side: 0)
-        } else if store.groups.isEmpty && rooms.rooms.isEmpty {
-            VStack(spacing: 12) {
-                EmptyBox(icon: "person.3", title: "Group chats", line: "No group chats yet.", art: .envelope)
+        if store.groups.isEmpty && rooms.rooms.isEmpty {
+            if groupsFailed == nil {
+                VStack(spacing: 12) {
+                    EmptyBox(icon: "person.3", title: "Group chats", line: "No group chats yet.", art: .envelope)
+                }
+                .plainGroupRow(top: 8, bottom: 8)
             }
-            .plainGroupRow(top: 8, bottom: 8)
         } else {
             let entries = GroupListEntry.merged(groups: shownGroups, rooms: shownRooms, byName: sortByName)
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
