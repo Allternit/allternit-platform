@@ -165,6 +165,7 @@ struct BotChatSessionView: View {
                         status: thread.status,
                         kind: thread.kind,
                         botName: bot.botDisplayName,
+                        orderedBy: thread.kind == "task" ? thread.orderedBy : nil,
                         environmentState: threadEnvironmentState,
                         environment: threadEnvironment,
                         resolvable: thread.kind == "task" && thread.group != "resolved" && thread.status != "proposed",

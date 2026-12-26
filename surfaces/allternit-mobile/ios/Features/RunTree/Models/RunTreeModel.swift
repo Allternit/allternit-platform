@@ -21,6 +21,15 @@ enum RunStatus: String, Sendable, Equatable {
     var isLive: Bool { self == .running || self == .queued }
 }
 
+/// One line one agent sent another (session task `lastMessage`). `from` and
+/// `to` are names or name paths; `at` is epoch milliseconds.
+struct AgentMessageLine: Decodable, Equatable, Sendable {
+    var from: String
+    var to: String
+    var text: String
+    var at: Double? = nil
+}
+
 struct RunNode: Identifiable, Equatable, Sendable {
     var id: String
     var name: String
@@ -42,6 +51,12 @@ struct RunNode: Identifiable, Equatable, Sendable {
     var runs: Int = 1
     /// A background subagent: the runtime can stop, pause and resume it.
     var isControllable: Bool = false
+    /// Model id as the runtime sent it, for the maker's logo.
+    var modelId: String? = nil
+    /// What the agent handed back, when known.
+    var output: String? = nil
+    /// The newest line between this agent and another, when the runtime reports one.
+    var lastMessage: AgentMessageLine? = nil
     var children: [RunNode] = []
 
     func elapsed(now: Date) -> TimeInterval? {
@@ -76,6 +91,79 @@ struct RunNode: Identifiable, Equatable, Sendable {
         var n = 0
         walk { _, depth in if depth > 0 { n += 1 } }
         return n
+    }
+}
+
+// MARK: - The pill: who is at work, and what they last told each other
+
+extension RunNode {
+    /// Every agent under this one in tree order, with its depth (1 = handed out by the root).
+    var agents: [(node: RunNode, depth: Int)] {
+        var out: [(node: RunNode, depth: Int)] = []
+        walk { node, depth in if depth > 0 { out.append((node, depth)) } }
+        return out
+    }
+
+    /// Running agents the runtime can stop. Stopping one also stops the agents
+    /// under it, so those are left out.
+    var stoppable: [RunNode] {
+        children.flatMap { child in
+            child.isControllable && child.status.isLive && child.taskId != nil ? [child] : child.stoppable
+        }
+    }
+
+    /// Wall time of the whole hand-off; nil when no agent reports a start.
+    func runElapsed(now: Date) -> TimeInterval? {
+        let started = agents.compactMap { agent in agent.node.startedAt.map { ($0, agent.node) } }
+        guard let first = started.map(\.0).min() else { return nil }
+        let last = started.map { $0.0.addingTimeInterval($0.1.elapsed(now: now) ?? 0) }.max() ?? first
+        return max(0, last.timeIntervalSince(first))
+    }
+
+    /// The newest line between two agents. Runtimes that report `lastMessage`
+    /// are taken at their word; for older ones the newest hand-back (output) or
+    /// hand-out (task) stands in.
+    var latestMessage: AgentMessageLine? {
+        let all = agents.map(\.node)
+        func display(_ who: String) -> String {
+            let last = who.split(separator: "/").last.map(String.init) ?? who
+            if ["root", "main", "parent", "lead"].contains(last.lowercased()) { return name }
+            let hit = all.first {
+                $0.id == who || $0.taskId == who || $0.childSessionId == who || $0.path == who
+                    || $0.slug == SubagentNames.slug(last)
+            }
+            return hit?.name ?? who
+        }
+        func newest(_ lines: [AgentMessageLine]) -> AgentMessageLine? {
+            lines.reduce(nil) { best, line in
+                guard let best else { return line }
+                return (line.at ?? 0) >= (best.at ?? 0) ? line : best
+            }
+        }
+
+        let sent = all.compactMap(\.lastMessage).filter { !Self.messageText($0.text).isEmpty }
+        if let line = newest(sent) {
+            return AgentMessageLine(from: display(line.from), to: display(line.to), text: Self.messageText(line.text), at: line.at)
+        }
+        func visit(_ parent: RunNode) -> [AgentMessageLine] {
+            parent.children.flatMap { child -> [AgentMessageLine] in
+                let handOut = AgentMessageLine(from: parent.name, to: child.name, text: Self.messageText(child.task),
+                                               at: child.startedAt.map { $0.timeIntervalSince1970 * 1000 })
+                let handBack = AgentMessageLine(from: child.name, to: parent.name,
+                                                text: child.status.isLive ? "" : Self.messageText(child.output ?? ""),
+                                                at: child.finishedAt.map { $0.timeIntervalSince1970 * 1000 })
+                return [handOut, handBack].filter { !$0.text.isEmpty } + visit(child)
+            }
+        }
+        return newest(visit(self))
+    }
+
+    /// One readable line of at most 200 characters, or nothing for a raw JSON result.
+    private static func messageText(_ text: String) -> String {
+        let line = text.replacingOccurrences(of: "</?[a-zA-Z_]+>", with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if line.hasPrefix("{") || line.hasPrefix("[") { return "" }
+        return line.count > 200 ? String(line.prefix(199)) + "…" : line
     }
 }
 
@@ -209,10 +297,12 @@ struct SessionTask: Decodable, Sendable, Equatable, Identifiable {
     let model: String?
     let cost: Double?
     let tokens: Tokens?
+    /// Newest line to or from this agent; older runtimes omit it.
+    let lastMessage: AgentMessageLine?
     let children: [SessionTask]
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, status, description, agent, childSessionID, name, path, runs, background, error, output, time, model, cost, tokens, children
+        case id, kind, status, description, agent, childSessionID, name, path, runs, background, error, output, time, model, cost, tokens, lastMessage, children
     }
 
     init(from decoder: Decoder) throws {
@@ -233,6 +323,7 @@ struct SessionTask: Decodable, Sendable, Equatable, Identifiable {
         model = (try? c.decodeIfPresent(String.self, forKey: .model)) ?? nil
         cost = (try? c.decodeIfPresent(Double.self, forKey: .cost)) ?? nil
         tokens = (try? c.decodeIfPresent(Tokens.self, forKey: .tokens)) ?? nil
+        lastMessage = (try? c.decodeIfPresent(AgentMessageLine.self, forKey: .lastMessage)) ?? nil
         children = ((try? c.decodeIfPresent([SessionTask].self, forKey: .children)) ?? nil) ?? []
     }
 
@@ -277,8 +368,20 @@ enum RunTreeBuilder {
             path: task.path ?? task.name,
             runs: task.runs,
             isControllable: task.isControllable,
+            modelId: task.model,
+            output: task.output,
+            lastMessage: task.lastMessage,
             children: subagentTasks(task.children).map(node(from:))
         )
+    }
+
+    /// The session a task belongs to: a nested task is its parent child's.
+    static func owner(of taskId: String, in tasks: [SessionTask], rootSessionId: String) -> String? {
+        for task in tasks {
+            if task.id == taskId { return rootSessionId }
+            if let found = owner(of: taskId, in: task.children, rootSessionId: task.childSessionID ?? rootSessionId) { return found }
+        }
+        return nil
     }
 
     private static func normalize(_ s: String) -> String {
@@ -336,7 +439,8 @@ enum RunTreeBuilder {
                     task: description,
                     startedAt: step.startedAt,
                     finishedAt: step.finishedAt,
-                    error: step.error
+                    error: step.error,
+                    output: step.output
                 )
             }
         }

@@ -38,6 +38,8 @@ import SwiftUI
 struct V2ArtifactView: View {
     let artifactId: String
     var initialTitle: String? = nil
+    /// An older version to look at, read only; nil = the latest.
+    var version: Int? = nil
     /// Open the Share panel as soon as the record loads (the library card's Share).
     var startOnShare = false
     /// Called after an archive or delete so the caller can drop the row.
@@ -45,6 +47,8 @@ struct V2ArtifactView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var artifact: ArtifactV2?
+    /// "Open latest" was tapped on an older version.
+    @State private var showsLatest = false
     @State private var error: String?
     @State private var isLoading = true
     @State private var confirmDelete = false
@@ -168,13 +172,35 @@ struct V2ArtifactView: View {
 
     /// Whether this record opens in the web's artifact window.
     private var usesWebWindow: Bool {
-        guard let artifact else { return false }
+        guard let artifact, olderVersion == nil else { return false }
         #if DEBUG
         // The calm viewer launch arguments screenshot the native viewer bar.
         if CalmArtifactLaunch.isActive { return false }
         #endif
         if artifact.kind == "pdf", !artifact.canEdit, artifact.version.bodyFormat == "application/pdf" { return false }
         return artifact.id.hasPrefix("art_") || SampleWorkspace.isEnabled
+    }
+
+    private var olderVersion: Int? { showsLatest ? nil : version }
+
+    /// The web window shows the latest only, so an older version is drawn here.
+    private func olderBanner(_ number: Int) -> some View {
+        HStack(spacing: 12) {
+            Text("You're looking at version \(number).")
+                .font(.subheadline)
+                .foregroundColor(Color("TextPrimary"))
+            Spacer(minLength: 0)
+            Button("Open latest") {
+                showsLatest = true
+                artifact = nil
+                Task { await load() }
+            }
+            .buttonStyle(QuestionCardButtonStyle(kind: .quiet))
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.vertical, 4)
+        .background(Color("FillNeutral"))
     }
 
     // MARK: - Viewer bar
@@ -291,9 +317,11 @@ struct V2ArtifactView: View {
             shareTab = .export
             showingShare = true
         } label: { Label("Export", systemImage: "square.and.arrow.down") }
-        Button {
-            Task { await archive() }
-        } label: { Label("Archive", systemImage: "archivebox") }
+        if olderVersion == nil {
+            Button {
+                Task { await archive() }
+            } label: { Label("Archive", systemImage: "archivebox") }
+        }
         if artifact.isMine {
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
         }
@@ -384,7 +412,8 @@ struct V2ArtifactView: View {
                 .ignoresSafeArea()
         } else if let artifact {
             VStack(spacing: 0) {
-                if artifact.origin?.legacySource == "sectioned", artifact.origin?.legacyId != nil,
+                if let olderVersion { olderBanner(olderVersion) }
+                if olderVersion == nil, artifact.origin?.legacySource == "sectioned", artifact.origin?.legacyId != nil,
                    ["doc", "sheet", "slides", "pdf"].contains(artifact.kind) {
                     legacyEditorBanner
                 }
@@ -595,7 +624,13 @@ struct V2ArtifactView: View {
     private func load() async {
         isLoading = artifact == nil
         do {
-            artifact = try await ArtifactsV2Client.shared.get(id: artifactId)
+            let latest = try await ArtifactsV2Client.shared.get(id: artifactId)
+            if let olderVersion, olderVersion != latest.currentVersion {
+                artifact = latest.showing(try await ArtifactsV2Client.shared.version(id: artifactId, number: olderVersion))
+            } else {
+                showsLatest = true
+                artifact = latest
+            }
             error = nil
             needsSignIn = false
         } catch is CancellationError {

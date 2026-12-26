@@ -266,6 +266,7 @@ struct ProjectFlowPane: View {
     @State private var dagIds: [String] = []
     @State private var picked: String?
     @State private var flow: FactoryFlow?
+    @State private var facts: FactoryJobFacts?
     @State private var noCampaign = false
     @State private var isLoading = true
     @State private var failure: ProjectFactoryFailure?
@@ -334,6 +335,13 @@ struct ProjectFlowPane: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(2)
+            if facts != nil {
+                let done = flow.nodes.filter { $0.status == "done" }.count
+                let working = flow.nodes.filter { $0.status == "working" }.count
+                Text("\(done) of \(flow.nodes.count) done" + (working > 0 ? " · \(working) working" : ""))
+                    .font(.system(size: 12.5).monospacedDigit())
+                    .foregroundColor(Color("TextSecondary"))
+            }
             ProjectChipWrap(spacing: 8) {
                 ProjectViewSwitch(options: [Mode.graph, .list], selection: $mode) { $0.rawValue.capitalized }
                 Button("Save as template") { savingRun = true }
@@ -378,7 +386,7 @@ struct ProjectFlowPane: View {
         ZStack(alignment: .topLeading) {
             ProjectGraphEdges(layout: layout, arrows: true)
             ForEach(layout.nodes, id: \.id) { placed in
-                ProjectFlowStepCard(step: placed.item)
+                ProjectFlowStepCard(step: placed.item, prs: facts?.prs(placed.item.card.nodeId))
                     .frame(width: layout.card.width, height: layout.card.height)
                     .contentShape(Rectangle())
                     .onTapGesture { open(placed.item.card) }
@@ -398,7 +406,7 @@ struct ProjectFlowPane: View {
                     let fails = layout.edges.filter { $0.style == .onFail && $0.from == placed.id }.map(\.to)
                     VStack(alignment: .leading, spacing: 2) {
                         Button { open(placed.item.card) } label: {
-                            ProjectFlowStepCard(step: placed.item)
+                            ProjectFlowStepCard(step: placed.item, prs: facts?.prs(placed.item.card.nodeId))
                         }
                         .buttonStyle(.plain)
                         if !fails.isEmpty {
@@ -441,7 +449,11 @@ struct ProjectFlowPane: View {
             noCampaign = false
             dagIds = try await BotProjectClient.shared.board(campaignId: campaign.id).dagIds
             if let dagId {
-                flow = try await BotProjectClient.shared.flow(dagId: dagId)
+                let loaded = try await BotProjectClient.shared.flow(dagId: dagId)
+                let latest = await BotProjectClient.shared.jobFacts(dagId: dagId)
+                // Keep the last facts for this flow when one read fails.
+                if latest != nil || flow?.dagId != loaded.dagId { facts = latest }
+                flow = loaded
             } else {
                 flow = nil
             }
@@ -454,13 +466,81 @@ struct ProjectFlowPane: View {
     }
 }
 
-/// StepCard: id, gate and status, title, assignee, proof.
+/// StepCard: id, gate and status, title, assignee, proof. With job facts it is
+/// the job card: status as a bar and a word, and the newest pull request.
 private struct ProjectFlowStepCard: View {
     let step: ProjectFlowStep
+    /// The step's pull requests, oldest first; nil = the server has no job facts.
+    var prs: [ThreadPrRef]?
 
     private var card: FactoryNodeCard { step.card }
 
+    @ViewBuilder
     var body: some View {
+        if let prs { job(prs) } else { plain }
+    }
+
+    private func job(_ prs: [ThreadPrRef]) -> some View {
+        let tone = ProjectFactoryTone.node(card.status)
+        return HStack(spacing: 0) {
+            Rectangle().fill(tone.color).frame(width: 3)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(card.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Color("TextPrimary"))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if let gate = step.gateKind {
+                        Image(systemName: "hand.raised")
+                            .font(.system(size: 11))
+                            .foregroundColor(Color("TextPrimary"))
+                            .accessibilityLabel(gate == "human" ? "Waiting on you" : "Gate: \(gate)")
+                    }
+                    Text(card.nodeId)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundColor(Color("TextTertiary"))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Text(card.assignee ?? "—").lineLimit(1)
+                    Spacer(minLength: 2)
+                    if card.proof != nil { ProjectProofCount(proof: card.proof) }
+                }
+                .font(.system(size: 11.5))
+                .foregroundColor(Color("TextSecondary"))
+                HStack(spacing: 5) {
+                    Circle().fill(tone.color).frame(width: 7, height: 7)
+                    Text(card.statusLabel).lineLimit(1)
+                    Spacer(minLength: 2)
+                    if let pr = prs.last { prChip(pr, more: prs.count - 1) }
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(Color("TextPrimary"))
+            }
+            .padding(10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Color("BgPrimary"))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(border, lineWidth: 1))
+    }
+
+    private func prChip(_ pr: ThreadPrRef, more: Int) -> some View {
+        let failing = pr.checks == "failing" && pr.state == "open"
+        return HStack(spacing: 3) {
+            Image(systemName: failing ? "exclamationmark.triangle" : "arrow.triangle.pull").font(.system(size: 10))
+            Text("#\(String(pr.number))" + (more > 0 ? " +\(more)" : "")).monospacedDigit()
+        }
+        .foregroundColor(failing ? Theme.statusError : Color("TextPrimary"))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1)
+        .background(Capsule().fill(Color("FillNeutral")))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Pull request \(pr.number), \(pr.statusText)")
+    }
+
+    private var plain: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(card.nodeId)

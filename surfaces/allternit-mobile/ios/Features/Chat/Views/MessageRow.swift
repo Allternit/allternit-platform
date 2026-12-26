@@ -91,6 +91,7 @@ struct MessageRow: View {
                         sessionId: sessionId,
                         permissions: rowPermissions,
                         onOpenRunTree: { showsRunTree = true },
+                        onSendPrompt: onSendPrompt,
                         onRetry: isLastAssistant && !message.isStreaming ? onRegenerate : nil
                     )
                 } else if let toolStatus = message.toolStatus {
