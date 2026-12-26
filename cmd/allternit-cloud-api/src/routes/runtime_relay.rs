@@ -1523,7 +1523,11 @@ async fn proxy_projects_no_wake(
     Path(runtime_id): Path<String>,
     Json(request): Json<BrowserProxyRequest>,
 ) -> Result<Response, ApiError> {
-    let user_id = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?.id;
+    let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    if let Some(refused) = refuse_task_change_by_key(&user, &request) {
+        return Ok(refused);
+    }
+    let user_id = user.id;
     let bare = request.path.split('?').next().unwrap_or_default();
     let allowed = ["/api/v1/trash", "/api/v1/drive", "/api/v1/bot-routing/drive", "/api/v1/agent-sessions"]
         .iter().any(|prefix| bare == *prefix || bare.starts_with(&format!("{prefix}/")));
@@ -1537,15 +1541,27 @@ async fn proxy_projects_no_wake(
     }
 }
 
+/// 403 when an API key would do more with automation tasks than start and read them.
+fn refuse_task_change_by_key(user: &crate::auth::resolve::ResolvedUser, request: &BrowserProxyRequest) -> Option<Response> {
+    use crate::routes::account_automations::{relay::key_may_relay, Refusal};
+    // Only an API key has permissions of its own; a person's session has none.
+    if user.token_permissions.is_none() || key_may_relay(&request.method, &request.path) {
+        return None;
+    }
+    Some(Refusal::new("forbidden_caller").into_response())
+}
+
 async fn proxy_to_runtime(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
     Path(runtime_id): Path<String>,
     Json(request): Json<BrowserProxyRequest>,
 ) -> Result<Response, ApiError> {
-    let user_id = crate::auth::resolve_user_scoped(&state.db, &headers, "compute")
-        .await?
-        .id;
+    let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    if let Some(refused) = refuse_task_change_by_key(&user, &request) {
+        return Ok(refused);
+    }
+    let user_id = user.id;
     // Whole-disk file roots (step 2.11): only this owner proxy tells the
     // runtime the setting is on. Guest and server-side relays never do, and
     // the header allow-list drops any copy a client sends.
@@ -2443,6 +2459,52 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_api_key_only_starts_and_reads_tasks_through_the_relay() {
+        use super::{refuse_task_change_by_key, BrowserProxyRequest};
+        let caller = |token_permissions: Option<Vec<String>>| crate::auth::resolve::ResolvedUser {
+            id: "user_a".into(), email: None, name: None, image_url: None,
+            organization_id: None, org_role: None, token_permissions,
+        };
+        let person = caller(None);
+        let refused = |key: &crate::auth::resolve::ResolvedUser, method: &str, path: &str| {
+            let request = BrowserProxyRequest {
+                method: method.into(), path: path.into(), headers: Default::default(),
+                body: String::new(), body_encoding: String::new(),
+            };
+            refuse_task_change_by_key(key, &request).map(|r| r.status().as_u16())
+        };
+        for key in [caller(Some(vec!["compute".into()])), caller(Some(vec!["*".into()]))] {
+            for (method, path) in [
+                ("POST", "/api/v1/automation/flows"),
+                ("post", "/api/v1/automation/flows?x=1"),
+                ("PUT", "/api/v1/automation/flows/atm_00000001"),
+                ("DELETE", "/api/v1/automation/flows/atm_00000001?version=1"),
+                ("POST", "/api/v1/automation/flows/from-routine/r1"),
+                ("POST", "/api/v1/automation/runs/run_00000001/stop"),
+                ("POST", "/api/v1/automation/approvals/apv_00000001/decision"),
+                ("PUT", "/api/v1/account-automations/atm_00000001"),
+                ("POST", "/api/v1/./automation/flows"),
+                ("POST", "/api/v1/trash/%2e%2e/automation/flows"),
+                ("POST", "/api/v1\\automation\\flows"),
+                ("POST", "/api/v1/auto\tmation/flows"),
+            ] {
+                assert_eq!(refused(&key, method, path), Some(403), "{method} {path}");
+                assert_eq!(refused(&person, method, path), None, "{method} {path}");
+            }
+            for (method, path) in [
+                ("POST", "/api/v1/automation/flows/atm_00000001/run"),
+                ("GET", "/api/v1/automation/items"),
+                ("GET", "/api/v1/automation/runs/run_00000001"),
+                ("POST", "/api/v1/automation/routines"),
+                ("POST", "/api/v1/agent-sessions"),
+                ("POST", "/v1/session"),
+            ] {
+                assert_eq!(refused(&key, method, path), None, "{method} {path}");
+            }
+        }
+    }
 
     /// joe-9e's known-answer vector from allternit-api `relay_auth.rs`: the
     /// runtime derives the same key (`sha256_hex("tok-123")`), so a signature

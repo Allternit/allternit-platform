@@ -49,6 +49,29 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<&str, Refusal> {
         .ok_or_else(|| Refusal::usage("an Idempotency-Key header of 1 to 128 characters is needed"))
 }
 
+/// Whether an API key may send this through the computer relay: it starts tasks
+/// and reads them, nothing else (contract section 10). It has to be decided
+/// here, because the relay client on the computer signs every request in with
+/// the computer's own token, so allternit-api no longer sees that it was a key.
+pub(crate) fn key_may_relay(method: &str, path: &str) -> bool {
+    // Read as the computer will: its fetch resolves `/./`, `%2e%2e` and `\`.
+    let Ok(url) = url::Url::parse(&format!("http://computer{path}")) else {
+        return false;
+    };
+    let Some(route) = url.path().strip_prefix("/api/v1/") else {
+        return true;
+    };
+    let parts: Vec<&str> = route.split('/').filter(|part| !part.is_empty()).collect();
+    match parts.as_slice() {
+        ["automation", "flows", _, "run"] if method.eq_ignore_ascii_case("POST") => true,
+        ["account-automations", ..]
+        | ["automation", "items" | "flows" | "runs" | "approvals" | "replay-jobs", ..] => {
+            method.eq_ignore_ascii_case("GET")
+        }
+        _ => true,
+    }
+}
+
 /// The computer's refusal, or the relay's own when it never answered.
 fn failure(status: StatusCode, body: &Value) -> Refusal {
     if let Some(code) = body["error"]["code"].as_str() {
