@@ -8,6 +8,7 @@ struct AutomateTaskHero: View {
     let onCreate: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focused: Bool
     @State private var text = ""
 
@@ -28,7 +29,8 @@ struct AutomateTaskHero: View {
                 Spacer(minLength: 0)
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Say what should happen", text: $text, axis: .vertical)
+                // A placeholder never wraps, so the largest sizes get a shorter one.
+                TextField(typeSize.isAccessibilitySize ? "What to do" : "Say what should happen", text: $text, axis: .vertical)
                     .font(.system(.callout))
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1...4)
