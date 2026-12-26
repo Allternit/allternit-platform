@@ -436,6 +436,7 @@
             "group": "Build on Allternit",
             "pages": [
               "build-on-allternit/overview",
+              "build-on-allternit/workspace-design",
               "build-on-allternit/profile",
               "build-on-allternit/primitive",
               "build-on-allternit/decision-backend",
