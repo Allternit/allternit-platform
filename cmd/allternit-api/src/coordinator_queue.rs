@@ -25,6 +25,7 @@ use crate::coordinator_routes::{
     add_message, coordinate_batch, coordinate_in_folder, start_threads, CoordinatorRuntime, Outcome,
 };
 use crate::db::DbHandle;
+use crate::order_source::{self, OrderedBy};
 use rusqlite::params;
 
 /// When a batch closes.
@@ -49,6 +50,8 @@ struct Open {
     id: String,
     user_id: String,
     workdir: Option<String>,
+    /// Who sent the messages; not recorded once two different senders share a batch.
+    ordered_by: OrderedBy,
     /// (stored message id, text), in arrival order.
     messages: Vec<(String, String)>,
     first: Instant,
@@ -158,6 +161,7 @@ pub async fn enqueue<R: CoordinatorRuntime + 'static>(
     }
     let slot = slot(user_id, project_id);
     let now = Instant::now();
+    let order = order_source::current();
     let (user_msg, batch_id, full, new_batch) = {
         let mut open = slot.open.lock().unwrap_or_else(|e| e.into_inner());
         let batch_id = open
@@ -179,10 +183,14 @@ pub async fn enqueue<R: CoordinatorRuntime + 'static>(
             id: batch_id.clone(),
             user_id: user_id.to_string(),
             workdir: workdir.clone(),
+            ordered_by: order.clone(),
             messages: vec![],
             first: now,
             last: now,
         });
+        if o.ordered_by != order {
+            o.ordered_by = OrderedBy::default();
+        }
         o.messages.push((id, text.to_string()));
         o.last = now;
         let full = if o.messages.len() >= window.max_messages {
@@ -315,7 +323,7 @@ async fn run_batch<R: CoordinatorRuntime + 'static>(
     // One plan at a time per project: held across planning and thread creation.
     let held = slot.lock.clone().lock_owned().await;
     let texts: Vec<String> = batch.messages.iter().map(|(_, t)| t.clone()).collect();
-    let result = coordinate_batch(
+    let plan = coordinate_batch(
         db,
         &*rt,
         &batch.user_id,
@@ -323,8 +331,8 @@ async fn run_batch<R: CoordinatorRuntime + 'static>(
         &texts,
         batch.workdir.as_deref(),
         working_id.as_deref().map(|w| (w, batch.id.as_str())),
-    )
-    .await;
+    );
+    let result = order_source::scope(batch.ordered_by.clone(), plan).await;
     drop(held);
     if let Ok(conn) = db.connect() {
         for (id, _) in &batch.messages {
