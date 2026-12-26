@@ -176,6 +176,7 @@
 		1E6F9ACA2054773D6BD46D62 /* aci_preview_projects_light.png in Resources */ = {isa = PBXBuildFile; fileRef = 5C4EE82C9716DA346BACB558 /* aci_preview_projects_light.png */; };
 		1E8772D7405B81D6D6ADBE97 /* ActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1826C3FD74FF56E3B6B1BD7 /* ActivityIntents.swift */; };
 		1EEA22F292B3FAF23C892BB1 /* V2ArtifactView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F86E2F82AE9DF183DEC731 /* V2ArtifactView.swift */; };
+		A7C31E5B94D20F8B6C1A4E01 /* WhoCanReachSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E5B94D20F8B6C1A4E02 /* WhoCanReachSheet.swift */; };
 		1F010EB98323D25EEFB22CB6 /* ComputeBillingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D129CF0D5A7B51D59834876E /* ComputeBillingView.swift */; };
 		1F19AD3DEA0C4141813E42BC /* SkillResultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E07C86160E45F3AB6E63B0 /* SkillResultTests.swift */; };
 		1F1D963860160DA9F2359C53 /* RailSectionsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218850F272BEE7DB10DC5F12 /* RailSectionsStoreTests.swift */; };
@@ -1491,6 +1492,7 @@
 		1484FBF4E7FCFDF0EF1262E1 /* ArtifactLibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactLibraryStore.swift; sourceTree = "<group>"; };
 		14C7FAC880FC030ADA98B110 /* ProjectDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDetailView.swift; sourceTree = "<group>"; };
 		14F86E2F82AE9DF183DEC731 /* V2ArtifactView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = V2ArtifactView.swift; sourceTree = "<group>"; };
+		A7C31E5B94D20F8B6C1A4E02 /* WhoCanReachSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoCanReachSheet.swift; sourceTree = "<group>"; };
 		15187B0C77E90FFBEE394F9A /* ArtifactDetailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactDetailsView.swift; sourceTree = "<group>"; };
 		155758E1014D4AE63687BCED /* libiconv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libiconv.tbd; path = usr/lib/libiconv.tbd; sourceTree = SDKROOT; };
 		158607585C4AF3A32E5CDC76 /* AllternitControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AllternitControls.swift; sourceTree = "<group>"; };
@@ -4887,6 +4889,7 @@
 				9D306A988D6817A4226CE448 /* SandboxedArtifactWebView.swift */,
 				B9BE54FA8D5553D022653635 /* V2ArtifactEditorView.swift */,
 				14F86E2F82AE9DF183DEC731 /* V2ArtifactView.swift */,
+				A7C31E5B94D20F8B6C1A4E02 /* WhoCanReachSheet.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -6557,6 +6560,7 @@
 				80AE18405434F658605D1ECC /* UserStatusMenu.swift in Sources */,
 				8740F93D84AD89D54CF62186 /* V2ArtifactEditorView.swift in Sources */,
 				1EEA22F292B3FAF23C892BB1 /* V2ArtifactView.swift in Sources */,
+				A7C31E5B94D20F8B6C1A4E01 /* WhoCanReachSheet.swift in Sources */,
 				969E92990F6D2206E57F0066 /* VPSServersManagerView.swift in Sources */,
 				19C6803A1FE6FEA07D600A05 /* VendorConnectView.swift in Sources */,
 				B8278779EFC1ECFD24FF4771 /* VendorGroupTurn.swift in Sources */,

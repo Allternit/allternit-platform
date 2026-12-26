@@ -31,6 +31,7 @@ struct ArtifactsLibraryView: View {
     @State private var openOnShare = false
     @State private var show: ArtifactShowChip = .all
     @StateObject private var appsModel = AppsShelfModel()
+    @State private var reachFor: ArtifactV2Summary?
     @State private var openedApp: AppsShelfView.OpenedApp?
     @ObservedObject private var pinsStore = DeckPinsStore.shared
     @State private var studio: ArtifactStudioSession?
@@ -192,6 +193,9 @@ struct ArtifactsLibraryView: View {
                 .id(session.sessionId)
                 .environmentObject(modeStore)
                 .environmentObject(agentModeStore)
+        }
+        .sheet(item: $reachFor) { summary in
+            WhoCanReachSheet(artifactId: summary.id, name: summary.title)
         }
         .sheet(isPresented: $showingOfficeDocuments) {
             OfficeDocumentsView()
@@ -871,7 +875,8 @@ struct ArtifactsLibraryView: View {
             },
             onTogglePin: { Task { await pinsStore.toggle(id: summary.id, kind: summary.kind, title: summary.title) } },
             onArchive: { changeArchive(summary) },
-            onDelete: { delete(summary) }
+            onDelete: { delete(summary) },
+            onWhoCanReach: { reachFor = summary }
         )
         .task {
             if let saved = store.artifacts.first(where: { $0.id == summary.id }) {
@@ -993,6 +998,7 @@ private struct ArtifactLibraryCard: View {
     let onTogglePin: () -> Void
     let onArchive: () -> Void
     let onDelete: () -> Void
+    let onWhoCanReach: () -> Void
 
     @State private var confirmDelete = false
 
@@ -1051,6 +1057,7 @@ private struct ArtifactLibraryCard: View {
             } else if canBecomeApp {
                 Button(action: onShare) { Label("Make it an app", systemImage: "plus.circle") }
             }
+            Button(action: onWhoCanReach) { Label("Who can reach this", systemImage: "checkmark.shield") }
         }
         Divider()
         Button(action: onTogglePin) {

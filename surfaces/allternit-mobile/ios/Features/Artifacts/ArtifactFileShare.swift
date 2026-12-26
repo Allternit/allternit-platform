@@ -140,6 +140,7 @@ struct ArtifactSharePanel: View {
     @State private var copiedAppLink = false
     /// Install state for an artifact that is an app (the Apps shelf rows).
     @StateObject private var appsModel = AppsShelfModel()
+    @State private var showingReach = false
 
     private var isOwner: Bool { ArtifactAccessLevel(myAccess: myAccess) == .owner }
     private var currentVisibility: String { sharing?.visibility ?? visibility }
@@ -223,6 +224,13 @@ struct ArtifactSharePanel: View {
             if let saveError { errorText(saveError) }
             copyLinkButton
             appSection
+            if isOwner {
+                appButton("Who can reach this", icon: "checkmark.shield", busy: false, disabled: false) { showingReach = true }
+                    .accessibilityIdentifier("artifactShareWhoCanReach")
+            }
+        }
+        .sheet(isPresented: $showingReach) {
+            WhoCanReachSheet(artifactId: artifactId, name: title)
         }
         .sheet(item: $appsModel.consent) { request in
             AppsConsentSheet(request: request,

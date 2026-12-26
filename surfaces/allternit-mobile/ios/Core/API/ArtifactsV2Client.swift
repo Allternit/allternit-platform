@@ -721,6 +721,79 @@ extension APIError {
 }
 
 
+// MARK: - Who can reach this (data access)
+
+/// `GET /api/v2/artifacts/:id/data-access`, owner only: what data an app keeps
+/// and who can reach it. Counts and field names, never a stored value.
+struct AppDataAccess: Decodable, Equatable, Sendable {
+    struct Resource: Decodable, Identifiable, Equatable, Sendable {
+        /// shared_data | personal_data | form_answers | site
+        let id: String
+        let enabled: Bool
+        let editable: Bool
+        /// invited | owner | self | workspace | anyone | nobody
+        let read: String
+        let write: String
+        let entries: Int?
+        let people: Int?
+        let fields: [String]
+        let fieldsTruncated: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case id, enabled, editable, read, write, entries, people, fields
+            case fieldsTruncated = "fields_truncated"
+        }
+    }
+
+    /// private | people | org | link
+    let visibility: String
+    let resources: [Resource]
+}
+
+/// Why a data-access call failed. The screen needs the server's error code, to
+/// tell a missing route (older server) from its own NOT_FOUND.
+struct AppDataAccessFailure: Error {
+    var status: Int?
+    var code: String?
+    var offline = false
+}
+
+extension ArtifactsV2Client {
+    func dataAccess(id: String) async throws -> AppDataAccess {
+        try await dataAccessCall(path: "api/v2/artifacts/\(Self.escape(id))/data-access")
+    }
+
+    /// Changes one rule of the shared data: `action` is read or write,
+    /// `audience` invited or owner. The owner's own sign-in only.
+    func setSharedDataRule(id: String, action: String, audience: String) async throws -> AppDataAccess {
+        let body = try JSONEncoder().encode(["action": action, "audience": audience])
+        return try await dataAccessCall(path: "api/v2/artifacts/\(Self.escape(id))/data-access/shared_data", method: "PUT", body: body)
+    }
+
+    private func dataAccessCall(path: String, method: String = "GET", body: Data? = nil) async throws -> AppDataAccess {
+        let request: URLRequest
+        do {
+            request = try await self.request(path: path, method: method, body: body)
+        } catch let error as APIError {
+            throw AppDataAccessFailure(status: error.httpStatus)
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw AppDataAccessFailure(offline: true)
+        }
+        try await NativeDeleteContext.checkBinding()
+        guard let http = response as? HTTPURLResponse else { throw AppDataAccessFailure() }
+        guard (200...299).contains(http.statusCode) else {
+            throw AppDataAccessFailure(status: http.statusCode, code: APIErrorBody.parse(data).code)
+        }
+        return try JSONDecoder().decode(AppDataAccess.self, from: data)
+    }
+}
+
+
 /// `{total, byKind}` from `GET /api/v1/artifacts/counts`.
 struct ArtifactV2Counts: Decodable, Equatable, Sendable {
     let total: Int
