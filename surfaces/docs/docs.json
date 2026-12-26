@@ -1030,6 +1030,7 @@
                   "api/answer-pages",
                   "api/artifacts-v2",
                   "api/artifact-runtime",
+                  "api/app-host-methods",
                   "api/apps-mcp-2026",
                   "api/app-bundles",
                   "api/private-app-context",
