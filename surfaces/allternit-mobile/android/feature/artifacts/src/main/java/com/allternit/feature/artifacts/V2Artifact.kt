@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -185,10 +186,13 @@ fun V2ArtifactScreen(
     onClose: () -> Unit,
     onOpenChat: (sessionId: String) -> Unit,
     onSignIn: () -> Unit,
+    /** An older version to look at, read only; null = the latest. */
+    version: Int? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var older by remember(artifactId, version) { mutableStateOf(version) }
     val dark = c.bgPrimary.luminance() < 0.5f
     var state by remember(artifactId) { mutableStateOf<V2State>(V2State.Loading) }
     var reload by remember { mutableIntStateOf(0) }
@@ -209,9 +213,13 @@ fun V2ArtifactScreen(
     var openComments by remember { mutableIntStateOf(0) }
     BackHandler(enabled = !editing, onBack = onClose)
 
-    LaunchedEffect(artifactId, reload) {
+    LaunchedEffect(artifactId, older, reload) {
         state = V2State.Loading
-        state = when (val r = ArtifactsV2Client.get(artifactId)) {
+        var r = ArtifactsV2Client.get(artifactId)
+        val number = older
+        val latest = (r as? ApiResult.Ok)?.value
+        if (number != null && latest != null) { if (number == latest.version) older = null else r = ArtifactsV2Client.showing(latest, number) }
+        state = when (r) {
             is ApiResult.Ok -> r.value?.let { V2State.Ready(it) } ?: V2State.Failed("This artifact couldn't be read.")
             is ApiResult.HttpError -> if (r.status == 401) V2State.SignedOut else V2State.Failed(artifactError(r))
             else -> V2State.Failed(artifactError(r))
@@ -271,10 +279,16 @@ fun V2ArtifactScreen(
                 }
                 is V2State.Ready -> {
                     val art = s.artifact
-                    val canLegacy = art.summary.origin?.legacySource == "sectioned" && art.summary.origin?.legacyId != null &&
+                    val canLegacy = older == null && art.summary.origin?.legacySource == "sectioned" && art.summary.origin?.legacyId != null &&
                         art.kind in setOf("doc", "sheet", "slides", "pdf") && ArtifactOfficeHooks.legacyDocument != null
                     val canSign = art.kind == "pdf" && ArtifactOfficeHooks.signPdf != null
                     Column(Modifier.fillMaxSize()) {
+                        older?.let { number ->
+                            Row(Modifier.fillMaxWidth().background(c.fillNeutral).padding(start = 16.dp, end = 8.dp).testTag("v2ArtifactOlder"), verticalAlignment = Alignment.CenterVertically) {
+                                Text("You're looking at version $number.", color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { older = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open latest", color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                            }
+                        }
                         // iOS legacyEditorBanner: a visible bar above an imported Office record.
                         if (canLegacy) Row(
                             Modifier.fillMaxWidth().background(c.fillNeutral).testTag("v2ArtifactLegacyEditor")
@@ -321,7 +335,7 @@ fun V2ArtifactScreen(
                     LibraryRowButton("Edit", DesignR.drawable.ph_sliders_horizontal, "v2ArtifactEdit") { moreOpen = false; editing = true }
                 }
                 LibraryRowButton("Export", DesignR.drawable.ph_arrow_down, "v2ArtifactExport") { moreOpen = false; exportOpen = true }
-                LibraryRowButton("Archive", DesignR.drawable.ph_floppy_disk, "v2ArtifactArchive") {
+                if (older == null) LibraryRowButton("Archive", DesignR.drawable.ph_floppy_disk, "v2ArtifactArchive") {
                     moreOpen = false
                     scope.launch {
                         val r = ArtifactsV2Client.setArchived(ready.id, true)

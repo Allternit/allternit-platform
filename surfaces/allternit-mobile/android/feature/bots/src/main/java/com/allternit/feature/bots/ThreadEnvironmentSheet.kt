@@ -75,6 +75,8 @@ internal fun BotThreadDetailsSheet(
     acting: Boolean,
     onResolve: () -> Unit,
     onDismiss: () -> Unit,
+    /** Shown only when the server sent one. */
+    orderedBy: com.allternit.feature.projects.OrderedBy? = null,
 ) {
     val c = AllternitTheme.colors
     @Composable fun Row2(title: String, count: Int? = null, lines: List<Pair<String, String>> = emptyList(), detail: String? = null) {
@@ -91,6 +93,7 @@ internal fun BotThreadDetailsSheet(
     }
     LibrarySheet("Details", "botThreadDetailsSheet", onDismiss = onDismiss, trailing = LibrarySheetAction("Done", bold = true, onClick = onDismiss)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            orderedBy?.let { Row2("Ordered by", detail = it.text) }
             environment?.runsOn?.let { on ->
                 Row2("Runs on", detail = on.label + (on.online?.let { if (it) " · Online" else " · Offline" } ?: ""))
             }

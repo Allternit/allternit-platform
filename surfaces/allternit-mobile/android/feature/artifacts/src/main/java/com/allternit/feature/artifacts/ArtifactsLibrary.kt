@@ -322,6 +322,9 @@ fun ArtifactsLibraryScreen(
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
     var openId by remember { mutableStateOf(initialArtifactId) }
+    // The older version openId shows (null = the latest), and the stack whose versions are listed.
+    var openVersion by remember { mutableStateOf<Int?>(null) }
+    var stackFor by remember { mutableStateOf<ArtifactSummary?>(null) }
     var officeOpen by remember { mutableStateOf(false) }
     var trashOpen by remember { mutableStateOf(false) }
     if (trashOpen) { RecentlyDeletedScreen(onBack = { trashOpen = false }); return }
@@ -351,6 +354,8 @@ fun ArtifactsLibraryScreen(
     val pins = DeckPins.pins
 
     fun reload() { scope.launch { store.load() } }
+    /** An app opens as the app; any other file with older versions lists them. */
+    fun openCard(a: ArtifactSummary) { if (a.id !in appIds && a.isStack) stackFor = a else openId = a.id }
     val pdfPicker = rememberPdfPicker(
         scope, onUploading = { store.notice = it },
         onUploaded = { r -> r.onSuccess { id -> store.notice = null; reload(); openId = id }.onFailure { store.notice = it.message } },
@@ -379,7 +384,7 @@ fun ArtifactsLibraryScreen(
     openId?.let { id ->
         androidx.compose.runtime.key(id) {
             AppWorkspaceHost(id, signedIn && id in appIds, appPane, appChat) {
-                V2ArtifactScreen(artifactId = id, onClose = { openId = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn)
+                V2ArtifactScreen(artifactId = id, onClose = { openId = null; openVersion = null; reload() }, onOpenChat = onOpenChat, onSignIn = onSignIn, version = openVersion)
             }
         }
         return
@@ -584,7 +589,7 @@ fun ArtifactsLibraryScreen(
                 layout == LibraryLayout.Deck -> item(key = "deck", span = full) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
                         items(shown, key = { it.id }) { a ->
-                            ArtifactCard(a, LibraryLayout.Deck, Modifier.width(280.dp), isApp = a.id in appIds, onOpen = { openId = a.id }, onMore = { actionsFor = a })
+                            ArtifactCard(a, LibraryLayout.Deck, Modifier.width(280.dp), isApp = a.id in appIds, onOpen = { openCard(a) }, onMore = { actionsFor = a })
                         }
                     }
                 }
@@ -597,7 +602,7 @@ fun ArtifactsLibraryScreen(
                         }
                     }
                     items(shown, key = { it.id }) { a ->
-                        ArtifactCard(a, layout, Modifier, isApp = a.id in appIds, onOpen = { openId = a.id }, onMore = { actionsFor = a })
+                        ArtifactCard(a, layout, Modifier, isApp = a.id in appIds, onOpen = { openCard(a) }, onMore = { actionsFor = a })
                     }
                     if (store.hasMore) item(key = "more", span = full) {
                         LaunchedEffect(store.items.size) { store.loadMore() }
@@ -688,7 +693,7 @@ fun ArtifactsLibraryScreen(
         val appRowsShown = a.isMine && (isApp || canBecomeApp(a.kind))
         LibrarySheet(a.title, "artifactActions", onDismiss = { actionsFor = null }) {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LibraryRowButton("Open", DesignR.drawable.ph_arrow_square_out, "artifactActionOpen") { actionsFor = null; openId = a.id }
+                LibraryRowButton("Open", DesignR.drawable.ph_arrow_square_out, "artifactActionOpen") { actionsFor = null; openCard(a) }
                 if (a.isMine) LibraryRowButton("Share", DesignR.drawable.ph_upload_simple, "artifactActionShare") {
                     actionsFor = null
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
@@ -725,6 +730,10 @@ fun ArtifactsLibraryScreen(
                 }
             }
         }
+    }
+
+    stackFor?.let { a ->
+        ArtifactVersionsSheet(a, onPick = { number -> stackFor = null; openVersion = number; openId = a.id }, onDismiss = { stackFor = null })
     }
 
     makeAppFor?.let { a ->
@@ -823,7 +832,8 @@ private fun ArtifactCard(a: ArtifactSummary, layout: LibraryLayout, modifier: Mo
     val view = LocalView.current
     val thumbH = when (layout) { LibraryLayout.List -> 58; LibraryLayout.Grid -> 110; LibraryLayout.Deck -> 180 }
     val shape = RoundedCornerShape(16.dp)
-    val subtitle = "${ArtifactKinds.noun(a.kind)} · Edited ${relativeTime(parseTime(a.updatedAt)).lowercase().ifEmpty { "recently" }}"
+    val stack = !isApp && a.isStack
+    val subtitle = "${ArtifactKinds.noun(a.kind)} · ${if (stack) "${a.versionCount} · " else ""}Edited ${relativeTime(parseTime(a.updatedAt)).lowercase().ifEmpty { "recently" }}"
     val body: @Composable (Modifier) -> Unit = { m ->
         ArtifactCardPreview(a, m.clip(RoundedCornerShape(10.dp)).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(10.dp)))
     }
@@ -839,12 +849,28 @@ private fun ArtifactCard(a: ArtifactSummary, layout: LibraryLayout, modifier: Mo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            body(Modifier.width(96.dp).height(thumbH.dp))
+            if (stack) ArtifactStackSheets(a, 84.dp, (thumbH - 8).dp, Modifier.width(96.dp).height(thumbH.dp), radius = 8.dp, angle = 5f, spread = 0f)
+            else body(Modifier.width(96.dp).height(thumbH.dp))
             Column(Modifier.weight(1f)) {
                 Text(a.title, color = c.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, color = c.textTertiary, fontSize = 12.sp, maxLines = 1)
             }
             LibraryIconButton(DesignR.drawable.ph_dots_three_vertical, "More for ${a.title}", "artifactMore${a.id}", iconSize = 18, onClick = onMore)
+        }
+    } else if (stack) {
+        // The pile of sheets, with the name and the count under it.
+        Box(modifier.fillMaxWidth().clip(shape).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), shape).testTag("artifactCard${a.id}").then(click)) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                ArtifactStackSheets(a, (thumbH * 0.68f).dp, (thumbH * 0.88f).dp, Modifier.fillMaxWidth().height(thumbH.dp))
+                Text(a.title, color = c.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                Text(a.versionCount, color = c.textTertiary, fontSize = 12.sp)
+            }
+            if (!a.isMine) Box(Modifier.padding(8.dp).size(22.dp).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
+                Text((a.owner.name ?: "?").take(1).uppercase(), color = c.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Box(Modifier.align(Alignment.TopEnd)) {
+                LibraryIconButton(DesignR.drawable.ph_dots_three_vertical, "More for ${a.title}", "artifactMore${a.id}", iconSize = 18, onClick = onMore)
+            }
         }
     } else {
         Column(

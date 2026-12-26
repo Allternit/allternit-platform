@@ -50,6 +50,9 @@ data class ArtifactSummary(
     val isMine: Boolean get() = myAccess == "owner"
 }
 
+/** One row of `GET api/v2/artifacts/{id}/versions` (no body). [botName] is `meta.author_bot.name`. */
+data class ArtifactVersionInfo(val version: Int, val authorId: String?, val createdAt: String?, val botName: String?, val note: String?)
+
 /** `GET api/v2/artifacts/{id}` (iOS ArtifactV2 with its current version). */
 data class ArtifactV2(
     val summary: ArtifactSummary,
@@ -179,6 +182,27 @@ object ArtifactsV2Client {
     suspend fun create(input: JsonObject): ApiResult<ArtifactV2?> = call("POST", "artifacts", input).map(::full)
 
     suspend fun get(id: String): ApiResult<ArtifactV2?> = call("GET", "artifacts/${LibraryNet.escape(id)}").map(::full)
+
+    /** Every version, latest first (owner and editors; others get the shared one). */
+    suspend fun versions(id: String): ApiResult<List<ArtifactVersionInfo>> =
+        call("GET", "artifacts/${LibraryNet.escape(id)}/versions").map { el ->
+            el.obj.list("items").mapNotNull { v ->
+                val meta = v.child("meta")
+                ArtifactVersionInfo(
+                    v.num("version")?.toInt() ?: return@mapNotNull null, v.str("author_id"), v.str("created_at"),
+                    meta.child("author_bot").str("name")?.trim()?.ifEmpty { null }, meta.str("note")?.trim()?.ifEmpty { null },
+                )
+            }
+        }
+
+    /** The same record showing version [number], to look at only (its access reads "view"). */
+    suspend fun showing(latest: ArtifactV2, number: Int): ApiResult<ArtifactV2?> =
+        call("GET", "artifacts/${LibraryNet.escape(latest.id)}/versions/$number").map { el ->
+            val v = el.obj
+            v.str("body")?.let { body ->
+                latest.copy(summary = latest.summary.copy(myAccess = "view"), version = number, body = body, bodyFormat = v.str("body_format") ?: "text/plain", meta = v.child("meta"))
+            }
+        }
 
     /** POST versions: `{base_version, body, body_format, meta, author:"user"}`; 409 = someone saved first. */
     suspend fun saveVersion(a: ArtifactV2, body: String, bodyFormat: String): ApiResult<ArtifactV2?> =

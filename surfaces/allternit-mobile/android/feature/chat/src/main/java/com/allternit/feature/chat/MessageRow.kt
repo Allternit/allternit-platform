@@ -77,6 +77,8 @@ internal class RowActions(
     val onOpenConnections: () -> Unit = {},
     /** Opens a past chat from a memory chip row (`ChatViewModel.loadSession`). */
     val onOpenSession: (String) -> Unit = {},
+    /** Sends a prompt as a new turn (the agent pill's Retry). */
+    val onSendPrompt: ((String) -> Unit)? = null,
 )
 
 /** The server's synthetic runtime-card message: empty content, only runtime_card parts. Renders the card alone: no bubble, no actions. */
@@ -116,7 +118,7 @@ internal fun MessageRow(
             ) {
                 if (message.reasoning.isNotEmpty()) ThinkingBlock(message.reasoning, streaming = message.isStreaming && message.content.isEmpty())
                 if (message.toolCalls.isNotEmpty()) {
-                    ToolCallsRail(message.toolCalls, message.isStreaming, waiting = message.permissions.any { it.answered == null }, backend = backend)
+                    ToolCallsRail(message.toolCalls, message.isStreaming, waiting = message.permissions.any { it.answered == null }, backend = backend, onSendPrompt = actions.onSendPrompt)
                 } else {
                     message.toolStatus?.let { ToolStatusLine(it) }
                 }

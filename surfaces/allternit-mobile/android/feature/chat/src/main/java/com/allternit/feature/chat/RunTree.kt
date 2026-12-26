@@ -77,6 +77,9 @@ enum class RunStatus(val label: String) {
     val isLive get() = this == Queued || this == Running
 }
 
+/** One line one agent sent another (session task `lastMessage`). [from] and [to] are names or name paths; [at] is epoch ms. */
+data class AgentMessageLine(val from: String, val to: String, val text: String, val at: Double? = null)
+
 /** iOS RunNode. */
 data class RunNode(
     val id: String,
@@ -94,6 +97,12 @@ data class RunNode(
     val path: String? = null,
     val runs: Int = 1,
     val isControllable: Boolean = false,
+    /** Model id as the runtime sent it, for the maker's logo. */
+    val modelId: String? = null,
+    /** What the agent handed back, when known. */
+    val output: String? = null,
+    /** The newest line between this agent and another, when the runtime reports one. */
+    val lastMessage: AgentMessageLine? = null,
     val children: List<RunNode> = emptyList(),
 ) {
     val descendantCount: Int get() = children.sumOf { 1 + it.descendantCount }
@@ -147,10 +156,11 @@ object SubagentNames {
 }
 
 /** One gizzi session task (iOS SessionTask). */
-private data class SessionTask(
+internal data class SessionTask(
     val id: String, val kind: String, val status: String, val description: String, val agent: String?, val childSessionId: String?,
     val name: String?, val path: String?, val runs: Int, val background: Boolean, val error: String?, val created: Double, val finished: Double?,
     val model: String?, val cost: Double?, val tokens: Int, val children: List<SessionTask>,
+    val output: String? = null, val lastMessage: AgentMessageLine? = null,
 ) {
     val runStatus get() = when (status) {
         "queued" -> RunStatus.Queued; "running" -> RunStatus.Running; "completed" -> RunStatus.Done
@@ -160,6 +170,11 @@ private data class SessionTask(
     val isControllable get() = background && kind == "subagent" && childSessionId != null
 
     companion object {
+        private fun message(o: JsonObject): AgentMessageLine? {
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+            return AgentMessageLine(s("from") ?: return null, s("to") ?: return null, s("text") ?: return null, s("at")?.toDoubleOrNull())
+        }
+
         fun from(o: JsonObject): SessionTask? {
             fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
             val time = o["time"] as? JsonObject
@@ -171,20 +186,22 @@ private data class SessionTask(
                 n(time, "created") ?: 0.0, n(time, "finished"), s("model"), n(o, "cost"),
                 ((n(tokens, "input") ?: 0.0) + (n(tokens, "output") ?: 0.0)).toInt(),
                 (o["children"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::from) }.orEmpty(),
+                s("output"), (o["lastMessage"] as? JsonObject)?.let(::message),
             )
         }
     }
 }
 
 /** iOS RunTreeBuilder. */
-private object RunTreeBuilder {
+internal object RunTreeBuilder {
     fun subagents(tasks: List<SessionTask>) = tasks.filter { it.kind == "subagent" }.sortedBy { it.created }
 
     fun node(t: SessionTask): RunNode = RunNode(
         id = t.id, name = SubagentNames.title(t.agent), slug = SubagentNames.slug(t.agent), model = RunFormat.modelLabel(t.model),
         status = t.runStatus, task = t.description, cost = t.cost, tokens = t.tokens,
         startedAt = if (t.created > 0) t.created.toLong() else null, finishedAt = t.finished?.toLong(), error = t.error,
-        taskId = t.id, path = t.path ?: t.name, runs = t.runs, isControllable = t.isControllable, children = subagents(t.children).map(::node),
+        taskId = t.id, path = t.path ?: t.name, runs = t.runs, isControllable = t.isControllable,
+        modelId = t.model, output = t.output, lastMessage = t.lastMessage, children = subagents(t.children).map(::node),
     )
 
     private fun norm(s: String) = s.trim().lowercase().split(Regex("\\s+")).joinToString(" ")
@@ -209,7 +226,7 @@ private object RunTreeBuilder {
                 } else RunNode(
                     id = step.id, name = SubagentNames.title(agent.ifEmpty { null }), slug = SubagentNames.slug(agent.ifEmpty { null }),
                     status = when (step.state) { ToolState.Running -> RunStatus.Running; ToolState.Failed -> RunStatus.Failed; ToolState.Done -> RunStatus.Done },
-                    task = description, startedAt = step.startedAt, finishedAt = step.finishedAt, error = step.error,
+                    task = description, startedAt = step.startedAt, finishedAt = step.finishedAt, error = step.error, output = step.output,
                 )
             }
         }
@@ -218,6 +235,15 @@ private object RunTreeBuilder {
             id = "root", name = rootName, status = if (live) RunStatus.Running else RunStatus.Done, task = "",
             startedAt = children.mapNotNull { it.startedAt }.minOrNull(), finishedAt = if (live) null else children.mapNotNull { it.finishedAt }.maxOrNull(), children = children,
         )
+    }
+
+    /** The session a task belongs to: a nested task is its parent child's. */
+    fun ownerOf(taskId: String, tasks: List<SessionTask>, rootSessionId: String): String? {
+        for (t in tasks) {
+            if (t.id == taskId) return rootSessionId
+            ownerOf(taskId, t.children, t.childSessionId ?: rootSessionId)?.let { return it }
+        }
+        return null
     }
 
     fun retryPrompt(n: RunNode): String {
@@ -264,6 +290,57 @@ private object FaceCache {
     }
 }
 
+/** The session's agents as the runtime reports them (iOS SessionTasksStore): the pill and the sheet read the same way. */
+internal class SessionTasksState(private val sessionId: String?, private val backend: ChatBackend?) {
+    var tasks by mutableStateOf<List<SessionTask>>(emptyList()); private set
+    var loaded by mutableStateOf(sessionId == null || backend == null); private set
+    var loadError by mutableStateOf<String?>(null); private set
+    var actionError by mutableStateOf<String?>(null); private set
+    var busy by mutableStateOf(setOf<String>()); private set
+
+    suspend fun refresh() {
+        val sid = sessionId ?: return
+        val b = backend ?: return
+        when (val r = b.sessionTasks(sid)) {
+            is ApiResult.Ok -> { tasks = ((r.value as? JsonArray) ?: ((r.value as? JsonObject)?.get("tasks") as? JsonArray))?.mapNotNull { (it as? JsonObject)?.let(SessionTask::from) }.orEmpty(); loadError = null }
+            else -> if (tasks.isEmpty()) loadError = "Couldn't load the agents' status."
+        }
+        loaded = true
+    }
+
+    /** Every 2 s while an agent runs, else every 15 s. Runs until cancelled. */
+    suspend fun poll() {
+        while (true) {
+            refresh()
+            delay(if (tasks.any { it.isLive || it.children.any { ch -> ch.isLive } }) 2_000 else 15_000)
+        }
+    }
+
+    private suspend fun send(action: String, taskId: String): Boolean {
+        val sid = sessionId ?: return false
+        val b = backend ?: return false
+        val seg = when (action) { "stop" -> "cancel"; "pause" -> "interrupt"; else -> "resume" }
+        val body = if (action == "pause") "{\"reason\":\"Paused from the Android app\"}" else "{}"
+        return b.backgroundTask(RunTreeBuilder.ownerOf(taskId, tasks, sid) ?: sid, taskId, seg, body) is ApiResult.Ok
+    }
+
+    suspend fun control(action: String, taskId: String) {
+        if (sessionId == null || backend == null || taskId in busy) return
+        busy = busy + taskId
+        try {
+            actionError = if (send(action, taskId)) null else "Couldn't $action the agent. Try again."
+            refresh()
+        } finally { busy = busy - taskId }
+    }
+
+    /** Stops these background agents; true when every one was stopped. */
+    suspend fun stopAll(taskIds: List<String>): Boolean {
+        val ok = taskIds.map { send("stop", it) }.all { it }
+        refresh()
+        return ok
+    }
+}
+
 /** A subagent's face (iOS SubagentFaceView): its office portrait, the working pose while it runs, initials until it loads. */
 @Composable
 fun SubagentFace(subagent: String?, name: String, running: Boolean, size: Dp = 30.dp) {
@@ -287,54 +364,20 @@ fun SubagentFace(subagent: String?, name: String, running: Boolean, size: Dp = 3
 fun AgentRunTreeSheet(steps: List<ToolCallRecord>, sessionId: String?, isStreaming: Boolean, backend: ChatBackend?, rootName: String = "Main agent", onRetry: ((String) -> Unit)? = null, onDismiss: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    var tasks by remember { mutableStateOf<List<SessionTask>>(emptyList()) }
-    var loaded by remember { mutableStateOf(sessionId == null || backend == null) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(setOf<String>()) }
+    val state = remember(sessionId, backend) { SessionTasksState(sessionId, backend) }
+    val tasks = state.tasks
+    val busy = state.busy
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    suspend fun refresh() {
-        val sid = sessionId ?: return
-        val b = backend ?: return
-        when (val r = b.sessionTasks(sid)) {
-            is ApiResult.Ok -> { tasks = ((r.value as? JsonArray) ?: ((r.value as? JsonObject)?.get("tasks") as? JsonArray))?.mapNotNull { (it as? JsonObject)?.let(SessionTask::from) }.orEmpty(); loadError = null }
-            else -> if (tasks.isEmpty()) loadError = "Couldn't load the agents' status."
-        }
-        loaded = true
-    }
-    LaunchedEffect(sessionId) {
-        while (true) {
-            refresh()
-            val live = tasks.any { it.isLive || it.children.any { ch -> ch.isLive } }
-            delay(if (live) 2_000 else 15_000)
-        }
-    }
+    LaunchedEffect(state) { state.poll() }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
 
-    fun controlTask(action: String, id: String?) {
-        val sid = sessionId ?: return
-        val b = backend ?: return
-        val taskId = id ?: return
-        if (taskId in busy) return
-        busy = busy + taskId
-        scope.launch {
-            val seg = when (action) { "stop" -> "cancel"; "pause" -> "interrupt"; else -> "resume" }
-            val body = when (action) { "pause" -> "{\"reason\":\"Paused from the Android app\"}"; else -> "{}" }
-            actionError = when (b.backgroundTask(sid, taskId, seg, body)) {
-                is ApiResult.Ok -> null
-                else -> "Couldn't ${if (action == "stop") "stop" else action} the agent. Try again."
-            }
-            refresh()
-            busy = busy - taskId
-        }
-    }
+    fun controlTask(action: String, id: String?) { if (id != null) scope.launch { state.control(action, id) } }
 
     fun control(action: String, node: RunNode) = controlTask(action, node.taskId)
 
     val tree = RunTreeBuilder.tree(rootName, steps, tasks)
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = c.bgPrimary, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = c.bgPrimary, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().testTag("agentRunTree")) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Agents", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -364,15 +407,15 @@ fun AgentRunTreeSheet(steps: List<ToolCallRecord>, sessionId: String?, isStreami
                 Text(parts.joinToString(" · "), color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("agentRunTreeTotals"))
                 if (tree.children.isEmpty()) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!loaded) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = c.textSecondary); Text("Loading agents…", color = c.textSecondary, fontSize = 14.sp) }
+                        if (!state.loaded) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = c.textSecondary); Text("Loading agents…", color = c.textSecondary, fontSize = 14.sp) }
                         else com.allternit.core.design.InlineEmpty(if (isStreaming) "No agents started yet." else "This reply didn't hand work to other agents.", art = com.allternit.core.design.EmptyArtKind.Gizzi)
                     }
                 } else {
                     RunCard(tree, true, now, null, null, false, null)
                     tree.children.forEach { RunBranch(it, now, onRetry?.let { r -> { n: RunNode -> r(RunTreeBuilder.retryPrompt(n)); onDismiss() } }, if (sessionId != null) ::control else null, busy) }
                 }
-                actionError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp) }
-                if (tree.children.isEmpty()) loadError?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
+                state.actionError?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp) }
+                if (tree.children.isEmpty()) state.loadError?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
             }
         }
     }

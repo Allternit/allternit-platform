@@ -207,6 +207,10 @@ fun ChatScreen(
             onOpenArtifact = callbacks.onOpenArtifact,
             onOpenConnections = callbacks.onOpenConnections,
             onOpenSession = { sid -> viewModel.loadSession(sid) },
+            onSendPrompt = { text ->
+                val (model, effort) = callbacks.currentModel()
+                viewModel.send(ChatSendRequest(text, runtimeModelId = model, effort = effort))
+            },
         )
     }
 
