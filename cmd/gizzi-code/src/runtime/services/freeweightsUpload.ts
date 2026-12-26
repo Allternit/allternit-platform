@@ -4,7 +4,8 @@
 // freeweights.write scope. Caps are read from GET /api/fw/v1/limits, never written here.
 import * as fs from "fs"
 import * as path from "path"
-import { createHash } from "crypto"
+import { createHash, randomUUID } from "crypto"
+import { homedir } from "os"
 
 export const FREEWEIGHTS_ORIGIN = process.env.FREEWEIGHTS_ORIGIN?.replace(/\/+$/, "") || "https://freeweights.allternit.com"
 
@@ -240,15 +241,21 @@ export async function publishModel(dir: string, repoId: string, opts: PublishOpt
       const c = Number(obj.error.code)
       throw new FreeweightsError(c === 507 ? "Your Freeweights storage limit is reached. Delete a repo or see `gizzi usage`." : `${x.path}: ${obj.error.message ?? "refused"}`, c)
     }
-    const up = obj?.actions?.upload
+    if (obj?.oid !== oid || obj.size !== x.size || (!obj.actions?.upload && obj.authenticated !== true)) {
+      throw new FreeweightsError("The hub did not confirm the requested object.")
+    }
+    const up = obj.actions?.upload
     if (up) {
       log(`Uploading ${x.path} (${(x.size / 1e6).toFixed(1)} MB)`)
-      await putObject(f, x.abs, x.size, up, auth)
+      await putObject(f, x.abs, x.size, oid, up)
       const ver = obj.actions.verify
       if (ver?.href) {
+        if (new URL(ver.href).origin !== new URL(FREEWEIGHTS_ORIGIN).origin) {
+          throw new FreeweightsError("Unexpected verification origin.")
+        }
         const v = await f(ver.href, {
           method: "POST",
-          headers: { ...auth, ...(ver.header ?? {}), "Content-Type": "application/vnd.git-lfs+json" },
+          headers: { ...(ver.header ?? {}), "Content-Type": "application/vnd.git-lfs+json" },
           body: JSON.stringify({ oid, size: x.size }),
         })
         if (!v.ok) await fail(v, `Verifying ${x.path}`)
@@ -286,16 +293,27 @@ async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
   throw last
 }
 
+// Match fw upload. A refreshed signed URL keeps its reservation path.
+export function uploadCheckpoint(href: string, oid: string, size: number, chunkSize: number) {
+  const url = new URL(href)
+  if (url.origin !== new URL(FREEWEIGHTS_ORIGIN).origin || !/^\/api\/fw\/v1\/lfs\/up_[0-9A-Z]+\/complete$/.test(url.pathname)) {
+    throw new FreeweightsError("Invalid multipart reservation.")
+  }
+  const identity = JSON.stringify([FREEWEIGHTS_ORIGIN, url.pathname, oid, size, chunkSize])
+  const folder = process.env.FW_TOKEN_FILE ? path.dirname(path.resolve(process.env.FW_TOKEN_FILE)) : path.join(homedir(), ".config", "freeweights")
+  return path.join(folder, "upload-parts", createHash("sha256").update(identity).digest("hex") + ".json")
+}
+
 async function putObject(
   f: typeof fetch,
   file: string,
   size: number,
+  oid: string,
   up: { href: string; header?: Record<string, string> },
-  auth: Record<string, string>,
 ) {
   const header = up.header ?? {}
   const chunkSize = Number(header.chunk_size)
-  if (!chunkSize) {
+  if (header.chunk_size === undefined) {
     // basic: presigned PUT, no Authorization header
     await withRetry(async () => {
       const r = await f(up.href, { method: "PUT", headers: { "Content-Length": String(size) }, body: Bun.file(file) })
@@ -304,9 +322,26 @@ async function putObject(
     return
   }
   const parts: { partNumber: number; etag: string }[] = []
-  const keys = Object.keys(header).filter((k) => /^\d+$/.test(k)).sort()
+  const keys = Object.keys(header).filter((k) => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b))
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || !keys.length ||
+      keys.length !== Math.ceil(size / chunkSize) || keys.some((k, i) => Number(k) !== i + 1)) {
+    throw new FreeweightsError("Incomplete multipart instructions.")
+  }
+  const checkpoint = uploadCheckpoint(up.href, oid, size, chunkSize)
+  fs.mkdirSync(path.dirname(checkpoint), { recursive: true, mode: 0o700 })
+  let saved: Record<string, string> = {}
+  try {
+    const data = JSON.parse(fs.readFileSync(checkpoint, "utf8"))
+    if (data && typeof data === "object" && !Array.isArray(data)) saved = data
+  } catch (err) {
+    if (!(err instanceof SyntaxError) && (err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+  }
   for (const k of keys) {
     const n = Number(k)
+    if (typeof saved[n] === "string" && saved[n].trim()) {
+      parts.push({ partNumber: n, etag: saved[n] })
+      continue
+    }
     const start = (n - 1) * chunkSize
     const end = Math.min(size, start + chunkSize)
     const etag = await withRetry(async () => {
@@ -317,12 +352,25 @@ async function putObject(
       return e
     })
     parts.push({ partNumber: n, etag })
+    saved[n] = etag
+    const temp = checkpoint + "." + randomUUID()
+    try {
+      fs.writeFileSync(temp, JSON.stringify(saved), { flag: "wx", mode: 0o600 })
+      fs.renameSync(temp, checkpoint)
+    } finally {
+      fs.rmSync(temp, { force: true })
+    }
+  }
+  if ((await sha256File(file)) !== oid) {
+    fs.rmSync(checkpoint, { force: true })
+    throw new FreeweightsError("File changed during upload. Retry with the updated file.")
   }
   const done = await f(up.href, {
     method: "POST",
-    headers: { ...auth, "Content-Type": "application/vnd.git-lfs+json" },
-    body: JSON.stringify({ oid: await sha256File(file), parts }),
+    headers: { "Content-Type": "application/vnd.git-lfs+json" },
+    body: JSON.stringify({ oid, parts }),
   })
+  if (done.ok || [400, 404, 422].includes(done.status)) fs.rmSync(checkpoint, { force: true })
   if (!done.ok) await fail(done, "Finishing the upload")
 }
 

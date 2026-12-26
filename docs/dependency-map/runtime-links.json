@@ -2053,7 +2053,7 @@
     {
       "source": "allternit/cmd/allternit-api",
       "target": "allternit/services/model-training",
-      "kind": "engine source pin: the three third-party Studio engines (Axolotl, LLaMA-Factory, torchtune) install from Allternit/studio-engines at commit e520474 (Apache-2.0), pinned by STUDIO_ENGINES_SHA in engines.rs and documented in surfaces/docs/api/studio.mdx; no AGPL/LGPL engine (Unsloth removed 2026-11-15)",
+      "kind": "engine source pin: the three third-party Studio engines (Axolotl, LLaMA-Factory, torchtune) install from Allternit/studio-engines at commit 6f653b5 (Apache-2.0), pinned by STUDIO_ENGINES_SHA in engines.rs and documented in surfaces/docs/api/studio.mdx; no AGPL/LGPL engine (Unsloth removed 2026-11-15)",
       "evidence": [
         "allternit/surfaces/docs/api/studio.mdx",
         "allternit/cmd/allternit-api/src/studio/engines.rs"
