@@ -1230,7 +1230,7 @@ struct ACIConsoleSection: View {
             guard readsSavedServers else { return }
             saved = await SSHConnectionsClient().savedServers().map(ACISavedServers.row)
         }
-        .sheet(item: $selected) { ACIConsoleDetailView(computer: $0) }
+        .sheet(item: $selected) { ACIConsoleDetailView(computer: $0, onListChanged: { Task { await load() } }) }
     }
 
     @ViewBuilder
@@ -1355,8 +1355,8 @@ struct ACIConsoleSection: View {
     }
 
     private func load() async {
-        // A re-read after a save keeps the list on screen instead of flashing the loading line.
-        if case .ready = phase, reloadKey > 0 {} else { phase = .loading }
+        // A re-read keeps the list on screen instead of flashing the loading line.
+        if case .ready = phase {} else { phase = .loading }
         do {
             phase = .ready(try await ACIComputersClient.shared.listConsole())
         } catch ACIComputersClient.Failure.notAvailable {
@@ -1372,7 +1372,7 @@ struct ACIConsoleSection: View {
 /// One computer's detail: Overview, Services (+ live logs), Usage, Ports,
 /// Access, Backups, Health (approve a fix) and Settings.
 /// Reads `GET /api/v1/computers/:id/host/*` and `/metrics` through the
-/// cloud relay. Changes (a Health fix, restore, restart, move, rebuild,
+/// cloud relay. Changes (a Health fix, restore, restart, move, erase,
 /// SSH keys, rename, unpair) always ask first. A 409 means the computer is
 /// asleep, so the last sample shows with "Asleep, not woken" and nothing
 /// is retried; 404/501 shows "not available". Live logs run only while
@@ -1381,9 +1381,11 @@ struct ACIConsoleDetailView: View {
     /// The row with any whole-disk change the Settings switch made, so Files updates at once.
     @State private var computer: ACIComputersClient.ConsoleComputer
     @Environment(\.dismiss) private var dismiss
+    private let onListChanged: () -> Void
 
-    init(computer: ACIComputersClient.ConsoleComputer) {
+    init(computer: ACIComputersClient.ConsoleComputer, onListChanged: @escaping () -> Void = {}) {
         _computer = State(initialValue: computer)
+        self.onListChanged = onListChanged
     }
 
     private enum Section: String, CaseIterable, Identifiable {
@@ -1475,7 +1477,8 @@ struct ACIConsoleDetailView: View {
                         case .backups: ACIConsoleBackupsTab(computer: computer)
                         case .health: ACIConsoleHealthTab(computer: computer)
                         case .settings:
-                            ACIConsoleSettingsTab(computer: computer, onWholeDisk: { computer.wholeDisk = $0 })
+                            ACIConsoleSettingsTab(computer: computer, onWholeDisk: { computer.wholeDisk = $0 },
+                                                  openFiles: { section = .files }, onListChanged: onListChanged)
                         }
                     }
                     .padding(16)
@@ -1875,10 +1878,10 @@ private func consoleWhen(_ raw: String) -> String {
     return date.formatted(date: .abbreviated, time: .shortened)
 }
 
-/// Newest backup newer than 24 hours, or nil.
+/// Newest backup newer than 48 hours (the server's own limit), or nil.
 private func consoleFreshBackup(_ backups: [ACIComputersClient.CloudBackup]) -> ACIComputersClient.CloudBackup? {
     backups.compactMap { b in ACIDates.parse(b.createdAt).map { (b, $0) } }
-        .filter { Date().timeIntervalSince($0.1) < 24 * 3600 }
+        .filter { Date().timeIntervalSince($0.1) < 48 * 3600 }
         .max { $0.1 < $1.1 }?.0
 }
 
@@ -2272,7 +2275,7 @@ struct ACIConsoleFixSheet: View {
                     Label("Backup from \(consoleAgo(fresh.createdAt)). A change record is written too.", systemImage: "checkmark.circle")
                         .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
                 } else {
-                    Label("No backup newer than 24 hours. You can still approve, but this change could not be rolled back from a backup.",
+                    Label("No backup newer than 48 hours. You can still approve, but this change could not be rolled back from a backup.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 13)).foregroundColor(Theme.statusWarning)
                 }
@@ -2344,6 +2347,9 @@ struct ACIConsoleFixSheet: View {
 private struct ACIConsoleSettingsTab: View {
     let computer: ACIComputersClient.ConsoleComputer
     var onWholeDisk: (ACIComputersClient.WholeDisk) -> Void = { _ in }
+    var openFiles: () -> Void = {}
+    /// The computer's row changed (or its id did): re-read the list behind this page.
+    var onListChanged: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var askingWholeDisk = false
     @State private var message: String? = nil
@@ -2355,7 +2361,6 @@ private struct ACIConsoleSettingsTab: View {
     private static func cityName(_ code: String) -> String { locations.first { $0.0 == code }?.1 ?? code }
     @State private var location = ""
     @State private var confirmRestart = false
-    @State private var backups: ACIConsoleLoad<[ACIComputersClient.CloudBackup]> = .loading
 
     // paired
     @State private var name = ""
@@ -2443,16 +2448,6 @@ private struct ACIConsoleSettingsTab: View {
         }
 
         consoleCard {
-            Text("Rebuild").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            Text("Rebuild erases the disk and sets the computer up again from the Ubuntu image, in the same location. Files you pinned on a device stay there.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-            rebuildGate
-        }
-        .task {
-            backups = await .run { try await ACIComputersClient.shared.cloudBackups(id: computer.id) }
-        }
-
-        consoleCard {
             Text("Coming soon").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             ForEach(["Resize", "Grow disk", "Clone"], id: \.self) { item in
                 HStack {
@@ -2466,32 +2461,8 @@ private struct ACIConsoleSettingsTab: View {
             }
             Text("Prices show before you confirm, once they are set.").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
         }
-    }
 
-    @ViewBuilder private var rebuildGate: some View {
-        switch backups {
-        case .loading:
-            Text("Checking backups…").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-        case .ready(let list):
-            if let fresh = consoleFreshBackup(list) {
-                Label("Backup from \(consoleAgo(fresh.createdAt)).", systemImage: "checkmark.circle")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                ACIHoldButton(title: "Hold to rebuild", danger: true, disabled: busy) {
-                    Task { await perform("Rebuilding. This takes a few minutes.") { try await ACIComputersClient.shared.rebuildCloud(id: computer.id) } }
-                }
-            } else {
-                Label("Rebuild is held. There is no backup newer than 24 hours, and a rebuild erases the only copy of the disk.",
-                      systemImage: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(Theme.statusWarning)
-                ACIHoldButton(title: "Hold to rebuild", danger: true, disabled: true) {}
-            }
-        case .asleep:
-            Text("Asleep, not woken. Rebuild is held until the backup check can run.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-            ACIHoldButton(title: "Hold to rebuild", danger: true, disabled: true) {}
-        case .unavailable:
-            Text("Rebuild isn't available for this computer yet.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-        case .failed(let m):
-            Text("\(m) Rebuild is held until the backup check works.").font(.system(size: 13)).foregroundColor(Theme.statusWarning)
-        }
+        ACIStartOverCard(computer: computer, openFiles: openFiles, onChanged: onListChanged)
     }
 
     private var currentLocation: String? {
@@ -2529,5 +2500,241 @@ private struct ACIConsoleSettingsTab: View {
         busy = true; defer { busy = false }
         do { try await work(); message = success; isError = false }
         catch { message = consoleFailureText(error); isError = true }
+    }
+}
+
+// MARK: Start over
+
+/// Erase a cloud computer and get a fresh one (platform #4025; web StartOverCard.tsx). It lives in
+/// the computer's Settings, never in Health.
+///
+/// The server decides everything: whether an erase may run, the plain reason when not, and the name
+/// to type. After a lost or unclear answer the card reads the state again and never sends by itself.
+struct ACIStartOverCard: View {
+    let computer: ACIComputersClient.ConsoleComputer
+    let openFiles: () -> Void
+    let onChanged: () -> Void
+
+    private struct Answer: Equatable { let text: String; var code: String? = nil; var isUnclear = false; var isGone = false }
+
+    @ObservedObject private var drive = FilesDrive.shared
+    @State private var check: ACIComputersClient.EraseCheck? = nil
+    @State private var readError: ACIComputersClient.EraseFailure? = nil
+    @State private var reading = false
+    @State private var sending = false
+    /// 202: erased, and the new computer is starting.
+    @State private var done = false
+    /// What the last erase said when it didn't go through.
+    @State private var answer: Answer? = nil
+    @State private var typed = ""
+    @State private var isStarting = false
+
+    private static let gone = "This computer's entry has changed, so your list was reloaded. Open the computer from the list again."
+    private var finishing: Bool { check?.unfinished == true }
+    private var running: Bool { done || check?.code == "erase_running" }
+    private var isHidden: Bool { answer == nil && (check?.code == "not_supported" || readError == .unavailable) }
+
+    var body: some View {
+        Group {
+            if !isHidden {
+                consoleCard {
+                    Text(finishing ? "Finish the erase" : "Start over").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                    if !finishing && !running && answer?.isGone != true && readError != .gone {
+                        secondary("Erase deletes every file and sign-in on this computer, then starts a fresh one with the same size and city.")
+                    }
+                    content
+                }
+            }
+        }
+        .task {
+            if let sent = ACIEraseRunner.shared.current(computer.id) { await follow(sent) } else { await load() }
+        }
+        .task(id: running && !sending) {
+            guard running, !sending else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                if !Task.isCancelled { await load() }
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if sending {
+            progress(finishing ? "Starting the new computer…" : "Erasing…", "This can take a minute. It keeps going if you leave this page.")
+        } else if answer?.isGone == true || readError == .gone {
+            secondary(Self.gone)
+        } else if running {
+            if !done, let answer, answer.code == "erase_unknown" {
+                warning(answer.text)
+            } else {
+                progress(done ? "Erased. The new computer is starting. This takes a few minutes." : check?.reason ?? "This computer is being erased. Its new one takes a few minutes to start.")
+            }
+            checkAgain
+        } else if let check, !(answer?.isUnclear == true && check.allowed) {
+            form(check)
+        } else if check == nil && readError == nil && answer == nil {
+            secondary("Checking…")
+        } else {
+            secondary(answer?.text ?? readErrorText)
+            checkAgain
+        }
+    }
+
+    @ViewBuilder private func form(_ check: ACIComputersClient.EraseCheck) -> some View {
+        let matches = ACIComputersClient.eraseNameMatches(typed, check.name)
+        if finishing {
+            warning((answer?.code == "erase_unfinished" ? answer?.text : nil)
+                    ?? "This computer was erased and its files are gone, but its new one didn't start.",
+                    "Finishing only starts the new computer. Nothing more is deleted.")
+        } else {
+            let hasFiles = drive.hasFiles(computer.relayId)
+            warning("This can't be undone. Download what you need first.",
+                    (hasFiles ? "In Files, open a file, then share it somewhere safe." : "Open this computer and save your files somewhere else.")
+                    + " Its backups can't be used after an erase.")
+            if hasFiles { ACIPillButton(title: "Open Files", action: openFiles) }
+            if let last = check.lastBackupAt {
+                secondary("Last backup: \(consoleWhen(last)) (\(consoleAgo(last))).")
+            } else if check.code == "no_recent_backup" {
+                secondary("Last backup: none yet.")
+            }
+        }
+        if let answer, answer.code != "erase_unfinished", answer.text != check.reason {
+            Text(answer.text).font(.system(size: 13)).foregroundColor(Theme.statusError)
+        }
+        if check.allowed {
+            (Text("Type ") + Text(verbatim: check.name).bold() + Text(finishing ? " to finish" : " to erase it"))
+                .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
+            TextField("Computer name", text: $typed)
+                .font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(Color("BgPrimary"), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
+                .accessibilityLabel("Type \(check.name)")
+            if !matches, !typed.isEmpty, typed.trimmingCharacters(in: .whitespaces).count >= check.name.trimmingCharacters(in: .whitespaces).count {
+                Text("That isn't the name. Capitals count.").font(.system(size: 12)).foregroundColor(Theme.statusError)
+            }
+        } else {
+            Text(check.reason ?? "This computer can't be erased right now.").font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
+        }
+        ACIHoldButton(title: finishing ? "Hold to finish" : "Hold to erase", danger: !finishing, disabled: !check.allowed || !matches) {
+            // A hold that lands after the state changed must not send.
+            guard !sending, self.check == check else { return }
+            let sent = ACIEraseRunner.shared.erase(id: computer.id, name: check.name)
+            Task { await follow(sent) }
+        }
+        if !check.allowed { checkAgain }
+    }
+
+    // MARK: Pieces
+
+    private var checkAgain: some View {
+        ACIPillButton(title: reading ? "Checking…" : "Check again") {
+            answer = nil
+            Task { await load() }
+        }
+        .disabled(reading)
+    }
+
+    private var readErrorText: String {
+        switch readError {
+        case .signedOut: return "You're signed out. Sign in to Allternit, then check again."
+        case .refused(_, let message): return message
+        default: return "Couldn't reach Allternit. Check your connection, then check again."
+        }
+    }
+
+    private func secondary(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func progress(_ title: String, _ detail: String? = nil) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                if let detail { secondary(detail) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func warning(_ title: String, _ detail: String? = nil) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(Theme.statusWarning)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail { secondary(detail) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: State
+
+    /// Reads the server's state. True when it answered.
+    @discardableResult
+    private func load() async -> Bool {
+        reading = true
+        let result = await ACIComputersClient.shared.eraseCheck(id: computer.id)
+        guard !Task.isCancelled else { return false }
+        reading = false
+        switch result {
+        case .failure(let failure):
+            readError = failure
+            // A failed read keeps "being erased" on screen; anything else must not leave an old "allowed" behind.
+            if check?.code != "erase_running" { check = nil }
+            if failure == .gone { onChanged() }
+            return false
+        case .success(let next):
+            readError = nil
+            check = next
+            if next.code == "erase_running" { isStarting = true }
+            // While the new computer starts, the server answers one of these.
+            if next.code == "erase_running" || next.code == "busy" { return true }
+            if isStarting {
+                isStarting = false
+                done = false
+                answer = nil
+                onChanged()
+            }
+            return true
+        }
+    }
+
+    /// Follows one sent erase to its end: the one just started, or one a closed card left running.
+    private func follow(_ sent: ACIEraseRunner.Sent) async {
+        sending = true
+        answer = nil
+        let result = await sent.value
+        typed = ""
+        switch result {
+        case .success:
+            isStarting = true
+            check = nil
+            done = true
+            sending = false
+            onChanged()
+            await load()
+            return
+        case .failure(.gone):
+            answer = Answer(text: Self.gone, isGone: true)
+            sending = false
+            onChanged()
+            return
+        case .failure(.signedOut):
+            answer = Answer(text: "You're signed out. Sign in to Allternit, then try again. Nothing was erased.")
+        case .failure(.unavailable):
+            answer = Answer(text: "Erasing isn't available on your account yet. Nothing was erased.")
+        case .failure(.refused(let code, let message)):
+            answer = Answer(text: message, code: code)
+        case .failure(.unclear):
+            answer = Answer(text: "We lost the connection before Allternit answered. The erase may have started. Check again to see where it is.", isUnclear: true)
+        }
+        let read = await load()
+        sending = false
+        // Offline, a list reload would replace the list with its own error.
+        if read { onChanged() }
     }
 }
