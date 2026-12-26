@@ -95,6 +95,8 @@ struct DevicePairingView: View {
             approveSection
             devicesSection
         }
+        // Labels and notes sit close to what they describe; rows you tap set their own height.
+        .environment(\.defaultMinListRowHeight, 1)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color("BgPrimary"))
@@ -120,6 +122,7 @@ struct DevicePairingView: View {
         Text(text)
             .font(.subheadline.weight(.semibold))
             .foregroundColor(Color("TextSecondary"))
+            .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 2, trailing: 16))
             .listRowSeparator(.hidden)
             .accessibilityAddTraits(.isHeader)
     }

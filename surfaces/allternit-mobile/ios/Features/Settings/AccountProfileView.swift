@@ -80,6 +80,7 @@ struct AccountProfileView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                .tint(Color("TextPrimary"))
             }
             .task { await statusModel.load() }
         }
@@ -93,6 +94,7 @@ struct AccountProfileView: View {
                 Button(role: .destructive, action: { Task { await signOut() } }) {
                     Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
                         .font(.subheadline)
+                        .foregroundColor(Theme.statusError)
                 }
                 Button(action: { isDeletePresented = true }) {
                     Label("Delete account", systemImage: "person.crop.circle.badge.xmark")
@@ -127,14 +129,17 @@ struct AccountProfileView: View {
                 .scaleEffect(reduced ? 1 : 1 - 0.7 * collapse, anchor: .bottom)
                 .opacity(Double(1 - min(1, max(0, (collapse - 0.35) / 0.4))))
                 .padding(.bottom, 8)
-            Text(authManager.fullName ?? authManager.displayName)
-                .font(.title3.weight(.semibold))
-                .foregroundColor(Color("TextPrimary"))
-                .multilineTextAlignment(.center)
-            Text(accountLine)
-                .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
-                .multilineTextAlignment(.center)
+            // Gone before the bar's name comes in, so the name never shows twice.
+            Group {
+                Text(authManager.fullName ?? authManager.displayName)
+                    .font(.title3.weight(.semibold))
+                    .foregroundColor(Color("TextPrimary"))
+                Text(accountLine)
+                    .font(.subheadline)
+                    .foregroundColor(Color("TextSecondary"))
+            }
+            .multilineTextAlignment(.center)
+            .opacity(Double(1 - min(1, max(0, (collapse - 0.45) / 0.25))))
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
@@ -178,6 +183,9 @@ struct AccountProfileView: View {
             Text("Accounts")
         } footer: {
             Text("Bots, chats and billing follow the active account.")
+                .font(.footnote)
+                .foregroundColor(Color("TextSecondary"))
+                .listRowSeparator(.hidden)
         }
     }
 
