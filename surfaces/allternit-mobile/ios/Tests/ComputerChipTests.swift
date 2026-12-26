@@ -192,6 +192,42 @@ final class ComputerScreenRoutingTests: XCTestCase {
 }
 
 final class ComputerScreenInteractionTests: XCTestCase {
+    func testRecoveryAllowsOnlyTransientControlChecks() {
+        for error in [URLError(.networkConnectionLost), URLError(.timedOut)] {
+            XCTAssertTrue(ScreenControlRecovery.isTransient(error))
+            XCTAssertTrue(ScreenControlRecovery.isTransient(APIError.transport(error)))
+        }
+        XCTAssertTrue(ScreenControlRecovery.isTransient(RuntimeRelayError.unreachable))
+        XCTAssertTrue(ScreenControlRecovery.isTransient(APIError.httpError(statusCode: 503, message: nil)))
+        for status in [401, 403, 404, 409, 429] {
+            XCTAssertFalse(ScreenControlRecovery.isTransient(APIError.httpError(statusCode: status, message: nil)))
+        }
+        XCTAssertFalse(ScreenControlRecovery.isTransient(URLError(.cancelled)))
+        XCTAssertFalse(ScreenControlRecovery.isTransient(URLError(.serverCertificateUntrusted)))
+        XCTAssertFalse(ScreenControlRecovery.isTransient(CancellationError()))
+        XCTAssertFalse(ScreenControlRecovery.isTransient(RuntimeRelayError.noComputer))
+    }
+
+    func testRecoveryRequiresTheSameUserDeviceComputerAndAcquisition() {
+        func lease(_ id: String = "mac", kind: String = "user", user: String = "owner",
+                   device: String = "phone", acquired: String? = "first") -> ComputerControlLease {
+            .init(computerId: id, holder: .init(kind: kind, id: user, label: nil, deviceId: device),
+                  expiresAt: nil, acquiredAt: acquired)
+        }
+        func matches(_ current: ComputerControlLease?) -> Bool {
+            ScreenControlRecovery.matches(current, previous: lease(), computer: "mac",
+                                          device: "phone", acquisition: "first")
+        }
+        XCTAssertTrue(matches(lease()))
+        XCTAssertFalse(matches(nil))
+        for changed in [lease("other"), lease(kind: "agent"), lease(user: "other"),
+                        lease(device: "other"), lease(acquired: "second"), lease(acquired: nil)] {
+            XCTAssertFalse(matches(changed))
+        }
+        XCTAssertFalse(ScreenControlRecovery.matches(lease(), previous: nil, computer: "mac",
+                                                     device: "phone", acquisition: "first"))
+    }
+
     private let desktop = CGSize(width: 1920, height: 1080)
 
     func testFitPreservesAspectAndIgnoresLetterboxTaps() throws {

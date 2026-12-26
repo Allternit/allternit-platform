@@ -76,6 +76,32 @@ struct ComputerRowLabel: View {
     }
 }
 
+enum ScreenControlRecovery {
+    static func isTransient(_ error: Error) -> Bool {
+        if let api = error as? APIError {
+            switch api {
+            case .transport(let cause): return isTransient(cause)
+            case .httpError(let status, _): return [408, 502, 503, 504].contains(status)
+            default: return false
+            }
+        }
+        if let relay = error as? RuntimeRelayError { return relay == .unreachable }
+        guard let network = error as? URLError else { return false }
+        return [.timedOut, .networkConnectionLost, .cannotConnectToHost,
+                .notConnectedToInternet, .dnsLookupFailed].contains(network.code)
+    }
+
+    static func matches(_ current: ComputerControlLease?, previous: ComputerControlLease?,
+                        computer: String, device: String, acquisition: String?) -> Bool {
+        guard let current, let previous, let acquisition, !acquisition.isEmpty else { return false }
+        return [previous, current].allSatisfy {
+            $0.computerId == computer && $0.acquiredAt == acquisition &&
+            $0.holder.kind == "user" && $0.holder.deviceId == device &&
+            $0.holder.id == previous.holder.id
+        }
+    }
+}
+
 struct ComputerDriveView: View {
     let computer: ComputerRecord
 
@@ -104,6 +130,7 @@ struct ComputerDriveView: View {
     @State private var acquisition: String?
     @State private var guardedRelease = false
     @State private var backgrounded = false
+    @State private var recoveryUsed = false
     @State private var nextRenewal = Date.distantPast
 
     private var portraitPhone: Bool {
@@ -117,8 +144,8 @@ struct ComputerDriveView: View {
     }
 
     private var holdsControl: Bool {
-        acquisition != nil && lease?.acquiredAt == acquisition &&
-            lease?.holder.kind == "user" && lease?.holder.deviceId == BotModeClient.deviceId
+        ScreenControlRecovery.matches(lease, previous: lease, computer: computer.id,
+                                      device: BotModeClient.deviceId, acquisition: acquisition)
     }
 
     var body: some View {
@@ -236,7 +263,7 @@ struct ComputerDriveView: View {
         lease = nil
     }
 
-    private enum Intent { case watch, start, take, release }
+    private enum Intent { case watch, start, take, release, verify }
 
     private func begin(_ intent: Intent) {
         guard !backgrounded, !isBusy, running || intent == .start else { return }
@@ -245,7 +272,10 @@ struct ComputerDriveView: View {
         error = nil
         isBusy = true
         let releasing = guardedRelease ? acquisition : nil
-        if intent == .release {
+        if intent != .verify { recoveryUsed = false }
+        let previous = lease
+        let priorAcquisition = acquisition
+        if intent == .release || intent == .verify {
             // Revoke input synchronously. Move the in-memory sign-in to an
             // unstarted watcher before stop() clears the previous session.
             acquisition = nil
@@ -273,6 +303,23 @@ struct ComputerDriveView: View {
                 }
                 let client = try await target.boundClient()
                 switch intent {
+                case .verify:
+                    // Only read the holder. Never re-take control or replay an input.
+                    let state = try await client.controlState(computerId: computer.id)
+                    try target.checkSelection()
+                    guard epoch == ticket, !Task.isCancelled else { return }
+                    lease = state.control
+                    guard ScreenControlRecovery.matches(state.control, previous: previous,
+                            computer: computer.id, device: BotModeClient.deviceId,
+                            acquisition: priorAcquisition) else {
+                        screen?.start()
+                        error = "Control changed. You’re watching."
+                        return
+                    }
+                    guardedRelease = state.guarded_release == true
+                    acquisition = priorAcquisition
+                    try openStream()
+                    return
                 case .start:
                     try await client.startComputer(id: computer.id)
                     try target.checkSelection()
@@ -302,6 +349,17 @@ struct ComputerDriveView: View {
                 try openStream()
             } catch {
                 guard epoch == ticket, !Task.isCancelled else { return }
+                if intent == .verify {
+                    acquisition = nil
+                    guard let selection, (try? selection.checkSelection()) != nil else {
+                        closeViewer()
+                        self.error = "Account or computer changed. Reopen Computers."
+                        return
+                    }
+                    screen?.start()
+                    self.error = "Couldn’t confirm control. Watching only. Check the last action before taking control again."
+                    return
+                }
                 if intent == .release {
                     // The replacement is read-only even if the server did not acknowledge release.
                     screen?.start()
@@ -325,36 +383,52 @@ struct ComputerDriveView: View {
 
     private func observeControl() async {
         while !Task.isCancelled {
-            let ticket = epoch
             do {
                 try await Task.sleep(for: .seconds(5))
-                guard !isBusy, let selection, let stream = screen else { continue }
+            } catch { return }
+            let ticket = epoch
+            guard !isBusy, let selection, let stream = screen else { continue }
+            do {
                 let client = try await selection.boundClient()
                 let state = try await client.controlState(computerId: computer.id)
                 try selection.checkSelection()
                 guard epoch == ticket, !isBusy, screen === stream else { continue }
+                let previous = lease
                 lease = state.control
-                if acquisition != nil && !holdsControl {
+                if acquisition != nil && !ScreenControlRecovery.matches(
+                    state.control, previous: previous, computer: computer.id,
+                    device: BotModeClient.deviceId, acquisition: acquisition
+                ) {
                     acquisition = nil
                     try openStream()
                     error = "Control changed. You’re watching."
                 } else if state.guarded_renewal == true, holdsControl, let acquisition,
                           stream.frame != nil, Date() >= nextRenewal {
-                    nextRenewal = Date().addingTimeInterval(45)
                     try await client.takeControl(computerId: computer.id, renewing: acquisition)
+                    try selection.checkSelection()
+                    guard epoch == ticket, !isBusy, screen === stream else { continue }
+                    nextRenewal = Date().addingTimeInterval(45)
                 }
+                // Only a complete healthy poll replenishes the recovery budget.
+                if Date() < nextRenewal || state.guarded_renewal != true { recoveryUsed = false }
             } catch {
                 guard !Task.isCancelled else { return }
-                guard epoch == ticket, !isBusy, screen != nil else { continue }
-                if let selection, (try? selection.checkSelection()) == nil {
+                guard epoch == ticket, !isBusy, screen === stream else { continue }
+                if (try? selection.checkSelection()) == nil {
                     closeViewer()
                     self.error = "Account or computer changed. Reopen Computers."
+                } else if holdsControl && !recoveryUsed && ScreenControlRecovery.isTransient(error) {
+                    recoveryUsed = true
+                    begin(.verify)
                 } else if acquisition != nil {
                     acquisition = nil
-                    screen?.stop()
-                    screen = nil
-                    begin(.watch)
-                    self.error = "Couldn’t confirm control. Reconnecting in Watching."
+                    do {
+                        try openStream()
+                        self.error = "Couldn’t confirm control. Watching only. Check the last action before taking control again."
+                    } catch {
+                        closeViewer()
+                        self.error = FriendlyErrorMessage.from(error.localizedDescription)
+                    }
                 }
             }
         }
