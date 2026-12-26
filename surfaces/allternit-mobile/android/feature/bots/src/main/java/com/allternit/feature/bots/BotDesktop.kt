@@ -1,5 +1,7 @@
 package com.allternit.feature.bots
 
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +55,7 @@ import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.ChatBackend
 import kotlinx.coroutines.launch
 
 /** A bot's desktop sandbox (iOS BotDesktopStatus, `/api/v1/bots/:id/desktop`). */
@@ -151,7 +156,7 @@ object BotDesktopStore {
  * its live screen.
  */
 @Composable
-internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Boolean = false) {
+internal fun BotComputerScreen(bot: BotRecord, host: BotsHost, store: BotModeStore, nav: BotNavigator, embedded: Boolean = false) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val entry = BotDesktopStore.entries[bot.id]
@@ -238,7 +243,11 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
     if (embedded) Box(Modifier.fillMaxSize().testTag("botComputerScreen")) { body() } else BotScreen("Computer", nav, subtitle = bot.displayName, testTag = "botComputerScreen", dock = true, content = body)
     viewing?.let { status ->
         Dialog(onDismissRequest = { viewing = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            BotDesktopView(bot, status, onClose = { viewing = null })
+            BotDesktopView(
+                bot, status, host.backend, store,
+                onOpenChat = { sessionId -> viewing = null; nav.open(BotRoute.Chat(bot.id, sessionId)) },
+                onClose = { viewing = null },
+            )
         }
     }
     driving?.let { computer ->
@@ -252,15 +261,42 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
  * Full-screen native VNC viewer for a bot's desktop sandbox (iOS BotDesktopView): the RFB canvas,
  * Close, the connection line, the keyboard while you control, the control badge, and "Hand back to
  * bot" or the view-only banner. Input only leaves while the store says `human_controls`.
+ * Point freezes the picture to box a part of it (or take it whole) and ask about it ([PointAtScreen]).
  */
 @Composable
-internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, onClose: () -> Unit) {
+internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, backend: ChatBackend, store: BotModeStore, onOpenChat: (sessionId: String) -> Unit, onClose: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val session = remember(status.sandboxId) { RfbSession(status.wsUrl.orEmpty(), status.controlState == "human_controls") }
     val live = BotDesktopStore.entries[bot.id]?.status?.controlState ?: status.controlState
     session.allowsInput = live == "human_controls"
     var keyboard by remember { mutableStateOf(false) }
+    val resolver = LocalContext.current.contentResolver
+    // Derived, so a new frame doesn't redraw the whole viewer.
+    val canPoint by remember(session) { derivedStateOf { session.state == RfbSession.State.Live && session.frame != null } }
+    // Point and ask: the frozen picture being marked, what was marked, and the question about it.
+    var frozen by remember { mutableStateOf<Bitmap?>(null) }
+    var mark by remember { mutableStateOf<ScreenMark?>(null) }
+    var question by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var sendError by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var sentTo by remember { mutableStateOf<String?>(null) }
+    fun ask() {
+        val marked = mark ?: return
+        if (sending || question.isBlank()) return
+        sending = true
+        sendError = null
+        scope.launch {
+            when (val r = PointAtScreen.send(backend, resolver, store, bot, question, marked)) {
+                is BotsResult.Ok -> { mark = null; question = ""; note = "Sent to ${bot.displayName}."; sentTo = r.value }
+                is BotsResult.Failed -> sendError = r.message
+            }
+            sending = false
+        }
+    }
+    // Back leaves the marking first, then the viewer.
+    BackHandler(enabled = frozen != null || (mark != null && !sending)) { if (frozen != null) frozen = null else mark = null }
     DisposableEffect(session) {
         session.start()
         onDispose { session.dispose() }
@@ -281,7 +317,15 @@ internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, onClose: (
             onBack = onClose,
             dark = true,
             trailing = {
-                if (session.allowsInput) {
+                if (canPoint && frozen == null) {
+                    BarIcon(com.allternit.core.design.R.drawable.ph_selection, "Box a part of the screen and ask about it", "botDesktopPoint", enabled = !sending, tint = Color.White) {
+                        // Each frame is its own bitmap, so keeping this one freezes the picture. The bot keeps working.
+                        keyboard = false
+                        note = null
+                        frozen = session.frame
+                    }
+                }
+                if (session.allowsInput && frozen == null && mark == null) {
                     BarIcon(com.allternit.core.design.R.drawable.ph_keyboard, if (keyboard) "Hide keyboard" else "Show keyboard", "botDesktopKeyboard", tint = Color.White) { keyboard = !keyboard }
                 }
                 Text(
@@ -292,7 +336,9 @@ internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, onClose: (
         )
         Box(Modifier.weight(1f)) {
             RemoteScreenCanvas(session, keyboardVisible = keyboard, bottomOverlay = {
-                if (live == "human_controls") {
+                if (frozen != null) {
+                    // Covered by the frozen picture.
+                } else if (live == "human_controls") {
                     Row(
                         Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.18f))
                             .clickable { scope.launch { BotDesktopStore.handBack(bot.id) } }
@@ -312,6 +358,20 @@ internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, onClose: (
                     }
                 }
             })
+            // On top of the canvas, so no drag here pans, zooms or clicks on the computer.
+            frozen?.let { picture ->
+                MarkOverlay(
+                    picture,
+                    onMark = { mark = it; sendError = null; frozen = null },
+                    onError = { frozen = null; sentTo = null; note = "Couldn't take a picture of the screen. Try again." },
+                    onCancel = { frozen = null },
+                )
+            }
         }
+        val marked = mark
+        val line = note
+        if (frozen != null) Unit
+        else if (marked != null) PointAskBar(bot.displayName, marked, question, sending, sendError, onText = { question = it }, onRemove = { mark = null }, onSend = ::ask)
+        else if (line != null) PointNote(line, onOpenChat = sentTo?.let { id -> { onOpenChat(id) } }, onDismiss = { note = null })
     }
 }
