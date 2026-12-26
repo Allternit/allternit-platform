@@ -20,3 +20,24 @@ gizzi inbox deny <id>
 In Gizzi Code, `/inbox` does the same: arrow keys to choose, `a` to approve, `d` to deny.
 
 Approving needs your own signed-in session (`gizzi login`). An agent's shell is refused when it runs `gizzi inbox approve` or `gizzi inbox deny`, or posts to an inbox approve or deny address. See the [inbox tool](/tools/inbox).
+
+## What agents may do with your mail
+
+```bash
+gizzi mail
+gizzi mail access you@example.com read
+gizzi mail access you@example.com off --service gmail
+```
+
+`gizzi mail` (or `gizzi mail access`) lists each connected Gmail, Outlook, other mail and Google Calendar account with its level. `--json` prints the list.
+
+| Level | Agents can |
+|---|---|
+| `off` | Nothing. |
+| `read` | Read. |
+| `draft` | Read, organise and write drafts. |
+| `ask` | Draft, and send only after you approve each send. |
+
+The terminal only lowers a level: `gizzi mail access <account> <off|read|draft>`. Name the account by address, label or id, and add `--service` when one address is connected to two services. To give agents more, use **Connections** in the Allternit app, signed in as yourself.
+
+This needs allternit-api running on this computer.
