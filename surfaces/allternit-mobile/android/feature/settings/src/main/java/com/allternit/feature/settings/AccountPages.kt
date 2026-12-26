@@ -181,8 +181,10 @@ private fun PhotoHeaderPage(name: String, line: String, photoUrl: String?, tag: 
                     if (photo != null) Image(photo.asImageBitmap(), contentDescription = null, modifier = Modifier.size(84.dp), contentScale = ContentScale.Crop)
                     else Text(name.take(1).uppercase(), color = c.textPrimary, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text(name, color = c.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
-                Text(line, color = c.textSecondary, fontSize = 15.sp, textAlign = TextAlign.Center)
+                // Gone before the bar's name comes in, so the name never shows twice.
+                val fade = Modifier.graphicsLayer { alpha = 1f - ((collapse() - 0.45f) / 0.25f).coerceIn(0f, 1f) }
+                Text(name, color = c.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = fade.padding(top = 12.dp))
+                Text(line, color = c.textSecondary, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = fade)
             }
             content()
         }
