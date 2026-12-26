@@ -183,6 +183,8 @@ struct DevicePairingView: View {
                     Button(action: { Task { await approve(pairing) } }) {
                         Text(acting == "approve" ? "Approving…" : "Approve")
                             .font(.subheadline.weight(.semibold))
+                            // The accent is near white in dark mode, where the system's white label vanished.
+                            .foregroundColor(Color("BgPrimary"))
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color("AccentPrimary"))
