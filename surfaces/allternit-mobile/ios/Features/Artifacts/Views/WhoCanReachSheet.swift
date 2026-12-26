@@ -145,7 +145,7 @@ struct WhoCanReachSheet: View {
 
     private func title(_ text: String, icon: String) -> some View { ReachTitle(text: text, icon: icon) }
 
-    private func box<Content: View>(open: Bool = false, @ViewBuilder _ content: () -> Content) -> some View {
+    private func box<Content: View>(open: Bool = false, @ViewBuilder _ content: @escaping () -> Content) -> some View {
         ReachBox(open: open, content: content)
     }
 
