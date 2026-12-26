@@ -151,7 +151,7 @@ object BotDesktopStore {
  * its live screen.
  */
 @Composable
-internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Boolean = false) {
+internal fun BotComputerScreen(bot: BotRecord, host: BotsHost, nav: BotNavigator, embedded: Boolean = false) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val entry = BotDesktopStore.entries[bot.id]
@@ -163,6 +163,14 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
         computers = (ComputersApi.list(bot.id) as? ComputersApi.Result.Ok)?.value.orEmpty()
     }
     LaunchedEffect(bot.id) { reload() }
+    // The computer behind this desktop, for Setup. A computer several bots share has no bot on its row, so look in the whole list.
+    var own by remember(bot.id) { mutableStateOf<ComputerRecord?>(null) }
+    var setupOpen by remember { mutableStateOf(false) }
+    suspend fun findOwn() {
+        val sandbox = BotDesktopStore.entries[bot.id]?.sandboxId?.takeIf { it.isNotEmpty() } ?: return
+        (ComputersApi.list() as? ComputersApi.Result.Ok)?.let { r -> own = r.value.firstOrNull { it.nativeId == sandbox } }
+    }
+    LaunchedEffect(bot.id, entry?.sandboxId) { findOwn() }
     // [embedded]: the Office floor's Screen tab (step 26) draws it inside its sheet, without the pushed screen's header.
     val body: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
@@ -214,6 +222,13 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
                     Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
+            if (own != null) RowGroup(Modifier.padding(top = 12.dp)) {
+                NavRow("Setup", com.allternit.core.design.R.drawable.ph_gear_six, null, "botComputerSetup") {
+                    setupOpen = true
+                    // Its status or sleep time may have changed since the screen opened.
+                    scope.launch { findOwn() }
+                }
+            }
             if (computers.isNotEmpty()) {
                 Text("Assigned computers", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp, top = 20.dp))
                 RowGroup {
@@ -236,6 +251,7 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
         }
     }
     if (embedded) Box(Modifier.fillMaxSize().testTag("botComputerScreen")) { body() } else BotScreen("Computer", nav, subtitle = bot.displayName, testTag = "botComputerScreen", dock = true, content = body)
+    own?.takeIf { setupOpen }?.let { computer -> ComputerSetupSheet(computer, bot, host, onChanged = { own = it }) { setupOpen = false } }
     viewing?.let { status ->
         Dialog(onDismissRequest = { viewing = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             BotDesktopView(bot, status, onClose = { viewing = null })

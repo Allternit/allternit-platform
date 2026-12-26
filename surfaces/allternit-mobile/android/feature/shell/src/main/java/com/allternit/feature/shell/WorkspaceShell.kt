@@ -985,6 +985,18 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
         openSettingsPage = { id -> settingsStart = id; page = ShellPage.Settings },
         openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
+        computerExtras = { ids ->
+            com.allternit.feature.computer.findConsoleComputer(ids)?.let { row ->
+                val active = (chatBackend.relay.resolve() as? com.allternit.feature.chat.RelayPick.Computer)?.runtimeId
+                com.allternit.feature.bots.BotComputerExtras(
+                    signIns = if (active != null && active == row.runtimeId) com.allternit.feature.shell.firstrun.agentSignIns(active) else emptyList(),
+                    openDetails = if (!row.isCloud) null else ({
+                        pickMode(ShellMode.Aci)
+                        com.allternit.feature.computer.AciNav.openComputer(row.id)
+                    }),
+                )
+            }
+        },
     )
 
     /** The rail's "+" and the New pill's Create bot: the Bots home with its new-bot sheet open. */
