@@ -25,6 +25,18 @@ Invalid or duplicate assignments reject startup. A missing, foreign, replaced, s
 
 Use normal subscription provisioning for customer accounts. The payment switch is ALLTERNIT_PROVISION_ON_PAYMENT. With that switch enabled the periodic recovery sweep can also include Apple and Google plans when ALLTERNIT_PROVISION_STORE_PLANS is explicitly set to 1. Review eligible counts, headroom and costs before enabling the second switch. Only production store purchases with a current period and an eligible active or trialing plan qualify. No sandbox purchases, complimentary records or customer IDs belong in managed assignments.
 
+## Erase a computer
+
+The owner can erase a cloud computer from its Settings. This deletes the computer and its files, then starts a fresh one with the same size and city. **This can't be undone. Download what you need first.** The old computer's backups can't be reached from the app afterwards.
+
+- Only the owner can do it, signed in to an Allternit app, by typing the computer's exact name. Agents, tokens and API keys are refused.
+- It needs a readable backup from the last 48 hours. Backups are made once a day while a computer runs, so a new computer can't be erased until it has its first one. With no recent backup, nothing is deleted.
+- Free computers, standby computers and computers in an error state can't be erased.
+- If the old computer was deleted but the new one didn't start, the app says so. Erase it again to finish. Nothing more is deleted. The team also gets an alert, because a half-made computer at the provider would keep billing.
+- An erase interrupted by a server restart is settled automatically within about 20 minutes.
+
+Erase has been tested only against a fake provider, not on a real computer. Before relying on it, run it once on a new, empty computer. The API is in the [Computers console contract](/dev/computers-console-contract#erase-a-cloud-computer).
+
 ## Verify before rollout
 
 - With personal devices offline, start a harmless read-only session on the company target. Verify the runtime ID and working folder. Stop the session, sleep the machine, then verify the same disk after wake.
