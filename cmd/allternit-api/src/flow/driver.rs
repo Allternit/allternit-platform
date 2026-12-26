@@ -91,11 +91,28 @@ fn tail(text: &str, max: usize) -> &str {
 // ─── Brains ────────────────────────────────────────────────────────────────
 
 /// Contract section 7: may this brain (`provider/model`) work here with nobody there?
-fn brain_allowed(owner: &str, brain: &str) -> std::result::Result<(), Outcome> {
+fn brain_allowed(db: &DbHandle, owner: &str, brain: &str) -> std::result::Result<(), Outcome> {
     let vendor = brain.split('/').next().unwrap_or_default();
     // A `subs-` brain needs a person's own act for every message.
     if validate::chat_only(Some(brain)) || vendor.starts_with("subs-") {
         return Err(Outcome::failed("brain_chat_only", false));
+    }
+    // A program the person added themselves runs its own tools, whatever a session's rules say.
+    let own_program = db
+        .connect()
+        .and_then(|conn| {
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM custom_cli_tools WHERE id = ?1)",
+                params![vendor],
+                |r| r.get::<_, bool>(0),
+            )
+        })
+        .unwrap_or(true);
+    if own_program {
+        return Err(failed(
+            "This step's brain can't be limited to reading apps. Pick another brain.",
+            false,
+        ));
     }
     let on_a_plan = vendor == "chatgpt" || crate::cli_catalog::find(vendor).is_some();
     if on_a_plan && !plan_consented(owner, vendor) {
@@ -395,7 +412,7 @@ impl RealDriver {
             .or_else(usual)
             .filter(|b| model_ref(b).is_some())
             .ok_or_else(|| needs_you("brain", errors::message("no_brain")))?;
-        brain_allowed(&job.owner, &brain)?;
+        brain_allowed(&self.state.db, &job.owner, &brain)?;
         Ok(brain)
     }
 
