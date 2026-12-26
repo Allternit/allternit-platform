@@ -71,6 +71,15 @@ data class ComputerRecord(
     val name: String,
     val botId: String?,
     val host: String?,
+    val provider: String = "",
+    /** The provider's own id for it. A bot's desktop names the computer by this one. */
+    val nativeId: String? = null,
+    val os: String? = null,
+    val cpuCores: Int? = null,
+    val memoryMb: Int? = null,
+    val diskMb: Int? = null,
+    /** Seconds without use before it sleeps; null = never. */
+    val idleTimeoutSecs: Long? = null,
 ) {
     val isRunning: Boolean get() = status == "running"
     val kindLabel: String get() = when (kind) {
@@ -80,6 +89,9 @@ data class ComputerRecord(
         else -> kind.replaceFirstChar { it.uppercase() }
     }
 }
+
+/** A saved copy of a computer (`GET computers/:id/snapshots`). */
+data class ComputerCopy(val id: String, val createdAt: String)
 
 /** Who holds a computer's control lease (iOS ComputerControlHolder). */
 data class ComputerControlHolder(val kind: String, val id: String, val label: String?, val deviceId: String?) {
@@ -99,7 +111,7 @@ object ComputersApi {
     sealed interface Result<out T> {
         data class Ok<T>(val value: T) : Result<T>
         /** [code] is the server's error code (`ask_required` when the owner has to allow control first). */
-        data class Failed(val message: String, val code: String? = null) : Result<Nothing>
+        data class Failed(val message: String, val code: String? = null, /** The HTTP status; null when no answer came back. */ val status: Int? = null) : Result<Nothing>
     }
 
     /** A stable per-install id for the lease holder (iOS `allternit-bot-mode-device-id`). */
@@ -116,9 +128,35 @@ object ComputersApi {
             rows.orEmpty().mapNotNull { el ->
                 val c = el as? JsonObject ?: return@mapNotNull null
                 ComputerRecord(c.s("id") ?: return@mapNotNull null, c.s("kind") ?: "managed", c.s("status") ?: "unknown",
-                    c.s("name") ?: "Computer", c.s("bot_id"), c.s("host"))
+                    c.s("name") ?: "Computer", c.s("bot_id"), c.s("host"), c.s("provider").orEmpty(), c.s("native_id"), c.s("os"),
+                    c.s("cpu_cores")?.toIntOrNull(), c.s("memory_mb")?.toIntOrNull(), c.s("disk_mb")?.toIntOrNull(), c.s("idle_timeout_secs")?.toLongOrNull())
             }
         }
+
+    /** `PATCH computers/:id`: sleep after [secs] without use (60 to 86400), or never when null. */
+    suspend fun setIdleTimeout(id: String, secs: Long?): Result<Unit> =
+        call("PATCH", "computers/${esc(id)}", buildJsonObject { put("idle_timeout_secs", secs) }.toString()) { }
+
+    /** The computer's saved copies, newest first. An answer without a list is a failure, never "no copies". */
+    suspend fun copies(id: String): Result<List<ComputerCopy>> {
+        val r = call("GET", "computers/${esc(id)}/snapshots") { j ->
+            ((j as? JsonObject)?.get("snapshots") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
+                val c = el as? JsonObject ?: return@mapNotNull null
+                ComputerCopy(c.s("id") ?: return@mapNotNull null, c.s("created_at").orEmpty())
+            }
+        }
+        return when (r) {
+            is Result.Ok -> r.value?.let { rows -> Result.Ok(rows.sortedByDescending { it.createdAt }) } ?: Result.Failed("Couldn't load this computer's copies.", status = 502)
+            is Result.Failed -> r
+        }
+    }
+
+    /** `POST computers/:id/snapshots`: saves a copy of the disk. Sent once. */
+    suspend fun makeCopy(id: String): Result<Unit> = call("POST", "computers/${esc(id)}/snapshots", "{\"stateful\":false}", once = true) { }
+
+    /** `POST computers/:id/snapshots/:copy/restore`: the disk goes back to that copy and everything newer is lost. Sent once. */
+    suspend fun goBackTo(id: String, copyId: String): Result<Unit> =
+        call("POST", "computers/${esc(id)}/snapshots/${esc(copyId)}/restore", "{}", once = true) { }
 
     suspend fun start(id: String): Result<Unit> = call("POST", "computers/${esc(id)}/start", "{}") { }
 
@@ -197,12 +235,14 @@ object ComputersApi {
         path: String,
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
+        /** Never sent again by OkHttp after a dropped connection. */
+        once: Boolean = false,
         map: (JsonElement) -> T,
     ): Result<T> {
         val url = (config.apiBaseUrl.toString().trimEnd('/') + "/" + path)
         val base = ApiCall.request(method, url.toHttpUrl(), body)
         val request = base.newBuilder().apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        return when (val r = ApiCall.execute(okHttp, ApiJson.default, request, JsonElement.serializer())) {
+        return when (val r = ApiCall.execute(if (once) okHttp.newBuilder().retryOnConnectionFailure(false).build() else okHttp, ApiJson.default, request, JsonElement.serializer())) {
             is ApiResult.Ok -> Result.Ok(map(r.value))
             is ApiResult.Decode -> Result.Ok(map(kotlinx.serialization.json.JsonNull))
             is ApiResult.HttpError -> Result.Failed(
@@ -217,6 +257,7 @@ object ComputersApi {
                     }
                 },
                 r.code,
+                r.status,
             )
             is ApiResult.Network -> Result.Failed("You're offline. Check your connection and try again.")
         }

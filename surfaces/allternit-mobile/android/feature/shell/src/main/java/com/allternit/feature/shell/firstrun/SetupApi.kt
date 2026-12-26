@@ -438,6 +438,13 @@ internal data class ConnEntry(
 
 internal data class ConnKeyProvider(val id: String, val name: String, val keyPage: String)
 
+/** The coding agents of [runtimeId] and whether each is signed in, for a bot computer's Setup. Empty when it doesn't answer. */
+internal suspend fun agentSignIns(runtimeId: String): List<com.allternit.feature.bots.AgentSignIn> =
+    runCatching { ConnectionsClient.list(runtimeId) }.getOrDefault(emptyList()).mapNotNull { row ->
+        ConnectionsCatalog.entry(row.id)?.takeIf { it.group == "tools" }
+            ?.let { com.allternit.feature.bots.AgentSignIn(it.id, it.name, ConnectionsCatalog.logoKey(it.id), row.state == ConnState.On) }
+    }
+
 internal object ConnectionsCatalog {
     val entries = listOf(
         ConnEntry("allternit", "Allternit Cloud", "A", way = ConnWay.Included),
