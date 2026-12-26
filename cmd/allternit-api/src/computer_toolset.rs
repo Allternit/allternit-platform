@@ -2404,6 +2404,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             let (name, domain) = credential_ask(user, &req.input);
             crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.allowed(&user.user_id, run, &name, domain.as_deref())
         });
+    // A Vault rule ("For a day", "Always") for the bot that owns this computer, on the page the
+    // server saw. Watch mode, the safety monitor and every irreversible class but the login itself
+    // still ask, and so does a login from outside the Vault.
+    let rule_allowed = !run_allowed && vault_rule_covers(state, user, &computer, &target, &req.input, &req.member, &safety);
+    let login_covered = run_allowed || rule_allowed;
     // "For this task" (plan D9), checked before the confirmation: a live
     // grant for this run, this computer and this call's class (member + op +
     // app or domain, computed here from the screen) lets the call go on
@@ -2412,7 +2417,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     // already presents a grant, or a delete / payment / sign class.
     let action_class = crate::task_grants::computer_class(&req.member, &scaled, &safety.context, safety.irreversible, &safety.step);
     let grant_may_cover = crate::task_grants::computer_grant_may_cover(&req.member, &safety, action_class.as_ref());
-    let task_grant = if !run_allowed && grant_may_cover && req.approval_grant.is_none() {
+    let task_grant = if !login_covered && grant_may_cover && req.approval_grant.is_none() {
         req.run_id
             .as_deref()
             .zip(action_class.as_ref())
@@ -2423,7 +2428,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     if let Some(grant) = &task_grant {
         tracing::info!(grant = %grant, member = %req.member, run_id = ?req.run_id, "toolset call runs under a \"For this task\" grant");
     }
-    if !run_allowed && task_grant.is_none() && (safety_confirm
+    if !login_covered && task_grant.is_none() && (safety_confirm
         || (req.within_subtask.is_none()
             && !access_exempt
             && (needs_approval(spec, target.sandboxed())
@@ -2556,7 +2561,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         let outcome = match req.member.as_str() {
             "run_subtask" => crate::computer_subtask::run(state, user, &computer, &target, &req.input, &run_id).await,
             "run_skill" => crate::computer_subtask::run_skill(state, user, &computer, &target, &req.input, &run_id).await,
-            _ => crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id).await,
+            _ => {
+                // Nobody approves a fill a Vault rule covers, so it may land only on the page the rule matched.
+                let only_on = safety.context.host.as_deref().filter(|_| rule_allowed);
+                crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id, only_on).await
+            }
         };
         emit_action(&computer, req.toolset, &req.member, None, None, req.run_id.as_deref(), &actor, outcome.is_ok());
         let frame = crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
@@ -2565,6 +2574,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         return match outcome {
             Ok(mut result) => {
                 settle(!result.is_error);
+                if req.member == "use_credential" && !result.is_error {
+                    if let Some(name) = vault_login(user, &req.input) {
+                        crate::allternit_vault::vault_items::mark_login_used(&state.db, &user.user_id, &name);
+                    }
+                }
                 if crate::computer_safety::observation_member(&req.member) {
                     crate::computer_safety::mark_untrusted(&req.member, &mut result.content, &secrets);
                 }
@@ -2630,6 +2644,36 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             respond(StatusCode::OK, r)
         }
     }
+}
+
+/// The Vault login a `use_credential` call fills, or `None` when the value comes from the
+/// keychain, Bitwarden or 1Password, which have no Vault rules.
+fn vault_login(user: &AuthUser, input: &Value) -> Option<String> {
+    let source = input.get("source").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let (name, _) = credential_ask(user, input);
+    (matches!(source, None | Some("vault")) && crate::aci_credentials::CREDENTIALS.get_metadata(&user.user_id, &name).is_some()).then_some(name)
+}
+
+/// Whether a Vault rule lets this `use_credential` call run without asking. The bot is the one that
+/// owns the computer, never the call's own `agent_id`, and the page is the one the server observed,
+/// never the declared `domain`. A call that names an element asks: the element can be in another
+/// window than that page. Only a run's own Chrome on a Linux guest can be filled this way
+/// (`computer_login_page`), so every other target asks, even one that reports its page.
+fn vault_rule_covers(state: &Arc<AppState>, user: &AuthUser, computer: &ComputerResponse, target: &Target, input: &Value, member: &str, safety: &crate::computer_safety::Assessment) -> bool {
+    let own_chrome = matches!(target, Target::Guest { os, agent_display: Some(_), .. } if os != "windows");
+    if member != "use_credential"
+        || !own_chrome
+        || safety.watch.is_some()
+        || !matches!(safety.irreversible, None | Some(crate::computer_safety::Irreversible::Credentials))
+        || safety.monitor.as_ref().is_some_and(|m| matches!(m.verdict.as_str(), "confirm" | "pause" | "unsure" | "failed"))
+        || !safety.context.known
+        || input.get("element_id").and_then(Value::as_str).is_some_and(|e| !e.trim().is_empty())
+    {
+        return false;
+    }
+    vault_login(user, input).is_some_and(|name| {
+        crate::allternit_vault::vault_items::login_fill_allowed(&state.db, &user.user_id, computer.bot_id.as_deref(), &name, safety.context.host.as_deref())
+    })
 }
 
 /// The person's approval for one call: `Err((status, body))` with the

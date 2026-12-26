@@ -97,6 +97,12 @@ pub struct CredentialRecord {
     /// `use_credential` only types it there). `None` = unbound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bind: Option<String>,
+    /// The account name shown in the Vault. Not a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// The owner's own note in the Vault. Not a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -110,6 +116,10 @@ pub struct CredentialMetadata {
     /// it there). Absent when unbound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -120,6 +130,8 @@ impl From<&CredentialRecord> for CredentialMetadata {
             name: record.name.clone(),
             credential_type: record.credential_type,
             bind: record.bind.clone(),
+            username: record.username.clone(),
+            hint: record.hint.clone(),
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
         }
@@ -150,9 +162,10 @@ impl CredentialStoreError {
 }
 
 /// Strict seal: encrypts `plain` or fails. Unlike `token_crypto::seal` there
-/// is no plaintext fallback — credentials must never be stored unsealed.
+/// is no plaintext fallback — credentials must never be stored unsealed. The
+/// first save on a computer with no key yet creates it.
 fn seal_strict(plain: &str) -> Result<String, CredentialStoreError> {
-    crate::token_crypto::seal_strict(plain)
+    crate::agent_gateway_routes::seal_strict(plain)
         .filter(|sealed| sealed.starts_with(SEALED_PREFIX))
         .ok_or(CredentialStoreError::EncryptionUnavailable)
 }
@@ -331,6 +344,8 @@ impl CredentialStore {
             credential_type,
             sealed_value: sealed,
             bind: bind.map(str::to_string),
+            username: None,
+            hint: None,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -374,6 +389,39 @@ impl CredentialStore {
         let metadata = CredentialMetadata::from(&*record);
         self.persist_locked(&records);
         Ok(metadata)
+    }
+
+    /// Change what the Vault shows about a login: `None` keeps a field, an empty
+    /// string clears it. The value and creation date stay as they are.
+    pub fn set_details(
+        &self,
+        user_id: &str,
+        name: &str,
+        username: Option<&str>,
+        hint: Option<&str>,
+        bind: Option<&str>,
+    ) -> Result<(), CredentialStoreError> {
+        let cleaned = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+        if let Some(bind) = bind.and_then(cleaned) {
+            validate_bind(&bind)?;
+        }
+        let mut records = self.records.lock().expect("credential store lock");
+        let key = (user_id.to_string(), name.to_string());
+        let Some(record) = records.get_mut(&key) else {
+            return Err(CredentialStoreError::NotFound);
+        };
+        if let Some(v) = username {
+            record.username = cleaned(v);
+        }
+        if let Some(v) = hint {
+            record.hint = cleaned(v);
+        }
+        if let Some(v) = bind {
+            record.bind = cleaned(v);
+        }
+        record.updated_at = chrono::Utc::now().to_rfc3339();
+        self.persist_locked(&records);
+        Ok(())
     }
 
     pub fn delete(&self, user_id: &str, name: &str) -> Result<(), CredentialStoreError> {

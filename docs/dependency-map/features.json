@@ -4327,6 +4327,37 @@
       ]
     },
     {
+      "id": "feature:vault-access-rules",
+      "label": "Vault: which bot can use what",
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "One list of saved logins, bot keys and connected apps, with a rule per bot: ask, for a day, always. Loosening takes a signed-in person. Bot keys reach a bot's commands only through the rule: a key that asks opens one approval in Needs you when a command needs it, and a yes covers one turn of that chat. A rule covers only filling the login or handing over the key; texts, calls, emails and posts still ask.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/src/allternit_vault.rs",
+        "allternit/cmd/allternit-api/src/photon_routes.rs",
+        "allternit/cmd/allternit-api/src/aci_*",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit/cmd/allternit-api/src/computer_login_page.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session/bot-tool-secrets.ts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: a bot may use a key for a day or always, with a warning that a key already handed over can't be taken back in that session. Rules are in bot_access_rules (V354); login details stay in the sealed credentials file. A key with no rule (saved before rules, or while editing the bot) is not handed over until the owner picks one. A login's day/always needs the page the server sees on the bot's own computer, which no guest driver reports yet, so logins still ask."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Turns no longer open asks: gizzi gets the names of held keys and asks when a bash command reads one, without running it. A yes belongs to the chat that asked. Login day/always is built for a run's own Chrome on a Linux cloud computer: the server reads the page over DevTools through the exec channel, exact https host, top page only, and writes in the same call. Not yet checked on a live cloud computer, so the docs say logins still ask."
+        }
+      ],
+      "evidence": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/migrations/V354__bot_access_rules.sql",
+        "allternit/surfaces/docs/security/vault.mdx"
+      ]
+    },
+    {
       "id": "feature:delete-account",
       "label": "Delete your account",
       "product": "product:ai-allternit",

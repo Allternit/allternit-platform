@@ -600,9 +600,13 @@ fn first_policy_host(allowed_sites: &Option<serde_json::Value>) -> Option<String
 async fn aci_run(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<AciRunBody>,
 ) -> Response {
-    start_run(state, user, body).await
+    let by_person = body.credential_names.is_some()
+        && crate::allternit_vault::vault_items::acted_by_person(&state, &headers, credential.is_some(), &user.user_id).await;
+    start_run(state, user, body, by_person).await
 }
 
 // ─── POST /api/v1/computers/:id/runs ──────────────────────────────────────────
@@ -661,10 +665,14 @@ pub(crate) async fn start_computer_run(
         rerun_of,
         computer_id: Some(computer.id),
     };
-    start_run(state, user, body).await
+    // Names no saved login, so who started it changes nothing here.
+    start_run(state, user, body, false).await
 }
 
-async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -> Response {
+/// `by_person`: a signed-in person started this run themselves. Anyone else (a bot, a tool, an API
+/// key) that names saved logins needs the owner's yes first: `botId` is the caller's own word, so
+/// no Vault rule can answer for it.
+async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody, by_person: bool) -> Response {
     // Settings → Cowork → Allowed sites: when the client sends none, the run
     // uses the saved list. Filled before the action descriptor is hashed, so
     // a retried run (same body, same settings) hashes identically.
@@ -786,10 +794,27 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     );
     let decision = crate::aci_safety::evaluate_request(&goal, &actor_key);
     let mut granted = false;
-    if !decision.allowed {
-        crate::computer_breaker::run_start_error(&actor_key);
+    let credential_names: Vec<String> = {
+        let mut names: Vec<String> = body
+            .credential_names
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let logins_ask = !by_person && !credential_names.is_empty();
+    if !decision.allowed || logins_ask {
+        if !decision.allowed {
+            crate::computer_breaker::run_start_error(&actor_key);
+        }
 
-        if decision.handoff_required {
+        // One approval covers the goal and the logins it names: the action hash holds both.
+        if decision.allowed || decision.handoff_required {
             // The action payload the grant is bound to: the goal the client
             // actually submitted, not the (possibly masked) variant.
             let action_hash =
@@ -823,7 +848,8 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
                 }
             }
 
-            if !granted {
+            // A one-task grant is about the goal's sensitive actions, never about logins.
+            if !granted && !logins_ask {
                 granted = task_grant_covers(&state.db, &user.user_id, body.bot_id.as_deref(), body.thread_id.as_deref(), &decision.sensitive_actions);
                 if granted {
                     tracing::info!(user_id = %user.user_id, thread = ?body.thread_id, "aci.run: sensitive actions covered by a one-task grant");
@@ -831,6 +857,11 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
             }
 
             if !granted {
+                let message = if logins_ask && decision.allowed {
+                    Some(format!("This run wants to use your saved logins: {}.", credential_names.join(", ")))
+                } else {
+                    decision.reason.clone()
+                };
                 let approval_id = state.approval_store.create_in(
                     &user.user_id,
                     crate::authority::org_or_tenant(&user),
@@ -838,7 +869,8 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
                     &json!({
                         "goal": decision.sanitized_goal,
                         "sensitive_actions": decision.sensitive_actions,
-                        "reason": decision.reason,
+                        "credential_names": credential_names,
+                        "reason": message,
                     }),
                 );
                 // Bind the grant to the same id and action hash so approving
@@ -855,8 +887,9 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
                         "status": "handoff_required",
                         "approval_id": approval_id,
                         "action_hash": action_hash,
-                        "message": decision.reason,
+                        "message": message,
                         "sensitive_actions": decision.sensitive_actions,
+                        "credential_names": credential_names,
                     })),
                 )
                     .into_response();
@@ -880,19 +913,6 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     // the execute payload. Unknown names fail the run before ACU is called
     // (names only in the error — never values). TOTP seeds are resolved but
     // excluded from the sandbox env by CredentialStore::sandbox_env.
-    let credential_names: Vec<String> = {
-        let mut names: Vec<String> = body
-            .credential_names
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .collect();
-        names.sort();
-        names.dedup();
-        names
-    };
     let bound_credentials = if credential_names.is_empty() {
         Vec::new()
     } else {
@@ -913,6 +933,9 @@ async fn start_run(state: Arc<AppState>, user: AuthUser, mut body: AciRunBody) -
     };
     let sandbox_env = crate::aci_credentials::CredentialStore::sandbox_env(&bound_credentials);
     crate::aci_credentials::record_run_binding(&run_id, &user.user_id, &bound_credentials);
+    for name in &credential_names {
+        crate::allternit_vault::vault_items::mark_login_used(&state.db, &user.user_id, name);
+    }
 
     if let Some(serial) = app_target {
         if !crate::phone_replay::gateway_available() {
@@ -2711,6 +2734,7 @@ mod credential_binding_http_tests {
         goal: &str,
         credential_names: &[&str],
         approval_id: Option<&str>,
+        by_person: bool,
     ) -> axum::response::Response {
         let mut body = serde_json::json!({
             "goal": goal,
@@ -2719,9 +2743,13 @@ mod credential_binding_http_tests {
         if let Some(id) = approval_id {
             body["approvalId"] = serde_json::Value::String(id.to_string());
         }
+        let mut request = Request::builder();
+        if by_person {
+            request = request.header("x-allternit-human-proof", crate::subscription_routes::test_desktop_proof());
+        }
         app.clone()
             .oneshot(
-                Request::builder()
+                request
                     .method("POST")
                     .uri("/aci/run")
                     .extension(e2e_user())
@@ -2776,8 +2804,17 @@ mod credential_binding_http_tests {
         let state = crate::test_helpers::app_state(&temp).await;
         let app = aci_router().with_state(state);
 
-        // ── Plain run: value goes to sandbox_env, never the model context.
-        let resp = post_run(&app, "check my order status", &[E2E_CRED], None).await;
+        // ── A bot or tool that names a saved login waits for the owner; nothing starts.
+        let resp = post_run(&app, "check my order status", &[E2E_CRED], None, false).await;
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        let body = body_json(resp.into_body()).await;
+        assert_eq!(body["status"], "handoff_required");
+        assert_eq!(body["credential_names"], serde_json::json!([E2E_CRED]));
+        assert!(!body.to_string().contains(E2E_VALUE));
+        assert!(capture.lock().unwrap().is_empty());
+
+        // ── Plain run by the person: value goes to sandbox_env, never the model context.
+        let resp = post_run(&app, "check my order status", &[E2E_CRED], None, true).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_json(resp.into_body()).await;
         let run_id = body["sessionId"].as_str().unwrap().to_string();
@@ -2854,7 +2891,7 @@ mod credential_binding_http_tests {
 
         // ── Sensitive run with approval: receipts must not carry values.
         let goal = "checkout with credit card on example.com";
-        let resp = post_run(&app, goal, &[E2E_CRED], None).await;
+        let resp = post_run(&app, goal, &[E2E_CRED], None, false).await;
         assert_eq!(resp.status(), StatusCode::ACCEPTED, "sensitive goal needs handoff");
         let body = body_json(resp.into_body()).await;
         assert_eq!(body["status"], "handoff_required");
@@ -2866,13 +2903,13 @@ mod credential_binding_http_tests {
         // mismatch) WITHOUT consuming the grant — the corrected retry below
         // still redeems it.
         crate::aci_approvals::GRANTS.approve(&approval_id);
-        let resp = post_run(&app, goal, &["nonexistent-credential"], Some(&approval_id)).await;
+        let resp = post_run(&app, goal, &["nonexistent-credential"], Some(&approval_id), false).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         let body = body_json(resp.into_body()).await;
         assert_eq!(body["error"], "approval_denied");
 
         // Approved retry with the same names redeems the grant and runs.
-        let resp = post_run(&app, goal, &[E2E_CRED], Some(&approval_id)).await;
+        let resp = post_run(&app, goal, &[E2E_CRED], Some(&approval_id), false).await;
         assert_eq!(resp.status(), StatusCode::OK, "approved retry should run");
         let body = body_json(resp.into_body()).await;
         let run_id_2 = body["sessionId"].as_str().unwrap().to_string();

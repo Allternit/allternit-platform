@@ -5,6 +5,7 @@
  * send a session to.
  */
 import type { Argv } from "yargs"
+import { ComputersLoginsCommand } from "@/cli/commands/computer-logins"
 import { cmd } from "@/cli/commands/cmd"
 import { UI } from "@/cli/ui"
 import { formatAgentsTable, listAgents, stopAgent, stopAll, type AgentsFilter } from "@/runtime/tools/computer-toolset/agents-client"
@@ -922,6 +923,8 @@ export const ComputersCommand = cmd({
       .command(lifecycle("start"))
       .command(lifecycle("stop"))
       .command(ComputersStatusCommand)
+      // Not behind the console flag: tightening a rule has to be reachable.
+      .command(ComputersLoginsCommand)
       .command(ComputersLinkCommand)
       .command(ComputersAgentsCommand)
       .command(ComputersStopAllCommand)
