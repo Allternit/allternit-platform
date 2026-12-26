@@ -20,12 +20,12 @@ All are under `/api/v1/team`.
 | `GET /team/apps/:kind/:app_ref/access` | Member | Who can use an app: `{people: [{user, level}], bots: [{bot, owner, level}]}`. `kind` is `connector`, `vendor` or `artifact`. |
 | `PUT /team/people/:user_id` | Org owner or admin | Body `{reports_to_user_id: string or null}`. |
 | `GET /team/grants` | Member | `{grants, partial}`. |
-| `PUT /team/grants` | Bot owner, org owner or admin | Body `{bot_kind: "agent" or "vendor", bot_id, app_kind, app_ref, level}`. Returns `{grant}`. |
+| `PUT /team/grants` | Bot owner, org owner or admin | Body `{bot_kind: "agent" or "vendor", bot_id, app_kind, app_ref, level}`. Returns `{grant}`. Raising a level needs a person's proof. |
 | `DELETE /team/grants` | Bot owner, org owner or admin | Query `bot_kind, bot_id, app_kind, app_ref`. Returns `{revoked}`. |
 | `GET /team/rules` | Member | `{rules}` in short form: `id, text, enabled, scope, approver`. |
 | `POST /team/rules` | Org owner or admin | Create a rule. Returns `{rule}`. |
-| `PATCH /team/rules/:rule_id` | Org owner or admin | Partial update. Returns `{rule}`. |
-| `DELETE /team/rules/:rule_id` | Org owner or admin | Returns `{deleted}`. |
+| `PATCH /team/rules/:rule_id` | Org owner or admin | Partial update. Returns `{rule}`. Weakening or disabling a rule needs a person's proof. |
+| `DELETE /team/rules/:rule_id` | Org owner or admin | Returns `{deleted}`. Needs a person's proof. |
 
 ### Shapes
 
@@ -109,7 +109,8 @@ Error bodies have four shapes. Team routes send `{error: code}` or `{error: code
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `owner_approval_required` | 403 | A rule needs an approval. `data` has `approval_id`, `approver` and `rule_id`. The job waits. Retry with `allternit/approvalId`. A caller on the edge gets this `403` and retries with the id; no task waits for it. |
-| `no_grant` | 403 | The bot has no access to this app at this level. |
+| `no_grant` | 403 | The bot's access to this app was removed, or its owner has older grants and never gave it one here. |
+| `person_required` | 403 | The change loosens access and no signed-in person sent it (`X-Allternit-Human-Proof`). Nothing was written. |
 | `level_read_only` | 403 | The grant is `browser`, so tools that write are refused. |
 | `approver_required` | 403 | A rule needs an approver and none is named. |
 | `team_rules_unavailable` | 503 | Rules could not be read. The call is refused rather than allowed. Try again. |

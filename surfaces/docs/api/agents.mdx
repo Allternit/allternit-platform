@@ -300,7 +300,7 @@ curl -X PUT https://api.allternit.com/api/agents/agent_018f3a7c... \
 PATCH /api/agents/:id
 ```
 
-Merge-semantics partial update: only provided fields change. A successful change bumps the agent's `version` and writes an `agent_versions` snapshot. Returns the updated agent. Unknown or un-owned IDs return `404` (unlike `PUT`, which keeps its lenient `{"success": true}` shape).
+Merge-semantics partial update: only provided fields change. A successful change bumps the agent's `version` and writes an `agent_versions` snapshot. Returns the updated agent. Unknown or un-owned IDs return `404` (unlike `PUT`, which keeps its lenient `{"success": true}` shape). On both, a `config` that raises the bot's `envelope` or `spendLimit` needs a [person's proof](/api/autonomy#changes-that-need-a-person); without it the answer is `403 person_required` and nothing is written.
 
 ### Archive an agent
 
