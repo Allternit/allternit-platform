@@ -7,6 +7,8 @@
 
     <!-- Wave H2: dictation and voice mode (Android SpeechRecognizer), asked after the priming sheet. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- An app's page that records needs this too: without it the web view finds no microphone. Granted at install, never asked. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Interpret keeps a session alive with the screen off (InterpretForegroundService). POST_NOTIFICATIONS comes from src/main. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
