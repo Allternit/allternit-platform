@@ -166,6 +166,9 @@ const AUDIENCE_NAMES: Record<string, string> = {
   nobody: "nobody",
 }
 
+/** Key names can come from anyone the app is shared with: no control codes reach the terminal. */
+const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+
 export function formatAccess(name: string, resources: DataResource[]): string {
   const rows = resources.map(r => {
     const count = r.entries == null ? "-" : `${r.entries}${r.people ? ` from ${r.people} ${r.people === 1 ? "person" : "people"}` : ""}`
@@ -178,7 +181,7 @@ export function formatAccess(name: string, resources: DataResource[]): string {
   })
   const fields = resources
     .filter(r => r.fields?.length)
-    .map(r => `${DATA_NAMES[r.id] ?? r.id} fields: ${r.fields!.join(", ")}${r.fields_truncated ? ", and more" : ""}`)
+    .map(r => `${DATA_NAMES[r.id] ?? r.id} fields: ${r.fields!.map(plain).join(", ")}${r.fields_truncated ? ", and more" : ""}`)
   return [`Who can reach the data of ${name}`, "", pad([["DATA", "ENTRIES", "CAN READ", "CAN WRITE"], ...rows]), ...(fields.length ? ["", ...fields] : [])].join("\n")
 }
 
