@@ -108,7 +108,7 @@ pub(crate) struct Refusal {
 }
 
 impl Refusal {
-    fn new(code: &'static str) -> Self {
+    pub(crate) fn new(code: &'static str) -> Self {
         let (status, message) = match code {
             "usage" => (
                 StatusCode::BAD_REQUEST,
