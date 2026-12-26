@@ -729,7 +729,7 @@ private val kindWords = mapOf(
     "email_draft" to "Email", "approval" to "Approval", "held_send" to "Held message", "thread" to "Waiting",
     "missed_call" to "Missed call", "unanswered" to "Unanswered", "failed_send" to "Not delivered",
     "vendor_result" to "Vendor result", "memory_import" to "Memory", "attention" to "Needs fixing",
-    "suggestion" to "Suggested",
+    "suggestion" to "Suggested", "factory_approval" to "Factory approval", "gizzi_permission" to "Permission",
 )
 
 private val trustWords = mapOf(
@@ -1005,7 +1005,7 @@ private fun InboxRow(
         item.isDeviceWrite -> "Approval · Mac"
         item.isMessagesAccess -> "Messages access"
         item.isPhoneAction -> "Approval · Phone"
-        else -> kindWords[item.kind] ?: item.kind
+        else -> kindWords[item.kind] ?: "Needs you"
     }.uppercase() + if (item.isCritical) " · URGENT" else ""
     val denyLabel = if (item.isTextSend) "Don't send" else if (item.isDeviceWrite) "Deny" else when (item.kind) {
         "email_draft" -> if (item.isDenyOnly) "Deny" else "Don't send"

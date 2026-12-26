@@ -186,7 +186,7 @@ object PushNotifications {
             return Notification.Action.Builder(Icon.createWithResource(context, com.allternit.core.design.R.drawable.ph_bell), "Approve", pending).build()
         }
         // A held text is never approved from a notification (contract 2.2): Review opens the full sheet, Deny works anywhere.
-        if (isTextHold(data)) return listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Don't Send", authRequired = false))
+        if (isTextHold(data)) return listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Don't send", authRequired = false))
         // Same for "Grant messages access": only the iPhone allows it, so Review (or Deny) is all the notification offers.
         if (isMessagesAccess(data)) return listOfNotNull(foreground(ACTION_REVIEW, "Review"), background(ACTION_DENY, "Deny", authRequired = false))
         return when (category) {

@@ -46,7 +46,7 @@ import com.allternit.core.design.R as DesignR
  * The held-text review sheet (Native Bridge step A1; iOS PhoneHoldReviewSheet is the model: same header, the same
  * label-and-value rows, the same outcome cards, the same two buttons). A text is approved only here: the exact
  * recipient, the whole text, the group label and the time left are all on screen. Send posts approve with
- * `surface: "android_sheet"` and the `payloadHash` the sheet showed (contract section 5.1); Don't Send denies. The text
+ * `surface: "android_sheet"` and the `payloadHash` the sheet showed (contract section 5.1); Don't send denies. The text
  * is never written to a log, a notification or a preference. Android texts are SMS through the Desktop phone link and
  * land here as `subkind: "text_send"`, `channel: "sms"`.
  */
@@ -54,7 +54,7 @@ import com.allternit.core.design.R as DesignR
 /** Phases of the sheet: the text waiting, then how it ended. */
 internal enum class TextHoldPhase { Shown, Sent, Denied, Changed, Expired, ReviewRequired }
 
-/** How a Send or Don't Send answered. [Rejected] is a 409 with the contract's code. */
+/** How a Send or Don't send answered. [Rejected] is a 409 with the contract's code. */
 internal sealed interface TextDecision {
     data object Done : TextDecision
     data class Rejected(val phase: TextHoldPhase) : TextDecision
@@ -80,7 +80,7 @@ internal fun textHoldSecondsLeft(expiresAt: String?, nowMs: Long = System.curren
 /** "27:41" for the countdown line. */
 internal fun textHoldClock(seconds: Long): String = "%d:%02d".format(seconds / 60, seconds % 60)
 
-/** Send (approve with the shown hash) or Don't Send (deny). Deny works with any hold state; approve never carries a content-free surface. */
+/** Send (approve with the shown hash) or Don't send (deny). Deny works with any hold state; approve never carries a content-free surface. */
 internal suspend fun InboxStore.decideTextSend(item: InboxItem, approve: Boolean): TextDecision {
     val escaped = URLEncoder.encode(item.id, "UTF-8").replace("+", "%20")
     val body = if (approve) buildJsonObject {
@@ -186,7 +186,7 @@ internal fun TextHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
     }
 }
 
-/** Don't Send (outlined) and Send (ink on paper in both themes), the iOS pair with the contract's words. */
+/** Don't send (outlined) and Send (ink on paper in both themes), the iOS pair with the contract's words. */
 @Composable
 private fun TextHoldButtons(sendEnabled: Boolean, busy: Boolean, onDontSend: () -> Unit, onSend: () -> Unit) {
     val c = AllternitTheme.colors
@@ -196,7 +196,7 @@ private fun TextHoldButtons(sendEnabled: Boolean, busy: Boolean, onDontSend: () 
             Modifier.weight(1f).heightIn(min = 44.dp).clip(shape).background(c.fillNeutral).border(1.dp, c.borderSubtle, shape)
                 .testTag("inboxReviewDeny").clickable(enabled = !busy, role = Role.Button, onClick = onDontSend),
             contentAlignment = Alignment.Center,
-        ) { Text("Don't Send", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        ) { Text("Don't send", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         Box(
             Modifier.weight(1f).heightIn(min = 44.dp).clip(shape).background(c.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.28f))
                 .testTag("inboxReviewApprove").clickable(enabled = sendEnabled && !busy, role = Role.Button, onClick = onSend)
