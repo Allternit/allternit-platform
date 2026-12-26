@@ -58,12 +58,14 @@ fun sendProblem(r: RuntimeCall, approve: Boolean): SendProblem? = when (r) {
             else -> when {
                 r.status == 403 && said != null -> SendProblem.PersonOnly(said)
                 // A server error without an answer we know: the send may have run. A 503 with a code never started.
-                approve && r.status >= 500 && (r.status != 503 || r.code == null) -> SendProblem.Unconfirmed(SendProblem.UNCLEAR)
+                approve && (r.status >= 500 || r.status == 408) && (r.status != 503 || r.code == null) -> SendProblem.Unconfirmed(SendProblem.UNCLEAR)
                 else -> null
             }
         }
     }
-    else -> null
+    // The connection dropped after the request left, or the answer couldn't be read.
+    is RuntimeCall.Failed -> if (approve && r.mayHaveRun) SendProblem.Unconfirmed(SendProblem.UNCLEAR) else null
+    RuntimeCall.NoComputer -> null
 }
 
 /**

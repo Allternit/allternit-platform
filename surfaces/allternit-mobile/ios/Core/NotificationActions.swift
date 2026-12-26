@@ -207,6 +207,13 @@ enum NotificationActions {
         case reply(sessionId: String, text: String)
         case retry
         case snooze(minutes: Int)
+
+        var maySend: Bool {
+            switch self {
+            case .approve, .retry: return true
+            case .deny, .reply, .snooze: return false
+            }
+        }
     }
 
     /// What to do with the notification afterwards.
@@ -456,7 +463,8 @@ enum NotificationActions {
             }
             result = .done
         } catch {
-            result = classify(error)
+            // Out of time while an approve or resend was on its way: nobody knows whether it went out.
+            result = classify(SendProblem.lost(error, maySend: operation.maySend))
         }
         let elapsed = ContinuousClock.now - started
         log.notice("action \(action.rawValue, privacy: .public) result=\(String(describing: result), privacy: .public) credential=\(credential.kind.rawValue, privacy: .public) elapsed_ms=\(elapsed.milliseconds, privacy: .public)")

@@ -667,7 +667,8 @@ internal class InboxStore(internal val backend: ChatBackend) {
         val index = items.indexOfFirst { it.id == item.id }
         items = items.filterNot { it.id == item.id }
         val r = post(item.id, verb, body)
-        val problem = if (verb == "approve") sendProblem(r, approve = "decision" !in body) else null
+        // A resend can go out twice as easily as an approve.
+        val problem = if (verb == "approve" || verb == "retry") sendProblem(r, approve = "decision" !in body) else null
         val failure = if (problem?.isClosed == true) null else problem?.message ?: failureOf(r)
         if (failure != null) {
             items = items.toMutableList().apply { if (index >= 0) add(minOf(index, size), item) else add(item) }
@@ -1531,7 +1532,7 @@ private fun SendReviewSheet(item: InboxItem, store: InboxStore, onClose: () -> U
             if (shown.isMailSend) {
                 Text(shown.summary, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text("This app can't show the mail yet. Open this request in Allternit on the web or your computer to read and approve it.", color = c.textSecondary, fontSize = 15.sp)
-                InboxButton("Open on the web", prominent = false, enabled = true, testTag = "inboxReviewWeb") { runCatching { uriHandler.openUri("https://ai.allternit.com") } }
+                InboxButton("Open on the web", prominent = false, enabled = true, testTag = "inboxReviewWeb") { runCatching { uriHandler.openUri("https://ai.allternit.com/?allternit_inbox=" + URLEncoder.encode(shown.id, "UTF-8")) } }
             } else if (review != null && !shown.isDenyOnly) SendReviewBody(review)
             else {
                 Text(shown.summary, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

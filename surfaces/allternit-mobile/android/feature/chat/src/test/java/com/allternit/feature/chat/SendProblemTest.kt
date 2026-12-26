@@ -39,4 +39,14 @@ class SendProblemTest {
         assertNull(http(503, "runtime_offline"))
         assertNull(http(409, "changed"))
     }
+
+    @Test
+    fun aLostConnectionIsUnknownOnlyWhenSomethingMayHaveLeft() {
+        val lost = RuntimeCall.Failed("Could not connect.", mayHaveRun = true)
+        assertEquals(SendProblem.Unconfirmed(SendProblem.UNCLEAR), sendProblem(lost, approve = true))
+        assertNull(sendProblem(lost, approve = false))
+        assertNull(sendProblem(RuntimeCall.Failed("Your computer isn't responding."), approve = true))
+        assertEquals(true, mayHaveLeft(java.net.SocketTimeoutException()))
+        assertEquals(false, mayHaveLeft(java.net.UnknownHostException()))
+    }
 }

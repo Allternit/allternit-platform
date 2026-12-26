@@ -87,7 +87,23 @@ final class NotificationActionsTests: XCTestCase {
         XCTAssertNil(problem(409, #"{"error":"changed","code":"CHANGED"}"#))
     }
 
+    func testALostConnectionIsUnknownOnlyWhenSomethingMayHaveLeft() {
+        func lost(_ code: URLError.Code, maySend: Bool = true) -> SendProblem? {
+            SendProblem.lost(URLError(code), maySend: maySend) as? SendProblem
+        }
+        XCTAssertEqual(lost(.networkConnectionLost), .unconfirmed(SendProblem.unclear))
+        XCTAssertEqual(lost(.timedOut), .unconfirmed(SendProblem.unclear))
+        XCTAssertNil(lost(.notConnectedToInternet))
+        XCTAssertNil(lost(.timedOut, maySend: false))
+        XCTAssertEqual(SendProblem.lost(NotificationActionTimeout(), maySend: true) as? SendProblem, .unconfirmed(SendProblem.unclear))
+        XCTAssertTrue(NotificationActions.Operation.approve(contentHash: nil).maySend)
+        XCTAssertTrue(NotificationActions.Operation.retry.maySend)
+        XCTAssertFalse(NotificationActions.Operation.deny.maySend)
+    }
+
     func testARefusedSendTellsTheOwnerInTheNotification() {
+        let person = NotificationActions.classify(SendProblem.personOnly("Only you can approve this."))
+        XCTAssertEqual(NotificationActions.followUp(for: person), .notify("Only you can approve this."))
         let kept = NotificationActions.classify(SendProblem.notSent("Not sent."))
         XCTAssertEqual(NotificationActions.followUp(for: kept), .notify("Not sent."))
         let closed = NotificationActions.classify(SendProblem.unconfirmed("This may have gone out."))

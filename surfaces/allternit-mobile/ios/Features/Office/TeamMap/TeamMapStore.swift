@@ -83,7 +83,10 @@ final class TeamMapStore: ObservableObject {
     }
 
     func decide(_ ask: TeamAsk, approve: Bool) async -> String? {
-        await write { try await self.client.resolve(ask, approve: approve) }
+        let why = await write { try await self.client.resolve(ask, approve: approve) }
+        // Decided before, or it may have gone out: read the asks again before another try.
+        if why != nil { await load() }
+        return why
     }
 
     private func write(_ body: () async throws -> Void) async -> String? {

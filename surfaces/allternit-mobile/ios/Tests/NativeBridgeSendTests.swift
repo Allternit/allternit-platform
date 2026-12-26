@@ -208,6 +208,7 @@ final class NativeBridgeSendTests: XCTestCase {
         """
         let item = try JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
         XCTAssertTrue(item.isMailSend)
+        XCTAssertEqual(item.webReviewURL?.absoluteString, "https://ai.allternit.com/?allternit_inbox=mail:ask_1")
         XCTAssertTrue(item.needsReviewScreen)
         XCTAssertFalse(item.isDenyOnly)
         XCTAssertFalse(item.approvesInline)

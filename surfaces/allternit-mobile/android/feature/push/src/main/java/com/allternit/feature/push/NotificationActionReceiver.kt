@@ -171,8 +171,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         if (AllternitAuth.tokenProvider.bearerToken().isNullOrBlank()) return Result.SignedOut
         val proof = if (action == PushNotifications.ACTION_APPROVE) com.allternit.feature.chat.personProof() else emptyMap()
         val r = ChatBackends.create(context).runtimeJson("POST", path, body.toString(), targetRuntimeId = data["runtimeId"], headers = proof)
-        if (action == PushNotifications.ACTION_APPROVE || action == PushNotifications.ACTION_DENY) {
-            com.allternit.feature.chat.sendProblem(r, approve = action == PushNotifications.ACTION_APPROVE)?.let {
+        if (action == PushNotifications.ACTION_APPROVE || action == PushNotifications.ACTION_DENY || action == PushNotifications.ACTION_RETRY) {
+            com.allternit.feature.chat.sendProblem(r, approve = action != PushNotifications.ACTION_DENY)?.let {
                 // The computer's own sentence; the original stays only while it can still be answered.
                 PushNotifications.followUp(context, it.message, title, data)
                 return if (it.isClosed) Result.AlreadyHandled else Result.Invalid

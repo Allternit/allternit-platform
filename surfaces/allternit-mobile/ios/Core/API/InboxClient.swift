@@ -401,7 +401,7 @@ final class InboxClient: @unchecked Sendable {
         self.client = client
     }
 
-    /// nil = this computer's runtime has no inbox yet (404 / 503).
+    /// nil = this computer's runtime has no inbox yet (404). A 503 is thrown, so the last list stays.
     func list() async throws -> [InboxItem]? {
         let request = try await client.authorizedRequest(path: "inbox?scope=needs_you")
         do {
@@ -421,7 +421,7 @@ final class InboxClient: @unchecked Sendable {
             } catch {
                 throw APIError.decoding(error)
             }
-        } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
+        } catch APIError.httpError(let status, _) where status == 404 {
             return nil
         }
     }
@@ -574,7 +574,7 @@ final class InboxClient: @unchecked Sendable {
         if let contentHash, !contentHash.isEmpty { body["contentHash"] = contentHash }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         try await request.addPersonProof()
-        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: true)
         if (response as? HTTPURLResponse)?.statusCode == 409,
            let refusal = SendRefusal(rawValue: (APIErrorBody.parse(data).code ?? "").lowercased()) {
             throw refusal
@@ -611,7 +611,7 @@ final class InboxClient: @unchecked Sendable {
         var request = try await client.authorizedRequest(path: "inbox/\(escaped)/approve", method: "POST")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["surface": "ios_sheet", "payloadHash": payloadHash])
         try await request.addPersonProof()
-        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: true)
         try SendProblem.check(response, data: data, approve: true)
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         guard (200...299).contains(http.statusCode) else {
@@ -651,34 +651,45 @@ final class InboxClient: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         // The person's session when Clerk has loaded; a device token isn't one and the runtime ignores it.
-        if verb == "approve", body["decision"] == nil { request.setValue(bearer, forHTTPHeaderField: URLRequest.personProofHeader) }
+        let maySend = Self.maySend(verb, body)
+        if verb == "approve", maySend { request.setValue(bearer, forHTTPHeaderField: URLRequest.personProofHeader) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data
         let response: URLResponse
         if let runtimeId {
             let relay = RuntimeRelayClient(session: client.session, tokenProvider: { bearer })
-            (data, response) = try await relay.send(request, runtimeId: runtimeId)
+            do {
+                (data, response) = try await relay.send(request, runtimeId: runtimeId)
+            } catch {
+                throw SendProblem.lost(error, maySend: maySend)
+            }
         } else {
-            (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: maySend)
         }
-        if verb == "approve" { try SendProblem.check(response, data: data, approve: body["decision"] == nil) }
+        if verb == "approve" || maySend { try SendProblem.check(response, data: data, approve: maySend) }
         try client.validate(response, data: data)
+    }
+
+    /// An approve or a resend can make something go out; a deny, dismiss or snooze can't.
+    private static func maySend(_ verb: String, _ body: [String: Any]) -> Bool {
+        verb == "retry" || (verb == "approve" && body["decision"] as? String != "deny")
     }
 
     @discardableResult
     private func act(_ id: String, _ verb: String, body: [String: Any] = [:]) async throws -> Data? {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
         var request = try await client.authorizedRequest(path: "inbox/\(escaped)/\(verb)", method: "POST")
-        if verb == "approve", body["decision"] == nil { try await request.addPersonProof() }
+        let maySend = Self.maySend(verb, body)
+        if verb == "approve", maySend { try await request.addPersonProof() }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
-            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
-            if verb == "approve" { try SendProblem.check(response, data: data, approve: body["decision"] == nil) }
+            let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: maySend)
+            if verb == "approve" || maySend { try SendProblem.check(response, data: data, approve: maySend) }
             try client.validate(response, data: data)
             return data
         } catch APIError.httpError(let status, _) where status == 404 {
             // Already handled elsewhere (another device, the bot). Never shown as approved.
-            if verb == "approve", body["decision"] == nil { throw SendProblem.decided(NotificationStrings.alreadyHandled) }
+            if verb == "approve", maySend { throw SendProblem.decided(NotificationStrings.alreadyHandled) }
             return nil
         }
     }

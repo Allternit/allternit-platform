@@ -110,7 +110,7 @@ final class AgentActivityClient: @unchecked Sendable {
             surface: approve && reviewedHash != nil ? "ios_sheet" : nil,
             contentHash: approve ? reviewedHash : nil))
         if approve { try await request.addPersonProof() }
-        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: approve)
         if (response as? HTTPURLResponse)?.statusCode == 409,
            let refusal = SendRefusal(rawValue: (APIErrorBody.parse(data).code ?? "").lowercased()) {
             throw refusal
@@ -245,8 +245,33 @@ enum SendProblem: LocalizedError, Equatable {
             return .personOnly(said ?? "Only you can approve this, in the Allternit app while signed in.")
         default:
             // A server error without an answer we know: the send may have run. A 503 with a code never started.
-            guard approve, status >= 500, status != 503 || body.code == nil else { return nil }
+            guard approve, status >= 500 || status == 408, status != 503 || body.code == nil else { return nil }
             return .unconfirmed(unclear)
+        }
+    }
+
+    /// The call behind an approve, a resend or a deny. When it may send something, a
+    /// connection lost after it left the phone is an unknown outcome, not a plain error.
+    static func data(for request: URLRequest, session: URLSession, maySend: Bool) async throws -> (Data, URLResponse) {
+        do {
+            return try await InstanceConnection.runtimeAPIData(for: request, session: session)
+        } catch {
+            throw lost(error, maySend: maySend)
+        }
+    }
+
+    /// `error` as it is, or `.unconfirmed` when the request may have reached the computer.
+    static func lost(_ error: Error, maySend: Bool) -> Error {
+        guard maySend else { return error }
+        if error is NotificationActionTimeout { return unconfirmed(unclear) }
+        var cause = error
+        if case APIError.transport(let inner) = error { cause = inner }
+        guard let cause = cause as? URLError else { return error }
+        switch cause.code {
+        // These fail before anything leaves the phone.
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+             .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost: return error
+        default: return unconfirmed(unclear)
         }
     }
 

@@ -186,7 +186,11 @@ class ChatBackend(
     /** `POST permissions/:id/reply {reply}`: "once" (Allow), "always", "reject" (Deny). */
     suspend fun replyPermission(id: String, reply: String): ApiResult<Unit> {
         val body = buildJsonObject { put("reply", reply) }.toString()
-        return ApiCall.executeUnit(okHttp, json, ApiCall.request("POST", v1("permissions", id, "reply"), body))
+        // A yes can let a saved login be used, which only the person may allow.
+        val proof = if (reply == "reject") emptyMap() else personProof()
+        val request = ApiCall.request("POST", v1("permissions", id, "reply"), body).newBuilder()
+            .apply { proof.forEach { (k, v) -> header(k, v) } }.build()
+        return ApiCall.executeUnit(okHttp, json, request)
     }
 
     /** `POST questions/:id/reply {answers:[{questionIndex, answer}]}`; a multi-pick answer is a list. */
@@ -257,7 +261,7 @@ class ChatBackend(
                     return RuntimeCall.Ok(r.value)
                 }
                 is ApiResult.Decode -> {
-                    return RuntimeCall.Failed("The computer returned an unreadable response. Update it and retry.")
+                    return RuntimeCall.Failed("The computer returned an unreadable response. Update it and retry.", mayHaveRun = true)
                 }
                 is ApiResult.HttpError -> when {
                     r.status == 503 && r.code == "runtime_warming" && attempt < WARM_TRIES - 1 ->
@@ -269,7 +273,7 @@ class ChatBackend(
                     ChatErrors.isComputeGate(r.status, r.code, r.message) -> return RuntimeCall.NoComputer
                     else -> return RuntimeCall.Http(r.status, r.code, r.message)
                 }
-                is ApiResult.Network -> return RuntimeCall.Failed("Could not connect to the server. Check your connection and try again.")
+                is ApiResult.Network -> return RuntimeCall.Failed("Could not connect to the server. Check your connection and try again.", mayHaveRun = mayHaveLeft(r.cause))
             }
         }
         return RuntimeCall.Failed(ChatErrors.UNREACHABLE)
@@ -503,9 +507,16 @@ sealed interface RuntimeCall {
     data object NoComputer : RuntimeCall
     /** The computer answered with an error status. */
     data class Http(val status: Int, val code: String?, val message: String?) : RuntimeCall
-    /** Network, relay or unreachable computer; [message] is already friendly. */
-    data class Failed(val message: String) : RuntimeCall
+    /**
+     * Network, relay or unreachable computer; [message] is already friendly. [mayHaveRun]: the request left the phone
+     * and no readable answer came back, so nobody knows whether the computer acted on it.
+     */
+    data class Failed(val message: String, val mayHaveRun: Boolean = false) : RuntimeCall
 }
+
+/** False only for the failures that come before anything leaves the phone. */
+fun mayHaveLeft(e: java.io.IOException): Boolean =
+    e !is java.net.UnknownHostException && e !is java.net.ConnectException && e !is java.net.NoRouteToHostException
 
 private const val WARM_TRIES = 15
 private const val WARM_DELAY_MS = 3_000L

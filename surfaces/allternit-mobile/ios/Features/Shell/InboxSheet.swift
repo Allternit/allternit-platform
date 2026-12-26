@@ -486,6 +486,15 @@ private struct ReadyInboxRow: View {
     }
 }
 
+extension InboxItem {
+    /// This request on the web (`?allternit_inbox=<id>`, web push-links).
+    var webReviewURL: URL? {
+        var link = URLComponents(string: "https://ai.allternit.com/")
+        link?.queryItems = [URLQueryItem(name: "allternit_inbox", value: id)]
+        return link?.url
+    }
+}
+
 private extension InboxItem {
     var denyLabel: String {
         if isDenyOnly { return "Deny" }
@@ -573,7 +582,7 @@ struct SendReviewSheet: View {
                     .font(.subheadline)
                     .foregroundColor(Color("TextSecondary"))
                     .fixedSize(horizontal: false, vertical: true)
-                if let web = URL(string: "https://ai.allternit.com") {
+                if let web = item.webReviewURL {
                     Link(destination: web) { Text("Open on the web").frame(minHeight: 44) }
                         .font(.subheadline.weight(.semibold))
                         .accessibilityIdentifier("send-review-web")
