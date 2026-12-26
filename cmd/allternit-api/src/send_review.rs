@@ -5,7 +5,9 @@
 //! text and the attachment names ([`email`], [`of_approval`]), with the `contentHash` that
 //! screen showed ([`gate`]). Deny needs neither. Both approve paths for a held email
 //! (`inbox_needs::approve`, `rails::mail_decide`) and the inbox path for texts and calls ask
-//! here, so the rule is one place.
+//! here, so the rule is one place. The answers all of them give when a send was not approved or
+//! did not go out are here too ([`person_required`], [`send_failed`], [`send_unconfirmed`],
+//! [`already_decided`]).
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -50,6 +52,42 @@ pub fn gate(surface: Option<&str>, sent: Option<&str>, current: &str) -> Result<
         return Err(Refusal::Changed { current: current.to_string() });
     }
     Ok(())
+}
+
+/// What a caller without the person's proof is told, wherever it asks.
+pub const PERSON_REQUIRED: &str = "Only you can approve this, in the Allternit app while signed in. If you are in the app, update it and try again.";
+
+/// 403: a send is approved only by the signed-in person, in every kernel mode. The item stays.
+pub fn person_required(id: &str) -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "person_required", "code": "PERSON_REQUIRED", "id": id, "message": PERSON_REQUIRED }))).into_response()
+}
+
+/// 502: it did not go out. `waiting`: nothing was decided and the item is still in the list.
+/// `send` is the `{ state: "not_sent", reason }` block.
+pub fn send_failed(id: &str, message: &str, waiting: bool, send: Value) -> Response {
+    (StatusCode::BAD_GATEWAY, Json(json!({ "error": "send_failed", "code": "SEND_FAILED", "id": id, "message": message, "waiting": waiting, "send": send }))).into_response()
+}
+
+/// 502: it may have gone out. The item is closed, so nothing sends it again by itself.
+pub fn send_unconfirmed(id: &str) -> Response {
+    (
+        StatusCode::BAD_GATEWAY,
+        Json(json!({ "error": "send_unconfirmed", "code": "SEND_UNCONFIRMED", "id": id, "message": "This may have gone out. Check the conversation before you send it again.", "waiting": false, "send": { "state": "unconfirmed" } })),
+    )
+        .into_response()
+}
+
+/// 409: this email was decided before, with the `state` it ended in. Nothing changes. A state that
+/// was never a decision (`failed`: it was never held) is an item that is gone: 404.
+pub fn already_decided(id: &str, state: &str) -> Response {
+    let message = match state {
+        "sent" => "This email was already sent.",
+        "rejected" => "This email was already denied. It was not sent.",
+        "sending" => "This email is already being sent.",
+        "unconfirmed" => "This email was already approved. It may have gone out. Check the conversation before you send it again.",
+        _ => return (StatusCode::NOT_FOUND, Json(json!({ "error": "this email is already handled", "code": "NOT_FOUND", "id": id }))).into_response(),
+    };
+    (StatusCode::CONFLICT, Json(json!({ "error": "already_decided", "code": "ALREADY_DECIDED", "id": id, "message": message, "state": state }))).into_response()
 }
 
 /// `review: null` for an email with no full text on file.

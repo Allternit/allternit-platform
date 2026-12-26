@@ -36,6 +36,10 @@ The **Needs you** inbox (allternit-api, Clerk session or API key). The list is d
 
 Newest first. `kind` is `email_draft`, `approval`, `held_send`, `thread`, `missed_call`, `unanswered`, `failed_send`, `vendor_result`, `suggestion` (a task a bot [suggested](/guides/bot-threads#tasks-your-bot-suggests); `threadId` is its thread) `draft` (a message a bot's [autonomy level](/guides/bot-autonomy) kept as a draft instead of sending; `source` is its channel, `person` who it was for), `factory_approval` (a Factory node waiting on you) or `gizzi_permission` (a coding session's tool call parked on your OK; `sessionId` is the session). `id` is stable and prefixed by its source (`email:`, `approval:`, `thread:`, `call:`, `reply:` per thread, `failed:`, `ticket:`, `suggestion:`, `draft:`, `factory:`, `permission:`). `primary.action` is `approve` (run the approval; the client calls `approve`), or `open`, `reply`, `callback` (the client opens the bot's phone). `actions` lists which of the three POST routes apply: `approve` is absent for kinds that can only be opened.
 
+### One item
+
+`GET /api/v1/inbox/:id` answers `{ "item": { … } }`: the same item as in the list, with its `review`, for anything of the caller's own that is still waiting. Dismissed and snoozed items are served too, because hiding an item decides nothing, and they can still be approved or denied. Once the item is decided, or when it is someone else's, the answer is `404 NOT_FOUND`.
+
 ### Fields for approving from a notification
 
 Items you can approve (`approval`, `held_send`, `email_draft`, `factory_approval`, `gizzi_permission`) also carry:
@@ -149,14 +153,14 @@ A held email, text or call carries `review`: everything that would go out. It is
 ```
 
 - `kind` is `email`, `text` or `call`. `role` is `to`, `cc` or `bcc`. `body` is never cut; for an email with no plain text part it is the HTML source. When `bodyHtml` is set, show it too (sandboxed, no scripts, no remote content).
-- It covers held email, texts from the phone (`text_send`), Messages on the Mac, SMS and WhatsApp posts, and texts or calls by a bot's own number or on a phone it drives. Slack and Discord posts keep Approve on the row.
+- It covers held email, texts from the phone (`text_send`), Messages on the Mac, SMS and WhatsApp posts, and texts or calls by a bot's own number or on a phone it drives. Slack and Discord posts keep Approve on the row, but they need the person's proof as well (below).
 - Approve needs `surface` set to one of `approveFrom` **and** the `contentHash` that screen showed. Anything else answers `409` and sends nothing: `review_required` (no review surface, or no hash) or `changed` (the content is different now).
 - An email held before migration V352 has no full text on file: `review` is `null`, `reviewUnavailable.message` says why, and approve answers `409 full_text_missing`. Deny it and ask the bot to send it again.
-- Deny works from any surface, with no hash.
-- A bot never approves its own email: an agent, run or API key credential gets `403 FORBIDDEN_CALLER`.
+- Deny works from any surface, with no hash and no proof.
+- Only the signed-in person approves a send. Approving an email, a text, a call, a Mac write or a post on any channel needs the header `x-allternit-human-proof` with the person's session token (Allternit Desktop adds its own), whatever `ALLTERNIT_KERNEL_CHECK` is set to. Without it, or with an agent, run or API key credential, the answer is `403 {"error":"person_required","code":"PERSON_REQUIRED","message","id"}` and the item stays. An owner's **Allow** on a signed channel webhook counts as the person.
 - `POST /api/factory/mail/decide` follows the same rule when the thread holds an email. Send `surface` and `contentHash` beside `thread` and `decision`.
 - Every other approve route (`POST /api/v1/gateway/approvals/:id/respond`, the kernel inbox, a Slack button) answers `review_required` for a text or call. Use the inbox item `approval:<approval id>`.
-- The stored copy of the message is deleted once the email is sent, rejected or fails.
+- The stored copy of the message is deleted once the email is sent, rejected or its outcome is unknown.
 
 The surface name is sent by the client. It keeps Allternit's own rows, widgets and notifications from sending; it does not prove what a modified client showed.
 
@@ -167,9 +171,12 @@ The full contract, with fixtures, is `docs/contracts/CONTRACT-need-you.md` in th
 Every action is `POST /api/v1/inbox/:id/<action>`; `:id` is URL-encoded (`approval%3Aap1`). A missing, already handled or foreign item answers `404 {"error", "code":"NOT_FOUND"}`.
 
 - `approve` with an optional `{"decision":"deny"}` (default `approve`; anything else is `400 BAD_DECISION`).
-  - `email_draft`: approves (after a [full review](#review-before-a-send)) or rejects the held mail (`decide_outbound_for_thread`). `200 {"id","result":{"state":"sent"|"rejected"}}`; `502 EMAIL_DECISION_FAILED` when mailflare can't action it.
+  - `email_draft`: approves (after a [full review](#review-before-a-send)) or rejects the held mail (`decide_outbound_for_thread`). `200 {"id","result":{"state":"sent"|"rejected"}}`. An email decided before answers `409 {"error":"already_decided","code":"ALREADY_DECIDED","id","message","state"}`, with `state` `sent`, `rejected`, `sending` or `unconfirmed`, and nothing changes. Two approves at once send it once.
   - `approval`: answers the gateway approval as the signed-in person (`respond_approval`). `200 {"id","result":{"approvalId","state":"approved"|"denied"}}`.
-  - `held_send`: same, and on approve the held text is posted through the channel gateway under the same correlation id: `result.send.state` is `sent`, `unconfirmed`, `rejected`, `channel_offline`, `no_binding`, `not_sent` or `error`.
+  - `held_send`: same, and on approve the held text is posted through the channel gateway under the same correlation id. `200` only when it was sent (`result.send.state` is `sent`).
+  - A send that did not go out answers `502`, for emails and held posts alike, and on `POST /api/factory/mail/decide`:
+    - `{"error":"send_failed","code":"SEND_FAILED","id","message","waiting","send":{"state":"not_sent","reason"}}`. With `waiting: true` nothing was decided and the item is still in the list. With `waiting: false` the approval is spent and the item is closed. `reason` is `channel_offline`, `no_binding`, `recipient_changed`, `rejected`, `rate_limited`, `expired`, `error` or `unknown`.
+    - `{"error":"send_unconfirmed","code":"SEND_UNCONFIRMED","id","message","waiting":false,"send":{"state":"unconfirmed"}}`: it may have gone out. The item is closed. Don't send it again without checking.
   - `suggestion`: approve is **Go ahead** (the work starts in the thread), `deny` is **Not now** (the thread resolves as `declined`). `200 {"id","result":{"state":"approved"|"declined","thread"}}`; `409 SUGGESTION` when it was already answered.
   - `factory_approval`: resolves the Factory approval. `200 {"id","result":{"state","approval"}}`.
   - `gizzi_permission`: runs the same decision as the approval card in the app (`POST /api/v1/cowork/approvals/decide`): the `cowork_approvals` row closes once and gizzi gets the reply (`once` or `reject`). `200 {"id","result":{"ok":true,"id","decision"}}`. A gizzi that refuses the reply answers `502`. A subscription card decided without a person's session answers `403 person_required`.
@@ -188,4 +195,4 @@ Every action writes an `inbox.changed` event (`{"itemId","action"}`) on the item
 
 ## Turning it on
 
-Nothing to configure and no new environment variables. Held email needs the same mailflare setup the bot's email address uses (see [Starting conversations](/guides/starting-conversations)); with it unset, approving an email answers `502 EMAIL_DECISION_FAILED` and the item stays. A channel whose credentials aren't set answers `channel_offline` in `result.send`, and the approval itself is still recorded.
+Nothing to configure and no new environment variables. Held email needs the same mailflare setup the bot's email address uses (see [Starting conversations](/guides/starting-conversations)); with it unset, approving an email answers `502 SEND_FAILED` and the item stays. A channel whose credentials aren't set answers `502 SEND_FAILED` with `send.reason` `channel_offline`, and the item stays too.

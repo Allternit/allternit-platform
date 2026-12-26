@@ -1632,36 +1632,34 @@ struct MailDecideRequest {
     content_hash: Option<String>,
 }
 
-/// Why this answer to a thread's held email is refused, if it is: someone else's email (404), a
-/// machine credential approving (403), or an approve without a full review (409). `None` for a
-/// thread with no held email.
-async fn held_email_refusal(
+/// The held email `thread_id` carries, as its inbox id, when this caller may answer it; `None` for a
+/// thread with no email. `Err` is the refusal: someone else's email (404), one already decided (409
+/// with its state) or an approve without the person's own proof (403).
+/// `decide_outbound_for_thread` checks the review itself.
+async fn held_email(
     state: &Arc<AppState>,
     thread_id: &str,
-    decision: crate::agent_email_routes::EmailDecision<'_>,
+    approve: bool,
     user: Option<&crate::auth::AuthUser>,
     api_credential: bool,
     headers: &axum::http::HeaderMap,
-) -> Option<axum::response::Response> {
-    let db_error = |e: rusqlite::Error| Some((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response());
-    let (outbound_id, owner) = match state.db.connect().and_then(|c| crate::agent_email_routes::pending_email(&c, thread_id)) {
-        Ok(Some(row)) => row,
-        Ok(None) => return None,
-        Err(e) => return db_error(e),
-    };
+) -> Result<Option<String>, axum::response::Response> {
+    let db_error = |e: rusqlite::Error| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
+    let row = state.db.connect().and_then(|c| crate::agent_email_routes::thread_email(&c, thread_id)).map_err(db_error)?;
+    let Some((outbound_id, owner, status)) = row else { return Ok(None) };
     let Some(user) = user.filter(|u| u.user_id == owner) else {
-        return Some((StatusCode::NOT_FOUND, Json(json!({ "error": "not_found", "code": "NOT_FOUND" }))).into_response());
+        return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "not_found", "code": "NOT_FOUND" }))).into_response());
     };
-    if matches!(decision, crate::agent_email_routes::EmailDecision::Approve { .. }) {
-        if let Some(refused) = crate::inbox_needs::machine_refused(state, headers, user, api_credential).await {
-            return Some(refused);
+    let id = format!("email:{outbound_id}");
+    if status != "pending_approval" {
+        return Err(crate::send_review::already_decided(&id, &status));
+    }
+    if approve {
+        if let Some(refused) = crate::inbox_needs::person_missing(state, headers, user, api_credential, &id).await {
+            return Err(refused);
         }
     }
-    match state.db.connect().and_then(|c| crate::agent_email_routes::check_email_decision(&c, &outbound_id, decision)) {
-        Ok(Ok(())) => None,
-        Ok(Err(refusal)) => Some(refusal.into_response_for(&format!("email:{outbound_id}"))),
-        Err(e) => db_error(e),
-    }
+    Ok(Some(id))
 }
 
 async fn mail_decide(
@@ -1694,10 +1692,25 @@ async fn mail_decide(
     } else {
         crate::agent_email_routes::EmailDecision::Deny
     };
-    // A held email: checked before the review decision reaches the ledger, so a refused
-    // approve records nothing and sends nothing.
-    if let Some(refused) = held_email_refusal(&state, &thread_id, email_decision, user.as_deref(), credential.is_some(), &headers).await {
-        return refused;
+    // A held email: decided with the provider first. The review decision reaches the ledger only
+    // when there was one, so a refused, late or failed answer records nothing.
+    let held = match held_email(&state, &thread_id, approved, user.as_deref(), credential.is_some(), &headers).await {
+        Ok(held) => held,
+        Err(refused) => return refused,
+    };
+    if let Some(id) = held {
+        use crate::agent_email_routes::EmailDecisionOutcome as Outcome;
+        let outcome = crate::agent_email_routes::decide_outbound_for_thread(&state, &thread_id, email_decision).await;
+        if matches!(outcome, Outcome::Applied | Outcome::Unconfirmed) {
+            if let Err(e) = state.rails.mail.decide_review(&thread_id, &decision, req.notes_ref).await {
+                error!(error = %e, "mail: email decided, but the review decision was not recorded");
+            }
+        }
+        if let Some(refused) = outcome.into_refusal(&id, approved) {
+            return refused;
+        }
+        let email = json!({ "actioned": true, "status": if approved { "sent" } else { "rejected" } });
+        return (StatusCode::OK, Json(json!({ "decided": true, "thread_id": thread_id, "email": email }))).into_response();
     }
     match state
         .rails
@@ -1706,30 +1719,7 @@ async fn mail_decide(
         .await
     {
         Ok(_) => {
-            // When the thread belongs to a pending outbound agent email, action
-            // the mailflare side (approve/reject). No-op for ordinary threads.
-            let email_outcome = crate::agent_email_routes::decide_outbound_for_thread(
-                &state, &thread_id, email_decision,
-            )
-            .await;
-            let mut body = json!({ "decided": true, "thread_id": thread_id });
-            match email_outcome {
-                crate::agent_email_routes::EmailDecisionOutcome::NotEmailThread => {}
-                crate::agent_email_routes::EmailDecisionOutcome::Applied => {
-                    body["email"] = json!({
-                        "actioned": true,
-                        "status": if approved { "sent" } else { "rejected" },
-                    });
-                }
-                // Only when the held email changed between the check above and here.
-                crate::agent_email_routes::EmailDecisionOutcome::Refused(refusal) => return refusal.into_response_for(&thread_id),
-                crate::agent_email_routes::EmailDecisionOutcome::Failed(message) => {
-                    // The review decision stands (already in the ledger); the
-                    // provider-side action failed and is recorded on the
-                    // outbound row's error column.
-                    body["email"] = json!({ "actioned": false, "error": message });
-                }
-            }
+            let body = json!({ "decided": true, "thread_id": thread_id });
             (StatusCode::OK, Json(body)).into_response()
         }
         Err(e) => {

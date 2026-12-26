@@ -284,6 +284,7 @@ A routine that replays a saved skill can reach a hold with nobody there. After t
 ## Who can approve
 
 - A signed-in person who owns the project. Approval happens in the app.
+- A hold that texts or calls someone also needs proof that the person acted: without it, approve answers `403 PERSON_REQUIRED`. Deny does not need it.
 - **API keys cannot approve.** There is no approve route for keys.
 - **No approve by text.** A reply of "yes" to a text message does not approve a hold, because a text sender can be spoofed.
 

@@ -24,6 +24,26 @@
     "status": 409,
     "response": { "error": "changed", "code": "CHANGED", "id": "email:out-1", "contentHash": "0f3c5a7e9b1d2f4a6c8e0a2b4c6d8e0f" }
   },
+  "withoutPersonProof": {
+    "request": { "decision": "approve", "surface": "web_inbox", "contentHash": "0f3c5a7e9b1d2f4a6c8e0a2b4c6d8e0f" },
+    "status": 403,
+    "response": { "error": "person_required", "code": "PERSON_REQUIRED", "message": "Only you can approve this, in the Allternit app while signed in. If you are in the app, update it and try again.", "id": "email:out-1" }
+  },
+  "notSentStillWaiting": {
+    "request": { "decision": "approve", "contentHash": "2b3c4d5e6f708192a3b4c5d6e7f8091a" },
+    "status": 502,
+    "response": { "error": "send_failed", "code": "SEND_FAILED", "message": "Not sent. Slack is offline. It is still waiting for you.", "id": "approval:apr-slack", "waiting": true, "send": { "state": "not_sent", "reason": "channel_offline", "error": null } }
+  },
+  "unconfirmed": {
+    "request": { "decision": "approve", "contentHash": "2b3c4d5e6f708192a3b4c5d6e7f8091a" },
+    "status": 502,
+    "response": { "error": "send_unconfirmed", "code": "SEND_UNCONFIRMED", "message": "This may have gone out. Check the conversation before you send it again.", "id": "approval:apr-slack", "waiting": false, "send": { "state": "unconfirmed" } }
+  },
+  "alreadyDecided": {
+    "request": { "decision": "deny" },
+    "status": 409,
+    "response": { "error": "already_decided", "code": "ALREADY_DECIDED", "message": "This email was already sent.", "id": "email:out-1", "state": "sent" }
+  },
   "heldBeforeFullText": {
     "request": { "decision": "approve", "surface": "web_inbox", "contentHash": "1a2b3c4d5e6f708192a3b4c5d6e7f809" },
     "status": 409,

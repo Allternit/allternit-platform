@@ -20,6 +20,8 @@ Item (only what this contract fixes; other fields are unchanged):
 | `review` | Present on items that need a review (section 2). `null`: the whole message is not on file, so it can only be denied |
 | `reviewUnavailable?` | `{ code, message }`, only when `review` is `null`. Show `message` as it is |
 
+`GET /api/v1/inbox/{id}` answers `{ "item": Item }`, the same Item with its `review`, for anything of the person's own still waiting, **also when it was dismissed or snoozed**. Dismissing hides an item, it decides nothing. 404 `NOT_FOUND` once it is decided. Open a review from here when the item is not in the list.
+
 ## 2. Texts, calls and emails need a review
 
 `approveInline` is always `false` for these. The row shows **Review**, never Approve or Send. Deny may be on the row.
@@ -61,9 +63,10 @@ A Slack or Discord post keeps its approve on the row. A client decides by `appro
 - An item that needs a review is approved only with one of those surfaces **and** the `contentHash` the screen showed. `payloadHash` still works for `text_send` and `device_write`.
 - `{ "decision": "deny" }` works from anywhere, with no surface and no hash.
 - `POST /api/factory/mail/decide` `{ thread, decision, surface, contentHash }` follows the same rule when the thread holds an email. An email in the bot's mail folder (`needs_ok`) names its list item in `inboxId`.
+- Approving any held send, a Slack, Discord or other channel post included, or a held Mac write needs the person's own proof, whatever the server's settings are: the header `x-allternit-human-proof` with their Clerk token, or Desktop's own marker. Without it: 403 `PERSON_REQUIRED`, nothing is sent and the item stays. The same on `POST /api/v1/gateway/approvals/{id}/respond` and `POST /api/factory/mail/decide`. Send the header on every approve, for all kinds of item. An owner who presses Allow on a signed channel webhook has already proved it. Deny never needs it.
 - Every other approve route (a thread's approval card, the kernel inbox, a Slack button) refuses a text or call with `review_required`. Open the list item instead: its id is `approval:<approval id>`.
-- Only a person approves. An agent, run or API key credential gets 403 `FORBIDDEN_CALLER`.
-- Not covered: a developer's own app answering for its own bots through the Platform API, and a text sealed for Desktop (`detail.phone.desktopReview`), which Desktop shows before it sends.
+- Only a person approves. An agent, run or API key credential gets 403 `PERSON_REQUIRED` on a send and 403 `FORBIDDEN_CALLER` on any other approval.
+- Not covered: a developer's own app answering for its own bots through the Platform API, and a text sealed for Desktop (`detail.phone.desktopReview`), which Desktop shows before it sends (approving that one still needs the proof).
 
 A refusal is 409 with `{ "error", "code", "message"?, "id"? }`, and nothing is sent:
 
@@ -73,6 +76,18 @@ A refusal is 409 with `{ "error", "code", "message"?, "id"? }`, and nothing is s
 | `changed` | `CHANGED` | The content is not what was shown. Load the item again and show the new review; never approve it by itself |
 | `full_text_missing` | `FULL_TEXT_MISSING` | Held before the whole message was kept. Offer Deny, and say to ask the bot to send it again |
 | `expired` | `EXPIRED` | Drop the item |
+
+**200 means it went out.** Anything else is 502, with `message` to show as it is:
+
+| `code` | `waiting` | `send` | What the client does |
+|---|---|---|---|
+| `SEND_FAILED` | `true` | `{ "state": "not_sent", "reason" }` | Nothing was decided. Keep the item and offer Review again |
+| `SEND_FAILED` | `false` | `{ "state": "not_sent", "reason" }` | The approval is spent. Reload the list, don't put the item back |
+| `SEND_UNCONFIRMED` | `false` | `{ "state": "unconfirmed" }` | It may have gone out. Never send it again by itself |
+
+`reason` is `channel_offline`, `no_binding`, `recipient_changed`, `rejected`, `rate_limited`, `expired`, `error` or `unknown`. A 200 with no `send` has nothing to report (a tool approval, a call, or a text queued on the phone).
+
+**A late answer to an email** is 409 `ALREADY_DECIDED` with its `state` (`sent`, `rejected`, `sending` or `unconfirmed`), from the inbox and from `mail/decide`. Nothing changes. Only one approve of an email can send it.
 
 An older app gets `review_required` with a message that says to open the review in an updated app.
 

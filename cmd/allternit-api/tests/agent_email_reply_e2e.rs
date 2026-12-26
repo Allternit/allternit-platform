@@ -29,6 +29,8 @@ struct Recorded {
     sends: Mutex<Vec<Value>>,
     /// Jobs approved with mailflare (each one is an email that went out).
     approved: Mutex<Vec<String>>,
+    /// Status mailflare answers an approve with, when not 200 (nothing goes out).
+    approve_fails: Mutex<Option<u16>>,
     /// POSTs to the fake runtime's session-create endpoint.
     session_creates: Mutex<u32>,
     /// Bodies posted to the fake runtime's turn endpoint.
@@ -149,8 +151,12 @@ async fn inbound_turns_into_one_threaded_reply_and_guards_hold() {
             apost(move |AxumPath(job): AxumPath<String>| {
                 let rec = ok_rec.clone();
                 async move {
+                    let fails = *rec.approve_fails.lock().unwrap();
+                    if let Some(status) = fails {
+                        return (axum::http::StatusCode::from_u16(status).unwrap(), Json(json!({"error": "no"})));
+                    }
                     rec.approved.lock().unwrap().push(job);
-                    Json(json!({"messageId": "mf-sent"}))
+                    (axum::http::StatusCode::OK, Json(json!({"messageId": "mf-sent"})))
                 }
             }),
         )
@@ -451,6 +457,14 @@ async fn inbound_turns_into_one_threaded_reply_and_guards_hold() {
     assert_eq!(dana["review"]["recipients"], json!([{ "role": "to", "name": null, "address": "dana@acme.com" }]));
     assert_eq!((dana["approveInline"].as_bool(), dana["review"]["from"]["address"].as_str()), (Some(false), Some("bot@agents.test")));
     let (frank, frank_thread) = held_email(&state, "frank@other.com");
+    // The account's token alone (no proof that the person acted) approves nothing on either path.
+    let full = json!({ "thread": dana_thread, "approve": true, "surface": "web_inbox", "contentHash": dana["contentHash"] });
+    for path in [format!("/inbox/{}/approve", dana["id"].as_str().unwrap()), "/api/factory/mail/decide".to_string()] {
+        let (status, v) = post_as(&state, "user-a", &path, full.clone()).await;
+        assert_eq!((status, v["code"].as_str(), v["id"].as_str()), (403, Some("PERSON_REQUIRED"), dana["id"].as_str()), "{path}: {v}");
+    }
+    // From here on every request is the person's (an agent marker is still refused first).
+    std::env::set_var("ALLTERNIT_LOCAL_DEV_BYPASS", "true");
     for (item, thread) in [(&dana, &dana_thread), (&frank, &frank_thread)] {
         let hash = &item["contentHash"];
         for (body, error) in [
@@ -480,12 +494,30 @@ async fn inbound_turns_into_one_threaded_reply_and_guards_hold() {
     assert_eq!(post_with(&state, "user-a", &format!("/inbox/{}/approve", frank["id"].as_str().unwrap()), approve(&frank), agent).await.0, 403);
     assert!(recorded.approved.lock().unwrap().is_empty(), "nothing went out");
 
+    // The provider clearly refused: an error, never "sent", and the email still waits.
+    *recorded.approve_fails.lock().unwrap() = Some(403);
+    let frank_path = format!("/inbox/{}/approve", frank["id"].as_str().unwrap());
+    for (path, body) in [(frank_path.as_str(), approve(&frank)), ("/api/factory/mail/decide", decide(&frank, &frank_thread))] {
+        let (status, v) = post_as(&state, "user-a", path, body).await;
+        assert_eq!((status, v["code"].as_str(), v["waiting"].as_bool(), v["send"]["state"].as_str()), (502, Some("SEND_FAILED"), Some(true), Some("not_sent")), "{v}");
+    }
+    assert_eq!(held_email(&state, "frank@other.com").0["contentHash"], frank["contentHash"], "still there to review");
+    *recorded.approve_fails.lock().unwrap() = None;
+
     // A full review sends, once per path, and the stored copy goes.
     let (status, v) = post_as(&state, "user-a", "/api/factory/mail/decide", decide(&dana, &dana_thread)).await;
     assert_eq!((status, v["email"]["status"].as_str()), (200, Some("sent")), "{v}");
-    let (status, v) = post_as(&state, "user-a", &format!("/inbox/{}/approve", frank["id"].as_str().unwrap()), approve(&frank)).await;
-    assert_eq!((status, v["result"]["state"].as_str()), (200, Some("sent")), "{v}");
+    // Two approves at once: one sends, the other learns it is already decided.
+    let (one, two) = tokio::join!(post_as(&state, "user-a", &frank_path, approve(&frank)), post_as(&state, "user-a", "/api/factory/mail/decide", decide(&frank, &frank_thread)));
+    let mut statuses = [one.0, two.0];
+    statuses.sort();
+    assert_eq!(statuses, [200, 409], "{one:?} {two:?}");
     assert_eq!(recorded.approved.lock().unwrap().len(), 2);
+    // A late deny is told the truth, on both paths.
+    for (path, body) in [(frank_path.as_str(), json!({ "decision": "deny" })), ("/api/factory/mail/decide", json!({ "thread": frank_thread, "approve": false }))] {
+        let (status, v) = post_as(&state, "user-a", path, body).await;
+        assert_eq!((status, v["code"].as_str(), v["state"].as_str()), (409, Some("ALREADY_DECIDED"), Some("sent")), "{v}");
+    }
     let kept: i64 = state.db.connect().unwrap().query_row("SELECT count(*) FROM agent_email_outbound WHERE message_json IS NOT NULL", [], |r| r.get(0)).unwrap();
     assert_eq!(kept, 0, "a decided email keeps no body");
 
@@ -509,4 +541,26 @@ async fn inbound_turns_into_one_threaded_reply_and_guards_hold() {
     assert_eq!(recorded.approved.lock().unwrap().len(), 2, "still nothing more went out");
     let (status, v) = post_as(&state, "user-a", "/inbox/email:old-1/approve", json!({ "decision": "deny", "surface": "notification" })).await;
     assert_eq!((status, v["result"]["state"].as_str()), (200, Some("rejected")), "{v}");
+
+    // Scenario 8: the provider failed in a way that says nothing. It may have gone out, so the
+    // email is closed, its text is gone, and nothing sends it again.
+    let message = json!({ "from": "bot@agents.test", "to": "unk@x.com", "cc": null, "bcc": null, "subject": "Hello", "text": "Hi", "html": null, "headers": {}, "attachments": [] }).to_string();
+    state
+        .db
+        .connect()
+        .unwrap()
+        .execute(
+            "INSERT INTO agent_email_outbound (id, agent_id, user_id, thread_id, idempotency_key, job_id, to_address, subject, snippet, status, message_json)
+             VALUES ('unk-1', 'bot-1', 'user-a', 'mail:email-out-unk-1', 'k-unk', 'job-unk', 'unk@x.com', 'Hello', 'Hi', 'pending_approval', ?1)",
+            [message],
+        )
+        .unwrap();
+    let (unk, unk_thread) = held_email(&state, "unk@x.com");
+    *recorded.approve_fails.lock().unwrap() = Some(500);
+    let (status, v) = post_as(&state, "user-a", "/api/factory/mail/decide", decide(&unk, &unk_thread)).await;
+    assert_eq!((status, v["code"].as_str(), v["waiting"].as_bool(), v["send"]["state"].as_str()), (502, Some("SEND_UNCONFIRMED"), Some(false), Some("unconfirmed")), "{v}");
+    *recorded.approve_fails.lock().unwrap() = None;
+    let (status, v) = post_as(&state, "user-a", "/inbox/email:unk-1/approve", approve(&unk)).await;
+    assert_eq!((status, v["state"].as_str()), (409, Some("unconfirmed")), "{v}");
+    assert_eq!(recorded.approved.lock().unwrap().len(), 2, "never sent a second time");
 }

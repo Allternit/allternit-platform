@@ -1206,6 +1206,9 @@ pub fn list_approvals(db: &DbHandle, owner: &str, thread_id: &str, state: Option
 /// A text or call to a person, or a Mac device write ([`is_text_hold`]), is never approved here:
 /// 409 `REVIEW_REQUIRED`, before the kernel is touched. Only the inbox's full review surface
 /// approves one ([`respond_reviewed_text`]). Deny works here for every approval.
+///
+/// A held send of any kind ([`is_held_send`]) is approved only with `Gate::Person`, in every kernel
+/// mode: 403 `PERSON_REQUIRED` ([`person_only`]). An owner's press on a signed channel webhook is one.
 pub async fn respond_approval(
     db: &DbHandle,
     tx: &dyn AaiTransport,
@@ -1216,6 +1219,9 @@ pub async fn respond_approval(
     gate: &crate::authority::adapters::Gate,
 ) -> Result<Value, RunErr> {
     check_caller(decision, actor, gate)?;
+    if decision == "approve" && is_held_send(db, approval_id)? {
+        person_only(gate)?;
+    }
     if decision == "approve" && is_text_hold(db, approval_id)? {
         return Err(review_required());
     }
@@ -1235,6 +1241,7 @@ pub(crate) async fn respond_reviewed_text(
     gate: &crate::authority::adapters::Gate,
 ) -> Result<Value, RunErr> {
     check_caller("approve", actor, gate)?;
+    person_only(gate)?;
     resolve_and_finish(db, tx, owner, approval_id, "approve", actor, gate).await
 }
 
@@ -1250,6 +1257,38 @@ fn check_caller(decision: &str, actor: (&str, &str), gate: &crate::authority::ad
         return Err(RunErr::new(400, "BAD_DECISION", "decision must be approve or deny"));
     }
     Ok(())
+}
+
+/// A send goes out in the person's name, and an agent can hold the account's token: only the
+/// person's own proof approves one, whatever mode the kernel runs in.
+fn person_only(gate: &crate::authority::adapters::Gate) -> Result<(), RunErr> {
+    match gate {
+        crate::authority::adapters::Gate::Person => Ok(()),
+        _ => Err(RunErr::new(403, "PERSON_REQUIRED", crate::send_review::PERSON_REQUIRED)),
+    }
+}
+
+/// Who is answering `approval_id` over HTTP. Approving a held send without the person's proof is
+/// the 403 to answer. Denying one never needs that proof, so kernel enforce does not refuse it; a
+/// machine credential is still refused. Every other approval keeps `authority::adapters::gate`.
+pub(crate) async fn gate_for(
+    state: &Arc<AppState>,
+    headers: &axum::http::HeaderMap,
+    user: &AuthUser,
+    api_credential: bool,
+    approval_id: &str,
+    approve: bool,
+) -> Result<crate::authority::adapters::Gate, Response> {
+    use crate::authority::{adapters, check::Mode};
+    let held = is_held_send(&state.db, approval_id).map_err(|e| e.into_response())?;
+    if held && !approve {
+        return Ok(adapters::gate_in(state, headers, user, api_credential, Mode::Shadow).await);
+    }
+    let gate = adapters::gate(state, headers, user, api_credential).await;
+    if held && gate != adapters::Gate::Person {
+        return Err(crate::send_review::person_required(&format!("approval:{approval_id}")));
+    }
+    Ok(gate)
 }
 
 /// The kernel's decision first (receipt and token), then [`finish_respond`].
@@ -1292,6 +1331,17 @@ pub(crate) fn is_text_hold(db: &DbHandle, approval_id: &str) -> Result<bool, Run
     Ok(row.is_some_and(|(authority, action, detail)| {
         is_text_action(&action) || crate::send_review::of_approval(&authority, &action, &serde_json::from_str(&detail).unwrap_or(Value::Null)).is_some()
     }))
+}
+
+/// True when approving this sends something in the person's name: a text or call
+/// ([`is_text_hold`]), or a post on any channel (Slack and Discord included). A text or call on a
+/// phone the bot drives counts even when it is sealed for Desktop's own review and names no one here.
+pub(crate) fn is_held_send(db: &DbHandle, approval_id: &str) -> Result<bool, RunErr> {
+    let sends: Option<bool> = db
+        .connect()?
+        .query_row("SELECT authority = 'allternit' AND (action LIKE 'post to %' OR action IN ('phone.sms.send', 'phone.call.dial')) FROM gateway_approvals WHERE id = ?1", params![approval_id], |r| r.get(0))
+        .optional()?;
+    Ok(sends.unwrap_or(false) || is_text_hold(db, approval_id)?)
 }
 
 /// 409 `REVIEW_REQUIRED`: a text is approved only from a screen that shows the exact recipient
@@ -1855,8 +1905,11 @@ async fn respond_h(
     // The authenticated caller is the actor of record; a claimed id cannot override it.
     let actor_id = if kind == "user" { user.user_id.clone() } else { actor_id };
     // Only a person resolves (plan step 11a): agent, run, API-key and service credentials are
-    // refused before anything else, gateway connected or not.
-    let gate = crate::authority::adapters::gate(&state, &headers, &user, credential.is_some()).await;
+    // refused before anything else, gateway connected or not. A held send also needs their proof.
+    let gate = match gate_for(&state, &headers, &user, credential.is_some(), &aid, b.decision == "approve").await {
+        Ok(gate) => gate,
+        Err(refused) => return refused,
+    };
     if let crate::authority::adapters::Gate::Refuse(why) = &gate {
         return RunErr::new(403, "FORBIDDEN_CALLER", *why).into_response();
     }
@@ -2704,6 +2757,38 @@ mod tests {
         let other = create_approval(&st.db, &native_cx(), "allternit", "post to slack", None, json!({ "text": "hi" }), Some("c-text-other")).unwrap();
         let rid = crate::authority::adapters::gateway::request_id(&st.db, &other).unwrap();
         assert!(!crate::authority::adapters::gateway::text_hold(&st.db, &rid));
+    }
+
+    /// A held send is approved only with the person's own proof, in shadow too: an agent with the
+    /// account's token and no agent header is `Unproven`. Deny needs no proof.
+    #[tokio::test]
+    async fn a_held_send_is_approved_only_by_the_person() {
+        use crate::authority::adapters::{delegated, Gate};
+        let st = setup("person-only").await;
+        let f = Fake::default();
+        let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
+        for (i, action) in ["post to slack", "post to discord", "post to sms", "text +15550102030"].into_iter().enumerate() {
+            let aid = create_approval(&st.db, &native_cx(), "allternit", action, None, json!({ "text": "hi", "to": "+15550102030" }), Some(format!("c-person-{i}").as_str())).unwrap();
+            let e = respond_approval(&st.db, &f, "user-a", &aid, "approve", ("user", "user-a"), &delegated("test")).await.unwrap_err();
+            assert_eq!((e.status, e.code.as_str()), (403, "PERSON_REQUIRED"), "{action}");
+            let e = respond_reviewed_text(&st.db, &f, "user-a", &aid, ("user", "user-a"), &delegated("test")).await.unwrap_err();
+            assert_eq!((e.status, e.code.as_str()), (403, "PERSON_REQUIRED"), "{action}");
+            // The route, with the account's token only.
+            let respond = |decision: &str| respond_h(State(st.clone()), Extension(auth("user-a")), None, axum::http::HeaderMap::new(), Path(aid.clone()), Json(RespondBody { decision: decision.into(), actor: None }));
+            let res = respond("approve").await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let v: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            assert_eq!((v["code"].as_str(), v["id"].as_str()), (Some("PERSON_REQUIRED"), Some(format!("approval:{aid}").as_str())), "{v}");
+            assert_eq!(state_of(&aid), "pending");
+            respond_approval(&st.db, &f, "user-a", &aid, "deny", ("user", "user-a"), &delegated("test")).await.unwrap();
+            assert_eq!(state_of(&aid), "denied");
+        }
+        // An owner's press on a signed channel webhook is the person.
+        let aid = create_approval(&st.db, &native_cx(), "allternit", "post to slack", None, json!({ "text": "hi" }), Some("c-person-webhook")).unwrap();
+        respond_approval(&st.db, &f, "user-a", &aid, "approve", ("user", "user-a"), &Gate::Person).await.unwrap();
+        // Not a send: the lenient gate still answers.
+        let aid = create_approval(&st.db, &native_cx(), "allternit", "delete the report", None, json!({}), Some("c-person-tool")).unwrap();
+        respond_approval(&st.db, &f, "user-a", &aid, "approve", ("user", "user-a"), &delegated("test")).await.unwrap();
     }
 
     /// C3b: the expiry sweep closed the row after `pending_row` read it; the late approve does
