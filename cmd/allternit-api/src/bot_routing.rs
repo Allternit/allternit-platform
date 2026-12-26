@@ -20,6 +20,7 @@
 //! service token):
 //! * `POST /bot-routing/roster`  `{sessionId}` → the caller and its teammates
 //! * `POST /bot-routing/message` `{sessionId, target, message, waitSeconds?}`
+//! * `POST /bot-routing/deliver-batch` (from the cloud): see `room_delivery`
 
 use std::future::Future;
 use std::sync::Arc;
@@ -112,6 +113,8 @@ pub struct HopCtx {
     /// The `traceparent` header the caller sent.
     pub traceparent: Option<String>,
     pub idempotency_key: Option<String>,
+    /// The hop `room_delivery` already admitted for this turn; `route_traced` records none.
+    pub admitted_hop: Option<String>,
 }
 
 /// Refusals the tool shows the model as a plain sentence.
@@ -397,6 +400,28 @@ fn title_of(message: &str) -> String {
     truncate(line, 80)
 }
 
+/// The open thread of one conversation: `(id, status, session)`.
+fn open_thread(db: &DbHandle, user_id: &str, bot_id: &str, key: &str) -> Option<(String, String, Option<String>)> {
+    db.connect()
+        .ok()?
+        .query_row(
+            "SELECT id, status, current_session_id FROM bot_threads
+             WHERE bot_id = ?1 AND user_id = ?2 AND json_extract(origin, '$.channelKey') = ?3
+               AND status NOT IN ('done', 'failed', 'declined') AND archived_at IS NULL
+             ORDER BY updated_at DESC LIMIT 1",
+            params![bot_id, user_id, key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+}
+
+/// The target bot is still working on this caller's last hand-off.
+pub(crate) fn is_busy(db: &DbHandle, caller: &Caller, bot_id: &str) -> bool {
+    open_thread(db, &caller.user_id, bot_id, &channel_key(caller, bot_id)).is_some_and(|(_, status, _)| status == "working")
+}
+
 /// Start (or continue) the target's thread and run the turn, with no trace
 /// context (see [`route_traced`]).
 pub async fn route<R: RouteRuntime>(db: &DbHandle, rt: Arc<R>, caller: &Caller, target: &str, message: &str, wait: Duration) -> Result<Value, RouteError> {
@@ -435,10 +460,12 @@ pub async fn route_traced<R: RouteRuntime>(
 
     // The chain the caller's thread is already part of wins over a fresh header,
     // so depth and cycles follow the whole hand-off, not one session's trace.
-    let admit = {
+    let hop_id = if let Some(id) = &ctx.admitted_hop {
+        id.clone()
+    } else {
         let conn = db.connect().map_err(|e| RouteError::Failed(e.to_string()))?;
         let tp = caller.thread_id.as_deref().and_then(|t| hops::traceparent_for_thread(&conn, t)).or_else(|| ctx.traceparent.clone());
-        let a = hops::admit(
+        let admit = hops::admit(
             &conn,
             &HopIn {
                 owner: caller.user_id.clone(),
@@ -452,39 +479,28 @@ pub async fn route_traced<R: RouteRuntime>(
                 text: text.to_string(),
             },
         );
-        a
-    };
-    let hop_id = match admit {
-        Admit::Held { sentence, .. } => return Err(RouteError::Held(sentence)),
-        Admit::Replay { hop_id, result, thread_id, .. } => {
-            let mut v = result.unwrap_or_else(|| {
-                json!({ "status": "started", "threadId": thread_id, "bot": { "id": bot.id, "name": bot.name }, "note": format!("{} is still working on this exact request.", bot.name) })
-            });
-            v["replayed"] = json!(true);
-            return Ok(with_receipt(db, v, &hop_id));
+        match admit {
+            Admit::Held { sentence, .. } => return Err(RouteError::Held(sentence)),
+            // A hop that died before it reached the thread runs again under its own id.
+            Admit::Replay { hop_id, result, thread_id, .. } if !hops::reclaim(&conn, &hop_id) => {
+                drop(conn);
+                let mut v = result.unwrap_or_else(|| {
+                    json!({ "status": "started", "threadId": thread_id, "bot": { "id": bot.id, "name": bot.name }, "note": format!("{} is still working on this exact request.", bot.name) })
+                });
+                v["replayed"] = json!(true);
+                return Ok(with_receipt(db, v, &hop_id));
+            }
+            Admit::Replay { hop_id, .. } | Admit::Go { hop_id, .. } => hop_id,
         }
-        Admit::Go { hop_id, .. } => hop_id,
     };
+    let _running = hops::InFlight::new(&hop_id);
     let fail_hop = |reason: &str| {
         if let Ok(conn) = db.connect() {
             hops::advance(&conn, &hop_id, "failed", Some(reason), None, None);
         }
     };
 
-    let open: Option<(String, String, Option<String>)> = db.connect().ok().and_then(|c| {
-        c.query_row(
-            "SELECT id, status, current_session_id FROM bot_threads
-             WHERE bot_id = ?1 AND user_id = ?2 AND json_extract(origin, '$.channelKey') = ?3
-               AND status NOT IN ('done', 'failed', 'declined') AND archived_at IS NULL
-             ORDER BY updated_at DESC LIMIT 1",
-            params![bot.id, caller.user_id, key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .ok()
-        .flatten()
-    });
-    let (thread_id, session_id, resumed) = match open {
+    let (thread_id, session_id, resumed) = match open_thread(db, &caller.user_id, &bot.id, &key) {
         Some((id, status, _)) if status == "working" => {
             fail_hop("busy");
             return Err(RouteError::Busy(format!(
@@ -656,7 +672,7 @@ impl LiveTarget {
 }
 
 /// The engine agent a bot's terminal binding points at.
-fn terminal_agent(db: &DbHandle, owner: &str, bot_id: &str) -> Option<String> {
+pub(crate) fn terminal_agent(db: &DbHandle, owner: &str, bot_id: &str) -> Option<String> {
     let conn = db.connect().ok()?;
     conn.query_row(
         "SELECT external_agent_id FROM bot_execution_bindings WHERE bot_id = ?1 AND owner = ?2 AND type = 'terminal' AND external_agent_id IS NOT NULL",
@@ -691,6 +707,10 @@ fn person_of(db: &DbHandle, user_id: &str) -> String {
     email.and_then(|e| e.split('@').next().map(str::to_string)).filter(|p| !p.is_empty()).unwrap_or_else(|| user_id.to_string())
 }
 
+/// The note of a `session_not_here` refusal. The cloud matches this exact text for runtimes
+/// that send no `code`, so don't reword it.
+pub const SESSION_NOT_HERE: &str = "That session isn't running on this computer any more.";
+
 /// A teammate (same Clerk org) sending through the cloud's team roster.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -699,15 +719,32 @@ pub struct TeamSender {
     pub user_id: String,
     #[serde(default)]
     pub display: String,
+    /// The session it was sent from, checked by the cloud. Where a reply goes; never a trust signal.
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+impl TeamSender {
+    /// `(person, from address)` for the envelope.
+    fn shown(&self) -> (String, String) {
+        match self.address.as_deref().map(str::trim).filter(|a| a.contains('/') && a.len() <= 200) {
+            Some(a) => (format!("{a} ({})", self.display), a.to_string()),
+            None => (self.display.clone(), format!("{}/agent", norm(&self.display).replace(' ', "-"))),
+        }
+    }
 }
 
 /// Deliver into a running session (C2) instead of a task thread: peer policy
 /// first, then the loop guard and receipt, then the engine's one send path.
 pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, team: Option<&TeamSender>, live: LiveTarget, message: &str, ctx: &HopCtx) -> Result<Value, RouteError> {
-    use allternit_factory_engine::send::{self, ApiLink, SendCtx, SendRequest};
+    use allternit_factory_engine::send::SendRequest;
     let text = message.trim();
     if text.is_empty() {
         return Err(RouteError::BadRequest("The message is empty. Say what the other agent should do.".into()));
+    }
+    // On the text as written: the engine's own limit leaves room for the fence.
+    if text.len() > allternit_factory_engine::agents::live_delivery::MAX_BODY {
+        return Err(RouteError::BadRequest("The message is over 64 KiB. Send a shorter one, or put the detail in a file and send its path.".into()));
     }
     let (to_id, to_name) = live.key();
     // The owner's peer-agent policy (WP14 sets the team/contact/stranger defaults). Teammates are accepted (C8).
@@ -745,17 +782,21 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
             },
         ) {
             Admit::Held { sentence, .. } => return Err(RouteError::Held(sentence)),
-            Admit::Replay { hop_id, state, .. } => {
+            // A hop that died before it was delivered is delivered now, under its own id.
+            Admit::Replay { hop_id, state, .. } if !hops::reclaim(&conn, &hop_id) => {
                 return Ok(json!({ "status": state, "hopId": hop_id, "state": state, "replayed": true, "target": to_name, "receipt": hops::receipt(&conn, &hop_id) }));
             }
-            Admit::Go { hop_id, .. } => hop_id,
+            Admit::Replay { hop_id, .. } | Admit::Go { hop_id, .. } => hop_id,
         }
     };
+    let _running = hops::InFlight::new(&hop_id);
+    // The key of a message the cloud relays is its message id: a retry in a batch must
+    // find it, and the heartbeat reports when the session confirms it.
+    if let (Some(_), Some(key), Ok(conn)) = (team, &ctx.idempotency_key, db.connect()) {
+        crate::room_delivery::note_item(&conn, &caller.user_id, &to_id.to_lowercase(), key, &hop_id);
+    }
     let (person, from) = match team {
-        Some(t) => {
-            let p = norm(&t.display).replace(' ', "-");
-            (t.display.clone(), format!("{p}/agent"))
-        }
+        Some(t) => t.shown(),
         None => {
             let person = person_of(db, &caller.user_id);
             let from = format!("{person}/{}", norm(&caller.name).replace(' ', "-"));
@@ -789,7 +830,26 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
         fenced: true,
         ..Default::default()
     };
-    let sent = match &live {
+    let sent = send_to_live(root, &caller.user_id, &live, sender, &req).await;
+    let c1 = finish_live(db, &hop_id, sent).map_err(RouteError::Failed)?;
+    let state = c1["state"].clone();
+    let mut v = c1;
+    v["hopId"] = json!(hop_id);
+    v["status"] = json!(state);
+    v["target"] = json!(to_name);
+    Ok(with_receipt(db, v, &hop_id))
+}
+
+/// Hand a request to the engine for `live`. `Err` is a plain sentence: it could not be tried.
+pub(crate) async fn send_to_live(
+    root: &std::path::Path,
+    owner: &str,
+    live: &LiveTarget,
+    sender: String,
+    req: &allternit_factory_engine::send::SendRequest,
+) -> Result<allternit_factory_engine::send::Delivery, String> {
+    use allternit_factory_engine::send::{self, ApiLink, SendCtx};
+    match live {
         // A live session is found through the lookup this process registered: deliver here.
         LiveTarget::Session(_) => {
             let sctx = SendCtx {
@@ -798,34 +858,33 @@ pub async fn route_live(db: &DbHandle, root: &std::path::Path, caller: &Caller, 
                 api: ApiLink::default(),
                 sender,
             };
-            send::send(&sctx, &req).await.map_err(|e| e.fact)
+            send::send(&sctx, req).await.map_err(|e| e.fact)
         }
         // Panes (and the remote-computer relay for them) live in the Factory engine process.
-        LiveTarget::Terminal { .. } => send_via_engine(&caller.user_id, &sender, &req).await,
-    };
+        LiveTarget::Terminal { .. } => send_via_engine(owner, &sender, req).await,
+    }
+}
+
+/// Record on its hop how a live send went. Returns C1 `{hopId, state, tier, note}`.
+pub(crate) fn finish_live(db: &DbHandle, hop_id: &str, sent: Result<allternit_factory_engine::send::Delivery, String>) -> Result<Value, String> {
     let delivery = match sent {
         Ok(d) => d,
         Err(fact) => {
             if let Ok(conn) = db.connect() {
-                hops::advance(&conn, &hop_id, "failed", Some(&truncate(&fact, 140)), None, None);
+                hops::advance(&conn, hop_id, "failed", Some(&truncate(&fact, 140)), None, None);
             }
-            return Err(RouteError::Failed(fact));
+            return Err(fact);
         }
     };
     let c1 = delivery.c1();
-    let state = c1["state"].as_str().unwrap_or("failed").to_string();
     if let Ok(conn) = db.connect() {
-        let hop_state = allternit_factory_engine::agents::live_delivery::hop_state(&state);
-        hops::advance(&conn, &hop_id, hop_state, c1["note"].as_str(), None, Some(&c1));
+        let hop_state = allternit_factory_engine::agents::live_delivery::hop_state(c1["state"].as_str().unwrap_or("failed"));
+        hops::advance(&conn, hop_id, hop_state, c1["note"].as_str(), None, Some(&c1));
         if let Some(tier) = c1["tier"].as_str() {
             let _ = conn.execute("UPDATE agent_hops SET tier = ?2 WHERE id = ?1", params![hop_id, tier]);
         }
     }
-    let mut v = c1;
-    v["hopId"] = json!(hop_id);
-    v["status"] = json!(state);
-    v["target"] = json!(to_name);
-    Ok(with_receipt(db, v, &hop_id))
+    Ok(c1)
 }
 
 /// The `POST /api/factory/send` body for a send allternit-api already recorded a hop for.
@@ -1136,11 +1195,12 @@ async fn message_route(State(state): State<Arc<AppState>>, Extension(user): Exte
         let team = body.from.clone().unwrap_or_default();
         let caller = Caller { bot_id: "team".into(), user_id: user.user_id.clone(), name: team.display.clone(), session_id: String::new(), thread_id: None, project_id: None };
         let Some(live) = live_target(&state.db, &caller, &body.target) else {
-            return Json(json!({ "state": "refused", "status": "refused", "tier": null, "note": "That session isn't running on this computer any more.", "target": body.target })).into_response();
+            return Json(json!({ "state": "refused", "status": "refused", "tier": null, "note": SESSION_NOT_HERE, "code": "session_not_here", "target": body.target })).into_response();
         };
         let ctx = HopCtx {
             traceparent: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(str::to_string),
             idempotency_key: body.idempotency_key.clone().filter(|k| !k.trim().is_empty()),
+            admitted_hop: None,
         };
         return match route_live(&state.db, &state.rails.root_dir, &caller, Some(&team), live, &body.message, &ctx).await {
             Ok(v) => Json(v).into_response(),
@@ -1159,6 +1219,7 @@ async fn message_route(State(state): State<Arc<AppState>>, Extension(user): Exte
         let ctx = HopCtx {
             traceparent: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(str::to_string),
             idempotency_key: body.idempotency_key.clone().filter(|k| !k.trim().is_empty()),
+            admitted_hop: None,
         };
         return match route_live(&state.db, &state.rails.root_dir, &caller, None, live, &body.message, &ctx).await {
             Ok(v) => Json(v).into_response(),
@@ -1170,6 +1231,7 @@ async fn message_route(State(state): State<Arc<AppState>>, Extension(user): Exte
     let ctx = HopCtx {
         traceparent: headers.get("traceparent").and_then(|v| v.to_str().ok()).map(str::to_string),
         idempotency_key: body.idempotency_key.clone().filter(|k| !k.trim().is_empty()),
+        admitted_hop: None,
     };
     match route_traced(&state.db, rt, &caller, &body.target, &body.message, wait, &ctx).await {
         Ok(v) => Json(v).into_response(),
@@ -1414,7 +1476,7 @@ mod tests {
         let db = setup().await;
         let caller = caller_for_session(&db, "s-main").unwrap();
         let rt = Arc::new(FakeRt::default());
-        let ctx = HopCtx { traceparent: None, idempotency_key: Some("k-1".into()) };
+        let ctx = HopCtx { traceparent: None, idempotency_key: Some("k-1".into()), admitted_hop: None };
         let first = route_traced(&db, rt.clone(), &caller, "scout", "Find leads", Duration::from_secs(5), &ctx).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
         let again = route_traced(&db, rt.clone(), &caller, "scout", "Find leads", Duration::from_secs(5), &ctx).await.unwrap();
@@ -1423,6 +1485,30 @@ mod tests {
         assert_eq!(again["threadId"], first["threadId"]);
         assert_eq!(receipt_state(&again), "answered");
         assert_eq!(rt.turns.lock().unwrap().len(), 1, "the bot is not asked twice");
+    }
+
+    #[test]
+    fn a_teammates_message_is_from_the_session_that_sent_it_when_the_cloud_names_one() {
+        let from = |v: Value| serde_json::from_value::<TeamSender>(v).unwrap().shown();
+        assert_eq!(from(json!({ "userId": "u", "display": "Sam Lee", "address": "sam/api-codex" })), ("sam/api-codex (Sam Lee)".into(), "sam/api-codex".into()));
+        assert_eq!(from(json!({ "userId": "u", "display": "Sam Lee" })), ("Sam Lee".into(), "sam-lee/agent".into()));
+    }
+
+    #[tokio::test]
+    async fn a_hand_off_that_died_before_its_thread_runs_on_the_retry() {
+        let db = setup().await;
+        let caller = caller_for_session(&db, "s-main").unwrap();
+        let conn = db.connect().unwrap();
+        let hop = HopIn { owner: "user-a".into(), via: "message_agent".into(), from_kind: "bot".into(), from_id: "main".into(), to_bot_id: "scout".into(), idempotency_key: Some("k-1".into()), text: "Find leads".into(), ..Default::default() };
+        let Admit::Go { hop_id, .. } = hops::admit(&conn, &hop) else { panic!() };
+        let rt = Arc::new(FakeRt::default());
+        let ctx = HopCtx { idempotency_key: Some("k-1".into()), ..Default::default() };
+        let early = route_traced(&db, rt.clone(), &caller, "scout", "Find leads", Duration::from_secs(5), &ctx).await.unwrap();
+        assert_eq!((early["replayed"].as_bool(), rt.turns.lock().unwrap().len()), (Some(true), 0), "it may still be running");
+        conn.execute("UPDATE agent_hops SET created_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+        let out = route_traced(&db, rt.clone(), &caller, "scout", "Find leads", Duration::from_secs(5), &ctx).await.unwrap();
+        assert_eq!((out["status"].as_str(), out["receipt"]["hopId"].as_str()), (Some("done"), Some(hop_id.as_str())));
+        assert_eq!(rt.turns.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

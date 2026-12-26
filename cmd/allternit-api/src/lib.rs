@@ -101,6 +101,9 @@ pub mod agent_automation_tools;
 pub mod project_send_tools;
 pub mod worker_bot_tools;
 pub mod bot_routing;
+// Agent rooms: batches from the cloud, and the signed proxy to its room routes.
+pub mod agent_rooms_proxy;
+pub mod room_delivery;
 pub mod bot_suggestions;
 pub mod gateway_routing;
 pub mod gateway_connect;

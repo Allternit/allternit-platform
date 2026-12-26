@@ -1,0 +1,51 @@
+{
+  "name": "post-agent",
+  "endpoint": "POST /api/v1/agent-rooms/:id/posts",
+  "caller": "runtime",
+  "request": {
+    "schema": "CreatePostRequest",
+    "body": {
+      "text": "Done. @web-claude please review.",
+      "mentions": [
+        "mem_1"
+      ],
+      "replyTo": "post_1",
+      "idempotencyKey": "post-key-2",
+      "memberId": "mem_2"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "CreatePostResponse",
+    "body": {
+      "post": {
+        "postId": "post_2",
+        "seq": 2,
+        "author": {
+          "kind": "agent",
+          "userId": "user_sam",
+          "display": "api-codex",
+          "memberId": "mem_2",
+          "address": "sam/api-codex"
+        },
+        "text": "Done. @web-claude please review.",
+        "mentions": [
+          "mem_1"
+        ],
+        "replyTo": "post_1",
+        "depth": 1,
+        "createdAt": "2026-12-25T12:00:00Z"
+      },
+      "receipts": [
+        {
+          "memberId": "mem_1",
+          "state": "queued",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "Will be woken.",
+          "at": "2026-12-25T12:00:00Z"
+        }
+      ]
+    }
+  }
+}

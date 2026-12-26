@@ -5,7 +5,9 @@
 //! scheduled run is missed because this computer is asleep. It also carries the
 //! live agent sessions on this computer (`sessions`, contract C6/C7), the
 //! Files drive's storage discovery (`filesStorage`, Files SPEC section 15),
-//! and the Computers console `hostSample` (the `/v1/host/snapshot` body).
+//! the Computers console `hostSample` (the `/v1/host/snapshot` body), and what this
+//! runtime can do (`features`) with the later states of delivered messages
+//! (`messageReceipts`, contracts/agent-rooms).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +21,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
 
 use crate::auth::AuthUser;
+use crate::room_delivery::{self, Receipts};
 use crate::runtime_events::EventSink;
 use crate::AppState;
 
@@ -64,6 +67,7 @@ pub fn heartbeat_payload_at(conn: &rusqlite::Connection, owner: &str, now: DateT
     due.sort_by_key(|d| d.0);
     due.truncate(MAX_DUE);
     json!({
+        "features": room_delivery::FEATURES,
         "failovers": bot_failovers(conn, owner),
         // Filled in by the async beat (`live_sessions`); the table-only payload carries none.
         "sessions": [],
@@ -313,18 +317,33 @@ pub fn router() -> Router<Arc<AppState>> {
         .merge(crate::session_start_routes::router())
 }
 
+/// The table-only payload plus the message receipts the cloud has not confirmed.
+async fn payload_with_receipts(state: &AppState, owner: &str) -> Result<(Value, Receipts), String> {
+    let (db, owner) = (state.db.clone(), owner.to_string());
+    tokio::task::spawn_blocking(move || {
+        let conn = db.connect().map_err(|e| e.to_string())?;
+        let mut body = heartbeat_payload(&conn, &owner);
+        let receipts = room_delivery::pending_receipts(&conn, &owner);
+        body["messageReceipts"] = json!(receipts.wire);
+        Ok((body, receipts))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The cloud took the heartbeat: don't send its receipts again.
+async fn confirm_receipts(state: &AppState, owner: &str, receipts: Receipts) {
+    let (db, owner) = (state.db.clone(), owner.to_string());
+    let _ = tokio::task::spawn_blocking(move || db.connect().map(|c| room_delivery::mark_reported(&c, &owner, &receipts))).await;
+}
+
 /// Send one heartbeat. `Ok(false)` = not paired (nothing to do).
 pub async fn beat_once(state: &AppState, sink: &dyn EventSink, cloud: &str) -> Result<bool, String> {
     let secret = crate::relay_auth::process_secret();
     let (Some(token), Some(owner), Some(runtime_id)) = (secret.device_token(), secret.paired_owner(), secret.runtime_id()) else {
         return Ok(false);
     };
-    let db = state.db.clone();
-    let o = owner.clone();
-    let mut body = tokio::task::spawn_blocking(move || db.connect().map(|c| heartbeat_payload(&c, &o)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    let (mut body, receipts) = payload_with_receipts(state, &owner).await?;
     body["sessions"] = live_sessions(&runtime_id).await;
     crate::session_blocked_push::notify_transitions(state, &owner, &body["sessions"]).await;
     body["runtimeId"] = json!(runtime_id);
@@ -339,7 +358,10 @@ pub async fn beat_once(state: &AppState, sink: &dyn EventSink, cloud: &str) -> R
     let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     let headers = sign(&token, &owner, &runtime_id, &bytes);
     match sink.post(&format!("{cloud}{HEARTBEAT_PATH}"), headers, bytes).await {
-        Ok(s) if (200..300).contains(&s) => Ok(true),
+        Ok(s) if (200..300).contains(&s) => {
+            confirm_receipts(state, &owner, receipts).await;
+            Ok(true)
+        }
         Ok(s) => Err(format!("the cloud answered {s}")),
         Err(e) => Err(e),
     }
@@ -363,12 +385,7 @@ async fn beat_and_reconcile(state: &AppState, cloud: &str) -> Result<bool, Strin
     let (Some(token), Some(owner), Some(runtime_id)) = (secret.device_token(), secret.paired_owner(), secret.runtime_id()) else {
         return Ok(false);
     };
-    let db = state.db.clone();
-    let o = owner.clone();
-    let mut body = tokio::task::spawn_blocking(move || db.connect().map(|c| heartbeat_payload(&c, &o)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    let (mut body, receipts) = payload_with_receipts(state, &owner).await?;
     body["sessions"] = live_sessions(&runtime_id).await;
     crate::session_blocked_push::notify_transitions(state, &owner, &body["sessions"]).await;
     body["runtimeId"] = json!(runtime_id);
@@ -392,6 +409,7 @@ async fn beat_and_reconcile(state: &AppState, cloud: &str) -> Result<bool, Strin
     if !res.status().is_success() {
         return Err(format!("the cloud answered {}", res.status()));
     }
+    confirm_receipts(state, &owner, receipts).await;
     if let Ok(reply) = res.json::<Value>().await {
         // Control (D8): the cloud says which public IP this heartbeat came
         // from; the next host sample carries it as `lan.publicIp`.

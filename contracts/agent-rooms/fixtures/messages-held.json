@@ -1,0 +1,24 @@
+{
+  "name": "messages-held",
+  "endpoint": "GET /api/v1/team/messages?state=held",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "TeamMessagesResponse",
+    "body": {
+      "messages": [
+        {
+          "messageId": "msg_held",
+          "to": "sam/api-codex",
+          "state": "held",
+          "stage": "computer",
+          "tier": "pull",
+          "note": "Held for their approval.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "expiresAt": "2027-01-01T12:00:00Z",
+          "updatedAt": "2026-12-25T12:01:05Z"
+        }
+      ]
+    }
+  }
+}

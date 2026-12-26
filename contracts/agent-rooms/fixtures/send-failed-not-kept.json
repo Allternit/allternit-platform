@@ -1,0 +1,25 @@
+{
+  "name": "send-failed-not-kept",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "note": "No CredentialCipher configured (D4).",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Tests are green on my branch.",
+      "idempotencyKey": "9f1c2a7e-send-1"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": null,
+      "state": "failed",
+      "tier": "pull",
+      "note": "Their computer is off and this server can't keep messages.",
+      "code": "not_kept"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "send-failed-session-ended",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Tests are green on my branch.",
+      "idempotencyKey": "9f1c2a7e-send-1"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": null,
+      "state": "failed",
+      "tier": "pull",
+      "note": "That session has ended. Their computer is on, so nothing was kept.",
+      "code": "session_ended"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "send-to-runtime",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "note": "eoj/web-claude is on two of the caller's computers; this one goes to the studio.",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "eoj/web-claude",
+      "message": "Pull main first.",
+      "toRuntimeId": "rt_studio",
+      "idempotencyKey": "9f1c2a7e-send-4"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": "hop_41",
+      "state": "delivered",
+      "tier": "push",
+      "note": "Delivered.",
+      "stage": "session",
+      "kept": false,
+      "messageId": "msg_04",
+      "expiresAt": "2027-01-01T12:00:00Z"
+    }
+  }
+}

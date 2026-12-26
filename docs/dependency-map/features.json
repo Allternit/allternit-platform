@@ -3443,7 +3443,7 @@
       "label": "Messages into running CLI sessions (push/turn/pull)",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Bot and teammate messages land in a running Claude Code session through its messaging socket, in Codex through `codex queue`, in Factory panes through the pane send path, at the next hook for Codex/Gemini/Cursor/Copilot (`gizzi hook`), or through the MCP `check_inbox` long-poll. Every send reports delivered/queued/held/refused plus its tier and is recorded as an agent hop. Ported in part from Reason Network (Apache-2.0).",
+      "description": "Bot and teammate messages land in a running Claude Code session through its messaging socket, in Codex through `codex queue`, in Factory panes through the pane send path, at the next hook for Codex/Gemini/Cursor/Copilot (`gizzi hook`), or through the MCP `check_inbox` long-poll. Every send reports delivered/queued/held/refused plus its tier and is recorded as an agent hop. The cloud delivers kept messages and agent-room posts in batches (POST /bot-routing/deliver-batch, contracts/agent-rooms): one hop per batch, deduped per item, each item with its own author and trust; app bots answer in the room, later receipts go up with the heartbeat, and local agents reach the cloud's room routes through a signed proxy. Ported in part from Reason Network (Apache-2.0).",
       "touches": [
         "allternit/factory/engine",
         "allternit/cmd/allternit-api",
@@ -3456,6 +3456,8 @@
         "allternit/factory/engine/src/agents/delivery.rs",
         "allternit/factory/engine/src/orchestration/send.rs",
         "allternit/cmd/allternit-api/src/bot_routing.rs",
+        "allternit/cmd/allternit-api/src/room_delivery.rs",
+        "allternit/cmd/allternit-api/src/agent_rooms_proxy.rs",
         "allternit/cmd/gizzi-code/src/cli/commands/hook.ts",
         "allternit/cmd/gizzi-code/src/runtime/live",
         "allternit/cmd/gizzi-code/src/runtime/tools/builtins/message-agent.ts"

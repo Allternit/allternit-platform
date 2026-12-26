@@ -1,0 +1,12 @@
+{
+  "name": "room-delete",
+  "endpoint": "DELETE /api/v1/agent-rooms/:id",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "Ok",
+    "body": {
+      "ok": true
+    }
+  }
+}

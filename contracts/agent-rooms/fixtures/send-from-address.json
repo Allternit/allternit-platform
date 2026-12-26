@@ -1,0 +1,30 @@
+{
+  "name": "send-from-address",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "note": "The cloud checked that eoj/web-claude is the caller's.",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Which branch?",
+      "fromAddress": "eoj/web-claude",
+      "fromRuntimeId": "rt_mac",
+      "idempotencyKey": "9f1c2a7e-send-2"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": null,
+      "state": "queued",
+      "tier": "pull",
+      "note": "Kept until their computer is back.",
+      "stage": "cloud",
+      "kept": true,
+      "messageId": "msg_03",
+      "expiresAt": "2027-01-01T12:00:00Z"
+    }
+  }
+}

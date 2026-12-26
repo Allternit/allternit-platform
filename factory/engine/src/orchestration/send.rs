@@ -128,6 +128,10 @@ pub struct SendRequest {
     /// The text is already fenced (`provenance::fence`) by the caller.
     #[serde(default)]
     pub fenced: bool,
+    /// The text is a finished `live_delivery::batch_envelope`: deliver it as it is. In-process
+    /// callers only, so nobody can post a made-up frame over HTTP.
+    #[serde(skip)]
+    pub framed: bool,
 }
 
 /// A send that could not even be attempted. `code` is an API.md error code.
@@ -332,7 +336,9 @@ fn validate(req: &SendRequest) -> std::result::Result<(), SendError> {
     if req.text.trim().is_empty() {
         return Err(SendError::new("usage", "send needs text", "Pass the message text."));
     }
-    if req.text.len() > crate::agents::live_delivery::MAX_BODY {
+    // The limit is on what the sender wrote; the fence around it is extra.
+    let limit = if req.fenced { crate::agents::live_delivery::MAX_FENCED } else { crate::agents::live_delivery::MAX_BODY };
+    if req.text.len() > limit {
         return Err(SendError::new("usage", "the message is over 64 KiB", "Send a shorter message, or put the detail in a file and send its path."));
     }
     Ok(())
@@ -543,14 +549,18 @@ async fn deliver_live(ctx: &SendCtx, session: &crate::agents::live_delivery::Liv
     let from = req.from_address.clone().unwrap_or_else(|| ctx.sender.clone());
     let person = req.from_person.clone().unwrap_or_else(|| from.split('/').next().unwrap_or(&from).to_string());
     let body = if req.fenced { req.text.clone() } else { req.text.trim().to_string() };
-    let envelope = live::envelope(&live::EnvelopeIn {
-        from: &from,
-        agent: &session.harness,
-        hop_id,
-        reply_to: req.reply_to.as_deref(),
-        person: &person,
-        body: &body,
-    });
+    let envelope = if req.framed {
+        body
+    } else {
+        live::envelope(&live::EnvelopeIn {
+            from: &from,
+            agent: &session.harness,
+            hop_id,
+            reply_to: req.reply_to.as_deref(),
+            person: &person,
+            body: &body,
+        })
+    };
     live::ensure_receipts();
     crate::agents::live_receipts::remember_api(&ctx.api);
     let deferred = !live::take_rate_slot();
@@ -817,6 +827,16 @@ async fn find_by_key(root: &Path, key: &str) -> Option<Delivery> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_size_limit_counts_the_message_and_not_the_fence_around_it() {
+        let max = crate::agents::live_delivery::MAX_BODY;
+        let req = |len: usize, fenced: bool| SendRequest { to: "a/b".into(), text: "x".repeat(len), fenced, ..Default::default() };
+        assert!(validate(&req(max, false)).is_ok());
+        assert!(validate(&req(max + 1, false)).is_err());
+        assert!(validate(&req(max + 1, true)).is_ok());
+        assert!(validate(&req(crate::agents::live_delivery::MAX_FENCED + 1, true)).is_err());
+    }
 
     #[test]
     fn deliver_record_without_preview_or_from_parses() {
