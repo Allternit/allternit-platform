@@ -3586,6 +3586,8 @@ impl ProvisioningService {
             let instance_id = instance_id.to_string();
             let host_id = host_id.to_string();
             let name = incus_name.to_string();
+            // Only an erase or a move gives a row a second computer.
+            let after_erase = placement.idempotency_key.is_some();
             tokio::spawn(async move {
                 match backend.first_boot(&name, &files).await {
                     Ok(()) => tracing::info!(%instance_id, %name, "cloud computer first boot finished"),
@@ -3594,7 +3596,7 @@ impl ProvisioningService {
                         if let Err(stop_error) = backend.stop(&name).await {
                             tracing::warn!(%instance_id, %stop_error, "failed computer not stopped");
                         }
-                        orgo::fail_background_create(&db, &instance_id, &host_id, allocation, &error.to_string())
+                        orgo::fail_background_create(&db, &instance_id, &host_id, &name, allocation, after_erase, &error.to_string())
                             .await;
                     }
                 }
@@ -3626,12 +3628,12 @@ impl ProvisioningService {
             .execute(&self.db)
             .await?;
         } else {
-            // An erase deletes the computer on purpose: its claimed row is not
-            // missing, whatever `row` (read earlier) says.
+            // An erase or a move deletes the computer on purpose: its claimed
+            // row is not missing, whatever `row` (read earlier) says.
             let marked = sqlx::query(
                 "UPDATE provisioned_instances SET status = 'error', error_message = $1, updated_at = CURRENT_TIMESTAMP \
                  WHERE id = $2 AND status <> 'deleted' \
-                   AND (status = 'suspended' OR COALESCE(error_message, '') NOT IN ($3, $4))",
+                   AND (status = 'suspended' OR NOT (COALESCE(error_message, '') LIKE ANY($3)))",
             )
             .bind(format!(
                 "missing: computer {} not found on host {}",
@@ -3639,8 +3641,7 @@ impl ProvisioningService {
                 row.host_id.as_deref().unwrap_or("?")
             ))
             .bind(&row.id)
-            .bind(orgo::ERASE_DELETING)
-            .bind(orgo::ERASE_STARTING)
+            .bind(orgo::claim_patterns())
             .execute(&self.db)
             .await?;
             if marked.rows_affected() == 0 {
@@ -4382,8 +4383,8 @@ impl ProvisioningService {
 
     /// Converge one row from the backend's status (see [`Self::reconcile_all`]).
     async fn reconcile_row(&self, row: &InstanceRow) -> Result<(), ApiError> {
-        if orgo::erase_claim(row).is_some() {
-            return self.settle_stale_erase(row).await;
+        if orgo::row_claim(row).is_some() {
+            return self.settle_stale_claim(row).await;
         }
         {
             // A wake whose start task died with the process (restart while
@@ -7525,6 +7526,104 @@ pub(crate) mod pg_tests {
         service.reconcile_all().await.unwrap();
         assert!(service.rebuild_check(&id, "user_1").await.unwrap().unfinished);
         assert_eq!(service.rebuild_cloud(&id, "user_1").await.unwrap().status, "provisioning");
+    }
+
+    #[tokio::test]
+    async fn a_first_boot_that_fails_after_an_erase_is_unfinished_and_the_retry_starts_clean() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, set_setup) = orgo::tests::console_orgo_setup().await;
+        let service = console_service(&pool, orgo);
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        let held = allocated_cpu(&pool).await;
+
+        set_setup("failed download");
+        service.rebuild_cloud(&id, "user_1").await.unwrap();
+        for _ in 0..500 {
+            if status_and_message(&pool, &id).await.0 == "error" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let (status, message) = status_and_message(&pool, &id).await;
+        assert_eq!(status, "error");
+        assert!(message.unwrap().starts_with("first boot failed after an erase: "));
+        // The answer is "unfinished, erase again", not `busy`.
+        let check = service.rebuild_check(&id, "user_1").await.unwrap();
+        assert!(check.refusal.is_none() && check.unfinished);
+        // The sweep's back-off still counts it.
+        assert!(service.orgo_first_boot_backoff("user_1", TIER_PAID).await.unwrap());
+
+        // The half-made computer is deleted before the new create, never adopted.
+        set_setup("done");
+        let done = service.rebuild_cloud(&id, "user_1").await.unwrap();
+        assert_eq!((done.id.as_str(), done.status.as_str()), (id.as_str(), "provisioning"));
+        assert_eq!(deletes_and_creates(&seen()), (2, 3));
+        assert_eq!(allocated_cpu(&pool).await, held);
+    }
+
+    #[tokio::test]
+    async fn a_move_and_an_erase_at_once_leave_one_computer() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, _) = orgo::tests::console_orgo_refusing().await;
+        let service = console_service(&pool, orgo);
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        let (moved, erased) = tokio::join!(service.move_cloud(&id, "user_1", "syd"), service.rebuild_cloud(&id, "user_1"));
+        assert!(moved.is_ok() != erased.is_ok(), "exactly one runs: {moved:?} {erased:?}");
+        assert_eq!(deletes_and_creates(&seen()), (1, 2));
+        assert_eq!(status_and_message(&pool, &id).await.1, None, "the claim is released");
+    }
+
+    #[tokio::test]
+    async fn a_claimed_row_refuses_move_restore_and_erase_and_a_dead_claim_is_settled() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, refuse) = orgo::tests::console_orgo_refusing().await;
+        let service = console_service(&pool, orgo);
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        let row = service.console_cloud_row(&id, "user_1").await.unwrap();
+        let set_claim = |claim: String, at: DateTime<Utc>| {
+            sqlx::query("UPDATE provisioned_instances SET status = 'running', error_message = $2, updated_at = $3 WHERE id = $1")
+                .bind(&id)
+                .bind(claim)
+                .bind(at)
+                .execute(&pool)
+        };
+        let moving = format!("{}{}-syd", orgo::MOVING, row.incus_name);
+        for (claim, code) in [
+            (moving.clone(), "busy"),
+            (orgo::RESTORING.to_string(), "busy"),
+            (orgo::ERASE_DELETING.to_string(), "erase_running"),
+        ] {
+            // Even while something else has set the row back to `running`.
+            set_claim(claim.clone(), Utc::now()).await.unwrap();
+            for refused in [
+                service.move_cloud(&id, "user_1", "syd").await,
+                service.restore_cloud_backup(&id, "user_1", "b1").await,
+                service.rebuild_cloud(&id, "user_1").await,
+            ] {
+                assert_eq!(refused.unwrap_err().parts().1["error"], code, "{claim}");
+            }
+            assert_eq!(status_and_message(&pool, &id).await.1, Some(claim));
+        }
+        assert_eq!(deletes_and_creates(&seen()), (0, 1), "nothing deleted or created");
+
+        // The process died before the new computer was on the row: the old one is kept.
+        for claim in [moving, orgo::RESTORING.to_string()] {
+            set_claim(claim, Utc::now() - Duration::hours(1)).await.unwrap();
+            service.reconcile_all().await.unwrap();
+            assert_eq!(status_and_message(&pool, &id).await, ("running".to_string(), None));
+        }
+
+        // A create that fails gives the row back as it was.
+        refuse(true, false);
+        assert!(service.move_cloud(&id, "user_1", "syd").await.is_err());
+        assert_eq!(status_and_message(&pool, &id).await, ("running".to_string(), None));
+        assert_eq!(service.console_cloud_row(&id, "user_1").await.unwrap().incus_name, row.incus_name);
+
+        // It died after: the row goes on as an erase that has yet to pair.
+        set_claim(format!("{}old-name", orgo::MOVED), Utc::now() - Duration::hours(1)).await.unwrap();
+        service.reconcile_all().await.unwrap();
+        assert_eq!(status_and_message(&pool, &id).await.1.as_deref(), Some(orgo::ERASE_STARTING));
+        assert_eq!(deletes_and_creates(&seen()).0, 0);
     }
 
     #[tokio::test]

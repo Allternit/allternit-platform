@@ -149,7 +149,47 @@ Your cloud computer is also backed up off-site every night, encrypted, and kept 
 
 ### Restoring a daily backup from the Computers console
 
-The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first. Only you can restore, signed in: `gizzi computers restore <computer> <backup>` says what would be erased and opens the web page, and does not restore by itself. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
+The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first. Only you can restore, signed in to an Allternit app: agents, tokens and API keys are refused, and `gizzi computers restore <computer> <backup>` only says what would be erased and opens the web page. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
+
+## Start over with a clean cloud computer
+
+Erasing deletes every file and sign-in on an Allternit Cloud computer, then starts a new one with the same size in the same city.
+
+**This can't be undone. Download what you need first.** Backups of the old computer can't be used after an erase.
+
+### Before you erase
+
+1. Open **Computers**, pick the cloud computer, then open **Settings**.
+2. Go to **Start over** at the bottom and select **Open Files**.
+3. Select a file, then **Download**. Files download one at a time, so zip a folder first.
+
+If **Open Files** isn't there, open the computer and save your files somewhere else.
+
+### Erase it
+
+1. In **Start over**, check the time of the last backup.
+2. Type the computer's name exactly as shown. Capitals count.
+3. Hold **Hold to erase** until it fills. With a keyboard, move to the button and hold Space or Enter.
+
+Erasing can take a minute, and it keeps going if you leave the page. The new computer then takes a few minutes to start.
+
+### When you can't erase
+
+| What you see | What to do |
+|---|---|
+| It has no backup from the last 48 hours | Wait for the next backup, then select **Check again**. |
+| The computer is busy or already being erased | Wait a few minutes, then select **Check again**. |
+| Only you can erase a computer | Sign in to Allternit yourself. Agents, tokens and API keys can't erase a computer. |
+| There is no **Start over** card | This computer can't be erased from the app. Only your own Allternit Cloud computers can, and not every plan's computer supports it. |
+
+### If an erase doesn't finish
+
+- **Finish the erase**: the old computer is gone, but the new one didn't start. Type the name and hold **Hold to finish**. This removes the new computer if it is only half made, then starts a clean one.
+- **We couldn't confirm it finished**: your files may already be gone. Select **Check again** in about 20 minutes.
+- **We lost the connection**: the erase may have started. Select **Check again** to see where it is. The app never sends an erase again by itself.
+- **This computer's entry has changed**: go back to the list and open the computer again.
+
+**Rescue** never erases a computer. It only restarts, repairs or restores one.
 
 ## Connected tools
 

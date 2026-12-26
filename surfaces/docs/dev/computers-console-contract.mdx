@@ -226,11 +226,11 @@ Errors:
 | `GET /api/v1/computers/snippets/runs?computerId=&limit=` | `{ runs: [{ id, snippetId, snippetName, computerId, approvalId, changeId, status, error, message, createdAt }] }`, newest first, for the Activity tab | built (step 2.9) |
 | `POST /api/v1/computers/snippets/:id/run` | `{ computers: [], approvalConfirmed }` (1 to 25 computers; `approvalConfirmed` must be `true`, else 400 `approval_required`) returns `{ runs: [{ computerId, approvalId, changeId, status, error, message }] }`. `status` is `done`, `failed`, `needs_elevation`, `refused`, `asleep`, `offline`, `not_supported` or `not_found`; `error` and `message` are one plain sentence for every status but `done`. Asleep computers are never woken | built (step 2.9) |
 | `POST /api/v1/computers/:id/restart` | No body. `{ instance }`. 409 `{ error: "asleep", status }` when it is not running (never woken), 409 `{ error: "busy", status }` mid-change | built (step 2.4) |
-| `POST /api/v1/computers/:id/move` | `{ location, confirm: true }` returns 202 `{ instance }` (status `provisioning`, same row id). It starts a fresh computer in the new city and erases this one's files: Orgo keeps a computer in the city it was created in, and backups restore only there. The new computer is created first and the old one deleted after, so a refusal changes nothing. 400 `{ error: "confirm_required" }`, 400 `{ error: "invalid_location", locations }`, 409 `{ error: "same_location", location }`, 503 `{ error: "region_unavailable", location }` (old computer kept) | built (step 2.4) |
+| `POST /api/v1/computers/:id/move` | `{ location, confirm: true }` returns 202 `{ instance }` (status `provisioning`, same row id). It starts a fresh computer in the new city and erases this one's files: Orgo keeps a computer in the city it was created in, and backups restore only there. The new computer is created first and the old one deleted after, so a refusal changes nothing. 400 `{ error: "confirm_required" }`, 400 `{ error: "invalid_location", locations }`, 409 `{ error: "same_location", location }`, 503 `{ error: "region_unavailable", location }` (old computer kept). A person's own session only, and 409 while another change runs: see [Who may wipe a disk](#who-may-wipe-a-disk) | built (step 2.4) |
 | `GET /api/v1/computers/:id/rebuild` | `{ allowed, code, reason, lastBackupAt, maxBackupAgeHours: 48, name, unfinished }`: may this computer be erased now. See [Erase a cloud computer](#erase-a-cloud-computer) | built, not deployed |
 | `POST /api/v1/computers/:id/rebuild` | `{ confirm: true, name }` returns 202 `{ instance }` (status `provisioning` during first boot, same row id). A person's own session only. Errors are listed in [Erase a cloud computer](#erase-a-cloud-computer) | built, not deployed |
 | `GET /api/v1/computers/:id/backups` | `{ backups: [{ id, createdAt, sizeBytes?, kind }], canRestore }`. Finished Orgo daily backups only, newest first. `kind` is `daily` unless Orgo names another. `canRestore` is Orgo's "can be restored now", or null when Orgo does not say. Read only, never wakes the computer. 503 `{ error: "backup_check_failed" }` when Orgo's answer can't be read | built (step 2.6) |
-| `POST /api/v1/computers/:id/backups/restore` | `{ backupId, confirm: true }` returns 202 `{ instance, backupId }`. An in-place restore: same computer, same row id, and what changed since that backup is erased. 400 `{ error: "confirm_required" }`, 400 `{ error: "backup_id_required" }`, 404 `{ error: "backup_not_found" }` (not one of the finished backups), 409 `{ error: "restore_unavailable" }` (Orgo says not now), 409 `{ error: "busy", status }`, 501 `{ error: "not_supported", action: "backup_restore" }` until restores are turned on (below) | built (step 2.6), off by default |
+| `POST /api/v1/computers/:id/backups/restore` | `{ backupId, confirm: true }` returns 202 `{ instance, backupId }`. An in-place restore: same computer, same row id, and what changed since that backup is erased. 400 `{ error: "confirm_required" }`, 400 `{ error: "backup_id_required" }`, 404 `{ error: "backup_not_found" }` (not one of the finished backups), 409 `{ error: "restore_unavailable" }` (Orgo says not now), 409 `{ error: "busy", status }`, 501 `{ error: "not_supported", action: "backup_restore" }` until restores are turned on (below). A person's own session only, and 409 while another change runs: see [Who may wipe a disk](#who-may-wipe-a-disk) | built (step 2.6), off by default |
 | `GET /api/v1/computers/templates` | `{ templates: [{ id, name, description? }] }`. An empty list means default Ubuntu only | built (step 2.4) |
 | `PATCH /api/v1/computers/paired/:id` | `{ name }` (1 to 80 characters) returns `{ id, name }`. Renames the whole machine on every surface: `:id` is any console row id or alias, and cloud rows work too. Owner only. 400 `invalid_name`, 403 `not_owner` (shared with you), 404 `not_found` | built (step 2.10) |
 | `POST /api/v1/computers/:id/unpair` | `{ confirm: true }` returns `{ removed: true, id, revokedDevices, removedPaired }`. Removes every alias of the machine at once: revokes each runtime device (Desktop, `gizzi pair`, `ao fabric pair`), deletes its code-paired rows and its name. `:id` is any row id or alias. Owner only. 400 `confirm_required`, 403 `not_owner`, 404 `not_found`, 409 `cloud_computer` (delete a cloud computer from Settings instead). Clients use this for Remove in the console | built (step 2.10) |
@@ -344,7 +344,7 @@ Each computer has its own list of public keys in `computer_ssh_keys` (migration 
 
 Erase deletes the computer and its files and starts a fresh one on the same row. **There is no way back from inside the app**: Orgo lists backups per computer, so the old ones can't be reached once it is deleted. Clients say "This can't be undone. Download what you need first." before the hold-to-erase button. The button lives in the computer's Settings, never in Rescue.
 
-**Check first.** `GET /api/v1/computers/:id/rebuild` changes nothing, never wakes the computer, and accepts any credential with the `compute` scope, so Gizzi Code can show the status.
+**Check first.** `GET /api/v1/computers/:id/rebuild` changes nothing and never wakes the computer. It accepts any credential with the `compute` scope, and the device token of a runtime the owner paired (`gizzi login`), so Gizzi Code can show the status.
 
 | Field | Meaning |
 |---|---|
@@ -354,7 +354,7 @@ Erase deletes the computer and its files and starts a fresh one on the same row.
 | `lastBackupAt` | Newest finished backup (ISO 8601). Null when there is none or it was not read |
 | `maxBackupAgeHours` | `48` |
 | `name` | The console name the person must type, exactly |
-| `unfinished` | `true` when an earlier erase deleted the computer but its new one didn't start. Erasing again only starts the new one: nothing more is deleted and no backup is asked for |
+| `unfinished` | `true` when an earlier erase or move deleted the computer but its new one wasn't created or failed its first boot. `allowed` is then `true` too. Erasing again removes the half-made new computer, if there is one, and starts a clean one. No backup is asked for |
 
 **Erase.** `POST /api/v1/computers/:id/rebuild` with `{ confirm: true, name }`. Only a person's own signed-in session may call it. API keys, device and runtime tokens, OAuth app tokens and requests with an agent, run or runtime header are refused. The call can take a minute. It runs to the end even if the client disconnects, so after a lost connection read the `GET` again instead of guessing.
 
@@ -363,10 +363,11 @@ Erase deletes the computer and its files and starts a fresh one on the same row.
 | 202 | | Erased. The new computer is starting |
 | 400 | `confirm_required`, `name_required`, `name_mismatch` | Nothing was erased. The name is case-sensitive. Apps from before the name check get `name_required` |
 | 401 | | Not signed in. Nothing was erased |
+| 401 | `app_session_required` | The request came from an app page's origin. Nothing was erased |
 | 403 | `person_required` | Nothing was erased |
 | 404 | `not_a_cloud_computer` | Not yours, not a cloud computer, or it doesn't exist. The answer is the same for all three |
 | 409 | `no_recent_backup` (`latestBackupAt`, `maxAgeHours`) | Nothing was erased |
-| 409 | `busy` (`status`) | Nothing was erased. Also the answer for a computer in `error` or `suspended` |
+| 409 | `busy` (`status`) | Nothing was erased. A move or restore is running, or the computer is in `error` (other than an unfinished erase) or `suspended` |
 | 409 | `erase_running` | Another erase of this computer is running. This call did nothing |
 | 501 | `not_supported` | Free and standby computers. Nothing was erased |
 | 503 | `backup_check_failed` | The backups couldn't be read. Nothing was erased |
@@ -381,8 +382,16 @@ The `GET` uses the same codes for `code`: `no_recent_backup`, `busy`, `erase_run
 
 - The row is claimed in one guarded update before the delete (status `provisioning`, with the phase in `error_message`), so of two calls only one deletes.
 - The new computer is created only after Orgo no longer lists the old one. A create under a name still in use would adopt the old computer with its files.
-- Reconcile leaves a claimed row alone. After 15 minutes without progress (the server restarted mid-erase) it settles the row from what Orgo has: the old computer is kept, or the erase is marked unfinished.
+- Move and restore claim the row the same way, so only one of erase, move and restore runs at a time.
+- A new computer that fails its first boot puts the row in `error`, and the `GET` answers `unfinished`. The retry deletes that half-made computer before it creates another one.
+- Reconcile leaves a claimed row alone. After 15 minutes without progress (the server restarted halfway) it settles the row from what Orgo has: the old computer is kept, or the erase is marked unfinished.
 - On a plan computer the waiting-computer sweep may replace an unfinished erase first. The new computer then has a new row id and the default city, and the old id answers 404. Clients reload the list on 404.
+
+### Who may wipe a disk
+
+Erase, move and backup restore all wipe files, so all three need a person's own signed-in session (`Authorization: Bearer <Clerk session token>`). API keys, device and runtime tokens, OAuth app tokens and requests with an agent, run or runtime header get 403 `{ error: "person_required" }`. Requests from an app page's origin get 401 `{ error: "app_session_required" }`. Move and restore take only `confirm: true`, not the name. So `gizzi computers restore` is refused with a device token or an API key: restore from an Allternit app.
+
+All three run to the end if the client disconnects. While one runs, move and restore answer 409 `busy`, or `erase_running` during an erase. A refused or failed move or restore gives the computer back as it was. If the row changes during a move (the computer is deleted or the plan is suspended), the new computer is removed and the old one is not touched.
 
 ## Whole-disk files
 
