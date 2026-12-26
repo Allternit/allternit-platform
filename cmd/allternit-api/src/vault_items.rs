@@ -5,8 +5,9 @@
 //! use one item without asking: `ask`, `day` or `always`. It covers only filling the login or
 //! handing the key over. Texts, calls, emails and posts keep asking.
 //!
-//! Loosening a rule takes a person's session. A rule stores the item's site and creation date, and
-//! counts as Ask when either differs from the item.
+//! Loosening a rule takes a person's session, and so does a yes to an ask. A rule stores the item's
+//! site and the date its rules count from (`Item::rules_since`), and counts as Ask when either differs
+//! from the item.
 //!
 //! Declared inside `allternit_vault`. No response, log or stored row here carries a value.
 
@@ -32,6 +33,8 @@ const DAY_HOURS: i64 = 24;
 const ASK_TTL_HOURS: i64 = 24;
 /// A yes covers the bot's next turn within this time (the kernel's approval token lives as long).
 const YES_TTL_MINUTES: i64 = 15;
+/// Marks a key's ask in `gateway_approvals.correlation_id`, before the item id.
+const KEY_ASK: &str = "vault-key:";
 /// The thread of an ask no conversation raised.
 const VAULT_THREAD: &str = "vault";
 const DETAIL_MAX_CHARS: usize = 200;
@@ -98,6 +101,9 @@ struct Item {
     hint: Option<String>,
     last_used_at: Option<String>,
     created_at: String,
+    /// Rules set for an earlier version of the item don't count: when a key was saved, or when a
+    /// login was saved or last moved to another website.
+    rules_since: String,
     /// `(id, name)`.
     bots: Vec<(String, String)>,
 }
@@ -149,7 +155,7 @@ fn in_force(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((rule, site, created_at, expires_at)) = row else {
+    let Some((rule, site, since, expires_at)) = row else {
         return Ok(match item.kind {
             Kind::Key => InForce {
                 rule: None,
@@ -163,7 +169,7 @@ fn in_force(
             },
         });
     };
-    if site != item.rule_site() || created_at != item.created_at {
+    if site != item.rule_site() || since != item.rules_since {
         return Ok(InForce {
             rule: Some(Rule::Ask),
             source: "default",
@@ -215,7 +221,7 @@ fn write_rule(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(user_id, item_id, bot_id) DO UPDATE SET item_kind = excluded.item_kind, rule = excluded.rule,
              site = excluded.site, item_created_at = excluded.item_created_at, expires_at = excluded.expires_at, updated_at = excluded.updated_at",
-        params![user_id, item.id, bot_id, kind, rule.as_str(), item.rule_site(), item.created_at, expires, now.to_rfc3339()],
+        params![user_id, item.id, bot_id, kind, rule.as_str(), item.rule_site(), item.rules_since, expires, now.to_rfc3339()],
     )?;
     Ok(())
 }
@@ -261,6 +267,7 @@ fn login_items(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Item>> 
                 site: m.bind,
                 hint: m.hint,
                 last_used_at,
+                rules_since: m.bind_changed_at.unwrap_or_else(|| m.created_at.clone()),
                 created_at: m.created_at,
                 bots: bots.clone(),
             })
@@ -284,6 +291,7 @@ fn key_items(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Item>> {
             site: None,
             hint: r.get(2)?,
             created_at: r.get(3)?,
+            rules_since: r.get(3)?,
             bots: vec![(r.get(4)?, r.get(5)?)],
             last_used_at: r.get(6)?,
         })
@@ -306,6 +314,7 @@ fn app_items(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Item>> {
         site: None,
         hint: None,
         last_used_at: None,
+        rules_since: created_at.clone(),
         created_at,
         bots,
     };
@@ -615,7 +624,7 @@ async fn update_item(
 
 /// Whether the owner's rule lets this bot fill the login without asking.
 ///
-/// `bot_id` is the bot that owns the computer, the only bot identity the server sets itself, and
+/// `bot_id` is the bot at work on its own computer (`computer_toolset::vault_rule_bot`), and
 /// `host` is the https page its own Chrome reported (`computer_login_page`). A caller's own word for
 /// either is never enough: without both, the fill asks. The host has to be the login's site exactly
 /// (`www.` aside): a subdomain can belong to someone else.
@@ -759,7 +768,22 @@ pub(crate) fn close_asks(
 }
 
 fn correlation(item_id: &str) -> String {
-    format!("vault-key:{item_id}")
+    format!("{KEY_ASK}{item_id}")
+}
+
+/// Whether this approval asks the owner to let a bot use a key.
+pub(crate) fn is_key_ask(db: &DbHandle, approval_id: &str) -> rusqlite::Result<bool> {
+    let correlation: Option<Option<String>> = db
+        .connect()?
+        .query_row(
+            "SELECT correlation_id FROM gateway_approvals WHERE id = ?1 AND authority = 'allternit'",
+            params![approval_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(correlation
+        .flatten()
+        .is_some_and(|c| c.starts_with(KEY_ASK)))
 }
 
 fn key_item(conn: &Connection, user_id: &str, bot_id: &str, key: &str) -> Result<Item, String> {
@@ -1212,6 +1236,29 @@ mod tests {
         );
         assert!(!fills(Some("b1"), Some("github.com")) && !fills(Some("b1"), Some("gitlab.com")));
 
+        // Moving it back does not bring the old rule back, on either route that changes the site.
+        CREDENTIALS
+            .set_details("u1", "v3-github", None, None, Some("github.com"))
+            .unwrap();
+        assert!(!fills(Some("b1"), Some("github.com")));
+        call(&state, "PUT", rule, json!({ "rule": "always" }), true).await;
+        assert!(fills(Some("b1"), Some("github.com")));
+        for site in ["gitlab.com", "github.com"] {
+            CREDENTIALS
+                .update(
+                    "u1",
+                    "v3-github",
+                    crate::aci_credentials::CredentialType::Env,
+                    VALUE,
+                    Some(site),
+                )
+                .unwrap();
+        }
+        assert!(!fills(Some("b1"), Some("github.com")));
+        CREDENTIALS
+            .set_details("u1", "v3-github", None, None, Some("gitlab.com"))
+            .unwrap();
+
         // A login saved again under the same name does not inherit the old one's rule.
         call(&state, "PUT", rule, json!({ "rule": "always" }), true).await;
         assert!(fills(Some("b1"), Some("gitlab.com")));
@@ -1285,6 +1332,25 @@ mod tests {
             json!([{ "key": "DEMO_KEY", "approval_id": open[0], "state": "waiting" }])
         );
         assert_eq!(open.len(), 1);
+
+        // The account's token alone can't say yes. The ask stays open for the person.
+        let tx = crate::gateway_runner::transport(&state);
+        let refused = crate::gateway_runner::respond_approval(
+            &state.db,
+            tx.as_ref(),
+            "u1",
+            &open[0],
+            "approve",
+            ("user", "u1"),
+            &crate::authority::adapters::Gate::Unproven("no person proof"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (refused.status, refused.code.as_str()),
+            (403, "PERSON_REQUIRED")
+        );
+        assert_eq!(asks(&state, "pending"), open);
 
         answer(&state, &open[0], "approve").await;
         let other_chat = crate::photon_routes::bot_tool_secrets(&state.db, "u1", "b1", "ses_2");

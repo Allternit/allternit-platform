@@ -33,7 +33,7 @@ import { chooseAdapter, enabledMembers, enabledV2Members, mayNeedApproval, toolD
 import { httpExecutor, type ExecutorClient, type ExecutorReply, type ExecutorRequest, type PreflightAnswer, type PreflightReply } from "./executor-client"
 import { BROWSER_STATE_CLOSE, BROWSER_STATE_OPEN } from "./anthropic-native"
 import { PermissionNext } from "@/runtime/tools/guard/permission/next"
-import { batchAsk, credentialAsk, credentialOf, watchNeedsYou, type Listener } from "./needs-you"
+import { batchAsk, credentialAsk, credentialOf, loginApprovedInApp, watchNeedsYou, type Listener } from "./needs-you"
 import { endAgentRun } from "./agents-client"
 import { Bus } from "@/shared/bus"
 import { SessionStatus } from "@/runtime/session/status"
@@ -111,7 +111,7 @@ function nextCallIndex(turn: string): number {
   return i
 }
 
-type CallCtx = Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask"> & Partial<Pick<Tool.Context, "messages">>
+type CallCtx = Pick<Tool.Context, "sessionID" | "messageID" | "abort" | "ask"> & Partial<Pick<Tool.Context, "messages" | "metadata">>
 
 /**
  * The run was stopped (`run_stopped`) or agents are paused (`breaker_paused`).
@@ -693,7 +693,13 @@ async function runToolsetCallInner(
         metadata: { toolset, member, input, risk: reply.body.risk, computer: deps.computerId },
       })
     }
-    if (!(await deps.executor.approve(reply.body.approval_id, ctx.abort, approveScope))) {
+    const approved =
+      (await deps.executor.approve(reply.body.approval_id, ctx.abort, approveScope)) ||
+      (cred !== undefined && (await loginApprovedInApp(cred, reply.body.approval_id, ctx, deps.executor)))
+    if (!approved && cred) {
+      throw new Error(`The ${cred.name} login on ${cred.domain} was not approved in the signed-in Allternit app, so nothing was filled.`)
+    }
+    if (!approved) {
       throw new Error(`${member} was approved here but the approval couldn't be recorded; it did not run.`)
     }
     reply = await send(deps, { ...req, approval_grant: reply.body.approval_id }, ctx)

@@ -412,6 +412,7 @@ async fn decide_h(State(state): State<Arc<AppState>>, Path((account, approval)):
         Ok(_) => {}
         Err(e) if e.status == 409 => return fail(StatusCode::CONFLICT, "approval_already_resolved", "This approval is already resolved."),
         Err(e) if e.status == 400 => return fail(StatusCode::BAD_REQUEST, "invalid_decision", "decision must be approve or deny."),
+        Err(e) if e.code == "PERSON_REQUIRED" => return fail(StatusCode::FORBIDDEN, "person_required", &e.message),
         Err(e) => return fail(StatusCode::BAD_GATEWAY, "approval_failed", &e.message),
     }
     let conn = match state.db.connect() {

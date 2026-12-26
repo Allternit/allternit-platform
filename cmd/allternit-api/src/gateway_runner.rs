@@ -1219,6 +1219,14 @@ pub async fn respond_approval(
     if decision == "approve" && is_text_hold(db, approval_id)? {
         return Err(review_required());
     }
+    // An agent holds the account's token, so a yes to a Vault key needs the person's own session,
+    // whatever mode the kernel runs in.
+    if decision == "approve"
+        && !matches!(gate, crate::authority::adapters::Gate::Person)
+        && crate::allternit_vault::vault_items::is_key_ask(db, approval_id)?
+    {
+        return Err(RunErr::new(403, "PERSON_REQUIRED", "Approve this from a signed-in Allternit app. Only you can let a bot use a key."));
+    }
     resolve_and_finish(db, tx, owner, approval_id, decision, actor, gate).await
 }
 

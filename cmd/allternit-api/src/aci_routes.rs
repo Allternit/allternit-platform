@@ -50,6 +50,7 @@ pub fn aci_router() -> Router<Arc<AppState>> {
         // The credential vault lives under /aci too (POST /api/aci/credentials,
         // matching this module's documented surface).
         .nest("/aci", crate::aci_credentials::credential_routes())
+        .route("/aci/credentials/:name/totp", get(crate::aci_credentials::get_credential_totp))
 }
 
 fn acu_base(state: &AppState) -> String {
@@ -1595,6 +1596,7 @@ pub(crate) fn may_decide(state: &AppState, user: &AuthUser, headers: &axum::http
 /// Plan step 11a: only a person answers a handoff (agent, run, API-key, MCP and service
 /// credentials are refused, in every kernel mode), and the authority kernel resolves the linked
 /// `approval_requests` row first, so the approval has one kernel row and one receipt.
+/// A yes to a saved login also needs that person's session proof, in every kernel mode.
 async fn kernel_decide(
     state: &Arc<AppState>,
     user: &AuthUser,
@@ -1608,10 +1610,64 @@ async fn kernel_decide(
         warn!(approval_id = %id, "handoff decision refused: not a person's session");
         return Err((StatusCode::FORBIDDEN, Json(json!({"error": "forbidden_caller", "message": why}))).into_response());
     }
+    if approve && login_needs_person(state, headers, credential.is_some(), &user.user_id, id).await {
+        warn!(approval_id = %id, "login approve refused: no person's session");
+        return Err((StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "message": LOGIN_NEEDS_PERSON}))).into_response());
+    }
     crate::authority::adapters::tool_approvals::resolve(state, &gate, id, approve, &user.user_id).await.map_err(|e| {
         let status = if e.code == allternit_authority::ErrorCode::Conflict { StatusCode::CONFLICT } else { StatusCode::FORBIDDEN };
         (status, Json(json!({"error": "approval_refused", "message": e.message, "code": e.code, "receipt_id": e.receipt_id}))).into_response()
     })
+}
+
+pub(crate) const LOGIN_NEEDS_PERSON: &str = "Approve this from a signed-in Allternit app. Only you can let a saved login be used.";
+
+/// This ask would let a saved login be used: one `use_credential` fill, or a run that names logins.
+fn asks_for_login(req: &crate::permission_policy::ApprovalRequest) -> bool {
+    req.args.get("kind").and_then(serde_json::Value::as_str) == Some("credential")
+        || req.args.get("credential_names").and_then(serde_json::Value::as_array).is_some_and(|names| !names.is_empty())
+}
+
+/// Whether approving `id` must be refused because it lets a saved login be used and this request
+/// carries no session of the person. An agent holds the account's token, so the token alone is
+/// never a yes.
+pub(crate) async fn login_needs_person(state: &AppState, headers: &axum::http::HeaderMap, api_credential: bool, user_id: &str, id: &str) -> bool {
+    state.approval_store.get(id).is_some_and(|req| asks_for_login(&req))
+        && !crate::allternit_vault::vault_items::acted_by_person(state, headers, api_credential, user_id).await
+}
+
+/// The person said yes to the agent's own prompt for a login (gizzi's `computer.credential` ask), so
+/// approve the login ask behind it: they answer once. The caller has checked the person's session
+/// proof. `pattern` is what that prompt showed them (`domain:name`), and an ask for any other login
+/// is left alone. `for_run` is "Allow for this run".
+pub(crate) async fn approve_login_behind_prompt(state: &Arc<AppState>, owner: &str, id: &str, pattern: &str, for_run: bool) {
+    use crate::permission_policy::ApprovalStatus;
+    let Some(req) = state.approval_store.get(id) else { return };
+    let part = |key: &str, unset: &str| {
+        let value = req.args.get("credential").and_then(|c| c.get(key)).and_then(serde_json::Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+        value.unwrap_or(unset).to_string()
+    };
+    // The same words gizzi uses when a part is missing (`credentialOf`).
+    let shown = format!("{}:{}", part("domain", "this site"), part("name", "saved"));
+    if req.user_id != owner
+        || req.status != ApprovalStatus::Pending
+        || req.args.get("kind").and_then(serde_json::Value::as_str) != Some("credential")
+        || shown != pattern
+    {
+        warn!(approval_id = %id, "the prompt's login ask was not approved: it is closed or names another login");
+        return;
+    }
+    let person = crate::authority::adapters::Gate::Person;
+    if let Err(e) = crate::authority::adapters::tool_approvals::resolve(state, &person, id, true, owner).await {
+        warn!(approval_id = %id, error = %e.message, "the prompt's login ask was not approved");
+        return;
+    }
+    if state.approval_store.approve(id) {
+        crate::aci_approvals::GRANTS.approve(id);
+        if for_run {
+            allow_credential_for_run(state, id);
+        }
+    }
 }
 
 fn handoff_not_found() -> Response {
@@ -1645,6 +1701,10 @@ fn not_the_owner() -> Response {
 /// * Anything else is single-use (`scope: "once"`). A grouped approval
 ///   (`kind: "batch"`) approves every listed call, each once.
 ///
+/// A saved login needs a person's session proof for every scope (403,
+/// `person_required`). One that is already approved answers 200 to the
+/// waiting run, and changes nothing.
+///
 /// Only the run's owner may approve ([`may_decide`]).
 pub(crate) async fn aci_handoff_approve(
     State(state): State<Arc<AppState>>,
@@ -1663,6 +1723,11 @@ pub(crate) async fn aci_handoff_approve(
         .ok()
         .and_then(|b| b.get("scope").and_then(serde_json::Value::as_str).map(str::to_string))
         .unwrap_or_default();
+    if req.status == crate::permission_policy::ApprovalStatus::Approved
+        && login_needs_person(&state, &headers, credential.is_some(), &user.user_id, &id).await
+    {
+        return Json(json!({"approval_id": id, "status": "approved", "scope": "once"})).into_response();
+    }
     // "For this task" is a standing grant: only a person's own session may
     // give it, whatever mode the kernel runs in (same rule as POST /task-grants).
     if wanted == "task" {
@@ -1807,8 +1872,26 @@ mod tests {
             assert_eq!(st.approval_store.get(&id).unwrap().status, crate::permission_policy::ApprovalStatus::Pending);
         }
 
-        let res = super::aci_handoff_approve(State(st.clone()), Extension(who("owner-a")), None, HeaderMap::new(), Path(id.clone()), axum::body::Bytes::new()).await;
+        // The owner's token with no person behind it (an agent holds it too) can't say yes to a
+        // login, on either approve route and in any scope.
+        let mut person = HeaderMap::new();
+        person.insert("x-allternit-human-proof", crate::subscription_routes::test_desktop_proof().parse().unwrap());
+        for scope in ["", r#"{"scope":"once"}"#, r#"{"scope":"run"}"#] {
+            let res = super::aci_handoff_approve(State(st.clone()), Extension(who("owner-a")), None, HeaderMap::new(), Path(id.clone()), axum::body::Bytes::from(scope)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "scope {scope:?}");
+        }
+        let run_logins = st.approval_store.create("owner-a", "aci.sensitive_action", &json!({ "credential_names": ["github"] }));
+        for ask in [&id, &run_logins] {
+            assert!(super::login_needs_person(&st, &HeaderMap::new(), false, "owner-a", ask).await);
+            assert!(!super::login_needs_person(&st, &person, false, "owner-a", ask).await);
+            assert_eq!(st.approval_store.get(ask).unwrap().status, crate::permission_policy::ApprovalStatus::Pending);
+        }
+
+        let res = super::aci_handoff_approve(State(st.clone()), Extension(who("owner-a")), None, person, Path(id.clone()), axum::body::Bytes::new()).await;
         assert_eq!(res.status(), StatusCode::OK, "the owner approves");
+        // The waiting run may repeat the approve it can no longer change.
+        let res = super::aci_handoff_approve(State(st.clone()), Extension(who("owner-a")), None, HeaderMap::new(), Path(id.clone()), axum::body::Bytes::from(r#"{"scope":"run"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(st.approval_store.get(&id).unwrap().status, crate::permission_policy::ApprovalStatus::Approved);
 
         // The computer's owner answers an approval raised by another caller
@@ -1822,6 +1905,30 @@ mod tests {
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
         let res = super::aci_handoff_deny(State(st.clone()), Extension(who("owner-b")), None, HeaderMap::new(), Path(other.clone())).await;
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    /// A yes on the agent's own prompt approves the login that prompt named, and no other.
+    #[tokio::test]
+    async fn a_prompts_yes_covers_only_the_login_it_showed() {
+        use crate::permission_policy::ApprovalStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let st = crate::test_helpers::app_state(dir.path()).await;
+        let run = uuid::Uuid::new_v4().to_string();
+        let ask = |owner: &str| {
+            st.approval_store.create(owner, "computer.confirmation_required", &json!({ "kind": "credential", "run_id": run, "credential": { "name": "bank", "domain": "bank.example" } }))
+        };
+        let status = |id: &str| st.approval_store.get(id).unwrap().status;
+        let allowed = || crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.allowed("owner-a", &run, "bank", Some("bank.example"));
+
+        let (mine, theirs) = (ask("owner-a"), ask("owner-b"));
+        super::approve_login_behind_prompt(&st, "owner-a", &mine, "github.com:github", true).await;
+        super::approve_login_behind_prompt(&st, "owner-a", &theirs, "bank.example:bank", true).await;
+        assert!(status(&mine) == ApprovalStatus::Pending && status(&theirs) == ApprovalStatus::Pending && !allowed());
+
+        super::approve_login_behind_prompt(&st, "owner-a", &mine, "bank.example:bank", false).await;
+        assert!(status(&mine) == ApprovalStatus::Approved && !allowed(), "one fill, not the whole run");
+        super::approve_login_behind_prompt(&st, "owner-a", &ask("owner-a"), "bank.example:bank", true).await;
+        assert!(allowed());
     }
 
     /// Plan step 11a: a person approving a handoff resolves its one kernel row (one approve

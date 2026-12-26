@@ -3031,6 +3031,7 @@ async fn decide_approval(
     // Plan step 11a: only a person approves or rejects. Agent, run, API-key, MCP and service
     // credentials are refused (403); a dismiss (local-only, answers nothing) is still allowed.
     let gate = crate::authority::adapters::gate(&state, &headers, &auth_user, credential.is_some()).await;
+    let by_person = gate == crate::authority::adapters::Gate::Person;
     if let (crate::authority::adapters::Gate::Refuse(why), false) = (&gate, matches!(outcome, ApprovalOutcome::Dismissed)) {
         warn!(approval_id = %id_for_response, "refused an approval decision from a machine credential");
         return (StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "detail": why}))).into_response();
@@ -3229,6 +3230,9 @@ async fn decide_approval(
             // `None`: nothing to relay; `Some(Ok)`: gizzi took it; `Some(Err)`: it never got there.
             let mut relayed: Option<Result<(), String>> = None;
             if let Some((request_id, reply_body)) = relay {
+                if by_person {
+                    approve_login_behind_card(&state, &auth_user.user_id, &id_for_response, &reply_body).await;
+                }
                 let gizzi = gizzi_base();
                 let client = gizzi_client(&headers);
                 match client
@@ -3336,6 +3340,17 @@ async fn decide_approval(
     }
 }
 
+/// A person said yes to a card that asks to fill in a login: approve the login ask behind it before
+/// the bot is told, so it can fill at once. Any other card has no `loginApprovalId`.
+async fn approve_login_behind_card(state: &Arc<AppState>, owner: &str, card_id: &str, reply: &serde_json::Value) {
+    let Some(reply) = reply.get("reply").and_then(|v| v.as_str()).filter(|r| *r != "reject") else { return };
+    let content = state.db.connect().and_then(|c| c.query_row("SELECT content FROM cowork_approvals WHERE id = ?1", params![card_id], |r| r.get::<_, String>(0)));
+    let card: serde_json::Value = content.ok().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
+    if let (Some(login), Some(pattern)) = (card["loginApprovalId"].as_str(), card["patterns"][0].as_str()) {
+        crate::aci_routes::approve_login_behind_prompt(state, owner, login, pattern, reply == "task").await;
+    }
+}
+
 /// The Needs-you inbox's approve/deny for a `gizzi-permission` row
 /// (`inbox_needs`, kind `gizzi_permission`). It runs the same decision as the
 /// ApprovalGate card (`POST /cowork/approvals/decide`), so the row closes once
@@ -3435,6 +3450,7 @@ pub(crate) async fn decide_from_kernel(state: &Arc<AppState>, approval_id: &str,
     let Some(relay) = claimed else { return Ok(()) };
     crate::bar_routes::on_routed_decision(state, approval_id);
     if let Some((request_id, body)) = relay {
+        approve_login_behind_card(state, actor, approval_id, &body).await;
         let sent = gizzi_client(&HeaderMap::new())
             .post(format!("{}/permission/{}/reply", gizzi_base(), request_id))
             .json(&body)

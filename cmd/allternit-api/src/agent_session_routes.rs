@@ -2150,6 +2150,9 @@ fn permission_reply_payload(body: &serde_json::Value) -> Option<serde_json::Valu
 }
 
 async fn reply_permission(
+    State(state): State<Arc<AppState>>,
+    user: Option<axum::extract::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
     oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Path(request_id): Path<String>,
@@ -2165,6 +2168,17 @@ async fn reply_permission(
             .into_response();
     };
     let client = gizzi_client(&headers);
+    // A person's yes to filling in a login also approves the login ask behind it, before the bot is
+    // told. Without their session proof the bot waits until they approve it in the app.
+    if let (Some(axum::extract::Extension(user)), Some(reply)) = (&user, payload["reply"].as_str().filter(|r| *r != "reject")) {
+        if crate::allternit_vault::vault_items::acted_by_person(&state, &headers, credential.is_some(), &user.user_id).await {
+            let open = gizzi_json::<Vec<serde_json::Value>>(&client, reqwest::Method::GET, "/v1/permission", None).await.unwrap_or_default();
+            let ask = open.iter().find(|a| a["id"] == request_id.as_str() && a["permission"] == crate::v1_routes::LOGIN_PERMISSION);
+            if let Some((login, pattern)) = ask.and_then(|a| Some((a["metadata"]["approval_id"].as_str()?, a["patterns"][0].as_str()?))) {
+                crate::aci_routes::approve_login_behind_prompt(&state, &user.user_id, login, pattern, reply == "task").await;
+            }
+        }
+    }
     let path = format!("/v1/permission/{}/reply", urlencoding::encode(&request_id));
     match gizzi_json::<serde_json::Value>(&client, reqwest::Method::POST, &path, Some(payload)).await {
         Ok(value) => Json(value).into_response(),
