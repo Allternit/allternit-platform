@@ -6,8 +6,9 @@ import { getRuntimeAgentId } from "@/shared/utils/agentHardBans"
 const SEND_DESCRIPTION = `Send an external email from this agent's provisioned Allternit Mail address (mailflare rail).
 
 Approval gate: sends are held for human approval by default — the tool does NOT deliver
-the email directly. It returns a review thread id (mail:email-out-<uuid>) that a human
-approves or rejects in the Factory mail review queue (CLI: gizzi orchestration mail decide <threadId> --approve).
+the email directly. It returns a review thread id (mail:email-out-<uuid>). A human reads the
+whole message and approves it in an Allternit app. They can deny it there or with gizzi inbox deny
+in a terminal. You cannot approve it.
 Only when the operator has disabled the approval requirement does the send go straight to
 the provider queue (status "sent").
 
@@ -64,7 +65,7 @@ export const SendAgentEmailTool = Tool.define("send_agent_email", {
     if (result.status === "pending_approval") {
       return {
         title: "Email held for approval",
-        output: `Email queued for human approval — review thread: ${result.thread ?? result.id}. It will not be delivered until a human approves that thread.`,
+        output: `Email queued for human approval — review thread: ${result.thread ?? result.id}. It will not be delivered until a human reads and approves it in an Allternit app.`,
         metadata,
       }
     }
