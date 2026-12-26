@@ -3772,7 +3772,7 @@
       "label": "Office: your company of people and bots",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Signed in, Office has company pages beside the floor: Today, Map, Rooms, Computers, People and teams, Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Seat limits are recorded, not enforced. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged); native iPhone and Android are not built.",
+      "description": "Signed in, Office has company pages beside the floor: Today, Map, Rooms, Computers, People and teams, Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Seat limits are recorded, not enforced. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged). iPhone, Android and the gizzi company command are in platform PR 4059, not merged.",
       "touches": [
         "allternit-ai/src/views/office/company",
         "allternit-ai/src/views/office/OfficeView.tsx",
@@ -3780,6 +3780,9 @@
         "allternit-ai/src/lib/bots/startBotGroupChat.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
         "allternit/cmd/allternit-api/src/account_sync.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Office/Company",
+        "allternit/surfaces/allternit-mobile/android/feature/office/src/main/java/com/allternit/feature/office/company",
+        "allternit/cmd/gizzi-code/src/cli/commands/company.ts",
         "allternit/surfaces/docs/guides/office-company.mdx"
       ],
       "decisions": [
