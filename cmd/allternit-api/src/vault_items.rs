@@ -365,6 +365,15 @@ fn find(conn: &Connection, user_id: &str, kind: &str, id: &str) -> Result<Item, 
         })
 }
 
+fn has_linux_computer(conn: &Connection, bot_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM computers WHERE bot_id = ?1 AND kind = 'cloud_desktop' AND status != 'deleted'
+           AND lower(COALESCE(os, '')) NOT LIKE 'win%' AND lower(COALESCE(os, '')) NOT LIKE 'mac%')",
+        params![bot_id],
+        |r| r.get(0),
+    )
+}
+
 fn item_json(
     conn: &Connection,
     user_id: &str,
@@ -376,12 +385,11 @@ fn item_json(
         .iter()
         .map(|(bot_id, name)| {
             let at = in_force(conn, user_id, item, bot_id, now)?;
-            // Keys are checked at every hand-over. A login's day/always also needs the page the
-            // server sees on a bot's own computer, and no such computer reports its page today:
-            // those fills still ask.
+            // Keys are checked at every hand-over. A login's day/always needs a page the server can
+            // read, and only a bot's own Linux computer has one: every other fill still asks.
             let enforced = match item.kind {
                 Kind::Key => true,
-                Kind::Login => at.rule == Some(Rule::Ask),
+                Kind::Login => at.rule == Some(Rule::Ask) || has_linux_computer(conn, bot_id)?,
                 Kind::App => false,
             };
             Ok(json!({ "bot_id": bot_id, "name": name, "rule": at.rule, "rule_source": at.source, "until": at.until, "enforced": enforced }))
@@ -608,8 +616,9 @@ async fn update_item(
 /// Whether the owner's rule lets this bot fill the login without asking.
 ///
 /// `bot_id` is the bot that owns the computer, the only bot identity the server sets itself, and
-/// `host` is the page the server saw there. A caller's own word for either is never enough: without
-/// both, the fill asks.
+/// `host` is the https page its own Chrome reported (`computer_login_page`). A caller's own word for
+/// either is never enough: without both, the fill asks. The host has to be the login's site exactly
+/// (`www.` aside): a subdomain can belong to someone else.
 pub(crate) fn login_fill_allowed(
     db: &DbHandle,
     user_id: &str,
@@ -631,9 +640,9 @@ pub(crate) fn login_fill_allowed(
         if !item.bots.iter().any(|(bot, _)| bot == bot_id) {
             return Ok(false);
         }
-        let on_site = item
-            .rule_site()
-            .is_some_and(|site| crate::computer_safety::domain_matches(&site, host));
+        let on_site = item.rule_site().is_some_and(|site| {
+            site == crate::aci_credentials::normalize_credential_domain(Some(host))
+        });
         let rule = in_force(&conn, user_id, &item, bot_id, Utc::now())?.rule;
         Ok(on_site && matches!(rule, Some(Rule::Day | Rule::Always)))
     };
@@ -1140,8 +1149,9 @@ mod tests {
         let (status, text) = call(&state, "PUT", rule, json!({ "rule": "always" }), true).await;
         assert_eq!(status, StatusCode::OK, "{text}");
         assert!(fills(Some("b1"), Some("github.com")));
-        assert!(fills(Some("b1"), Some("gist.github.com")));
+        assert!(fills(Some("b1"), Some("www.github.com")));
         for (bot, host) in [
+            (Some("b1"), Some("gist.github.com")),
             (Some("b1"), Some("github.com.example.net")),
             (Some("b1"), Some("notgithub.com")),
             (Some("b1"), None),

@@ -2561,7 +2561,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         let outcome = match req.member.as_str() {
             "run_subtask" => crate::computer_subtask::run(state, user, &computer, &target, &req.input, &run_id).await,
             "run_skill" => crate::computer_subtask::run_skill(state, user, &computer, &target, &req.input, &run_id).await,
-            _ => crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id).await,
+            _ => {
+                // Nobody approves a fill a Vault rule covers, so it may land only on the page the rule matched.
+                let only_on = safety.context.host.as_deref().filter(|_| rule_allowed);
+                crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id, only_on).await
+            }
         };
         emit_action(&computer, req.toolset, &req.member, None, None, req.run_id.as_deref(), &actor, outcome.is_ok());
         let frame = crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
