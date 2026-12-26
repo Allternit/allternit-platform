@@ -570,9 +570,11 @@ object BotsApi {
         }, "store the greeting")
     }
 
-    suspend fun sendUserMessage(sessionId: String, text: String, attachments: List<AttachmentRef> = emptyList()): BotsResult<JsonElement> =
+    /** [source] says where it was typed when that isn't the chat ("steer": while watching the bot's computer). */
+    suspend fun sendUserMessage(sessionId: String, text: String, attachments: List<AttachmentRef> = emptyList(), source: String? = null): BotsResult<JsonElement> =
         send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
             put("text", text)
+            if (source != null) put("source", source)
             BotAttachments.addTo(this, attachments)
             putJsonObject("metadata") { put("time_zone", java.util.TimeZone.getDefault().id) }
         }, "send it")
