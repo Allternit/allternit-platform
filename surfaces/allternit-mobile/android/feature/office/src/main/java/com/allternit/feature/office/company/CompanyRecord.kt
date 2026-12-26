@@ -1,6 +1,9 @@
 package com.allternit.feature.office.company
 
+import com.allternit.core.api.ApiResult
 import com.allternit.feature.artifacts.arr
+import com.allternit.feature.artifacts.list
+import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
 import java.io.ByteArrayInputStream
@@ -152,6 +155,80 @@ internal class CompanyAccount(private val org: String, private val calls: Accoun
 
         private fun problemOf(status: Int) = when (status) { 0 -> SaveProblem.Offline; 401 -> SaveProblem.SignIn; else -> SaveProblem.Failed }
     }
+}
+
+/** One bot's cap as the computer has it. [version] goes back as it came, so a change made elsewhere is noticed. */
+internal data class CapRow(val cap: SeatCap, val spentToday: Long, val seat: String?, val org: String?, val version: JsonElement)
+
+/** Every cap on the computer by bot, and the apps whose amounts it can read. */
+internal data class CapBook(val rows: Map<String, CapRow>, val moneyApps: List<String>) {
+    companion object {
+        /** Null when the answer is not a list of caps, so a broken answer never reads as "no caps". */
+        fun from(answer: JsonElement?): CapBook? {
+            val o = answer.obj ?: return null
+            if (o["caps"] !is JsonArray) return null
+            val rows = o.list("caps").mapNotNull { r -> r.str("botId")?.let { it to row(r) } }.toMap()
+            return CapBook(rows, o.list("moneyTools").mapNotNull { it.str("app") }.distinct())
+        }
+
+        private fun row(r: JsonObject): CapRow {
+            // A cap that can't be read counts as ask.
+            val mode = CapMode.entries.firstOrNull { it.id == r.str("mode") } ?: CapMode.Ask
+            val day = r["perDayCents"].let { if (it == null || it is JsonNull) null else r.num("perDayCents")?.toLong() ?: 0L }
+            val cap = if (mode == CapMode.Limit) SeatCap(mode, r.num("perItemCents")?.toLong() ?: 0L, day) else SeatCap(mode)
+            return CapRow(cap, r.num("spentTodayCents")?.toLong() ?: 0L, r.str("seatId"), r.str("org"), r["version"] ?: JsonNull)
+        }
+    }
+}
+
+/** The body of `PUT /office/seat-caps/:botId`. A null [version] says this app knows of no cap. */
+internal fun SeatCap.body(seat: String?, org: String, version: JsonElement?): JsonObject = buildJsonObject {
+    put("mode", mode.id)
+    put("perItemCents", if (mode == CapMode.Limit) JsonPrimitive(item) else JsonNull)
+    put("perDayCents", day?.let { JsonPrimitive(it) } ?: JsonNull)
+    put("seatId", seat?.let { JsonPrimitive(it) } ?: JsonNull)
+    put("org", org)
+    put("version", version ?: JsonNull)
+}
+
+/** Why the computer did not give or take a rule. */
+internal enum class CapTrouble(val text: String) {
+    NoComputer("No computer is connected, so this can’t be checked or changed there. The seat keeps your choice."),
+    NeedsUpdate("Your computer needs an update before it can enforce this."),
+    NoBot("Your computer doesn’t have this bot, so it can’t hold it to a rule."),
+    SignIn("Sign in again to change this. Your computer only takes it from you."),
+    Changed("This was changed somewhere else, so your change was not made on your computer."),
+    Failed("Your computer did not confirm this. Check your connection and try again.");
+
+    companion object {
+        private val NO_COMPUTER = setOf("compute_required", "free_computers_retired", "no_runtime", "runtime_unavailable", "runtime_offline", "runtime_warming")
+
+        fun of(r: ApiResult<*>): CapTrouble? = when (r) {
+            is ApiResult.Ok -> null
+            is ApiResult.Network, is ApiResult.Decode -> Failed
+            is ApiResult.HttpError -> when {
+                r.code == "person_required" || r.status == 401 -> SignIn
+                r.code in NO_COMPUTER || r.status in setOf(410, 428, 502, 503, 504) -> NoComputer
+                r.code == "bot_not_found" -> NoBot
+                r.status == 404 -> NeedsUpdate
+                r.status == 409 -> Changed
+                else -> Failed
+            }
+        }
+    }
+}
+
+/** Where one bot's rule stands on the person's computer. */
+internal sealed interface CapState {
+    data object Checking : CapState
+    data object Saving : CapState
+    /** The computer confirmed exactly this. */
+    data class Applied(val cap: SeatCap, val spentToday: Long) : CapState
+    /** The computer is stricter than the seat. It stays so until the person changes it. */
+    data class Stricter(val has: SeatCap) : CapState
+    /** The computer is looser than the seat in some part. */
+    data class Different(val has: SeatCap) : CapState
+    data class Trouble(val why: CapTrouble) : CapState
 }
 
 /** A company nobody has set up yet (web live.tsx `blank`). */

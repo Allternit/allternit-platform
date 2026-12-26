@@ -651,7 +651,7 @@ function ruleWords(mode: string, item: number | null, day: number | null): strin
 /** The seat's rule in the company record. A missing rule means ask first. */
 function recordRule(seat: Json): { mode: "ask" | "limit" | "none"; item: number | null; day: number | null } {
   if (seat.yes === "same") return { mode: "none", item: null, day: null }
-  if (seat.yes === "limit") return { mode: "limit", item: cents(seat.limit), day: cents(seat.limitDay) }
+  if (seat.yes === "limit") return { mode: "limit", item: cents(seat.limit) ?? 0, day: cents(seat.limitDay) }
   return { mode: "ask", item: null, day: null }
 }
 

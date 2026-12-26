@@ -113,6 +113,41 @@ class CompanyRecordTest {
         assertNull(Kept.from("not json"))
     }
 
+    private fun seat(json: String) = Seat(Json.parseToJsonElement(json) as JsonObject)
+    private fun limit(item: Long, day: Long?) = SeatCap(CapMode.Limit, item, day)
+
+    @Test fun `a seat's rule becomes the cap the computer keeps`() {
+        assertEquals(SeatCap(CapMode.Ask), SeatCap.of(seat("""{"id":"a"}""")))
+        assertEquals(SeatCap(CapMode.Ask), SeatCap.of(seat("""{"id":"a","yes":"person","limit":50}""")))
+        assertEquals(SeatCap(CapMode.Ask), SeatCap.of(seat("""{"id":"a","yes":"a later rule"}""")))
+        assertEquals(SeatCap.NONE, SeatCap.of(seat("""{"id":"a","yes":"same","limit":50}""")))
+        assertEquals(limit(1999, null), SeatCap.of(seat("""{"id":"a","yes":"limit","limit":19.99,"limitDay":null}""")))
+        assertEquals(limit(20_000, 50_000), SeatCap.of(seat("""{"id":"a","yes":"limit","limit":200,"limitDay":500}""")))
+        // Nothing readable allows nothing.
+        assertEquals(limit(0, 0), SeatCap.of(seat("""{"id":"a","yes":"limit","limitDay":"lots"}""")))
+        // A bot in two seats is held to the tighter one.
+        val two = Json.parseToJsonElement("""{"seats":[{"id":"a","yes":"same","holder":{"kind":"bot","name":"Ada","botId":"b1"}},{"id":"b","yes":"limit","limit":5,"holder":{"kind":"bot","name":"Ada","botId":"b1"}}]}""") as JsonObject
+        assertEquals("b" to limit(500, null), two.capFor("b1")?.let { it.first.id to it.second })
+        assertNull(two.capFor("b2"))
+    }
+
+    @Test fun `a cap tighter on the computer is loosened only by the person's own edit`() {
+        val ask = SeatCap(CapMode.Ask)
+        assertEquals(ask, SeatCap.next(SeatCap.NONE, ask, emptySet()))
+        assertEquals(ask, SeatCap.next(limit(500, null), ask, setOf(CapPart.Item, CapPart.Day)))
+        assertEquals(SeatCap.NONE, SeatCap.next(SeatCap.NONE, ask, setOf(CapPart.Mode)))
+        // Only the part that was changed may get looser.
+        assertEquals(limit(900, 1000), SeatCap.next(limit(900, null), limit(100, 1000), setOf(CapPart.Item)))
+        assertEquals(limit(100, null), SeatCap.next(limit(900, null), limit(100, 1000), setOf(CapPart.Day)))
+        // Tighter always goes through.
+        assertEquals(limit(100, 300), SeatCap.next(limit(100, 300), limit(900, null), emptySet()))
+        assertEquals(ask, SeatCap.next(ask, SeatCap.NONE, emptySet()))
+        // A cap that can't be read counts as ask, and a broken answer is not "no caps".
+        val book = CapBook.from(Json.parseToJsonElement("""{"caps":[{"botId":"b1","mode":"later","version":3}]}"""))
+        assertEquals(ask, book?.rows?.get("b1")?.cap)
+        assertNull(CapBook.from(Json.parseToJsonElement("""{"error":"x"}""")))
+    }
+
     @Test fun `private details are taken out before a document is saved or read`() {
         val all = mapOf("bank" to true, "id" to true, "pay" to true, "health" to true)
         val text = "Bread is \$4.\nPassword: hunter2\nCard 4111 1111 1111 1111\nSSN 123-45-6789\nAna's salary is 900\nDiagnosis: flu"

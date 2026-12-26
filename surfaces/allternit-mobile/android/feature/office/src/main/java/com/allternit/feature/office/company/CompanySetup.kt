@@ -258,10 +258,11 @@ private fun LazyListScope.runs(ctx: CompanyContext, computers: List<ComputerRow>
 
 private fun LazyListScope.decides(ctx: CompanyContext) {
     val held = ctx.seats.filter { it.holder?.isBot == true }
-    item("note") { CompanyText(if (held.isEmpty()) "No bot holds a seat yet. Give one a seat in Your people, or carry on." else "This is your plan for each seat. It is not enforced yet: each bot follows its own settings.", quiet = true) }
+    item("note") { CompanyText(if (held.isEmpty()) "No bot holds a seat yet. Give one a seat in Your people, or carry on." else "Open a seat to change its rule. It is enforced once your computer confirms it.", quiet = true) }
     held.forEach { s ->
-        item("s-${s.id}") { CompanyLine("${who(s.holder)}, ${s.title}", YES_RULES.firstOrNull { it.first == s.rule }?.second + (if (s.rule == "limit") ", ${money(s.limit ?: 200.0)}" else ""), "companySetupRule", onClick = { ctx.go("seat", s.id) }) { HolderFace(ctx, s.holder) } }
+        item("s-${s.id}") { CompanyLine("${who(s.holder)}, ${s.title}", "${ruleLine(s)}. ${capShort(ctx, s.holder)}", "companySetupRule", onClick = { ctx.go("seat", s.id) }) { HolderFace(ctx, s.holder) } }
     }
+    if (held.isNotEmpty()) item("covers") { CapCovers(ctx) }
 }
 
 /** What was really made, team by team. The teams that failed can be tried again. */

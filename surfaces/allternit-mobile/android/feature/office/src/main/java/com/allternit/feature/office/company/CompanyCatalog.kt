@@ -29,11 +29,11 @@ internal data class Knowledge(val name: String, val team: String)
 internal val SEAT_LEVELS = listOf("board" to "Board", "owner" to "Owners", "exec" to "Executives", "mgr" to "Managers", "staff" to "Employees", "out" to "Outside help")
 internal val BUSINESS_GROUPS = listOf("biz" to "Businesses", "make" to "Projects and crews", "life" to "Personal")
 
-/** What a bot in a seat may decide. The owner's plan; nothing enforces it yet. */
+/** What a bot in a seat may decide. The person's computer holds the bot to it ([SeatCap]). */
 internal val YES_RULES = listOf(
-    Triple("same", "On its own", "It decides everything this title can decide, like a person in the seat."),
-    Triple("limit", "Up to a limit", "It decides money questions up to the amount you set. The rest goes up the chart."),
-    Triple("person", "Ask first", "It prepares the answer and the person above decides."),
+    Triple("same", "On its own", "This seat adds no limit. The bot follows its own settings."),
+    Triple("limit", "Up to a limit", "It can spend up to the amount you set. Everything else asks you first."),
+    Triple("person", "Ask first", "It prepares the answer and asks you first."),
 )
 
 /** Who a question reaches first; the amount marks the money questions. */

@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryField
@@ -27,9 +28,13 @@ import com.allternit.feature.artifacts.LibraryIconButton
 import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
+import com.allternit.feature.artifacts.child
+import com.allternit.feature.artifacts.str
 import com.allternit.feature.bots.BotAvatar
 import com.allternit.feature.bots.BotThread
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 private class PeopleView(val id: String, val label: String, val icon: Int)
@@ -164,7 +169,7 @@ private fun LazyListScope.flows(ctx: CompanyContext, q: String) {
 }
 
 private fun LazyListScope.saysYes(ctx: CompanyContext, q: String) {
-    item("note") { CompanyText("Who answers what, by your plan. It is not enforced yet: each bot follows its own settings.", quiet = true) }
+    item("note") { CompanyText("Who answers what on your chart. Each bot’s rule is enforced once your computer confirms it, and what it holds back comes to you.", quiet = true) }
     val seats = ctx.seats
     SEAT_QUESTIONS.filter { q.isEmpty() || it.first.contains(q, true) }.forEach { (label, steps) ->
         item("y-$label") {
@@ -177,6 +182,19 @@ private fun LazyListScope.saysYes(ctx: CompanyContext, q: String) {
             }
         }
     }
+    val left = ctx.store.capsLeftBehind()
+    if (left.isNotEmpty() && q.isEmpty()) item("left") { CompanyTitle("Bots that left their seat", "Your computer still holds each one to the seat’s rule until you remove it.") }
+    if (q.isEmpty()) left.forEach { (bot, cap) ->
+        item("left-$bot") {
+            val state = ctx.store.capState(bot)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompanyLine(ctx.bots.bot(bot)?.displayName ?: "A bot that is not here any more", cap.words)
+                if (state is CapState.Trouble) CompanyWrong(state.why.text)
+                CompanyButton(if (state == CapState.Saving) "Removing its rule" else "Remove its rule", "companyCapRemove", busy = state == CapState.Saving) { ctx.store.syncCap(bot, CapPart.all) }
+            }
+        }
+    }
+    if (q.isEmpty()) item("covers") { CapCovers(ctx) }
 }
 
 private fun LazyListScope.titles(ctx: CompanyContext, q: String) {
@@ -198,6 +216,9 @@ private fun LazyListScope.titles(ctx: CompanyContext, q: String) {
 
 // MARK: - One seat
 
+/** "$1,200" as a number. Null when it is not an amount. */
+private fun dollars(text: String): Double? = text.replace(",", "").removePrefix("$").trim().toDoubleOrNull()?.takeIf { it >= 0 && it < 1e10 }
+
 @Composable
 internal fun SeatPage(ctx: CompanyContext, id: String) {
     val seat = ctx.seats.firstOrNull { it.id == id }
@@ -207,7 +228,22 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
     var choose by remember { mutableStateOf<String?>(null) }
     val runs = ctx.teams.filter { ctx.catalog.overseerOf(ctx.company, it) == id }
     val under = ctx.seats.filter { it.boss == id }
-    fun put(h: Holder?) = ctx.edit { it.changeSeat(id) { s -> s.with("holder", h?.raw ?: JsonNull) } }
+    val bot = ctx.botIn(holder)
+    fun put(h: Holder?) {
+        ctx.edit { it.changeSeat(id) { s -> s.with("holder", h?.raw ?: JsonNull) } }
+        ctx.store.syncCap(h?.botId, emptySet())
+    }
+    /** The person's own change to [parts] of the rule: saved in the company, then put on the computer. */
+    fun decide(parts: Set<CapPart>, change: (JsonObject) -> JsonObject) {
+        ctx.edit { c ->
+            c.changeSeat(id) { s ->
+                val held = s.child("holder")
+                val tied = if (bot != null && held != null && Holder(held).botId == null) s.with("holder", held.with("botId", bot)) else s
+                change(tied)
+            }
+        }
+        ctx.store.syncCap(bot, parts)
+    }
     CompanyList("companySeatPage") {
         item("who") {
             CompanyLine(who(holder), if (holder?.isBot == true) "Bot. ${holder.job}" else ctx.catalog.findTitle(seat.title)?.does) { HolderFace(ctx, holder, 48.dp) }
@@ -223,16 +259,27 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
             CompanyLine("Reports to", boss?.let { "${it.title}, ${who(it.holder)}" } ?: "Nobody", "companySeatBoss", onClick = { choose = "boss" })
         }
         if (holder?.isBot == true) {
-            item("rule") { CompanyTitle("What it decides", "This is your plan for the seat. It is not enforced yet. What a bot may do alone is set in that bot’s own settings.") }
+            item("rule") { CompanyTitle("What it decides", "The tighter of this and the bot’s own settings counts.") }
             YES_RULES.forEach { (rule, name, text) ->
-                item("rule-$rule") { CompanyLine(name, text, "companyRule-$rule", selected = seat.rule == rule, onClick = { ctx.edit { it.changeSeat(id) { s -> s.with("yes", rule).let { x -> if (rule == "limit" && seat.limit == null) x.with("limit", plainNumber(200.0)) else x } } } }) }
+                item("rule-$rule") { CompanyLine(name, text, "companyRule-$rule", selected = seat.rule == rule, onClick = {
+                    if (seat.raw.str("yes") != rule) decide(setOf(CapPart.Mode)) { s -> s.with("yes", rule).let { x -> if (rule == "limit" && seat.limit == null) x.with("limit", plainNumber(200.0)) else x } }
+                }) }
             }
             if (seat.rule == "limit") item("limit") {
-                CompanyEdit("Up to, in dollars", plainNumber(seat.limit ?: 200.0).content, "companySeatLimit") { v ->
-                    val n = v.replace(",", "").removePrefix("$").toDoubleOrNull()?.takeIf { it >= 0 && it < 1e12 }
-                    if (n == null) "Write the amount as a number." else { ctx.edit { it.changeSeat(id) { s -> s.with("limit", plainNumber(n)) } }; null }
+                CompanyEdit("Each time, up to, in dollars", plainNumber(seat.limit ?: 0.0).content, "companySeatLimit") { v ->
+                    val n = dollars(v)
+                    if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Item)) { s -> s.with("limit", plainNumber(n)) }; null }
                 }
+                val day = seat.limitDay
+                CompanyEdit("Each day, up to, in dollars", day?.let { plainNumber(it).content }.orEmpty(), "companySeatLimitDay") { v ->
+                    val n = dollars(v)
+                    if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Day)) { s -> s.with("limitDay", plainNumber(n)) }; null }
+                }
+                if (day == null) CompanyText("No daily amount is set.", quiet = true)
+                else CompanyButton("Remove the daily amount", "companySeatLimitDayRemove") { decide(setOf(CapPart.Day)) { s -> s.with("limitDay", null as JsonElement?) } }
             }
+            item("cap") { CapStatus(ctx, seat, bot) { decide(CapPart.all) { it } } }
+            item("covers") { CapCovers(ctx) }
         }
         item("runs") { CompanyTitle("Teams it oversees") }
         runs.forEach { t -> item("r-${t.id}") { CompanyLine(ctx.teamName(t), teamLine(ctx, t), onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) } } }
@@ -244,6 +291,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
         if (holder?.you != true) item("remove") {
             Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (holder != null) CompanyButton("Empty this seat", "companySeatEmpty") { put(null) }
+                if (bot != null && ctx.store.caps?.rows?.containsKey(bot) == true) CompanyText("${who(holder)} keeps its rule on your computer until you remove it in Who says yes.", quiet = true)
                 CompanyButton("Remove this seat", "companySeatRemove") { ctx.store.back(); ctx.edit { it.removeSeat(id) } }
                 if (under.isNotEmpty()) CompanyText(if (under.size == 1) "The one under it moves up." else "The ${under.size} under it move up.", quiet = true)
             }
@@ -257,6 +305,93 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
         }
     }
     if (choose == "team") ChoiceSheet("Give it a team", ctx.teams.filter { it !in runs }.map { it.id to ctx.teamName(it) }, null, { choose = null }) { t -> ctx.edit { it.setOverseer(t, id) } }
+}
+
+// MARK: - A seat's rule on the computer
+
+/** The rule in a few words, with its amounts. */
+internal fun ruleLine(s: Seat): String {
+    val name = YES_RULES.firstOrNull { it.first == s.rule }?.second ?: "Ask first"
+    if (s.rule != "limit") return name
+    return "$name, ${money(s.limit ?: 0.0)} each time" + (s.limitDay?.let { ", ${money(it)} a day" } ?: "")
+}
+
+/** The real bot in a seat. One from before seats kept it is found by its name, when only one bot here has that name. */
+internal fun CompanyContext.botIn(holder: Holder?): String? =
+    if (holder?.isBot != true) null else holder.botId ?: bots.bots.filter { it.displayName.equals(holder.name, true) }.singleOrNull()?.id
+
+internal fun capShort(ctx: CompanyContext, holder: Holder?): String {
+    val bot = ctx.botIn(holder) ?: return "Not tied to one of your bots"
+    if (holder?.botId == null) return "Not on your computer yet"
+    val state = ctx.store.capState(bot)
+    return when (state) {
+        CapState.Checking -> "Checking your computer"
+        CapState.Saving -> "Saving to your computer"
+        is CapState.Applied -> if (state.cap == SeatCap.NONE) "No seat rule on your computer" else "Enforced by your computer"
+        is CapState.Stricter -> "Your computer is stricter"
+        is CapState.Different -> "Not on your computer yet"
+        is CapState.Trouble -> "Not confirmed by your computer"
+    }
+}
+
+/** Where a seat's rule stands on the computer. It says enforced only when the computer confirmed it. */
+@Composable
+private fun CapStatus(ctx: CompanyContext, seat: Seat, bot: String?, use: () -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag("companySeatCap"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (bot == null) CompanyWrong("This isn’t tied to one of your bots, so nothing enforces it. Choose who holds the seat again.")
+        else if (seat.holder?.botId == null) {
+            // A seat from before the record kept which bot it is: nothing was ever sent for it.
+            CompanyWrong("Your computer does not have this rule yet.")
+            CompanyButton("Use this seat’s rule", "companySeatCapUse", onClick = use)
+        } else when (val s = ctx.store.capState(bot)) {
+            CapState.Checking -> CompanyText("Checking your computer", quiet = true)
+            CapState.Saving -> CompanyText("Saving to your computer", quiet = true)
+            is CapState.Applied -> {
+                CompanyText(
+                    when (s.cap.mode) {
+                        CapMode.None -> "Your computer has no seat rule for this bot. It follows its own settings."
+                        CapMode.Ask -> "Enforced by your computer: ${s.cap.words}."
+                        CapMode.Limit -> "Enforced by your computer: ${s.cap.words}. ${money(s.spentToday / 100.0)} spent today."
+                    }, quiet = true,
+                )
+                if (s.cap != SeatCap.of(seat)) CompanyText("This bot holds another seat with a stricter rule, so that one counts.", quiet = true)
+            }
+            is CapState.Stricter -> {
+                CompanyWrong("Your computer is stricter: ${s.has.words}. It stays that way until you change it.")
+                CompanyButton("Use this seat’s rule", "companySeatCapUse", onClick = use)
+            }
+            is CapState.Different -> {
+                CompanyWrong("Your computer does not have this rule. It has: ${s.has.words}.")
+                CompanyButton("Use this seat’s rule", "companySeatCapUse", onClick = use)
+            }
+            is CapState.Trouble -> {
+                CompanyWrong(s.why.text)
+                if (s.why == CapTrouble.SignIn) CompanyButton("Sign in", "companySeatCapSignIn") { ctx.kit.openSignIn() }
+                if (s.why == CapTrouble.Changed) {
+                    CompanyText("It has: ${(ctx.store.caps?.rows?.get(bot)?.cap ?: SeatCap.NONE).words}.", quiet = true)
+                    CompanyButton("Use this seat’s rule", "companySeatCapUse", onClick = use)
+                } else CompanyButton("Try again", "companySeatCapRetry") { ctx.store.retryCap(bot) }
+            }
+        }
+    }
+}
+
+/** What a seat's rule covers, and what it does not. */
+@Composable
+internal fun CapCovers(ctx: CompanyContext) {
+    val apps = ctx.store.caps?.moneyApps?.map { a -> a.replaceFirstChar { it.uppercase() } }
+    Column(Modifier.fillMaxWidth()) {
+        CompanyTitle("What this covers")
+        CompanyText("Ask first covers messages, calls, email, connected apps, and commands and file edits in bot chats.", quiet = true)
+        CompanyText(
+            when {
+                apps == null -> "A limit works only for apps whose amounts your computer can read. Everything else asks you first."
+                apps.isEmpty() -> "Your computer can’t read amounts in any app yet, so with a limit everything asks you first."
+                else -> "A limit works only in ${apps.joinToString(", ")}. Everything else asks you first."
+            }, quiet = true,
+        )
+        CompanyText("Browser payments and workflow steps are not covered.", quiet = true)
+    }
 }
 
 /** A short list to pick one from. It closes on a pick. */
@@ -274,7 +409,7 @@ internal fun ChoiceSheet(title: String, options: List<Pair<String, String>>, cho
 internal fun HolderSheet(ctx: CompanyContext, onDismiss: () -> Unit, onPick: (Holder) -> Unit) {
     var find by remember { mutableStateOf("") }
     val f = find.trim()
-    val mine = ctx.bots.bots.map { b -> Holder.bot(b.displayName, b.tagline, lookOf(b.displayName)) }
+    val mine = ctx.bots.bots.map { b -> Holder.bot(b.displayName, b.tagline, lookOf(b.displayName), b.id) }
     fun hit(h: Holder) = f.isEmpty() || "${h.name} ${h.job}".contains(f, true)
     LibrarySheet("Who takes this seat?", "companyHolder", onDismiss, leading = LibrarySheetAction("Cancel", onClick = onDismiss)) {
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

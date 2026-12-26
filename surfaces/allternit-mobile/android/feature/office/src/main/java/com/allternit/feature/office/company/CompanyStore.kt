@@ -36,9 +36,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -81,6 +84,13 @@ internal enum class CompanyTrouble(val text: String) {
     Changed("Your company changed on another device, so the newest version was opened."),
     Load("Your company could not be opened."),
 }
+
+/**
+ * [LibraryNet.send] with the person's own proof. Platform #4033 adds the real one as a member of [LibraryNet], and a member
+ * always wins over this extension, so it takes over by itself at the merge; delete this then. Until then no proof goes out
+ * and the computer refuses to loosen a rule.
+ */
+private suspend fun LibraryNet.sendAsPerson(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> = send(method, path, body)
 
 /** One screen of the company, kept here so coming back from a chat or a room opens where the person was. */
 internal data class CompanyPlace(val page: String, val item: String? = null)
@@ -148,6 +158,7 @@ internal class CompanyStore private constructor(private val app: Context, val us
             if (catalog == null) catalog = withContext(Dispatchers.IO) { runCatching { CompanyCatalog.load(app) }.getOrNull() }
             if (kept == null) withContext(disk) { CompanyDevice.read(app, user, org) }?.let { if (kept == null) kept = it }
             load()
+            checkCaps()
         }
     }
 
@@ -243,6 +254,94 @@ internal class CompanyStore private constructor(private val app: Context, val us
         timer = scope.launch { delay(900); timer = null; push() }
     }
 
+    // MARK: What the computer holds its bots to
+
+    /** The person's change to one bot's rule on its way to the computer ([why] null), or why it did not get there. */
+    private data class CapWork(val edits: Set<CapPart>, val why: CapTrouble?)
+
+    /** The caps as the computer last gave them. Null until it answered, and again when it stops answering. */
+    var caps by mutableStateOf<CapBook?>(null); private set
+    /** Why they could not be read. */
+    private var capTrouble by mutableStateOf<CapTrouble?>(null)
+    private var capWork by mutableStateOf<Map<String, CapWork>>(emptyMap())
+    /** One call at a time, so each write carries the version the last one left. */
+    private val capLock = Mutex()
+
+    /** Where a bot's rule stands on the computer, against the seats it holds here. */
+    fun capState(bot: String): CapState {
+        val work = capWork[bot]
+        if (work != null) return if (work.why == null) CapState.Saving else CapState.Trouble(work.why)
+        capTrouble?.let { return CapState.Trouble(it) }
+        val book = caps ?: return CapState.Checking
+        val want = company?.capFor(bot)?.second ?: SeatCap.NONE
+        val row = book.rows[bot]
+        val has = row?.cap ?: SeatCap.NONE
+        return when {
+            has == want -> CapState.Applied(has, row?.spentToday ?: 0L)
+            SeatCap.tighter(has, want) == has -> CapState.Stricter(has)
+            else -> CapState.Different(has)
+        }
+    }
+
+    /** Bots that left their seat here and are still held to its rule: only the person can lift it. */
+    fun capsLeftBehind(): List<Pair<String, SeatCap>> =
+        caps?.rows.orEmpty().filter { (bot, row) -> row.org == org && row.cap != SeatCap.NONE && company?.capFor(bot) == null }.map { (bot, row) -> bot to row.cap }
+
+    /** Compares only. Nothing is written until the person changes a rule, an amount or who holds a seat. */
+    private suspend fun checkCaps() = capLock.withLock {
+        readCaps()
+        capWork = capWork.filterValues { it.why == null }
+    }
+
+    private suspend fun readCaps(): CapTrouble? {
+        val r = if (mine()) LibraryNet.get("office/seat-caps") else ApiResult.HttpError(401, null, null)
+        val book = CapBook.from((r as? ApiResult.Ok)?.value)
+        val why = CapTrouble.of(r) ?: if (book == null) CapTrouble.Failed else null
+        caps = book
+        capTrouble = why
+        return why
+    }
+
+    /**
+     * Puts the rule of [bot]'s seat on the computer after the person changed it. Only [edits], the parts the person changed
+     * themselves, may get looser there; a new holder ([edits] empty) only tightens.
+     */
+    fun syncCap(bot: String?, edits: Set<CapPart>) {
+        if (bot == null) return
+        capWork = capWork + (bot to CapWork(capWork[bot]?.edits.orEmpty() + edits, null))
+        scope.launch { capLock.withLock { putCap(bot) } }
+    }
+
+    /** Try again, with the change that did not get there. */
+    fun retryCap(bot: String) {
+        if (capWork[bot] != null) syncCap(bot, emptySet()) else scope.launch { checkCaps() }
+    }
+
+    private suspend fun putCap(bot: String) {
+        val work = capWork[bot] ?: return
+        if (work.why != null) return
+        var why = if (caps == null) readCaps() else null
+        val book = caps
+        if (why == null && book != null) {
+            val held = company?.capFor(bot)
+            val row = book.rows[bot]
+            val has = row?.cap ?: SeatCap.NONE
+            val next = SeatCap.next(held?.second ?: SeatCap.NONE, has, work.edits)
+            val moved = next != SeatCap.NONE && (row?.seat != held?.first?.id || row?.org != org)
+            if (next != has || moved) {
+                val path = "office/seat-caps/${LibraryNet.escape(bot)}"
+                val body = next.body(held?.first?.id, org, row?.version)
+                why = CapTrouble.of(if (!mine()) ApiResult.HttpError(401, null, null) else if (work.edits.isEmpty()) LibraryNet.send("PUT", path, body) else LibraryNet.sendAsPerson("PUT", path, body))
+                // Read back: the rule counts as applied only when the computer says it has it.
+                if (why == null || why == CapTrouble.Changed) readCaps()?.let { why = it }
+            }
+        }
+        // A newer change waits for its turn. After a change made elsewhere nothing here is sent again by itself.
+        if (capWork[bot] === work || why == CapTrouble.Changed) {
+            capWork = if (why == null) capWork - bot else capWork + (bot to CapWork(if (why == CapTrouble.Changed) emptySet() else work.edits, why))
+        }
+    }
+
     // MARK: Where the person is
 
     fun go(page: String, item: String? = null) { path = path + CompanyPlace(page, item) }
@@ -312,7 +411,10 @@ internal class CompanyStore private constructor(private val app: Context, val us
                 val made = c.crew(team.id)[role]
                 val own = here.firstOrNull { it.id == made } ?: here.firstOrNull { it.config.str("officeTeam") == team.id && it.config.str("officeRole") == role }
                 val id = own?.id ?: BotsApi.createAgent(botBody(team, role, name, art, lead, c.rules(team), helpers.map { it.first })).orThrow("$name could not be made. Try again.")
-                edit { it.setCrew(team.id, role, id) }
+                val seated = company?.capFor(id) != null
+                edit { it.setCrew(team.id, role, id).linkBot(name, id) }
+                // The seat's rule goes on as soon as its bot is real.
+                if (!seated && company?.capFor(id) != null) syncCap(id, emptySet())
             }
         } finally {
             creating.remove(team.id)

@@ -26,11 +26,13 @@ internal data class Holder(val raw: JsonObject) {
     val you: Boolean get() = raw.flag("you")
     val job: String get() = raw.str("job").orEmpty()
     val art: String? get() = raw.str("art")
+    /** The real bot in the seat. Null in a record from before seats kept it, and for a bot nobody has made yet. */
+    val botId: String? get() = raw["botId"].textOrNull()?.takeIf { it.isNotEmpty() }
 
     companion object {
         fun person(name: String, you: Boolean = false) = Holder(buildJsonObject { put("kind", "person"); put("name", name); if (you) put("you", true) })
-        fun bot(name: String, job: String, look: String, art: String? = null) =
-            Holder(buildJsonObject { put("kind", "bot"); put("look", look); put("name", name); put("job", job); if (art != null) put("art", art) })
+        fun bot(name: String, job: String, look: String, botId: String) =
+            Holder(buildJsonObject { put("kind", "bot"); put("look", look); put("name", name); put("job", job); put("botId", botId) })
     }
 }
 
@@ -39,9 +41,12 @@ internal data class Seat(val raw: JsonObject) {
     val title: String get() = raw.str("title").orEmpty()
     val boss: String? get() = raw.str("boss")
     val holder: Holder? get() = raw.child("holder")?.let { Holder(it) }
-    /** What a bot in this seat may decide: `person` (ask first) until the owner picks. A plan, not enforced. */
+    /** What a bot in this seat may decide: `person` (ask first) until the owner picks. The person's computer holds the bot to it ([SeatCap]). */
     val rule: String get() = raw.str("yes") ?: "person"
+    /** Dollars each time. */
     val limit: Double? get() = raw.num("limit")
+    /** Dollars a day, null for no daily amount. One that can't be read allows nothing. */
+    val limitDay: Double? get() = raw["limitDay"].let { if (it == null || it is JsonNull) null else raw.num("limitDay") ?: 0.0 }
 }
 
 internal fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull == true
@@ -76,6 +81,76 @@ internal fun JsonObject.renameHolder(h: Holder, to: String): JsonObject? {
     val names = out.section("names")
     val key = names.entries.firstOrNull { it.key.startsWith("bot:") && it.value.textOrNull() == h.name }?.key ?: "bot:${h.name}"
     return out.with("names", names.with(key, to))
+}
+
+/** Ties the seats a bot called [name] holds to the real bot, once it is made. Seats already tied to a bot stay. */
+internal fun JsonObject.linkBot(name: String, id: String): JsonObject = changeSeats { s ->
+    val held = s.child("holder")?.let { Holder(it) }
+    if (held != null && held.isBot && held.botId == null && held.name.equals(name, true)) s.with("holder", held.raw.with("botId", id)) else s
+}
+
+// MARK: - What the computer holds a bot to
+
+/** Loosest first, so the greater of two is the tighter. */
+internal enum class CapMode(val id: String) { None("none"), Limit("limit"), Ask("ask") }
+
+/** The parts of a cap a person can change. */
+internal enum class CapPart {
+    Mode, Item, Day;
+
+    companion object { val all: Set<CapPart> = entries.toSet() }
+}
+
+/** One bot's rule as the computer keeps it (allternit-api `/office/seat-caps`). Whole US cents, set only for a limit. */
+internal data class SeatCap(val mode: CapMode, val item: Long = 0, val day: Long? = null) {
+    val words: String get() = when (mode) {
+        CapMode.None -> "no rule from a seat"
+        CapMode.Ask -> "asks you first"
+        CapMode.Limit -> "up to ${money(item / 100.0)} each time, " + (day?.let { "${money(it / 100.0)} a day" } ?: "no daily amount")
+    }
+
+    companion object {
+        val NONE = SeatCap(CapMode.None)
+
+        private fun cents(dollars: Double): Long = if (dollars.isNaN()) 0 else Math.round(dollars.coerceIn(0.0, 1e10) * 100)
+
+        /** A seat's rule as a cap. A rule this app does not know asks, and a limit without an amount allows nothing. */
+        fun of(seat: Seat): SeatCap = when (seat.rule) {
+            "same" -> NONE
+            "limit" -> SeatCap(CapMode.Limit, cents(seat.limit ?: 0.0), seat.limitDay?.let { cents(it) })
+            else -> SeatCap(CapMode.Ask)
+        }
+
+        /** The tighter of two, amount by amount. */
+        fun tighter(a: SeatCap, b: SeatCap): SeatCap = when {
+            a.mode > b.mode -> a
+            b.mode > a.mode -> b
+            else -> SeatCap(a.mode, minOf(a.item, b.item), listOfNotNull(a.day, b.day).minOrNull())
+        }
+
+        /**
+         * What to write over [has], the cap on the computer, for [want], the seat's rule. A part the person did not
+         * change ([edits]) is never written looser than it is there.
+         */
+        fun next(want: SeatCap, has: SeatCap, edits: Set<CapPart>): SeatCap {
+            val mode = if (CapPart.Mode in edits) want.mode else maxOf(want.mode, has.mode)
+            return when {
+                mode != want.mode -> has
+                mode != CapMode.Limit || has.mode != CapMode.Limit -> want
+                else -> SeatCap(
+                    CapMode.Limit, if (CapPart.Item in edits) want.item else minOf(want.item, has.item),
+                    if (CapPart.Day in edits) want.day else listOfNotNull(want.day, has.day).minOrNull(),
+                )
+            }
+        }
+    }
+}
+
+/** The rule for a bot by the seats it holds here, and the seat with the tightest one. Null when it holds none. */
+internal fun JsonObject.capFor(bot: String): Pair<Seat, SeatCap>? {
+    val held = seats().filter { it.holder?.isBot == true && it.holder?.botId == bot }
+    val first = held.maxByOrNull { SeatCap.of(it).mode } ?: return null
+    return first to held.map { SeatCap.of(it) }.reduce { a, b -> SeatCap.tighter(a, b) }
 }
 
 // MARK: - Names, teams, rules
