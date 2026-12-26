@@ -84,7 +84,7 @@ enum class VaultRule(val wire: String, val label: String) {
 data class VaultBot(val id: String, val name: String, val rule: VaultRule?, val source: String?, val until: Long, val enforced: Boolean) {
     /** A key the bot had before rules existed: it is used as before until someone picks a rule. */
     val beforeRules: Boolean get() = source == "before_rules"
-    val label: String get() = if (beforeRules) "Set before rules" else (rule ?: VaultRule.Ask).label
+    val label: String get() = if (beforeRules) "No rule yet" else (rule ?: VaultRule.Ask).label
 
     /** The second line under the bot's name, or null. */
     fun note(context: Context): String? = when {
