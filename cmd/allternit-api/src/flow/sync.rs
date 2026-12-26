@@ -261,7 +261,8 @@ impl Copier {
         }
         for id in known.into_iter().filter(|id| !there.contains(id)) {
             // Asked for by name before anything is deleted here.
-            if self.ask("GET", &format!("{BASE}/{id}"), None).await?.0 == 404 {
+            let (status, answer) = self.ask("GET", &format!("{BASE}/{id}"), None).await?;
+            if status == 404 && answer["error"]["code"] == "not_found" {
                 gone(engine, me, &id).map_err(failed)?;
             }
         }
