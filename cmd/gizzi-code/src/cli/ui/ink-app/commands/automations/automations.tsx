@@ -149,7 +149,7 @@ function AutomationsPane({ onDone }: { onDone: () => void }): React.ReactNode {
       />
     )
   }
-  if (open) return <RunView id={open.run} onReview={review => setOpen({ review })} onClose={() => { setOpen(undefined); reload() }} />
+  if (open && 'run' in open) return <RunView id={open.run} onReview={review => setOpen({ review })} onClose={() => { setOpen(undefined); reload() }} />
 
   const start = (task: TaskItem, test: boolean) => {
     if (task.source !== 'flow') return setFailure('This one was made another way. Open it in the Allternit app.')

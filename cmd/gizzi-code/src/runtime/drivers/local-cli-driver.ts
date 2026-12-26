@@ -629,7 +629,7 @@ export class LocalCliDriver implements RuntimeDriver {
           // The bot's own block list and tool list still hold.
           const blocked = verdict.allow && options.bot && claudeToolDecision(options.bot, toolName, options.bridgeName, input) === "deny"
           if (verdict.allow && !blocked) writeControlResponse(stdin, requestId, input)
-          else writeControlDeny(stdin, requestId, verdict.allow ? deniedMessage(options.bot!, toolName, input) : verdict.message)
+          else writeControlDeny(stdin, requestId, verdict.allow === false ? verdict.message : deniedMessage(options.bot!, toolName, input))
           return
         }
         if (requestId && options.bot && evt.request?.subtype === "can_use_tool") {
