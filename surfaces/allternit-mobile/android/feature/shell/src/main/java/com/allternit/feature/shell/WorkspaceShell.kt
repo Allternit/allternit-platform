@@ -1437,6 +1437,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                         chat.startNewSession()
                                         page = ShellPage.Home
                                     },
+                                    onSignIn = { page = ShellPage.Settings },
+                                    selectedModelId = models.selectedId,
                                 ),
                             )
                             "phones", "phone-control", "android-screen", "vendor-connect" -> {

@@ -115,7 +115,7 @@ struct ModelsTabView: View {
             PhoneFilterRow(title: "Phone collection", icon: "tray.full", selected: browse.filter == .phone) { browse.filter = .phone }
         }
         PhoneFilterGroupTitle(title: "Models")
-        PhoneFilterRow(title: "Providers and default model", icon: "slider.horizontal.3", selected: false) { isProvidersPresented = true }
+        PhoneFilterRow(title: "Models & providers", icon: "slider.horizontal.3", selected: false) { isProvidersPresented = true }
         PhoneFilterRow(title: "Refresh models", icon: "arrow.clockwise", selected: false) {
             Task { await browse.reload() }
             OnDeviceRuntime.shared.refreshInstalls()

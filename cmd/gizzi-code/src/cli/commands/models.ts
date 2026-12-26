@@ -7,7 +7,7 @@ import { currentDefaultBrain } from "@/runtime/providers/default-brain"
 import { CloudContinue } from "@/runtime/session/cloud-continue"
 import { cloudCreditsDisclosure } from "@/shared/util/provider-error"
 import { cmd } from "@/cli/commands/cmd"
-import { formatProviderLines, jsonRows } from "@/cli/commands/models-rows"
+import { cloudDetail, formatProviderLines, jsonRows, priceTag } from "@/cli/commands/models-rows"
 import { resetPickerCatalog } from "@/runtime/providers/discovery"
 import { UI } from "@/cli/ui"
 import { EOL } from "os"
@@ -315,8 +315,18 @@ export const ModelsCommand = cmd({
         // With an explicit provider, show it even when the picker would not offer it.
         const sections = await ModelList.build({ all: Boolean(args.all || args.provider) })
 
+        // Cloud rows take their price and context from the Cloud's own /v1/models.
+        const listsCloud = sections.some((s) =>
+          s.providers.some((p) => p.id === CloudContinue.PROVIDER_ID && (!args.provider || p.id === args.provider)),
+        )
+        const cloudRows = new Map<string, CloudContinue.CatalogModel>()
+        if (listsCloud) {
+          const rows = (await CloudContinue.catalogRows().catch(() => undefined)) ?? []
+          for (const m of rows) if (m.id) cloudRows.set(m.id, m)
+        }
+
         if (args.json) {
-          process.stdout.write(JSON.stringify({ rows: jsonRows(sections), sections }, null, 2) + EOL)
+          process.stdout.write(JSON.stringify({ rows: jsonRows(sections, cloudRows), sections }, null, 2) + EOL)
           return
         }
 
@@ -334,24 +344,17 @@ export const ModelsCommand = cmd({
         const dim = (text: string) => UI.Style.TEXT_DIM + text + UI.Style.TEXT_NORMAL
         // Each row carries its access badge (plan / key / local / credits); locked rows
         // say why; hidden rows are skipped; an offline provider is one dim line.
-        // Open-lane Cloud rows also show "open" and the price per 1M in/out (locks come from the catalog).
-        const listsCloud = sections.some((s) =>
-          s.providers.some((p) => p.id === CloudContinue.PROVIDER_ID && (!args.provider || p.id === args.provider)),
-        )
-        const openRows = new Map<string, CloudContinue.CatalogModel>()
-        if (listsCloud) {
-          const rows = (await CloudContinue.catalogRows().catch(() => undefined)) ?? []
-          for (const m of rows) if (m.id && m.lane === "open") openRows.set(m.id, m)
-        }
-        const openTags = (providerId: string, modelID: string): string[] => {
-          const open = providerId === CloudContinue.PROVIDER_ID ? openRows.get(modelID) : undefined
-          if (!open) return []
-          const tags = ["open"]
-          const p = open.pricing
-          if (typeof p?.input_per_1m_usd === "number" && typeof p?.output_per_1m_usd === "number")
-            tags.push(`$${p.input_per_1m_usd}/$${p.output_per_1m_usd} per 1M in/out`)
-          if (open.open?.access === "research") tags.push("research")
-          return tags
+        // Cloud rows also show the price per 1M in/out and the context; open-lane rows add "open" (locks come from the catalog).
+        const cloudTags = (providerId: string, modelID: string): string[] => {
+          const row = providerId === CloudContinue.PROVIDER_ID ? cloudRows.get(modelID) : undefined
+          if (!row) return []
+          const open = row.lane === "open"
+          const price = priceTag(row)
+          return [
+            ...(open ? ["open"] : []),
+            ...(price ? [price] : []),
+            ...(open && row.open?.access === "research" ? ["research"] : []),
+          ]
         }
         let anyLocked = false
         for (const section of sections) {
@@ -359,7 +362,7 @@ export const ModelsCommand = cmd({
           if (providers.length === 0) continue
           if (!args.provider) UI.println(dim(`# ${section.title}`))
           for (const provider of providers) {
-            const lines = formatProviderLines(section.kind, provider, undefined, (row) => openTags(provider.id, row.modelID))
+            const lines = formatProviderLines(section.kind, provider, undefined, (row) => cloudTags(provider.id, row.modelID))
             const visible = provider.models.filter((m) => !m.hidden)
             lines.forEach((line, i) => {
               if (line.type === "offline") {
@@ -373,7 +376,9 @@ export const ModelsCommand = cmd({
               process.stdout.write(ref + "  " + dim(rest) + EOL)
               if (args.verbose) {
                 const info = configured[provider.id]?.models?.[row.modelID] ?? modelsDev[provider.id]?.models?.[row.modelID]
-                const detail = info ?? { context: row.context, output: row.output }
+                const own = info ?? { context: row.contextAssumed ? undefined : row.context, output: row.output }
+                const detail =
+                  provider.id === CloudContinue.PROVIDER_ID ? cloudDetail(own, cloudRows.get(row.modelID)) : own
                 process.stdout.write(JSON.stringify(detail, null, 2) + EOL)
               }
             })

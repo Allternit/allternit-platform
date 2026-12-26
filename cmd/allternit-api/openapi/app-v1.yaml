@@ -3588,6 +3588,9 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
+        context_window: { type: integer, description: "Tokens. Omitted when unknown and on Allternit Cloud rows (read /v1/models)." }
+        input_per_1m_usd: { type: number, description: "List price, USD per 1M input tokens. Omitted when unknown and on Allternit Cloud rows." }
+        output_per_1m_usd: { type: number, description: "List price, USD per 1M output tokens. Omitted when unknown and on Allternit Cloud rows." }
     ProviderInfo:
       type: object
       description: provider_routes.rs `ProviderInfo`.

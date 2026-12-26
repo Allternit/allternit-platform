@@ -122,16 +122,49 @@ For developers: `GET /api/v1/runtime-devices` marks the default with `"preferred
 
 ### Models and providers on a computer
 
-**Settings → Account → Models & providers** stays the same size however many providers you connect:
+**Settings → Account → Models & providers** shows what each model costs you and who pays for it. Pick a provider in the row of tabs, and its models show in a table below.
 
-- **Search** at the top. Type a name to see your matching providers, grouped, and the providers you can still add.
-- **Three tiles**: **Coding tools**, **API providers** and **On this computer**. Each shows how many you have and how many are ready. Click a tile to open its full list in a side panel (a bottom sheet on a phone), with its own search.
-- **Needs you**: at most 3 rows for providers that wait for a sign-in or a key, each with its button. A coding tool that is installed but not signed in shows here.
-- **Add a provider**: opens a panel that searches the runtime's catalog of about 300 providers and shows the first 8 matches, each with **Connect**.
+You get a tab for Allternit Cloud, for each provider you have connected or installed, for each local engine that has a model, and for the provider of the model you are using. The other providers in the catalog (about 300) stay behind **Add a provider**.
 
-**Models & Engines** (from **Apps & Extensions**) shows the same panel. On the iPhone app, **Models & Engines** has the same groups as rows that open their lists, a **Needs you** section and **Other providers** (search only).
+| Tab | What you see |
+|---|---|
+| **Allternit Cloud** | Your credits, your default model, and each model's context, input price and output price in US dollars per 1 million tokens |
+| **Subscription** (Claude Code, Codex, Kimi and others) | **Included**, because your plan covers it, and whether you are signed in. When the provider reports your limits, the line above the table says how much is left and when it resets |
+| **API key** | The provider's list prices when they are known. The provider bills your key, not Allternit |
+| **On your computer** (Ollama and others) | **Free** |
 
-For developers: the rows come from `GET /api/v1/providers/auth/status` on the selected computer. A row is in use when it is `authenticated`, is an installed CLI (`provider_type: "subprocess"`, status not `not_installed`), or is mid-connect; the rest are catalog rows. The groups follow `details.provider_type` (`subprocess`, `local`, anything else = API). In allternit-ai the rules live in `src/lib/provider-list.ts` and the panel in `src/components/settings/BrainsPanel.tsx`; on iOS in `Features/Settings/ModelManagementView.swift`.
+A dash means the provider doesn't report that figure.
+
+The last column says whether you can use the model now:
+
+| Status | Meaning |
+|---|---|
+| **Ready** | You can use it |
+| **In use** | It is your current model |
+| **Needs credits** | Add Allternit credits first |
+| **Not signed in** | Sign in to that provider or to Allternit |
+| **Not checked** | Allternit could not confirm the sign-in or your credits |
+| **Not installed** | The coding tool is not on that computer |
+| **Needs key** | Add an API key |
+| **Stopped** | The local engine is not running |
+
+- **Search** at the top filters your tabs and finds providers you can add.
+- The button under the table connects, reconnects or installs the provider, or opens **Add credits** for Allternit Cloud.
+- **Needs you** lists at most 3 providers that wait for a sign-in or a key.
+- **Add a provider** searches the runtime's catalog and shows the first 8 matches, each with **Connect**.
+
+Allternit Cloud prices show even when you are signed out or have no computer connected. The other tabs need a connected computer. If they show only dashes, update Allternit on that computer.
+
+**Models & Engines** (from **Apps & Extensions**) shows the same panel. The iPhone and Android apps have the same tabs: open **Models & providers** from the filter menu on the Models screen (iPhone) or its sliders button (Android). On the phones you can add credits and sign in to Allternit there. Connect other providers on the computer. On a narrow screen each model is a block instead of a table row.
+
+For developers:
+
+- **Cloud prices:** `GET /v1/models` on `api.allternit.com`, no sign-in needed. Read `pricing.input_per_1m_usd`, `pricing.output_per_1m_usd` and `context_length`.
+- **Other providers:** `GET /api/v1/providers` on the selected computer. Each model can carry `context_window`, `input_per_1m_usd` and `output_per_1m_usd`. A field that isn't known is left out, and Allternit Cloud rows never carry them.
+- **Stand-in context sizes:** the Gizzi engine budgets with a default when a model reports no context. `GET /provider` marks those models `context_assumed: true`, and `GET /api/v1/providers` leaves the figure out.
+- **Local engines:** `GET /api/v1/providers` leaves out their models. Read `GET /api/v1/provider/ollama/models` and `GET /api/v1/local-brain/models`.
+- **Tabs:** a provider is in use when its row in `GET /api/v1/providers/auth/status` is `authenticated`, is an installed CLI (`provider_type: "subprocess"`, status not `not_installed`), or is mid-connect. A local engine also has to list a model, because that route reports Ollama as ready without checking it.
+- **Code:** in allternit-ai, `src/lib/model-cost.ts` (prices, tabs, statuses), `src/lib/provider-list.ts` and `src/components/settings/BrainsPanel.tsx`; on iOS, `Features/Settings/ModelManagementView.swift`; on Android, `ProvidersSheet` in `feature/models`.
 
 ## Coding tools on any computer
 

@@ -7933,7 +7933,10 @@
         "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
       ],
       "decisions": [
-        {"on": "2026-12-20", "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."},
+        {
+          "on": "2026-12-20",
+          "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."
+        },
         {
           "on": "2026-12-03",
           "note": "Spec 'Allternit Inference Fabric' slice 1: no company-held free tier passed the 2026-12-03 terms review (resale bans, free-tier training, card-required, unreadable terms), so every company route ships disabled; only user_byok and user_device routes are eligible. Opt-in header; non-opt-in path unchanged; /v1/responses refuses the header."
@@ -8025,6 +8028,35 @@
         "allternit/.github/workflows/os-image.yml",
         "allternit/surfaces/docs/architecture/allternit-os-image.mdx",
         "allternit/surfaces/docs/guides/allternit-os.mdx"
+      ]
+    },
+    {
+      "id": "feature:models-providers-cost",
+      "label": "Models & providers (a tab per provider, and what each model costs)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Settings > Account > Models & providers shows a tab for Allternit Cloud, each provider in use and the current pick's provider, then three facts and a model table: Cloud retail prices per 1M tokens, Included for subscriptions with the plan limit left, list prices or 'billed by' for API keys, Free for local engines. No status reads Ready until its provider is connected. Cloud rows come from GET /v1/models (public); other rows from GET /api/v1/providers, whose models carry optional context_window, input_per_1m_usd and output_per_1m_usd. No surface shows an upstream cost.",
+      "touches": [
+        "allternit-ai/src/components/settings/BrainsPanel.tsx",
+        "allternit-ai/src/lib/provider-list.ts",
+        "allternit-ai/src/lib/cloud-api.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/ModelManagementView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/models/src/main/java/com/allternit/feature/models/ModelsScreens.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/models/src/main/java/com/allternit/feature/models/ModelsData.kt",
+        "allternit/cmd/allternit-api/src/provider_routes.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/models.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/models-rows.ts",
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/surfaces/docs/cli/models.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-26",
+          "note": "Provider tabs replace the three group tiles (Eoj approved the mockup). The catalog's 300 or so providers never get a tab each. A local engine needs at least one listed model, because auth/status reports Ollama as ready without checking. Gizzi marks stand-in context sizes context_assumed, and the API leaves them out."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx"
       ]
     }
   ],

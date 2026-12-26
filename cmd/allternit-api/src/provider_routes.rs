@@ -329,6 +329,44 @@ struct ProviderInfo {
 struct ModelInfo {
     id: String,
     name: String,
+    /// Context window in tokens; omitted when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_window: Option<u64>,
+    /// List price in USD per 1M input tokens; omitted when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_per_1m_usd: Option<f64>,
+    /// List price in USD per 1M output tokens; omitted when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_per_1m_usd: Option<f64>,
+}
+
+/// Context window and list prices of one Gizzi model (`limit.context`,
+/// `cost.input`, `cost.output`; USD per 1M tokens). Gizzi writes 0 for
+/// "unknown", so zeros are left out. Allternit Cloud rows carry none of the
+/// three: clients read Cloud context and retail prices from `/v1/models`, and
+/// no upstream cost may leave through this route.
+fn model_facts(
+    provider_id: &str,
+    model: &serde_json::Value,
+) -> (Option<u64>, Option<f64>, Option<f64>) {
+    if provider_id == "allternit" {
+        return (None, None, None);
+    }
+    let context = model
+        .pointer("/limit/context")
+        .and_then(|v| v.as_u64())
+        // `context_assumed`: Gizzi's stand-in for a model that reports no context.
+        .filter(|&context| {
+            context > 0 && model.get("context_assumed").and_then(|v| v.as_bool()) != Some(true)
+        });
+    let input = model.pointer("/cost/input").and_then(|v| v.as_f64());
+    let output = model.pointer("/cost/output").and_then(|v| v.as_f64());
+    match (input, output) {
+        (Some(input), Some(output)) if input > 0.0 || output > 0.0 => {
+            (context, Some(input), Some(output))
+        }
+        _ => (context, None, None),
+    }
 }
 
 /// Static specs for ENV-key providers: (id, display name, api-key env var, models).
@@ -988,9 +1026,14 @@ fn provider_info_from_gizzi(
                         .and_then(|v| v.as_str())
                         .unwrap_or(&model_id)
                         .to_owned();
+                    let (context_window, input_per_1m_usd, output_per_1m_usd) =
+                        model_facts(&id, model);
                     Some(ModelInfo {
                         id: model_id,
                         name: model_name,
+                        context_window,
+                        input_per_1m_usd,
+                        output_per_1m_usd,
                     })
                 })
                 .collect()
@@ -1038,6 +1081,9 @@ fn provider_info_from_row(row: &ProviderRow) -> ProviderInfo {
             .map(|m| ModelInfo {
                 id: m.clone(),
                 name: m.clone(),
+                context_window: None,
+                input_per_1m_usd: None,
+                output_per_1m_usd: None,
             })
             .collect(),
         status,

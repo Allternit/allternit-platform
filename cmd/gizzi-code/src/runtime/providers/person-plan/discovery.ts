@@ -42,24 +42,24 @@ export function planProvidersFromRows(rows: Row[]): DiscoveredProvider[] {
     for (const id of row.models) {
       if (typeof id !== "string") continue
       if (row.person_only && (id === "free-key/openrouter" || id === "free-key/groq")) {
-        free.push({id: id.slice(9), name: id.endsWith("/groq") ? "Groq" : "OpenRouter", context: 8000, output: 1024})
+        free.push({id: id.slice(9), name: id.endsWith("/groq") ? "Groq" : "OpenRouter", context: 8000, contextAssumed: true, output: 1024})
         continue
       }
       if (id.startsWith("plan/")) {
         const rest = id.slice("plan/".length)
         const [vendor, ...model] = rest.split("/")
         if (!vendor || model.length === 0) continue
-        plan.push({ id: rest, name: `${VENDOR_NAME[vendor] ?? vendor} plan · ${model.join("/")}`, context: 200_000, output: 16_384 })
+        plan.push({ id: rest, name: `${VENDOR_NAME[vendor] ?? vendor} plan · ${model.join("/")}`, context: 200_000, contextAssumed: true, output: 16_384 })
       } else if (id.startsWith("linked/claude/")) {
         if (row.id !== undefined && row.id !== CLAUDE_ORG_PROVIDER) continue
         const model = id.slice("linked/claude/".length)
         if (!model) continue
         const names = row.model_names && typeof row.model_names === "object" ? (row.model_names as Record<string, unknown>) : {}
         const known = typeof names[id] === "string" && names[id] ? (names[id] as string).replace(/ \(your organization\)$/, "") : undefined
-        claudeOrg.push({ id: model, name: known ? `${known} (your organization)` : linkedModelDisplayName(model), context: 200_000, output: 16_384 })
+        claudeOrg.push({ id: model, name: known ? `${known} (your organization)` : linkedModelDisplayName(model), context: 200_000, contextAssumed: true, output: 16_384 })
       } else if (id.startsWith("copilot/")) {
         const model = id.slice("copilot/".length)
-        if (model) copilot.push({ id: model, name: `Copilot plan · ${model}`, context: 128_000, output: 16_384 })
+        if (model) copilot.push({ id: model, name: `Copilot plan · ${model}`, context: 128_000, contextAssumed: true, output: 16_384 })
       }
     }
   }
@@ -114,7 +114,7 @@ async function chatgptProvider(): Promise<DiscoveredProvider[]> {
       source: "subscription",
       base_url: "https://api.openai.com/v1",
       options: { runtime: PERSON_PLAN_RUNTIME },
-      models: models.map((m, rank) => ({ id: m.slug, name: m.name, context: 200_000, output: 32_768, rank })),
+      models: models.map((m, rank) => ({ id: m.slug, name: m.name, context: 200_000, contextAssumed: true as const, output: 32_768, rank })),
     },
   ]
 }

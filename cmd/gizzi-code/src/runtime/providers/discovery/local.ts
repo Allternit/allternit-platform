@@ -93,6 +93,7 @@ async function probeServer(spec: LocalServerSpec): Promise<DiscoveredModel[] | n
         id: m.name,
         name: `${m.name}${m.details?.parameter_size ? ` (${m.details.parameter_size})` : ""}`,
         context: 128000,
+        contextAssumed: true as const,
         output: 8192,
       }))
     }
@@ -103,7 +104,7 @@ async function probeServer(spec: LocalServerSpec): Promise<DiscoveredModel[] | n
       const list = data.data ?? []
       // The server answered with an empty list: no model is loaded, so offer none.
       if (list.length === 0) return []
-      return list.map((m) => ({ id: m.id, name: m.id, context: 32768, output: 4096 }))
+      return list.map((m) => ({ id: m.id, name: m.id, context: 32768, contextAssumed: true as const, output: 4096 }))
     }
 
     // Up but no way to list models: offer none.
