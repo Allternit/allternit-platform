@@ -57,6 +57,8 @@ describe("Claude 5.x request shapes", () => {
   test("bindsThinking covers the preserved-thinking models only", () => {
     expect(ProviderTransform.bindsThinking("claude-fable-5-2")).toBe(true)
     expect(ProviderTransform.bindsThinking("claude-opus-5-5")).toBe(true)
+    expect(ProviderTransform.bindsThinking("claude-opus-5-6")).toBe(true)
+    expect(ProviderTransform.bindsThinking("claude-sonnet-5-6")).toBe(true)
     expect(ProviderTransform.bindsThinking("claude-opus-5")).toBe(false)
     expect(ProviderTransform.bindsThinking("gpt-6-sol")).toBe(false)
   })

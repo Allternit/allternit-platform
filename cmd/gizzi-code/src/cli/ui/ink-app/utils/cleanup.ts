@@ -181,7 +181,7 @@ export async function cleanupOldSessionFiles(): Promise<CleanupResult> {
 
     for (const entry of entries) {
       if (entry.isFile()) {
-        if (!entry.name.endsWith('.jsonl') && !entry.name.endsWith('.cast')) {
+        if (!entry.name.endsWith('.jsonl') && !entry.name.endsWith('.cast') && !entry.name.endsWith('.jsonl.context-state.json')) {
           continue
         }
         try {
@@ -196,6 +196,16 @@ export async function cleanupOldSessionFiles(): Promise<CleanupResult> {
       } else if (entry.isDirectory()) {
         // Session directory — clean up tool-results/<toolDir>/* beneath it
         const sessionDir = join(projectDir, entry.name)
+        if (entry.name.endsWith('.jsonl.context')) {
+          // Lean's editable copy of that conversation (guidanceContextPath.ts)
+          try {
+            await unlinkIfOld(join(sessionDir, 'context.json'), cutoffDate, fsImpl)
+          } catch {
+            // Already gone
+          }
+          await tryRmdir(sessionDir, fsImpl)
+          continue
+        }
         const toolResultsDir = join(sessionDir, TOOL_RESULTS_SUBDIR)
         let toolDirs
         try {

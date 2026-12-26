@@ -53,7 +53,7 @@ export namespace ProviderTransform {
    */
   export function bindsThinking(modelID: string): boolean {
     const id = claudeID(modelID)
-    return !!id && /claude-(opus-5-5|sonnet-5-5|haiku-5-5|fable-5-[12]|mythos-5-[12])/.test(id)
+    return !!id && /claude-(opus-5-[56]|sonnet-5-[56]|haiku-5-5|fable-5-[12]|mythos-5-[12])/.test(id)
   }
 
   /**

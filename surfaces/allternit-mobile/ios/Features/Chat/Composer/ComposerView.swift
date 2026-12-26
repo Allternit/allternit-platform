@@ -110,6 +110,7 @@ struct ComposerView: View {
     @EnvironmentObject private var agentModeStore: AgentModeStore
     /// A bot chat: the runtime, brain and bot chips take the model chip's place.
     @Environment(\.chatBot) private var chatBot
+    @Environment(\.guidanceHost) private var guidanceHost
     @StateObject private var modelStore = ModelStore.shared
     @ObservedObject private var usageStore = UsageStore.shared
     @ObservedObject private var storefront = StorefrontGate.shared
@@ -849,6 +850,8 @@ struct ComposerView: View {
             if deck != .none, !isTerminal {
                 toolsButton
             }
+            // Guidance lives in the + sheet; the tag shows only when it isn't Full.
+            if guidanceHost != nil, !isTerminal { GuidanceTag() }
             // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
                 .opacity(0)

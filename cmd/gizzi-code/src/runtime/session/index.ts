@@ -714,7 +714,9 @@ export namespace Session {
         }),
       )
     })
-    if (input.guidance) await Guidance.initialize(result.id, input.guidance)
+    // One place for every way a child agent starts: task, swarm, batch, second opinion.
+    const guidance = input.guidance ?? (input.parentID ? await Guidance.forChild(input.parentID) : undefined)
+    if (guidance) await Guidance.initialize(result.id, guidance)
     const cfg = await Config.get()
     if (!result.parentID && (Flag.GIZZI_AUTO_SHARE || cfg.share === "auto"))
       share(result.id).catch(() => {
@@ -1316,6 +1318,8 @@ export namespace Session {
         )
       })
       await Guidance.remove(sessionID)
+      await import("@/runtime/session/guidance-context").then(({ GuidanceContext }) => GuidanceContext.remove(sessionID))
+        .catch((error) => log.warn("failed to remove the editable context", { sessionID, error }))
     } catch (e) {
       log.error(e)
     }

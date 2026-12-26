@@ -20,6 +20,7 @@ Cases live in the engine data dir, never on a server.
   suites/<suite_id>/cases/<case_id>/trace.json
   suites/<suite_id>/cases/<case_id>/workspace.tar.gz
   runs/<run_id>/report.json
+  comparisons/<id>/report.json
   runs/<run_id>/attempts/<case_id>-<n>/events.jsonl
 ```
 
@@ -59,14 +60,18 @@ Graders read a `Trajectory`. It is built from the session trace.
 
 | Field | Source |
 |---|---|
-| `steps` | One per finished tool part. `node` is the last agent that started a request, else `main`. `primitive` is the tool. `ok` is true when the tool completed. |
-| `effects` | Tool parts whose tool is a write tool: `write`, `edit`, `patch`, `multiedit`, `bash`, or any MCP tool. `committed` equals `ok`. |
-| `status` | `stopped` if a guardrail tripped, else `failed` on a session error or failed request, else `completed`. |
+| `steps` | One per finished tool part. `node` is the last agent that started a request, else `main`. `primitive` is the tool. `ok` is true when the tool completed. A tool that Lean calls from inside Bash is its own step under its real name. |
+| `effects` | Tool parts whose tool is a write tool: `write`, `edit`, `patch`, `multiedit`, `bash`, or any MCP tool. `committed` equals `ok`, except that a call cancelled part-way counts as committed, because it may have happened. |
+| `status` | `stopped` if a guardrail tripped, else `failed` on a session error or a failed request that was not repaired and sent again, else `completed`. |
 | `stopped_at` | The kind of the last guardrail that tripped. |
 | `texts` | The final assistant text. |
 | `cost_usd`, `tokens` | The sum over completed requests. |
 | `latency_ms` | Last entry time minus first entry time. |
 | `verifier` | `null` in replay. `true` or `false` from file checks in a live run. |
+| `guidance` | The Guidance profile that ran: `full`, `lean`, or `external` when another harness did. |
+| `children` | Live runs only. One entry per child agent, with its profile and whether it left a trace. |
+
+In a live run, the steps and effects of child agents at any depth are in the same lists, in time order. A `forbidden_step` therefore fails whoever did it. `status`, `texts`, `cost_usd` and `tokens` stay those of the main session, so a cost ceiling saved from a chat keeps its meaning. The attempt's own cost and tokens include child agents. A saved chat holds the main session only, so replay does not see child agents.
 
 ## Graders
 
@@ -91,7 +96,17 @@ The graders are written twice, in Rust and in TypeScript. Both run the shared ve
 ## Replay and live
 
 - **Replay** grades the stored trace. It uses no model and is free. It tests the grading machinery, not prompt changes. CI runs replay only.
-- **Live** restores the workspace into a temp dir, runs `gizzi run --format json --dir <tmp>`, runs the file checks, and grades. It costs money or plan usage, and starts only after a fresh price estimate. A live run without one gets `409 estimate_required`. An estimate expires after 10 minutes.
+- **Live** restores the workspace into a temp dir, runs `gizzi run --format json --dir <tmp>`, runs the file checks, and grades. It costs money or plan usage, and starts only after a fresh price estimate. A live run without one gets `409 estimate_required`. An estimate expires after 10 minutes. If the model has no known price, one attempt runs first. When that attempt shows no charge either, the run stops with `price_unknown`.
+
+Each live attempt gets a verdict. Only `pass` counts as a pass.
+
+| Verdict | When |
+|---|---|
+| `pass` | The run completed, and every grader and file check passed. A case with a `status` or `stopped_at` grader can ask for a run that stops. |
+| `fail` | A grader or check failed, the run timed out, a request failed, or Gizzi exited with an error after it began. |
+| `invalid` | The attempt measured nothing: `not_started`, `cancelled`, `no_session`, `no_trace`, `wrong_profile`, `nothing_graded`, `child_no_trace`, `cost_unknown` or `tokens_unknown`. |
+
+A report row lists `invalid` and `invalid_reasons` when there are any. A `cost_ceiling` in dollars needs a known cost, so a model with no recorded cost gives `cost_unknown`.
 
 ## CLI
 
@@ -101,9 +116,21 @@ gizzi eval case list | show | rm
 gizzi eval case export <id> --out <dir>
 gizzi eval estimate
 gizzi eval run --mode replay|live [--suite|--suite-dir] [--k] [--model] [--fraction] [--seed] [--json] [--yes]
+gizzi eval compare --model provider/model [--suite|--suite-dir] [--pairs] [--max-usd] [--split] [--fraction] [--skip-case] [--allow-effects] [--json] [--yes]
 gizzi eval report <run>
 gizzi eval baseline write
 ```
+
+### Compare Full and Lean
+
+`gizzi eval compare` runs each case with Full and with Lean [Guidance](/guides/guidance) on the same model. The mode that goes first alternates.
+
+- **Price.** It shows the estimate, runs one pair, then shows what that pair really cost and asks before the rest. With `--yes` it does not ask. It stops after one pair when the cost is unknown, has no estimate to check against, or is over 1.5 times the estimate. `--max-usd` sets your own limit and stops before a pair that could pass it. A pair that costs more than any before it can still go over.
+- **Same start.** Every run gets a fresh copy of the workspace. Saved memory and past chats are off in both modes, so one run cannot learn from another. Both modes still share your settings and instructions.
+- **Result.** The difference is measured over tasks. Repeating a task with `--pairs` makes that task steadier, and does not count as more tasks. Pairs where either mode measured nothing are left out and counted as invalid.
+- **Set-up problems.** It stops after one pair when Gizzi did not start, left no trace, or the model ran another profile. Models that run through another vendor's tool cannot run Lean.
+
+The report is saved in `<data>/eval/comparisons/<id>/report.json`. It exits with 1 when the comparison did not finish. It never changes Auto. The report also says whether Lean is shown to lose at most 5 points against Full. That needs at least 480 tasks.
 
 In the TUI, `/testcase [good|bad] [note]` saves the current session.
 

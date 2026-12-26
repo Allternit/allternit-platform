@@ -63,6 +63,13 @@ export namespace LLM {
     messages: ModelMessage[]
     historyFor?: (target: Provider.Model, plan?: Provider.AuthPlan) => { messages: ModelMessage[]; native: boolean }
     nativeHistory?: boolean
+    /** Lean: where the model finds the context it may edit. */
+    guidanceContextFile?: string
+    /**
+     * The provider refused the request as invalid (400/422) before answering.
+     * Return a line for the model to send it again with `historyFor`'s history.
+     */
+    onRejected?: (reason: string) => Promise<string | undefined>
     hasQueuedTurn?: () => boolean
     beginWait?: () => () => void
     small?: boolean
@@ -147,6 +154,7 @@ export namespace LLM {
     // mode-ask; none in plan). getMode caches per session after one read.
     const permissionMode = await PermissionNext.getMode(input.sessionID).catch(() => undefined)
     const promptContext = SystemPrompt.context(input.surface, input.user.metadata, { toolIds, caller, permissionMode })
+    const leanPrompt = () => Guidance.leanPrompt({ bot: Boolean(bot), contextFile: input.guidanceContextFile, images: input.model.capabilities.input.image })
     const system = []
     system.push(
       headerParts({
@@ -156,8 +164,8 @@ export namespace LLM {
         // Codex OAuth: the header stack (provider or bot guidance) goes in
         // options.instructions below, so headerParts leaves it out here.
         codex: isCodex,
-        provider: () => lean ? [Guidance.leanHeader, PROMPT_SAFETY] : SystemPrompt.provider(input.model, input.mode, promptContext),
-        botGuidance: () => lean ? [Guidance.leanHeader, PROMPT_SAFETY] : SystemPrompt.bot(input.mode, promptContext),
+        provider: () => lean ? [leanPrompt(), PROMPT_SAFETY] : SystemPrompt.provider(input.model, input.mode, promptContext),
+        botGuidance: () => lean ? [leanPrompt(), PROMPT_SAFETY] : SystemPrompt.bot(input.mode, promptContext),
         // any custom prompt passed into this call — already includes the last
         // user message's system override/append (see prompt.ts's loop(),
         // which folds lastUser.system into this array exactly once; do not
@@ -204,7 +212,7 @@ export namespace LLM {
     }
     if (isCodex) {
       // The same stack a non-Codex turn gets as its header (mode prompt included).
-      options.instructions = lean ? [Guidance.leanHeader, PROMPT_SAFETY].join("\n") : bot
+      options.instructions = lean ? [leanPrompt(), PROMPT_SAFETY].join("\n") : bot
         ? SystemPrompt.bot(input.mode, promptContext).join("\n")
         : SystemPrompt.instructions(input.model, input.mode, promptContext)
     }

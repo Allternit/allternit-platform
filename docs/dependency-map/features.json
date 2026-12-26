@@ -7452,7 +7452,7 @@
       "label": "Native Guidance profiles",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Full, Lean and conservative Auto with durable state, shared composer and native mobile controls, CLI execution, authenticated selected-computer routing, Factory selection and paired eval accounting. Source implementation under review; executable verification pending.",
+      "description": "Full, Lean and conservative Auto with durable state, shared composer and native mobile controls, CLI execution, authenticated selected-computer routing and Factory selection. Lean is a port of Microsoft Freehand with context the model can edit; permissions never read it. Child agents of a Lean chat run Lean only with evidence for their own model. gizzi eval compare measures Full against Lean and never changes Auto.",
       "touches": [
         "allternit/cmd/gizzi-code/src/runtime/session",
         "allternit/cmd/gizzi-code/src/runtime/server/routes/session-start.ts",
@@ -7469,6 +7469,7 @@
         "allternit/surfaces/docs/guides/guidance.mdx",
         "allternit/surfaces/docs/api/guidance.mdx",
         "allternit-ai/src/components/session-composer",
+        "allternit-ai/src/views/chat/ChatComposer.tsx",
         "allternit-ai/src/lib",
         "allternit/surfaces/allternit-mobile"
       ],

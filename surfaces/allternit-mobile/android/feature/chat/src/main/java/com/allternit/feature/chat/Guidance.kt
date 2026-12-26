@@ -1,18 +1,32 @@
 package com.allternit.feature.chat
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
@@ -20,7 +34,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -31,9 +44,6 @@ data class GuidanceStateV1(
     val requested: String, val effective: String, val status: String, val revision: Long,
     val reason: String, val context: String, val pending: String?, val nextAction: String?, val actualHarness: String?,
 ) {
-    val detail: String get() = listOfNotNull("Requested: $requested", "Effective: $effective", "Status: $status",
-        pending?.let { "Pending: $it" }, "Context: $context", "Reason: $reason",
-        nextAction?.let { "Next action: $it" }, actualHarness?.let { "Harness: $it" }).joinToString(" · ")
     companion object {
         fun decode(value: JsonElement): GuidanceStateV1 {
             val o = value as? JsonObject ?: error("Unsupported Guidance response")
@@ -69,6 +79,8 @@ object GuidanceDraft {
         mode = context.getSharedPreferences("guidance", 0).getString("next-session", "full")?.takeIf { it in modes } ?: "full"
         loaded = true
     }
+    /** Full is the runtime's default, so it needs no confirmation before the first prompt. */
+    fun choose(context: android.content.Context, value: String) = if (value == "full") useDefault(context) else select(context, value)
     fun useDefault(context: android.content.Context) {
         mode = "full"; isExplicit = false
         context.getSharedPreferences("guidance", 0).edit().remove("next-session").apply()
@@ -117,21 +129,27 @@ class GuidanceStore(private val backend: ChatBackend) {
     var state by mutableStateOf<GuidanceStateV1?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(false); private set
+    /** The last choice did not go through. Stays until the next choice or retry. */
+    var failed by mutableStateOf(false); private set
     private var target: GuidanceTarget? = null
     val currentTarget: GuidanceTarget? get() = target
     private var generation = 0L
     private val mutex = Mutex()
     private val initialized = mutableSetOf<GuidanceTarget>()
 
-    fun reset() { generation++; target = null; state = null; error = null; busy = false }
+    fun reset() { generation++; target = null; state = null; error = null; busy = false; failed = false }
     fun unavailable(message: String) { reset(); error = message }
+
+    /** "Try again": the failed choice is dropped, so the next read says what is really set. */
+    fun clearFailure() { failed = false; error = null }
 
     suspend fun refresh(value: GuidanceTarget) {
         if (busy) return
         if (target != value) { reset(); target = value }
         request(null)
     }
-    suspend fun select(mode: String) { if (!busy) request(mode) }
+    /** Waits for the status read in flight (the mutex) instead of dropping the choice. */
+    suspend fun select(mode: String) = request(mode)
     private suspend fun request(mode: String?) {
         val token = generation
         val expected = target
@@ -144,10 +162,11 @@ class GuidanceStore(private val backend: ChatBackend) {
                 currentCoroutineContext().ensureActive()
                 if (token == generation) {
                     check(result.revision >= (state?.revision ?: 0)) { "Stale Guidance response" }
-                    state = result; error = null
+                    state = result
+                    if (mode != null || !failed) { error = null; failed = false }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (token == generation) error = "Guidance unavailable. ${e.message}" }
+            catch (e: Exception) { if (token == generation && (mode != null || !failed)) { error = e.message; failed = mode != null } }
             finally { if (token == generation) busy = false }
         }
     }
@@ -173,65 +192,149 @@ class GuidanceStore(private val backend: ChatBackend) {
     }
 }
 
-@Composable
-fun GuidanceInitialPicker() {
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { GuidanceDraft.load(context) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-        Text("Next session Guidance", color = AllternitTheme.colors.textSecondary, fontSize = 13.sp)
-        Row {
-            GuidanceDraft.modes.forEach { mode ->
-                TextButton(onClick = { GuidanceDraft.select(context, mode) }, modifier = Modifier.semantics { contentDescription = "Next session Guidance $mode" }) {
-                    Text((if (GuidanceDraft.mode == mode) "✓ " else "") + mode.replaceFirstChar { it.uppercase() })
-                }
+/**
+ * What the composer says about Guidance (web twin: allternit-ai `guidanceView`).
+ * The tag never names a mode as running before the computer confirms it.
+ */
+data class GuidanceDisplay(
+    val mode: String? = null,
+    val value: String,
+    /** Null on Full, so the composer stays clean. */
+    val tag: String? = null,
+    /** The tag's short form, for the narrow Code prompt. */
+    val shortTag: String? = tag,
+    val note: String? = null,
+    val disabled: Boolean = false,
+    val action: Action? = null,
+) {
+    enum class Action(val label: String) { NewChat("Start new chat"), Retry("Try again") }
+
+    companion object {
+        fun label(mode: String) = mode.replaceFirstChar { it.uppercase() }
+        fun summary(mode: String) = when (mode) {
+            "full" -> "Detailed instructions and every tool"
+            "lean" -> "Short instructions, for top models"
+            else -> "Chooses for you. Uses Full for now"
+        }
+        fun draft(mode: String) = GuidanceDisplay(mode, label(mode), if (mode == "full") null else label(mode))
+
+        fun live(state: GuidanceStateV1?, error: String?, failed: Boolean): GuidanceDisplay {
+            if (state == null) return if (error == null) GuidanceDisplay(value = "…", disabled = true)
+                else GuidanceDisplay(value = "Unavailable", tag = if (failed) "Guidance not changed" else null, shortTag = if (failed) "Not changed" else null,
+                    note = if (failed) error else "Can't check right now", disabled = true, action = Action.Retry)
+            if (state.status == "unsupported") return GuidanceDisplay(value = "Off", note = "${state.actualHarness ?: "This agent"} uses its own instructions", disabled = true)
+            val wanted = state.pending ?: state.requested
+            var display = draft(wanted)
+            if (state.status == "pending" || state.pending != null || (wanted != "auto" && state.effective != wanted)) {
+                val newChat = state.nextAction != "wait"
+                display = display.copy(
+                    tag = if (newChat) "${label(wanted)} in a new chat" else "${label(wanted)} after this reply",
+                    shortTag = "${label(wanted)} next",
+                    note = if (newChat) "${label(wanted)} starts in a new chat" else "Changes after this reply",
+                    action = if (newChat) Action.NewChat else null,
+                )
+            } else if (state.effective == "lean" && state.context == "retained") display = display.copy(note = "Earlier instructions stay in this chat")
+            return when {
+                failed -> display.copy(tag = "Guidance not changed", shortTag = "Not changed", note = error)
+                error != null && display.action == null -> display.copy(note = "Can't check right now", action = Action.Retry)
+                else -> display
             }
         }
-        TextButton(onClick = { GuidanceDraft.useDefault(context) }) { Text("Use runtime default (Full)") }
     }
 }
 
+/** The chat whose Guidance the composer below shows; a null [viewModel] edits the next chat's draft. */
+class GuidanceHost(val viewModel: ChatViewModel?)
+
+/** Null where a composer has no Guidance (the Bots home). */
+val LocalGuidance = compositionLocalOf<GuidanceHost?> { null }
+
+class GuidanceActions(val display: GuidanceDisplay, val choose: (String) -> Unit, val runAction: () -> Unit)
+
 @Composable
-fun GuidanceControl(viewModel: ChatViewModel) {
-    var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val store = viewModel.guidance
-    val id = viewModel.currentSessionId
+fun rememberGuidance(host: GuidanceHost): GuidanceActions {
     val context = LocalContext.current
+    val viewModel = host.viewModel
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { GuidanceDraft.load(context) }
-    LaunchedEffect(id, viewModel.binding) {
-        while (true) { viewModel.refreshGuidance(); delay(3000) }
+    val id = viewModel?.currentSessionId
+    if (viewModel == null || id == null) {
+        return GuidanceActions(GuidanceDisplay.draft(GuidanceDraft.mode), { GuidanceDraft.choose(context, it) }, {})
     }
-    TextButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Session Guidance" }) {
-        Text("Guidance · " + if (id == null) "Next session: ${GuidanceDraft.mode}" else if (store.error != null) "Unavailable" else store.state?.let { "${it.requested} · ${it.status}" } ?: "Unavailable")
-    }
-    if (open) AlertDialog(
-        onDismissRequest = { open = false },
-        title = { Text("Guidance") },
-        text = {
-            Column {
-                if (id == null) GuidanceInitialPicker() else GuidanceDraft.modes.forEach { mode ->
-                    TextButton(onClick = { scope.launch { if (viewModel.currentSessionId == id) viewModel.selectGuidance(mode) } }, enabled = !store.busy && store.state != null && store.state?.status != "unsupported") {
-                        Text(mode.replaceFirstChar { it.uppercase() })
-                    }
+    val store = viewModel.guidance
+    val live = GuidanceDisplay.live(store.state, store.error, store.failed)
+    // A new chat can't start during a reply, so the button isn't offered then.
+    val canStart = !viewModel.isStreaming && !viewModel.isCreatingSession
+    val display = if (live.action == GuidanceDisplay.Action.NewChat && !canStart) live.copy(action = null) else live
+    return GuidanceActions(
+        display,
+        choose = { mode -> viewModel.chooseGuidance(mode) },
+        runAction = {
+            when (display.action) {
+                GuidanceDisplay.Action.NewChat -> display.mode?.let {
+                    GuidanceDraft.choose(context, it)
+                    viewModel.startNewGuidanceSession()
                 }
-                if (store.busy) CircularProgressIndicator()
-                store.state?.let { Text(it.detail, fontSize = 13.sp) }
-                store.state?.takeIf { it.pending != null || it.nextAction == "new_session" }?.let { state ->
-                    TextButton(onClick = {
-                        val mode = state.pending ?: state.requested
-                        GuidanceDraft.select(context, mode)
-                        viewModel.startNewGuidanceSession()
-                        open = false
-                    }, enabled = !store.busy && !viewModel.isStreaming && !viewModel.isCreatingSession) {
-                        Text("New session with ${state.pending ?: state.requested} Guidance")
-                    }
-                    Text("Opens a fresh session in this folder. This conversation stays in history.", fontSize = 13.sp)
+                GuidanceDisplay.Action.Retry -> {
+                    store.clearFailure()
+                    scope.launch { viewModel.refreshGuidance() }
                 }
-                store.error?.let { Text(it, color = AllternitTheme.colors.textSecondary) }
-                Text("Auto uses Full until evaluation evidence permits Lean. Guidance does not change permissions. Retained context keeps earlier instructions. Pending changes may require a new session.", fontSize = 13.sp)
-                TextButton(onClick = { scope.launch { viewModel.refreshGuidance() } }, enabled = !store.busy) { Text("Refresh / Retry") }
+                null -> Unit
             }
         },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Done") } },
     )
+}
+
+/** Full · Lean · Auto, the one-line note, and its action. [onDone] gets true after "Start new chat". */
+@Composable
+fun GuidanceOptions(guidance: GuidanceActions, onDone: (startedNewChat: Boolean) -> Unit) {
+    val display = guidance.display
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.alpha(if (display.disabled) 0.5f else 1f)) {
+            PickGroup {
+                GuidanceDraft.modes.forEachIndexed { index, mode ->
+                    if (index > 0) PickDivider()
+                    PickRow(GuidanceDisplay.label(mode), sub = GuidanceDisplay.summary(mode), checked = mode == display.mode, testTag = "guidance-$mode") {
+                        if (!display.disabled) { guidance.choose(mode); onDone(false) }
+                    }
+                }
+            }
+        }
+        display.note?.let { PickFoot(it) }
+        display.action?.let { action ->
+            TextButton(onClick = { guidance.runAction(); if (action == GuidanceDisplay.Action.NewChat) onDone(true) }, modifier = Modifier.fillMaxWidth()) {
+                Text(action.label, color = AllternitTheme.colors.textPrimary, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+/**
+ * The composer's small tag. Hidden on Full; [always] keeps the icon where the
+ * composer's + has no Guidance row (Code).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GuidanceTag(host: GuidanceHost, always: Boolean = false, short: Boolean = false) {
+    val guidance = rememberGuidance(host)
+    val c = AllternitTheme.colors
+    var open by remember { mutableStateOf(false) }
+    val tag = if (short) guidance.display.shortTag else guidance.display.tag
+    if (tag != null || always) Row(
+        Modifier.heightIn(min = 44.dp).widthIn(min = 40.dp, max = 180.dp).testTag("composerGuidance")
+            .clickable(role = Role.Button, onClickLabel = "Guidance") { open = true }
+            .semantics(mergeDescendants = true) { contentDescription = "Guidance: ${guidance.display.tag ?: guidance.display.value}" }
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(painterResource(com.allternit.core.design.R.drawable.ph_gauge), null, tint = c.textSecondary, modifier = Modifier.size(17.dp))
+        if (tag != null) Text(tag, color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (open) ModalBottomSheet(onDismissRequest = { open = false }, containerColor = c.bgPrimary) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Guidance", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally).semantics { heading() })
+            GuidanceOptions(guidance) { open = false }
+        }
+    }
 }

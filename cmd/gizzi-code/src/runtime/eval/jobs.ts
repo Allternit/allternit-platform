@@ -7,7 +7,7 @@ import os from "os"
 import path from "path"
 import { EvalStore } from "./store"
 import { EvalRunner } from "./runner"
-import { runLive, passRule, type Attempt, type LiveOptions } from "./live"
+import { runLive, passRule, spent, type Attempt, type LiveOptions } from "./live"
 import { bootstrapCi95, rate } from "./stats"
 import { getEstimate, loadSuite, matches } from "./estimate"
 import { REPORT_SCHEMA, type PerCase, type Report } from "./schema"
@@ -49,7 +49,7 @@ export interface StartInput {
   estimateId?: string
   seed?: number
   /** Test and tool hooks passed to runLive (stub binary, trajectory source, timeouts). */
-  live?: Partial<Pick<LiveOptions, "gizziArgv" | "trajectoryFor" | "timeoutMs" | "testsTimeoutMs">>
+  live?: Partial<Pick<LiveOptions, "gizziArgv" | "trajectoryFor" | "childUsageFor" | "timeoutMs" | "testsTimeoutMs">>
   now?: () => number
 }
 
@@ -141,7 +141,15 @@ export async function start(input: StartInput): Promise<{ run_id: string }> {
           // expected tokens stops the run). Over that, the job fails with "price_check".
           if (est.probe_required && !probe && attempts.length === 1 && lc === loaded.cases[0] && n === 1) {
             const a = attempts[0]!
-            probe = { perAttempt: a.trajectory.cost_usd, tokens: a.trajectory.tokens }
+            // Nothing shows what this run cost, so the rest would be bought blind.
+            if (est.attempts > 1 && spent(a).cost === null) {
+              view.state = "failed"
+              view.error = "price_unknown"
+              view.finished_at = now()
+              await persist(view)
+              return
+            }
+            probe = { perAttempt: a.cost_usd, tokens: a.tokens }
             const extrapolated = probe.perAttempt * est.attempts
             const expected = est.usd_est ?? (probe.tokens > 0 ? (probe.perAttempt / probe.tokens) * est.tokens_est : extrapolated)
             if (extrapolated > PRICE_CHECK_FACTOR * expected) {
@@ -156,6 +164,7 @@ export async function start(input: StartInput): Promise<{ run_id: string }> {
         if (abort.signal.aborted) break
         const passes = attempts.filter((a) => a.pass).length
         const pass = passRule(lc.case.pass_rule, attempts.map((a) => a.pass))
+        const invalid = attempts.filter((a) => a.verdict === "invalid")
         outcomes.push(pass)
         if (!pass) {
           failed.push(lc.id)
@@ -166,6 +175,7 @@ export async function start(input: StartInput): Promise<{ run_id: string }> {
           passes,
           attempts: attempts.length,
           pass,
+          ...(invalid.length ? { invalid: invalid.length, invalid_reasons: [...new Set(invalid.map((a) => a.reason ?? "unknown"))] } : {}),
           cost: attempts.reduce((s, a) => s + a.cost_usd, 0),
           tokens: attempts.reduce((s, a) => s + a.tokens, 0),
           ms: attempts.reduce((s, a) => s + a.ms, 0),
