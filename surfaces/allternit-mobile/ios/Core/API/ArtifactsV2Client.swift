@@ -515,6 +515,10 @@ final class ArtifactsV2Client: @unchecked Sendable {
         try await send(path: "api/v1/artifacts/counts", query: [URLQueryItem(name: "scope", value: scope)])
     }
 
+    func imageRevision(id: String, version: Int) async throws -> ArtifactV2Version {
+        try await send(path: "api/v2/artifacts/\(Self.escape(id))/versions/\(version)")
+    }
+
     func get(id: String) async throws -> ArtifactV2 {
         try await send(path: "api/v2/artifacts/\(Self.escape(id))")
     }

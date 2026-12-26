@@ -180,6 +180,13 @@ object ArtifactsV2Client {
 
     suspend fun get(id: String): ApiResult<ArtifactV2?> = call("GET", "artifacts/${LibraryNet.escape(id)}").map(::full)
 
+    suspend fun imageRevision(id: String, version: Int): String? {
+        val result = call("GET", "artifacts/${LibraryNet.escape(id)}/versions/$version") as? ApiResult.Ok ?: return null
+        val record = result.value.obj ?: return null
+        if (record.num("version")?.toInt() != version || record.child("meta").str("media") == "video") return null
+        return record.str("body")?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("data:image/") }
+    }
+
     /** POST versions: `{base_version, body, body_format, meta, author:"user"}`; 409 = someone saved first. */
     suspend fun saveVersion(a: ArtifactV2, body: String, bodyFormat: String): ApiResult<ArtifactV2?> =
         call(

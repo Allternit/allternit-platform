@@ -365,6 +365,18 @@ struct OnThisIPhoneView: View {
                     Spacer()
                     Button("Stop") { Task { await rt.unload(reason: "stopped by user") } }.buttonStyle(.borderless)
                 }
+                if let stats = rt.lastStats, stats.generateSeconds > 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(format: "%.1f tok/s", stats.tokensPerSecond))
+                            .font(.title2.bold()).monospacedDigit()
+                        Text(stats.finishReason == "cancelled" ? "Interrupted turn" : "Last turn").font(.caption)
+                        LabeledContent("First token", value: String(format: "%.2fs", stats.promptSeconds))
+                        LabeledContent("Generation", value: String(format: "%.2fs", stats.generateSeconds))
+                        LabeledContent("Tokens in / out", value: "\(stats.promptTokens) / \(stats.generatedTokens)")
+                    }
+                    .font(.subheadline).padding(12)
+                    .background(Color("TextPrimary").opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+                }
             }
             let used = Double(rt.loaded.map { $0.memBytes > 0 ? $0.memBytes : ($0.install?.sizeBytes ?? 0) } ?? 0)
             VStack(alignment: .leading, spacing: 6) {
@@ -387,7 +399,6 @@ struct OnThisIPhoneView: View {
 
     private func runningDetail(_ l: OnDeviceRuntime.Loaded) -> String {
         var parts = [l.engine == .mlx ? "MLX" : l.engine == .llamaCpp ? "llama.cpp" : "Built in"]
-        if let s = rt.lastStats, s.tokensPerSecond > 0 { parts.append(String(format: "%.0f tok/s", s.tokensPerSecond)) }
         parts.append("unloads in the background")
         return parts.joined(separator: " · ")
     }

@@ -9,6 +9,13 @@ export function openStatusTab(tab: StatusTab): LocalJSXCommandCall {
 }
 
 export const statusTabCall = openStatusTab('Status');
-export const usageTabCall = openStatusTab('Usage');
+export const usageTabCall: LocalJSXCommandCall = async (onDone, context, args) => {
+  if (/^year(?:\s|$)/.test(args.trim())) {
+    const { yearInReview } = await import('../../services/allternitAccount');
+    onDone(await yearInReview(args), { display: 'system', shouldQuery: false });
+    return null;
+  }
+  return openStatusTab('Usage')(onDone, context, args);
+};
 export const costTabCall = openStatusTab('Cost');
 export const statsTabCall = openStatusTab('Stats');

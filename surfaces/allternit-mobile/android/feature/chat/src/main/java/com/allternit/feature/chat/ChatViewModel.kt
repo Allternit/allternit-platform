@@ -86,6 +86,10 @@ class ChatViewModel(
     /** True only during the first message's session-create; send is disabled meanwhile. */
     var isCreatingSession by mutableStateOf(false)
         private set
+    data class VerifiedResult(val id: String, val version: Int, val originSession: String, val activeSession: String)
+    private val shownVerifications = mutableSetOf<String>()
+    private val verified = kotlinx.coroutines.flow.MutableSharedFlow<VerifiedResult>(extraBufferCapacity = 8)
+    val verifiedResults: kotlinx.coroutines.flow.SharedFlow<VerifiedResult> = verified
     var currentSessionId by mutableStateOf<String?>(null)
         private set
     /** Dismissible banner for load/send failures (iOS transientError). */
@@ -1167,6 +1171,21 @@ class ChatViewModel(
             }
             is ChatStreamEvent.ToolResult -> update(id) { m ->
                 val f = event.frame
+                if (event.toolName == "verify" && event.toolCallId.isNotBlank() && m.isStreaming) {
+                    val report = f.obj("verifiedReport")
+                    val certificate = report?.str("certificateId")
+                    val ref = report?.obj("library")
+                    val target = ref?.str("id")
+                    val version = (ref?.get("version") as? JsonPrimitive)?.content?.toIntOrNull()
+                    val origin = ref?.str("sessionId")
+                    val active = currentSessionId
+                    if (active != null && !origin.isNullOrBlank() && version != null && version > 0 &&
+                        target != null && target.matches(Regex("art_[a-zA-Z0-9_-]{1,100}")) &&
+                        certificate != null && certificate.matches(Regex("vrf_[0-9]+_[a-z0-9]+")) &&
+                        shownVerifications.add("$active/$certificate")) {
+                        verified.tryEmit(VerifiedResult(target, version, origin, active))
+                    }
+                }
                 val call = ToolCallRecord(
                     id = event.toolCallId,
                     toolName = event.toolName,

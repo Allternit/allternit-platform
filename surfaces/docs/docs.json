@@ -101,6 +101,7 @@
               "guides/platform-workflows",
               "guides/agency-kernel",
               "guides/bot-threads",
+              "guides/workspace-interactions",
               "guides/worker-bots",
               "guides/send-work-to-projects",
               "guides/project-sharing",

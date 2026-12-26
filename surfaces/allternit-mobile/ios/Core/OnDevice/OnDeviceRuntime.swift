@@ -185,6 +185,7 @@ final class OnDeviceRuntime: ObservableObject {
         let t0 = Date()
         try await engine(kind).load(from: OnDeviceStorage.loadLocation(install))
         let mem = max(0, OnDeviceBudget.footprintBytes() - before)
+        lastStats = nil
         loaded = Loaded(install: install, engine: kind, memBytes: mem, loadedAt: Date())
         rtLog.info("loaded \(install.modelId, privacy: .public) \(install.quant, privacy: .public) on \(kind.rawValue, privacy: .public) in \(String(format: "%.1f", Date().timeIntervalSince(t0)), privacy: .public)s, +\(mem / 1_000_000) MB, available now \(OnDeviceBudget.availableNow() / 1_000_000) MB")
         touch()
@@ -195,6 +196,7 @@ final class OnDeviceRuntime: ObservableObject {
         guard isActive else { throw OnDeviceRuntimeError.backgrounded }
         await unload(reason: "switching model")
         try await appleFM.load(from: nil)
+        lastStats = nil
         loaded = Loaded(install: nil, engine: .appleFM, memBytes: 0, loadedAt: Date())
         rtLog.info("loaded Apple Foundation Model")
         touch()
@@ -207,6 +209,7 @@ final class OnDeviceRuntime: ObservableObject {
         idleTimer = nil
         guard let current = loaded else { return }
         await engine(current.engine).unload()
+        lastStats = nil
         loaded = nil
         ctxUsed = 0
         rtLog.info("unloaded \(current.install?.modelId ?? "apple-fm", privacy: .public) (\(reason, privacy: .public)), footprint now \(OnDeviceBudget.footprintBytes() / 1_000_000) MB")

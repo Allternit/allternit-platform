@@ -19,9 +19,13 @@ use crate::auth::AuthUser;
 use crate::billing::{self, InvoiceDraft, InvoiceLineItem};
 use crate::AppState;
 
+#[path = "usage_year.rs"]
+mod usage_year;
+
 pub fn usage_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/usage/summary", get(usage_summary))
+        .route("/usage/year", get(usage_year::get_year))
         .route("/usage/ledger", post(report_ledger))
 }
 
@@ -256,6 +260,22 @@ mod tests {
         assert!(ledger["groups"].as_array().unwrap().iter().any(|g| g["key"] == json!({"surface": "chat", "lane": "subscription-cli"})));
         // Existing invoice fields are unchanged.
         assert!(body["line_items"].is_array());
+
+        // The personal view is member-scoped, even for an organization owner.
+        {
+            let conn = state.db.connect().unwrap();
+            conn.execute("UPDATE llm_usage_events SET created_at='2020-02-29 12:00:00' WHERE tenant_id='org-1'", []).unwrap();
+            conn.execute("INSERT OR IGNORE INTO users (id, email) VALUES ('other', 'other@example.com')", []).unwrap();
+            conn.execute("UPDATE llm_usage_events SET user_id='other' WHERE tier='S1'", []).unwrap();
+        }
+        let request = |id, org| Request::builder().uri("/usage/year?year=2020")
+            .extension(test_user(id, org)).body(Body::empty()).unwrap();
+        let (status, recap) = call(app.clone(), request("u1", Some("org-1"))).await;
+        assert_eq!(status, StatusCode::OK, "{recap}");
+        assert_eq!(recap["days"], json!([{"day":"2020-02-29","calls":1,"tokens":110}]));
+        for org in [None, Some("org-2")] {
+            assert_eq!(call(app.clone(), request("u1", org)).await.0, StatusCode::FORBIDDEN);
+        }
 
         // No group_by → no ledger (old response shape); a bad dimension → 400.
         let req = Request::builder().uri("/usage/summary?organization_id=org-1&period_start=2000-01-01&period_end=2999-01-01")

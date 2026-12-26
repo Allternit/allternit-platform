@@ -45,6 +45,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
@@ -185,6 +190,8 @@ fun V2ArtifactScreen(
     onClose: () -> Unit,
     onOpenChat: (sessionId: String) -> Unit,
     onSignIn: () -> Unit,
+    verifiedOrigin: String? = null,
+    verifiedVersion: Int? = null,
 ) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
@@ -212,7 +219,13 @@ fun V2ArtifactScreen(
     LaunchedEffect(artifactId, reload) {
         state = V2State.Loading
         state = when (val r = ArtifactsV2Client.get(artifactId)) {
-            is ApiResult.Ok -> r.value?.let { V2State.Ready(it) } ?: V2State.Failed("This artifact couldn't be read.")
+            is ApiResult.Ok -> r.value?.let {
+                if (verifiedOrigin != null && (it.id != artifactId || !it.summary.isMine ||
+                    it.summary.origin?.sessionId != verifiedOrigin || it.version != verifiedVersion ||
+                    it.summary.currentVersion != verifiedVersion)) {
+                    V2State.Failed("The verified version changed or is unavailable in this account.")
+                } else V2State.Ready(it)
+            } ?: V2State.Failed("This artifact couldn't be read.")
             is ApiResult.HttpError -> if (r.status == 401) V2State.SignedOut else V2State.Failed(artifactError(r))
             else -> V2State.Failed(artifactError(r))
         }
@@ -435,7 +448,12 @@ private fun ArtifactBody(a: ArtifactV2, dark: Boolean) {
     val settle = remember(a.id) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(a.id) { settle.animateTo(1f, androidx.compose.animation.core.tween(220)) }
     val look = if (blurApi) Modifier.blur((12f * (1f - settle.value)).dp) else Modifier.graphicsLayer { alpha = settle.value }
-    Box(Modifier.fillMaxSize().then(look)) { ArtifactBodyContent(a, dark) }
+    Box(Modifier.fillMaxSize().then(look)) {
+        if (a.kind == "image" && a.canEdit && a.version > 1 && a.summary.currentVersion == a.version &&
+            a.meta.str("media") != "video" && (a.body.trim().startsWith("https://") || a.body.trim().startsWith("data:image/"))) {
+            androidx.compose.runtime.key(a.id, a.version) { RevisionImage(a, dark) }
+        } else ArtifactBodyContent(a, dark)
+    }
 }
 
 @Composable
@@ -637,4 +655,77 @@ internal fun sniffImageMime(b: ByteArray): String = when {
     b.size > 3 && b[0] == 'G'.code.toByte() && b[1] == 'I'.code.toByte() -> "image/gif"
     b.size > 11 && b[8] == 'W'.code.toByte() && b[9] == 'E'.code.toByte() -> "image/webp"
     else -> "image/png"
+}
+
+private suspend fun comparisonBitmap(url: String): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+    val data = when {
+        url.startsWith("data:image/") && url.substringBefore(",").endsWith(";base64") && url.length <= 16777216 ->
+            runCatching { android.util.Base64.decode(url.substringAfter(","), android.util.Base64.DEFAULT) }.getOrNull()
+        url.startsWith("https://") -> fetchBytesWithProgress(url) {}
+        else -> null
+    } ?: return@withContext null
+    if (data.size > 12 * 1024 * 1024) return@withContext null
+    val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return@withContext null
+    options.inJustDecodeBounds = false
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 2048) {
+        options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+    }
+    android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options)
+}
+
+@Composable
+private fun RevisionImage(a: ArtifactV2, dark: Boolean) {
+    val c = AllternitTheme.colors
+    var prior by remember { mutableIntStateOf(0) }
+    var attempt by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (prior == 0) {
+            Box(Modifier.weight(1f)) { ArtifactBodyContent(a, dark) }
+            TextButton(onClick = { prior = a.version - 1 }) { Text("Compare with latest", color = c.textPrimary) }
+        } else {
+            androidx.compose.runtime.key(prior, attempt) {
+                var pair by remember { mutableStateOf<Pair<android.graphics.Bitmap, android.graphics.Bitmap>?>(null) }
+                var failed by remember { mutableStateOf(false) }
+                var fraction by remember { mutableStateOf(0.5f) }
+                LaunchedEffect(Unit) {
+                    try {
+                        val url = ArtifactsV2Client.imageRevision(a.id, prior)
+                        val old = url?.let { comparisonBitmap(it) }
+                        val latest = if (old != null) comparisonBitmap(a.body.trim()) else null
+                        if (old == null || latest == null) failed = true else pair = old to latest
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { failed = true }
+                }
+                val images = pair
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (images != null) {
+                        androidx.compose.foundation.Image(images.second.asImageBitmap(), "Latest image", Modifier.fillMaxSize())
+                        androidx.compose.foundation.Image(images.first.asImageBitmap(), "Earlier image",
+                            Modifier.fillMaxSize().drawWithContent {
+                                val x = size.width * fraction
+                                clipRect(right = x) {
+                                    drawRect(if (dark) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White)
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLine(c.textPrimary, androidx.compose.ui.geometry.Offset(x, 0f),
+                                    androidx.compose.ui.geometry.Offset(x, size.height), 2.dp.toPx())
+                            })
+                    } else if (failed) {
+                        TextButton(onClick = { attempt++ }) { Text("Images unavailable · Retry", color = c.textPrimary) }
+                    } else Text("Loading images…", color = c.textSecondary)
+                }
+                if (images != null) androidx.compose.material3.Slider(value = fraction,
+                    onValueChange = { fraction = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .semantics { contentDescription = "Image comparison" })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { prior-- }, enabled = prior > 1) { Text("Earlier") }
+                Text("v$prior / v${a.version}", color = c.textPrimary)
+                TextButton(onClick = { prior++ }, enabled = prior < a.version - 1) { Text("Later") }
+            }
+            TextButton(onClick = { prior = 0 }) { Text("Show latest", color = c.textPrimary) }
+        }
+    }
 }

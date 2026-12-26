@@ -387,10 +387,26 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
         VoiceFullSlot(voiceHost, onEnd = endVoice, bot = voiceBot)
     }
 
+    var botPicker by remember(bot.id) { mutableStateOf(false) }
+    if (botPicker) LibrarySheet(title = "Switch bot", testTag = "botThreadPicker", onDismiss = { botPicker = false },
+        trailing = LibrarySheetAction("Cancel", bold = false) { botPicker = false }) {
+        val available = store.bots.filter { it.id != bot.id }
+        RowGroup(Modifier.padding(vertical = 8.dp)) {
+            available.forEachIndexed { index, other ->
+                NavRow(other.displayName, DesignR.drawable.ph_list, null, "switchBot${other.id}", last = index == available.lastIndex) {
+                    botPicker = false
+                    nav.open(BotRoute.Chat(other.id, null))
+                }
+            }
+        }
+    }
     if (menuOpen) LibrarySheet(title = bot.displayName, testTag = "botThreadMenuSheet", onDismiss = { menuOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { menuOpen = false }) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
             NavRow("Computer", com.allternit.core.design.R.drawable.ph_desktop, null, "botMenuComputer", last = false) { menuOpen = false; nav.open(BotRoute.Computer(bot.id)) }
             NavRow("Live stage", com.allternit.core.design.R.drawable.ph_tray, null, "botMenuStage", last = false) { menuOpen = false; nav.open(BotRoute.Stage(bot.id)) }
+            if (store.bots.any { it.id != bot.id }) {
+                NavRow("Switch bot", DesignR.drawable.ph_list, null, "botMenuSwitch", last = false) { menuOpen = false; botPicker = true }
+            }
             NavRow("Switch thread", com.allternit.core.design.R.drawable.ph_list, null, "botMenuThreads", last = false) { menuOpen = false; deck = DeckTab.Threads }
             NavRow("Show ${bot.displayName}", com.allternit.core.design.R.drawable.ph_eye, null, "botMenuShow", last = false) { menuOpen = false; deck = DeckTab.Thread; docked = false }
             thread?.let { t ->

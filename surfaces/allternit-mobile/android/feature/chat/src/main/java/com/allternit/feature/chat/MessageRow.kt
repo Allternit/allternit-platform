@@ -115,6 +115,22 @@ internal fun MessageRow(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (message.reasoning.isNotEmpty()) ThinkingBlock(message.reasoning, streaming = message.isStreaming && message.content.isEmpty())
+                if (!isUser && message.role == "assistant" && message.isStreaming) {
+                    var showing by remember(message.id) { mutableStateOf(false) }
+                    androidx.compose.material3.TextButton(onClick = { showing = !showing }) {
+                        Text(if (showing) "Hide progress" else "What’s running?", color = c.textPrimary)
+                    }
+                    if (showing) {
+                        val calls = message.toolCalls
+                        val done = calls.count { it.state == ToolState.Done }
+                        val failed = calls.count { it.state == ToolState.Failed }
+                        Text(if (calls.isEmpty()) "No tool activity reported yet." else "$done completed · $failed failed",
+                            color = c.textSecondary, fontSize = 12.sp)
+                        calls.filter { it.state == ToolState.Running }.forEach {
+                            Text("Running · ${it.toolName}", color = c.textPrimary, fontSize = 12.sp)
+                        }
+                    }
+                }
                 if (message.toolCalls.isNotEmpty()) {
                     ToolCallsRail(message.toolCalls, message.isStreaming, waiting = message.permissions.any { it.answered == null }, backend = backend)
                 } else {
@@ -243,12 +259,22 @@ internal fun MessageRow(
                 if (!isUser && !message.isStreaming && message.error == null && message.role == "assistant" && !message.isRuntimeCardOnly) {
                     MessageActionBar(message, isLastAssistant, actions.onRegenerate, actions.onShareLink)
                     message.perfStats?.let { p ->
-                        Text(
-                            "${formatDuration(p.timeToFirstTokenMs)} to first token · ~${p.tokensPerSecond.toInt()} tok/s",
-                            color = c.textSecondary.copy(alpha = 0.7f),
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
+                        var expanded by remember(message.id) { mutableStateOf(false) }
+                        Column(
+                            Modifier.fillMaxWidth().background(c.fillNeutral, RoundedCornerShape(14.dp))
+                                .clickable(onClickLabel = if (expanded) "Hide timing" else "Show timing") { expanded = !expanded }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val speed = if (p.generationMs > 0) " · ~${p.tokensPerSecond.toInt()} tok/s" else ""
+                            Text("Reply timing$speed  " + if (expanded) "−" else "+", color = c.textPrimary, fontSize = 13.sp)
+                            if (expanded) {
+                                Text("First token · ${formatDuration(p.timeToFirstTokenMs)}", color = c.textPrimary, fontSize = 12.sp)
+                                Text("Generation · ${formatDuration(p.generationMs)}", color = c.textPrimary, fontSize = 12.sp)
+                                Text("Estimated output · ~${p.approxTokens} tokens", color = c.textPrimary, fontSize = 12.sp)
+                                Text("Client timing includes the network. Token counts use an estimate of four characters per token.", color = c.textSecondary, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
             }

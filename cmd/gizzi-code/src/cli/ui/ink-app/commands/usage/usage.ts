@@ -23,7 +23,7 @@ import {
   resolveQuotaProviderId,
 } from '../../utils/telemetry/providerQuota.js'
 import { formatResetsIn } from '../../utils/telemetry/runTelemetryModel.js'
-import { accountLines, getAllternitAccount } from '../../services/allternitAccount.js'
+import { accountLines, getAllternitAccount, yearInReview } from '../../services/allternitAccount.js'
 import { reasoningTokensFromMessages } from '../../utils/telemetry/turnSignals.js'
 import type { LocalCommandCall } from '../../types/command.js'
 import type { Message } from '../../types/message.js'
@@ -117,6 +117,7 @@ export async function accountUsageLines(): Promise<string[]> {
 }
 
 export const call: LocalCommandCall = async (_args, context) => {
+  if (/^year(?:\s|$)/.test(_args.trim())) return { type: 'text', value: await yearInReview(_args) }
   // TODO(types): AppState has no `messages` field (upstream drift shared with
   // status.tsx/session-info.tsx/statusModel.ts); runtime value is always
   // undefined, so the `?? []` fallback was always in effect.

@@ -47,6 +47,8 @@
  * Accuracy: 78% → 88-93%
  */
 
+import { Artifacts } from "@/runtime/integrations/artifacts"
+import { noteVerifiedCall } from "../../loop/verification/live-report"
 import z from "zod/v4"
 import { Tool } from "@/runtime/tools/builtins/tool"
 import { Log } from "@/shared/util/log"
@@ -87,6 +89,10 @@ export const VerifyTool = Tool.define("verify", async () => {
 This tool uses Meta's Agentic Code Reasoning approach to verify code correctness.
 It can perform execution-free verification using structured reasoning certificates,
 or run empirical tests, or both.
+
+If a feature has a saved Library result created or updated in this session, pass its
+exact id and version in library. Use only the result of the feature being checked.
+Omit library when there is no such result. Never choose an unrelated recent file.
 
 ## When to Use
 
@@ -138,6 +144,10 @@ Run specific tests:
 The tool will fail if the actual confidence is below the required confidence.`,
 
     parameters: z.object({
+      library: z.object({
+        id: z.string().regex(/^art_[A-Za-z0-9_-]{1,100}$/),
+        version: z.number().int().positive(),
+      }).optional().describe("Saved result of this feature from artifact_create or artifact_update, at its exact revision"),
       mode: z.enum(["empirical", "semi-formal", "both", "adaptive"])
         .default("adaptive")
         .describe("Verification mode. 'adaptive' tries semi-formal first, falls back to empirical. 'semi-formal' uses reasoning only. 'empirical' runs tests. 'both' runs both methods."),
@@ -168,6 +178,21 @@ The tool will fail if the actual confidence is below the required confidence.`,
       })
 
       try {
+        // Do not infer the target from recency, prompt text or a client URL.
+        const library = params.library && { ...params.library, sessionId: ctx.sessionID }
+        if (library) {
+          const known = Artifacts.fromTranscript(ctx.messages?.filter(message =>
+            message.info.sessionID === ctx.sessionID
+          ).map(message => ({
+            ...message, parts: message.parts.filter(part =>
+              part.type === "tool" && (part.tool === "artifact_create" || part.tool === "artifact_update"))
+          })), library.id)
+          if (!known?.persisted || known.version !== library.version)
+            throw new Error("This saved revision was not produced in the current session.")
+          const saved = await Artifacts.read({ id: library.id }, ctx.abort)
+          if (!saved.persisted || saved.id !== known.id || saved.version !== known.version || saved.body !== known.body)
+            throw new Error("The saved result changed. Check the current revision before verifying.")
+        }
         // Build verification strategy
         const strategy: VerificationStrategy = {
           mode: params.mode,
@@ -205,6 +230,7 @@ The tool will fail if the actual confidence is below the required confidence.`,
             certificateId = await storeVerification(result, ctx.sessionID, {
               type: "general",
               tags: [params.mode],
+              ...(library ? { artifacts: { library } } : {}),
             })
           } catch (storeError) {
             log.warn("Failed to store verification", { error: storeError })
@@ -261,6 +287,15 @@ The tool will fail if the actual confidence is below the required confidence.`,
           nextAction: result.nextAction,
           certificateId,
           hasCertificate: !!result.certificate,
+        }
+        if (certificateId && successMetadata.passed && result.consensus && result.methodsUsed.length) {
+          noteVerifiedCall(ctx, {
+            library,
+            certificateId,
+            description: params.description.slice(0, 2048),
+            confidence: result.confidence,
+            methods: result.methodsUsed,
+          })
         }
         return {
           title: `Verification ${result.passed && confidenceMet ? "PASSED" : "FAILED"} (${result.confidence})`,

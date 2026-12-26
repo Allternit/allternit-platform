@@ -18,6 +18,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -748,6 +752,9 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
     var folder by remember { mutableStateOf("") }
     var responder by remember { mutableStateOf("") }
     var respOpen by remember { mutableStateOf(false) }
+    val memberRows = remember { mutableMapOf<String, LayoutCoordinates>() }
+    var pairTarget by remember { mutableStateOf<String?>(null) }
+    var pairLimit by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var vendors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saving by remember { mutableStateOf(false) }
@@ -784,17 +791,68 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
             Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", memberQuery, "Search bots", "newGroupMemberSearch") { memberQuery = it } }
             val mq = memberQuery.trim().lowercase()
             val shown = store.bots.filter { mq.isEmpty() || it.displayName.lowercase().contains(mq) }
+            val visibleIds = shown.map { it.id }
+            Text(
+                if (pairLimit) "Choose up to six bots. Remove a member to add this pair."
+                else "Tap members or hold one avatar and drag it onto another.",
+                color = c.textSecondary, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
             Gap(6.dp)
             RowGroup {
                 shown.forEachIndexed { i, b ->
+                    DisposableEffect(b.id) {
+                        onDispose { memberRows.remove(b.id) }
+                    }
                     val on = b.id in selected
                     Row(
-                        Modifier.fillMaxWidth().clickable {
-                            if (on) { selected.remove(b.id); if (responder == b.id) responder = "" } else if (selected.size < 6) selected.add(b.id)
-                        }.testTag("newGroupMember${b.id}").padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth()
+                            .onGloballyPositioned { memberRows[b.id] = it }
+                            .background(if (pairTarget == b.id) c.fillNeutral else Color.Transparent)
+                            .clickable(enabled = !saving) {
+                                pairLimit = false
+                                if (on) {
+                                    selected.remove(b.id)
+                                    if (responder == b.id) responder = ""
+                                } else if (selected.size < 6) {
+                                    selected.add(b.id)
+                                }
+                            }.testTag("newGroupMember${b.id}").padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        BotAvatar(b, 28.dp)
+                        // Restrict long press to the avatar. Names stay scrollable and tappable.
+                        var avatar by remember(b.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                        Box(Modifier.onGloballyPositioned { avatar = it }
+                            .pointerInput(b.id, visibleIds, saving) {
+                                if (saving) return@pointerInput
+                                fun hit(point: Offset): String? = visibleIds.firstOrNull { id ->
+                                    val row = memberRows[id]
+                                    id != b.id && row != null && row.isAttached && row.boundsInRoot().contains(point)
+                                }
+                                var point = Offset.Unspecified
+                                try {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { point = Offset.Unspecified; pairLimit = false },
+                                        onDragCancel = { pairTarget = null },
+                                        onDragEnd = {
+                                            val dest = if (point == Offset.Unspecified) null else hit(point)
+                                            pairTarget = null
+                                            if (dest != null) {
+                                                val additions = listOf(b.id, dest).filterNot { it in selected }
+                                                pairLimit = selected.size + additions.size > 6
+                                                if (!pairLimit) selected.addAll(additions)
+                                            }
+                                        },
+                                    ) { change, _ ->
+                                        val origin = avatar
+                                        point = if (origin != null && origin.isAttached) origin.localToRoot(change.position) else Offset.Unspecified
+                                        pairTarget = if (point == Offset.Unspecified) null else hit(point)
+                                        change.consume()
+                                    }
+                                } finally {
+                                    pairTarget = null
+                                }
+                            }) { BotAvatar(b, 28.dp) }
                         Column(Modifier.weight(1f)) {
                             com.allternit.core.design.BotNameText(b.displayName, color = c.textPrimary, fontSize = 15.sp)
                             Text("@${BotModeStore.slugify(b.displayName)}", color = c.textSecondary, fontSize = 12.sp)

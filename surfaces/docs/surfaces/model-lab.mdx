@@ -270,6 +270,10 @@ Response:
 }
 ```
 
+### Playground inference details (preview)
+
+The desktop and browser playgrounds use the shared InferenceCard. The session includes completed, metered replies for the selected reply’s model through that reply in the mounted playground. The speed is the arithmetic mean of their rates. The chart uses up to 100 recent rates. The desktop estimate uses text length. Browser replies use the runtime usage signal when available. Cache readings are omitted when unavailable. This UI adds no endpoint or persistent transcript.
+
 ### Chat with a running runtime
 
 ```bash

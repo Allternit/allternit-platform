@@ -31,7 +31,14 @@ struct PermissionAskView: View {
                 Text(ask.actionLabel)
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(Color("TextPrimary"))
-                if let detail = ask.detail {
+                if ask.isProjectSend {
+                    if let send = ask.projectSend {
+                        Text("Only this message goes to the project. It can start work in its own threads.").font(.caption)
+                        Text(verbatim: send.message).font(.body).lineLimit(nil).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    } else {
+                        Text("The destination or message is missing. Decline and request a new message.")
+                    }
+                } else if let detail = ask.detail {
                     Text(detail)
                         .font(.system(.footnote, design: .monospaced))
                         .foregroundColor(Color("TextSecondary"))
@@ -85,7 +92,9 @@ struct PermissionAskView: View {
             if ask.allowsAlways {
                 button("Always", reply: "always", kind: .quiet)
             }
-            button("Allow", reply: "once", kind: .primary)
+            if !ask.isProjectSend || ask.projectSend != nil {
+                button(ask.isProjectSend ? "Send" : "Allow", reply: "once", kind: .primary)
+            }
         }
     }
 

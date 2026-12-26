@@ -50,6 +50,7 @@ private struct AnswerCardWithExtras: View {
     let fallbackText: String?
     let host: AnswerCardHost
 
+    @State private var folded = false
     @StateObject private var state: AnswerCardState
 
     init(card: AnswerCardEnvelope, fallbackText: String?, host: AnswerCardHost) {
@@ -97,7 +98,13 @@ private struct AnswerCardWithExtras: View {
     @ViewBuilder
     private var extras: some View {
         if let app = state.app {
-            McpAppRegionView(controller: app)
+            if state.pendingAsk == nil && !app.isExpanded {
+                Button(folded ? "Show inline app" : "Collapse inline app") { folded.toggle() }
+                    .font(.caption).frame(minHeight: 44)
+            }
+            if !folded || state.pendingAsk != nil || app.isExpanded {
+                McpAppRegionView(controller: app)
+            }
         }
         AnswerCardFoot(state: state)
     }
