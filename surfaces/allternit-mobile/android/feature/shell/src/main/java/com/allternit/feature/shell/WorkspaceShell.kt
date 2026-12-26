@@ -358,7 +358,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     }
 
     // Wave E: Bots mode (iOS BotsModeRootView), with the shell's chat backend, composer and backdrop.
-    val botsStore = remember { com.allternit.feature.bots.BotModeStore(context) }
+    val botsStore = remember { com.allternit.feature.bots.BotModeStore(context).also { com.allternit.feature.bots.BotLive.store = it } }
     val nativeDeleteRevision by com.allternit.core.api.DeletionReceipts.revision.collectAsState()
     LaunchedEffect(nativeDeleteRevision, account?.userId) {
         if (account != null && nativeDeleteRevision > 0) { store.load(); botsStore.refreshAll() }

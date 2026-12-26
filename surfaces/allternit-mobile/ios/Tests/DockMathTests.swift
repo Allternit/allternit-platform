@@ -85,3 +85,24 @@ final class DockLeadingMathTests: XCTestCase {
         XCTAssertTrue(DockMath.barSubtitleAllowed(String(repeating: "x", count: 24)))
     }
 }
+
+/// Bot avatar sheets: the portrait → sheet path rule and the row per state.
+final class PetSheetRuleTests: XCTestCase {
+    private func url(_ path: String) -> URL { URL(string: "https://ai.allternit.com" + path)! }
+
+    func testPackPortraitMapsToItsSheet() {
+        for ext in ["webp", "png", "svg"] {
+            XCTAssertEqual(PetSheet.sheetURL(forPortrait: url("/avatar-packs/creatures/fern.\(ext)")),
+                           url("/avatar-packs/creatures/fern-sheet.webp"))
+        }
+        XCTAssertNil(PetSheet.sheetURL(forPortrait: url("/avatar-packs/creatures/fern-sheet.webp")))
+        XCTAssertNil(PetSheet.sheetURL(forPortrait: url("/uploads/me.png")))
+    }
+
+    func testRowsMatchTheWebRowMap() {
+        let states = BotAvatarState.allCases // idle working thinking waiting done error asleep
+        XCTAssertEqual(states.map { PetSheet.row(.petdexV2, $0).row }, [0, 7, 8, 6, 3, 5, 9])
+        XCTAssertEqual(states.map { PetSheet.row(.legacyPack, $0).row }, [0, 0, 1, 7, 8, 5, 6])
+        XCTAssertEqual(states.map { PetSheet.row(.legacyBrawl, $0).row }, [0, 0, 5, 7, 2, 8, 6])
+    }
+}

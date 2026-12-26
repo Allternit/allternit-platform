@@ -154,7 +154,7 @@ struct BotChatStage: View {
                 .opacity(floating ? 0.32 : 0.5)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, faceSize * 0.02)
-            BotAvatarView(bot: bot, size: faceSize, live: true)
+            BotAvatarView(bot: bot, size: faceSize, live: true, working: working)
                 .offset(y: floating ? -9 : 0)
                 .scaleEffect(working && !reduceMotion ? 1.03 : 1)
         }

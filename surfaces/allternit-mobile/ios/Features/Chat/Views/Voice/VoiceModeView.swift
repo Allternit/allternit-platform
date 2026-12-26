@@ -120,7 +120,8 @@ struct VoiceModeView: View {
                 Spacer(minLength: 0)
                 travelling(style: look.style) {
                     VoiceSpeakerView(phase: speakerPhase, muted: viewModel.isMuted, style: look.style, palette: look.palette, botColor: color, size: VoiceHost.stageFaceSize) {
-                        BotAvatarView(bot: bot, size: VoiceHost.stageFaceSize, live: true)
+                        BotAvatarView(bot: bot, size: VoiceHost.stageFaceSize, live: true,
+                                      state: viewModel.state == .thinking ? .thinking : nil)
                     }
                 }
                 .contentShape(Rectangle())

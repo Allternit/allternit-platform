@@ -1763,6 +1763,11 @@
       "touches": [
         "allternit-ai/src/components/Avatar",
         "allternit-ai/src/views/agent-character",
+        "allternit-ai/src/lib/avatar-rig",
+        "allternit-ai/scripts/avatar-rigs",
+        "allternit-ai/public/avatar-rigs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotAvatarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotSheets.kt",
         "allternit-ai/src/views/bots",
         "allternit-ai/src/components/brand",
         "allternit-ai/src/components/bots",
@@ -1793,6 +1798,10 @@
         {
           "on": "2026-10-24",
           "note": "Eoj: BoardUI look pass — Create bot is one screen: live avatar preview, colours and the four Look sources (Build, Characters, Photo, Initials) inline with Edit look expanding the editor in place, Name — Role / What it does beside it, a segmented Build a new bot / Bring a vendor's bot switch; phone sheet unchanged. The photo sprite shows BlockPulse while it is made instead of the img-fx mosaic (ai #808, #805)."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj: every built-in character is a solid figure with motion of its own, no shared acts. Live engine on Desktop, web and PWA; iPhone and Android play sheets baked from the same rigs. Saved bots keep their URLs. Replaces the 2x sheets of 2026-10-22; untouched portraits keep their 2x copy."
         }
       ],
       "evidence": [

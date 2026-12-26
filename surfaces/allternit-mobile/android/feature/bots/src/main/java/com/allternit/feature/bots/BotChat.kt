@@ -329,7 +329,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                 val stageNeeds = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid }
                                 val stageSuggestions = store.threads(bot.id).filter { it.status == "proposed" }
                                 if (onStage) BotChatStage(
-                                    bot, live.first.takeIf { live.third }, working = live.third && !live.second,
+                                    bot, live.first.takeIf { live.third }, working = live.third && !live.second, thinking = vm.isThinking,
                                     needs = stageNeeds,
                                     suggestions = stageSuggestions,
                                     onOpen = ::open, onApprove = { act(it, "approve") }, onDecline = { act(it, "decline") },
@@ -499,12 +499,12 @@ private fun BotGreeting(bot: BotRecord, onPrompt: (String) -> Unit) {
  */
 @Composable
 private fun BotChatStage(
-    bot: BotRecord, statusLine: String?, working: Boolean, needs: List<BotThread>, suggestions: List<BotThread>,
+    bot: BotRecord, statusLine: String?, working: Boolean, thinking: Boolean, needs: List<BotThread>, suggestions: List<BotThread>,
     onOpen: (BotThread) -> Unit, onApprove: (BotThread) -> Unit, onDecline: (BotThread) -> Unit, onDock: () -> Unit,
 ) {
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).testTag("botChatStage"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Dock ${bot.displayName}", onClick = onDock)) { BotAvatar(bot, 96.dp, live = true, working = working) }
+        Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Dock ${bot.displayName}", onClick = onDock)) { BotAvatar(bot, 96.dp, live = true, working = working, state = if (thinking) BotAvatarState.Thinking else null) }
         statusLine?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center) }
         needs.take(2).forEach { t ->
             StageRow(t.displayTitle, "Needs you", AllternitStatic.StatusWarning, "botStageNeed${t.id}") { onOpen(t) }
@@ -625,7 +625,7 @@ internal fun BotLiveStageScreen(bot: BotRecord, host: BotsHost, store: BotModeSt
             Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(c.accentPrimary.copy(alpha = 0.12f), Color.Transparent))).padding(vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BotAvatar(bot, 96.dp, live = true, working = vm.isStreaming)
+            BotAvatar(bot, 96.dp, live = true, working = vm.isStreaming, state = if (vm.isThinking) BotAvatarState.Thinking else null)
             Text(line, color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
             Pill(if (trayOpen) "Close" else "Hand it something", "botStageTray", icon = if (trayOpen) com.allternit.core.design.R.drawable.ph_x else com.allternit.core.design.R.drawable.ph_tray) { trayOpen = !trayOpen }
         }
@@ -715,3 +715,7 @@ internal fun readableScheme(theme: AllternitColorScheme, bg: Color?): AllternitC
     val ink = if (contrast(Color.Black, bg) >= contrast(Color.White, bg)) Color.Black else Color.White
     return best.copy(textPrimary = ink, textSecondary = ink.copy(alpha = 0.78f))
 }
+
+/** Streaming, with nothing of the reply written yet. */
+private val ChatViewModel.isThinking: Boolean
+    get() = isStreaming && messages.lastOrNull()?.let { it.role == "assistant" && it.content.isEmpty() } == true

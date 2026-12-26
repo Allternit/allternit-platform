@@ -82,7 +82,7 @@ struct BotLiveStageView: View {
         let working = status.isWorking(for: bot.id) || viewModel.isStreaming
         let waiting = status.needsAttention(for: bot.id)
         return VStack(spacing: 8) {
-            BotAvatarView(bot: bot, size: 96, live: true)
+            BotAvatarView(bot: bot, size: 96, live: true, working: working, state: waiting ? .waiting : nil)
                 .scaleEffect(working && !reduceMotion ? 1.04 : 1)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: working)
             Text(stageLine(working: working, waiting: waiting))

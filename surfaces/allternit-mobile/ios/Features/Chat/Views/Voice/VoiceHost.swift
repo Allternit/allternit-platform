@@ -162,7 +162,7 @@ struct VoiceQuickBar: View {
                     let look = looks.look(for: bot.id)
                     VoiceSpeakerView(phase: speakerPhase, muted: viewModel.isMuted, style: look.style, palette: look.palette,
                                      botColor: BotColorStore.shared.hex(for: bot).map { Color(hex: $0) }, size: VoiceHost.barFaceSize, compact: true) {
-                        BotAvatarView(bot: bot, size: VoiceHost.barFaceSize)
+                        BotAvatarView(bot: bot, size: VoiceHost.barFaceSize, state: viewModel.state == .thinking ? .thinking : nil)
                     }
                 } else {
                     VoiceSpeakerView(phase: markPhase, muted: viewModel.isMuted, style: looks.style, palette: looks.palette,

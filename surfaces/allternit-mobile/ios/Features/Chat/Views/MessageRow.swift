@@ -1245,7 +1245,8 @@ struct WorkingMark: View {
 
     var body: some View {
         if let bot, !bot.isPrimaryTemplateBot {
-            BotAvatarView(bot: bot, size: size, live: state != .idle, working: state != .idle)
+            BotAvatarView(bot: bot, size: size, live: state != .idle, working: state != .idle,
+                          state: state == .thinking || state == .searching ? .thinking : nil)
                 .accessibilityHidden(true)
         } else {
             AllternitOrbView(state: state, size: size)
