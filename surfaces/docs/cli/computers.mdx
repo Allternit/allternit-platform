@@ -16,6 +16,20 @@ description: "gizzi computers agents lists the agents driving your computers and
 
 `gizzi computers stop <computer>` stops a computer, not an agent run. To stop one run, use `gizzi computers agents stop <run_id>`.
 
+## Saved logins and bot keys
+
+```bash
+gizzi computers logins
+gizzi computers logins ask github-login
+gizzi computers logins ask OPENAI_API_KEY --bot Ada
+```
+
+`gizzi computers logins` lists your saved logins and bot keys with each bot's rule: Ask, For a day, Always, or **No rule yet** for a key saved before rules existed. **Still asks** means the login has a looser rule that can't be applied for that bot. It prints names, sites and rules, never a value. `--json` prints the same.
+
+`ask <name>` sets the rule back to Ask, for every bot that has the item or for one with `--bot`. On a key with no rule, the bot can then ask you for it. A key a bot already received stays with it for that session.
+
+The terminal can only tighten a rule. **For a day** and **Always** are set in the Allternit app. See [Vault](/security/vault). These commands need allternit-api running on this computer.
+
 ## The Agents view in the TUI
 
 In the terminal app, type `/computers`, then press `a` for **Agents**, or `n` to add a computer over SSH (the same steps as `gizzi computers add`). It lists each run with its bot, app and computer, status, step number and latest step. It updates live and checks again every 5 seconds if the live stream drops.
