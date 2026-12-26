@@ -35,6 +35,17 @@ gizzi app export notes7 --mcp on
 - `gizzi app install <slug> [--level browser|app|full]` installs the app at that level (default `browser`). If the app needs more than you have allowed, it prints what it asks for and exits with code 2. Run it again with `--yes` to allow it. A level above what the app's owner allows is refused.
 - `gizzi app export <slug> --mcp on|off` turns the app's MCP export on or off. Only your own apps can be exported.
 
+## Who can reach an app's data
+
+```bash
+gizzi app access notes7
+gizzi app access notes7 --only-me
+```
+
+`gizzi app access <slug>` lists what your app keeps (shared data, each person's own data, form answers and a public website, when it has them), how many entries there are, and who can read and write each one. It prints field names, never the stored values. `--json` prints the server's answer. Only the app's owner can see this.
+
+The terminal can't change these rules. The server takes a change only from you, signed in on the web or in the app, so an agent working in your terminal can't open or close access. `--only-me` changes nothing: it prints and opens the app's page, where you make the change under **Who can reach this**.
+
 ## Share links
 
 ```bash
