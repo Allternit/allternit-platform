@@ -193,7 +193,8 @@ final class ACIAgentClient: @unchecked Sendable {
     /// as every other `/api/aci/*` call.
     private func send(path: String, runtimeId: String?, bearer: String?,
                       body: Data? = nil, method: String = "POST",
-                      query: [URLQueryItem] = [], personProof: Bool = false) async throws -> (Data, URLResponse) {
+                      query: [URLQueryItem] = [], personProof: Bool = false,
+                      timeout: TimeInterval? = nil) async throws -> (Data, URLResponse) {
         let apiRoot = baseURL.deletingLastPathComponent() // .../api
         var request: URLRequest
         if let runtimeId, !runtimeId.isEmpty {
@@ -215,6 +216,7 @@ final class ACIAgentClient: @unchecked Sendable {
             request.timeoutInterval = 20
             request.setValue("Bearer \(bearer ?? "")", forHTTPHeaderField: "Authorization")
         }
+        if let timeout { request.timeoutInterval = timeout }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -300,6 +302,55 @@ final class ACIAgentClient: @unchecked Sendable {
         _ = try await send(path: "v1/computers/\(Self.escape(computerId))/block-resolve",
                            runtimeId: runtimeId, bearer: bearer,
                            body: try JSONSerialization.data(withJSONObject: body))
+    }
+
+    // MARK: - Needs you, one app (CONTRACT.md "human-window")
+
+    /// The oldest open ask on the computer, nil when none. Read once when the
+    /// run screen opens and after a reconnect. An older server answers 404.
+    func openHumanAsk(computerId: String, runtimeId: String? = nil) async throws -> (runId: String?, request: ACIHumanRequest)? {
+        let (data, _) = try await send(path: "v1/computers/\(Self.escape(computerId))/human-window",
+                                       runtimeId: runtimeId, bearer: nil, method: "GET")
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw APIError.invalidResponse
+        }
+        guard let ask = root["ask"] as? [String: Any] else { return nil }
+        let request = ACIHumanRequest(fields: ask)
+        guard request.askId != nil else { return nil }
+        return (request.runId, request)
+    }
+
+    /// "Click when done" (`done`) or "Stop" (`stop`) on an ask. A person's own
+    /// tap, so it carries the person proof.
+    func answerHumanAsk(computerId: String, askId: String, action: String,
+                        runtimeId: String? = nil, bearer: String? = nil) async throws {
+        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/human-window", runtimeId: runtimeId, bearer: bearer,
+                           body: try JSONSerialization.data(withJSONObject: ["ask_id": askId, "action": action]),
+                           personProof: true)
+    }
+
+    /// The picture of the one app the ask names; `after` is the last hash seen.
+    func humanAskPicture(computerId: String, askId: String, after: String?,
+                         runtimeId: String? = nil) async throws -> ACIAskPicture {
+        var query = [URLQueryItem(name: "ask_id", value: askId)]
+        if let after { query.append(URLQueryItem(name: "after", value: after)) }
+        let (data, _) = try await send(path: "v1/computers/\(Self.escape(computerId))/human-window/picture",
+                                       runtimeId: runtimeId, bearer: nil, method: "GET", query: query, personProof: true)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if json?["unchanged"] as? Bool == true { return .unchanged }
+        guard let b64 = json?["png_base64"] as? String, let png = Data(base64Encoded: b64),
+              let hash = json?["hash"] as? String else { throw APIError.invalidResponse }
+        return .frame(png, hash: hash)
+    }
+
+    /// One tap, text, key or scroll into the ask's window. `text` may be a
+    /// password: it goes in this request body and nowhere else.
+    func humanAskInput(computerId: String, askId: String, input: ACIAskInput, runtimeId: String? = nil) async throws {
+        var body = input.body
+        body["ask_id"] = askId
+        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/human-window/input", runtimeId: runtimeId, bearer: nil,
+                           body: try JSONSerialization.data(withJSONObject: body), personProof: true,
+                           timeout: 40) // Safari can take 30 s.
     }
 
     // MARK: - Agent browser: take over, secret, re-run, live view
@@ -543,6 +594,63 @@ struct ACIHumanRequest: Sendable, Equatable {
     /// "safari_profile": Safari setup on the Mac, with `steps` to follow.
     var kind: String? = nil
     var steps: [String] = []
+    /// Set when the ask names one app. Without it the card behaves as before.
+    var askId: String? = nil
+    var appName: String? = nil
+    /// The server can give a picture of that app only, and take input for it.
+    var picture = false
+    /// "asked" or "here" (brought to the Mac's screen).
+    var phase = "asked"
+
+    /// "<App> needs you"; with no app, the bot's name.
+    func title(botName: String) -> String { "\(appName ?? botName) needs you" }
+}
+
+extension ACIHumanRequest {
+    /// Fields of `computer.human_requested` and of `GET .../human-window`.
+    init(fields d: [String: Any]) {
+        func str(_ k: String) -> String? { (d[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        let app = d["app"] as? [String: Any]
+        self.init(
+            runId: str("run_id"),
+            reason: str("reason") ?? str("message") ?? str("label") ?? str("secret") ?? "Your bot needs you.",
+            secret: (d["secret"] as? Bool) ?? (str("secret") != nil),
+            kind: str("kind"),
+            steps: (d["steps"] as? [Any] ?? []).compactMap { step in
+                if let t = step as? String { return t }
+                let o = step as? [String: Any]
+                return (o?["text"] as? String) ?? (o?["title"] as? String) ?? (o?["label"] as? String)
+            },
+            askId: str("ask_id"),
+            appName: (app?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            picture: (d["picture"] as? Bool) ?? false,
+            phase: str("phase") ?? "asked")
+    }
+}
+
+/// One answer of the picture route.
+enum ACIAskPicture: Sendable, Equatable {
+    case unchanged
+    case frame(Data, hash: String)
+}
+
+/// What the person does in the picture. `x`, `y` are fractions 0...1 of it;
+/// `dy` is a fraction of the picture's height (positive scrolls down, -5...5). `key` is one of the
+/// contract's upper-case names (ENTER, TAB, BACKSPACE, ...).
+enum ACIAskInput: Sendable {
+    case tap(x: Double, y: Double)
+    case scroll(x: Double, y: Double, dy: Double)
+    case type(String)
+    case key(String)
+
+    var body: [String: Any] {
+        switch self {
+        case .tap(let x, let y): return ["kind": "tap", "x": x, "y": y]
+        case .scroll(let x, let y, let dy): return ["kind": "scroll", "x": x, "y": y, "dy": dy]
+        case .type(let text): return ["kind": "type", "text": text]
+        case .key(let key): return ["kind": "key", "key": key]
+        }
+    }
 }
 
 enum ACIRunError: Error { case computerUnavailable }
@@ -575,7 +683,9 @@ enum ACIComputerEvent: Sendable, Equatable {
     case action(ACIAgentAction)
     case confirmationRequired(ACIApprovalRequest)
     case humanRequested(ACIHumanRequest)
-    case humanResumed(runId: String?)
+    case humanResumed(runId: String?, askId: String? = nil)
+    /// The ask's window moved: `phase` is asked | here.
+    case humanWindowChanged(runId: String?, askId: String, phase: String)
     case blockDetected(ACIBlock)
     /// Linux: this run has its own display; follow `screenshot?run_id=`.
     case agentDisplay(runId: String?)
@@ -627,18 +737,12 @@ enum ACIComputerEvent: Sendable, Equatable {
                 actionClass: str("action_class"),
                 taskGrantOffered: (d["task_grant_offered"] as? Bool) ?? false))
         case "computer.human_requested":
-            let secret = (d["secret"] as? Bool) ?? (str("secret") != nil)
-            self = .humanRequested(ACIHumanRequest(
-                runId: str("run_id"),
-                reason: str("reason") ?? str("message") ?? str("label") ?? str("secret") ?? "Your bot needs you.",
-                secret: secret, kind: str("kind"),
-                steps: (d["steps"] as? [Any] ?? []).compactMap { step in
-                    if let t = step as? String { return t }
-                    let o = step as? [String: Any]
-                    return (o?["text"] as? String) ?? (o?["title"] as? String) ?? (o?["label"] as? String)
-                }))
+            self = .humanRequested(ACIHumanRequest(fields: d))
         case "computer.human_resumed":
-            self = .humanResumed(runId: str("run_id"))
+            self = .humanResumed(runId: str("run_id"), askId: str("ask_id"))
+        case "computer.human_window_changed":
+            guard let askId = str("ask_id") else { return nil }
+            self = .humanWindowChanged(runId: str("run_id"), askId: askId, phase: str("phase") ?? "asked")
         case "computer.block_detected":
             guard let domain = str("domain") else { return nil }
             let targets = (d["rerun_targets"] as? [[String: Any]] ?? []).compactMap { t -> ACIRerunTarget? in

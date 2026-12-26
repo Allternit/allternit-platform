@@ -29,7 +29,7 @@ struct BotLiveActivityWidget: Widget {
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.white)
                             .multilineTextAlignment(.center)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -56,6 +56,7 @@ struct BotLiveActivityWidget: Widget {
                     .font(.caption2)
                     .foregroundColor(.white)
                     .lineLimit(1)
+                    .accessibilityLabel(context.state.appNeedsTitle ?? (context.state.isLiveRun ? context.state.liveCompact : countText(context: context)))
             } minimal: {
                 statusIcon(context: context, size: 16)
             }
@@ -87,11 +88,13 @@ struct BotLiveActivityWidget: Widget {
             .frame(width: size, height: size)
             .background(color.opacity(0.15))
             .clipShape(Circle())
+            .accessibilityLabel(context.state.appNeedsTitle ?? Self.statusLabel(status))
     }
 
     /// A Live run maps onto the bot status vocabulary so icons and colours stay shared.
     fileprivate static func effectiveStatus(_ state: BotActivityAttributes.ContentState) -> String {
         guard state.isLiveRun else { return state.status }
+        if state.appNeedsTitle != nil { return "waiting_approval" }
         switch state.liveState ?? "" {
         case "needs_you": return "waiting_approval"
         case "done": return "completed"
@@ -121,7 +124,7 @@ struct BotLiveActivityWidget: Widget {
         switch status {
         case "idle": return "Idle"
         case "working": return "Working"
-        case "waiting_input": return "Needs input"
+        case "waiting_input", "needs_input": return "Needs input"
         case "waiting_approval": return "Needs approval"
         case "blocked": return "Blocked"
         case "offline": return "Offline"
@@ -136,7 +139,7 @@ struct BotLiveActivityWidget: Widget {
         switch status {
         case "working": return .blue
         case "completed", "idle": return .green
-        case "waiting_input", "waiting_approval", "blocked", "degraded": return .orange
+        case "waiting_input", "needs_input", "waiting_approval", "blocked", "degraded": return .orange
         case "failed": return .red
         case "offline": return .gray
         default: return .gray
@@ -146,7 +149,7 @@ struct BotLiveActivityWidget: Widget {
     fileprivate static func statusIconName(_ status: String) -> String {
         switch status {
         case "working": return "cpu"
-        case "waiting_input": return "text.bubble"
+        case "waiting_input", "needs_input": return "text.bubble"
         case "waiting_approval": return "hand.raised"
         case "blocked": return "exclamationmark.triangle"
         case "failed": return "xmark.octagon"
@@ -177,7 +180,7 @@ private struct LockScreenView: View {
                     Text(context.state.liveLabel)
                         .font(.system(.subheadline, design: .monospaced))
                         .foregroundColor(Color("TextPrimary"))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     LiveRunAsk(state: context.state, onDark: false)
                 } else if context.state.question?.isEmpty == false {
                     if let displayName = context.state.displayName, !displayName.isEmpty {
@@ -315,7 +318,7 @@ private struct LiveRunAsk: View {
                     }
                     .buttonStyle(.bordered)
                 }
-            } else if state.liveState == "working" || state.liveState == "away" {
+            } else if state.appNeedsTitle == nil, state.liveState == "working" || state.liveState == "away" {
                 Text(state.liveLabel)
                     .font(.caption)
                     .foregroundColor(onDark ? .white.opacity(0.8) : Color("TextSecondary"))

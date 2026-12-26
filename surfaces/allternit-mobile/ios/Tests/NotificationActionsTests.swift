@@ -186,6 +186,18 @@ final class NotificationActionsTests: XCTestCase {
         XCTAssertNil(NotificationActions.aciOperation(category: "ACI_APPROVAL", action: .approve, data: [:]))
     }
 
+    func testAnAskIdSendsDoneForThatAsk() {
+        let data: [String: Any] = ["ask_id": "ask_1", "run_id": "run_1", "computer_id": "cmp_1"]
+        for category in ["ACI_HUMAN", "ACI_HUMAN_ASK"] {
+            XCTAssertEqual(NotificationActions.aciOperation(category: category, action: .continueRun, data: data),
+                           .askDone(computerId: "cmp_1", askId: "ask_1"))
+            XCTAssertEqual(NotificationActions.aciOperation(category: category, action: .stop, data: data), .stop(runId: "run_1"))
+        }
+        let ask = NotificationCategories.all().first { $0.identifier == "ACI_HUMAN_ASK" }
+        XCTAssertEqual(ask?.actions.first?.title, "Click when done")
+        XCTAssertTrue(ask?.actions.first?.options.contains(.authenticationRequired) ?? false)
+    }
+
     func testMCPEventCategoriesAndActions() {
         let byId = Dictionary(uniqueKeysWithValues: NotificationCategories.all().map { ($0.identifier, $0) })
         XCTAssertEqual(byId["MCP_EVENT"]?.actions.map(\.identifier), ["OPEN"])

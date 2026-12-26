@@ -46,6 +46,10 @@ final class ACIAgentRunViewModel: ObservableObject {
     @Published private(set) var agentAction: ACIAgentAction? = nil
     /// Set when the run is waiting on the owner; drives ACIRunGateSheet.
     @Published var gate: ACIRunGate? = nil
+    /// The open ask that names one app, kept while its sheet is swiped away.
+    @Published private(set) var ask: ACIHumanRequest? = nil
+    /// The newest input still on its way, so taps and text arrive in order.
+    private var inputTail: Task<Void, Never>?
 
     let goal: String
     /// The computer whose toolset events are followed; nil = the active computer.
@@ -156,7 +160,10 @@ final class ACIAgentRunViewModel: ObservableObject {
             self.resolvedComputerId = computer
             while !Task.isCancelled {
                 do {
-                    for try await event in self.client.computerEvents(computerId: computer, runtimeId: self.computerId) {
+                    let events = self.client.computerEvents(computerId: computer, runtimeId: self.computerId)
+                    // A screen opened late, or back from a drop, still gets the card.
+                    await self.syncAsk()
+                    for try await event in events {
                         self.apply(computerEvent: event)
                     }
                 } catch is CancellationError {
@@ -194,9 +201,17 @@ final class ACIAgentRunViewModel: ObservableObject {
             gate = .approval(request)
         case .humanRequested(let request):
             guard isThisRun(request.runId) else { return }
+            ask = request.askId == nil ? nil : request
             gate = .needsYou(request)
-        case .humanResumed(let id):
+        case .humanWindowChanged(let id, let askId, let phase):
+            guard isThisRun(id), var current = ask, current.askId == askId else { return }
+            current.phase = phase
+            ask = current
+            if case .needsYou = gate { gate = .needsYou(current) }
+        case .humanResumed(let id, let askId):
             guard isThisRun(id) else { return }
+            if let askId { closeAsk(askId); return }
+            ask = nil
             if case .needsYou = gate { gate = nil }
         case .blockDetected(let block):
             guard isThisRun(block.runId) else { return }
@@ -209,6 +224,91 @@ final class ACIAgentRunViewModel: ObservableObject {
             displayRunId = id ?? runId
             startFrames()
         }
+    }
+
+    // MARK: Needs you, one app
+
+    /// Reads the open ask. An older server (404) or a drop changes nothing.
+    func syncAsk() async {
+        guard let computer = resolvedComputerId ?? computerId else { return }
+        do {
+            let open = try await client.openHumanAsk(computerId: computer, runtimeId: computerId)
+            guard !Task.isCancelled else { return }
+            if let open, isThisRun(open.runId) {
+                // Already showing (or swiped away by the person): leave it.
+                if ask?.askId != open.request.askId { gate = .needsYou(open.request) }
+                ask = open.request
+            } else if open == nil, let askId = ask?.askId {
+                closeAsk(askId)
+            }
+        } catch {}
+    }
+
+    private func closeAsk(_ askId: String) {
+        guard ask?.askId == askId else { return }
+        ask = nil
+        if case .needsYou = gate { gate = nil }
+    }
+
+    func showAsk() {
+        if let ask { gate = .needsYou(ask) }
+    }
+
+    /// The next picture. nil = unchanged, or the ask is over (it then closes).
+    func askPicture(askId: String, after: String?) async throws -> ACIAskPicture? {
+        guard let computer = resolvedComputerId ?? computerId else { throw APIError.invalidResponse }
+        do {
+            return try await client.humanAskPicture(computerId: computer, askId: askId, after: after, runtimeId: computerId)
+        } catch {
+            // 409: the ask closed, or its app is gone. The open ask says which.
+            if case APIError.httpError(409, _) = error { await syncAsk() }
+            if ask?.askId != askId { return nil }
+            throw error
+        }
+    }
+
+    /// Returns the line to show when the input did not arrive.
+    func askSend(askId: String, input: ACIAskInput) async -> String? {
+        let missed = "That didn't reach \(ask?.appName ?? "the app"). Try again."
+        guard let computer = resolvedComputerId ?? computerId else { return missed }
+        let client = self.client, runtime = computerId
+        let previous = inputTail
+        let request = Task { () -> String? in
+            await previous?.value
+            do {
+                try await client.humanAskInput(computerId: computer, askId: askId, input: input, runtimeId: runtime)
+                return nil
+            } catch APIError.httpError(423, _) {
+                // computer_controlled_elsewhere
+                return "Someone else is using this computer."
+            } catch {
+                return missed
+            }
+        }
+        inputTail = Task { _ = await request.value }
+        return await request.value
+    }
+
+    /// "Click when done" / "Stop". Returns the line to show when it failed;
+    /// the card stays so it can be tried again.
+    func askAnswer(askId: String, stop stopRun: Bool) async -> String? {
+        guard let computer = resolvedComputerId ?? computerId else { return "Couldn't reach your computer. Try again." }
+        do {
+            try await client.answerHumanAsk(computerId: computer, askId: askId,
+                                            action: stopRun ? "stop" : "done", runtimeId: computerId)
+        } catch {
+            if case APIError.httpError(let status, _) = error {
+                if status == 403 { return "Only you can do this. Sign in again, then retry." }
+                if status == 409 {
+                    await syncAsk()
+                    if ask?.askId != askId { return nil }
+                }
+            }
+            return "That didn't go through. Try again."
+        }
+        closeAsk(askId)
+        if stopRun { stop() }
+        return nil
     }
 
     // MARK: Gate answers
@@ -320,6 +420,7 @@ final class ACIAgentRunViewModel: ObservableObject {
         attachRunId = newRun
         runId = newRun
         gate = nil
+        ask = nil
         guideExpiry?.cancel()
         agentAction = nil
         screenshot = nil
@@ -528,6 +629,7 @@ struct ACIAgentRunView: View {
     let onExit: () -> Void
 
     @StateObject private var viewModel: ACIAgentRunViewModel
+    @Environment(\.scenePhase) private var scenePhase
 
     private let theme = ModeTheme(mode: .browser)
 
@@ -550,6 +652,9 @@ struct ACIAgentRunView: View {
         .background(Color("BgPrimary"))
         .onAppear { viewModel.start() }
         .onDisappear { viewModel.leave() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await viewModel.syncAsk() } }
+        }
         .sheet(item: $viewModel.gate) { gate in
             ACIRunGateSheet(
                 gate: gate,
@@ -559,7 +664,11 @@ struct ACIAgentRunView: View {
                 onContinue: { viewModel.continueGate() },
                 onStop: { viewModel.stopFromGate() },
                 onRerun: { viewModel.rerun(on: $0) },
-                onSecret: { viewModel.submitSecret($0, saveAs: $1) }
+                onSecret: { viewModel.submitSecret($0, saveAs: $1) },
+                askActions: ACIAskActions(
+                    picture: { try await viewModel.askPicture(askId: $0, after: $1) },
+                    send: { await viewModel.askSend(askId: $0, input: $1) },
+                    answer: { await viewModel.askAnswer(askId: $0, stop: $1) })
             )
         }
     }
@@ -1085,6 +1194,18 @@ struct ACIAgentRunView: View {
             }
 
             Spacer()
+
+            if let ask = viewModel.ask, viewModel.gate == nil {
+                Button(action: { viewModel.showAsk() }) {
+                    Text(ask.title(botName: viewModel.botName))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(Color("BgPrimary"))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(PolishTokens.ink))
+                }
+                .buttonStyle(.plain)
+            }
 
             if viewModel.isActive {
                 Button(action: { viewModel.stop() }) {
