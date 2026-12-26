@@ -239,7 +239,7 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 - Allternit's own shortcuts trust nothing in their input except `request_id`: any web page or app can open a `shortcuts://` link. The action and params stay in the app, which hands them out once, to the named shortcut, before the timeout. An empty answer stops the shortcut.
 - Missing shortcut → `needs_you` `shortcut_missing` with an add button. Lost contact after dispatch of a non-read action → `result_unknown`.
 
-**Replay.** `teach` runs only in the Desktop window, through a replay job, whether or not a recorded step is marked unsafe. With Desktop closed the step is `waiting` `desktop_closed`, "Open Allternit Desktop"; no bot replays it instead. A skill's "run unsafe steps without asking" setting is ignored: an unsafe step raises an approval (`kind: "app"`, `connectorId: "replay"`). `phone_skill` uses the phone skill replay. Every replay writes a step log and `receiptHash`.
+**Replay.** `teach` runs only in the Desktop window, through a replay job, whether or not a recorded step is marked unsafe. With Desktop closed the step is `waiting` `desktop_closed`, "Open Allternit Desktop"; no bot replays it instead. A skill's "run unsafe steps without asking" setting is ignored: an unsafe step raises an approval (`kind: "app"`, `connectorId: "replay"`). `phone_skill` uses the phone skill replay. Every replay writes a step log and `receiptHash`. A replay that stops part way names the unsafe steps that are done or may be done in `error.message`, and for `result_unknown` also in `needsYou.message`. After an unsafe step it is never tried again by itself.
 
 ## 6. Approvals
 
@@ -263,7 +263,7 @@ Returned in full by the detail route only; nothing on a review screen is ever cu
 
 - text: `{type:"text", from, numberId|phoneId, to|chatId, body}`
 - call: `{type:"call", botId, numberId, to, purpose, maxMinutes, tries}`
-- app (email, post, other writes, iPhone, replay): `{type:"app", connectorId, tool, args, account?}`. `account` is `{id, name}` of the connected account it works for, left out when the app has none. Another default account after the yes means `approval_changed`: nothing goes out.
+- app (email, post, other writes, iPhone, replay): `{type:"app", connectorId, tool, args, account?}`. `account` is `{id, name}` of the connected account it works for, left out when the app has none. Another default account after the yes means `approval_changed`: nothing goes out. An iPhone action or shortcut also holds `phone: {id, name}`: the iPhone paired last, connected or not. It is hashed. Another iPhone never acts instead: one that is away is waited for (`phone_offline`), and pairing another after the question gives `approval_changed`.
 
 Every `recipients[].address` and the full `body`, `subject` or `args` MUST be on screen (scrolling is fine, "and 2 more" is not).
 

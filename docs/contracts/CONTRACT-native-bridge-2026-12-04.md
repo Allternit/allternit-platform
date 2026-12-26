@@ -169,6 +169,8 @@ How the runtime reads a send answer:
 - `error`: `failed`.
 - `confirmed_sent` without `found_outgoing`: `submitted_to_os`.
 
+**Account (added 2026-12-25).** On Android the helper holds the control socket and the Allternit app texts, each with its own sign-in. allternit-api puts `account_id`, the account of the socket, into every `device.messages.*` call to an Android phone, replacing any that a caller sent. The Allternit app refuses a call whose `account_id` is missing or isn't the account signed in there: `other_account`, and nothing goes out. Signed out, it answers `device_access_off`. A job that is already written down still gets its first answer. Calls to an iPhone are unchanged. allternit-api ships with or before the Android app that checks this.
+
 ## 5. Routes
 
 ### 5.1 Runtime, `/api/v1/phone-messages/` (owner's token)
