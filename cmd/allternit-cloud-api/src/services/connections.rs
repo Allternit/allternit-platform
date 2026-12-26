@@ -289,6 +289,7 @@ pub fn key_page(id: &str) -> &'static str {
 /// A saved inference key, masked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedKey {
+    pub free_version: Option<String>,
     pub provider: String,
     pub masked: String,
     pub active: bool,
@@ -475,6 +476,15 @@ pub fn build_rows(facts: &Facts, aliases_for: &dyn Fn(&str) -> Vec<String>) -> V
         let mut row = Row::new(id, "brains", "server");
         row.saved = Some("account");
         match facts.keys.iter().find(|key| key.provider == provider) {
+            Some(key) if key.free_version.is_some() => {
+                let review = crate::services::zero_cost::registry::free_review(provider);
+                if review.as_ref().map(|r| &r.version) != key.free_version.as_ref() {
+                    return row.unavailable("Free access needs review.", "free_review", &[]);
+                }
+                row.models = vec![format!("free-key/{provider}")];
+                row.person_only = true;
+                row.on(format!("Your free key · {}", key.masked))
+            }
             Some(key) if key.active => {
                 // Catalog aliases where the router has them (OpenRouter and the
                 // other hosts); otherwise the vendor's own list as
@@ -762,6 +772,7 @@ pub async fn load_facts(
 pub fn saved_keys(list: Vec<crate::services::InferenceKeyInfo>) -> Vec<SavedKey> {
     list.into_iter()
         .map(|key| SavedKey {
+            free_version: key.status.strip_prefix("free_only:").map(str::to_owned),
             active: key.status == "active",
             provider: key.provider_id,
             masked: key.masked,
@@ -859,9 +870,9 @@ mod tests {
     fn keys_show_masked_and_gemini_follows_the_google_key() {
         let mut facts = facts();
         facts.keys = vec![
-            SavedKey { provider: "google".into(), masked: "AIz…9xQ1".into(), active: true, models: vec!["gemini-2.5-pro".into()] },
-            SavedKey { provider: "groq".into(), masked: "gsk…0000".into(), active: false, models: Vec::new() },
-            SavedKey { provider: "openrouter".into(), masked: "sk-…beef".into(), active: true, models: Vec::new() },
+            SavedKey { free_version: None, provider: "google".into(), masked: "AIz…9xQ1".into(), active: true, models: vec!["gemini-2.5-pro".into()] },
+            SavedKey { free_version: None, provider: "groq".into(), masked: "gsk…0000".into(), active: false, models: Vec::new() },
+            SavedKey { free_version: None, provider: "openrouter".into(), masked: "sk-…beef".into(), active: true, models: Vec::new() },
         ];
         let rows = build_rows(&facts, &|provider| {
             if provider == "openrouter" { vec!["claude-sonnet-5.5".to_string()] } else { Vec::new() }

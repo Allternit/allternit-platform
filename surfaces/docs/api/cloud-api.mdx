@@ -30,10 +30,10 @@ First-party device pairing binds a desktop or VPS runtime to a human account wit
 | GET | `/api/v1/runtime-pairings/code/:code` | Clerk / device | Inspect a pairing by user code. |
 | POST | `/api/v1/runtime-pairings/code/:code/approve` | Clerk / device | Approve a pairing request. |
 | POST | `/api/v1/runtime-pairings/code/:code/deny` | Clerk / device | Deny a pairing request. |
-| GET | `/api/v1/runtime-devices` | Clerk / device | List paired runtimes. |
+| GET | `/api/v1/runtime-devices` | Clerk / device | List paired runtimes with version and nullable `versionReportedAt`. |
 | POST | `/api/v1/runtime-devices/verify-token` | Device token | Introspect a device token. |
 | DELETE | `/api/v1/runtime-devices/:id` | Clerk | Revoke a runtime. |
-| POST | `/api/v1/runtime-devices/:id/heartbeat` | Device token | Runtime heartbeat. |
+| POST | `/api/v1/runtime-devices/:id/heartbeat` | Device token | Runtime heartbeat with optional [version report](/dev/computer-pairing#runtime-version-reports). |
 | POST | `/api/v1/runtime-devices/:id/rotate` | Device token | Rotate device credential. |
 | POST | `/api/v1/runtime-devices/:id/revoke-self` | Device token | Self-revoke a runtime. |
 

@@ -1,6 +1,6 @@
 # Maintainer: Allternit Technologies <team@allternit.io>
 pkgname=gizzi-code
-pkgver=2.28.1
+pkgver=2.32.2
 pkgrel=1
 pkgdesc="AI-powered terminal interface for the Allternit ecosystem"
 arch=('x86_64' 'aarch64')
@@ -11,8 +11,8 @@ depends=('ripgrep')  # Glob/Grep use rg on PATH (not statically linked)
 # Arch uses x86_64/aarch64; published assets use x64/arm64.
 source_x86_64=("https://github.com/Allternit/allternit-platform/releases/download/gizzi-code/v${pkgver}/gizzi-code-v${pkgver}-linux-x64.tar.gz")
 source_aarch64=("https://github.com/Allternit/allternit-platform/releases/download/gizzi-code/v${pkgver}/gizzi-code-v${pkgver}-linux-arm64.tar.gz")
-sha256sums_x86_64=('bcbf6e6de94415ed6878c8b5f2916ab1e208513ea85e097e2bbcc938b1d761b3')
-sha256sums_aarch64=('afb19a286905014a6cd788842078179c6834a06456865d9b00a65a6850854468')
+sha256sums_x86_64=('001d4af10b67ed774f9cf311677f8a8b1cf82abcadd45947b3673454bedf51e0')
+sha256sums_aarch64=('782140acb3722cf3cdcf77bec7249506e839e6230ef36719e53b8120433ed083')
 
 package() {
   install -Dm755 gizzi-code "$pkgdir/usr/bin/gizzi-code"

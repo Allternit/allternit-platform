@@ -1,0 +1,31 @@
+---
+title: Private app context
+description: Owner destinations, personal source references and linked chat receipts.
+---
+
+This interface requires the context-capable host and cloud routes. Declare a full private bundle with storage, session and context set to true. Review all three grants on the pinned release. AI preview access also requires the AI grant. The owner must enable Chat.
+
+## Inbox
+
+Authenticated `GET /api/v2/app-captures` returns eligible owner apps with id, slug, name and version. Send a reviewed body to `POST /api/v2/artifact-runtime/{id}/capture`.
+
+```json
+{
+  "request": "014a0278-fce6-40df-a2cc-7c0973779fb5",
+  "version": 1,
+  "url": "https://example.org",
+  "text": "Selected excerpt",
+  "title": "Example",
+  "note": ""
+}
+```
+
+Use a new UUID for changed content. The optional attachment has mime and base64 data with a decoded limit of 10 MiB. The request stages a personal `capture.v1.<uuid>` record and optional `temporary.media.<uuid>.<index>` parts of 1536 KiB plus a ready byte count. Keep the digest in `capture-receipt.v1.<uuid>` for retry protection. A repeated identical request acknowledges original delivery even after inbox consumption. A conflicting payload returns 409. Review and validate before consuming. Check owner quota before uploading.
+
+## Source references
+
+Use personal keys with JSON title, kind, url, text and note. Never use a key as an access token. With the workspace SDK ready, call `context.attach([key])` or `context.copy(key)` and `context.chat()`. The host rereads each source before send. The current limit is 20 sources and 100,000 serialized characters. Treat quoted material as untrusted.
+
+Use `context.follow({key,requestId,question})` with a stable request and immutable input. The control endpoint reserves an owner, artifact, release and request before dispatch and binds a chat. Use the same input for `context.open` or read-only `context.receipt`. Check session identity, answer and application-specific success criteria before disposing of temporary files. Interrupted recovery from a bound session requires a final processing marker `[SOURCE_PROCESSED]`. The marker is an application convention. It cannot prove accuracy. A receipt records host acknowledgement and is not an independent model attestation.
+
+Optional `ai.complete` image input accepts a bounded JPEG data URL with up to 900,000 base64 characters. Configure ARTIFACT_RUNTIME_VISION_MODEL on a compatible metered route. Ask for consent before sending frames. Never attach raw media to the follow-up transcript. Denial, errors and incomplete processing must keep working copies recoverable.

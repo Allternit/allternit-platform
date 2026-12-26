@@ -25,6 +25,20 @@ enum OutboxStore {
         var uploadedURL: String?
     }
 
+    struct AppTarget: Codable, Sendable, Equatable, Identifiable {
+        let id: String
+        let name: String
+        let version: Int
+    }
+
+    static var targets: [AppTarget] {
+        get {
+            guard let raw = AppGroup.defaults?.data(forKey: "share.accountApps") else { return [] }
+            return (try? JSONDecoder().decode([AppTarget].self, from: raw)) ?? []
+        }
+        set { AppGroup.defaults?.set(try? JSONEncoder().encode(newValue), forKey: "share.accountApps") }
+    }
+
     struct Item: Codable, Sendable, Equatable, Identifiable {
         var id: String
         var createdAt: Date
@@ -40,6 +54,7 @@ enum OutboxStore {
         /// True for "Add delivery order": the app uploads each image to the delivery
         /// workspace as an intake draft (never to a bot). Absent on older items.
         var delivery: Bool? = nil
+        var appTarget: AppTarget? = nil
     }
 
     private enum Key {
@@ -106,6 +121,7 @@ enum OutboxStore {
 
     /// Sign-out: drop every item and file.
     static func clearAll() {
+        targets = []
         guard let root else { return }
         try? FileManager.default.removeItem(at: root)
         AppGroup.defaults?.removeObject(forKey: Key.providers)

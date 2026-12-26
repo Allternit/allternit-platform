@@ -53,6 +53,9 @@ import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.allternit.core.api.launchDeleteBound as launch
 
 // The connect sheets setup opens from a connect-kit row (iOS ConnectSheetView): an API key,
@@ -122,6 +125,7 @@ private fun KeysSheet(only: String?, store: ConnectionsStore, onConnected: (Stri
     val providers = only?.let { listOfNotNull(ConnectionsCatalog.keyProvider(it)) } ?: ConnectionsCatalog.keyProviders
     var expanded by remember { mutableStateOf(only) }
     SheetTitle(if (only == null) "An API key" else "${providers.firstOrNull()?.name ?: "API"} key")
+    if (only == null) FreeKeyPanel(onConnected)
     // Real state only: one provider's own row, or "any row" when the sheet lists them all.
     val rows = providers.map { store.row(it.id).state }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -529,3 +533,95 @@ internal fun SetupQuietButton(text: String, modifier: Modifier = Modifier, onCli
     ) { Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.ink, maxLines = 1) }
 }
 
+
+@Composable
+private fun FreeKeyPanel(onConnected: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val uri = LocalUriHandler.current
+    var opened by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var rows by remember { mutableStateOf<List<JsonElement>>(emptyList()) }
+    var selected by remember { mutableStateOf<JsonElement?>(null) }
+    var accepted by remember { mutableStateOf(false) }
+    var secret by remember { mutableStateOf("") }
+    var checked by remember { mutableStateOf<JsonElement?>(null) }
+
+    fun clear() {
+        selected = null
+        secret = ""
+        checked = null
+        accepted = false
+        error = null
+    }
+    fun runStep(method: String) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val p = selected
+                val payload = if (p == null) null else buildJsonObject {
+                    put("provider_id", p["provider_id"].str())
+                    put("revision", p["revision"].str())
+                    put("api_key", secret.trim())
+                    put("accepted", accepted)
+                    if (method == "PUT") {
+                        put("proof", checked["proof"].str())
+                        put("replace", p["masked"].str() != null)
+                    }
+                }
+                val response = SetupHttp.cloud(method, "api/v1/inference/free-keys", payload)
+                when (method) {
+                    "GET" -> rows = response["providers"].arr()
+                    "POST" -> checked = response
+                    "PUT" -> {
+                        clear()
+                        opened = false
+                        onConnected(p["provider_id"].str() + "-key")
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                secret = ""
+                checked = null
+                error = (e as? SetupError)?.message ?: "Free keys unavailable. Try again."
+            } finally { busy = false }
+        }
+    }
+    if (!opened) {
+        SetupGhostButton("Set up a free key") { opened = true; rows = emptyList(); runStep("GET") }
+        return
+    }
+    SheetNote("Your free key · No paid fallback. Confirm every provider change.")
+    if (busy) SheetNote("Checking…")
+    error?.let { SheetNote(it) }
+    val p = selected
+    if (p == null && !busy) {
+        if (rows.isEmpty()) SetupGhostButton("Retry provider list") { runStep("GET") }
+        rows.forEach { row ->
+            SetupGhostButton(row["name"].str().orEmpty()) { selected = row }
+        }
+    } else if (p != null) {
+        SheetNote(p["name"].str().orEmpty() + " · " + p["disclosure"].str().orEmpty())
+        if (p["enabled"].bool() != true) SheetNote(p["restriction"].str().orEmpty())
+        else if (!accepted) SetupGhostButton("I’m 18+, eligible and agree to share chats") { accepted = true }
+        else if (!busy) {
+            if (checked == null) {
+                SetupGhostButton("Open key page") { p["key_url"].str()?.let { uri.openUri(it) } }
+                androidx.compose.material3.OutlinedTextField(value = secret, onValueChange = { secret = it },
+                    singleLine = true, label = { Text("Paste your key") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                SheetNote("A short test uses no chat history and may count toward your limit.")
+                SetupPrimaryButton("Test key", enabled = secret.isNotBlank()) { runStep("POST") }
+            } else {
+                SheetNote("Verified " + checked["masked"].str() + " · Requests left: " +
+                    (checked["limits"]["remaining"].num()?.toLong()?.toString() ?: "unavailable"))
+                SetupGhostButton("Check provider limits") { p["dashboard"].str()?.let { uri.openUri(it) } }
+                SheetNote("Encrypted in your account. Replacement affects this provider on all devices.")
+                SetupPrimaryButton(p["masked"].str()?.let { "Replace $it" } ?: "Save free key") { runStep("PUT") }
+            }
+        }
+    }
+    if (!busy) SetupQuietButton("Cancel free key setup") { clear(); opened = false }
+}

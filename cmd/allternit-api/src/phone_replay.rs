@@ -1282,7 +1282,7 @@ async fn tool_route(
 ) -> Response {
     let raw = body.name.trim();
     let name = if raw.starts_with("phone.") { raw.to_string() } else { format!("phone.{raw}") };
-    let known = ["devices", "screenshot", "tap", "type", "read_ui", "screen_text", "find_and_tap", "swipe", "home", "back", "key", "open_app", "sms.send", "sms.read", "call.dial",
+    let known = ["devices", "screenshot", "tap", "type", "read_ui", "screen_text", "find_and_tap", "swipe", "home", "back", "key", "open_app", "sms.send", "sms.key", "sms.read", "call.dial",
         // iPhone app phones (`app:<id>`): the in-app browser. Desktop main sends
         // these to `phone_app`'s rpc route for the phone's control socket.
         "web.open", "web.snapshot", "web.click", "web.type", "web.scroll", "web.back", "web.wait"];
@@ -1293,7 +1293,11 @@ async fn tool_route(
         return bad(StatusCode::SERVICE_UNAVAILABLE, "Allternit Desktop's phone gateway isn't running on this computer");
     }
     let mut args = body.arguments;
-    args.retain(|k, _| !k.starts_with('_'));
+    // Cloud translates hold_id to _hold. Only the guard can consume it.
+    // Never forward caller-supplied passes, source, or run metadata.
+    args.retain(|k, v| !k.starts_with('_') || (name == "phone.sms.send" && k == "_hold"
+        && v.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128
+            && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-:.".contains(&c)))));
     if serial != "-" && serial != "default" {
         args.insert("serial".into(), json!(serial));
     }

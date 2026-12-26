@@ -1254,6 +1254,7 @@ mod tests {
             reason,
             balance_usd: balance.unwrap_or(0.0).max(0.0),
             byok_providers: Vec::new(),
+        free: serde_json::Value::Null,
         }
     }
 

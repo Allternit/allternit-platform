@@ -9,6 +9,7 @@
  * gets the plain refusal. Tools and the agent system prompt are never sent.
  */
 import { randomUUID } from 'crypto'
+import { confirmFreeKey } from './freeKeyConfirmation.js'
 import { personTurn } from '@/runtime/providers/person-plan/turn'
 import { refusal } from '@/runtime/providers/person-plan/rules'
 import type { ChatMessage } from '@/runtime/providers/person-plan/stream'
@@ -80,7 +81,7 @@ export async function* queryPersonPlanWithStreaming({
   let text = ''
   let started = false
   let usage = { input_tokens: 0, output_tokens: 0 }
-  for await (const ev of personTurn({ providerID, modelID, messages: history, signal })) {
+  for await (const ev of personTurn({ providerID, modelID, messages: history, signal, confirmFreeKey })) {
     if (ev.type === 'delta') {
       if (!started) {
         started = true

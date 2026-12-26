@@ -113,3 +113,23 @@ with status `402`. Warnings come at 24 hours and 2 hours of runway. The computer
 | `ALLTERNIT_CREDIT_COMPUTERS` | `0`, `1` | Turns the credits path on. Default off. |
 
 Prices, the minimum start, retention and the warning emails are set by environment variables listed in [Compute providers](/operations/compute-providers#compute-gate-and-credit-computers).
+
+## Hosted execution target
+
+The routing extension adds `managed_cloud` and `cloud` to the owner response. The ordinary `computer` may still be a preferred desktop. An explicit cloud action uses the independent `cloud` target. Older releases may omit these fields.
+
+```json
+{
+  "managed_cloud": false,
+  "cloud": {
+    "instance_id": "pi_example",
+    "tier": "paid",
+    "state": "ready",
+    "runtime_id": "rt_example"
+  }
+}
+```
+
+The cloud field is null when there is no candidate instance. The runtime ID is present only for ready, sleeping or waking targets. Other states include provisioning, registration_required, disconnected, stopped, suspended and unavailable. A managed owner with no target cannot select another machine through the account relay.
+
+Runtime presence and runtime devices mark the designated row with `accountCloud`. Presence also supplies `canWake` for a disconnected sleeping or waking target. The relay still checks live remote-start permission. A status read never provisions or wakes a computer. See [Managed production computers](/operations/managed-cloud-computers).

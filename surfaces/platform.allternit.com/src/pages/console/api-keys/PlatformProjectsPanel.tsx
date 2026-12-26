@@ -280,6 +280,8 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["agents"]);
+  const [smsSerial, setSmsSerial] = useState<string | null>(null);
+  const invalidScope = smsSerial === null ? scopes.length === 0 : !/^link:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(smsSerial);
   const [accountId, setAccountId] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -341,7 +343,7 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
   }, [load]);
 
   const handleCreate = useCallback(async () => {
-    if (!name.trim() || scopes.length === 0 || !acceptTerms) return;
+    if (!name.trim() || invalidScope || !acceptTerms) return;
     const expiresAt = resolveExpiry(expiryChoice, customDate) ?? null;
     if (expiryChoice === "custom" && !expiresAt) {
       setError("Pick an expiry date.");
@@ -362,14 +364,15 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
     try {
       const key = await createProjectKey(project.id, {
         name: name.trim(),
-        scopes,
+        scopes: smsSerial === null ? scopes : [`sms:${smsSerial}`],
         accept_terms: acceptTerms,
-        ...(accountId.trim() ? { account_id: accountId.trim() } : {}),
+        ...(smsSerial === null && accountId.trim() ? { account_id: accountId.trim() } : {}),
         ...(expiresAt ? { expires_at: expiresAt } : {}),
         ...(ipAllowlistEnabled() && cidrs.length > 0 ? { allowed_cidrs: cidrs } : {}),
       });
       setCreated(key);
       setName("");
+      setSmsSerial(null);
       setScopes(["agents"]);
       setAccountId("");
       setCidrText("");
@@ -381,7 +384,7 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
     } finally {
       setCreating(false);
     }
-  }, [project.id, name, scopes, accountId, acceptTerms, expiryChoice, customDate, cidrText, policy, load]);
+  }, [project.id, name, scopes, smsSerial, invalidScope, accountId, acceptTerms, expiryChoice, customDate, cidrText, policy, load]);
 
   const handleRevoke = useCallback(
     async (keyId: string) => {
@@ -498,6 +501,17 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
                 Name
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Backend server" maxLength={80} className={INPUT_CLASS} />
               </label>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={smsSerial !== null} onChange={(e) => setSmsSerial(e.target.checked ? "" : null)} />
+                Send SMS only through one linked Android phone
+              </label>
+              {smsSerial !== null ? (
+                <label className="block text-[13px]">
+                  Phone serial from <code>gizzi phone list</code>
+                  <input className={INPUT_CLASS} value={smsSerial} onChange={(e) => setSmsSerial(e.target.value.trim())} placeholder="link:…" />
+                  <span className="block text-[12px] text-[var(--text-secondary)]">Every message needs your approval on Desktop. Use the SDK to encrypt it first.</span>
+                </label>
+              ) : <>
               <fieldset>
                 <legend className="text-[12px] font-medium text-[var(--text-secondary)]">Scopes</legend>
                 <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -535,6 +549,7 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
                   <input value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="acct_… — limits the key to one customer" className={INPUT_CLASS} />
                 </label>
               )}
+              </>}
               <ExpiryField choice={expiryChoice} customDate={customDate} onChoice={setExpiryChoice} onCustomDate={setCustomDate} policy={policy} />
               <CidrField value={cidrText} onChange={setCidrText} />
               <label className="flex items-start gap-2 text-[13px] text-[var(--text-primary)]">
@@ -550,7 +565,7 @@ function ProjectKeys({ project }: { project: PlatformProject }) {
                 Keys work for reading and setup right away. Billable requests need a card on file first:{" "}
                 <Link to={`/platform/billing?project=${encodeURIComponent(project.id)}`} className="font-semibold text-[var(--accent-primary)] hover:underline">add a payment method</Link>.
               </p>
-              <button type="button" className={PRIMARY_BUTTON_CLASS} disabled={!name.trim() || scopes.length === 0 || !acceptTerms || creating} onClick={() => void handleCreate()}>
+              <button type="button" className={PRIMARY_BUTTON_CLASS} disabled={!name.trim() || invalidScope || !acceptTerms || creating} onClick={() => void handleCreate()}>
                 {creating ? <CircleNotch size={14} className="animate-spin" aria-hidden /> : <Key size={14} aria-hidden />} Create key
               </button>
             </>

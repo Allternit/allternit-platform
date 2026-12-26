@@ -535,6 +535,18 @@ export type SendSessionMessageResponse = Event;
 
 export type InterruptSessionResponse = Session;
 
+export type ListSessionToolCallsQuery = {
+  status?: "running";
+};
+
+export type ListSessionToolCallsResponse = Array<Record<string, unknown>>;
+
+export type CancelSessionToolCallRequest = {
+  reason?: string;
+};
+
+export type CancelSessionToolCallResponse = Record<string, unknown>;
+
 export type ListSessionEventsQuery = {
   /**
    * Page size, 1 to 100 (default 20).

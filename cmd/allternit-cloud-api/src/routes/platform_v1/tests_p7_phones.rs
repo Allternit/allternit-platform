@@ -493,3 +493,30 @@ async fn phone_task_vision_is_validated_and_passed_through() {
     assert_eq!(s, StatusCode::ACCEPTED);
     assert!(c.desktop.calls.lock().unwrap().last().unwrap().2.get("vision").is_none());
 }
+
+#[tokio::test]
+async fn sms_key_is_bound_to_one_serial_and_sealed_send_only() {
+    let c = ctx().await;
+    let (p, _) = project(&c, "dev_sms_scope").await;
+    let serial = "link:12345678-1234-4321-8765-123456789abc";
+    let key = api_keys::create_project_key(&c.state.db, CreateProjectKeyInput {
+        user_id: p.owner_user_id.clone(),
+        organization_id: None,
+        project_id: p.id.clone(),
+        account_id: None,
+        env: ProjectEnv::parse(&p.env).unwrap(),
+        name: "sms".into(),
+        scopes: vec![format!("sms:{serial}")],
+    }).await.unwrap().token;
+    let path = format!("/v1/phones/{serial}/tool");
+    let body = json!({"name":"phone.sms.send","arguments":{"sealed":format!("a.b.c.{}.e","d".repeat(120))}});
+    let (s, _) = call(&c.app, "POST", "/v1/phones/other/tool", &key, Some(body.clone())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = call(&c.app, "POST", &path, &key, Some(json!({"name":"phone.sms.read"}))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = call(&c.app, "POST", &path, &key, Some(json!({"name":"phone.sms.send","arguments":{"text":"not sealed"}}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(c.desktop.calls.lock().unwrap().is_empty());
+    let (s, v) = call(&c.app, "POST", &path, &key, Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}

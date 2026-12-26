@@ -28,6 +28,7 @@ final class ShareOutboxDrainer {
         draining = true
         defer { draining = false }
 
+        async let appShares: Void = drainAppShares()
         // Record each bot's model provider for the share sheet's consent text
         // (the snapshot does not carry it). Best effort.
         var records: [String: AgentRecord] = [:]
@@ -43,7 +44,7 @@ final class ShareOutboxDrainer {
         await DeliveryIntakeDrain.drain(OutboxStore.pending())
         await DeliveryLocationService.shared.refresh()
 
-        for var item in OutboxStore.pending() where item.delivery != true {
+        for var item in OutboxStore.pending() where item.delivery != true && item.appTarget == nil {
             if await send(&item, records: records) {
                 OutboxStore.remove(item)
             } else {
@@ -51,6 +52,38 @@ final class ShareOutboxDrainer {
                 OutboxStore.save(item)
             }
         }
+        await appShares
+    }
+
+    private func drainAppShares() async {
+        struct Destinations: Decodable { let apps: [OutboxStore.AppTarget] }
+        guard let token = await ArtifactsV2Client.bearerToken() else { OutboxStore.targets = []; return }
+        let base = AppConfig.cloudAPIBaseURL.appendingPathComponent("api/v2")
+        var request = URLRequest(url: base.appendingPathComponent("app-captures"))
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 12
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { OutboxStore.targets = []; return }
+            let targets = try JSONDecoder().decode(Destinations.self, from: data).apps
+            OutboxStore.targets = targets
+            for item in OutboxStore.pending() {
+                guard let target = item.appTarget, targets.contains(target), item.files.count <= 1 else { continue }
+                var payload: [String: Any] = ["request": item.id, "version": target.version,
+                    "url": item.url ?? "", "text": item.text ?? "", "note": item.note ?? ""]
+                if let file = item.files.first {
+                    guard let path = OutboxStore.fileURL(file), let bytes = try? Data(contentsOf: path) else { continue }
+                    payload["attachment"] = ["mime": file.mediaType, "data": bytes.base64EncodedString()]
+                }
+                var post = request
+                post.url = base.appendingPathComponent("artifact-runtime").appendingPathComponent(target.id).appendingPathComponent("capture")
+                post.httpMethod = "POST"
+                post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                post.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                if let (_, reply) = try? await URLSession.shared.data(for: post),
+                   (reply as? HTTPURLResponse)?.statusCode == 200 { OutboxStore.remove(item) }
+            }
+        } catch { /* Preserve offline shares for the next foreground event. */ }
     }
 
     /// True once the message is accepted. Uploaded links are written back to

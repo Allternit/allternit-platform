@@ -337,3 +337,7 @@ Rules: one builder at a time; each wave = one stacked PR, train-ready at the end
 - Code mode (CodeModeView launchpad + CodeLaunchComposer): serif greeting, one line, Show usage; Terminal/Files/Computer move to the composer deck row (environment, folder, terminal) as iOS; prompt edge with model and status dot, coral `❯` monospace prompt, Return key (feature/code/CodeHome.kt, feature/shell/Composer.kt CodeLaunchComposer). built (#2719)
 - A:// wordmark: PixelWordmark/AProtocolMark/MatrixLogo moved to core:design; BotNameText port draws every "A://" as the pixel mark (bots, setup, ACI, drawer) (core/design/PixelWordmark.kt). built (#2719)
 - Icons: one Phosphor set from @phosphor-icons/react 2.1.10 (Desktop's family), every iOS SF Symbol mapped in core/design/ICONS.md, 97 hand-drawn module glyphs retired (core/design/res/drawable/ph_*.xml). built (#2719)
+
+### Native sign-in check · 2026-12-20
+
+Start the iPhone simulator and Android emulator on the signed-out screen. For debug Android, launch the shell MainActivity in com.allternit.app.ondevice. The on-device model harness shares the package. Use bash scripts/parity-shots.sh 00_native_sign_in to compare the options, email field and return to all options without submitting credentials or clearing state. Each run has a new output directory. The runner rejects flows that clear state unless PARITY_DISPOSABLE=1 is set for disposable devices. Both platforms must pass and produce matching screenshot names. Review the images separately before marking a row proved.

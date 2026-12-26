@@ -25,30 +25,45 @@ done
 
 case "$PLATFORM" in
   ios) APP_ID=com.allternit.mobile ;;
-  android) APP_ID=com.allternit.app ;;
+  android) APP_ID="${AUDIT_ANDROID_ID:-com.allternit.app.ondevice}" ;;
   *) echo "--platform must be ios or android" >&2; exit 2 ;;
 esac
 
 cd "$SCRIPT_DIR"
 if [ ${#FLOWS[@]} -eq 0 ]; then
-  FLOWS=($(ls -1 [0-9]*.yaml | sort))
+  # 00 begins on the existing signed-out screen and runs separately.
+  for file in [0-9]*.yaml; do
+    if [[ "$file" != 00_* ]]; then FLOWS+=("$file"); fi
+  done
 fi
 
 if [ "$PLATFORM" = ios ]; then
-  DEVICE_ARGS=(--udid "$UDID")
+  DEVICE_ARGS=(--device "$UDID")
 else
-  DEVICE_ARGS=()  # Maestro uses the running emulator/device; set ANDROID_SERIAL to pick one
+  if [ "$DRY" = 0 ]; then
+    . "$SCRIPT_DIR/../../scripts/native-audit-target.sh"
+    select_native_android
+    APP_ID="$AND_APP"
+    DEVICE_ARGS=(--device "$AND_SERIAL")
+  else
+    DEVICE_ARGS=(--device "${ANDROID_SERIAL:-auto}")
+  fi
 fi
 
 if [ "$DRY" = 1 ]; then
   for flow in "${FLOWS[@]}"; do
-    echo "APP_ID=$APP_ID $MAESTRO test ${DEVICE_ARGS[*]:-} -e APP_ID=$APP_ID $flow"
+    echo "APP_ID=$APP_ID $MAESTRO ${DEVICE_ARGS[*]:-} test -e APP_ID=$APP_ID $flow"
   done
   exit 0
 fi
 
-rm -rf "$SCREENS_DIR"
+if [ "${PARITY_DISPOSABLE:-}" != 1 ] && grep -Eq 'clearState:[[:space:]]*true' "${FLOWS[@]}"; then
+  echo 'Use PARITY_DISPOSABLE=1 only for disposable devices. These flows clear app data.' >&2
+  exit 2
+fi
 mkdir -p "$SCREENS_DIR"
+SCREENS_DIR="$(mktemp -d "$SCREENS_DIR/$PLATFORM.XXXXXX")"
+failed=0
 
 if [ "$PLATFORM" = ios ]; then
   echo "==> Building Allternit for simulator..."
@@ -79,19 +94,21 @@ for flow in "${FLOWS[@]}"; do
   echo ""
   echo "==> Running $name ($PLATFORM)..."
   set +e
-  "$MAESTRO" test ${DEVICE_ARGS[@]+"${DEVICE_ARGS[@]}"} -e APP_ID="$APP_ID" "$flow"
+  "$MAESTRO" "${DEVICE_ARGS[@]}" test --test-output-dir "$SCREENS_DIR/$name/raw" -e APP_ID="$APP_ID" "$flow"
   status=$?
   set -e
 
-  latest=$(find "$HOME/.maestro/tests" -maxdepth 2 -type d -name "$name" | sort | tail -1)
-  if [ -n "$latest" ]; then
-    mkdir -p "$SCREENS_DIR/$name"
-    find "$latest" -type f \( -name '*.png' -o -name '*.jpg' \) -exec cp {} "$SCREENS_DIR/$name/" \;
-    echo "    Screenshots copied to $SCREENS_DIR/$name"
+  if [ -d "$SCREENS_DIR/$name/raw" ]; then
+    find "$SCREENS_DIR/$name/raw" -type f -path '*/takeScreenshot/*.png' -exec cp {} "$SCREENS_DIR/$name/" \;
   fi
-
-  if [ $status -ne 0 ]; then echo "    FAILED $name (exit $status)"; else echo "    passed $name"; fi
+  if grep -q 'takeScreenshot:' "$flow" && ! compgen -G "$SCREENS_DIR/$name/*.png" >/dev/null; then
+    echo "    Missing screenshots for $name"
+    failed=1
+  fi
+  if [ $status -ne 0 ]; then failed=1; echo "    FAILED $name (exit $status)"; else echo "    passed $name"; fi
 done
 
 echo ""
 echo "==> Audit complete. Screenshots: $SCREENS_DIR"
+
+exit "$failed"

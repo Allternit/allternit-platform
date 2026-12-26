@@ -1748,6 +1748,8 @@ const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
         return () => { ipcRenderer.removeListener('os:passcode-request', listener); };
       },
       cancelPasscode: (id: string): void => { ipcRenderer.send('os:passcode-cancel', id); },
+      /** One `d2: ` console line (main refuses anything else). */
+      log: (line: string): void => { ipcRenderer.send('os:log', line); },
     }
   : null;
 

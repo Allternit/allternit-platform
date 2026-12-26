@@ -68,3 +68,19 @@ final class RuntimeChoicesTests: XCTestCase {
         XCTAssertNil(table.thinking(for: "gpt-6"))
     }
 }
+
+final class PairedVersionTests: XCTestCase {
+    func testOnlyLiveRecentVersionsAreCurrent() throws {
+        let stamp = "2026-12-21T05:00:00.123Z"
+        let now = try XCTUnwrap(DevicePairingView.parseDate(stamp))
+        func label(_ report: String?, _ online: Bool, _ age: TimeInterval) -> String {
+            DevicePairingView.versionText("1.1.36", reportedAt: report, online: online,
+                                          now: now.addingTimeInterval(age))
+        }
+        XCTAssertEqual(label(stamp, true, 45), "v1.1.36")
+        XCTAssertEqual(label(stamp, false, 45), "Last known v1.1.36")
+        XCTAssertEqual(label(stamp, true, 121), "Last known v1.1.36")
+        XCTAssertEqual(label(nil, true, 0), "Last known v1.1.36")
+        XCTAssertEqual(label("invalid", true, 0), "Last known v1.1.36")
+    }
+}

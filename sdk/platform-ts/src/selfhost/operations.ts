@@ -334,6 +334,28 @@ export class SessionsResource {
   interrupt(id: string, options?: RequestOptions): Promise<T.InterruptSessionResponse> {
     return this._client.request<T.InterruptSessionResponse>({ method: "POST", path: `/v1/sessions/${encodeURIComponent(id)}/interrupt`, options });
   }
+
+  /**
+   * List a session's running tool calls
+   *
+   * Proxies the engine's `GET /session/:id/tool-calls?status=running`. Only `running` is a valid `status`.
+   *
+   * `GET /v1/sessions/{id}/tool-calls`
+   */
+  listToolCalls(id: string, query?: T.ListSessionToolCallsQuery, options?: RequestOptions): Promise<T.ListSessionToolCallsResponse> {
+    return this._client.request<T.ListSessionToolCallsResponse>({ method: "GET", path: `/v1/sessions/${encodeURIComponent(id)}/tool-calls`, query: query, options });
+  }
+
+  /**
+   * Cancel one running tool call
+   *
+   * Proxies the engine's `POST /session/:id/tool-calls/:callID/cancel`. Same session access rules as interrupt. The engine's status passes through.
+   *
+   * `POST /v1/sessions/{id}/tool-calls/{call_id}/cancel`
+   */
+  cancelToolCall(id: string, callId: string, body?: T.CancelSessionToolCallRequest, options?: RequestOptions): Promise<T.CancelSessionToolCallResponse> {
+    return this._client.request<T.CancelSessionToolCallResponse>({ method: "POST", path: `/v1/sessions/${encodeURIComponent(id)}/tool-calls/${encodeURIComponent(callId)}/cancel`, body: body, options });
+  }
 }
 
 export class EventsResource {

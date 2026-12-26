@@ -13,6 +13,7 @@
  * no emergency numbers) are unit-tested with fakes and no phone.
  */
 
+import { PhoneSmsEnvelope } from './phone-sms-envelope.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { PhoneLinkHealth } from './phone-link-health.js';
 import { isDeviceTool, type AppOfficialState, type AppPhoneDevice, type AppRpcResult } from './phone-app-store.js';
@@ -133,6 +134,8 @@ export interface PhoneLinkBackend extends UsbPhoneBackend {
 
 /** A hold the runtime just made, for the owner's dialog on this computer (phone-service.ts holdDialog). */
 export interface PhoneHoldNotice {
+  /** Sealed SMS needs an affirmative click in this Desktop process. */
+  onDesktopApproval?: () => void;
   approvalId: string;
   inboxId: string;
   expiresAt: string;
@@ -1137,6 +1140,9 @@ const digitsOf = (n: string) => n.replace(/\D/g, '');
 // ── The runner ──────────────────────────────────────────────────────────────
 
 export class PhoneToolRunner {
+  private readonly smsEnvelope = new PhoneSmsEnvelope();
+  private readonly desktopSmsApprovals = new Map<string, number>();
+  private readonly submittedSms = new Map<string, number>();
   private readonly now: () => number;
   /** Each call's `_source`, keyed by its args: "api" means a Platform API key, which always asks before reading texts. */
   private readonly sources = new WeakMap<Record<string, unknown>, string>();
@@ -1183,7 +1189,23 @@ export class PhoneToolRunner {
   async call(name: string, args: unknown): Promise<ToolResult> {
     // Wire aliases for model providers that reject dots: device_calendar_list → device.calendar.list.
     name = deviceToolFromWire(name) ?? name;
-    const raw = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    let raw = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    if (name === 'phone.sms.key' || (name === 'phone.sms.send' && 'sealed' in raw)) {
+      const serial = raw.serial;
+      if (typeof serial !== 'string' || !serial.startsWith('link:') || !this.deps.links?.()?.canText?.(serial)) {
+        return fail('device_offline', 'Connect the linked Android phone first.');
+      }
+      try {
+        if (name === 'phone.sms.key') return {ok:true, publicKey:await this.smsEnvelope.publicKey()};
+        if (typeof raw.sealed !== 'string' || !this.deps.guard) throw Error('Invalid request');
+        const message = await this.smsEnvelope.open(serial, raw.sealed);
+        raw = {serial, ...message, _hold:raw._hold, _source:'api', _run_id:raw._run_id};
+      } catch {
+        return fail('invalid_args', 'Refresh the SMS public key on Desktop and seal the request again.');
+      }
+    } else if (name === 'phone.sms.send' && 'smsRequestId' in raw) {
+      return fail('invalid_args', 'Reserved SMS argument.');
+    }
     // `_run_id` / `_source` (set by allternit-api's replay and task loops) are for the run history only.
     const a = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')));
     const started = this.now();
@@ -1917,7 +1939,7 @@ export class PhoneToolRunner {
       // The same hold as every other sensitive action. The runtime ties the hold to the
       // recipient and text (or number) it reads from the args, which go as received.
       const tool = kind === 'sms' ? 'phone.sms.send' : 'phone.call.dial';
-      const label = kind === 'sms' ? `Text ${String(payload.to)}` : `Call ${String(payload.number)}`;
+      const label = kind === 'sms' ? (a.smsRequestId ? 'Review the sealed text on Desktop' : `Text ${String(payload.to)}`) : `Call ${String(payload.number)}`;
       const stop = await this.guardCheck(tool, serial, a, NO_LANES, { el: { class: tool, label, id: '' }, summary });
       if (stop) return stop;
     } else {
@@ -1951,8 +1973,15 @@ export class PhoneToolRunner {
       return fail('invalid_args', 'Could not tell which SIM to send from; pass subscription_id from phone.devices.');
     }
 
-    const blocked = await this.gated('sms', serial, SMS_LIMITS, `Send a text to ${to}:\n\n${a.text}`, { to, text: a.text, sub: sub ?? -1 }, a);
+    const requestId = typeof a.smsRequestId === 'string' ? a.smsRequestId : undefined;
+    for (const [id, until] of this.submittedSms) if (until < Date.now()) this.submittedSms.delete(id);
+    if (requestId && this.submittedSms.has(requestId)) return fail('invalid_args', 'This request was already attempted.');
+    const blocked = await this.gated('sms', serial, SMS_LIMITS, `Send a text to ${to}:\n\n${a.text}`, { to, text: a.text, sub: sub ?? -1, ...(requestId ? {requestId} : {}) }, a);
     if (blocked) return blocked;
+    if (requestId) {
+      if (this.submittedSms.has(requestId)) return fail('invalid_args', 'This request was already attempted.');
+      this.submittedSms.set(requestId, Date.now() + 31 * 60_000);
+    }
     if (send) return send(sub, to, a.text);
     if (sub === null) return fail('invalid_args', 'Could not tell which SIM to send from; pass subscription_id from phone.devices.');
 
@@ -2075,8 +2104,14 @@ export class PhoneToolRunner {
     }
     switch (answer.decision) {
       case 'allow':
+        if (name === 'phone.sms.send' && this.sources.get(a) === 'api') {
+          const expiry = holdId && this.desktopSmsApprovals.get(holdId);
+          if (!holdId || answer.holdId !== holdId || !expiry || expiry < Date.now()) return fail('approval_denied', 'Approve this text on Desktop.');
+          this.desktopSmsApprovals.delete(holdId);
+        }
         return null;
       case 'hold': {
+        const approvedId = answer.approvalId;
         const notice: PhoneHoldNotice = {
           approvalId: answer.approvalId,
           inboxId: answer.inboxId,
@@ -2087,6 +2122,10 @@ export class PhoneToolRunner {
           phoneName: await this.phoneName(serial),
           ...(app ? { app } : {}),
           summary: comms?.summary ?? actionText(name, a, body.el),
+          ...(name === 'phone.sms.send' && this.sources.get(a) === 'api' ? {onDesktopApproval: () => {
+            for (const [id, expiry] of this.desktopSmsApprovals) if (expiry <= Date.now()) this.desktopSmsApprovals.delete(id);
+            this.desktopSmsApprovals.set(approvedId, Date.now() + 600_000);
+          }} : {}),
         };
         try {
           this.deps.onHold?.(notice);
@@ -2095,7 +2134,9 @@ export class PhoneToolRunner {
         }
         return fail(
           'approval_required',
-          `Waiting for the owner's approval (${answer.effect || 'sensitive action'}). They can approve it in Needs you or in the dialog on this computer. Once approved, call ${name} again with the same arguments plus "_hold": "${answer.approvalId}" within 10 minutes.`,
+          notice.onDesktopApproval
+            ? 'Review this text in the Desktop dialog. After approval, retry the same request with the returned approval ID.'
+            : `Waiting for the owner's approval (${answer.effect || 'sensitive action'}). They can approve it in Needs you or in the dialog on this computer. Once approved, call ${name} again with the same arguments plus "_hold": "${answer.approvalId}" within 10 minutes.`,
           { approvalId: answer.approvalId, inboxId: answer.inboxId, expiresAt: answer.expiresAt },
         );
       }

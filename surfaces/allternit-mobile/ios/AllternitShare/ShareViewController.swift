@@ -130,7 +130,35 @@ final class ShareModel: ObservableObject {
         }
     }
 
-    /// Saves the photos for the app to upload and turn into draft orders. Nothing is booked or texted.
+    let targets = AppGroupStore.signedIn && SharedAccess.readToken() != nil ? OutboxStore.targets : []
+
+    func share(to target: OutboxStore.AppTarget) {
+        phase = .saving
+        Task {
+            var item = OutboxStore.Item(id: UUID().uuidString.lowercased(), createdAt: Date(),
+                botId: "", botName: target.name, note: note, appTarget: target)
+            var queued = false
+            defer { if !queued { OutboxStore.remove(item) } }
+            do {
+                try await collect(into: &item)
+                let supported = ["image/jpeg", "image/png", "image/webp", "image/heic", "video/mp4",
+                    "video/quicktime", "video/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-m4a"]
+                guard item.files.count <= 1, item.files.allSatisfy({
+                    supported.contains($0.mediaType) && $0.size > 0 && $0.size <= 10 * 1024 * 1024
+                }), item.url?.contains("\n") != true else {
+                    phase = .failed("Share one link and at most one supported image, audio or video up to 10 MiB.")
+                    return
+                }
+                guard item.text != nil || item.url != nil || !item.files.isEmpty else { throw ShareError.empty }
+                guard OutboxStore.save(item) else { throw ShareError.storage }
+                queued = true
+                finish()
+            } catch {
+                phase = .failed((error as? ShareError)?.message ?? "Could not queue the share.")
+            }
+        }
+    }
+
     func sendDelivery() {
         phase = .saving
         Task {
@@ -288,7 +316,7 @@ final class ShareModel: ObservableObject {
 // MARK: - View
 
 struct ShareView: View {
-    enum Destination: Hashable { case computer, bot, delivery }
+    enum Destination: Hashable { case computer, bot, delivery, accountApp }
 
     @ObservedObject var model: ShareModel
     @ObservedObject var files: FilesShareModel
@@ -316,17 +344,30 @@ struct ShareView: View {
                         if interpret.saved { Button("Done — open Allternit to continue") { finish() } }
                     }.padding()
                 }
-                if (files.isAvailable || model.deliveryAvailable) && files.phase == .picking && model.phase != .saving && model.phase != .deliverySaved {
+                if (files.isAvailable || model.deliveryAvailable || !model.targets.isEmpty) && files.phase == .picking && model.phase != .saving && model.phase != .deliverySaved {
                     Picker("Send to", selection: $destination) {
                         if files.isAvailable { Text("A computer").tag(Destination.computer) }
                         Text("A bot").tag(Destination.bot)
+                        if !model.targets.isEmpty { Text("App").tag(Destination.accountApp) }
                         if model.deliveryAvailable { Text("Delivery order").tag(Destination.delivery) }
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
                     .padding(.top, 8)
                 }
-                if files.isAvailable && destination == .computer {
+                if destination == .accountApp {
+                    Form {
+                        Section("Send to a private app") {
+                            Text("Open Allternit to deliver this share, then review it in the app.")
+                            TextField("Add a note", text: $model.note)
+                            ForEach(model.targets) { target in
+                                Button("Queue for " + target.name) { model.share(to: target) }
+                                    .disabled(model.phase == .saving)
+                            }
+                            if case .failed(let message) = model.phase { Text(message) }
+                        }
+                    }
+                } else if files.isAvailable && destination == .computer {
                     FilesShareView(model: files, finish: finish)
                 } else if model.deliveryAvailable && destination == .delivery, model.showsDeliveryForm {
                     deliveryContent

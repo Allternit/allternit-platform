@@ -86,6 +86,7 @@ import { MissionCommand } from "@/cli/commands/mission"
 import { InboxCommand } from "@/cli/commands/inbox"
 import { ChannelCardCommand } from "@/cli/commands/channel-card"
 import { AppCommand } from "@/cli/commands/app"
+import { SaveCommand } from "@/cli/commands/save"
 import { ShareCommand } from "@/cli/commands/share"
 import { DoCommand } from "@/cli/commands/do"
 
@@ -128,6 +129,7 @@ export const COMMANDS: RegisteredCommand[] = [
   ChannelCardCommand,
   // Apps from artifacts and share links (Apps + MCP 2026).
   AppCommand,
+  SaveCommand,
   ShareCommand,
   // Island bar: run one tool from an app with review and owner approval.
   DoCommand,

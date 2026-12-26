@@ -174,6 +174,22 @@ class ChatViewModel(
     private var streamJob: Job? = null
     private var permissionJob: Job? = null
     private var streamingMessageId: String? = null
+    var freeSwitch by mutableStateOf<FreeSwitch?>(null)
+        private set
+    private var switchAnswer: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+
+    fun answerFreeSwitch(allow: Boolean) {
+        switchAnswer?.complete(allow)
+    }
+
+    private suspend fun confirmFreeSwitch(next: FreeSwitch, assistantId: String): Boolean {
+        if (streamingMessageId != assistantId || switchAnswer != null) return false
+        val pending = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        switchAnswer = pending
+        freeSwitch = next
+        return try { pending.await() && streamingMessageId == assistantId }
+        finally { switchAnswer = null; freeSwitch = null }
+    }
     private var pendingText = StringBuilder()
     private var pendingReasoning = StringBuilder()
     private var flushJob: Job? = null
@@ -971,11 +987,30 @@ class ChatViewModel(
             val history = PersonChatClient.history(messages.filter { it.id != assistantId }, strippedText(text))
             val computer = BrowserComputerRegistry.executor
             val brain = Companion.browserToolBrain(modelId)
-            if (computer != null && brain != null) {
+            if (!modelId.startsWith("free-key/") && computer != null && brain != null) {
                 runBrowserComputerTurn(computer, brain, modelId, history, assistantId)
             } else {
-                backend.personChat.stream(modelId, history).collect { e ->
-                    if (e is PersonChatEvent.Delta) apply(ChatStreamEvent.TextDelta(null, null, e.text), assistantId)
+                var target = modelId
+                var revision: String? = null
+                val attempted = mutableSetOf<String>()
+                var started = false
+                while (true) {
+                    attempted += target
+                    try {
+                        backend.personChat.stream(target, history, freeRevision = revision).collect { e ->
+                            if (e is PersonChatEvent.Delta) {
+                                started = true
+                                apply(ChatStreamEvent.TextDelta(null, null, e.text), assistantId)
+                            }
+                        }
+                        break
+                    } catch (r: PersonChatRefusal) {
+                        val next = r.suggestion ?: throw r
+                        if (!target.startsWith("free-key/") || started || attempted.size >= 3 ||
+                            next.model in attempted || !confirmFreeSwitch(next, assistantId)) throw r
+                        target = next.model
+                        revision = next.revision
+                    }
                 }
             }
         } catch (r: PersonChatRefusal) {

@@ -155,7 +155,16 @@ fun ChatScreen(
     }
     androidx.compose.runtime.DisposableEffect(viewModel) {
         viewModel.imageChatVisible = true
-        onDispose { viewModel.imageChatVisible = false }
+        onDispose { viewModel.imageChatVisible = false; viewModel.answerFreeSwitch(false) }
+    }
+    viewModel.freeSwitch?.let { next ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { viewModel.answerFreeSwitch(false) },
+            title = { Text("Free key limit reached") },
+            text = { Text("Send this conversation to " + next.name + " once? " + next.disclosure) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { viewModel.answerFreeSwitch(true) }) { Text("Use " + next.name + " once") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { viewModel.answerFreeSwitch(false) }) { Text("Wait") } },
+        )
     }
     val messages = viewModel.messages
 

@@ -185,9 +185,12 @@ export class HttpTransport implements Transport {
       }
       if (response.ok) return { response, done };
       const text = await response.text().catch(() => "");
-      let parsed: { error?: ErrorBody } | undefined;
+      let parsed: { error?: ErrorBody; approval_id?: string } | undefined;
       try { parsed = text ? JSON.parse(text) : undefined; } catch { parsed = undefined; }
       const errBody = parsed && typeof parsed.error === "object" ? parsed.error : undefined;
+      if (errBody?.code === "approval_required" && typeof parsed?.approval_id === "string") {
+        errBody.approval_id = parsed.approval_id;
+      }
       if (retryable && !o.signal?.aborted) {
         if ([502, 503, 504].includes(response.status) && netRetries < this.maxRetries) {
           await sleep(this.retryBackoffMs * 2 ** netRetries++, o.signal);

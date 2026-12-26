@@ -511,11 +511,16 @@ struct WebhookTriggerEditorSheet: View {
                     Section {
                         Picker("Source", selection: $source) {
                             Text("GitHub").tag("github")
+                            Text("SMS received").tag("phone-link-sms")
                             Text("Other").tag("custom")
                         }
-                        TextField("Events, e.g. pull_request.merged", text: $event)
+                        if source == "phone-link-sms" {
+                            Text("Match texts on your linked Android phone. Routine mode needs exactly one active sms.received routine on this bot.")
+                        } else {
+                            TextField("Events, e.g. pull_request.merged", text: $event)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
+                        }
                         Picker("What it does", selection: $runsRoutine) {
                             Text("Start a bot run").tag(false)
                             Text("Run the bot's routine").tag(true)
@@ -527,7 +532,7 @@ struct WebhookTriggerEditorSheet: View {
 
                 Section {} footer: {
                     if trigger == nil {
-                        Text("The signing secret is generated on the server and never returned by the API — callers sign requests with the secret managed outside this app.")
+                        Text("Save the signing secret when you create the rule. It appears only once.")
                     }
                 }
 
@@ -575,7 +580,7 @@ struct WebhookTriggerEditorSheet: View {
                     let body = CreateWebhookTriggerBody(
                         name: trimmedName, targetBotId: selectedBotId,
                         source: source,
-                        eventType: event.trimmingCharacters(in: .whitespaces).isEmpty ? "*" : event.trimmingCharacters(in: .whitespaces),
+                        eventType: source == "phone-link-sms" ? "sms.received" : event.trimmingCharacters(in: .whitespaces).isEmpty ? "*" : event.trimmingCharacters(in: .whitespaces),
                         executionMode: runsRoutine ? WebhookTrigger.routineMode : nil)
                     made = try await store.createTrigger(body)
                     isSaving = false

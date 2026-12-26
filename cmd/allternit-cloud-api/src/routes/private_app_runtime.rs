@@ -67,10 +67,29 @@ pub(super) async fn install(
         ));
     }
     let found=sqlx::query_scalar::<_,String>(
-        "SELECT id FROM app_bundles WHERE id=$1 AND owner_id=$2 AND state='committed' AND entry='index.html' FOR SHARE"
+        "SELECT manifest_sha256 FROM app_bundles WHERE id=$1 AND owner_id=$2 AND state='committed' AND entry='index.html' FOR SHARE"
     ).bind(&input.bundle_id).bind(&who.id).fetch_optional(&mut *tx).await?;
-    if found.is_none() {
+    let Some(sha) = found else {
         return Ok(absent());
+    };
+    if input.grants.iter().any(|g| g == "context") {
+        let Ok(store) = crate::services::r2::R2Client::from_env() else {
+            return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        };
+        let Ok(manifest) = crate::services::app_bundles::read_manifest(&store, &sha).await else {
+            return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        };
+        if manifest["tier"] != "full"
+            || !["storage", "session", "context"]
+                .iter()
+                .all(|key| manifest["capabilities"][*key] == true)
+        {
+            return Ok(fail(
+                StatusCode::FORBIDDEN,
+                "invalid_release_access",
+                "Review the bundle permissions.",
+            ));
+        }
     }
     let version = current + 1;
     let meta = json!({"release_version":version,"release_grants":input.grants});
@@ -93,6 +112,12 @@ fn valid_grants(grants: &[String], tier: &str, snapshot: &Value, declared: &Valu
     let current = capability_set(declared);
     grants.len() <= 64
         && grants.iter().all(|g| {
+            if g == "context" {
+                return tier == "full"
+                    && ["storage", "session"]
+                        .iter()
+                        .all(|required| grants.iter().any(|grant| grant.as_str() == *required));
+            }
             if g == "session"
                 || g == "interpret_sheet"
                 || (tier == "full" && matches!(g.as_str(), "computer" | "tasks"))
@@ -220,7 +245,7 @@ pub(super) async fn check(
       JOIN artifacts a ON a.id=p.artifact_id AND a.owner_id=p.owner_id
       WHERE p.artifact_id=$1 AND p.owner_id=$2 AND p.version=$3 AND l.host_id=$4 AND l.expires_at>now()
       AND (a.org_id IS NULL OR a.org_id=$5) AND p.grants ? $6
-      AND (a.app_permission_tier='full' OR ($6::text NOT IN ('computer','tasks') AND $6::text NOT LIKE 'connector:%'))
+      AND (a.app_permission_tier='full' OR ($6::text NOT IN ('computer','tasks','context') AND $6::text NOT LIKE 'connector:%'))
       AND COALESCE((SELECT i.pinned_version FROM app_installs i WHERE i.user_id=p.owner_id AND i.app_kind='artifact' AND i.app_ref=p.artifact_id AND i.pinned),a.app_pinned_version)=p.version)")
        .bind(id).bind(who.id).bind(input.version).bind(input.host_id).bind(who.org_id).bind(input.grant).fetch_one(&state.db).await?;
     if !allowed {
@@ -234,6 +259,10 @@ mod tests {
     #[test]
     fn grants_can_only_narrow_the_reviewed_declaration() {
         let caps = json!({"storage":true,"connectors":[{"connector":"docs","tools":["read"]}]});
+        let context = ["storage".into(), "session".into(), "context".into()];
+        assert!(valid_grants(&context, "full", &caps, &caps));
+        assert!(!valid_grants(&context, "app", &caps, &caps));
+        assert!(!valid_grants(&context[1..], "full", &caps, &caps));
         assert!(valid_grants(&["storage".into()], "app", &caps, &caps));
         assert!(!valid_grants(&["ai".into()], "full", &caps, &caps));
         assert!(!valid_grants(

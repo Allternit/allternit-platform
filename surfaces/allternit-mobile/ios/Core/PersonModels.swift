@@ -17,7 +17,7 @@ import Foundation
 ///
 /// None of them may be picked for a bot, routine, schedule, mission or agent.
 enum PersonModels {
-    static let prefixes = ["plan/", "copilot/", "linked/", "chatgpt/", OnDeviceModelId.prefix, OtherDeviceModelId.prefix]
+    static let prefixes = ["free-key/", "plan/", "copilot/", "linked/", "chatgpt/", OnDeviceModelId.prefix, OtherDeviceModelId.prefix]
 
     static func isPersonOnly(_ id: String?) -> Bool {
         guard let id else { return false }
@@ -48,6 +48,7 @@ enum PersonModels {
 
     /// The picker's group id for a person model.
     static func provider(for id: String) -> String {
+        if id.hasPrefix("free-key/") { return "free-key" }
         if id.hasPrefix("copilot/") { return "copilot" }
         // `linked/claude/<m>` is the Claude organization, not a plan: no "plan-" split.
         if id.hasPrefix("linked/") { return "claude-org" }
@@ -57,6 +58,7 @@ enum PersonModels {
     }
 
     static let providerNames: [String: String] = [
+        "free-key": "Your free key",
         "plan-claude": "Your Claude plan",
         "plan-chatgpt": "Your ChatGPT plan",
         "plan-grok": "Your Grok plan",
@@ -81,7 +83,7 @@ enum PersonModels {
         let order = ["claude", "claude-org", "chatgpt", "grok", "kimi", "copilot"]
         let sorted = rows.sorted { (order.firstIndex(of: $0.id) ?? 99) < (order.firstIndex(of: $1.id) ?? 99) }
         for row in sorted where row.state == .on && row.runtimeId == nil {
-            for id in row.models where (id.hasPrefix("plan/") || id.hasPrefix("copilot/") || id.hasPrefix("linked/")) && seen.insert(id).inserted {
+            for id in row.models where (id.hasPrefix("free-key/") || id.hasPrefix("plan/") || id.hasPrefix("copilot/") || id.hasPrefix("linked/")) && seen.insert(id).inserted {
                 out.append(RuntimeModel(id: id, name: displayName(id), provider: provider(for: id),
                                         description: id.hasPrefix("linked/")
                                             ? "Billed to your Claude organization · answers only messages you send in chat"

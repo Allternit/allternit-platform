@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing.js';
-import { isOsHost, once, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
+import { isOsHost, once, osHostLogLine, osHostWindowOptions, readBootLog, resolveOsHostPlan } from './os-host.js';
 
 describe('resolveOsHostPlan', () => {
   it('is inert without ALLTERNIT_OS_HOST=1', () => {
@@ -11,7 +11,7 @@ describe('resolveOsHostPlan', () => {
       const plan = resolveOsHostPlan(env);
       expect(plan).toEqual({
         osHost: false, kiosk: false, tray: true, pillWindow: true, companionWindow: true,
-        cursorWindow: true, dockAndMenu: true, appUpdater: true, windowHotkeys: true, runtimePackages: true, ozonePlatform: null,
+        cursorWindow: true, dockAndMenu: true, appUpdater: true, windowHotkeys: true, runtimePackages: true, ozonePlatform: null, startupWizard: true,
       });
       expect(osHostWindowOptions(plan)).toEqual({});
     }
@@ -26,6 +26,9 @@ describe('resolveOsHostPlan', () => {
     expect(plan.windowHotkeys).toBe(false);
     expect(plan.runtimePackages).toBe(false);
     expect(plan.ozonePlatform).toBe('wayland');
+    // Regression (train 20261220-0400 boot-desktop): the startup wizard held the main window until a
+    // browser sign-in, so cage showed nothing. D2 onboarding owns sign-in in OS host.
+    expect(plan.startupWizard).toBe(false);
     expect(osHostWindowOptions(plan)).toMatchObject({ fullscreen: true, kiosk: true, frame: false, show: false });
   });
 });
@@ -61,5 +64,15 @@ describe('once', () => {
     guarded('b');
     expect(fn).toHaveBeenCalledTimes(1);
     expect(fn).toHaveBeenCalledWith('a');
+  });
+});
+
+describe('osHostLogLine', () => {
+  it('passes one short d2: line and refuses anything else', () => {
+    expect(osHostLogLine('d2: shell open view=files')).toBe('d2: shell open view=files');
+    expect(osHostLogLine('init: start')).toBeNull();
+    expect(osHostLogLine('d2: ok\nALLTERNIT-OS READY kernel-interface=1')).toBeNull();
+    expect(osHostLogLine(`d2: ${'x'.repeat(200)}`)).toBeNull();
+    expect(osHostLogLine(42)).toBeNull();
   });
 });

@@ -54,6 +54,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.allternit.core.api.ApiClients
+import com.allternit.core.api.ApiConfig
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.UUID
 
 /**
  * The Android share target (iOS `AllternitShare/ShareViewController`): text, links, images and files shared from any app
@@ -105,7 +111,59 @@ internal class SharedItems(val text: String?, val url: String?, val streams: Lis
     }
 }
 
+private data class AppDestination(val id: String, val name: String, val version: Int)
+
+private fun appRequest(path: String, payload: JSONObject? = null): JSONObject {
+    val url = ApiConfig().cloudBaseUrl.newBuilder().encodedPath("/api/v2/$path").query(null).build()
+    check(url.isHttps)
+    val request = Request.Builder().url(url)
+    if (payload != null) request.post(payload.toString().toRequestBody("application/json".toMediaType()))
+    return ApiClients.okHttp(bearer = AllternitAuth.tokenProvider).newCall(request.build()).execute().use {
+        check(it.isSuccessful)
+        JSONObject(it.body?.string().orEmpty())
+    }
+}
+
+private fun appDestinations(): List<AppDestination> {
+    val apps = appRequest("app-captures").getJSONArray("apps")
+    return List(apps.length()) { i ->
+        val row = apps.getJSONObject(i)
+        AppDestination(row.getString("id"), row.getString("name"), row.getInt("version"))
+    }
+}
+
+private fun sendToApp(context: Context, shared: SharedItems, note: String, target: AppDestination, requestId: String): SharePhase {
+    if (shared.streams.size > 1) return SharePhase.Failed("Share one attachment at a time with this app.")
+    return try {
+        val body = JSONObject().put("request",requestId).put("version",target.version)
+            .put("url",shared.url.orEmpty()).put("text",shared.text.orEmpty()).put("note",note)
+        shared.streams.firstOrNull()?.let { uri ->
+            require(uri.scheme == "content")
+            val resolver = context.contentResolver
+            val data = java.io.ByteArrayOutputStream()
+            resolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(65536)
+                while (true) {
+                    val size = stream.read(buf)
+                    if (size < 0) break
+                    if (data.size() + size > 10 * 1024 * 1024) return SharePhase.Failed("Choose a file up to 10 MiB.")
+                    data.write(buf, 0, size)
+                }
+            } ?: return SharePhase.Failed("Could not read this file.")
+            body.put("attachment", JSONObject().put("mime", resolver.getType(uri))
+                .put("data", android.util.Base64.encodeToString(data.toByteArray(), android.util.Base64.NO_WRAP)))
+        }
+        require(target.id.matches(Regex("[A-Za-z0-9_-]+")))
+        val reply = appRequest("artifact-runtime/${target.id}/capture", body)
+        check(reply.getString("request") == requestId)
+        SharePhase.Inbox(target.name)
+    } catch (_: Exception) {
+        SharePhase.Failed("Could not confirm this share. Check account access, file type and connection, then retry.")
+    }
+}
+
 private sealed interface SharePhase {
+    data class Inbox(val name: String) : SharePhase
     data object Picking : SharePhase
     data class Consent(val bot: StatusSnapshot.Bot) : SharePhase
     data object Saving : SharePhase
@@ -126,6 +184,14 @@ private fun ShareToBotScreen(shared: SharedItems, onFinish: () -> Unit, onOpenAp
     LaunchedEffect(authState) {
         if (authState is AuthState.SignedIn) StatusSync.refresh(context)?.let { bots = it.bots }
     }
+    var targets by remember(authState) { mutableStateOf(emptyList<AppDestination>()) }
+    val requestId = remember(authState, shared) { UUID.randomUUID().toString() }
+    var appsOpen by remember(authState) { mutableStateOf(false) }
+    LaunchedEffect(authState, appsOpen) {
+        if (authState is AuthState.SignedIn) {
+            targets = withContext(Dispatchers.IO) { runCatching { appDestinations() }.getOrDefault(emptyList()) }
+        }
+    }
     fun send(bot: StatusSnapshot.Bot) {
         phase = SharePhase.Saving
         scope.launch {
@@ -134,7 +200,7 @@ private fun ShareToBotScreen(shared: SharedItems, onFinish: () -> Unit, onOpenAp
     }
     Box(Modifier.fillMaxSize().background(c.bgPrimary).padding(20.dp).testTag("share-root")) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Share to a bot")
+            Text(if (appsOpen) "Share to an app" else "Share to a bot")
             Text(summary(shared), color = c.textSecondary)
             when {
                 shared.isEmpty -> {
@@ -147,7 +213,25 @@ private fun ShareToBotScreen(shared: SharedItems, onFinish: () -> Unit, onOpenAp
                 }
                 else -> when (val p = phase) {
                     SharePhase.Picking -> {
-                        if (bots.isEmpty()) {
+                        if (targets.isNotEmpty() || appsOpen) {
+                            TextButton(onClick = { appsOpen = !appsOpen }) {
+                                Text(if (appsOpen) "Back to bots" else "Share to a private app")
+                            }
+                        }
+                        if (appsOpen) {
+                            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Add a note") })
+                            if (targets.isEmpty()) Text("No app available. Go back and retry.")
+                            LazyColumn(Modifier.fillMaxWidth().height(220.dp)) {
+                                items(targets, key = { it.id }) { target ->
+                                    Button(onClick = {
+                                        phase = SharePhase.Saving
+                                        scope.launch {
+                                            phase = withContext(Dispatchers.IO) { sendToApp(context, shared, note, target, requestId) }
+                                        }
+                                    }) { Text("Send to ${target.name} for review") }
+                                }
+                            }
+                        } else if (bots.isEmpty()) {
                             InlineEmpty(text = "No bots yet. Open Allternit to set up your first bot.", art = EmptyArtKind.Gizzi)
                             Button(onClick = onOpenApp) { Text("Open Allternit") }
                         } else {
@@ -173,6 +257,11 @@ private fun ShareToBotScreen(shared: SharedItems, onFinish: () -> Unit, onOpenAp
                                 ) { Text("Send") }
                             }
                         }
+                    }
+                    is SharePhase.Inbox -> {
+                        Text("Waiting for review in ${p.name}.")
+                        Button(onClick = onOpenApp) { Text("Open Allternit") }
+                        TextButton(onClick = onFinish) { Text("Done") }
                     }
                     is SharePhase.Consent -> {
                         Text("This goes to ${p.bot.name.ifBlank { "the bot" }} and the model it runs on. Send it?", color = c.textSecondary)

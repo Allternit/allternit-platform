@@ -278,6 +278,7 @@ const MANIFEST_SCHEMA: &str = r##"{
         },
         "computer": { "type": "boolean", "description": "true when jobs[] has any kind=computer job" },
         "speech": { "type": "object", "additionalProperties": false, "properties": { "interpret": { "type": "boolean" } } },
+        "context": { "type": "boolean" },
         "session": { "type": "boolean" }
       }
     },

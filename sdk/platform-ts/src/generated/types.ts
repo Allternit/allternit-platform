@@ -960,14 +960,23 @@ export type ModelMessageRequest = {
     role: "user" | "assistant";
     /**
      * A string or blocks of type text, image, tool_use or tool_result.
+     * For async custom tools, send tool_result blocks first, one per
+     * tool_use_id per message. Set status to running, completed or
+     * failed. Omit is_error when sending status. Include the wait
+     * tool in the initial tools list for running or late results.
      */
     content: (string | Array<Record<string, unknown>>);
   }>;
-  tools?: Array<{
+  tools?: Array<({
+    type?: "custom";
     name: string;
     description?: string;
     input_schema: Record<string, unknown>;
-  }>;
+  } | {
+    type: "wait_20261101";
+    name: "wait";
+    max_wait_seconds?: number;
+  })>;
   tool_choice?: Record<string, unknown>;
   max_tokens: number;
   temperature?: number;

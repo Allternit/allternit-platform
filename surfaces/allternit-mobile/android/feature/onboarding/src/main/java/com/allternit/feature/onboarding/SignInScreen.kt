@@ -115,8 +115,8 @@ private fun Typography.withFamily(f: FontFamily): Typography {
 /**
  * Native sign-in, laid out like the phone sign-in on m.allternit.com (allternit-ai
  * SignInRail, `.ast-rail-compact`) and iOS `LoginGateView`: the offline wordmark/Gizzi/cast loop
- * ([LoginArrival]), headline, the cream "Continue with Apple" button, GitHub and Google with
- * their logos (all through Clerk OAuth in a Custom Tab), an "or" line, the Email field with a
+ * ([LoginArrival]), headline, the cream "Continue with Apple" button, Google and GitHub with
+ * their logos (all through Clerk OAuth in a Custom Tab), an email option revealing a field and a
  * cream Continue that sends a 6-digit code, "Secured by clerk" and the 18+ / Terms / Privacy line.
  * Like iOS and the web it is always dark, with its own palette ([SignInColors]).
  *
@@ -144,6 +144,7 @@ private fun SignInContent(modifier: Modifier, onSkipAuth: (() -> Unit)?) {
     val view = LocalView.current
 
     var step by rememberSaveable { mutableStateOf(Step.Options) }
+    var showEmail by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf<String?>(null) }
@@ -218,30 +219,42 @@ private fun SignInContent(modifier: Modifier, onSkipAuth: (() -> Unit)?) {
 
             when (step) {
                 Step.Options -> {
-                    // Same order as m.allternit.com: Apple (cream), GitHub, Google.
                     SocialButton("Continue with Apple", R.drawable.logo_apple, tint = true, busy == "apple", enabled = busy == null, filled = true) {
                         run("apple", { AllternitAuth.signInWithOAuth(OAuthProvider.APPLE) })
-                    }
-                    SocialButton("Continue with GitHub", R.drawable.logo_github, tint = true, busy == "github", enabled = busy == null) {
-                        run("github", { AllternitAuth.signInWithOAuth(OAuthProvider.GITHUB) })
                     }
                     SocialButton("Continue with Google", R.drawable.logo_google, tint = false, busy == "google", enabled = busy == null) {
                         run("google", { AllternitAuth.signInWithOAuth(OAuthProvider.GOOGLE) })
                     }
-                    OrDivider()
-                    FieldLabel("Email")
-                    AuthField(
-                        value = email,
-                        onValueChange = { email = it },
-                        placeholder = "you@company.com",
-                        keyboardType = KeyboardType.Email,
-                        contentType = ContentType.EmailAddress,
-                        // Flows tap this id to start email sign-in (maestro/ids.md).
-                        tag = "loginContinueEmail",
-                        onDone = { sendCode() },
-                    )
-                    // Always cream like the web's Continue; an empty field says so instead of greying out.
-                    InkButton("Continue", busy == "email", enabled = busy == null) { sendCode() }
+                    SocialButton("Continue with GitHub", R.drawable.logo_github, tint = true, busy == "github", enabled = busy == null) {
+                        run("github", { AllternitAuth.signInWithOAuth(OAuthProvider.GITHUB) })
+                    }
+                    if (!showEmail) {
+                        SocialButton("Continue with email", null, tint = false, busy = false,
+                            enabled = busy == null, tag = "loginContinueEmail") {
+                            error = null
+                            showEmail = true
+                        }
+                    } else {
+                        FieldLabel("Email")
+                        AuthField(
+                            value = email,
+                            onValueChange = { email = it },
+                            placeholder = "you@company.com",
+                            keyboardType = KeyboardType.Email,
+                            contentType = ContentType.EmailAddress,
+                            autoFocus = true,
+                            tag = "loginEmailField",
+                            onDone = { sendCode() },
+                        )
+                        // Always cream like the web's Continue; an empty field says so instead of greying out.
+                        InkButton("Continue", busy == "email", enabled = busy == null) { sendCode() }
+                        if (busy == null) {
+                            QuietButton("All sign-in options", tag = "loginAllOptions") {
+                                error = null
+                                showEmail = false
+                            }
+                        }
+                    }
                     ErrorLine(error)
                 }
 
@@ -311,11 +324,12 @@ private fun SignInContent(modifier: Modifier, onSkipAuth: (() -> Unit)?) {
 @Composable
 private fun SocialButton(
     title: String,
-    logo: Int,
+    logo: Int?,
     tint: Boolean,
     busy: Boolean,
     enabled: Boolean,
     filled: Boolean = false,
+    tag: String? = null,
     onClick: () -> Unit,
 ) {
     // `filled` is the web's cream Apple button: ink background, page-colored label and logo.
@@ -332,12 +346,12 @@ private fun SocialButton(
             disabledContainerColor = container,
             disabledContentColor = content.copy(alpha = 0.6f),
         ),
-        modifier = Modifier.fillMaxWidth().height(44.dp).semantics { contentDescription = title },
+        modifier = Modifier.fillMaxWidth().height(44.dp).let { if (tag == null) it else it.testTag(tag) }.semantics { contentDescription = title },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (busy) {
                 Spinner()
-            } else {
+            } else if (logo != null) {
                 Image(
                     painter = painterResource(logo),
                     contentDescription = null,
@@ -365,20 +379,6 @@ private fun InkButton(title: String, busy: Boolean, enabled: Boolean, onClick: (
         modifier = Modifier.fillMaxWidth().height(44.dp),
     ) {
         if (busy) Spinner() else Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** "—— or ——" between the provider buttons and the Email field (web `.ast-or`). */
-@Composable
-private fun OrDivider() {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    ) {
-        Box(Modifier.weight(1f).height(1.dp).background(SignInColors.Line))
-        Text("or", color = SignInColors.Mut, fontSize = 11.5.sp)
-        Box(Modifier.weight(1f).height(1.dp).background(SignInColors.Line))
     }
 }
 

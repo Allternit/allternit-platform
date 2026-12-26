@@ -47,6 +47,7 @@ interface ZeroCostResponse {
   allow_paid_fallback: boolean;
   limits: { daily_requests: number; daily_tokens: number };
   routes: ZeroCostRoute[];
+  free_keys?: {name: string; enabled: boolean; reason: string; expires: string | null; recent?: {limited: number; other: number} | null}[];
 }
 
 interface Draft {
@@ -278,6 +279,15 @@ export function FundingPage() {
           </p>
         </div>
 
+        {zeroCost?.free_keys?.length ? <div className="mb-4 text-[13px]">
+          <strong>Personal free keys</strong>
+          {zeroCost.free_keys.map(p => <div key={p.name} className="mt-2">
+            <p>{p.name} · {p.enabled ? "Subject to account and region checks · review expires " + p.expires : p.reason}</p>
+            <p className="text-[12px]">{p.recent
+              ? `Last 24 hours · ${p.recent.limited} provider rate limits · ${p.recent.other} other HTTP errors`
+              : "Provider error counts unavailable"}</p>
+          </div>)}
+        </div> : null}
         {zeroCostError && <p className="text-[13px] text-[var(--status-error)]">{zeroCostError}</p>}
 
         {zeroCostLoading && !zeroCost ? (

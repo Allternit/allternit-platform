@@ -3,7 +3,7 @@
 //! - `GET /api/v1/admin/zero-cost/routes` — the policy, the daily limits and,
 //!   per route, whether a zero-cost request may run on it today and why not.
 //!
-//! Read-only; no database. Data comes from `services::zero_cost`.
+//! Read-only. Aggregate status counts are optional during a rolling migration.
 
 use axum::{extract::State, http::HeaderMap, routing::get, Json, Router};
 use chrono::Utc;
@@ -41,6 +41,7 @@ pub struct ZeroCostRoutesResponse {
     pub allow_paid_fallback: bool,
     pub limits: LimitsView,
     pub routes: Vec<RouteEligibility>,
+    pub free_keys: Vec<serde_json::Value>,
 }
 
 async fn get_routes(
@@ -49,6 +50,21 @@ async fn get_routes(
 ) -> Result<Json<ZeroCostRoutesResponse>, ApiError> {
     require_admin(&state, &headers).await?;
     let limits = quota::limits_from_env();
+    // Keep policy and funding visible when metrics are slow or migration 205 is pending.
+    let counts = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        sqlx::query_as::<_, (String, i64, i64)>(
+            "SELECT route_id, COUNT(*) FILTER (WHERE free_http_status = 429),
+                    COUNT(*) FILTER (WHERE free_http_status <> 429)
+             FROM zero_cost_reservations
+             WHERE free_http_status >= 400 AND created_at >= NOW() - INTERVAL '24 hours'
+             GROUP BY route_id",
+        )
+        .fetch_all(&state.db),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
     Ok(Json(ZeroCostRoutesResponse {
         policy: "zero_company_cost",
         max_company_inference_cost_micro_usd: 0,
@@ -57,6 +73,23 @@ async fn get_routes(
             daily_requests: limits.daily_requests,
             daily_tokens: limits.daily_tokens,
         },
+        free_keys: zero_cost::registry::FREE_PROVIDERS
+            .iter()
+            .map(|p| {
+                let review = zero_cost::registry::free_review(p.provider_id);
+                let route = format!("free-key/{}", p.provider_id);
+                let recent = counts.as_ref().map(|all| {
+                    let (_, limited, other) = all
+                        .iter()
+                        .find(|row| row.0 == route)
+                        .cloned()
+                        .unwrap_or_default();
+                    serde_json::json!({"limited":limited,"other":other})
+                });
+                serde_json::json!({"name":p.name, "enabled":review.is_some(),"recent":recent,
+                "reason":p.restriction,"expires":review.map(|r|r.expires)})
+            })
+            .collect(),
         routes: zero_cost::eligibility(Utc::now().date_naive()),
     }))
 }

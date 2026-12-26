@@ -657,17 +657,27 @@ fn approval_required(held: &Value) -> Response {
 /// A call the phone guard held answers `ok: false, error: "approval_required"`
 /// (nothing ran, nothing metered); `tool_call` turns it into a 409.
 pub(crate) async fn op_tool(db: &PgPool, host: &dyn PhoneHost, caller: &PlatformCaller, serial: &str, name: &str, arguments: Option<Value>, run_id: Option<String>) -> Result<Value, PlatformError> {
-    gate(caller)?;
     let serial = check_serial(serial)?;
     let name = name.trim();
+    // This narrow scope must never unlock the rest of the phone tools.
+    let scoped_sms = name == "phone.sms.send" && serial.starts_with("link:")
+        && caller.account_id.is_none() && caller.has_scope(&format!("sms:{serial}"));
+    if !scoped_sms { gate(caller)?; }
     if name.is_empty() || name.len() > 80 {
-        return Err(PlatformError::invalid_request("invalid_tool", "name must be a phone tool, e.g. \"phone.tap\".").with_param("name"));
+        return Err(PlatformError::invalid_request("invalid_tool", "name must be a phone tool, e.g. phone.tap.").with_param("name"));
     }
     let arguments = match arguments {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(m)) => m,
         Some(_) => return Err(PlatformError::invalid_request("invalid_arguments", "arguments must be a JSON object.").with_param("arguments")),
     };
+    if scoped_sms {
+        let sealed = arguments.get("sealed").and_then(Value::as_str).unwrap_or_default();
+        if !(100..=16384).contains(&sealed.len()) || sealed.split('.').count() != 5
+            || arguments.keys().any(|key| !matches!(key.as_str(), "sealed" | "_hold")) {
+            return Err(PlatformError::invalid_request("invalid_sms", "Use the SDK to seal the message for Desktop.").with_param("arguments"));
+        }
+    }
     let payload = json!({ "name": name, "arguments": arguments, "run_id": run_id });
     let path = format!("/api/v1/phones/{}/tool", enc(&serial));
     let (status, out) = relay(host, caller, named(&serial), "POST", &path, payload).await?;

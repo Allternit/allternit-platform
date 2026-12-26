@@ -8,6 +8,8 @@
 //! without the cipher), all three endpoints answer 503
 //! `inference_keys_not_configured` like the other operator-gated surfaces.
 
+pub(crate) mod free;
+
 use axum::{
     extract::{Path, State},
     http::HeaderMap,
@@ -29,6 +31,7 @@ pub struct PutKeyRequest {
 
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route("/api/v1/inference/free-keys", get(free::list).post(free::check).put(free::save).patch(free::prefer))
         .route("/api/v1/inference/keys", get(list_keys).put(put_key))
         .route("/api/v1/inference/keys/:provider_id", delete(delete_key))
 }

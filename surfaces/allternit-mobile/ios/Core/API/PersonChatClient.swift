@@ -9,7 +9,16 @@ struct PersonChatMessage: Equatable, Sendable, Encodable {
 
 /// A person-model turn the server or OpenAI refused. Shown inline under the
 /// reply in plain words, never as raw JSON.
+struct FreeSwitch: Decodable, Equatable, Sendable {
+    let model, name, disclosure, revision: String
+    var valid: Bool {
+        ["free-key/openrouter", "free-key/groq"].contains(model)
+            && !revision.isEmpty && !name.isEmpty && !disclosure.isEmpty
+    }
+}
+
 struct PersonChatRefusal: Error, Equatable, Sendable {
+    var suggestion: FreeSwitch? = nil
     let code: String
     let message: String?
     let vendor: String
@@ -20,6 +29,7 @@ struct PersonChatRefusal: Error, Equatable, Sendable {
         case "credits_required": return "Allternit Cloud models need credits."
         case "credits_exhausted": return "Your Allternit Cloud credits are used up."
         case "plan_person_only": return "Your \(vendor) plan only answers messages you send yourself in chat."
+        case "free_quota_exhausted": return "Your free key reached its limit. Wait or choose another free key and confirm by sending again."
         case "plan_rate": return "You've sent a lot of messages to your \(vendor) plan in the last few minutes. Wait a little and send again."
         case "plan_turn_in_flight": return "Your \(vendor) plan is still answering another message. Wait for it to finish."
         case "plan_not_connected": return "Your \(vendor) plan isn't connected. Connect it in Settings › Connections."
@@ -76,7 +86,7 @@ enum PersonChatEvent: Equatable, Sendable {
 /// `chatgpt/*` straight from the phone to OpenAI's Responses API. No tools,
 /// no attachments, history replayed.
 enum PersonChatClient {
-    static func stream(model: String, messages: [PersonChatMessage]) -> AsyncThrowingStream<PersonChatEvent, Error> {
+    static func stream(model: String, messages: [PersonChatMessage], freeRevision: String? = nil) -> AsyncThrowingStream<PersonChatEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -87,7 +97,7 @@ enum PersonChatClient {
                     } else if PersonModels.isOnDevice(model) {
                         try await streamChatGPT(model: model, messages: messages, continuation)
                     } else {
-                        try await streamCloud(model: model, messages: messages, continuation)
+                        try await streamCloud(model: model, messages: messages, freeRevision: freeRevision, continuation)
                     }
                     continuation.finish()
                 } catch {
@@ -106,13 +116,14 @@ enum PersonChatClient {
         ModelStore.cloudAlias(model) ?? model
     }
 
-    static func cloudBody(model: String, messages: [PersonChatMessage]) throws -> Data {
+    static func cloudBody(model: String, messages: [PersonChatMessage], freeRevision: String? = nil) throws -> Data {
         struct Body: Encodable {
             let model: String
             let messages: [PersonChatMessage]
             let stream: Bool
+            let free_key_revision: String?
         }
-        return try JSONEncoder().encode(Body(model: wireModel(model), messages: messages, stream: true))
+        return try JSONEncoder().encode(Body(model: wireModel(model), messages: messages, stream: true, free_key_revision: freeRevision))
     }
 
     /// One `data:` payload of the OpenAI-style chunk stream: the text delta,
@@ -141,7 +152,14 @@ enum PersonChatClient {
         var code = (error?["code"] as? String) ?? (object?["error"] as? String) ?? Self.code(forStatus: status)
         // Any 402 is a credits refusal, even from a server that sends a flat body.
         if status == 402, code != "credits_exhausted" { code = "credits_required" }
-        return PersonChatRefusal(code: code, message: error?["message"] as? String, vendor: vendor)
+        var refusal = PersonChatRefusal(code: code, message: error?["message"] as? String, vendor: vendor)
+        if status == 429, code == "free_quota_exhausted", error?["scope"] as? String == "provider",
+           let next = error?["next"] as? [String: Any],
+           let bytes = try? JSONSerialization.data(withJSONObject: next),
+           let suggestion = try? JSONDecoder().decode(FreeSwitch.self, from: bytes), suggestion.valid {
+            refusal.suggestion = suggestion
+        }
+        return refusal
     }
 
     static func code(forStatus status: Int) -> String {
@@ -190,6 +208,7 @@ enum PersonChatClient {
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("person", forHTTPHeaderField: "X-Allternit-Turn")
+        if model.hasPrefix("free-key/") { request.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key") }
         request.timeoutInterval = 600
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -224,7 +243,7 @@ enum PersonChatClient {
         return BrowserToolResponse(toolCalls: calls)
     }
 
-    private static func streamCloud(model: String, messages: [PersonChatMessage],
+    private static func streamCloud(model: String, messages: [PersonChatMessage], freeRevision: String?,
                                     _ continuation: AsyncThrowingStream<PersonChatEvent, Error>.Continuation) async throws {
         let vendor = PersonModels.vendorName(for: model)
         guard let token = try await AuthManager.shared.getToken(), !token.isEmpty else {
@@ -237,8 +256,9 @@ enum PersonChatClient {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // Set only here, on a message the person sent from the composer (D7).
         request.setValue("person", forHTTPHeaderField: "X-Allternit-Turn")
+        if model.hasPrefix("free-key/") { request.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key") }
         request.timeoutInterval = 600
-        request.httpBody = try cloudBody(model: model, messages: messages)
+        request.httpBody = try cloudBody(model: model, messages: messages, freeRevision: freeRevision)
 
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }

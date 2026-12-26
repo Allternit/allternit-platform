@@ -93,3 +93,9 @@ The Gizzi agent can do the same with its **StartSession** tool. The tool asks yo
 The routes, fixtures and error codes are in [Session start](/architecture/session-start). The terminal side is in [Live terminal sessions](/architecture/live-terminal-sessions).
 
 Related: [Continue a terminal session anywhere](/cli/continue-anywhere), [Link your computer](/guides/link-your-computer).
+
+## Check your hosted computer
+
+On releases with account cloud routing, run `gizzi computers status` for the account and `gizzi start --list` for the available session targets. Choose `--device @cloud` for your account's designated cloud computer. Use a folder on that computer. Check the account and runtime before sending work.
+
+A running machine can still be disconnected. If registration is missing, check the runtime pairing and credential expiry. If the relay is disconnected, restore its connection. A sleeping computer can wake on request. A stopped or suspended computer needs attention first. If a company computer is unavailable, contact its operator. Keep production work in the company account.

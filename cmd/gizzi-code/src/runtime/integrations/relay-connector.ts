@@ -29,6 +29,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, wri
 import WebSocket, { type RawData } from "ws"
 import { Log } from "@/shared/util/log"
 import { Flag } from "@/runtime/context/flag/flag"
+import { Installation } from "@/shared/installation"
 import { Pairing } from "@/runtime/services/pairing/pairing"
 import { isSelfHosted } from "@/shared/selfhost/offline"
 import { gatewayBase } from "@/shared/constants/allternitGateway"
@@ -407,7 +408,12 @@ export namespace RelayConnector {
     try {
       const response = await fetch(
         `${platformBase()}/api/v1/runtime-devices/${encodeURIComponent(identity.runtimeId)}/heartbeat`,
-        { method: "POST", headers: { authorization: `Bearer ${identity.deviceToken}` }, signal: AbortSignal.timeout(10_000) },
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${identity.deviceToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ runtimeVersion: Installation.VERSION }),
+          signal: AbortSignal.timeout(10_000),
+        },
       )
       if (response.status === 401 || response.status === 403) {
         log.warn("this runtime was revoked; closing the cloud relay. Run `gizzi pair --force` to pair it again.")

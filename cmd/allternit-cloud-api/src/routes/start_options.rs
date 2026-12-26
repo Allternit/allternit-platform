@@ -162,6 +162,7 @@ async fn put_options(
 
 async fn list_options(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    let allowed = super::account_cloud_target::allowed_device(&state.db, &user.id).await?;
     let rows: Vec<(String, Option<String>, Option<String>, Value)> = sqlx::query_as(
         "SELECT o.runtime_id, d.name, d.runtime_type, o.options FROM runtime_start_options o \
          JOIN runtime_devices d ON d.id = o.runtime_id \
@@ -173,6 +174,9 @@ async fn list_options(State(state): State<Arc<ApiState>>, headers: HeaderMap) ->
     .await?;
     let mut devices = Vec::with_capacity(rows.len());
     for (runtime_id, name, runtime_type, options) in rows {
+        if allowed.as_ref().is_some_and(|a| a != &runtime_id) {
+            continue;
+        }
         let remote_start = super::runtime_relay::runtime_remote_start(&runtime_id).await;
         devices.push(json!({
             "runtimeId": runtime_id,

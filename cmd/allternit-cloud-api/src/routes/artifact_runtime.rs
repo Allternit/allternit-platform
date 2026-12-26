@@ -61,8 +61,13 @@ use crate::model_router::{ChatCompletionRequest, Message};
 use crate::services::{inference_pool, inference_settlement, user_files, voice_usage};
 use crate::{ApiError, ApiState};
 
+#[path="app_captures.rs"]
+mod app_captures;
+
 pub fn routes() -> Router<Arc<ApiState>> {
     Router::new()
+        .route("/api/v2/app-captures",get(app_captures::destinations))
+        .route("/api/v2/artifact-runtime/:id/capture",post(app_captures::receive).layer(DefaultBodyLimit::max(15*1024*1024)))
         .route("/api/v2/artifact-runtime/:id/context", get(get_context))
         .route(
             "/api/v2/artifact-runtime/:id/storage",
@@ -896,7 +901,25 @@ async fn complete_ai(
         return Err(consent_required(rules::CAP_AI));
     }
     let payload: Value = parse_json(&body)?;
-    // Accept {prompt} or {messages: [{role, content}]}; content is text only.
+    // One bounded JPEG contact sheet, only from an explicitly granted private release.
+    // Never accept remote image URLs or carry an image into a saved conversation.
+    let image = if let Some(value) = payload.get("image") {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let data=value.as_str().and_then(|s|s.strip_prefix("data:image/jpeg;base64,"))
+            .filter(|s|s.len()<=900_000).ok_or_else(||ArtifactError::bad_request("Expected a JPEG preview."))?;
+        let bytes=STANDARD.decode(data).map_err(|_|ArtifactError::bad_request("Invalid preview."))?;
+        if !bytes.starts_with(&[255,216,255]) || !bytes.ends_with(&[255,217]) || c.access!=Access::Owner {
+            return Err(ArtifactError::bad_request("Invalid preview."));
+        }
+        let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM private_app_releases p
+            JOIN artifacts a ON a.id=p.artifact_id AND a.owner_id=p.owner_id
+            WHERE a.id=$1 AND p.owner_id=$2 AND a.visibility='private' AND a.app_install_scope='private'
+            AND a.app_permission_tier='full' AND p.grants ? 'ai' AND p.grants ? 'context'
+            AND COALESCE((SELECT i.pinned_version FROM app_installs i WHERE i.app_kind='artifact' AND i.app_ref=a.id AND i.user_id=p.owner_id AND i.pinned),a.app_pinned_version)=p.version)")
+            .bind(&id).bind(&c.caller.id).fetch_one(&state.db).await?;
+        if !allowed {return Err(ArtifactError::forbidden("This release cannot read previews."));}
+        Some(format!("data:image/jpeg;base64,{data}"))
+    } else {None};
     let mut messages: Vec<(String, String)> = Vec::new();
     if let Some(prompt) = payload.get("prompt").and_then(Value::as_str) {
         if let Some(system) = payload.get("system").and_then(Value::as_str) {
@@ -928,7 +951,10 @@ async fn complete_ai(
         )));
     }
     let viewer = c.caller.id.clone();
-    let out = billed_completion(&state, &viewer, messages, max_tokens, temperature).await?;
+    if image.is_some() && messages.last().map(|m|m.0.as_str())!=Some("user") {
+        return Err(ArtifactError::bad_request("An image requires a user question."));
+    }
+    let out = completion_with_preview(&state, &viewer, messages, max_tokens, temperature,image).await?;
     Ok(Json(out))
 }
 
@@ -943,6 +969,17 @@ pub(crate) async fn billed_completion(
     max_tokens: u32,
     temperature: Option<f32>,
 ) -> Result<Value> {
+    completion_with_preview(state,payer,messages,max_tokens,temperature,None).await
+}
+
+async fn completion_with_preview(
+    state: &Arc<ApiState>,
+    payer: &str,
+    messages: Vec<(String, String)>,
+    max_tokens: u32,
+    temperature: Option<f32>,
+    image:Option<String>,
+) -> Result<Value> {
     if !state.model_router.is_enabled() {
         return Err(ArtifactError::Api(ApiError::ServiceUnavailable(
             "AI isn't available right now".to_string(),
@@ -950,7 +987,10 @@ pub(crate) async fn billed_completion(
     }
 
     let viewer = payer.to_string();
-    let alias = ai_model();
+    let alias = if image.is_some(){
+        std::env::var("ARTIFACT_RUNTIME_VISION_MODEL").ok().filter(|v| !v.trim().is_empty())
+            .ok_or_else(||ArtifactError::coded(StatusCode::SERVICE_UNAVAILABLE,"vision_unavailable","Image extraction is not configured."))?
+    }else{ai_model()};
     // A plan model is person-sent chat only (CONTRACT-connections 9.3).
     if crate::routes::model_router::is_person_only_model(&alias) {
         return Err(ArtifactError::Api(ApiError::Forbidden(format!(
@@ -984,9 +1024,13 @@ pub(crate) async fn billed_completion(
     inference_pool::check_free_tier_pool(inference_pool::free_tier_pool_policy(), balance.is_none(), pool.as_ref())?;
     let pool_id = pool.map(|p| p.id);
 
+    let mut messages:Vec<Message>=messages.into_iter().map(|(role,text)|Message::text(role,text)).collect();
+    if let (Some(data),Some(last))=(image,messages.last_mut()){
+        last.content=json!([{"type":"text","text":last.content},{"type":"image_url","image_url":{"url":data}}]);
+    }
     let request = ChatCompletionRequest {
         model: alias.clone(),
-        messages: messages.into_iter().map(|(role, text)| Message::text(role, text)).collect(),
+        messages,
         temperature,
         max_tokens: Some(max_tokens),
         stream: Some(false),

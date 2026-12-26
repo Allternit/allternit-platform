@@ -74,3 +74,14 @@ Every record carries `verified_at` 2026-12-03 and `review_expires_at` 2027-03-03
 - **Private workers:** extend `allternit-node` with an inference capability and leases. Reuse the Fabric node registry (`cmd/allternit-api/src/fabric/node_registry.rs`: enroll, heartbeat, capacity, assignments). Do not add a second overlay.
 - **Company free routes:** turn one on only after its terms are read and approved in writing, on an account with a real hard stop, behind its registry record.
 - **Community or volunteer pools:** only for explicitly public, non-sensitive work. Volunteers see prompts in plaintext.
+
+## Personal free keys · 2026-12-20
+
+The zero-company-cost header cannot establish that a provider charges the user zero.
+Keep the existing credit and paid BYOK rules. Store checked personal keys under
+a versioned free_only status. Ordinary routing reads only active keys. A key replacement
+compares the previous nonce atomically. A stale proof cannot overwrite a newer key.
+Clients select a provider first and confirm every change after a provider 429.
+Free chat is session-only, text-only and never a default. Review expiry, regional
+eligibility, model, endpoint, price and user quota are gates before dispatch.
+See surfaces/docs/operations/free-keys.mdx for operational limits and review steps.

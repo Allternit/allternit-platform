@@ -1636,7 +1636,11 @@ export class DesktopAuthManager {
     if (!this.session) return;
     const response = await fetch(
       `${cloudApiBaseUrl()}/api/v1/runtime-devices/${encodeURIComponent(this.session.runtimeId)}/heartbeat`,
-      { method: 'POST', headers: { Authorization: `Bearer ${this.session.accessToken}` } },
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.session.accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runtimeVersion: app.getVersion() }),
+      },
     );
     if (response.status === 401 || response.status === 403) {
       this.clearSession();

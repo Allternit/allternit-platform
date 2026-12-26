@@ -24,6 +24,7 @@ struct RelayRuntimeDevice: Decodable, Sendable, Identifiable, Equatable {
     let lastSeenAt: String?
     let preferred: Bool?
     let wakeable: Bool?
+    let accountCloud: Bool?
     let relayConnectionCount: Int?
 
     var isOnline: Bool { status == "online" || status == "busy" }
@@ -40,7 +41,7 @@ struct RelayRuntimeDevice: Decodable, Sendable, Identifiable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, runtimeType, hostname, platform, status, lastSeenAt
-        case preferred, wakeable, relayConnections
+        case preferred, wakeable, relayConnections, accountCloud
     }
 
     init(from decoder: Decoder) throws {
@@ -53,6 +54,7 @@ struct RelayRuntimeDevice: Decodable, Sendable, Identifiable, Equatable {
         status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "offline"
         lastSeenAt = try? c.decodeIfPresent(String.self, forKey: .lastSeenAt)
         preferred = try? c.decodeIfPresent(Bool.self, forKey: .preferred)
+        accountCloud = try? c.decodeIfPresent(Bool.self, forKey: .accountCloud)
         wakeable = try? c.decodeIfPresent(Bool.self, forKey: .wakeable)
         relayConnectionCount = (try? c.decodeIfPresent([RelayConnectionInfo].self, forKey: .relayConnections))?.count
     }
@@ -592,10 +594,14 @@ final class RuntimeRelayStore: ObservableObject {
         let usable = online.contains(where: \.hasRelayConnection) ? online.filter(\.hasRelayConnection) : online
         if let preferred = usable.first(where: \.isPreferred) { return preferred.id }
         if let selected, usable.contains(where: { $0.id == selected }) { return selected }
+        if let cloud = devices.first(where: { $0.accountCloud == true && $0.isWakeable && ($0.isPreferred || $0.id == selected) }) {
+            return cloud.id
+        }
+        if let cloud = usable.first(where: { $0.accountCloud == true }) { return cloud.id }
         if let first = usable.first { return first.id }
         let wakeable = devices.filter(\.isWakeable)
         if let preferred = wakeable.first(where: \.isPreferred) { return preferred.id }
         if let selected, wakeable.contains(where: { $0.id == selected }) { return selected }
-        return wakeable.first?.id
+        return wakeable.first(where: { $0.accountCloud == true })?.id ?? wakeable.first?.id
     }
 }

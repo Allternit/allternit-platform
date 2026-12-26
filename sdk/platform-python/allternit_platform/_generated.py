@@ -81,7 +81,7 @@ Item = TypedDict('Item', {'id': str, 'object': Literal['item'], 'type': Literal[
 ItemList = Dict[str, Any]
 ResponseRequest = TypedDict('ResponseRequest', {'model': str, 'agent': str, 'input': Union[str, List["ItemInput"]], 'instructions': str, 'tools': List[Dict[str, Any]], 'tool_choice': Any, 'stream': bool, 'store': bool, 'conversation': str, 'previous_response_id': str, 'metadata': Dict[str, Any], 'max_output_tokens': int, 'temperature': float}, total=False)
 Response = TypedDict('Response', {'id': str, 'object': Literal['response'], 'status': Literal['in_progress', 'completed', 'failed', 'incomplete', 'requires_action'], 'model': Optional[str], 'agent_id': Optional[str], 'conversation_id': Optional[str], 'previous_response_id': Optional[str], 'output': List["Item"], 'incomplete_details': Optional[Dict[str, Any]], 'required_actions': List[Dict[str, Any]], 'usage': Dict[str, Any], 'error': Optional[Dict[str, Any]], 'metadata': Dict[str, Any], 'created_at': str, 'completed_at': Optional[str]}, total=False)
-ModelMessageRequest = TypedDict('ModelMessageRequest', {'model': str, 'system': Union[str, List[Dict[str, Any]]], 'messages': List[Dict[str, Any]], 'tools': List[Dict[str, Any]], 'tool_choice': Dict[str, Any], 'max_tokens': int, 'temperature': float, 'stream': bool, 'metadata': Dict[str, Any], 'thread': Dict[str, Any]}, total=False)
+ModelMessageRequest = TypedDict('ModelMessageRequest', {'model': str, 'system': Union[str, List[Dict[str, Any]]], 'messages': List[Dict[str, Any]], 'tools': List[Union[Dict[str, Any], Dict[str, Any]]], 'tool_choice': Dict[str, Any], 'max_tokens': int, 'temperature': float, 'stream': bool, 'metadata': Dict[str, Any], 'thread': Dict[str, Any]}, total=False)
 ModelMessage = TypedDict('ModelMessage', {'id': str, 'type': Literal['message'], 'role': Literal['assistant'], 'content': List[Dict[str, Any]], 'model': str, 'stop_reason': Literal['end_turn', 'tool_use', 'max_tokens'], 'usage': Dict[str, Any]}, total=False)
 Text = TypedDict('Text', {'id': str, 'object': Literal['text'], 'account_id': Optional[str], 'number_id': str, 'direction': Literal['inbound', 'outbound'], 'from': str, 'to': str, 'body': str, 'segments': int, 'status': Literal['sent', 'simulated', 'received', 'failed'], 'error_code': Optional[str], 'media': List[Dict[str, Any]], 'created_at': str}, total=False)
 TextList = TypedDict('TextList', {'data': List["Text"], 'has_more': bool, 'next_cursor': Optional[str]}, total=False)
@@ -2134,7 +2134,7 @@ class MessagesResource:
     def __init__(self, client: Transport) -> None:
         self._client = client
 
-    def create(self, *, model: str, messages: List[Dict[str, Any]], max_tokens: int, system: Union[str, List[Dict[str, Any]]] = NOT_GIVEN, tools: List[Dict[str, Any]] = NOT_GIVEN, tool_choice: Dict[str, Any] = NOT_GIVEN, temperature: float = NOT_GIVEN, metadata: Dict[str, Any] = NOT_GIVEN, thread: Dict[str, Any] = NOT_GIVEN, idempotency_key: Optional[str] = None, timeout: Optional[float] = None, extra_headers: Optional[Dict[str, str]] = None) -> "ModelMessage":
+    def create(self, *, model: str, messages: List[Dict[str, Any]], max_tokens: int, system: Union[str, List[Dict[str, Any]]] = NOT_GIVEN, tools: List[Union[Dict[str, Any], Dict[str, Any]]] = NOT_GIVEN, tool_choice: Dict[str, Any] = NOT_GIVEN, temperature: float = NOT_GIVEN, metadata: Dict[str, Any] = NOT_GIVEN, thread: Dict[str, Any] = NOT_GIVEN, idempotency_key: Optional[str] = None, timeout: Optional[float] = None, extra_headers: Optional[Dict[str, str]] = None) -> "ModelMessage":
         """Create a message (Anthropic shape)
 
         Anthropic Messages-compatible turn on the model router. Content blocks: `text`, `image`,
@@ -2171,7 +2171,7 @@ class MessagesResource:
             _body['thread'] = thread
         return self._client.request("POST", f"/v1/messages", body=_body, idempotency_key=idempotency_key, timeout=timeout, extra_headers=extra_headers)  # type: ignore[return-value]
 
-    def create_stream(self, *, model: str, messages: List[Dict[str, Any]], max_tokens: int, system: Union[str, List[Dict[str, Any]]] = NOT_GIVEN, tools: List[Dict[str, Any]] = NOT_GIVEN, tool_choice: Dict[str, Any] = NOT_GIVEN, temperature: float = NOT_GIVEN, metadata: Dict[str, Any] = NOT_GIVEN, thread: Dict[str, Any] = NOT_GIVEN, idempotency_key: Optional[str] = None, timeout: Optional[float] = None, extra_headers: Optional[Dict[str, str]] = None) -> Iterator[SSEEvent]:
+    def create_stream(self, *, model: str, messages: List[Dict[str, Any]], max_tokens: int, system: Union[str, List[Dict[str, Any]]] = NOT_GIVEN, tools: List[Union[Dict[str, Any], Dict[str, Any]]] = NOT_GIVEN, tool_choice: Dict[str, Any] = NOT_GIVEN, temperature: float = NOT_GIVEN, metadata: Dict[str, Any] = NOT_GIVEN, thread: Dict[str, Any] = NOT_GIVEN, idempotency_key: Optional[str] = None, timeout: Optional[float] = None, extra_headers: Optional[Dict[str, str]] = None) -> Iterator[SSEEvent]:
         """``create`` with ``stream: true``: yields the raw server-sent events."""
         _body: Dict[str, Any] = {}
         if model is not NOT_GIVEN:

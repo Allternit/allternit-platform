@@ -166,6 +166,11 @@ export async function runConnect(opts: {
   // `gizzi connect status chatgpt`, `gizzi connect disconnect chatgpt` (all take --json).
   const verb = opts.id === "status" || opts.id === "disconnect" ? opts.id : undefined
   const subject = (verb ? opts.target : opts.id)?.toLowerCase()
+  if (subject === "free-key" && verb !== "disconnect" && !opts.disconnect) {
+    try { await freeKeyFlow(opts.json, verb === "status", opts.open !== false) }
+    catch (error) { UI.error(error instanceof ConnectFailure ? error.message : "Free key setup stopped."); process.exitCode = 1 }
+    return
+  }
   if (subject === "chatgpt") {
     const chatgpt = await import("@/cli/commands/connect-chatgpt")
     if (verb === "status") process.exitCode = await chatgpt.runChatgptStatus({ json: opts.json })
@@ -222,4 +227,50 @@ export async function runConnect(opts: {
     UI.error((e as Error).message)
     process.exitCode = 1
   }
+}
+
+async function freeKeyFlow(json: boolean, status: boolean, openPage: boolean) {
+  const { personToken } = await import("@/runtime/providers/person-plan/rules")
+  const { cloudOrigin } = await import("@/runtime/providers/discovery/allternit-cloud")
+  const session = personToken()
+  if (!session) throw new ConnectFailure("Sign in with gizzi login first.")
+  async function request(method: string, body?: object) {
+    const response = await fetch(cloudOrigin() + "/api/v1/inference/free-keys", {
+      method, redirect: "error", signal: AbortSignal.timeout(55_000),
+      headers: { Authorization: "Bearer " + session, "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new ConnectFailure(response.status === 409
+      ? "Setup expired. Start again." : response.status === 429
+      ? "Limit reached. Wait before retrying." : "Check your account and key, then try again.")
+    return response.json() as Promise<any>
+  }
+  type Row = { name: string; provider_id: string; revision: string; masked?: string; enabled: boolean;
+    disclosure: string; restriction: string; key_url: string; dashboard: string; model?: string }
+  const rows: Row[] = (await request("GET")).providers
+  const summary = rows.map(r => ({ name: r.name, status: r.model ? "your free key" : r.enabled ? "available" : r.restriction }))
+  if (json || status || !process.stdin.isTTY || !process.stdout.isTTY || !rows.length) {
+    say(json ? JSON.stringify(summary) : summary.map(r => r.name + " · " + r.status).join("\n") || "No providers available.")
+    return
+  }
+  const choice = await prompts.select({ message: "Choose a provider", options: rows.map(r => ({ label: r.name, value: r.provider_id })) })
+  const row = rows.find(r => r.provider_id === choice)
+  if (!row) return
+  say(row.disclosure)
+  if (!row.enabled) { say(row.restriction); return }
+  if (await prompts.confirm({ message: "Are you 18+, eligible and willing to share chats with this provider?", initialValue: false }) !== true) return
+  say(row.key_url)
+  if (openPage) {
+    const { default: open } = await import("open")
+    await open(row.key_url).catch(() => undefined)
+  }
+  const api_key = await readSecret("Paste key for a short test without chat history. This can use quota.", true)
+  if (!api_key) return
+  const input = { provider_id: row.provider_id, api_key, accepted: true, revision: row.revision }
+  const checked = await request("POST", input)
+  say("Requests remaining this window · " + (checked.limits.remaining ?? "Unavailable") + " · " + row.dashboard)
+  const question = row.masked ? "Replace " + row.masked + " across your account?" : "Save this free key encrypted in your account?"
+  if (await prompts.confirm({ message: question, initialValue: false }) !== true) return
+  await request("PUT", { ...input, proof: checked.proof, replace: !!row.masked })
+  say(row.name + " · your free key. Choose it for text chat. No automatic switches.")
 }

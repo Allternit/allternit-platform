@@ -2022,6 +2022,14 @@ paths:
         required: true
         content:
           application/json:
+            examples:
+              sealedSms:
+                summary: "One SMS through the Android serial bound to an sms:link:<UUID> key"
+                description: "Use sealPhoneSms with Desktop's public JWK. After 409 approval_required, approve in Desktop and retry the unchanged envelope with hold_id and a new Idempotency-Key. Submitted does not confirm delivery."
+                value:
+                  name: phone.sms.send
+                  arguments:
+                    sealed: "<compact JWE from sealPhoneSms>"
             schema:
               type: object
               required: [name]

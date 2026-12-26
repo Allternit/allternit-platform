@@ -939,6 +939,7 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
                 header::IF_MATCH,
                 // Zero company cost policy on /v1/chat/completions (ADR-0045).
                 header::HeaderName::from_static("x-allternit-cost-policy"),
+                header::HeaderName::from_static("x-allternit-turn"),
             ])
             .allow_credentials(true)
             .max_age(std::time::Duration::from_secs(3600))

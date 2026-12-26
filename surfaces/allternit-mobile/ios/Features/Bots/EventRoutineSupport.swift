@@ -7,6 +7,7 @@ enum EventRoutine {
     private static let labels: [String: String] = [
         "pull_request.merged": "When a pull request merges",
         "pull_request.opened": "When a pull request opens",
+        "sms.received": "When an Android text matches",
         "booking.created": "When a booking comes in",
     ]
 
@@ -16,7 +17,7 @@ enum EventRoutine {
 
     /// The webhook source an event comes from ("pull_request.merged" is GitHub).
     static func source(for event: String) -> String {
-        event.hasPrefix("pull_request") || event.hasPrefix("issues") || event.hasPrefix("push") ? "github" : "custom"
+        event == "sms.received" ? "phone-link-sms" : event.hasPrefix("pull_request") || event.hasPrefix("issues") || event.hasPrefix("push") ? "github" : "custom"
     }
 
     /// "Needs a GitHub webhook" / "Needs a webhook".
@@ -29,6 +30,7 @@ enum EventRoutine {
     static func hasWebhook(botId: String, event: String, triggers: [WebhookTrigger]) -> Bool {
         triggers.contains { t in
             guard t.executionMode == WebhookTrigger.routineMode, t.active, t.targetBotId == botId else { return false }
+            if event == "sms.received" && t.source != "phone-link-sms" { return false }
             let filters = t.eventType.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             if filters.contains(event) { return true }
             return event == "pull_request.merged" && (filters.contains("pull_request") || filters.contains("pull_request.closed"))
@@ -102,7 +104,12 @@ struct WebhookConnectPanel: View {
     }
 
     private var steps: [String] {
-        trigger.source == "github"
+        if trigger.source == "phone-link-sms" {
+            return ["Open Phone Link on your linked Android phone and allow SMS access.",
+                    "Add a rule for your paired computer. Enter a sender and optional exact keyword.",
+                    "Paste this address and secret and save. Check deliveries here."]
+        }
+        return trigger.source == "github"
             ? ["In the repository, open Settings › Webhooks › Add webhook.",
                "Paste the address into Payload URL and set Content type to application/json.",
                "Paste the secret into Secret.",

@@ -800,7 +800,7 @@ impl ProvisioningService {
     pub async fn wake_capacity_failure_for_device(&self, device_id: &str) -> Option<String> {
         let row: Option<(String, Option<String>)> = sqlx::query_as(
             "SELECT status, error_message FROM provisioned_instances \
-             WHERE device_id = $1 AND status <> 'deleted' ORDER BY created_at DESC LIMIT 1",
+             WHERE device_id = $1 AND status <> 'deleted' ORDER BY created_at DESC, id DESC LIMIT 1",
         )
         .bind(device_id)
         .fetch_optional(&self.db)
@@ -828,7 +828,7 @@ impl ProvisioningService {
         WAKE_FOR_DEVICE_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let row = sqlx::query_as::<_, InstanceRow>(&format!(
             "SELECT {INSTANCE_COLUMNS} FROM provisioned_instances \
-             WHERE device_id = $1 AND status <> 'deleted' ORDER BY created_at DESC LIMIT 1"
+             WHERE device_id = $1 AND status <> 'deleted' ORDER BY created_at DESC, id DESC LIMIT 1"
         ))
         .bind(device_id)
         .fetch_optional(&self.db)
@@ -836,6 +836,9 @@ impl ProvisioningService {
         let Some(row) = row else {
             return Ok(ProvisionedWakeOutcome::NotProvisioned);
         };
+        if row.replaced_by.is_some() {
+            return Ok(ProvisionedWakeOutcome::NotWakeable);
+        }
         Ok(match row.status.as_str() {
             "running" => ProvisionedWakeOutcome::AlreadyActive,
             "waking" | "provisioning" => ProvisionedWakeOutcome::Waking,
@@ -885,7 +888,7 @@ impl ProvisioningService {
     ) -> Result<Option<InstanceView>, ApiError> {
         let row = sqlx::query_as::<_, InstanceRow>(&format!(
             "SELECT {INSTANCE_COLUMNS} FROM provisioned_instances \
-             WHERE device_id = $1 AND status <> 'deleted' ORDER BY created_at DESC LIMIT 1"
+             WHERE device_id = $1 AND status <> 'deleted' ORDER BY created_at DESC, id DESC LIMIT 1"
         ))
         .bind(device_id)
         .fetch_optional(&self.db)

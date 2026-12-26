@@ -1,0 +1,68 @@
+---
+title: Using AllternitOS
+description: Install AllternitOS from a USB stick, set it up, lock it with a device passcode, join Wi-Fi, update it, and what happens if an update fails.
+---
+
+<Note>
+AllternitOS is not released. This guide describes how it is designed to work in the open pull requests. Screens and wording can change before a release, and no real PC has run it yet.
+</Note>
+
+AllternitOS is a computer that starts straight into the [ACI desktop](/guides/aci-desktop). It is for a PC you want to dedicate to Allternit. Your files and models live on the computer, in an encrypted partition.
+
+## Install from a USB stick
+
+1. Write the AllternitOS image to a USB stick.
+2. Plug it into the PC and start from it. If the PC has Secure Boot, the image is signed for it.
+3. The computer starts in a live mode. Nothing you do here is kept after a restart, and nothing is written to the PC's disk until you choose to install.
+4. In setup, choose **Install**. Pick the disk. The list leaves out the USB stick and any disk in use.
+5. Enter a **recovery passphrase** and confirm it. Then enter your device passcode. Install erases the chosen disk and cannot be undone, so Allternit asks for your passcode to confirm it is you.
+6. When it finishes, remove the stick and restart.
+
+## First-run setup
+
+Setup runs in this order:
+
+1. **Language and keyboard.**
+2. **Network.** Choose a wired link or a Wi-Fi network. You can continue without one.
+3. **Install.** Shown only when you started from the USB stick.
+4. **Device account and passcode.** The passcode unlocks this computer. It is not your Allternit password.
+5. **Sign in to Allternit**, or choose **Later**.
+6. **Models.** Review the model pack (source, licence, size, checksum) and download it, or choose **Later**. The built-in small model keeps working without it.
+7. **Computer access.** Choose whether your bots may control this computer, and how much. You can change it later.
+
+Then the ACI desktop opens.
+
+## Device passcode and lock
+
+The passcode is local to this computer. Allternit asks for it before things that cannot be undone or that change the system: installing, applying an update, downloading the model pack, and changing who may control the computer. Each time, the passcode confirms one specific action and works for about a minute.
+
+After several wrong tries, the computer makes you wait before the next try. The wait grows to 15 minutes. Lock the desktop from the Control Center, and unlock it with the same passcode.
+
+## Wi-Fi
+
+Open the **Network** tile in the Control Center. Choose a network and enter the password. **Forget** removes it. Wired connections start on their own.
+
+## Control Center
+
+The Control Center has tiles for **Network**, **Display and sound**, **Battery**, **Bluetooth**, **Software update**, **Models** and **Power**.
+
+- **Software update.** **Check** looks for a newer version. If one exists, **Update** shows what will happen and asks for your passcode. The update downloads in the background and is checked before anything changes. Choose **Restart to finish** when it is ready.
+- **Models.** Shows the active pack, download progress and **Pause**. A download that stops continues where it left off.
+- **Power.** Restart and shut down both ask you to confirm.
+
+## If you lose the TPM key: the recovery passphrase
+
+Your data is locked with a key held by the PC's security chip. If the chip's state changes (for example you change Secure Boot keys or move the disk to another PC), the computer cannot open your data on its own. It then asks for the **recovery passphrase** from install, on the screen. You get three tries. If you do not have it, the data cannot be opened. Keep the passphrase somewhere safe and off this computer.
+
+## What happens if an update fails
+
+An update is written to the unused half of the disk. Your running system is not touched until the new half is fully checked. If the download or the check fails, nothing changes and the tile shows the reason. If the new version installs but does not start properly, the computer restarts into the previous version on its own. A version older than the one you have is refused.
+
+## If the desktop keeps crashing
+
+After three crashes in five minutes, the computer stops the desktop and shows a text screen with the Gizzi terminal, and an item appears in your inbox once the desktop is back. Restart the computer to try the desktop again.
+
+## See also
+
+- [The ACI desktop](/guides/aci-desktop)
+- [AllternitOS image architecture](/architecture/allternit-os-image)

@@ -1,0 +1,13 @@
+appId: ${APP_ID}
+---
+# Begin on the signed-out screen. Never clear a tester's data or submit credentials.
+- assertVisible:
+    id: "loginHeadline"
+- takeScreenshot: login_options
+- assertVisible: "Continue with email"
+- tapOn:
+    id: "loginContinueEmail"
+- assertVisible: "All sign-in options"
+- takeScreenshot: email_form
+- tapOn: "All sign-in options"
+- assertVisible: "Continue with email"

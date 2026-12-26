@@ -265,6 +265,7 @@ export const ConnectCommand = cmd({
       .option("accept-disclosure", { type: "string", describe: "chatgpt --json: the disclosure version the person accepted in the app" })
       .option("open", { type: "boolean", describe: "chatgpt: open the sign-in page in the browser (default: on, off with --json)" })
       .example("gizzi connect", "list every connection")
+      .example("gizzi connect free-key", "check a personal free key and review provider limits")
       .example("gizzi connect more apps --search air", "browse the live catalog of more connections")
       .example("gizzi connect --status needs", "list only the connections that need you")
       .example("gizzi connect claude", "connect your Claude plan (shows the disclosure first)")

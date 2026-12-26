@@ -1,0 +1,8 @@
+{
+  "manifest_version":3, "version":"1.0.0", "name":"Share to Allternit",
+  "description":"Review a link and selected text before sharing with a private account app.",
+  "action":{"default_title":"Share to Allternit"},
+  "background":{"service_worker":"background.js","scripts":["background.js"],"type":"module"},
+  "permissions":["activeTab","scripting"],
+  "host_permissions":["https://ai.allternit.com/*"]
+}
