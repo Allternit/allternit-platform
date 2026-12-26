@@ -15,7 +15,7 @@ export function printVerification(v: ModelVerification | undefined | null) {
 /** gizzi models pull <repo>: queue the download, stream progress, print the verification line. */
 export async function pullModel(repo: string, quant: string | undefined, allowUnverified: boolean, revision?: string, engine?: string): Promise<number> {
   // Repos that are not in the signed catalog may be community uploads on Freeweights.
-  const inCatalog = (await fetchFreeweightsCatalog()).some((e) => e.id.toLowerCase() === repo.toLowerCase())
+  const inCatalog = (await fetchFreeweightsCatalog(repo)).some((e) => e.id.toLowerCase() === repo.toLowerCase())
   if (!inCatalog) {
     const c = await communityRepoState(repo)
     if (c.found && !c.live) {

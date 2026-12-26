@@ -191,7 +191,7 @@ export const ModelsCommand = cmd({
     if (args.provider === "search") {
       const q = (args.repo ?? "").trim().toLowerCase()
       try {
-        const fw = await fetchFreeweightsCatalog()
+        const fw = await fetchFreeweightsCatalog(q)
         const fwHits = fw.filter((e) => !q || e.id.toLowerCase().includes(q))
         const badge = UI.Style.TEXT_SUCCESS_BOLD + "[freeweights]" + UI.Style.TEXT_NORMAL
         for (const e of fwHits.slice(0, args.limit)) UI.println(`  ${e.id}  ${badge}${e.section ? " " + e.section : ""}`)
