@@ -18,8 +18,10 @@ describe("gizzi computers logins", () => {
     expect(ruleText(key, key.bots[0]!)).toBe("No rule yet")
   })
 
-  test("ask covers every bot not already asking, or only the one named", () => {
-    expect(toAsk([login, key], "gh").map((p) => p.bot.name)).toEqual(["Bo", "Cy"])
+  test("ask only tightens: a bot with no rule is never opened up", () => {
+    expect(toAsk([login, key], "gh").map((p) => p.bot.name)).toEqual(["Bo"])
+    expect(() => toAsk([key], "gh")).toThrow("no rule yet")
+    expect(() => toAsk([login, key], "gh", "Cy")).toThrow("no rule yet")
     expect(toAsk([login, key], "gh", "ada")).toEqual([])
     expect(() => toAsk([login, key], "gh", "Zed")).toThrow("has no rule")
   })

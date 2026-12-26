@@ -58,7 +58,10 @@ export function formatLogins(items: VaultItem[]): string {
   return rows.map((r) => r.map((c, i) => c.padEnd(widths[i]!)).join("  ").trimEnd()).join("\n")
 }
 
-/** Every (item, bot) under `name` that isn't at Ask yet. A login and keys may share a name. */
+/**
+ * Every (item, bot) under `name` with a looser rule than Ask. A login and keys may share a name.
+ * A bot with no rule can't use the key at all, so Ask would open it up: that is left to the app.
+ */
 export function toAsk(items: VaultItem[], name: string, bot?: string): { item: VaultItem; bot: VaultBot }[] {
   const wanted = name.trim().toLowerCase()
   const named = items.filter((i) => i.name.toLowerCase() === wanted)
@@ -68,7 +71,9 @@ export function toAsk(items: VaultItem[], name: string, bot?: string): { item: V
     .flatMap((item) => item.bots.map((b) => ({ item, bot: b })))
     .filter((p) => !who || p.bot.bot_id.toLowerCase() === who || p.bot.name.toLowerCase() === who)
   if (who && !pairs.length) throw new Error(`"${bot}" has no rule for "${name}". Run \`gizzi computers logins\`.`)
-  return pairs.filter((p) => p.bot.rule !== "ask")
+  if (pairs.length && pairs.every((p) => !p.bot.rule))
+    throw new Error(`"${name}" has no rule yet, so ${who ? "that bot" : "no bot"} can use it. Choose a rule in the Allternit app.`)
+  return pairs.filter((p) => p.bot.rule && p.bot.rule !== "ask")
 }
 
 export async function setAsk(name: string, bot?: string): Promise<string> {
