@@ -32,11 +32,13 @@ Defaults from `src/main/config.ts`:
 |---|---|
 | Toggle Quick Chat mini-window | `Cmd/Ctrl+Shift+A` |
 | Toggle HUD window | `Cmd/Ctrl+Shift+H` (fallback `Alt+Shift+H`) |
+| Call Gizzi to [point and ask](#point-and-ask) | `⌥Space` on Mac, `Alt+Space` on Windows and Linux (fallback `⌥⇧G` / `Alt+Shift+G`). Changeable. |
+| Open the [Island bar](/guides/island-bar) (when turned on) | `⌥⇧Space` on Mac, `Alt+Shift+Space` on Windows and Linux (fallback `⌃⌥⇧Space` / `Ctrl+Alt+Shift+Space`). Changeable. |
 | Stop all agents | `⌃⌥⌘.` (Control+Option+Command+.) on Mac, `Ctrl+Alt+Shift+.` on Windows and Linux |
 
 The Quick Chat window loads the workspace UI with `/?mini=1`.
 
-If another app already owns one of these chords, Allternit can't register it and the shortcut does nothing. The tray menu then lists the chord as "in use by another app", and the HUD shows a notice naming the chord that failed, so you can free it in the other app or use the fallback. Developers: `shell.hud.getPrefs()` returns `hotkeys: [{ accelerator, registered }]` for the HUD and Quick Chat chords.
+If another app already owns the Quick Chat or HUD chord, Allternit can't register it and the shortcut does nothing. For Call Gizzi and the Island bar, see [Change the shortcuts](#change-the-shortcuts). The tray menu then lists the chord as "in use by another app", and the HUD shows a notice naming the chord that failed, so you can free it in the other app or use the fallback. Developers: `shell.hud.getPrefs()` returns `hotkeys: [{ accelerator, registered }]` for the HUD and Quick Chat chords.
 
 ### Stop all
 
@@ -74,6 +76,106 @@ Allternit opens the Messages database read-only and never changes it. The databa
 
 When Native Bridge is on, a text an agent wants to send from your iPhone (or an Android phone through Phone Link) appears in **Needs you**. The review screen shows the exact recipient, a group label for group chats, the full text, a countdown and **Don't Send** and **Send**. The dialog says "Type: text". Send is allowed only from this screen, never from a notification. Deny works anywhere. A text expires 30 minutes after the agent asked. Settings → Devices → **Messages on your iPhone** shows the chats shared with each agent and lets you remove send, remove attachments or revoke. You cannot add chats here: that is done only on the iPhone. Guide: [Messages on your iPhone for your agents](/guides/iphone-native-bridge).
 
+## Gizzi on your desktop
+
+<Note>
+Dock start, point and ask, and the new shortcuts are not in a release yet.
+</Note>
+
+Gizzi is the [desktop pet](/guides/bot-avatars#desktop-pet). It wears whichever bot you picked for it. From Gizzi you can open a message box, point at something on your screen and ask about it.
+
+### Where Gizzi stands
+
+**On a Mac**, every time Allternit starts, Gizzi stands on the Dock, on top of the Allternit icon. There is one Allternit icon and no extra bar.
+
+- **Drag Gizzi off the Dock** and it stays where you left it, until the next start.
+- **Drag it back onto the Dock** and it stands on the Allternit icon again.
+- Gizzi stands still on the Dock. After you drag it off, it stays where you put it. Turn on **Walk around when idle** in its right-click menu to let it stroll from there.
+- It follows the icon when the Dock changes size or moves. With the Dock on the side of the screen, Gizzi stands beside the icon.
+- **If the Dock hides itself**, Gizzi waits at the screen edge where the icon is, and steps up when the Dock shows.
+- **Without the macOS Accessibility permission**, Allternit can't find the icon, so Gizzi starts at the bottom right of the screen. Allternit does not ask for the permission at start.
+
+**On Windows and Linux** there is no Dock. Gizzi starts where you last left it.
+
+### The message box
+
+Click Gizzi and the message box opens from it: above Gizzi, or below when there is no room above. Close it and Gizzi goes back to where it was. Your chat is kept. If the reply is still coming in, Gizzi keeps working, and shows a badge when the reply is ready. The box is the [HUD](#hud) chat.
+
+If you drop Gizzi on another app's window, it stays there and nothing opens. Your next click on Gizzi opens the box with that window attached. It is a chip you can remove, and it happens once for each drop.
+
+### Point and ask
+
+Show Gizzi what you mean instead of describing it.
+
+1. Press **⌥Space** (Mac) or **Alt+Space** (Windows, Linux X11), or press the box button in the message box.
+2. Gizzi follows your pointer. The thing under the pointer is outlined.
+3. Mark it:
+
+| To mark | Do this |
+|---|---|
+| One thing (a button, a chart, a paragraph) | Click it |
+| Any area | Drag a box |
+| Several things | Hold **Shift** while you click or drag |
+| The whole window | Press **Enter** |
+| Nothing | Press **Esc** |
+
+Each mark gets a number and shows in the message box as a chip. Remove a chip to drop that mark. The others keep their numbers. If you started with the keys, the box opens beside what you marked. If you started from the box button, the box stays where it is.
+
+**Nothing is sent until you press Send.** A mark can carry the name and text of what you marked, and a picture cut from that one window. It is never a picture of your whole screen.
+
+### Gizzi points back
+
+When an answer names a mark ("mark 2", or "mark 2.1" for something inside it), Gizzi puts a ring, a pointer and a label on it. It can only point at your marks and the things inside them. **It never clicks or types there.** If the window has closed or moved, or is one that is never read, Gizzi does not point.
+
+### What is never read or pictured
+
+- Password managers, banking and payment apps and sites, Messages, and private browser windows.
+- Apps you added to your block list in **Settings → Desktop pet → Pet offers**.
+
+These windows are dimmed and cannot be marked.
+
+Password fields are never read and cannot be marked on their own. A picture of a box or window around one shows what is on screen there, normally dots.
+
+Where Allternit can't read inside a window (a Mac without Accessibility, or Linux), it can only recognise a banking site or private window by the window title. It takes no text there.
+
+### What each permission adds
+
+| Your computer | What you can mark | What goes with a mark |
+|---|---|---|
+| Mac with **Accessibility** and **Screen Recording** | Things inside a window, a box, a window | Name, text and picture |
+| Mac without **Accessibility** | A box or a window | App and window name, and a picture with Screen Recording. No text. |
+| Mac without **Screen Recording** | Things inside a window (with Accessibility), a box, a window | Text only. The mark says there is no picture. |
+| Windows | Things inside a window, a box, a window | Name, text and picture |
+| Linux on X11 | A box or a window | App and window name, and a picture. No text. |
+| Linux on Wayland | One window, picked in the system's share window, from the box button | A picture of that window |
+
+Wayland has no pointing overlay and no shortcut for it. On a Mac, pointing never brings up a permission prompt by itself. A hint in the overlay opens the permission guide. If Allternit can't check a window, the mark is just its outline and app name.
+
+### Change the shortcuts
+
+Open **Settings → About → Keyboard shortcuts**. The rows are **Call Gizzi** and **Open Island bar** (shown when the Island bar is turned on). Click a key and press the new one. The reset button puts the default back.
+
+| Row | Mac | Windows and Linux | If the default is taken |
+|---|---|---|---|
+| Call Gizzi | `⌥Space` | `Alt+Space` | `⌥⇧G` / `Alt+Shift+G` |
+| Open Island bar | `⌥⇧Space` | `Alt+Shift+Space` | `⌃⌥⇧Space` / `Ctrl+Alt+Shift+Space` |
+
+- Call Gizzi works while you are signed in and the desktop pet is on.
+- Allternit never takes a key another app holds. It uses the fallback and shows one notice asking you to pick your own.
+- If you pick a key that is taken, Settings says so and your old key stays.
+- Call Gizzi and the Island bar can't share a key.
+- If you already used the Island bar on Option-Space (Alt+Space), you keep it, and Call Gizzi starts on its fallback. Change either one in the same place.
+- Linux on Wayland has no global shortcuts for apps. Use Gizzi and the box button.
+
+### Developer notes
+
+Main process, `surfaces/allternit-desktop`:
+
+- **Dock position.** `native/dock-spot` (Swift) prints one JSON line when the Allternit Dock icon changes. It matches the icon by the app's bundle path and needs Accessibility. `src/main/dock-spot.ts` runs it and does the placement maths. Build it with `npm run prepare:dock-spot`; a dev run compiles it on first use. The start position is not saved.
+- **Marking.** `src/main/point-marks.ts` holds the rules (what may be read, hit testing, numbering). It shares the block list check with pet offers (`lookGate` in `pet-look.ts`).
+- **Keys.** `createGlobalHotkey` in `src/main/island-hotkey.ts`.
+- **Bridges.** `window.allternit.point` (message box and Settings): `point:caps`, `point:start`, `point:stop`, `point:state` (also an event), `point:remove`, `point:clear`, `point:back`, `point:back-hide`, `point:get-hotkey`, `point:set-hotkey`, `point:suspend-hotkey`, `point:hotkey-changed`. `window.allternit.pointOverlay` (the `/hud/point` overlay windows): `point-overlay:ready`, `:elements`, `:pick`, `:cancel`, `:update`. The workspace UI checks that a bridge exists, so it works with older Desktop builds. Rectangles never reach the message box.
+
 ## HUD
 
 The HUD is a chat that floats over other apps. It is one card on the desktop, with no frosted window around it. The message box sits at the top and the Agent mode, Plugins and Artifacts row sits at the bottom, on the same surface with no line between them. Replies appear in a second card below it.
@@ -88,7 +190,7 @@ The row above the card has three buttons:
 
 ### Opening and focus
 
-The HUD opens on the display under your pointer. The first time on a display it is 620 × 220, centred, 72 px above the bottom of the usable screen (above the Dock or taskbar). Move or resize it and it reopens there on that display, even after a restart; each display keeps its own spot. If a display is unplugged or changes resolution, the HUD moves back fully onto a screen. It can't be dragged or resized off the screen.
+Opened from [Gizzi](#the-message-box) or beside a mark, the HUD appears there, and your saved spot is kept for next time; a new size is remembered. Otherwise the HUD opens on the display under your pointer. The first time on a display it is 620 × 220, centred, 72 px above the bottom of the usable screen (above the Dock or taskbar). Move or resize it and it reopens there on that display, even after a restart; each display keeps its own spot. If a display is unplugged or changes resolution, the HUD moves back fully onto a screen. It can't be dragged or resized off the screen.
 
 Every time the HUD opens, the cursor is in the message box, ready to type. The HUD window is created in the background shortly after the app starts, so the first open is as fast as later ones.
 
@@ -171,6 +273,8 @@ These shortcuts work inside the workspace window. You can change them in **Setti
 To change a shortcut, click it, then press the new keys. Shortcuts need a modifier key such as Cmd, Ctrl or Alt. If the keys already belong to another action, that action loses them. The clear button turns a shortcut off, and the reset button puts the default back. Your changes are saved on this device only.
 
 On Desktop, `Cmd/Ctrl+Shift+A` is the global Quick Chat hotkey, which takes the keys before the workspace sees them, so the Agent Runner default never fires there. To use Agent Runner from the keyboard on Desktop, give it another shortcut here.
+
+The same screen also lists the two shortcuts that work from any app, **Call Gizzi** and **Open Island bar**. See [Change the shortcuts](#change-the-shortcuts).
 
 Code: `allternit-ai/src/lib/shortcuts/shell-shortcuts.ts`.
 
@@ -280,7 +384,7 @@ allternit-desktop/
 ├── src/main/        unified-main.ts (windows, tray, hotkeys), backend-manager.ts, auth-manager.ts, ...
 ├── src/preload/     context bridge (index.ts, auth.ts, startup.ts)
 ├── src/renderer/    renderer code
-├── native/          dictation-helper, keychain, file-provider (Swift)
+├── native/          dictation-helper, keychain, file-provider, dock-spot (Swift)
 └── resources/       vm/, computer-use/, connector-sidecar/
 ```
 

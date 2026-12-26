@@ -2919,7 +2919,7 @@
       "label": "Desktop pets and animated avatars (Petdex standard)",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Bot avatars play Petdex-standard sprite sheets (8 columns of 192x208, 11 rows: idle, running-right/left, waving, jumping, failed, waiting, running, review, sleep, special). Characters without real frames hop, rock, slump and spin in code (PortraitPetMotion). One pet-activity signal (lib/agents/pet-activity.ts) follows every session store and bot/vendor thread. In-app avatars (rail, headers, surface mascot, A:// orb) react to it. The Desktop pet window gets that state over IPC from the main window and plays it (walk rows while roaming), with a mail badge for replies that finished while you were away; click opens quick chat, double-click shows or hides the app. Terminal agents drive the same pet through a token-guarded loopback hook port (127.0.0.1:7787; gizzi built in, a hook script for Claude Code and Codex), and the pet shows speech bubbles in a click-through window above it. The free character builder renders Petdex v2 sheets with walk rows turned toward the direction of travel. Bot carry: drag a bot from the Bots rail out of the Desktop window and the pet follows the cursor; dropped on another app's window, quick work opens there with that window (app, title, and a picture when Screen Recording is already granted) as a removable attachment; dropped back on the app it goes home. Inside the app on every surface (long-press on the phone), dropping a bot on the open view opens a quick chat with that view's text as context.",
+      "description": "Bot avatars play Petdex-standard sprite sheets (8 columns of 192x208, 11 rows: idle, running-right/left, waving, jumping, failed, waiting, running, review, sleep, special). Characters without real frames hop, rock, slump and spin in code (PortraitPetMotion). One pet-activity signal (lib/agents/pet-activity.ts) follows every session store and bot/vendor thread. In-app avatars (rail, headers, surface mascot, A:// orb) react to it. The Desktop pet window gets that state over IPC from the main window and plays it (walk rows while roaming), with a mail badge for replies that finished while you were away; click opens quick chat, double-click shows or hides the app. Terminal agents drive the same pet through a token-guarded loopback hook port (127.0.0.1:7787; gizzi built in, a hook script for Claude Code and Codex), and the pet shows speech bubbles in a click-through window above it. The free character builder renders Petdex v2 sheets with walk rows turned toward the direction of travel. Bot carry: drag a bot from the Bots rail out of the Desktop window and the pet follows the cursor; dropped on another app's window, quick work opens there with that window (app, title, and a picture when Screen Recording is already granted) as a removable attachment; dropped back on the app it goes home. Inside the app on every surface (long-press on the phone), dropping a bot on the open view opens a quick chat with that view's text as context. Point and ask (building): on a Mac, Gizzi starts each run on the Dock above the Allternit icon (native dock-spot helper) and otherwise stays where it was left; Windows and Linux keep the remembered spot. From Gizzi the person opens the message box, or marks things on screen (click, box, window) that go along as numbered attachments, and Gizzi points back at a mark without clicking. Option-Space (Alt+Space) calls Gizzi by default.",
       "touches": [
         "allternit-ai/src/lib/agents",
         "allternit-ai/src/views/bots",
@@ -2930,7 +2930,9 @@
         "allternit-ai/src/lib/bots",
         "allternit-ai/src/shell",
         "allternit-ai/src/components/bots",
-        "allternit-ai/src/components/agents"
+        "allternit-ai/src/components/agents",
+        "allternit-ai/src/views/chat",
+        "allternit-ai/src/views/settings"
       ],
       "evidence": [
         "allternit-ai/src/views/bots/AnimatedBotSprite.tsx",
@@ -2954,7 +2956,12 @@
         "allternit-ai/public/avatar-packs/dot-friends",
         "allternit-ai/src/lib/bots/bot-carry.ts",
         "allternit-ai/src/components/bots/BotCarryLayer.tsx",
-        "allternit/surfaces/allternit-desktop/src/main/bot-carry-context.ts"
+        "allternit/surfaces/allternit-desktop/src/main/bot-carry-context.ts",
+        "allternit/surfaces/allternit-desktop/src/main/dock-spot.ts",
+        "allternit/surfaces/allternit-desktop/native/dock-spot/DockSpot.swift",
+        "allternit/surfaces/allternit-desktop/src/main/point-marks.ts",
+        "allternit/surfaces/allternit-desktop/src/main/island-hotkey.ts",
+        "allternit/surfaces/docs/surfaces/desktop.mdx"
       ],
       "decisions": [
         {
@@ -2972,6 +2979,10 @@
         {
           "on": "2026-10-16",
           "note": "Phase 3: every Gizzi Brawl fighter and Super form redrawn as a Petdex v2 sheet and swapped in at the same URLs; Super Codex, Super Grok and Gizzi Lightning added to the pack. Eoj asked for ChatGPT-dots-style characters in Dot Friends \"like theirs but our own\" so users recognise them: Bleu, Lily, Sunny, Rosie added with v2 sheets."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: Gizzi starts on the Dock above the one Allternit icon at every start and otherwise stays where it was left. No bar beside the Dock and no second icon. Option-Space calls Gizzi, and the shortcut is customizable in Settings."
         }
       ]
     },
@@ -4333,20 +4344,27 @@
       "label": "Desktop HUD (floating quick chat)",
       "product": "product:ai-allternit",
       "status": "live",
-      "description": "Allternit Desktop's floating HUD chat (Cmd/Ctrl+Shift+H, tray click). Main process: pre-warmed hidden window, opens on the cursor's display, bounds remembered per display (store key hudBounds) and clamped to the work area, Cmd+W hides, optional hide-on-blur (hudHideOnBlur) with a renderer suppress counter, hotkey registration status, Linux cursor feed for click-through, game-overlay feed, screen capture handler, handoff/goto to the main window. Renderer: HudShell in allternit-ai.",
+      "description": "Allternit Desktop's floating HUD chat (Cmd/Ctrl+Shift+H, tray click). Main process: pre-warmed hidden window, opens on the cursor's display, bounds remembered per display (store key hudBounds) and clamped to the work area, Cmd+W hides, optional hide-on-blur (hudHideOnBlur) with a renderer suppress counter, hotkey registration status, Linux cursor feed for click-through, game-overlay feed, screen capture handler, handoff/goto to the main window. Renderer: HudShell in allternit-ai. Building: the HUD also opens from Gizzi (above it, or below when there is no room) or beside a point-and-ask mark without overwriting its saved position, and its message box takes numbered marks.",
       "touches": [
         "allternit/surfaces/allternit-desktop",
         "allternit-ai/src/shell",
-        "surface:desktop"
+        "surface:desktop",
+        "allternit-ai/src/views/chat"
       ],
       "decisions": [
         {
           "on": "2026-10-29",
           "note": "Eoj: fix all 18 HUD audit gaps. Main half: cursor-display placement with per-display memory and work-area clamping (hud-geometry.ts is the one geometry module), close hides, focus + shell:hud:shown on every show, hide-on-blur pref + hotkey status (shell:hud:get-prefs/set-prefs), pre-warm, pop-up-menu level on Windows/Linux, Linux cursor feed, game-overlay feed, getDisplayMedia handler, handoff/goto, sender checks, frost removed."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: the message box opens from Gizzi, wherever Gizzi stands (on the Dock at start, else where it was left). No bar beside the Dock. Option-Space calls Gizzi and is customizable in Settings."
         }
       ],
       "evidence": [
-        "allternit/surfaces/docs/surfaces/desktop.mdx"
+        "allternit/surfaces/docs/surfaces/desktop.mdx",
+        "allternit/surfaces/allternit-desktop/src/main/hud-geometry.ts",
+        "allternit/surfaces/allternit-desktop/src/main/point-marks.ts"
       ]
     },
     {

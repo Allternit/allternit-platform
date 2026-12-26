@@ -486,6 +486,72 @@ const stopAllHotkeyAPI = {
   },
 };
 
+// ─── Point and ask (main/point-overlay.ts) ────────────────────────────────────
+// Mirrors ai `globals.d.ts` PointAPI and PointOverlayAPI. Rectangles reach the
+// overlay page only; the message box gets marks without them.
+
+interface PointRect { x: number; y: number; width: number; height: number }
+type PointFrom = 'keys' | 'box';
+type PointLimit = 'accessibility' | 'screen_recording' | 'no_window_list' | 'no_elements_on_platform';
+interface PointCaps { overlay: boolean; elements: boolean; pictures: boolean; picker: boolean; limits: PointLimit[] }
+interface PointMark {
+  id: string;
+  n: number;
+  kind: 'element' | 'box' | 'window';
+  app: string;
+  title: string;
+  label: string;
+  text?: string;
+  inside?: { ref: string; role: string; name: string }[];
+  image?: string;
+  note?: 'no_picture' | 'no_text';
+}
+interface PointState { seq: number; pointing: boolean; from: PointFrom | null; marks: PointMark[] }
+interface PointOverlayInit {
+  from: PointFrom;
+  display: PointRect;
+  /** Front to back. */
+  windows: { key: string; app: string; rect: PointRect; blocked?: 'app' | 'private' | 'bank' }[];
+  marks: { n: number; rect: PointRect }[];
+  caps: PointCaps;
+}
+interface PointOverlayPick { windowKey: string; kind: 'element' | 'box' | 'window'; elementId?: string; rect?: PointRect; more: boolean }
+interface PointOverlayUpdate { marks: { n: number; rect: PointRect }[]; back?: { rect: PointRect; label: string } | null; done?: boolean }
+
+function onPointEvent<T>(channel: string, callback: (value: T) => void): () => void {
+  const listener = (_: IpcRendererEvent, value: unknown) => callback(value as T);
+  ipcRenderer.on(channel, listener);
+  return () => { ipcRenderer.removeListener(channel, listener); };
+}
+
+/** The message box (marks) and Settings (the Call Gizzi key). */
+const pointAPI = {
+  caps: (): Promise<PointCaps> => ipcRenderer.invoke('point:caps'),
+  start: (from: 'box'): Promise<PointState> => ipcRenderer.invoke('point:start', from),
+  stop: (): Promise<PointState> => ipcRenderer.invoke('point:stop'),
+  state: (): Promise<PointState> => ipcRenderer.invoke('point:state'),
+  remove: (id: string): Promise<PointState> => ipcRenderer.invoke('point:remove', id),
+  clear: (): Promise<PointState> => ipcRenderer.invoke('point:clear'),
+  onState: (callback: (state: PointState) => void): (() => void) => onPointEvent('point:state', callback),
+  back: (request: { ref: string; label?: string }): Promise<{ shown: boolean; why?: 'unknown_ref' | 'moved' | 'closed' | 'blocked' }> =>
+    ipcRenderer.invoke('point:back', request),
+  backHide: (): void => { ipcRenderer.send('point:back-hide'); },
+  getHotkey: (): Promise<IslandHotkeyStatus> => ipcRenderer.invoke('point:get-hotkey'),
+  setHotkey: (shortcut: string | null): Promise<IslandHotkeyStatus> => ipcRenderer.invoke('point:set-hotkey', shortcut),
+  suspendHotkey: (suspended: boolean): Promise<void> => ipcRenderer.invoke('point:suspend-hotkey', suspended),
+  onHotkeyChanged: (callback: (status: IslandHotkeyStatus) => void): (() => void) => onPointEvent('point:hotkey-changed', callback),
+};
+
+/** The see-through page over a display; main refuses these calls from anywhere else. */
+const pointOverlayAPI = {
+  ready: (): Promise<PointOverlayInit> => ipcRenderer.invoke('point-overlay:ready'),
+  elements: (key: string): Promise<{ els: { id: string; role: string; name: string; rect: PointRect }[] } | { blocked: true } | { none: PointLimit }> =>
+    ipcRenderer.invoke('point-overlay:elements', key),
+  pick: (pick: PointOverlayPick): Promise<{ ok: true } | { ok: false; why: 'blocked' | 'gone' }> => ipcRenderer.invoke('point-overlay:pick', pick),
+  cancel: (): void => { ipcRenderer.send('point-overlay:cancel'); },
+  onUpdate: (callback: (update: PointOverlayUpdate) => void): (() => void) => onPointEvent('point-overlay:update', callback),
+};
+
 // ─── Island bar (lane 28) ─────────────────────────────────────────────────────
 // Global hotkey + bar window (main/island-hotkey.ts, main/island-bar-window.ts).
 // Shortcuts use the Settings recorder's spelling ("alt+space", "mod+shift+k").
@@ -496,7 +562,11 @@ interface IslandHotkeyStatus {
   shortcut: string;
   active: string | null;
   reason: 'ok' | 'fallback' | 'taken' | 'wayland' | 'off';
-  rejected?: { shortcut: string; why: 'taken' | 'invalid' };
+  rejected?: { shortcut: string; why: 'taken' | 'invalid'; heldBy?: 'gizzi' | 'islandBar' };
+  default?: string;
+  fallback?: string;
+  /** The picked key is not live because the other feature holds it. */
+  heldBy?: 'gizzi' | 'islandBar';
 }
 
 const islandBarAPI = {
@@ -1661,6 +1731,8 @@ const allternitDesktopAPI = {
   filesDrive: filesDriveAPI,
   shell: shellAPI,
   islandBar: islandBarAPI,
+  point: pointAPI,
+  pointOverlay: pointOverlayAPI,
   /** `window.allternit.stopAllHotkey` — Stop all hotkey status for Safety settings. */
   stopAllHotkey: stopAllHotkeyAPI,
   /** Short form for the Safety settings: the Stop all hotkey's current status. */

@@ -942,6 +942,12 @@
       "label": "Freight carrier-owned Python runtime",
       "kind": "package",
       "path": "allternit/services/freight"
+    },
+    {
+      "id": "allternit/surfaces/allternit-desktop/native/dock-spot",
+      "label": "Dock icon reader",
+      "kind": "module",
+      "path": "allternit/surfaces/allternit-desktop/native/dock-spot"
     }
   ],
   "edges": [
@@ -2774,6 +2780,15 @@
         "allternit/services/freight/freight/oauth.py",
         "allternit/surfaces/docs/guides/freight-dat.mdx",
         "allternit/services/freight/deploy/README.md"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-desktop",
+      "target": "allternit/surfaces/allternit-desktop/native/dock-spot",
+      "kind": "sidecar (macOS; JSON lines over stdio, where the Allternit Dock icon is so Gizzi can stand on it)",
+      "evidence": [
+        "allternit/surfaces/allternit-desktop/src/main/dock-spot.ts",
+        "allternit/surfaces/allternit-desktop/native/dock-spot/DockSpot.swift"
       ]
     }
   ]
