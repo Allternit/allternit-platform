@@ -1,6 +1,55 @@
 {
   "features": [
     {
+      "id": "feature:task-workflows",
+      "label": "Automation tasks and workflows (steps, your yes, any start)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One step is a task and more steps are a workflow. allternit-api runs the steps on one computer of the person; cloud-api keeps the account copy, queues a signed yes while that computer is off and starts runs for API keys. Texts, calls, emails and posts wait for a yes on a full review screen. Not the Factory engine. Contract format 1.",
+      "touches": [
+        "allternit-ai/src/components/automations",
+        "allternit-ai/src/lib/automations",
+        "allternit-ai/src/views/tasks",
+        "allternit/cmd/allternit-api/src/flow",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+        "allternit/cmd/allternit-cloud-api/src/routes/platform_v1/automations.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Automation",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/AutomationFlowClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/automation",
+        "allternit/surfaces/allternit-mobile/ios/Core/Device/phone-actions-catalog.json"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: build it. Anything that sends asks every time, with no always allow. Texts and calls are approved only on the full review screen."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "A yes lasts 24 hours when the computer is off, texts and calls included, and one yes covers at most 2 call tries."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Text from my iPhone ships visible and works with any number typed, with a yes each time."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "An iPhone automation can start a task or workflow. All 59 shortcuts ship in the iPhone app, and no tested or listed label appears in any product surface or public doc."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Older routines keep working. A one-step bot task on a time or by hand stays a routine; a routine that becomes a workflow is paused so it cannot run twice."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "spend.alert and computer.offline starts are not offered: nothing on the computer reports them yet."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md",
+        "allternit/surfaces/docs/guides/automation-tasks.mdx"
+      ]
+    },
+    {
       "id": "feature:account-app-workspace",
       "label": "Account app workspace settings",
       "product": "product:ai-allternit",
@@ -1510,6 +1559,7 @@
         "allternit-ai/src/lib/webhook-api.ts"
       ],
       "decisions": [
+        {"on": "2026-12-25", "note": "Automation Tasks now also holds tasks and workflows with several steps; see feature:task-workflows. Routines keep working."},
         {
           "on": "2026-11-03",
           "note": "Cloud by default: new routines run on the account cloud computer when one exists (web cloud-default.ts picks the first wakeable runtime; Runs on picker; Run in the cloud for local routines), the main bot is Always on by default unless the user chose (availability.userSet), and the bot is copied first via GET/PUT /agents/:id/package (agent_package_routes.rs; no secrets, channels or availability). A cloud routine that no scheduler takes now fails 502 instead of saving."
@@ -8029,6 +8079,88 @@
     }
   ],
   "journeys": [
+    {
+      "id": "journey:task-fix-a-bug",
+      "label": "Fix a bug with a workflow",
+      "description": "A bot reproduces a bug, writes the fix, tests it, and asks before the pull request.",
+      "steps": [
+        {
+          "at": "allternit-ai/src/components/automations",
+          "says": "Start from the Fix a bug template, pick the bots, save."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Runs each step; a failed test goes back to the fix step."
+        },
+        {
+          "at": "allternit/cmd/gizzi-code",
+          "says": "Does the bot and code turns with read-only app tools."
+        },
+        {
+          "at": "allternit-ai/src/components/automations",
+          "says": "The review shows the exact action; approve or send back."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "After the yes, opens the pull request once."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md"
+      ]
+    },
+    {
+      "id": "journey:task-chase-invoices",
+      "label": "Chase unpaid invoices with texts and a call",
+      "description": "Drafts, one yes for every text, a wait for replies, then calls to those who did not answer.",
+      "steps": [
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Reads the invoices from a connected app and writes drafts."
+        },
+        {
+          "at": "allternit-ai/src/components/automations",
+          "says": "The review shows every recipient and every text in full."
+        },
+        {
+          "at": "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+          "says": "If the computer is off, keeps a signed one-use yes for up to 24 hours."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Sends each approved text once, waits for replies, asks again before calling."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md"
+      ]
+    },
+    {
+      "id": "journey:task-morning-iphone",
+      "label": "Start a task from the iPhone in the morning",
+      "description": "Siri or an iPhone automation starts a task that does something on the phone and replays a recording.",
+      "steps": [
+        {
+          "at": "allternit/surfaces/allternit-mobile/ios/SystemSurfaces",
+          "says": "Run a Task or Workflow starts it from Siri or a personal automation."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Starts one run and waits for the unlocked phone for an iPhone step."
+        },
+        {
+          "at": "allternit/surfaces/allternit-mobile/ios/Core/Device",
+          "says": "Runs the iPhone action through its shortcut."
+        },
+        {
+          "at": "allternit/surfaces/allternit-desktop",
+          "says": "Replays the Teach recording in the Desktop window."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md"
+      ]
+    },
     {
       "id": "journey:move-terminal-session-into-allternit",
       "label": "Move a Terminal session into Allternit",
