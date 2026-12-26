@@ -11,10 +11,12 @@ import { formatAgentsTable, listAgents, stopAgent, stopAll, type AgentsFilter } 
 import {
   Asleep,
   bytes,
+  checkErase,
+  COMPUTERS_PAGE,
+  formatErase,
+  formatRestore,
   consoleEnabled,
   listBackups,
-  restoreBackup,
-  RESTORE_WARNING,
   formatLogLine,
   formatPorts,
   formatServices,
@@ -614,7 +616,7 @@ const ComputersSnapshotCommand = cmd({
 
 const ComputersBackupsCommand = cmd({
   command: "backups <computer>",
-  describe: consoleEnabled() ? "list a cloud computer's backups (restore one with `restore`)" : false,
+  describe: consoleEnabled() ? "list a cloud computer's backups (`restore` shows how to go back to one)" : false,
   builder: (y: Argv) => y.positional("computer", { type: "string", demandOption: true }).option("json", { type: "boolean", describe: "print JSON" }),
   handler: (args) => gated(async () => {
     const row = await resolveRow(String(args.computer))
@@ -628,19 +630,38 @@ const ComputersBackupsCommand = cmd({
   }),
 })
 
+/** Erase and restore are done by the person, signed in on the web. */
+async function openComputersPage(): Promise<void> {
+  try {
+    const { default: open } = await import("open")
+    await open(COMPUTERS_PAGE)
+  } catch {}
+}
+
 const ComputersRestoreCommand = cmd({
   command: "restore <computer> <backup>",
-  describe: consoleEnabled() ? "restore a cloud computer from a backup (asks first; erases changes since then)" : false,
-  builder: (y: Argv) =>
-    y.positional("computer", { type: "string", demandOption: true }).positional("backup", { type: "string", demandOption: true }).option("yes", { type: "boolean", alias: "y", describe: "confirm without asking" }),
+  describe: consoleEnabled() ? "what restoring a cloud computer from a backup does, and the web page where you do it" : false,
+  builder: (y: Argv) => y.positional("computer", { type: "string", demandOption: true }).positional("backup", { type: "string", demandOption: true }),
   handler: (args) => gated(async () => {
     const row = await resolveRow(String(args.computer))
-    if (!args.yes && !(await ask(`Restore ${row.name} from backup ${args.backup}? ${RESTORE_WARNING}`))) {
-      process.stdout.write("Not restored. Pass --yes to confirm without the question.\n")
-      return
-    }
-    await restoreBackup(row.id, String(args.backup))
-    process.stdout.write(`${row.name}: restoring from ${args.backup}. The computer restarts.\n`)
+    process.stdout.write(formatRestore(row.name, String(args.backup), await listBackups(row.id)) + "\n")
+    await openComputersPage()
+  }),
+})
+
+const ComputersEraseCommand = cmd({
+  command: "erase <computer>",
+  describe: consoleEnabled() ? "what erasing a cloud computer does, and the web page where you do it" : false,
+  builder: (y: Argv) => y.positional("computer", { type: "string", demandOption: true }),
+  handler: (args) => gated(async () => {
+    const row = await resolveRow(String(args.computer))
+    let problem: string | undefined
+    const check = await checkErase(row.id).catch((e) => {
+      problem = (e as Error).message
+      return undefined
+    })
+    process.stdout.write(formatErase(row.name, check, problem) + "\n")
+    if (check) await openComputersPage()
   }),
 })
 
@@ -938,6 +959,7 @@ export const ComputersCommand = cmd({
       .command(ComputersSnapshotCommand)
       .command(ComputersBackupsCommand)
       .command(ComputersRestoreCommand)
+      .command(ComputersEraseCommand)
       .command(ComputersForwardCommand)
       .command(ComputersKeysCommand)
       .command(ComputersSnippetCommand)
