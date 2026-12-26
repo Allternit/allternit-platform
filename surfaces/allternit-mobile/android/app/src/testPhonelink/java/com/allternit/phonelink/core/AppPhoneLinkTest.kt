@@ -218,7 +218,7 @@ class AppPhoneLinkTest {
         val texts = object : DeviceTexts {
             override fun on() = true
             override fun call(method: String, params: JSONObject): JSONObject {
-                asked.add("$method ${params.getString("job_id")}")
+                asked.add("$method ${params.getString("job_id")} ${params.getString("account_id")}")
                 return JSONObject("""{"result":{"outcome":"submitted_to_os"}}""")
             }
         }
@@ -227,8 +227,8 @@ class AppPhoneLinkTest {
         val s = sockets.sockets.last()
         s.listener.onOpen()
         assertTrue(appOpen(s.texts[0]).getJSONObject("deviceAccess").getBoolean("messages"))
-        s.listener.onText(nodeSeal(JSONObject("""{"id":"t1","method":"device.messages.send.execute","params":{"job_id":"pmj1"}}""")))
-        assertEquals(listOf("device.messages.send.execute pmj1"), asked)
+        s.listener.onText(nodeSeal(JSONObject("""{"id":"t1","method":"device.messages.send.execute","params":{"job_id":"pmj1","account_id":"user_mia"}}""")))
+        assertEquals(listOf("device.messages.send.execute pmj1 user_mia"), asked)
         val reply = appOpen(s.texts.last())
         assertEquals("t1", reply.getString("id"))
         assertEquals("submitted_to_os", reply.getJSONObject("result").getString("outcome"))

@@ -22,6 +22,8 @@ use std::time::Duration;
 
 const LOOK_AGAIN: Duration = Duration::from_secs(15);
 const SEND: &str = "device.messages.send.execute";
+/// The app that texts is signed in to another account than the computer, or was told none.
+const OTHER_ACCOUNT: &str = "other_account";
 const OFFLINE: Sent = Sent::NotStarted {
     reason: "phone_offline",
 };
@@ -177,6 +179,11 @@ fn how(job: &SendJob) -> Sent {
     match job.state {
         JobState::SubmittedToOs | JobState::ConfirmedSent => went_out(&job.id),
         JobState::Cancelled => failed("step_failed", "This text was called off on the phone."),
+        JobState::Failed if job.evidence["phone_error"] == OTHER_ACCOUNT => failed(
+            "step_failed",
+            "Allternit on your phone is signed in to another account than this computer. Sign in \
+             to the same account there, then try again. Nothing was sent.",
+        ),
         JobState::Failed => failed("step_failed", "The phone didn't send this text."),
         JobState::Executing | JobState::Unknown => Sent::Going {
             external_ref: job.id.clone(),

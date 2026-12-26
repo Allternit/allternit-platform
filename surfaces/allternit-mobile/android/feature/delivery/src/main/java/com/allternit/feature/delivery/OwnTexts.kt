@@ -22,6 +22,11 @@ import android.os.Messenger
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.AuthState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import kotlin.concurrent.thread
@@ -87,7 +92,19 @@ object OwnTexts {
             override fun read() = store.read()
             override fun write(book: JSONObject) = store.write(book)
         }
-        OwnTextJobs(book, PhoneTextSender(app)).also { made = it }
+        OwnTextJobs(book, PhoneTextSender(app), account = { account(app) }).also { made = it }
+    }
+
+    /**
+     * The id of the Allternit account signed in to this app, or null. The helper's call may have started the app, so this
+     * waits for the stored sign-in. Never on the main thread. Never log it.
+     */
+    private fun account(app: Context): String? {
+        AllternitAuth.start(app)
+        val state = runBlocking {
+            withTimeoutOrNull(SIGN_IN_MS) { AllternitAuth.state.first { it !is AuthState.Starting } }
+        }
+        return (state as? AuthState.SignedIn)?.account?.userId?.takeIf { it.isNotBlank() }
     }
 
     private fun helper(context: Context): String? {
@@ -111,6 +128,7 @@ object OwnTexts {
     }
 
     private const val MSG_TEXTS = 5
+    private const val SIGN_IN_MS = 10_000L
 }
 
 private class PhoneTextSender(private val app: Context) : TextSender {
@@ -166,7 +184,8 @@ class OwnTextReplyReceiver : BroadcastReceiver() {
 
 /**
  * Where the Allternit helper on this phone hands over the computer's `device.messages.*` calls. The helper has the link
- * to the computer, this app has the permission to text.
+ * to the computer, this app has the permission to text. The two are signed in apart, so [OwnTextJobs] serves only calls
+ * for the account signed in here.
  */
 class OwnTextService : Service() {
     private val messenger by lazy {

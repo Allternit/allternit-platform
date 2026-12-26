@@ -36,11 +36,15 @@ impl Bench {
 
     /// Pair an iPhone with this computer. `when` tells which pairing is the newest.
     pub(super) fn pair(&self, phone: &str, name: &str, when: &str) {
+        self.pair_phone("ios", phone, name, when);
+    }
+
+    pub(super) fn pair_phone(&self, platform: &str, phone: &str, name: &str, when: &str) {
         let people = "INSERT OR IGNORE INTO users (id, email) VALUES ('me', 'me@example.test')";
         self.sql(people, []);
         let org = "INSERT OR IGNORE INTO organizations (id, name) VALUES ('org-1', 'Test')";
         self.sql(org, []);
-        let stored = json!({ "key": "", "name": name, "model": null, "platform": "ios" });
+        let stored = json!({ "key": "", "name": name, "model": null, "platform": platform });
         let stored = crate::token_crypto::seal(&stored.to_string());
         self.sql(
             "INSERT INTO allternit_vault_credentials

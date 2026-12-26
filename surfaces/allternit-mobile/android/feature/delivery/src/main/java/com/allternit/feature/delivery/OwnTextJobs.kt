@@ -35,12 +35,17 @@ internal interface TextSender {
  * CONTRACT-automation-tasks). The person already said yes to the exact number and words on the review screen, and the
  * hash ties this job to that yes. A job is written down before it is sent, so it can never go out twice.
  *
+ * Every call names the Allternit account of the computer (`account_id`), and only the account signed in here is served:
+ * the helper has a sign-in of its own, so its computer may be someone else's.
+ *
  * Only texts to a typed number (`tel:<number>`): this app doesn't ask Android for the texts stored on the phone, so
  * it has no chats to share. For the same reason a read gives only replies that came in after a task's text.
  */
 internal class OwnTextJobs(
     private val book: TextBook,
     private val sender: TextSender,
+    /** The id of the account signed in to this app, or null when there is none or it can't be told. May block. */
+    private val account: () -> String?,
     private val now: () -> Long = System::currentTimeMillis,
     /** How long a call waits for Android's answer. The computer waits 65 seconds and asks again later. */
     private val waitMs: Long = 30_000,
@@ -50,14 +55,31 @@ internal class OwnTextJobs(
     /** The result of one call. Throws [TextRefused]. */
     fun handle(method: String, p: JSONObject): JSONObject = when (method) {
         "device.messages.send.execute" -> execute(p)
-        "device.messages.send.status" -> status(p)
-        "device.messages.send.cancel" -> cancel(p)
-        "device.messages.read" -> read(p)
-        "device.messages.describe" -> JSONObject().put("available", sender.ready()).put("minOS", "Android 8")
-            .put("executionModes", JSONArray().put("nativeBridge"))
-            .put("needsSetup", JSONArray().apply { if (!sender.ready()) put("messages_access") })
-        "device.messages.permissions.get" -> JSONObject().put("platform", "android").put("grants", JSONArray())
+        "device.messages.send.status" -> status(mine(p))
+        "device.messages.send.cancel" -> cancel(mine(p))
+        "device.messages.read" -> read(mine(p))
+        // The helper asks this for itself, without an account: only whether Messages is on.
+        "device.messages.describe" -> {
+            if (p.has("account_id")) mine(p)
+            JSONObject().put("available", sender.ready()).put("minOS", "Android 8")
+                .put("executionModes", JSONArray().put("nativeBridge"))
+                .put("needsSetup", JSONArray().apply { if (!sender.ready()) put("messages_access") })
+        }
+        "device.messages.permissions.get" -> {
+            mine(p)
+            JSONObject().put("platform", "android").put("grants", JSONArray())
+        }
         else -> throw TextRefused("unsupported_os", "Allternit on Android can't do this with your messages.")
+    }
+
+    /** [p], when the computer that asks has the account signed in here. The ids are never written down or shown. */
+    private fun mine(p: JSONObject): JSONObject {
+        val theirs = p.text("account_id")
+            ?: throw TextRefused("other_account", "The computer didn't say which account it is for. Update Allternit on it.")
+        val here = account()?.takeIf { it.isNotBlank() }
+            ?: throw TextRefused("device_access_off", "Sign in to Allternit on this phone first.")
+        if (theirs != here) throw TextRefused("other_account", "Allternit on this phone is signed in to another account than the computer.")
+        return p
     }
 
     private fun execute(p: JSONObject): JSONObject {
@@ -69,10 +91,12 @@ internal class OwnTextJobs(
         val key = p.text("idempotency_key") ?: job
         val hash = textHash(chat, body)
 
-        // The first answer stands, whatever is on or off now.
+        // The first answer stands, whatever is on or off and whoever is signed in now: a refusal says that nothing went out,
+        // and for a job that is written down that may be wrong.
         val open = try { book.read() } catch (_: Exception) { return unknown() }
         earlier(open, who, job, key)?.let { return repeated(it, hash) }
 
+        mine(p)
         if (!who.startsWith(TASK)) throw TextRefused("permission_denied", "Only a task can send a text from this phone.")
         if (!sender.ready()) throw TextRefused("device_access_off", "Messages is off in Allternit on this phone.")
         val to = p.text("to") ?: throw TextRefused("permission_denied", "This phone has no shared chats. Use a phone number.")
@@ -87,6 +111,7 @@ internal class OwnTextJobs(
         synchronized(this) {
             val b = try { book.read() } catch (_: Exception) { return unknown() }
             earlier(b, who, job, key)?.let { return repeated(it, hash) }
+            mine(p) // still the same person
             if (now() >= until.toEpochMilli()) throw TextRefused("expired", "The time to send this text ran out. Nothing was sent.")
             prune(b)
             b.part("jobs").put(job, JSONObject().put("who", who).put("key", key).put("hash", hash).put("outcome", "unknown").put("of", parts.size).put("at", now()))

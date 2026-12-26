@@ -20,13 +20,14 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Passes the computer's `device.messages.*` calls to the Allternit app on this phone (OwnTextService). This helper has
  * the link to the computer but may not text; the app may, once the person turned Messages on there. The app checks
- * every call itself and answers only an app signed with the same key.
+ * every call itself and answers only an app signed with the same key. The computer puts its account into each call
+ * (`account_id`) and this passes it on as it came: the app refuses a call for another account than its own.
  */
 object TextsBridge : DeviceTexts {
     private const val SERVICE = "com.allternit.feature.delivery.OwnTextService"
     private const val MSG_CALL = 1
     private const val MSG_ANSWER = 2
-    /** The app waits 30 s for Android, the computer 65 s for us. */
+    /** The app waits up to 10 s for its sign-in and 30 s for Android, the computer 65 s for us. */
     private const val WAIT_S = 50L
 
     private lateinit var app: Context

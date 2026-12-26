@@ -7,7 +7,7 @@ use crate::channel_transports::{HttpReq, HttpResp, HttpSend};
 use crate::flow::effects_tests::states;
 use crate::flow::outside_tests::{ONE_PHONE, PHONE};
 use crate::flow::routes_tests::{bench, Bench};
-use crate::phone_app::{self, TestControl};
+use crate::phone_app::{self, AppPlatform, TestControl};
 use crate::thread_routes::ThreadRuntime;
 use chrono::{Duration, Utc};
 use rusqlite::params;
@@ -716,6 +716,8 @@ async fn my_iphone_texts_a_typed_number_once_after_one_yes() {
         (&sent[0]["to"], &sent[0]["body"]),
         (&json!(ANA), &json!("Running late"))
     );
+    // On an iPhone the app that is asked is the one that texts.
+    assert!(sent[0].get("account_id").is_none());
     let conn = o.b.state.db.connect().unwrap();
     let count = "SELECT count(*) FROM gateway_approvals";
     let asked: i64 = conn.query_row(count, [], |r| r.get(0)).unwrap();
@@ -741,5 +743,57 @@ async fn a_text_the_phone_had_is_asked_about_and_never_handed_over_again() {
     let now = come_to(&o.b, &run, |r| r["state"] == "needs_you").await;
     assert_eq!(states(&now), ["result_unknown"], "{now}");
     assert_eq!(o.sent().len(), 1);
+    control.release().await;
+}
+
+/// The app that texts on an Android phone, signed in to `account`.
+async fn android(b: &Bench, account: &'static str) -> (Arc<Mutex<Vec<Value>>>, TestControl) {
+    b.pair_phone("android", PHONE, "Mia's phone", "2026-12-01 10:00:00");
+    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let seen = asked.clone();
+    let control = phone_app::test_app(AppPlatform::Android, "me", PHONE, move |_, params| {
+        seen.lock().unwrap().push(params.clone());
+        if params["account_id"] == account {
+            json!({ "result": { "outcome": "submitted_to_os", "evidence": {} } })
+        } else {
+            json!({ "error": { "code": "other_account", "message": "Another account" } })
+        }
+    })
+    .await;
+    (asked, control)
+}
+
+fn from_my_android() -> Value {
+    let mut steps = from_my_iphone();
+    steps[0]["from"] = json!("my_android");
+    steps
+}
+
+#[tokio::test]
+async fn my_android_is_told_whose_text_it_is() {
+    let _one = ONE_PHONE.lock().await;
+    let b = bench().await;
+    let (asked, control) = android(&b, "me").await;
+    let run = begin(&b, from_my_android()).await;
+    yes(&b, &run).await;
+    let now = come_to(&b, &run, |r| r["state"] == "done").await;
+    assert_eq!(states(&now), ["sent"], "{now}");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    control.release().await;
+}
+
+#[tokio::test]
+async fn an_android_app_with_another_account_sends_nothing_and_the_person_is_told() {
+    let _one = ONE_PHONE.lock().await;
+    let b = bench().await;
+    let (asked, control) = android(&b, "someone-else").await;
+    let run = begin(&b, from_my_android()).await;
+    yes(&b, &run).await;
+    let now = b.until(&run, "failed").await;
+    assert_eq!(states(&now), ["failed"], "{now}");
+    let said = now["error"]["message"].as_str().unwrap();
+    assert!(said.contains("signed in to another account"), "{said}");
+    settle_down(&b, &run).await;
+    assert_eq!(asked.lock().unwrap().len(), 1);
     control.release().await;
 }

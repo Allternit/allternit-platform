@@ -34,15 +34,16 @@ class OwnTextJobsTest {
 
     private val book = Book()
     private val sender = Sender()
-    private fun jobs() = OwnTextJobs(book, sender, { time }, waitMs = 20)
+    private var signedIn: String? = "user_mia"
+    private fun jobs() = OwnTextJobs(book, sender, { signedIn }, { time }, waitMs = 20)
 
     private fun send(job: String = "pmj1", body: String = "Running late, see you at 3", who: String = task) = JSONObject()
-        .put("principal", who).put("job_id", job).put("idempotency_key", "key-$job").put("conversation_id", "tel:$to").put("to", to)
+        .put("account_id", "user_mia").put("principal", who).put("job_id", job).put("idempotency_key", "key-$job").put("conversation_id", "tel:$to").put("to", to)
         .put("body", body).put("payload_hash", OwnTextJobs.textHash("tel:$to", body)).put("expires_at", "2027-01-05T15:30:00Z").put("timeout_s", 60)
 
     private fun OwnTextJobs.run(p: JSONObject) = handle("device.messages.send.execute", p).getString("outcome")
     private fun OwnTextJobs.status(job: String = "pmj1") =
-        handle("device.messages.send.status", JSONObject().put("principal", task).put("job_id", job)).getString("outcome")
+        handle("device.messages.send.status", JSONObject().put("account_id", "user_mia").put("principal", task).put("job_id", job)).getString("outcome")
 
     private fun refused(code: String, call: () -> Unit) {
         try { call() } catch (e: TextRefused) { assertEquals(code, e.code); return }
@@ -104,6 +105,49 @@ class OwnTextJobsTest {
         assertTrue(sender.went.isEmpty())
     }
 
+    @Test fun onlyTheAccountSignedInHereIsServed() {
+        val j = jobs()
+        fun all(account: String?, code: String) {
+            refused(code) { j.run(send().put("account_id", account)) }
+            for (method in listOf("send.status", "send.cancel", "read", "permissions.get")) refused(code) {
+                j.handle("device.messages.$method", JSONObject().put("account_id", account).put("principal", task).put("job_id", "pmj1").put("conversation_id", "tel:$to"))
+            }
+        }
+        all("user_someone_else", "other_account")
+        all("", "other_account")
+        all(null, "other_account") // put(name, null) leaves the name out
+        signedIn = null
+        all("user_mia", "device_access_off")
+        assertTrue(sender.went.isEmpty())
+        // Nothing was written down either, so the right account can still send it.
+        signedIn = "user_mia"
+        j.run(send())
+        assertEquals(1, sender.went.size)
+        assertFalse(book.kept.contains("user_mia"))
+    }
+
+    @Test fun whoSwitchesAccountsWhileATextIsOnItsWaySendsNothing() {
+        val seen = ArrayDeque(listOf("user_mia", "user_someone_else"))
+        val j = OwnTextJobs(book, sender, { seen.removeFirst() }, { time }, waitMs = 20)
+        refused("other_account") { j.run(send()) }
+        assertTrue(sender.went.isEmpty())
+    }
+
+    @Test fun aRepeatIsAnsweredWhoeverIsSignedInAndNeverSentAgain() {
+        val j = jobs()
+        sender.answer = { j.part(it, 0, true) }
+        j.run(send())
+        signedIn = "user_someone_else"
+        assertEquals("submitted_to_os", j.run(send()))
+        assertEquals(1, sender.went.size)
+    }
+
+    @Test fun theHelperMayAskWhetherMessagesIsOn() {
+        val j = jobs()
+        assertTrue(j.handle("device.messages.describe", JSONObject()).getBoolean("available"))
+        refused("other_account") { j.handle("device.messages.describe", JSONObject().put("account_id", "user_someone_else")) }
+    }
+
     @Test fun aJobThatCannotBeWrittenDownIsNotSent() {
         book.writable = false
         refused("confirmation_required") { jobs().run(send()) }
@@ -114,14 +158,14 @@ class OwnTextJobsTest {
 
     @Test fun aJobCalledOffBeforeItCameIsNotSent() {
         val j = jobs()
-        assertTrue(j.handle("device.messages.send.cancel", JSONObject().put("principal", task).put("job_id", "pmj1")).getBoolean("cancelled"))
+        assertTrue(j.handle("device.messages.send.cancel", JSONObject().put("account_id", "user_mia").put("principal", task).put("job_id", "pmj1")).getBoolean("cancelled"))
         assertEquals("cancelled", j.run(send()))
         assertTrue(sender.went.isEmpty())
     }
 
     @Test fun onlyRepliesFromPeopleTheTaskTextedAreKeptAndRead() {
         val j = jobs()
-        fun read(who: String = task) = j.handle("device.messages.read", JSONObject().put("principal", who).put("conversation_id", "tel:$to").put("limit", 50))
+        fun read(who: String = task) = j.handle("device.messages.read", JSONObject().put("account_id", "user_mia").put("principal", who).put("conversation_id", "tel:$to").put("limit", 50))
         assertFalse(j.received(to, "Before any text", time))
         j.run(send())
         time += 60_000
