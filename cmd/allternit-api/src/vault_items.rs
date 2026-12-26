@@ -20,7 +20,8 @@ use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use super::{err, internal, ApiError};
 use crate::aci_credentials::{CredentialStoreError, CREDENTIALS};
@@ -669,8 +670,33 @@ pub(crate) enum KeyAccess {
     Allowed(Rule),
     /// The owner said yes to this use. The approval is not spent yet.
     Approved(String),
-    /// Waiting for the owner, or refused by them in the last day: the approval's id.
-    Held(String),
+    /// Not handed over: why, and the approval behind it when there is one.
+    Held(HeldKey, Option<String>),
+}
+
+/// Why a stored key stays with the server. The names go to the bot and to clients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HeldKey {
+    /// Nobody has asked the owner yet.
+    Ask,
+    /// The owner has an open approval.
+    Waiting,
+    /// The owner said no in the last day.
+    Refused,
+    /// The owner said yes to another chat with this bot, which has not used it yet.
+    OtherChat,
+    /// Saved before rules: the owner has to choose one in Vault.
+    NoRule,
+    /// The rule could not be read.
+    Unavailable,
+}
+
+/// What one turn gets: the values the rules allow, and the names of the rest.
+#[derive(Default)]
+pub(crate) struct TurnKeys {
+    pub values: Map<String, Value>,
+    pub held: BTreeMap<String, HeldKey>,
 }
 
 /// Give a new key its Ask rule. Run it in the transaction that inserts the key.
@@ -727,8 +753,16 @@ fn correlation(item_id: &str) -> String {
     format!("vault-key:{item_id}")
 }
 
-/// The rule for one key, opening the ask when the owner has to answer first. The caller has checked
-/// that `user_id` owns the bot.
+fn key_item(conn: &Connection, user_id: &str, bot_id: &str, key: &str) -> Result<Item, String> {
+    key_items(conn, user_id)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|i| i.name == key && i.bots.iter().any(|(bot, _)| bot == bot_id))
+        .ok_or_else(|| "this key is not stored".to_string())
+}
+
+/// Whether the bot may have one key now. Reads only: it opens no ask and spends no yes. The caller
+/// has checked that `user_id` owns the bot.
 pub(crate) fn key_access(
     db: &DbHandle,
     user_id: &str,
@@ -737,11 +771,7 @@ pub(crate) fn key_access(
     session_id: Option<&str>,
 ) -> Result<KeyAccess, String> {
     let conn = db.connect().map_err(|e| e.to_string())?;
-    let item = key_items(&conn, user_id)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|i| i.name == key && i.bots.iter().any(|(bot, _)| bot == bot_id))
-        .ok_or("this key is not stored")?;
+    let item = key_item(&conn, user_id, bot_id, key)?;
     let now = Utc::now();
     match in_force(&conn, user_id, &item, bot_id, now)
         .map_err(|e| e.to_string())?
@@ -751,21 +781,29 @@ pub(crate) fn key_access(
         Some(rule @ (Rule::Day | Rule::Always)) => return Ok(KeyAccess::Allowed(rule)),
         Some(Rule::Ask) => {}
     }
-    let last: Option<(String, String, bool, Option<String>, Option<String>)> = conn
+    let last: Option<(String, String, bool, Option<String>, Option<String>, String, Option<String>)> = conn
         .query_row(
-            "SELECT id, state, consumed, resolved_at, expires_at FROM gateway_approvals
+            "SELECT id, state, consumed, resolved_at, expires_at, thread_id, json_extract(detail_json, '$.callingSession') FROM gateway_approvals
              WHERE owner = ?1 AND bot_id = ?2 AND correlation_id = ?3 AND authority = 'allternit' ORDER BY created_at DESC LIMIT 1",
             params![user_id, bot_id, correlation(&item.id)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if let Some((id, state, consumed, resolved_at, expires_at)) = last {
+    if let Some((id, state, consumed, resolved_at, expires_at, thread, asked_by)) = last {
         let answered = resolved_at.as_deref().and_then(parse_ts);
         let within = |t: Duration| answered.is_some_and(|at| now - at < t);
         match state.as_str() {
             "approved" if !consumed && within(Duration::minutes(YES_TTL_MINUTES)) => {
-                return Ok(KeyAccess::Approved(id))
+                // The yes belongs to the chat that asked, so a routine or another chat can't use it up.
+                let same_chat = asked_by.is_none()
+                    || asked_by.as_deref() == session_id
+                    || (thread != VAULT_THREAD && thread == thread_of(&conn, bot_id, session_id).0);
+                return Ok(if same_chat {
+                    KeyAccess::Approved(id)
+                } else {
+                    KeyAccess::Held(HeldKey::OtherChat, Some(id))
+                });
             }
             "pending"
                 if expires_at
@@ -773,24 +811,47 @@ pub(crate) fn key_access(
                     .and_then(parse_ts)
                     .map_or(true, |t| t > now) =>
             {
-                return Ok(KeyAccess::Held(id))
+                return Ok(KeyAccess::Held(HeldKey::Waiting, Some(id)))
             }
-            "denied" if within(Duration::hours(ASK_TTL_HOURS)) => return Ok(KeyAccess::Held(id)),
+            "denied" if within(Duration::hours(ASK_TTL_HOURS)) => {
+                return Ok(KeyAccess::Held(HeldKey::Refused, Some(id)))
+            }
             _ => {}
         }
     }
-    open_ask(db, &conn, user_id, &item, bot_id, session_id, now).map(KeyAccess::Held)
+    Ok(KeyAccess::Held(HeldKey::Ask, None))
+}
+
+/// The bot needs this key now: ask the owner, unless they were asked already or said no in the last
+/// day. The answer is the state after that.
+pub(crate) fn ask_for_key(
+    db: &DbHandle,
+    user_id: &str,
+    bot_id: &str,
+    key: &str,
+    session_id: Option<&str>,
+) -> Result<KeyAccess, String> {
+    // Two commands at once must not open two asks for one key.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _one = ASKING.lock().unwrap_or_else(|p| p.into_inner());
+    let access = key_access(db, user_id, bot_id, key, session_id)?;
+    if access != KeyAccess::Held(HeldKey::Ask, None) {
+        return Ok(access);
+    }
+    open_ask(db, user_id, bot_id, key, session_id)
+        .map(|id| KeyAccess::Held(HeldKey::Waiting, Some(id)))
 }
 
 fn open_ask(
     db: &DbHandle,
-    conn: &Connection,
     user_id: &str,
-    item: &Item,
     bot_id: &str,
+    key: &str,
     session_id: Option<&str>,
-    now: DateTime<Utc>,
 ) -> Result<String, String> {
+    let conn = &db.connect().map_err(|e| e.to_string())?;
+    let item = &key_item(conn, user_id, bot_id, key)?;
+    let now = Utc::now();
     let (thread_id, generation) = thread_of(conn, bot_id, session_id);
     let bot_name = item
         .bots
@@ -859,41 +920,65 @@ fn spend(db: &DbHandle, approval_id: &str) -> bool {
             .is_ok()
 }
 
-/// The keys the rules let this turn hand to the bot's tool processes. Rules are read on every turn,
-/// so a tightened or expired one stops the next hand-over. `stored` is the bot's keys as `KEY` to
-/// value. Call it only when a turn is about to run: it spends a waiting yes.
+/// The keys the rules let this turn hand to the bot's tool processes, and the names of the others.
+/// Rules are read on every turn, so a tightened or expired one stops the next hand-over. `stored` is
+/// the bot's keys as `KEY` to value. It spends a waiting yes, so call it only when a turn is about to
+/// run. It never asks the owner: that happens when the bot needs a held key ([`ask_for_key`]).
 pub(crate) fn keys_for_turn(
     db: &DbHandle,
     user_id: &str,
     bot_id: &str,
     session_id: &str,
     stored: Map<String, Value>,
-) -> Map<String, Value> {
-    stored
-        .into_iter()
-        .filter(|(key, _)| {
-            let by = match key_access(db, user_id, bot_id, key, Some(session_id)) {
-                Ok(KeyAccess::Allowed(rule)) => rule.as_str(),
-                Ok(KeyAccess::Approved(id)) if spend(db, &id) => "approval",
-                Ok(_) => return false,
-                Err(error) => {
-                    tracing::warn!(%bot_id, %error, "could not check a key's rule; the turn runs without that key");
-                    return false;
-                }
-            };
-            if let Ok(conn) = db.connect() {
-                if let Ok(Some(item_id)) = conn
-                    .query_row("SELECT 'bot:' || id FROM agent_secrets WHERE agent_id = ?1 AND key = ?2", params![bot_id, key], |r| r.get::<_, String>(0))
-                    .optional()
-                {
-                    mark_used(db, user_id, &item_id);
-                }
-                let (thread_id, _) = thread_of(&conn, bot_id, Some(session_id));
-                record(db, bot_id, &thread_id, Some(session_id), "vault.key_used", ("system", "vault"), json!({ "key": key, "by": by }));
+) -> TurnKeys {
+    let mut turn = TurnKeys::default();
+    for (key, value) in stored {
+        let by = match key_access(db, user_id, bot_id, &key, Some(session_id)) {
+            Ok(KeyAccess::Allowed(rule)) => Ok(rule.as_str()),
+            Ok(KeyAccess::Approved(id)) if spend(db, &id) => Ok("approval"),
+            Ok(KeyAccess::Approved(_)) => Err(HeldKey::Unavailable),
+            Ok(KeyAccess::Held(why, _)) => Err(why),
+            Ok(KeyAccess::NoRule) => Err(HeldKey::NoRule),
+            Err(error) => {
+                tracing::warn!(%bot_id, %error, "could not check a key's rule; the turn runs without that key");
+                Err(HeldKey::Unavailable)
             }
-            true
-        })
-        .collect()
+        };
+        match by {
+            Ok(by) => {
+                note_handover(db, user_id, bot_id, session_id, &key, by);
+                turn.values.insert(key, value);
+            }
+            Err(why) => {
+                turn.held.insert(key, why);
+            }
+        }
+    }
+    turn
+}
+
+fn note_handover(
+    db: &DbHandle,
+    user_id: &str,
+    bot_id: &str,
+    session_id: &str,
+    key: &str,
+    by: &str,
+) {
+    let Ok(conn) = db.connect() else { return };
+    if let Ok(item) = key_item(&conn, user_id, bot_id, key) {
+        mark_used(db, user_id, &item.id);
+    }
+    let (thread_id, _) = thread_of(&conn, bot_id, Some(session_id));
+    record(
+        db,
+        bot_id,
+        &thread_id,
+        Some(session_id),
+        "vault.key_used",
+        ("system", "vault"),
+        json!({ "key": key, "by": by }),
+    );
 }
 
 /// One line in the bot's activity record. Names only, never a value.
@@ -985,7 +1070,7 @@ mod tests {
     }
 
     fn turn(state: &Arc<AppState>) -> Map<String, Value> {
-        crate::photon_routes::bot_tool_secrets(&state.db, "u1", "b1", "ses_1")
+        crate::photon_routes::bot_tool_secrets(&state.db, "u1", "b1", "ses_1").values
     }
 
     fn asks(state: &Arc<AppState>, status: &str) -> Vec<String> {
@@ -1165,24 +1250,45 @@ mod tests {
             (&json!("ask"), &json!("set"), &json!(true))
         );
 
-        // Held, with one ask however many turns run.
+        // Turns and status checks never ask the owner. Needing the key does, once.
+        let resolve = |ask: bool| {
+            let state = state.clone();
+            async move {
+                let body = json!({ "refs": [{ "name": "Demo", "key": "DEMO_KEY", "required": true }], "ask": ask, "session_id": "ses_1" });
+                let (_, text) =
+                    call(&state, "POST", "/agents/b1/secrets/resolve", body, false).await;
+                assert!(!text.contains(VALUE));
+                serde_json::from_str::<Value>(&text).unwrap()["held"].take()
+            }
+        };
         assert!(turn(&state).is_empty());
-        assert!(turn(&state).is_empty());
-        let open = asks(&state, "pending");
-        assert_eq!(open.len(), 1);
-        let refs = json!({ "refs": [{ "name": "Demo", "key": "DEMO_KEY", "required": true }] });
-        let (_, text) = call(&state, "POST", "/agents/b1/secrets/resolve", refs, false).await;
         assert_eq!(
-            serde_json::from_str::<Value>(&text).unwrap(),
-            json!({ "secrets": [], "ready": [], "held": [{ "key": "DEMO_KEY", "approval_id": open[0] }], "missing": [], "errors": [] })
+            resolve(false).await,
+            json!([{ "key": "DEMO_KEY", "approval_id": null, "state": "ask" }])
         );
+        assert!(asks(&state, "pending").is_empty());
+        let asked = resolve(true).await;
+        assert_eq!(resolve(true).await, asked);
+        let open = asks(&state, "pending");
+        assert_eq!(
+            asked,
+            json!([{ "key": "DEMO_KEY", "approval_id": open[0], "state": "waiting" }])
+        );
+        assert_eq!(open.len(), 1);
 
         answer(&state, &open[0], "approve").await;
+        let other_chat = crate::photon_routes::bot_tool_secrets(&state.db, "u1", "b1", "ses_2");
+        assert!(
+            other_chat.values.is_empty(),
+            "a yes belongs to the chat that asked"
+        );
         assert_eq!(turn(&state)["DEMO_KEY"], VALUE);
         assert!(turn(&state).is_empty(), "a yes is used once");
-        // A no holds the key without asking again on every message.
+        // A no holds the key, and needing it again does not ask again.
+        resolve(true).await;
         answer(&state, &asks(&state, "pending")[0], "deny").await;
         assert!(turn(&state).is_empty());
+        assert_eq!(resolve(true).await[0]["state"], "refused");
         assert!(asks(&state, "pending").is_empty());
 
         let (status, _) = call(&state, "DELETE", key, json!({}), false).await;
@@ -1222,6 +1328,9 @@ mod tests {
             (&Value::Null, &json!("before_rules"))
         );
         assert!(turn(&state).is_empty());
+        let refs = json!({ "refs": [{ "name": "Old", "key": "OLD_KEY" }], "ask": true });
+        let (_, text) = call(&state, "POST", "/agents/b1/secrets/resolve", refs, false).await;
+        assert!(text.contains(r#""needs_rule":["OLD_KEY"]"#), "{text}");
         assert!(asks(&state, "pending").is_empty());
 
         let rule = "/vault/items/key/bot:s1/rules/b1";

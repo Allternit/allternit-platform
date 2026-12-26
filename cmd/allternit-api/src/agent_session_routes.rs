@@ -532,7 +532,7 @@ fn to_iso(timestamp_ms: Option<i64>) -> String {
 /// value already saved is never returned; key names (`secretRefs`,
 /// `missingSecrets`) and connector names (`resolvedConnectors`) stay.
 pub(crate) fn strip_secret_values(bag: &mut serde_json::Map<String, serde_json::Value>) {
-    for key in ["resolvedSecrets", "resolved_secrets", "runtimeEnv", "runtime_env", "toolSecrets"] {
+    for key in ["resolvedSecrets", "resolved_secrets", "runtimeEnv", "runtime_env", "toolSecrets", "heldSecrets"] {
         bag.remove(key);
     }
     for key in ["secretRefs", "secret_refs", "resolvedConnectors", "resolved_connectors"] {
@@ -2005,9 +2005,7 @@ async fn send_message(
     // not spend an approval.
     if let (Some(user), Some(bot), false) = (user.as_ref(), payload["bot"]["id"].as_str().map(str::to_string), body.no_reply == Some(true)) {
         let keys = crate::photon_routes::bot_tool_secrets(&state.db, &user.0.user_id, &bot, &session_id);
-        if !keys.is_empty() {
-            payload["toolSecrets"] = serde_json::Value::Object(keys);
-        }
+        crate::photon_routes::add_turn_keys(&mut payload, &keys, &bot, &session_id);
     }
 
     apply_membership_context(&state.db, &session_id, &mut payload);

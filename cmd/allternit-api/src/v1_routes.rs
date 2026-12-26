@@ -2227,8 +2227,7 @@ async fn agent_chat_bridge(
         .as_ref()
         .and_then(|marker| marker["id"].as_str())
         .filter(|_| !is_preview && resume.is_none())
-        .map(|bot| crate::photon_routes::bot_tool_secrets(&state.db, &user_id_for_record, bot, &chat_id))
-        .filter(|keys| !keys.is_empty());
+        .map(|bot| (bot.to_string(), crate::photon_routes::bot_tool_secrets(&state.db, &user_id_for_record, bot, &chat_id)));
 
     // Chat sessions (Cowork folded into Chat) also get the user's Cowork
     // settings: their global instructions and the folder to save files in
@@ -2575,8 +2574,8 @@ async fn agent_chat_bridge(
             gizzi_payload["bot"] = bot.clone();
         }
         // Top-level like `mcpProxy`: gizzi keeps it in memory for the turn.
-        if let Some(keys) = &tool_secrets {
-            gizzi_payload["toolSecrets"] = serde_json::Value::Object(keys.clone());
+        if let Some((bot, keys)) = &tool_secrets {
+            crate::photon_routes::add_turn_keys(&mut gizzi_payload, keys, bot, &chat_id);
         }
         // Turn-only layers: this turn's answer template (the deterministic
         // picker, crate::answer_shapes), the shared location, then a card

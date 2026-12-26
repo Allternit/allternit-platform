@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tracing::info;
 
-use crate::allternit_vault::vault_items::{self, KeyAccess};
+use crate::allternit_vault::vault_items::{self, KeyAccess, TurnKeys};
 use crate::auth::AuthUser;
 use crate::AppState;
 
@@ -121,10 +121,17 @@ struct SecretRefInput {
 struct ResolveSecretsRequest {
     #[serde(default)]
     refs: Vec<SecretRefInput>,
+    /// The bot needs these keys now: open the owner's approval for each that has to ask. Without it
+    /// this is only a status check.
+    #[serde(default)]
+    ask: bool,
+    /// The chat that needs them. The approval shows there, and the yes is for its next turn.
+    #[serde(default)]
+    session_id: Option<String>,
 }
 
 /// Names only: no field of this response ever carries a value. The shape is
-/// frozen (Vault contract).
+/// frozen, additions only (Vault contract).
 #[derive(Debug, Default, Serialize)]
 struct ResolveSecretsResponse {
     /// Always empty. Kept so older clients, which read values from here, still
@@ -133,23 +140,38 @@ struct ResolveSecretsResponse {
     /// Keys that are stored and usable. A key nobody set a rule for is listed
     /// here too, and is still not handed to the bot (`KeyAccess::NoRule`).
     ready: Vec<String>,
-    /// Keys waiting on the person: `{ key, approval_id }`.
+    /// Keys the owner has to say yes to: `{ key, approval_id, state }`. `approval_id` is null until
+    /// someone asked (`state` "ask"). States: `HeldKey`.
     held: Vec<Value>,
+    /// Keys in `ready` that nobody set a rule for: the bot doesn't get them until the owner does.
+    needs_rule: Vec<String>,
     missing: Vec<String>,
     errors: Vec<String>,
 }
 
 /// The keys a turn hands to the bot's tool processes. Every turn that delivers
 /// keys calls this, so the Vault access rules decide for all of them. A key that
-/// asks is left out and the owner gets an approval. Call it only when the turn
-/// is about to run: it spends a waiting yes.
+/// asks is left out and only named. Call it only when the turn is about to run:
+/// it spends a waiting yes.
 pub(crate) fn bot_tool_secrets(
     db: &crate::db::DbHandle,
     user_id: &str,
     agent_id: &str,
     session_id: &str,
-) -> serde_json::Map<String, Value> {
+) -> TurnKeys {
     vault_items::keys_for_turn(db, user_id, agent_id, session_id, stored_bot_keys(db, user_id, agent_id))
+}
+
+/// Put a turn's keys on the gizzi prompt: the values as `toolSecrets`, and the names of the held
+/// ones as `heldSecrets` with what gizzi needs to ask for them. Both stay in gizzi's memory for the
+/// turn.
+pub(crate) fn add_turn_keys(payload: &mut Value, keys: &TurnKeys, agent_id: &str, session_id: &str) {
+    if !keys.values.is_empty() {
+        payload["toolSecrets"] = Value::Object(keys.values.clone());
+    }
+    if !keys.held.is_empty() {
+        payload["heldSecrets"] = json!({ "agentId": agent_id, "sessionId": session_id, "keys": keys.held });
+    }
 }
 
 /// The bot's stored keys (`KEY` to value) for its own tool processes, or an
@@ -290,9 +312,11 @@ async fn resolve_agent_secrets(
         let agent_id = agent_id.clone();
         let refs = req.refs.clone();
         let user_id = user.user_id.clone();
+        let session_id = req.session_id.clone().filter(|s| !s.is_empty() && s.len() <= 200);
         move || {
             let conn = db.connect().map_err(internal)?;
             let mut out = ResolveSecretsResponse::default();
+            let check = if req.ask { vault_items::ask_for_key } else { vault_items::key_access };
 
             for r in refs {
                 let sealed: Option<String> = conn
@@ -319,8 +343,12 @@ async fn resolve_agent_secrets(
                             out.ready.push(r.key);
                             continue;
                         }
-                        match vault_items::key_access(&db, &user_id, &agent_id, &r.key, None) {
-                            Ok(KeyAccess::Held(approval_id)) => out.held.push(json!({ "key": r.key, "approval_id": approval_id })),
+                        match check(&db, &user_id, &agent_id, &r.key, session_id.as_deref()) {
+                            Ok(KeyAccess::Held(why, approval_id)) => out.held.push(json!({ "key": r.key, "approval_id": approval_id, "state": why })),
+                            Ok(KeyAccess::NoRule) => {
+                                out.needs_rule.push(r.key.clone());
+                                out.ready.push(r.key);
+                            }
                             Ok(_) => out.ready.push(r.key),
                             Err(error) => {
                                 tracing::warn!(%agent_id, %error, "could not check a key's rule");
@@ -616,7 +644,7 @@ mod secret_value_tests {
         assert!(!text.contains(VALUE));
         assert_eq!(
             serde_json::from_str::<Value>(&text).unwrap(),
-            json!({ "secrets": [], "ready": ["DEMO_API_KEY"], "held": [], "missing": ["GONE_KEY"], "errors": [] })
+            json!({ "secrets": [], "ready": ["DEMO_API_KEY"], "held": [], "needs_rule": ["DEMO_API_KEY"], "missing": ["GONE_KEY"], "errors": [] })
         );
         let (status, text) = resolve(state, "u2").await;
         assert_eq!(status, StatusCode::FORBIDDEN);

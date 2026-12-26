@@ -144,6 +144,12 @@ export const BashTool = Tool.define("bash", async () => {
       // error on a command naming a guarded program as a denial.
       const floor = Catastrophic.check(params.command, { parseError: tree.rootNode.hasError })
       if (floor) throw new PermissionNext.FloorError(floor.reason, params.command)
+      // A command that reads a bot key this turn doesn't have must not run half-working. This comes
+      // before the permission asks: nobody should approve a command that won't run.
+      const noKey = await BotToolSecrets.refuse(ctx.sessionID, params.command, ctx.abort)
+      if (noKey) {
+        return { title: params.description, metadata: { output: noKey, description: params.description }, output: noKey }
+      }
       const directories = new Set<string>()
       // Folders granted with folder_access skip the external_directory ask.
       if (!Instance.containsPath(cwd) && !FolderGrants.find(ctx.sessionID, cwd)) directories.add(cwd)

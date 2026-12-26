@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { existsSync } from "fs"
+import os from "os"
 import path from "path"
 import { BashTool } from "../../src/runtime/tools/builtins/bash"
 import { BotToolSecrets } from "../../src/runtime/session/bot-tool-secrets"
@@ -63,5 +65,43 @@ describe("BotToolSecrets", () => {
     expect(BotToolSecrets.env(session)).toEqual({ OK_KEY: VALUE })
     BotToolSecrets.register("ses_other", "not an object")
     expect(BotToolSecrets.env("ses_other")).toEqual({})
+  })
+
+  test("a command that reads a held key does not run, and the owner is asked once", async () => {
+    const asked: any[] = []
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as any
+        asked.push({ path: new URL(request.url).pathname, ...body })
+        return Response.json({ ready: [], held: body.refs.map((r: any) => ({ key: r.key, approval_id: "gap_1", state: "waiting" })) })
+      },
+    })
+    const before = { url: process.env.ALLTERNIT_API_URL, token: process.env.ALLTERNIT_API_TOKEN }
+    process.env.ALLTERNIT_API_URL = `http://127.0.0.1:${server.port}`
+    process.env.ALLTERNIT_API_TOKEN = "made-up-token"
+    try {
+      BotToolSecrets.register(session, {}, { agentId: "b1", sessionId: "chat_1", keys: { DEMO_KEY: "ask", OLD_KEY: "no_rule" } })
+      const marker = path.join(os.tmpdir(), `bot-key-${process.pid}`)
+      for (const read of [`"$DEMO_KEY"`, "${DEMO_KEY}", `$(printenv DEMO_KEY)`, `$(node -p 'process.env.DEMO_KEY')`, `$(python3 -c 'import os; print(os.environ["DEMO_KEY"])')`]) {
+        const { output } = await run(session, `touch ${marker}; echo ${read}`)
+        expect(output).toContain("did not run")
+        expect(output).toContain("DEMO_KEY: the owner")
+      }
+      expect(existsSync(marker)).toBe(false)
+      expect(asked).toEqual([
+        { path: "/api/v1/agents/b1/secrets/resolve", refs: [{ name: "DEMO_KEY", key: "DEMO_KEY" }], ask: true, session_id: "chat_1" },
+      ])
+      expect((await run(session, "echo $OLD_KEY")).output).toContain("choose a rule for it in Vault")
+      // Naming a key without reading it, or a longer name, is an ordinary command.
+      expect((await run(session, "echo DEMO_KEY $DEMO_KEY_2 is set")).output).toContain("DEMO_KEY is set")
+      expect(asked.length).toBe(1)
+    } finally {
+      server.stop(true)
+      for (const [name, value] of [["ALLTERNIT_API_URL", before.url], ["ALLTERNIT_API_TOKEN", before.token]] as const) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
   })
 })

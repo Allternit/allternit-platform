@@ -226,6 +226,12 @@ export namespace SessionPrompt {
       .describe(
         "The bot's own keys (name to value) for this turn, sent by allternit-api for the bot's owner. Held in memory for the turn and handed only to the bash tool's child processes; masked in tool output. Deliberately not part of `metadata` or `bot` (both stored on the user message), never logged. Invalid entries are ignored.",
       ),
+    heldSecrets: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe(
+        "The names of the bot's keys this turn does not get ({ agentId, sessionId, keys: { NAME: state } }), sent by allternit-api. Names only. A bash command that reads one does not run, and the owner is asked if the state is \"ask\". Held in memory for the turn.",
+      ),
     memory_search: z
       .boolean()
       .optional()
@@ -472,7 +478,7 @@ const message = await createUserMessage(input)
     // The per-user connector proxy exists for this turn only.
     const releaseMcpProxy = McpUserProxy.register(input.sessionID, input.mcpProxy)
     // And so do the bot's keys: for its commands' environment, masked in their output.
-    const releaseToolSecrets = BotToolSecrets.register(input.sessionID, input.toolSecrets)
+    const releaseToolSecrets = BotToolSecrets.register(input.sessionID, input.toolSecrets, input.heldSecrets)
     // So does the turn-only system layer (answer template, card-repair note, opt-in location).
     const turnLayer = input.turnSystem?.trim()
     if (turnLayer) turnSystemLayers.set(input.sessionID, turnLayer)
@@ -1514,6 +1520,9 @@ const message = await createUserMessage(input)
       // The turn-only layer (answer template, card-repair note, opt-in location) goes last among the user layers.
       const turnLayer = turnSystemLayers.get(sessionID)
       if (turnLayer) system.push(turnLayer)
+      // The bot's keys by name and state, so it doesn't guess names or work without one it could ask for.
+      const keysLayer = BotToolSecrets.prompt(sessionID)
+      if (keysLayer) system.push(keysLayer)
       if (answerGuard.required) system.push(answerGuard.instruction())
       const format = lastUser.format ?? { type: "text" }
       if (format.type === "json_schema") {
