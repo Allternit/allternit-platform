@@ -114,6 +114,7 @@ async function connectApp(id: string, name: string) {
   const url = device ? doc.verification_uri : doc.authorize_url
   if (!ok || !url || (!device && doc.status !== "authorization_required"))
     throw new ConnectFailure(doc.message ?? `${name} could not be connected (${doc.error ?? doc.status ?? "no answer"}).`)
+  if (!/^https?:\/\//i.test(url)) throw new ConnectFailure(`${name} gave a sign-in address that is not a web page.`)
   if (device && doc.user_code) {
     say(`Code: ${doc.user_code}`)
     if (await copyToClipboard(doc.user_code)) say("The code is copied. Paste it on the page.")
