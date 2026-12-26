@@ -309,8 +309,8 @@ object BotsApi {
             else -> BotsResult.Failed(r.friendly(doing), (r as? ApiResult.HttpError)?.status)
         }
 
-    private suspend fun send(method: String, path: String, body: JsonElement?, doing: String): BotsResult<JsonElement> =
-        when (val r = LibraryNet.send(method, path, body)) {
+    private suspend fun send(method: String, path: String, body: JsonElement?, doing: String, byPerson: Boolean = false): BotsResult<JsonElement> =
+        when (val r = if (byPerson) LibraryNet.sendAsPerson(method, path, body) else LibraryNet.send(method, path, body)) {
             is ApiResult.Ok -> BotsResult.Ok(r.value)
             else -> BotsResult.Failed(r.friendly(doing), (r as? ApiResult.HttpError)?.status)
         }
@@ -340,11 +340,12 @@ object BotsApi {
     }
 
     /** `PATCH agents/:id`, falling back to PUT on runtimes without PATCH (iOS MeetAgentsAPI.update). */
-    suspend fun updateAgent(id: String, body: JsonObject): BotsResult<Unit> =
-        when (val r = send("PATCH", "agents/${esc(id)}", body, "save the bot")) {
+    /** [byPerson] false is for a save the app makes on its own: it then can't raise the bot's limits. */
+    suspend fun updateAgent(id: String, body: JsonObject, byPerson: Boolean = true): BotsResult<Unit> =
+        when (val r = send("PATCH", "agents/${esc(id)}", body, "save the bot", byPerson)) {
             is BotsResult.Ok -> BotsResult.Ok(Unit)
             is BotsResult.Failed -> if (r.status == 404 || r.status == 405) {
-                when (val p = send("PUT", "agents/${esc(id)}", body, "save the bot")) {
+                when (val p = send("PUT", "agents/${esc(id)}", body, "save the bot", byPerson)) {
                     is BotsResult.Ok -> BotsResult.Ok(Unit)
                     is BotsResult.Failed -> p
                 }
@@ -885,7 +886,7 @@ class BotModeStore(private val context: Context) {
         if (result is BotsResult.Ok) {
             remember(result.value, bot.id)
             // The server pin, so every device opens the same main chat (iOS writeServerPin).
-            BotsApi.updateAgent(bot.id, buildJsonObject { put("config", JsonObject(bot.config + ("canonicalThreadId" to JsonPrimitive(result.value)))) })
+            BotsApi.updateAgent(bot.id, buildJsonObject { put("config", JsonObject(bot.config + ("canonicalThreadId" to JsonPrimitive(result.value)))) }, byPerson = false)
         }
         result
     }

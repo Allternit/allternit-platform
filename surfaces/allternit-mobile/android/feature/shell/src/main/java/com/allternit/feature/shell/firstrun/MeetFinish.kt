@@ -220,10 +220,10 @@ internal object MeetAgentsApi {
     /** `PATCH agents/:id`, falling back to PUT on runtimes without PATCH. */
     suspend fun update(id: String, body: JsonObject) {
         try {
-            SetupHttp.v1("PATCH", "agents/$id", body)
+            SetupHttp.v1("PATCH", "agents/$id", body, asPerson = true)
         } catch (e: SetupError) {
             if (e.status !in setOf(404, 405, 422)) throw e
-            SetupHttp.v1("PUT", "agents/$id", body)
+            SetupHttp.v1("PUT", "agents/$id", body, asPerson = true)
         }
     }
 }

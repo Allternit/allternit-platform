@@ -8,6 +8,8 @@ import com.allternit.core.api.ApiResult
 import com.allternit.core.auth.AllternitAuth
 import com.allternit.core.design.FriendlyErrorMessage
 import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -70,10 +72,22 @@ object LibraryNet {
         ApiCall.execute(okHttp, ApiJson.default, ApiCall.request("GET", url(path), null), JsonElement.serializer())
 
     /** POST / PUT / PATCH / DELETE. An empty 2xx body decodes as [JsonNull]. */
-    suspend fun send(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> {
-        val request = ApiCall.request(method, url(path), body?.toString() ?: if (method == "DELETE") null else "{}")
-        return ApiCall.executeJson(okHttp, request)
+    suspend fun send(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> =
+        ApiCall.executeJson(okHttp, request(method, path, body))
+
+    /**
+     * [send] as the person's own act: carries their Clerk session as the D16 person proof (web personProofHeaders,
+     * iOS APIClient.writeAsPerson). The runtime asks for it when a save gives a bot more (`person_required`).
+     */
+    suspend fun sendAsPerson(method: String, path: String, body: JsonElement? = null): ApiResult<JsonElement> {
+        val plain = request(method, path, body)
+        val token = withContext(Dispatchers.IO) { AllternitAuth.tokenProvider.bearerToken() }
+        val proven = if (token.isNullOrEmpty()) plain else plain.newBuilder().header("X-Allternit-Human-Proof", token).build()
+        return ApiCall.executeJson(okHttp, proven)
     }
+
+    private fun request(method: String, path: String, body: JsonElement?) =
+        ApiCall.request(method, url(path), body?.toString() ?: if (method == "DELETE") null else "{}")
 }
 
 /** Product copy for a failed call (iOS FriendlyErrorMessage). */

@@ -644,6 +644,19 @@ final class APIClient: @unchecked Sendable {
         try validate(response, data: data)
     }
 
+    /// PUT or PATCH as the person's own act: carries their Clerk session as
+    /// the D16 person proof (web fetch-interceptor personProofHeaders). The
+    /// runtime asks for it when a save gives a bot more (`person_required`).
+    func writeAsPerson<B: Encodable>(path: String, method: String, body: B) async throws {
+        var request = try await authorizedRequest(path: path, method: method)
+        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+        }
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await send(request)
+        try validate(response, data: data)
+    }
+
     /// DELETE with no request/response body (e.g. connector disconnect).
     func delete(path: String) async throws {
         let selected = await pinned()

@@ -2,6 +2,9 @@
 //! (`agents.config.spendLimit.monthlyUsd`) and is enforced by gizzi, where
 //! every turn runs: over budget, a session pauses until the 1st (bot) or
 //! until the limit is raised (thread) instead of running up a bill.
+//!
+//! Raising or removing a limit needs the person's own session
+//! (`autonomy::by_person`); lowering or adding one needs only the owner.
 
 use std::sync::Arc;
 
@@ -12,12 +15,12 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::warn;
 
-use crate::{auth::AuthUser, db::DbHandle, AppState};
+use crate::{autonomy, auth::AuthUser, db::DbHandle, enterprise_auth::CredentialContext, AppState};
 
 pub fn spend_limit_router() -> Router<Arc<AppState>> {
     Router::new()
@@ -76,27 +79,76 @@ struct BotLimitBody {
     monthly_usd: Option<f64>,
 }
 
+/// `None` is "no limit": removing one raises it.
+fn raises(new: Option<f64>, old: Option<f64>) -> bool {
+    match (new, old) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(n), Some(o)) => n > o,
+    }
+}
+
+/// Is the monthly limit in the config `new` higher than in `old`, or gone? Anything that isn't a
+/// number from 0 up is enforced as no limit, so writing one over a limit removes it.
+pub(crate) fn config_limit_raised(old: &Value, new: &Value) -> bool {
+    let (old, new) = (&old["spendLimit"]["monthlyUsd"], &new["spendLimit"]["monthlyUsd"]);
+    if old.is_null() || old == new {
+        return false;
+    }
+    // A stored value that isn't a number can't be compared.
+    old.as_f64().map_or(true, |o| raises(new.as_f64().filter(|n| *n >= 0.0), Some(o)))
+}
+
+/// Store the bot's limit (`None` clears it). Compared and written in one transaction.
+fn save_bot_limit(conn: &Connection, user_id: &str, bot_id: &str, monthly_usd: Option<f64>, by_person: bool) -> Result<(), Response> {
+    let failed = |e: rusqlite::Error| {
+        warn!(bot = %bot_id, error = %e, "couldn't save the spend limit");
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "couldn't save the spend limit" }))).into_response()
+    };
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(failed)?;
+    let current: Option<Option<f64>> = tx
+        .query_row(
+            "SELECT json_extract(config, '$.spendLimit.monthlyUsd') FROM agents WHERE id = ?1 AND user_id = ?2",
+            params![bot_id, user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(failed)?;
+    let Some(current) = current else {
+        return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "bot not found" }))).into_response());
+    };
+    if !by_person && raises(monthly_usd, current) {
+        return Err(autonomy::person_required("bot spend limit"));
+    }
+    tx.execute(
+        "UPDATE agents SET config = CASE WHEN ?3 IS NULL
+             THEN json_remove(COALESCE(config, '{}'), '$.spendLimit')
+             ELSE json_set(COALESCE(config, '{}'), '$.spendLimit', json_object('monthlyUsd', ?3)) END
+         WHERE id = ?1 AND user_id = ?2",
+        params![bot_id, user_id, monthly_usd],
+    )
+    .map_err(failed)?;
+    tx.commit().map_err(failed)
+}
+
 async fn set_bot_limit(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<BotLimitBody>,
 ) -> Response {
     if body.monthly_usd.map_or(false, |v| !(v >= 0.0)) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "monthlyUsd must be 0 or more" }))).into_response();
     }
-    let updated = state.db.connect().ok().and_then(|c| {
-        c.execute(
-            "UPDATE agents SET config = CASE WHEN ?3 IS NULL
-                 THEN json_remove(COALESCE(config, '{}'), '$.spendLimit')
-                 ELSE json_set(COALESCE(config, '{}'), '$.spendLimit', json_object('monthlyUsd', ?3)) END
-             WHERE id = ?1 AND user_id = ?2",
-            params![id, user.user_id, body.monthly_usd],
-        )
-        .ok()
-    });
-    if updated != Some(1) {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "bot not found" }))).into_response();
+    let by_person = autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await;
+    let saved = match state.db.connect() {
+        Ok(conn) => save_bot_limit(&conn, &user.user_id, &id, body.monthly_usd, by_person),
+        Err(_) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "database error" }))).into_response()),
+    };
+    if let Err(refused) = saved {
+        return refused;
     }
     match push_bot_limit(&id, body.monthly_usd).await {
         Ok(v) => Json(v).into_response(),
@@ -136,15 +188,35 @@ struct ThreadBudgetBody {
     usd: Option<f64>,
 }
 
+/// Would this thread budget loosen the one gizzi reports? An answer without `limitUsd` can't be
+/// compared, so it counts as yes.
+fn thread_budget_loosens(current: &Value, usd: Option<f64>) -> bool {
+    match current.get("limitUsd") {
+        Some(Value::Null) => false,
+        Some(limit) => limit.as_f64().map_or(true, |old| raises(usd, Some(old))),
+        None => true,
+    }
+}
+
 async fn set_thread_budget(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<ThreadBudgetBody>,
 ) -> Response {
     let Some(root) = thread_root_session(&state.db, &user.user_id, &id) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "thread not found" }))).into_response();
     };
+    if !autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await {
+        // The thread's budget lives only in gizzi.
+        match gizzi_budget(reqwest::Method::GET, "session", &root, None).await {
+            Ok(current) if thread_budget_loosens(&current, body.usd) => return autonomy::person_required("thread budget"),
+            Ok(_) => {}
+            Err(e) => return (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
+        }
+    }
     match set_thread_budget_for(&root, body.usd).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
@@ -186,4 +258,42 @@ pub fn spawn_sync(state: Arc<AppState>) {
             tokio::time::sleep(std::time::Duration::from_secs(10 + attempt * 5)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raising_or_removing_a_bot_limit_needs_a_person() {
+        let conn = DbHandle::new_memory().expect("migrated db").connect().expect("connect");
+        conn.execute("INSERT OR IGNORE INTO users (id, email, name) VALUES ('user-a', 'a@x.test', 'A')", []).unwrap();
+        conn.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-1','user-a','Ada','m','p',1,'{}')", []).unwrap();
+        let save = |usd: Option<f64>, by_person: bool| match save_bot_limit(&conn, "user-a", "bot-1", usd, by_person) {
+            Ok(()) => StatusCode::OK,
+            Err(r) => r.status(),
+        };
+        let stored = || conn.query_row("SELECT json_extract(config, '$.spendLimit.monthlyUsd') FROM agents WHERE id = 'bot-1'", [], |r| r.get::<_, Option<f64>>(0)).unwrap();
+
+        assert_eq!(save(Some(20.0), false), StatusCode::OK, "a first limit is tighter than none");
+        assert_eq!(save(Some(20.5), false), StatusCode::FORBIDDEN);
+        assert_eq!(save(None, false), StatusCode::FORBIDDEN, "null removes the limit");
+        assert_eq!(stored(), Some(20.0), "refused changes write nothing");
+        assert_eq!(save(Some(5.0), false), StatusCode::OK);
+        assert_eq!(save(Some(50.0), true), StatusCode::OK);
+        assert_eq!(save(None, true), StatusCode::OK);
+        assert_eq!(stored(), None);
+        assert_eq!(save_bot_limit(&conn, "user-b", "bot-1", Some(1.0), true).unwrap_err().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_thread_budget_is_compared_with_what_gizzi_reports() {
+        let current = json!({ "limitUsd": 2 });
+        assert!(!thread_budget_loosens(&current, Some(2.0)));
+        assert!(!thread_budget_loosens(&current, Some(1.0)));
+        assert!(thread_budget_loosens(&current, Some(3.0)));
+        assert!(thread_budget_loosens(&current, None));
+        assert!(!thread_budget_loosens(&json!({ "limitUsd": null }), Some(3.0)));
+        assert!(thread_budget_loosens(&json!({}), Some(3.0)));
+    }
 }

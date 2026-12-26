@@ -3,11 +3,13 @@
 //! mode's own confirmation (`mcp_user_proxy::call_tool`).
 //!
 //! In order:
-//! 1. **Level.** A bot whose owner uses the team map (has any
-//!    `bot_app_grants` row, live or revoked) needs a live grant on the app:
-//!    none = refused (fail closed); `browser` = only tools marked
-//!    `readOnlyHint`. A person acting as themself has no level check. An owner
-//!    who never set a level keeps today's behaviour.
+//! 1. **Level** (`team_store::app_access`). A bot with a live grant on the app
+//!    runs at its level; `browser` = only tools marked `readOnlyHint`. A bot
+//!    whose grant on the app was removed is refused. A bot with no grant row
+//!    for the app keeps today's behaviour, whatever the owner set for other
+//!    bots or apps. Owners with grants from before that rule stay strict: for
+//!    them no live grant = refused. A person acting as themself has no level
+//!    check.
 //! 2. **Rules.** The candidates from `team_store::list_rules_for_call` are
 //!    matched on the call's arguments (`field` + `op` against `value_json`;
 //!    number compare, unit label only, no currency conversion). Rules always
@@ -46,7 +48,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::team_store::{
-    self, AppKind, ApprovalRouting, ApprovalRule, ApproverKind, BotKind, GrantLevel, NewRoutedApproval, RuleActor,
+    self, AppAccess, AppKind, ApprovalRouting, ApprovalRule, ApproverKind, BotKind, GrantLevel, NewRoutedApproval, RuleActor,
     RuleOp, ScopeKind,
 };
 
@@ -117,7 +119,8 @@ pub enum Decision {
     /// A rule matched whose approver is the confirming user, and the call
     /// does not carry their confirmation.
     NeedsSelf { rule: ApprovalRule, rule_text: String },
-    /// The bot has no live grant on this app.
+    /// The bot may not use this app: its grant was removed, or its owner has
+    /// older grants and never gave it one here (`AppAccess::Refused`).
     DenyNoGrant,
     /// The bot's level is `browser` and the tool is not read-only.
     DenyReadOnly,
@@ -145,18 +148,6 @@ fn resolve_actor(conn: &Connection, user_id: &str, bot_id: Option<&str>) -> rusq
         .flatten()
         .filter(|o| !o.trim().is_empty());
     Ok(Actor { person_user_id: person, org_id, bot_id: bot_id.map(str::to_string) })
-}
-
-/// The owner has started using levels: any grant row (live or revoked) on any
-/// of their bots. Before that, their bots keep today's behaviour.
-fn levels_in_use(conn: &Connection, owner_user_id: &str) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bot_app_grants g JOIN agents a ON a.id = g.bot_id
-                       WHERE g.bot_kind = 'agent' AND a.user_id = ?1)",
-        params![owner_user_id],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|n| n != 0)
 }
 
 /// The org's owner (or, when Clerk only knows admins, its first admin); the
@@ -673,22 +664,18 @@ fn needs_owner(
     })
 }
 
-/// The gate. See the module docs for the order. With no grant rows for the
-/// owner and no rule rows for the actor, this returns `Allow` after one grant
-/// probe and one rule query: today's behaviour.
+/// The gate. See the module docs for the order. With no grant row for the bot
+/// on this app, no older grants of its owner and no rule rows for the actor,
+/// this returns `Allow`: today's behaviour.
 pub fn gate_call(conn: &Connection, call: &GateCall<'_>) -> rusqlite::Result<Decision> {
     let actor = resolve_actor(conn, call.user_id, call.bot_id)?;
 
     // 1. Level (bots only; the person acting as themself has none).
     if let Some(bot_id) = call.bot_id {
-        if levels_in_use(conn, &actor.person_user_id)? {
-            match team_store::get_live_grant(conn, BotKind::Agent, bot_id, call.app_kind, call.app_ref)? {
-                None => return Ok(Decision::DenyNoGrant),
-                Some(g) if g.level == GrantLevel::Browser && !call.tool_read_only => {
-                    return Ok(Decision::DenyReadOnly)
-                }
-                Some(_) => {}
-            }
+        match team_store::app_access(conn, &actor.person_user_id, BotKind::Agent, bot_id, call.app_kind, call.app_ref)? {
+            AppAccess::Refused => return Ok(Decision::DenyNoGrant),
+            AppAccess::Level(GrantLevel::Browser) if !call.tool_read_only => return Ok(Decision::DenyReadOnly),
+            AppAccess::Level(_) | AppAccess::Open => {}
         }
     }
 
@@ -773,7 +760,7 @@ pub fn gate_call(conn: &Connection, call: &GateCall<'_>) -> rusqlite::Result<Dec
 #[derive(Debug, Clone)]
 pub struct Preview {
     /// The bot's live level. `None` for a person acting as themself, or for a
-    /// bot whose owner never set levels (today's behaviour).
+    /// bot nobody set a level for on this app (today's behaviour).
     pub level: Option<GrantLevel>,
     /// `Some(DenyNoGrant | DenyReadOnly)` when the level refuses the call.
     pub denied: Option<Decision>,
@@ -798,16 +785,15 @@ pub fn preview_call(
     let mut level = None;
     let mut denied = None;
     if let Some(bot) = bot_id {
-        if levels_in_use(conn, &actor.person_user_id)? {
-            match team_store::get_live_grant(conn, BotKind::Agent, bot, app_kind, app_ref)? {
-                None => denied = Some(Decision::DenyNoGrant),
-                Some(g) => {
-                    if g.level == GrantLevel::Browser && !tool_read_only {
-                        denied = Some(Decision::DenyReadOnly);
-                    }
-                    level = Some(g.level);
+        match team_store::app_access(conn, &actor.person_user_id, BotKind::Agent, bot, app_kind, app_ref)? {
+            AppAccess::Refused => denied = Some(Decision::DenyNoGrant),
+            AppAccess::Level(l) => {
+                if l == GrantLevel::Browser && !tool_read_only {
+                    denied = Some(Decision::DenyReadOnly);
                 }
+                level = Some(l);
             }
+            AppAccess::Open => {}
         }
     }
     let rule_actor = RuleActor {
@@ -1098,16 +1084,23 @@ mod tests {
     }
 
     #[test]
-    fn levels_fail_closed_once_the_owner_uses_them() {
+    fn a_grant_leaves_other_bots_and_apps_alone_and_a_removed_one_is_refused() {
         let conn = db();
         seed(&conn);
+        conn.execute(
+            "INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-b', 'ann', 'B', 'm', 'p', 1, '{}')",
+            [],
+        )
+        .unwrap();
         let args = json!({});
         // No grant rows for Ann's bots: today's behaviour.
         assert_eq!(gate_call(&conn, &call("ann", Some("bot-a"), &args, &[])).unwrap(), Decision::Allow);
-        // Ann gives the bot another app: this one is now refused.
+        // Ann's first grant is for another app: this one still works, for both bots.
         team_store::upsert_grant(&conn, BotKind::Agent, "bot-a", AppKind::Connector, "other", GrantLevel::Full, "ann")
             .unwrap();
-        assert_eq!(gate_call(&conn, &call("ann", Some("bot-a"), &args, &[])).unwrap(), Decision::DenyNoGrant);
+        for bot in ["bot-a", "bot-b"] {
+            assert_eq!(gate_call(&conn, &call("ann", Some(bot), &args, &[])).unwrap(), Decision::Allow, "{bot}");
+        }
         // The person acting as themself has no level check.
         assert_eq!(gate_call(&conn, &call("ann", None, &args, &[])).unwrap(), Decision::Allow);
         // Browser: read-only tools only.
@@ -1117,9 +1110,37 @@ mod tests {
         let mut read = call("ann", Some("bot-a"), &args, &[]);
         read.tool_read_only = true;
         assert_eq!(gate_call(&conn, &read).unwrap(), Decision::Allow);
-        // Revoking keeps the owner "in use": the bot stays refused (no fall back to open).
+        // Removed: refused, not back to open. The other bot still works.
         team_store::revoke_grant(&conn, BotKind::Agent, "bot-a", AppKind::Connector, "conn-1").unwrap();
         assert_eq!(gate_call(&conn, &read).unwrap(), Decision::DenyNoGrant);
+        let seen = |bot: &str| {
+            preview_call(&conn, "ann", Some(bot), AppKind::Connector, "conn-1", "pay", true, &Value::Null).unwrap()
+        };
+        assert_eq!(seen("bot-a").denied, Some(Decision::DenyNoGrant));
+        assert_eq!((seen("bot-b").denied, seen("bot-b").level), (None, None));
+        assert_eq!(gate_call(&conn, &call("ann", Some("bot-b"), &args, &[])).unwrap(), Decision::Allow);
+    }
+
+    #[test]
+    fn an_owner_with_older_grants_stays_strict_until_they_give_a_level() {
+        let conn = db();
+        seed(&conn);
+        let args = json!({});
+        conn.execute(
+            "INSERT INTO bot_app_grants (id, bot_id, bot_kind, app_kind, app_ref, level, granted_by)
+             VALUES ('bag_0123', 'bot-a', 'agent', 'connector', 'other', 'full', 'ann')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(gate_call(&conn, &call("ann", Some("bot-a"), &args, &[])).unwrap(), Decision::DenyNoGrant);
+        // A new grant elsewhere does not loosen it.
+        team_store::upsert_grant(&conn, BotKind::Agent, "bot-a", AppKind::Connector, "third", GrantLevel::Full, "ann")
+            .unwrap();
+        assert_eq!(gate_call(&conn, &call("ann", Some("bot-a"), &args, &[])).unwrap(), Decision::DenyNoGrant);
+        // "Let them use it again".
+        team_store::upsert_grant(&conn, BotKind::Agent, "bot-a", AppKind::Connector, "conn-1", GrantLevel::Full, "ann")
+            .unwrap();
+        assert_eq!(gate_call(&conn, &call("ann", Some("bot-a"), &args, &[])).unwrap(), Decision::Allow);
     }
 
     /// Regression (lane 11c): a routed ask stored the call's arguments in plain

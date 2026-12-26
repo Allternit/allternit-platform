@@ -2277,7 +2277,7 @@ mod e2e {
     }
 
     #[tokio::test]
-    async fn team_bot_with_no_grant_is_refused_once_its_owner_uses_levels() {
+    async fn team_bot_keeps_ungranted_apps_and_loses_removed_ones() {
         let (state, server, _) = fixture().await;
         {
             let conn = state.db.connect().unwrap();
@@ -2294,7 +2294,11 @@ mod e2e {
         assert!(rpc(&state, "user-1", "tools/call", json!({ "name": read })).await.get("result").is_some());
 
         let conn = state.db.connect().unwrap();
+        // A grant for another app leaves this one alone; a removed grant here refuses it.
         crate::team_store::upsert_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "other", GrantLevel::Full, "user-1").unwrap();
+        assert!(rpc(&state, "user-1", "tools/call", json!({ "name": read })).await.get("result").is_some());
+        crate::team_store::upsert_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "conn-1", GrantLevel::Full, "user-1").unwrap();
+        crate::team_store::revoke_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "conn-1").unwrap();
         let refused = rpc(&state, "user-1", "tools/call", json!({ "name": read })).await;
         assert_eq!(refused["error"]["data"]["code"], "no_grant", "{refused}");
 
@@ -2303,7 +2307,7 @@ mod e2e {
         assert!(rpc(&state, "user-1", "tools/call", json!({ "name": read })).await.get("result").is_some());
         let write = rpc(&state, "user-1", "tools/call", approved("dash-server__plain", json!({}))).await;
         assert_eq!(write["error"]["data"]["code"], "level_read_only", "{write}");
-        assert_eq!(server.called_tools(), ["model_only", "model_only"], "the refused calls never reached the connector");
+        assert_eq!(server.called_tools(), ["model_only", "model_only", "model_only"], "the refused calls never reached the connector");
 
         // The person acting as themself (a session that is not the bot's) has no level check.
         crate::team_store::revoke_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "conn-1").unwrap();

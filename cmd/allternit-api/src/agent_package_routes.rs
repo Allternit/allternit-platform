@@ -8,15 +8,19 @@
 //! brain, settings, skills) and the workspace text files (Soul, instructions,
 //! memory). It never carries credentials, inbound addresses, phone numbers or
 //! channel bindings: those stay on the home computer.
+//!
+//! A package replaces the whole config of a bot that is already here, so one
+//! that would loosen that bot's envelope or spend limit needs the person's own
+//! session (`autonomy::by_person`), else 403 `person_required`.
 
 use axum::{
     extract::{Extension, Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::get,
     Json, Router,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,6 +28,8 @@ use std::sync::Arc;
 use crate::agent_workspace_paths::workspace_dir_for;
 use crate::agent_workspace_routes::{unify_legacy_files, ROOT_FILES};
 use crate::auth::AuthUser;
+use crate::autonomy;
+use crate::enterprise_auth::CredentialContext;
 use crate::AppState;
 
 pub fn agent_package_router() -> Router<Arc<AppState>> {
@@ -175,14 +181,17 @@ fn to_sql(col: &str, v: Option<&Value>) -> rusqlite::types::Value {
     }
 }
 
+#[derive(Debug, PartialEq)]
 enum Upsert {
     Saved,
     OwnedByOther,
+    /// It would loosen the bot already here, and no signed-in person sent it.
+    PersonRequired,
 }
 
 /// Create or update the agent row with this id for this user. The receiver's
 /// own private config keys (its channels, sign-ins) are kept on update.
-fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>) -> rusqlite::Result<Upsert> {
+fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>, by_person: bool) -> rusqlite::Result<Upsert> {
     let existing: Option<(String, Option<String>)> = conn
         .query_row("SELECT user_id, config FROM agents WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
@@ -210,6 +219,12 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
     // (Harness & Bots 2.0), so a package from an older build gets `runtime`.
     let mut config_value = Value::Object(config);
     crate::bot_brain::normalize_config(&mut config_value);
+    if let Some((_, stored)) = existing.as_ref().filter(|_| !by_person) {
+        let stored = stored.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        if autonomy::config_loosens(&stored, &config_value) {
+            return Ok(Upsert::PersonRequired);
+        }
+    }
     let config = match config_value {
         Value::Object(m) => m,
         _ => Map::new(),
@@ -293,6 +308,8 @@ async fn get_package(
 async fn put_package(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> axum::response::Response {
@@ -307,19 +324,25 @@ async fn put_package(
         .get("files")
         .and_then(|f| serde_json::from_value(f.clone()).ok())
         .unwrap_or_default();
+    let by_person = autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await;
     let db = state.db.clone();
     let agent_id = id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect().map_err(|e| e.to_string())?;
-        match upsert_agent(&conn, &agent_id, &user.user_id, &agent).map_err(|e| e.to_string())? {
-            Upsert::OwnedByOther => Ok(None),
-            Upsert::Saved => unpack_files(&workspace_dir_for(&agent_id), &files).map(Some).map_err(|e| e.to_string()),
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        match upsert_agent(&tx, &agent_id, &user.user_id, &agent, by_person).map_err(|e| e.to_string())? {
+            Upsert::Saved => {
+                tx.commit().map_err(|e| e.to_string())?;
+                unpack_files(&workspace_dir_for(&agent_id), &files).map(Ok).map_err(|e| e.to_string())
+            }
+            refused => Ok(Err(refused)),
         }
     })
     .await;
     match result {
-        Ok(Ok(Some(written))) => Json(json!({ "ok": true, "id": id, "files": written })).into_response(),
-        Ok(Ok(None)) => error(StatusCode::CONFLICT, "agent_id_taken", "Another account has a bot with this id on this computer."),
+        Ok(Ok(Ok(written))) => Json(json!({ "ok": true, "id": id, "files": written })).into_response(),
+        Ok(Ok(Err(Upsert::PersonRequired))) => autonomy::person_required("bot package"),
+        Ok(Ok(Err(_))) => error(StatusCode::CONFLICT, "agent_id_taken", "Another account has a bot with this id on this computer."),
         Ok(Err(e)) => error(StatusCode::BAD_REQUEST, "package_failed", &format!("Could not save the bot: {e}")),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "package_failed", "Could not save the bot."),
     }
@@ -347,6 +370,31 @@ mod tests {
         assert_eq!(unpack_files(b.path(), &with_escape).unwrap(), 3);
         assert_eq!(pack_files(b.path()), files);
         assert!(!b.path().parent().unwrap().join("escape.md").exists());
+    }
+
+    #[test]
+    fn a_package_loosens_a_bot_already_here_only_for_a_person() {
+        let conn = crate::db::DbHandle::new_memory().expect("migrated db").connect().expect("connect");
+        conn.execute("INSERT OR IGNORE INTO users (id, email, name) VALUES ('u1', 'u1@x.test', 'U')", []).unwrap();
+        let put = |config: Value, by_person: bool| {
+            let agent = json!({ "name": "Ada", "config": config }).as_object().cloned().unwrap();
+            upsert_agent(&conn, "bot-1", "u1", &agent, by_person).unwrap()
+        };
+        let stored = || -> Value {
+            let raw: String = conn.query_row("SELECT config FROM agents WHERE id = 'bot-1'", [], |r| r.get(0)).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        let limited = json!({ "isBot": true, "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } });
+        assert_eq!(put(limited.clone(), false), Upsert::Saved, "a new bot");
+        assert_eq!(put(limited.clone(), false), Upsert::Saved, "the same package again");
+        // The config is replaced whole, so a package without the keys removes the limits.
+        for looser in [json!({ "isBot": true }), json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 30 } })] {
+            assert_eq!(put(looser, false), Upsert::PersonRequired);
+            assert_eq!(stored(), limited, "a refused package writes nothing");
+        }
+        assert_eq!(put(json!({ "envelope": "read_only", "spendLimit": { "monthlyUsd": 5 } }), false), Upsert::Saved);
+        assert_eq!(put(json!({ "isBot": true }), true), Upsert::Saved);
+        assert_eq!(stored(), json!({ "isBot": true }));
     }
 
     #[test]
