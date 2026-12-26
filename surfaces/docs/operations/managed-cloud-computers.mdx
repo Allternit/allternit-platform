@@ -31,9 +31,10 @@ The owner can erase a cloud computer from its Settings. This deletes the compute
 
 - Only the owner can do it, signed in to an Allternit app, by typing the computer's exact name. Agents, tokens and API keys are refused.
 - It needs a readable backup from the last 48 hours. Backups are made once a day while a computer runs, so a new computer can't be erased until it has its first one. With no recent backup, nothing is deleted.
-- Free computers, standby computers and computers in an error state can't be erased.
-- If the old computer was deleted but the new one didn't start, the app says so. Erase it again to finish. Nothing more is deleted. The team also gets an alert, because a half-made computer at the provider would keep billing.
-- An erase interrupted by a server restart is settled automatically within about 20 minutes.
+- Free computers, standby computers and computers in an error state can't be erased, except to finish an earlier erase or move.
+- If the old computer was deleted but the new one didn't start, the app says so. Erase it again to finish: a half-made new computer is removed first. The team also gets an alert, because a half-made computer at the provider would keep billing.
+- An erase, move or restore interrupted by a server restart is settled automatically within about 20 minutes. An interrupted move can take about 35 minutes. Only one of the three runs at a time.
+- Moving a computer to another city and restoring a backup also need the owner signed in to an Allternit app. Agents, tokens and API keys are refused.
 
 Erase has been tested only against a fake provider, not on a real computer. Before relying on it, run it once on a new, empty computer. The API is in the [Computers console contract](/dev/computers-console-contract#erase-a-cloud-computer).
 

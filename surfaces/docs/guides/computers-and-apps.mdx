@@ -149,7 +149,7 @@ Your cloud computer is also backed up off-site every night, encrypted, and kept 
 
 ### Restoring a daily backup from the Computers console
 
-The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first, and `gizzi computers restore <computer> <backup>` asks too unless you pass `--yes`. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
+The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first. Only you can restore, signed in to an Allternit app: agents, tokens, API keys and `gizzi computers restore` are refused. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
 
 ## Start over with a clean cloud computer
 
@@ -184,7 +184,7 @@ Erasing can take a minute, and it keeps going if you leave the page. The new com
 
 ### If an erase doesn't finish
 
-- **Finish the erase**: the old computer is gone, but the new one didn't start. Type the name and hold **Hold to finish**. This only starts the new computer. Nothing more is deleted.
+- **Finish the erase**: the old computer is gone, but the new one didn't start. Type the name and hold **Hold to finish**. This removes the new computer if it is only half made, then starts a clean one.
 - **We couldn't confirm it finished**: your files may already be gone. Select **Check again** in about 20 minutes.
 - **We lost the connection**: the erase may have started. Select **Check again** to see where it is. The app never sends an erase again by itself.
 - **This computer's entry has changed**: go back to the list and open the computer again.

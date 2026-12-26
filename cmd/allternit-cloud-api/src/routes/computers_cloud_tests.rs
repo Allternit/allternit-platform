@@ -1,5 +1,5 @@
-//! The erase route (`/api/v1/computers/:id/rebuild`): who may call it, whose
-//! computer it is and the typed name. No provider is ever reached: the only
+//! The erase route (`/api/v1/computers/:id/rebuild`): who may call it (the
+//! same rule guards move and restore), whose computer it is and the typed name. No provider is ever reached: the only
 //! computer is in `error`, which the service refuses. The erase itself is
 //! tested on a fake Orgo in `services::provisioning`.
 
@@ -9,10 +9,13 @@ use axum::{body::Body, http::Request};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+const APP_ORIGIN: &str = "https://abcdefgh12345678.allternitusercontent.com";
+
 async fn setup() -> Arc<ApiState> {
     let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
     sqlx::raw_sql(
-        "ALTER TABLE runtime_devices ADD COLUMN IF NOT EXISTS runtime_type TEXT;
+        "ALTER TABLE runtime_devices ADD COLUMN IF NOT EXISTS organization_id TEXT;
+         ALTER TABLE runtime_devices ADD COLUMN IF NOT EXISTS runtime_type TEXT;
          ALTER TABLE runtime_devices ADD COLUMN IF NOT EXISTS hostname TEXT;
          ALTER TABLE runtime_devices ADD COLUMN IF NOT EXISTS platform TEXT;
          ALTER TABLE runtime_devices ADD COLUMN IF NOT EXISTS tailnet_ip TEXT;
@@ -61,9 +64,19 @@ async fn erase(
     credential: &[(&str, &str)],
     body: Value,
 ) -> (u16, Value) {
+    call(state, "POST", &format!("{id}/rebuild"), credential, body).await
+}
+
+async fn call(
+    state: &Arc<ApiState>,
+    method: &str,
+    path: &str,
+    credential: &[(&str, &str)],
+    body: Value,
+) -> (u16, Value) {
     let mut request = Request::builder()
-        .method("POST")
-        .uri(format!("/api/v1/computers/{id}/rebuild"))
+        .method(method)
+        .uri(format!("/api/v1/computers/{path}"))
         .header("content-type", "application/json");
     for (name, value) in credential {
         request = request.header(*name, *value);
@@ -110,6 +123,91 @@ async fn only_a_persons_own_session_may_erase() {
         );
     }
     assert_eq!(erase(&state, "pi_1", &[], good).await.0, 401);
+}
+
+#[tokio::test]
+async fn move_and_restore_need_a_persons_own_session_too() {
+    let state = setup().await;
+    for (path, good) in [
+        ("pi_1/move", json!({ "location": "syd", "confirm": true })),
+        (
+            "pi_1/backups/restore",
+            json!({ "backupId": "b1", "confirm": true }),
+        ),
+    ] {
+        for credential in [
+            vec![(
+                "authorization",
+                "Bearer allternit_0123456789abcdef0123456789abcdef",
+            )],
+            vec![(
+                "authorization",
+                "Bearer allternit_runtime_0123456789abcdef0123456789",
+            )],
+            vec![
+                ("x-test-session-user", "user_1"),
+                ("x-allternit-agent-id", "a1"),
+            ],
+        ] {
+            let (status, body) = call(&state, "POST", path, &credential, good.clone()).await;
+            assert_eq!(
+                (status, body["error"].as_str()),
+                (403, Some("person_required")),
+                "{path} {credential:?}"
+            );
+        }
+        assert_eq!(
+            call(&state, "POST", path, &[], good.clone()).await.0,
+            401,
+            "{path}"
+        );
+        // The owner gets past the route with no typed name. The service then
+        // refuses: `busy`, or 503 for restore without a provider key.
+        let owner = [("x-test-session-user", "user_1")];
+        let (status, body) = call(&state, "POST", path, &owner, good).await;
+        assert!([409, 503].contains(&status), "{path} {status} {body}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_page_never_wipes_a_computer() {
+    let state = setup().await;
+    let credential = [("x-test-session-user", "user_1"), ("origin", APP_ORIGIN)];
+    for path in ["pi_1/rebuild", "pi_1/move", "pi_1/backups/restore"] {
+        let (status, body) = call(&state, "POST", path, &credential, json!({})).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (401, Some("app_session_required")),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_paired_runtime_may_check_but_never_erase() {
+    let state = setup().await;
+    let token = "allternit_runtime_0123456789abcdef0123456789";
+    sqlx::query(
+        "INSERT INTO runtime_devices (id, user_id, name, status, credential_expires_at, credential_hash)
+         VALUES ('rt_1', 'user_1', 'laptop', 'online', '2999-01-01', $1)",
+    )
+    .bind(crate::routes::runtime_pairing::sha256_hex(token.as_bytes()))
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let bearer = format!("Bearer {token}");
+    let credential = [("authorization", bearer.as_str())];
+    let (status, body) = call(&state, "GET", "pi_1/rebuild", &credential, Value::Null).await;
+    assert_eq!(
+        (status, body["name"].as_str(), body["code"].as_str()),
+        (200, Some("Build Box"), Some("busy"))
+    );
+    let good = json!({ "confirm": true, "name": "Build Box" });
+    let (status, body) = erase(&state, "pi_1", &credential, good).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (403, Some("person_required"))
+    );
 }
 
 #[tokio::test]
