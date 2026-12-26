@@ -522,3 +522,12 @@ data class RuntimeEvent(val event: String, val data: String)
 
 /** Thrown by [ChatBackend.runtimeEvents] when the account has no computer (the 428 / compute_required state). */
 class NoComputerException : Exception("No computer")
+
+/**
+ * The person's own session, for an answer only a person may give (iOS `addPersonProof`). The computer sees its own
+ * token as the bearer, so the session travels in this header. Empty when signed out.
+ */
+suspend fun personProof(): Map<String, String> {
+    val token = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.allternit.core.auth.AllternitAuth.tokenProvider.bearerToken() }
+    return if (token.isNullOrEmpty()) emptyMap() else mapOf("x-allternit-human-proof" to token)
+}

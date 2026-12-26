@@ -71,6 +71,9 @@ import com.allternit.feature.chat.RuntimeCall
 import com.allternit.feature.chat.QuestionAsk
 import com.allternit.feature.chat.QuestionCard
 import com.allternit.feature.chat.QuestionItem
+import com.allternit.feature.chat.personProof
+import com.allternit.feature.chat.sendProblem
+import com.allternit.feature.chat.waitingItem
 import kotlinx.coroutines.delay
 import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
@@ -207,8 +210,8 @@ private const val EMAIL_THREAD = "mail:email-out-"
 
 internal fun heldEmailId(threadId: String): String? = threadId.takeIf { it.startsWith(EMAIL_THREAD) }?.let { "email:" + it.removePrefix(EMAIL_THREAD) }
 
-private suspend fun loadHeldEmail(backend: ChatBackend, id: String): HeldEmail = when (val r = backend.runtimeJson("GET", "/api/v1/inbox?scope=needs_you")) {
-    is RuntimeCall.Ok -> r.body.obj.list("needsYou").firstOrNull { it.str("id") == id }
+private suspend fun loadHeldEmail(backend: ChatBackend, id: String): HeldEmail = when (val r = backend.waitingItem(id)) {
+    is RuntimeCall.Ok -> r.body.obj
         ?.let { HeldEmail.Ready(SendReview(it.str("contentHash"), it.child("review"), it.child("reviewUnavailable").str("message"))) } ?: HeldEmail.Gone
     RuntimeCall.NoComputer -> HeldEmail.Failed("Connect a computer to read the email.")
     is RuntimeCall.Http -> HeldEmail.Failed("Your computer couldn't show the email.")
@@ -286,7 +289,15 @@ internal fun AgentActivityDetailScreen(thread: AgentActivityThread, backend: Cha
             }
         }
         actionError = null
-        when (val r = backend.runtimeJson("POST", "/api/factory/mail/decide", body.toString())) {
+        val r = backend.runtimeJson("POST", "/api/factory/mail/decide", body.toString(), headers = if (approve) personProof() else emptyMap())
+        sendProblem(r, approve)?.let { problem ->
+            actionError = problem.message
+            AgentActivityData.load(backend)
+            load()
+            loadHeld()
+            return
+        }
+        when (r) {
             is RuntimeCall.Ok -> { AgentActivityData.load(backend); load(); loadHeld() }
             RuntimeCall.NoComputer -> actionError = "Connect a computer to answer this."
             is RuntimeCall.Failed -> actionError = "Couldn't record the decision: ${r.message}"

@@ -23,8 +23,10 @@ struct PhoneHoldSource: Sendable {
 /// States: crop loading, crop shown, crop failed, approved, denied,
 /// changed, expired (the row itself is "waiting").
 struct PhoneHoldReviewView: View {
-    enum Phase: Equatable {
+    enum Phase: Hashable {
         case loading, shown, failed, approved, denied, changed, expired
+        /// Decided before, or the outcome is unknown: the computer's message.
+        case closed(String)
     }
 
     let item: InboxItem
@@ -155,6 +157,8 @@ struct PhoneHoldReviewView: View {
             outcome("xmark.circle.fill", .red, "Denied. The task stopped and nothing was done on your phone.")
         case .expired:
             outcome("clock.badge.xmark", Color("TextSecondary"), "Expired. Nobody answered in 5 minutes, so the task ended and nothing was done.")
+        case .closed(let message):
+            outcome("exclamationmark.triangle", .orange, message)
         case .changed:
             VStack(alignment: .leading, spacing: 10) {
                 outcome("arrow.triangle.2.circlepath", .orange, "Changed. The screen moved since your bot asked. Check the new screen, then decide.")
@@ -253,6 +257,14 @@ struct PhoneHoldReviewView: View {
             } else {
                 phase = .changed
             }
+        } catch let problem as SendProblem {
+            if problem.isClosed {
+                phase = .closed(problem.message)
+                InboxStore.shared.removeLocally(item.id)
+            } else {
+                self.error = problem.message
+            }
+            await InboxStore.shared.refresh()
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }

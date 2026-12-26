@@ -194,6 +194,8 @@ enum NotificationActions {
         /// No credential worked (401/403, or none available).
         case signedOut
         case failed(String)
+        /// The answer did not end as asked; `closed` = the item is not offered again.
+        case refused(String, closed: Bool)
         /// The action does not apply (no inbox id, no session, empty reply).
         case invalid
     }
@@ -401,6 +403,7 @@ enum NotificationActions {
 
     static func classify(_ error: Error) -> Result {
         switch error {
+        case let problem as SendProblem: return .refused(problem.message, closed: problem.isClosed)
         case APIError.httpError(let status, _):
             switch status {
             case 404: return .alreadyHandled
@@ -424,6 +427,7 @@ enum NotificationActions {
         case .offline: return .notify(NotificationStrings.offline)
         case .signedOut: return .notify(NotificationStrings.signedOut)
         case .failed: return .notify(NotificationStrings.failed)
+        case .refused(let message, let closed): return closed ? .replace(message) : .notify(message)
         case .invalid: return .none
         }
     }

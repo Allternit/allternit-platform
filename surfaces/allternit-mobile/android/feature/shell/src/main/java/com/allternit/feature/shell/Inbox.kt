@@ -92,6 +92,10 @@ import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.SendProblem
+import com.allternit.feature.chat.personProof
+import com.allternit.feature.chat.sendProblem
+import com.allternit.feature.chat.waitingItem
 import java.net.URLEncoder
 import java.time.OffsetDateTime
 import com.allternit.core.api.launchDeleteBound as launch
@@ -180,17 +184,19 @@ internal data class InboxItem(
     val isPhoneAction: Boolean get() = subkind == "phone_action" || isTextSend || isMessagesAccess || isDeviceWrite
     /** A held write to the Mac's calendar or reminders (contract device-mac, section 8). */
     val isDeviceWrite: Boolean get() = subkind == "device_write"
+    /** An agent's mail from your own account (`mail:<id>`). Its text is not in the item and this app has no screen for it: denied here, approved on the web or computer. */
+    val isMailSend: Boolean get() = subkind == "mail_send"
     /** An email with no `review` key comes from an older computer that keeps only a preview. */
     private val isEmailWithoutReview: Boolean get() = kind == "email_draft" && review == null
     /** There is nothing whole to read, so Deny is the only answer. */
-    val isDenyOnly: Boolean get() = if (review != null) !review.canApprove else isEmailWithoutReview || ("deny" in actions && !canApprove)
+    val isDenyOnly: Boolean get() = if (isMailSend) false else if (review != null) !review.canApprove else isEmailWithoutReview || ("deny" in actions && !canApprove)
     val denyOnlyReason: String get() = review?.unavailable?.takeIf { it.isNotBlank() }
         ?: if (isEmailWithoutReview) "This computer can't show the whole email. Update Allternit on it to read and approve emails here."
         else "The whole message can't be shown here, so it can't be approved. Deny it and ask the bot to send it again."
     /** The only rule for Approve on a row or card. */
-    val approvesInline: Boolean get() = approveInline == true && canApprove && review == null && !isPhoneAction && !isDenyOnly
+    val approvesInline: Boolean get() = approveInline == true && canApprove && review == null && !isPhoneAction && !isMailSend && !isDenyOnly
     /** Answered on a review screen, never from the row. A ready draft is answered on its own card, which shows all of it. */
-    val needsReviewScreen: Boolean get() = isPhoneAction || review != null || isDenyOnly ||
+    val needsReviewScreen: Boolean get() = isPhoneAction || isMailSend || review != null || isDenyOnly ||
         (kind != "ready_action" && primaryAction == "approve" && canApprove && !approvesInline)
     /** The hold id behind an `approval:<id>` item. */
     val holdId: String get() = if (id.startsWith("approval:")) id.removePrefix("approval:") else id
@@ -334,8 +340,11 @@ internal enum class ReadyAnswerKind { Approve, Reply, Resolve, Open }
 internal data class ReadyInbox(val items: List<InboxItem>, val counts: ReadyCounts)
 
 /** The ready scan's calls on the user's runtime. Every failure is a quiet "nothing": an older runtime has no ready scope. */
-/** What an inbox approve answered: [failure] null = done, else the plain reason; [answerLine] is `result.answerLine`. */
-internal class ApproveOutcome(val failure: String?, val answerLine: String? = null, val conflict: Boolean = false)
+/**
+ * What an inbox approve answered: [failure] null = done, else the plain reason; [answerLine] is `result.answerLine`.
+ * [closed]: it was decided before or may have gone out, so it is not offered again.
+ */
+internal class ApproveOutcome(val failure: String?, val answerLine: String? = null, val conflict: Boolean = false, val closed: Boolean = false)
 
 internal class ReadyApi(private val backend: ChatBackend) {
     /** The scan's drafts, or null (older runtime, no computer, or any error): the new chat then shows nothing. */
@@ -386,7 +395,10 @@ internal class ReadyApi(private val backend: ChatBackend) {
             contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
         }
         val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())
+        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (deny) emptyMap() else personProof())
+        sendProblem(r, approve = !deny)?.let { return ApproveOutcome(it.message, closed = it.isClosed) }
+        // Answered somewhere else: never shown as approved.
+        if (!deny && (r as? RuntimeCall.Http)?.status == 404) return ApproveOutcome("Already handled", closed = true)
         val line = ((r as? RuntimeCall.Ok)?.body as? JsonObject)?.let { it["result"] as? JsonObject }
             ?.let { (it["answerLine"] as? JsonPrimitive)?.contentOrNull }?.trim()?.takeIf { it.isNotEmpty() }
         return ApproveOutcome(failureOf(r, "That changed since it was drafted. Skip it for now."), line, conflict = (r as? RuntimeCall.Http)?.status == 409)
@@ -469,7 +481,14 @@ internal class InboxStore(internal val backend: ChatBackend) {
         },
         approve = { action ->
             val out = ready.approve(item.id, action.contentHash ?: item.contentHash)
-            if (out.failure != null) throw IllegalStateException(out.failure)
+            if (out.failure != null) {
+                if (out.closed) {
+                    removeLocally(item.id)
+                    refresh()
+                    notice = out.failure
+                }
+                throw IllegalStateException(out.failure)
+            }
             removeLocally(item.id)
             out.answerLine
         },
@@ -478,7 +497,7 @@ internal class InboxStore(internal val backend: ChatBackend) {
         private set
     var hasLoaded by mutableStateOf(false)
         private set
-    /** false when the computer's runtime has no inbox yet (404 / 503), or there is no computer. */
+    /** false when the computer's runtime has no inbox yet (404), or there is no computer. */
     var isAvailable by mutableStateOf(true)
         private set
     var error by mutableStateOf<String?>(null)
@@ -533,6 +552,8 @@ internal class InboxStore(internal val backend: ChatBackend) {
 
     val failures = mutableStateMapOf<String, String>()
     val busy = mutableStateMapOf<String, Boolean>()
+    /** What became of an answer whose row has left the list (it may have gone out, or was decided before). */
+    var notice by mutableStateOf<String?>(null)
 
     /**
      * Answers one kernel approval. The row leaves only after the relay accepts; a failure returns the
@@ -586,11 +607,12 @@ internal class InboxStore(internal val backend: ChatBackend) {
                 isAvailable = false
                 noComputer = true
                 error = null
-            } else if (r.status == 404 || r.status == 503) {
+            } else if (r.status == 404) {
                 items = emptyList()
                 isAvailable = false
                 error = null
             } else {
+                // Also a 503: the last list stays.
                 error = statusSentence(r.status) ?: FriendlyErrorMessage.from(r.message ?: "", "load the inbox")
             }
             is RuntimeCall.Failed -> if (isComputeGateText(r.message)) {
@@ -604,15 +626,38 @@ internal class InboxStore(internal val backend: ChatBackend) {
         hasLoaded = true
     }
 
-    /** `POST /api/v1/inbox/:id/:verb`. A 404 means it was already handled elsewhere: not a failure. */
-    private suspend fun post(id: String, verb: String, body: JsonObject): String? {
+    /** `POST /api/v1/inbox/:id/:verb`. */
+    private suspend fun post(id: String, verb: String, body: JsonObject): RuntimeCall {
         val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString())) {
-            is RuntimeCall.Ok -> null
-            is RuntimeCall.Http -> if (r.status == 404) null else statusSentence(r.status) ?: FriendlyErrorMessage.from(r.message ?: "", "update that item")
-            RuntimeCall.NoComputer -> NoComputerCopy.DETAIL
-            is RuntimeCall.Failed -> r.message
+        return backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString(), headers = if (verb == "approve" && "decision" !in body) personProof() else emptyMap())
+    }
+
+    /** A 404 means it was already handled elsewhere: not a failure. */
+    private fun failureOf(r: RuntimeCall): String? = when (r) {
+        is RuntimeCall.Ok -> null
+        is RuntimeCall.Http -> if (r.status == 404) null else statusSentence(r.status) ?: FriendlyErrorMessage.from(r.message ?: "", "update that item")
+        RuntimeCall.NoComputer -> NoComputerCopy.DETAIL
+        is RuntimeCall.Failed -> r.message
+    }
+
+    /** One item, also when it was dismissed or snoozed: null once it is decided, a failure when that is not known. */
+    suspend fun stillWaiting(id: String): Result<InboxItem?> = when (val r = backend.waitingItem(id)) {
+        is RuntimeCall.Ok -> Result.success((r.body as? JsonObject)?.let(InboxItem::from))
+        else -> Result.failure(IllegalStateException("unknown"))
+    }
+
+    /** Reads the list again after an answer that did not end as asked. True when the item is not offered again. */
+    suspend fun settle(id: String, problem: SendProblem): Boolean {
+        if (problem is SendProblem.PersonOnly) return false
+        if (problem.isClosed) {
+            removeLocally(id)
+            refresh()
+            return true
         }
+        refresh()
+        val gone = stillWaiting(id).fold(onSuccess = { it == null }, onFailure = { false })
+        if (gone) removeLocally(id)
+        return gone
     }
 
     suspend fun act(item: InboxItem, verb: String, body: JsonObject = JsonObject(emptyMap())) {
@@ -621,10 +666,17 @@ internal class InboxStore(internal val backend: ChatBackend) {
         failures.remove(item.id)
         val index = items.indexOfFirst { it.id == item.id }
         items = items.filterNot { it.id == item.id }
-        val failure = post(item.id, verb, body)
+        val r = post(item.id, verb, body)
+        val problem = if (verb == "approve") sendProblem(r, approve = "decision" !in body) else null
+        val failure = if (problem?.isClosed == true) null else problem?.message ?: failureOf(r)
         if (failure != null) {
             items = items.toMutableList().apply { if (index >= 0) add(minOf(index, size), item) else add(item) }
             failures[item.id] = failure
+        }
+        if (problem != null && settle(item.id, problem)) {
+            notice = problem.message
+            // The computer still lists it: the message stays with the row.
+            if (items.any { it.id == item.id }) failures[item.id] = problem.message else failures.remove(item.id)
         }
         busy.remove(item.id)
     }
@@ -668,6 +720,8 @@ internal class InboxStore(internal val backend: ChatBackend) {
         data class Conflict(val code: String?) : Decision
         /** 404: answered on another screen. */
         data object Gone : Decision
+        /** Decided before, or it may have gone out: the computer's message, and no second try. */
+        data class Closed(val message: String) : Decision
         data class Failed(val message: String) : Decision
     }
 
@@ -679,7 +733,9 @@ internal class InboxStore(internal val backend: ChatBackend) {
             put("surface", "android_sheet")
             item.contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
         } else buildJsonObject { put("decision", "deny") }
-        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())) {
+        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (approve) personProof() else emptyMap())
+        sendProblem(r, approve)?.let { return if (settle(item.id, it)) Decision.Closed(it.message) else Decision.Failed(it.message) }
+        return when (r) {
             is RuntimeCall.Ok -> Decision.Done.also { removeLocally(item.id) }
             is RuntimeCall.Http -> when (r.status) {
                 409 -> Decision.Conflict(r.code ?: r.message)
@@ -774,10 +830,27 @@ internal fun InboxSheet(
     // Team map (flag `team.map`, lane 38): approval rows get "Who approves this" (iOS FabricApprovalsView).
     val teamMapOn = com.allternit.core.api.FeatureFlags.isOn(LocalContext.current, com.allternit.core.api.FeatureFlags.TEAM_MAP)
     var teamMapOpen by remember { mutableStateOf(false) }
+    /** The linked item when it is still waiting but was dismissed or snoozed, so the list leaves it out. */
+    var hiddenItem by remember { mutableStateOf<InboxItem?>(null) }
+    var focusChecked by remember { mutableStateOf(false) }
     LaunchedEffect(store) {
         store.refresh()
         store.loadReceipts()
-        focusedId?.let { id -> store.items.firstOrNull { it.id == id && it.needsReviewScreen }?.let { reviewing = it } }
+        if (focusedId != null) {
+            val listed = store.items.firstOrNull { it.id == focusedId }
+            if (listed != null) {
+                if (listed.needsReviewScreen) reviewing = listed
+            } else if (focusedId.startsWith("kernel:")) {
+                focusChecked = true
+            } else {
+                // Not known when this fails: say nothing rather than "Already handled".
+                store.stillWaiting(focusedId).onSuccess { item ->
+                    hiddenItem = item
+                    focusChecked = true
+                    if (item != null && (item.needsReviewScreen || item.approvesInline)) reviewing = item
+                }
+            }
+        }
         // A KERNEL_APPROVAL push lands here: open its detail to read the action.
         focusedKernel?.let { key -> kernelDetail = store.kernelItems.firstOrNull { it.id == key } }
     }
@@ -790,7 +863,7 @@ internal fun InboxSheet(
     val shownItems = if (held.isEmpty()) store.plainItems else store.plainItems.filterNot { it in held }
     val focusedIsGone = store.hasLoaded && store.error == null && when {
         focusedKernel != null -> store.kernelItems.none { it.id == focusedKernel }
-        focusedId != null -> store.items.none { it.id == focusedId }
+        focusedId != null -> focusChecked && hiddenItem == null && store.items.none { it.id == focusedId }
         else -> false
     }
     // The title docks into the bar as the list scrolls (iOS DockingTitleList / DockingTitleScrollView). The list
@@ -951,6 +1024,14 @@ internal fun InboxSheet(
         else if (item.isPhoneAction && item.phone != null) PhoneHoldReviewSheet(item = item, store = store, onClose = { reviewing = null })
         else SendReviewSheet(item = item, store = store, onClose = { reviewing = null })
     }
+    store.notice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { store.notice = null },
+            title = { Text("Needs you") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { store.notice = null }) { Text("OK") } },
+        )
+    }
     kernelDetail?.let { approval ->
         KernelApprovalSheet(approval = approval, store = store, onClose = { kernelDetail = null })
     }
@@ -1007,7 +1088,7 @@ private fun InboxRow(
         item.isPhoneAction -> "Approval · Phone"
         else -> kindWords[item.kind] ?: "Needs you"
     }.uppercase() + if (item.isCritical) " · URGENT" else ""
-    val denyLabel = if (item.isTextSend) "Don't send" else if (item.isDeviceWrite) "Deny" else when (item.kind) {
+    val denyLabel = if (item.isMailSend) "Decline" else if (item.isTextSend) "Don't send" else if (item.isDeviceWrite) "Deny" else when (item.kind) {
         "email_draft" -> if (item.isDenyOnly) "Deny" else "Don't send"
         "suggestion" -> "Not now"
         else -> if (item.isPeerHeld) "Refuse" else "Deny"
@@ -1236,7 +1317,8 @@ private fun SwipeButton(title: String, background: Color, ink: Color, modifier: 
     }
 }
 
-private enum class HoldPhase { Loading, Shown, Failed, Approved, Denied, Changed, Expired }
+/** [Closed]: decided before, or it may have gone out; the sheet shows the computer's message. */
+private enum class HoldPhase { Loading, Shown, Failed, Approved, Denied, Changed, Expired, Closed }
 
 private fun holdPhase(state: String?): HoldPhase? = when (state) {
     "approved" -> HoldPhase.Approved
@@ -1291,6 +1373,7 @@ private fun PhoneHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
                 InboxStore.Decision.Done -> phase = if (approve) HoldPhase.Approved else HoldPhase.Denied
                 is InboxStore.Decision.Conflict -> phase = holdPhase(store.holdState(item.holdId)) ?: HoldPhase.Changed
                 InboxStore.Decision.Gone -> phase = holdPhase(store.holdState(item.holdId)) ?: HoldPhase.Expired
+                is InboxStore.Decision.Closed -> { error = r.message; phase = HoldPhase.Closed }
                 is InboxStore.Decision.Failed -> error = r.message
             }
             busy = false
@@ -1359,6 +1442,7 @@ private fun PhoneHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
                 HoldPhase.Approved -> HoldOutcome(DesignR.drawable.ph_check_circle_fill, AllternitStatic.StatusSuccess, "Approved. Your bot taps \"$actionLabel\" now.")
                 HoldPhase.Denied -> HoldOutcome(DesignR.drawable.ph_x, AllternitStatic.StatusError, "Denied. The task stopped and nothing was done on your phone.")
                 HoldPhase.Expired -> HoldOutcome(com.allternit.core.design.R.drawable.ph_clock, c.textSecondary, "Expired. Nobody answered in 5 minutes, so the task ended and nothing was done.")
+                HoldPhase.Closed -> HoldOutcome(DesignR.drawable.ph_warning, AllternitStatic.StatusWarning, error.orEmpty())
                 HoldPhase.Changed -> {
                     HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "Changed. The screen moved since your bot asked. Check the new screen, then decide.")
                     HoldButtons(approveEnabled = false, busy = busy, onDeny = { decide(false) }, onApprove = { decide(true) })
@@ -1391,15 +1475,17 @@ private fun SendReviewSheet(item: InboxItem, store: InboxStore, onClose: () -> U
     val review = shown.review?.review
     val isSend = review != null
     val reviewKind = (review?.get("kind") as? JsonPrimitive)?.contentOrNull
-    val canApprove = shown.canApprove && !shown.isDenyOnly
+    val canApprove = shown.canApprove && !shown.isDenyOnly && !shown.isMailSend
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
 
     /** The computer refused: show what is waiting now, to be read again. */
     suspend fun reload(why: String) {
         store.refresh()
-        val fresh = store.items.firstOrNull { it.id == item.id }
+        val answer = store.stillWaiting(item.id)
+        val fresh = answer.getOrNull()
         when {
             fresh != null -> { shown = fresh; notice = why }
-            store.error == null && store.isAvailable -> outcome = HoldPhase.Changed
+            answer.isSuccess -> outcome = HoldPhase.Changed
             else -> notice = "This changed, and the new version didn't load. Close this and open it again."
         }
     }
@@ -1415,6 +1501,7 @@ private fun SendReviewSheet(item: InboxItem, store: InboxStore, onClose: () -> U
             } else when (val r = store.decideReviewed(shown, approve)) {
                 InboxStore.Decision.Done -> outcome = if (approve) HoldPhase.Approved else HoldPhase.Denied
                 InboxStore.Decision.Gone -> outcome = HoldPhase.Changed
+                is InboxStore.Decision.Closed -> { notice = r.message; outcome = HoldPhase.Closed }
                 is InboxStore.Decision.Conflict -> {
                     val code = r.code.orEmpty().lowercase()
                     when {
@@ -1441,7 +1528,11 @@ private fun SendReviewSheet(item: InboxItem, store: InboxStore, onClose: () -> U
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(if (shown.botName.isBlank()) "Waiting for your OK" else "${shown.botName} is waiting for your OK", color = c.textSecondary, fontSize = 13.sp)
-            if (review != null && !shown.isDenyOnly) SendReviewBody(review)
+            if (shown.isMailSend) {
+                Text(shown.summary, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("This app can't show the mail yet. Open this request in Allternit on the web or your computer to read and approve it.", color = c.textSecondary, fontSize = 15.sp)
+                InboxButton("Open on the web", prominent = false, enabled = true, testTag = "inboxReviewWeb") { runCatching { uriHandler.openUri("https://ai.allternit.com") } }
+            } else if (review != null && !shown.isDenyOnly) SendReviewBody(review)
             else {
                 Text(shown.summary, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 if (shown.isDenyOnly) Text(shown.denyOnlyReason, color = c.textSecondary, fontSize = 15.sp)
@@ -1449,8 +1540,9 @@ private fun SendReviewSheet(item: InboxItem, store: InboxStore, onClose: () -> U
             }
             when (outcome) {
                 HoldPhase.Approved -> HoldOutcome(DesignR.drawable.ph_check_circle_fill, AllternitStatic.StatusSuccess, if (isSend && reviewKind != "call") "Approved. It is being sent." else "Approved.")
-                HoldPhase.Denied -> HoldOutcome(DesignR.drawable.ph_x, AllternitStatic.StatusError, if (isSend || shown.isDenyOnly) "Denied. Nothing was sent." else "Denied.")
+                HoldPhase.Denied -> HoldOutcome(DesignR.drawable.ph_x, AllternitStatic.StatusError, if (isSend || shown.isDenyOnly || shown.isMailSend) "Denied. Nothing was sent." else "Denied.")
                 HoldPhase.Expired -> HoldOutcome(DesignR.drawable.ph_clock, c.textSecondary, "This ran out of time. Nothing was sent.")
+                HoldPhase.Closed -> HoldOutcome(DesignR.drawable.ph_warning, AllternitStatic.StatusWarning, notice.orEmpty())
                 null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     notice?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
                     if (canApprove) HoldButtons(
@@ -1462,7 +1554,7 @@ private fun SendReviewSheet(item: InboxItem, store: InboxStore, onClose: () -> U
                             shown.primaryLabel.isBlank() || shown.primaryLabel == "Review" -> "Approve"
                             else -> shown.primaryLabel
                         },
-                    ) else InboxButton("Deny", prominent = false, enabled = !busy, testTag = "inboxReviewDeny") { decide(false) }
+                    ) else InboxButton(if (shown.isMailSend) "Decline" else "Deny", prominent = false, enabled = !busy, testTag = "inboxReviewDeny") { decide(false) }
                 }
                 else -> HoldOutcome(DesignR.drawable.ph_check_circle_fill, c.textSecondary, "Already handled")
             }

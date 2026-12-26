@@ -43,6 +43,19 @@ class TextHoldReviewTest {
     private fun Instant_parse(s: String) = java.time.Instant.parse(s).toEpochMilli()
 }
 
+class MailSendTest {
+    @Test
+    fun agentMailIsReviewOrDeclineOnly() {
+        val item = InboxItem.from(Json.parseToJsonElement("""{"id":"mail:ask_1","kind":"approval","botId":"b","botName":"Ava",
+          "summary":"Ava needs your OK in Gmail. Open it to review.","at":"2026-12-25T10:00:00Z","subkind":"mail_send","approveInline":false,
+          "primary":{"action":"open","label":"Review"},"actions":["dismiss","snooze"]}""") as JsonObject)!!
+        assertTrue(item.isMailSend)
+        assertTrue(item.needsReviewScreen)
+        assertTrue(!item.isDenyOnly)
+        assertTrue(!item.approvesInline)
+    }
+}
+
 class MessagesAccessTest {
     private val ask = """{"id":"messages_access:m1","kind":"messages_access","botId":"","botName":"","summary":"Grant messages access",
       "at":"2026-12-05T10:00:00.000Z","subkind":"messages_access","approveInline":false,"actions":["dismiss"],

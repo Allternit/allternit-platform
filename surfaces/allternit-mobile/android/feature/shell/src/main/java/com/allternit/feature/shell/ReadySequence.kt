@@ -231,7 +231,11 @@ internal class ReadySequenceModel(
         cardAnswered(index, settle = false)
     }
 
+    /** The card whose send was decided before or has no clear outcome: its message stays and only Skip moves on. */
+    private var closed: Pair<String, String>? = null
+
     private suspend fun perform(current: InboxItem, call: suspend () -> ApproveOutcome) {
+        closed?.takeIf { it.first == current.id }?.let { error = it.second; return }
         busy = true
         error = null
         try {
@@ -239,7 +243,10 @@ internal class ReadySequenceModel(
             when {
                 // A 409 = the item changed after it was drafted: reload the card.
                 out.conflict -> reloadCurrent(current)
-                out.failure != null -> error = out.failure
+                out.failure != null -> {
+                    error = out.failure
+                    if (out.closed) closed = current.id to out.failure
+                }
                 else -> cardAnswered(index, settle = false)
             }
         } finally {
@@ -334,8 +341,12 @@ internal class ReadySequenceModel(
         val from = index
         return AnswerCardHooks(
             approve = { action ->
+                closed?.takeIf { it.first == current.id }?.let { throw IllegalStateException(it.second) }
                 val out = approve(current.id, action.contentHash ?: current.contentHash)
-                if (out.failure != null) throw IllegalStateException(out.failure)
+                if (out.failure != null) {
+                    if (out.closed) closed = current.id to out.failure
+                    throw IllegalStateException(out.failure)
+                }
                 cardAnswered(from)
                 out.answerLine
             },

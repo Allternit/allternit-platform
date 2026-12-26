@@ -169,7 +169,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
         // A cold process (the app was closed): start auth so the bearer is there.
         AllternitAuth.start(context)
         if (AllternitAuth.tokenProvider.bearerToken().isNullOrBlank()) return Result.SignedOut
-        return when (val r = ChatBackends.create(context).runtimeJson("POST", path, body.toString(), targetRuntimeId = data["runtimeId"])) {
+        val proof = if (action == PushNotifications.ACTION_APPROVE) com.allternit.feature.chat.personProof() else emptyMap()
+        val r = ChatBackends.create(context).runtimeJson("POST", path, body.toString(), targetRuntimeId = data["runtimeId"], headers = proof)
+        if (action == PushNotifications.ACTION_APPROVE || action == PushNotifications.ACTION_DENY) {
+            com.allternit.feature.chat.sendProblem(r, approve = action == PushNotifications.ACTION_APPROVE)?.let {
+                // The computer's own sentence; the original stays only while it can still be answered.
+                PushNotifications.followUp(context, it.message, title, data)
+                return if (it.isClosed) Result.AlreadyHandled else Result.Invalid
+            }
+        }
+        return when (r) {
             is RuntimeCall.Ok -> Result.Done
             is RuntimeCall.Http -> when (r.status) {
                 404 -> Result.AlreadyHandled

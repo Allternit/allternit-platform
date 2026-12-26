@@ -35,6 +35,7 @@ class ReadySequenceTest {
         var glides = mutableListOf<Pair<Boolean, Int>>()
         var approveFailure: String? = null
         var approveConflict = false
+        var approveClosed = false
         val denied = mutableListOf<Pair<String, String?>>()
         val replies = mutableListOf<Pair<String, String>>()
         val resolved = mutableListOf<Pair<String, Boolean>>()
@@ -44,7 +45,7 @@ class ReadySequenceTest {
         scope = scope,
         fetch = fetch ?: { inbox },
         markSeen = { calls.seen += it },
-        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure, conflict = calls.approveConflict) },
+        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure, conflict = calls.approveConflict, closed = calls.approveClosed) },
         deny = { id, hash -> calls.denied += id to hash; ApproveOutcome(null) },
         reply = { thread, text -> calls.replies += thread to text; null },
         resolve = { id, ok -> calls.resolved += id to ok; null },
@@ -190,6 +191,17 @@ class ReadySequenceTest {
         m.answer()
         assertEquals(listOf("rq1" to true), calls.resolved)
         assertTrue(calls.approved.isEmpty())
+    }
+
+    @Test fun anUnclearSendKeepsItsMessageAndIsNeverSentAgain() = runBlocking {
+        val calls = Calls().also { it.approveClosed = true; it.approveFailure = "This may have gone out." }
+        val m = model(calls, ReadyInbox(listOf(item("a", kind = "held_send", answer = "approve")), ReadyCounts(1, 4, 0)))
+        m.load()
+        m.answer()
+        m.answer()
+        assertEquals(1, calls.approved.size)
+        assertEquals("This may have gone out.", m.error)
+        assertEquals("a", m.item?.id)
     }
 
     @Test fun aConflictReloadsTheCardInsteadOfFailing() = runBlocking {

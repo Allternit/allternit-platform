@@ -23,6 +23,8 @@ struct TextSendSource: Sendable {
 struct TextSendReviewView: View {
     enum Phase: Equatable {
         case ready, sent, denied, changed, expired, reviewRequired, rateLimited, alreadyHandled
+        /// Decided before, or the outcome is unknown: the computer's message.
+        case closed(String)
     }
 
     let item: InboxItem
@@ -210,6 +212,8 @@ struct TextSendReviewView: View {
             }
         case .alreadyHandled:
             outcome("checkmark.circle", Color("TextSecondary"), TextSendApproveError.alreadyHandled.errorDescription ?? "")
+        case .closed(let message):
+            outcome("exclamationmark.triangle", .orange, message)
         }
     }
 
@@ -287,6 +291,14 @@ struct TextSendReviewView: View {
             } else {
                 error = refusal.errorDescription
             }
+        } catch let problem as SendProblem {
+            if problem.isClosed {
+                phase = .closed(problem.message)
+                InboxStore.shared.removeLocally(item.id)
+            } else {
+                self.error = problem.message
+            }
+            await InboxStore.shared.refresh()
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }

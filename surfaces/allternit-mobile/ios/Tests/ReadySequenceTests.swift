@@ -149,6 +149,22 @@ final class ReadySequenceTests: XCTestCase {
         XCTAssertEqual(calls, 2)
     }
 
+    func testAnUnclearSendKeepsItsMessageAndIsNeverSentAgain() async {
+        var calls = 0
+        let card = v2Item("a", kind: "held_send", answer: "approve")
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [card], counts: ReadyCounts(count: 1, newestSeq: 4, seenSeq: 0)) },
+            markSeen: { _ in },
+            approve: { _, _ in calls += 1; throw SendProblem.unconfirmed("This may have gone out.") }
+        )
+        await model.load()
+        await model.answer()
+        await model.answer()
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(model.error, "This may have gone out.")
+        XCTAssertEqual(model.item?.id, "a")
+    }
+
     // MARK: Show rule
 
     func testShowRuleNeedsCountAndNewerSeq() {

@@ -379,6 +379,11 @@ struct AgentActivityDetailView: View {
                 // Nothing was sent. Show what is waiting now; the person decides again.
                 actionError = refusal.localizedDescription
                 await loadHeld()
+            } catch let problem as SendProblem {
+                actionError = problem.message
+                await store.refresh()
+                await loadHeld()
+                await loadMessages()
             } catch {
                 actionError = "Couldn't record the decision: \(error.localizedDescription)"
             }

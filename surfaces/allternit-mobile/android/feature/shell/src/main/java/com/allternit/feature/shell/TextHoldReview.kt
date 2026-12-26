@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.personProof
+import com.allternit.feature.chat.sendProblem
 import java.net.URLEncoder
 import java.time.Instant
 import kotlinx.coroutines.delay
@@ -51,14 +53,16 @@ import com.allternit.core.design.R as DesignR
  * land here as `subkind: "text_send"`, `channel: "sms"`.
  */
 
-/** Phases of the sheet: the text waiting, then how it ended. */
-internal enum class TextHoldPhase { Shown, Sent, Denied, Changed, Expired, ReviewRequired }
+/** Phases of the sheet: the text waiting, then how it ended. [Closed]: decided before or unclear; the computer's message says which. */
+internal enum class TextHoldPhase { Shown, Sent, Denied, Changed, Expired, ReviewRequired, Closed }
 
 /** How a Send or Don't send answered. [Rejected] is a 409 with the contract's code. */
 internal sealed interface TextDecision {
     data object Done : TextDecision
     data class Rejected(val phase: TextHoldPhase) : TextDecision
     data class Failed(val message: String) : TextDecision
+    /** Decided before, or it may have gone out: no second try. */
+    data class Closed(val message: String) : TextDecision
 }
 
 /** Maps a 409 error code from the runtime (`changed`, `expired`, `review_required`) to a phase; unknown words read as changed. */
@@ -91,7 +95,9 @@ internal suspend fun InboxStore.decideTextSend(item: InboxItem, approve: Boolean
         put("decision", "deny")
         put("surface", "android_sheet")
     }
-    return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())) {
+    val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (approve) personProof() else emptyMap())
+    sendProblem(r, approve)?.let { return if (settle(item.id, it)) TextDecision.Closed(it.message) else TextDecision.Failed(it.message) }
+    return when (r) {
         is RuntimeCall.Ok -> TextDecision.Done.also { removeLocally(item.id) }
         is RuntimeCall.Http -> when (r.status) {
             409 -> TextDecision.Rejected(textHoldPhaseFor(r.code ?: r.message))
@@ -136,6 +142,7 @@ internal fun TextHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
                 TextDecision.Done -> phase = if (approve) TextHoldPhase.Sent else TextHoldPhase.Denied
                 is TextDecision.Rejected -> phase = r.phase
                 is TextDecision.Failed -> error = r.message
+                is TextDecision.Closed -> { error = r.message; phase = TextHoldPhase.Closed }
             }
             busy = false
         }
@@ -176,6 +183,7 @@ internal fun TextHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
                 TextHoldPhase.Expired -> HoldOutcome(DesignR.drawable.ph_clock, c.textSecondary, "Expired. Nobody answered in 30 minutes, so nothing was sent.")
                 TextHoldPhase.Changed -> HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "Changed. The text moved since your bot asked, so nothing was sent. Open it again from your inbox to read the new text.")
                 TextHoldPhase.ReviewRequired -> HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "This text can only be sent from its full review screen. Open it from your inbox to read it first.")
+                TextHoldPhase.Closed -> HoldOutcome(DesignR.drawable.ph_warning, AllternitStatic.StatusWarning, error.orEmpty())
                 TextHoldPhase.Shown -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!canSend && left != 0L) Text("Send turns on when the whole text is showing.", color = c.textSecondary, fontSize = 13.sp)
                     error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }

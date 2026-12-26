@@ -200,6 +200,19 @@ final class NativeBridgeSendTests: XCTestCase {
         XCTAssertEqual(item.provenance?.tainted, true)
     }
 
+    func testAgentMailIsReviewOrDeclineOnly() throws {
+        let json = """
+        {"id":"mail:ask_1","kind":"approval","botId":"b1","botName":"Helper","summary":"Helper needs your OK in Gmail. Open it to review.",
+         "at":"2026-12-25T10:00:00Z","primary":{"action":"open","label":"Review"},"actions":["dismiss","snooze"],
+         "subkind":"mail_send","approveInline":false}
+        """
+        let item = try JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
+        XCTAssertTrue(item.isMailSend)
+        XCTAssertTrue(item.needsReviewScreen)
+        XCTAssertFalse(item.isDenyOnly)
+        XCTAssertFalse(item.approvesInline)
+    }
+
     // MARK: - Notifications never approve a text
 
     func testNotificationApproveRefusedForTextHoldsAndAccessRequests() {

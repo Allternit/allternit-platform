@@ -88,22 +88,10 @@ final class AgentActivityClient: @unchecked Sendable {
         return threadId.hasPrefix(prefix) ? "email:" + threadId.dropFirst(prefix.count) : nil
     }
 
-    /// `GET /api/v1/inbox?scope=needs_you`, only the item with this id. nil =
-    /// it is no longer waiting.
+    /// The held email, also when its item was dismissed or snoozed. nil = it is
+    /// no longer waiting.
     func heldReview(itemId: String) async throws -> HeldSendReview? {
-        struct Lossy: Decodable {
-            let item: HeldSendReview?
-            init(from decoder: Decoder) throws { item = try? HeldSendReview(from: decoder) }
-        }
-        struct Body: Decodable { let needsYou: [Lossy] }
-        let request = try await client.authorizedRequest(path: "inbox?scope=needs_you")
-        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
-        try client.validate(response, data: data)
-        do {
-            return try JSONDecoder().decode(Body.self, from: data).needsYou.compactMap(\.item).first { $0.id == itemId }
-        } catch {
-            throw APIError.decoding(error)
-        }
+        try await InboxClient.waitingItem(itemId, as: HeldSendReview.self, client: client)
     }
 
     /// `POST /api/factory/mail/decide` (`mail_decide`) —
@@ -121,11 +109,13 @@ final class AgentActivityClient: @unchecked Sendable {
             thread: threadId, approve: approve,
             surface: approve && reviewedHash != nil ? "ios_sheet" : nil,
             contentHash: approve ? reviewedHash : nil))
+        if approve { try await request.addPersonProof() }
         let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
         if (response as? HTTPURLResponse)?.statusCode == 409,
            let refusal = SendRefusal(rawValue: (APIErrorBody.parse(data).code ?? "").lowercased()) {
             throw refusal
         }
+        try SendProblem.check(response, data: data, approve: approve)
         try client.validate(response, data: data)
     }
 
@@ -200,9 +190,75 @@ enum SendRefusal: String, LocalizedError {
     }
 }
 
+/// An approve or deny of a held send that did not end as asked. `message` is
+/// the computer's own sentence and is shown as it is.
+enum SendProblem: LocalizedError, Equatable {
+    /// It did not go out. The item is still waiting unless the reloaded list says otherwise.
+    case notSent(String)
+    /// It may have gone out. Never sent again by itself.
+    case unconfirmed(String)
+    /// It was decided before this tap, which changed nothing.
+    case decided(String)
+    /// Only the signed-in person can approve this. The item is still waiting.
+    case personOnly(String)
+
+    static let unclear = "It isn't clear whether this went out. Check before you approve it again."
+
+    var message: String {
+        switch self {
+        case .notSent(let text), .unconfirmed(let text), .decided(let text), .personOnly(let text): return text
+        }
+    }
+    var errorDescription: String? { message }
+
+    /// The item leaves the screen with its message; Approve is not offered again.
+    var isClosed: Bool {
+        switch self {
+        case .unconfirmed, .decided: return true
+        case .notSent, .personOnly: return false
+        }
+    }
+
+    /// nil: nothing about the send went wrong, or the error is not about a send.
+    static func read(status: Int, data: Data?, approve: Bool) -> SendProblem? {
+        let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        if (200...299).contains(status) {
+            // An older computer answers 200 even when the send failed.
+            let result = object?["result"] as? [String: Any]
+            let send = (result?["send"] ?? object?["send"]) as? [String: Any]
+            if let state = send?["state"] as? String, state != "sent" {
+                return state == "unconfirmed" ? .unconfirmed(unclear) : .notSent("Not sent. The channel did not take it.")
+            }
+            let email = object?["email"] as? [String: Any]
+            if let actioned = email?["actioned"] as? Bool, !actioned {
+                return .notSent(approve ? "Not sent. The mail service did not take it." : "Not denied. The mail service did not take the answer.")
+            }
+            return nil
+        }
+        let body = APIErrorBody.parse(data)
+        let said = body.message.flatMap { $0.isEmpty ? nil : $0 }
+        switch body.code?.lowercased() {
+        case "send_failed": return .notSent(said ?? "Not sent.")
+        case "send_unconfirmed": return .unconfirmed(said ?? unclear)
+        case "already_decided": return .decided(said ?? NotificationStrings.alreadyHandled)
+        case "person_required", "forbidden_caller":
+            return .personOnly(said ?? "Only you can approve this, in the Allternit app while signed in.")
+        default:
+            // A server error without an answer we know: the send may have run. A 503 with a code never started.
+            guard approve, status >= 500, status != 503 || body.code == nil else { return nil }
+            return .unconfirmed(unclear)
+        }
+    }
+
+    static func check(_ response: URLResponse, data: Data, approve: Bool) throws {
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { return }
+        if let problem = read(status: status, data: data, approve: approve) { throw problem }
+    }
+}
+
 /// The review part of a Needs you item (docs/contracts/CONTRACT-need-you.md
 /// section 2): everything a person must read before a text, call or email goes out.
-struct HeldSendReview: Decodable, Equatable, Sendable {
+struct HeldSendReview: Decodable, Identifiable, Equatable, Sendable {
     struct Party: Decodable, Equatable, Sendable {
         let role: String?
         let name: String?
