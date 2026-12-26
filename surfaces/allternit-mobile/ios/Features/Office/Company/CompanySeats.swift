@@ -202,7 +202,8 @@ struct CompanySeat: Identifiable, Hashable, Sendable {
     let title: String
     let boss: String?
     let holder: Holder?
-    let rule: Rule
+    /// Nil until the person picks one: the bot then follows its own settings.
+    let rule: Rule?
     /// Dollars each time, and dollars a day (nil: no daily amount).
     let limit: Double?
     let limitDay: Double?
@@ -218,7 +219,8 @@ struct CompanySeat: Identifiable, Hashable, Sendable {
         } else {
             holder = nil
         }
-        rule = json["yes"]?.text.flatMap(Rule.init) ?? .person
+        // One this app does not know asks first.
+        rule = json["yes"].flatMap { $0 == .null ? nil : $0.text.flatMap(Rule.init) ?? .person }
         limit = json["limit"]?.double
         // One that can't be read counts as nothing allowed, never as no daily amount.
         limitDay = json["limitDay"].flatMap { $0 == .null ? nil : $0.double ?? 0 }
@@ -255,10 +257,10 @@ struct CompanyCap: Equatable, Sendable {
         self.day = mode == .limit ? day : nil
     }
 
-    /// The seat's rule as a cap: no rule yet asks, and a limit without an amount allows none.
+    /// The seat's rule as a cap: no rule yet sets none, and a limit without an amount allows none.
     init(_ seat: CompanySeat) {
         switch seat.rule {
-        case .same: self.init(.none)
+        case nil, .same: self.init(.none)
         case .person: self.init(.ask)
         case .limit: self.init(.limit, item: Self.cents(seat.limit ?? 0), day: seat.limitDay.map(Self.cents))
         }
@@ -427,7 +429,7 @@ enum CompanyChart {
             guard let s = seat else { break }
             if s.holder?.isBot == false || s.boss == nil { return (s, limit) }
             if s.holder != nil, s.rule == .same { return (s, limit) }
-            if s.holder != nil, s.rule == .limit, let limit { return (s, min(limit, s.limit ?? 0)) }
+            if s.holder != nil, s.rule == .limit, let limit, let own = s.limit, own > 0 { return (s, min(limit, own)) }
             seat = seats.first { $0.id == s.boss }
         }
         return (seat ?? yourSeat(seats)).map { ($0, limit) }

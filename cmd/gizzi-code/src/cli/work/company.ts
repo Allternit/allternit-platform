@@ -648,9 +648,9 @@ function ruleWords(mode: string, item: number | null, day: number | null): strin
   return `Up to ${money(item / 100)} per item${day === null ? "" : ` and ${money(day / 100)} a day`}`
 }
 
-/** The seat's rule in the company record. A missing rule means ask first. */
+/** The seat's rule in the company record. No rule yet limits nothing; one not known here asks first. */
 function recordRule(seat: Json): { mode: "ask" | "limit" | "none"; item: number | null; day: number | null } {
-  if (seat.yes === "same") return { mode: "none", item: null, day: null }
+  if (seat.yes == null || seat.yes === "same") return { mode: "none", item: null, day: null }
   if (seat.yes === "limit") return { mode: "limit", item: cents(seat.limit) ?? 0, day: cents(seat.limitDay) }
   return { mode: "ask", item: null, day: null }
 }
@@ -720,7 +720,7 @@ export function seats(deps: Deps): Promise<Output> {
         title: safe(seat.title),
         holder: safe(obj(seat.holder).name),
         botId: found.bot?.id ?? null,
-        rule: ruleWords(want.mode, want.item, want.day),
+        rule: seat.yes == null ? "No rule yet" : ruleWords(want.mode, want.item, want.day),
         confirmed: got.confirmed,
         computer: got.words,
       }

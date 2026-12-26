@@ -167,8 +167,9 @@ struct CompanyRuleFields: View {
     @ObservedObject private var store = CompanyStore.shared
 
     var body: some View {
-        Picker("Decides", selection: Binding(get: { seat.rule }, set: { Haptics.selection(); store.setRule(seat.id, $0) })) {
-            ForEach(CompanySeat.Rule.allCases) { Text($0.name).tag($0) }
+        Picker("Decides", selection: Binding(get: { seat.rule }, set: { if let rule = $0 { Haptics.selection(); store.setRule(seat.id, rule) } })) {
+            if seat.rule == nil { Text("No rule yet").tag(CompanySeat.Rule?.none) }
+            ForEach(CompanySeat.Rule.allCases) { Text($0.name).tag(Optional($0)) }
         }
         .companyRow()
         if seat.rule == .limit {
@@ -205,10 +206,11 @@ enum CompanyCapWords {
         return "A limit works only in \(names). Everything else asks you first."
     }
 
-    static func cover(_ rule: CompanySeat.Rule, _ apps: [String]?) -> String {
+    static func cover(_ rule: CompanySeat.Rule?, _ apps: [String]?) -> String {
         switch rule {
-        case .same: return rule.text
-        case .person: return "\(rule.text) \(ask) \(notCovered)"
+        case nil: return "The bot follows its own settings until you pick a rule."
+        case .same: return CompanySeat.Rule.same.text
+        case .person: return "\(CompanySeat.Rule.person.text) \(ask) \(notCovered)"
         case .limit: return "\(limit(apps)) \(ask) \(notCovered)"
         }
     }
@@ -270,7 +272,7 @@ struct CompanyCapRow: View {
             line("checkmark.circle", "Enforced by your computer: \(row.cap.words).")
             if row.cap.mode == .limit { CompanyNote("Spent today: \(CompanyRenewal.money(Double(row.spentToday) / 100))") }
         } else {
-            line("circle", "No limit from this seat. \(name) follows its own settings.")
+            line("circle", "\(seat.rule == nil ? "No rule yet." : "No limit from this seat.") \(name) follows its own settings.")
         }
     }
 

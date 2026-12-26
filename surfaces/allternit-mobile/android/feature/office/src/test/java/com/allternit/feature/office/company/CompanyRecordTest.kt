@@ -117,7 +117,7 @@ class CompanyRecordTest {
     private fun limit(item: Long, day: Long?) = SeatCap(CapMode.Limit, item, day)
 
     @Test fun `a seat's rule becomes the cap the computer keeps`() {
-        assertEquals(SeatCap(CapMode.Ask), SeatCap.of(seat("""{"id":"a"}""")))
+        assertEquals(SeatCap.NONE, SeatCap.of(seat("""{"id":"a"}""")))
         assertEquals(SeatCap(CapMode.Ask), SeatCap.of(seat("""{"id":"a","yes":"person","limit":50}""")))
         assertEquals(SeatCap(CapMode.Ask), SeatCap.of(seat("""{"id":"a","yes":"a later rule"}""")))
         assertEquals(SeatCap.NONE, SeatCap.of(seat("""{"id":"a","yes":"same","limit":50}""")))

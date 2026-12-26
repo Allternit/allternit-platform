@@ -312,6 +312,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
 
 /** The rule in a few words, with its amounts. */
 internal fun ruleLine(s: Seat): String {
+    if (s.rule.isEmpty()) return "No rule yet"
     val name = YES_RULES.firstOrNull { it.first == s.rule }?.second ?: "Ask first"
     if (s.rule != "limit") return name
     return "$name, ${money(s.limit ?: 0.0)} each time" + (s.limitDay?.let { ", ${money(it)} a day" } ?: "")
@@ -340,6 +341,8 @@ internal fun capShort(ctx: CompanyContext, holder: Holder?): String {
 private fun CapStatus(ctx: CompanyContext, seat: Seat, bot: String?, use: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("companySeatCap"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (bot == null) CompanyWrong("This isn’t tied to one of your bots, so nothing enforces it. Choose who holds the seat again.")
+        else if (seat.rule.isEmpty() && (seat.holder?.botId == null || ctx.store.capState(bot) == CapState.Applied(SeatCap.NONE, 0L)))
+            CompanyText("No rule yet. The bot follows its own settings until you pick one.", quiet = true)
         else if (seat.holder?.botId == null) {
             // A seat from before the record kept which bot it is: nothing was ever sent for it.
             CompanyWrong("Your computer does not have this rule yet.")

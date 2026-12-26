@@ -192,7 +192,7 @@ internal fun decider(seats: List<Seat>, from: String, limit: Int?): Pair<Seat?, 
         val holder = here.holder
         if ((holder != null && !holder.isBot) || here.boss == null) return here to limit
         if (holder != null && here.rule == "same") return here to limit
-        if (holder != null && here.rule == "limit" && limit != null) return here to minOf(limit, here.limit?.toInt() ?: limit)
+        if (holder != null && here.rule == "limit" && limit != null && (here.limit ?: 0.0) >= 1.0) return here to minOf(limit, here.limit?.toInt() ?: 0)
         s = seats.firstOrNull { it.id == here.boss }
         steps++
     }

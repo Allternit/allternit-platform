@@ -154,7 +154,7 @@ final class OfficeCompanyRecordTests: XCTestCase {
     /// The seat's words as the computer's cap: whole cents, and anything unclear is the tighter reading.
     func testSeatBecomesItsCap() throws {
         XCTAssertEqual(try seat("").holder?.botId, "b1")
-        XCTAssertEqual(CompanyCap(try seat("")), CompanyCap(.ask))
+        XCTAssertEqual(CompanyCap(try seat("")), .open)
         XCTAssertEqual(CompanyCap(try seat(#","yes":"person","limit":200"#)), CompanyCap(.ask))
         XCTAssertEqual(CompanyCap(try seat(#","yes":"later""#)), CompanyCap(.ask))
         XCTAssertEqual(CompanyCap(try seat(#","yes":"same","limit":200"#)), .open)

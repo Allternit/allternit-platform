@@ -42,7 +42,8 @@ internal data class Seat(val raw: JsonObject) {
     val boss: String? get() = raw.str("boss")
     val holder: Holder? get() = raw.child("holder")?.let { Holder(it) }
     /** What a bot in this seat may decide: `person` (ask first) until the owner picks. The person's computer holds the bot to it ([SeatCap]). */
-    val rule: String get() = raw.str("yes") ?: "person"
+    /** Empty until the person picks one: the bot then follows its own settings. */
+    val rule: String get() = raw.str("yes").orEmpty()
     /** Dollars each time. */
     val limit: Double? get() = raw.num("limit")
     /** Dollars a day, null for no daily amount. One that can't be read allows nothing. */
@@ -114,9 +115,9 @@ internal data class SeatCap(val mode: CapMode, val item: Long = 0, val day: Long
 
         private fun cents(dollars: Double): Long = if (dollars.isNaN()) 0 else Math.round(dollars.coerceIn(0.0, 1e10) * 100)
 
-        /** A seat's rule as a cap. A rule this app does not know asks, and a limit without an amount allows nothing. */
+        /** A seat's rule as a cap. No rule sets none. A rule this app does not know asks, and a limit without an amount allows nothing. */
         fun of(seat: Seat): SeatCap = when (seat.rule) {
-            "same" -> NONE
+            "", "same" -> NONE
             "limit" -> SeatCap(CapMode.Limit, cents(seat.limit ?: 0.0), seat.limitDay?.let { cents(it) })
             else -> SeatCap(CapMode.Ask)
         }
