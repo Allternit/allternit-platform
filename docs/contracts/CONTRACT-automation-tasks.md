@@ -252,7 +252,7 @@ Returned in full by the detail route only; nothing on a review screen is ever cu
 
 - text: `{type:"text", from, numberId|phoneId, to|chatId, body}`
 - call: `{type:"call", botId, numberId, to, purpose, maxMinutes, tries}`
-- app (email, post, other writes, iPhone, replay): `{type:"app", connectorId, tool, args}`
+- app (email, post, other writes, iPhone, replay): `{type:"app", connectorId, tool, args, account?}`. `account` is `{id, name}` of the connected account it works for, left out when the app has none. Another default account after the yes means `approval_changed`: nothing goes out.
 
 Every `recipients[].address` and the full `body`, `subject` or `args` MUST be on screen (scrolling is fine, "and 2 more" is not).
 

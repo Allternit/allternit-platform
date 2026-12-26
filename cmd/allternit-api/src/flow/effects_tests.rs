@@ -327,6 +327,32 @@ async fn arguments_that_changed_after_the_yes_are_not_sent() {
 }
 
 #[tokio::test]
+async fn another_default_account_after_the_yes_sends_nothing() {
+    let b = bench().await;
+    let account = |id: &str, email: &str, is_default: bool| {
+        b.sql(
+            "INSERT INTO connector_connections (id, connector_id, user_id, auth_type, status,
+                                                account, account_key, is_default)
+             VALUES (?1, 'testmail', 'me', 'oauth2', 'connected', ?2, ?2, ?3)",
+            params![id, email, is_default],
+        )
+    };
+    account("work", "mia@work", true);
+    account("home", "mia@home", false);
+    let asked = b.ask(&["ana@account"]).await;
+    let item = &asked.approval["items"][0];
+    assert_eq!(item["action"]["account"]["name"], "mia@work");
+    b.yes_then_die(&asked.approval);
+    b.sql(
+        "UPDATE connector_connections SET is_default = (id = 'home') WHERE connector_id = 'testmail'",
+        [],
+    );
+    let run = b.restart().until(&asked.run, "failed").await;
+    assert_eq!(run["error"]["code"], "approval_changed", "{run}");
+    assert_eq!(times("ana@account"), 0);
+}
+
+#[tokio::test]
 async fn a_yes_older_than_a_day_sends_nothing_and_asks_again() {
     let b = bench().await;
     let asked = b.ask(&["ana@late"]).await;

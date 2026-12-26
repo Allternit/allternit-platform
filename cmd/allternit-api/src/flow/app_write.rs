@@ -47,30 +47,33 @@ fn not_started(reason: &'static str) -> Sent {
     Sent::NotStarted { reason }
 }
 
-/// "Gmail (mia@example.com)": the app and the account it works for.
-pub fn label(db: &DbHandle, owner: &str, id: &str) -> String {
-    let Ok(conn) = db.connect() else {
-        return id.to_string();
-    };
+/// The app as the screen names it, "Gmail (mia@example.com)", and the account it works for. The
+/// account is part of what is approved: another default after the yes must not send as someone else.
+pub fn sender(db: &DbHandle, owner: &str, id: &str) -> Result<(String, Option<Value>)> {
+    let conn = db.connect()?;
     let own_server: Option<String> = conn
         .query_row(
             "SELECT name FROM mcp_connectors WHERE id = ?1 AND user_id = ?2",
             params![id, owner],
             |r| r.get(0),
         )
-        .optional()
-        .ok()
-        .flatten();
+        .optional()?;
     let name = own_server
         .or_else(|| connectors::connector_name(id))
         .unwrap_or_else(|| id.to_string());
-    let accounts = connectors::load_accounts(&conn, id, owner).unwrap_or_default();
-    match connectors::pick_account(&accounts, None, None) {
-        Ok(Some(account)) if !account.account.is_empty() => {
-            format!("{name} ({})", account.display())
-        }
-        _ => name,
-    }
+    let accounts = connectors::load_accounts(&conn, id, owner)?;
+    let Ok(Some(account)) = connectors::pick_account(&accounts, None, None) else {
+        return Ok((name, None));
+    };
+    let label = if account.account.is_empty() {
+        name
+    } else {
+        format!("{name} ({})", account.display())
+    };
+    Ok((
+        label,
+        Some(json!({ "id": account.id, "name": account.account })),
+    ))
 }
 
 /// Why this person's rules don't let the action happen at all. Reads only: unlike the gate of a
@@ -142,7 +145,7 @@ fn ids<'a>(id: &'a str, app: &'a App) -> Vec<&'a str> {
     }
 }
 
-/// Do exactly `action` (`{type: "app", connectorId, tool, args}`), once.
+/// Do exactly `action` (`{type: "app", connectorId, tool, args, account?}`), once.
 pub async fn run(state: &Arc<AppState>, owner: &str, action: &Value) -> Sent {
     let (id, tool) = names(action);
     let args = action["args"].clone();
@@ -152,16 +155,29 @@ pub async fn run(state: &Arc<AppState>, owner: &str, action: &Value) -> Sent {
         Ok(Some(why)) => return failed(why),
         Err(_) => return not_started(UNREACHED),
     }
+    match sender(&state.db, owner, id) {
+        Ok((_, now)) if now.as_ref() == action.get("account") => {}
+        Ok(_) => {
+            return Sent::Failed {
+                code: "approval_changed",
+                message: "This app now uses another account than the one you said yes to. \
+                          Nothing was sent."
+                    .into(),
+            }
+        }
+        Err(_) => return not_started(UNREACHED),
+    }
+    let account = action["account"]["id"].as_str();
     match app {
         App::Mcp(server) => by_server(state, owner, &server, tool, args).await,
         App::Curated => {
-            let body = json!({ "tool": tool, "input": args });
+            let body = json!({ "tool": tool, "input": args, "connection_id": account });
             match curated_call(state, owner, id, body).await {
                 Ok((_, answer)) => curated_ended(answer),
                 Err(e) => failed(e),
             }
         }
-        App::Service => by_service(state, owner, id, tool, args).await,
+        App::Service => by_service(state, owner, id, account, tool, args).await,
     }
 }
 
@@ -221,7 +237,14 @@ fn curated_ended(mut answer: Value) -> Sent {
     }
 }
 
-async fn by_service(state: &Arc<AppState>, owner: &str, id: &str, tool: &str, args: Value) -> Sent {
+async fn by_service(
+    state: &Arc<AppState>,
+    owner: &str,
+    id: &str,
+    account: Option<&str>,
+    tool: &str,
+    args: Value,
+) -> Sent {
     let provider = match sidecar::get_provider(id).await {
         Ok(provider) => provider,
         Err(e) if e.status == 404 => return failed("This app isn't available any more."),
@@ -231,7 +254,7 @@ async fn by_service(state: &Arc<AppState>, owner: &str, id: &str, tool: &str, ar
     else {
         return failed(format!("There is no {tool} in this app."));
     };
-    let Ok(account) = connectors::sidecar_alias(&state.db, owner, id, None, None).await else {
+    let Ok(account) = connectors::sidecar_alias(&state.db, owner, id, account, None).await else {
         return not_started(SIGN_IN);
     };
     match sidecar::execute(&name, &account, args).await {

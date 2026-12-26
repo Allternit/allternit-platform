@@ -125,11 +125,15 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
             Kind::Text(step) => all.extend(text(state, job, item, step).await?),
             Kind::Call(step) => all.push(call(state, job, item, step).await?),
             Kind::App(step) => {
-                let action = json!({
+                let (label, account) =
+                    app_write::sender(&state.db, &job.owner, &step.connector_id)?;
+                let mut action = json!({
                     "type": "app", "connectorId": step.connector_id, "tool": step.tool,
                     "args": step.args,
                 });
-                let label = app_write::label(&state.db, &job.owner, &step.connector_id);
+                if let Some(account) = account {
+                    action["account"] = account;
+                }
                 let to = recipients(&action["args"]);
                 all.push(go("app", item, action, &label, to));
             }
