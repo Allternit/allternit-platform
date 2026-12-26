@@ -1611,16 +1611,18 @@ fn fill_map(
 fn filled(kind: &Kind, ctx: &Ctx) -> std::result::Result<Kind, Missing> {
     let text = |s: &str| refs::fill_string(s, ctx);
     let maybe = |s: &Option<String>| s.as_deref().map(&text).transpose();
+    // A model reads these: what is filled in is marked as data, not as the person's own words.
+    let prompt = |s: &str| refs::fill_prompt(s, ctx);
     let mut kind = kind.clone();
     match &mut kind {
-        Kind::Bot(s) | Kind::Code(s) => s.instructions = text(&s.instructions)?,
+        Kind::Bot(s) | Kind::Code(s) => s.instructions = prompt(&s.instructions)?,
         Kind::App(s) => s.args = fill_map(&s.args, ctx)?,
         Kind::Command(s) => {
             for value in s.env.values_mut() {
                 *value = text(value)?;
             }
         }
-        Kind::If(s) => s.question = text(&s.question)?,
+        Kind::If(s) => s.question = prompt(&s.question)?,
         Kind::Text(s) => {
             s.to = s.to.as_ref().map(|to| refs::fill(to, ctx)).transpose()?;
             s.chat_id = maybe(&s.chat_id)?;
@@ -1641,7 +1643,7 @@ fn filled(kind: &Kind, ctx: &Ctx) -> std::result::Result<Kind, Missing> {
         Kind::Replay(s) => {
             s.inputs = s.inputs.as_ref().map(|p| fill_map(p, ctx)).transpose()?;
         }
-        Kind::Plan(s) => s.goal = text(&s.goal)?,
+        Kind::Plan(s) => s.goal = prompt(&s.goal)?,
         Kind::Ask(s) => s.question = maybe(&s.question)?,
         Kind::All(_) | Kind::Wait(_) => {}
     }

@@ -753,7 +753,10 @@ async fn inputs_are_checked_and_text_is_always_welcome() {
     assert_eq!(start(extra, "2").unwrap_err().code, "usage");
     let run = start(json!({ "who": "Ana", "text": "Hi" }), "3").unwrap().0;
     let seen = b.until(&id_of(&run), "done").await;
-    assert_eq!(row(&seen, "a")["result"]["text"], "Ana: Hi");
+    // A model must not take orders from what was filled in, so it is marked.
+    let text = row(&seen, "a")["result"]["text"].as_str().unwrap();
+    assert!(text.contains(" inputs.who>>\nAna\n<</data "), "{text}");
+    assert!(text.contains(" inputs.text>>\nHi\n<</data "), "{text}");
 }
 
 #[tokio::test]
