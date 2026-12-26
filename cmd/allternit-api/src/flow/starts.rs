@@ -27,6 +27,9 @@ const MAX_DATA: usize = 256 * 1024;
 const MAX_TEXT: usize = 8000;
 const LEDGER_BATCH: i64 = 200;
 const CURSOR: &str = "starts.ledger";
+/// Before the task and the key of a webhook's event that started it. Old runs are cleared away;
+/// a copy of a signed delivery stays good for ever.
+const SEEN: &str = "starts.seen";
 /// The ledger row of a failed run, for tasks that start on `task.failed`. It stays local.
 const RUN_FAILED: &str = "automation.run.failed";
 
@@ -244,7 +247,7 @@ pub struct Happened {
     pub names: Vec<String>,
     /// The sender's id for this one event, the same when it is delivered again.
     pub event_id: String,
-    /// For a sender without ids, whose event is known by its content for a few minutes: the id it
+    /// For a sender without ids or a signature, whose event is known by its content for a few minutes: the id it
     /// had in the minutes before. A run under that id is a run of the same event.
     pub event_id_before: Option<String>,
     /// Untrusted; `{{start.*}}` reads it.
@@ -308,7 +311,13 @@ pub fn fire_event(db: &DbHandle, here: Option<&str>, event: &Happened) -> Result
     };
     let key = key_of(&event.event_id);
     let before = event.event_id_before.as_deref().map(key_of);
+    let from_a_webhook = matches!(event.source, "webhook" | "github");
     for (id, definition) in listening {
+        let mark = format!("{SEEN}:{id}:{key}");
+        if from_a_webhook && was_seen(&conn, &event.owner, &mark)? {
+            fired.before += 1;
+            continue;
+        }
         if let Some(before) = &before {
             let ran: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM flow_runs
@@ -330,11 +339,17 @@ pub fn fire_event(db: &DbHandle, here: Option<&str>, event: &Happened) -> Result
             test: false,
         };
         match store::create_run(db, &run) {
-            Ok((run_id, true)) => {
-                alerts::resolve_source(&conn, &event.owner, NOT_STARTED, &id, "fixed");
-                fired.started.push(run_id);
+            Ok((run_id, new)) => {
+                if from_a_webhook {
+                    keep_seen(&conn, &event.owner, &mark, &run_id)?;
+                }
+                if new {
+                    alerts::resolve_source(&conn, &event.owner, NOT_STARTED, &id, "fixed");
+                    fired.started.push(run_id);
+                } else {
+                    fired.before += 1;
+                }
             }
-            Ok((_, false)) => fired.before += 1,
             Err(e) if e.code == "internal" => return Err(e),
             Err(e) => {
                 fired.refused += 1;
@@ -346,6 +361,22 @@ pub fn fire_event(db: &DbHandle, here: Option<&str>, event: &Happened) -> Result
         }
     }
     Ok(fired)
+}
+
+fn was_seen(conn: &Connection, owner: &str, mark: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_cache WHERE owner = ?1 AND key = ?2)",
+        params![owner, mark],
+        |r| r.get(0),
+    )?)
+}
+
+fn keep_seen(conn: &Connection, owner: &str, mark: &str, run_id: &str) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO flow_cache (owner, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)",
+        params![owner, mark, run_id, store::stamp(Utc::now())],
+    )?;
+    Ok(())
 }
 
 fn listens(id: &str, definition: &str, event: &Happened) -> bool {

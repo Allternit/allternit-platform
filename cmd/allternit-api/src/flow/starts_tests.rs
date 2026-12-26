@@ -254,7 +254,8 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
     send(&app, post(&opened(8, "bug"), &secret, "d2")).await;
     assert_eq!(store::runs(db, ME, Some(&bug), None, 9).unwrap().len(), 2);
 
-    // A sender without ids: the same content moments later is the same event.
+    // A sender that signs only the body and gives it no id: the same content is the same event,
+    // whatever the headers beside it say, and also when its run was cleared away since.
     let any = b
         .save(task(json!({ "kind": "event", "source": "webhook" }), None))
         .await;
@@ -262,17 +263,41 @@ async fn a_webhook_delivered_twice_starts_one_run_and_its_text_stays_data() {
     let shown = store::get(db, ME, &any).unwrap();
     assert_eq!(shown.definition["start"]["triggerId"], json!(hook));
     let body = json!({ "event": "order.late", "order": 12 }).to_string();
-    for _ in 0..2 {
-        let request = Request::post(format!("/webhooks/inbound/{hook}"))
+    let post = |signature: String, delivery: &str| {
+        Request::post(format!("/webhooks/inbound/{hook}"))
             .header("content-type", "application/json")
-            .header("x-allternit-signature", signed(&secret, &body))
+            .header("x-allternit-signature", signature)
+            .header("x-allternit-delivery", delivery)
+            .header("x-allternit-event", delivery)
             .body(Body::from(body.clone()))
-            .unwrap();
-        assert_eq!(send(&app, request).await.0, 200);
+            .unwrap()
+    };
+    for delivery in ["d1", "d1", "d2"] {
+        let answer = send(&app, post(signed(&secret, &body), delivery)).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
     }
     let runs = store::runs(db, ME, Some(&any), None, 9).unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].start["data"]["order"], 12);
+    let conn = db.connect().unwrap();
+    conn.execute(
+        "UPDATE flow_runs SET idempotency_key = 'cleared' WHERE id = ?1",
+        [&runs[0].id],
+    )
+    .unwrap();
+    let (_, said) = send(&app, post(signed(&secret, &body), "d3")).await;
+    let why = said["reason"].as_str().unwrap();
+    assert!(why.contains("eventId"), "{said}");
+    assert_eq!(store::runs(db, ME, Some(&any), None, 9).unwrap().len(), 1);
+
+    // With a signed time the same content can start it again, and each copy still does so once.
+    let now = Utc::now().timestamp();
+    for at in [now - 1, now, now, now - 1] {
+        let mac = signed(&secret, &format!("{at}.{body}")).replace("sha256=", "v1=");
+        let answer = send(&app, post(format!("t={at},{mac}"), "d4")).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+    }
+    assert_eq!(store::runs(db, ME, Some(&any), None, 9).unwrap().len(), 3);
 }
 
 #[test]

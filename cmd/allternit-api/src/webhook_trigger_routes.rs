@@ -835,13 +835,55 @@ enum SigCheck {
     NoSecret,
 }
 
+fn hex_eq(given: &str, expected: &[u8]) -> bool {
+    constant_time_eq(given.trim().to_ascii_lowercase().as_bytes(), hex::encode(expected).as_bytes())
+}
+
+/// How far a signed time may be from the delivery's, either way. Stripe's own tolerance.
+const STAMP_TOLERANCE_SECS: u64 = 300;
+
+/// `t=<unix seconds>,v1=<hex>`: the signed time and its signatures. `None`: another scheme.
+fn stamped(sig: &str) -> Option<(i64, Vec<&str>)> {
+    let mut ts = None;
+    let mut v1 = Vec::new();
+    for part in sig.split(',') {
+        match part.trim().split_once('=') {
+            Some(("t", v)) => ts = v.parse::<i64>().ok(),
+            Some(("v1", v)) => v1.push(v),
+            _ => {}
+        }
+    }
+    Some((ts?, v1))
+}
+
+/// What a stamped signature covers: `<t>.<body>`.
+fn stamped_message(ts: i64, body: &[u8]) -> Vec<u8> {
+    let mut message = format!("{ts}.").into_bytes();
+    message.extend_from_slice(body);
+    message
+}
+
+fn check_stamp(secret: &str, (ts, v1): (i64, Vec<&str>), body: &[u8], now: i64) -> SigCheck {
+    if now.abs_diff(ts) > STAMP_TOLERANCE_SECS {
+        return SigCheck::Invalid;
+    }
+    let expected = hmac_bytes(secret, &stamped_message(ts, body));
+    if v1.iter().any(|v| hex_eq(v, &expected)) { SigCheck::Ok } else { SigCheck::Invalid }
+}
+
+/// A body that is itself `<t>.<JSON object>`. Its plain signature is one that was made for a
+/// stamped delivery, copied without its time, so it doesn't count.
+fn is_stamped_message(body: &[u8]) -> bool {
+    let Some(dot) = body.iter().position(|b| *b == b'.') else { return false };
+    dot > 0 && body[..dot].iter().all(u8::is_ascii_digit) && matches!(serde_json::from_slice::<Value>(&body[dot + 1..]), Ok(Value::Object(_)))
+}
+
 /// Checks the sender's signature the way that sender makes it.
 fn check_signature(verify: &str, secret: Option<&str>, headers: &HeaderMap, body: &[u8], now: i64) -> SigCheck {
     if verify == "address" {
         return SigCheck::Ok;
     }
     let Some(secret) = secret.filter(|s| !s.is_empty()) else { return SigCheck::NoSecret };
-    let hex_eq = |given: &str, expected: &[u8]| constant_time_eq(given.trim().to_ascii_lowercase().as_bytes(), hex::encode(expected).as_bytes());
     match verify {
         "github" => match header(headers, "x-hub-signature-256") {
             None => SigCheck::Missing("X-Hub-Signature-256"),
@@ -861,30 +903,29 @@ fn check_signature(verify: &str, secret: Option<&str>, headers: &HeaderMap, body
         },
         "stripe" => {
             let Some(sig) = header(headers, "stripe-signature") else { return SigCheck::Missing("Stripe-Signature") };
-            let mut ts = None;
-            let mut v1 = Vec::new();
-            for part in sig.split(',') {
-                match part.trim().split_once('=') {
-                    Some(("t", v)) => ts = v.parse::<i64>().ok(),
-                    Some(("v1", v)) => v1.push(v.to_string()),
-                    _ => {}
-                }
-            }
-            let Some(ts) = ts else { return SigCheck::Invalid };
-            // Stripe's own tolerance: five minutes either way.
-            if (now - ts).abs() > 300 {
-                return SigCheck::Invalid;
-            }
-            let mut signed = format!("{ts}.").into_bytes();
-            signed.extend_from_slice(body);
-            let expected = hmac_bytes(secret, &signed);
-            if v1.iter().any(|v| hex_eq(v, &expected)) { SigCheck::Ok } else { SigCheck::Invalid }
+            stamped(sig).map_or(SigCheck::Invalid, |stamp| check_stamp(secret, stamp, body, now))
         }
         _ => match header(headers, "x-allternit-signature") {
             None => SigCheck::Missing("X-Allternit-Signature"),
-            Some(sig) => if hex_eq(sig.trim_start_matches("sha256="), &hmac_bytes(secret, body)) { SigCheck::Ok } else { SigCheck::Invalid },
+            Some(sig) => match stamped(sig) {
+                Some(stamp) => check_stamp(secret, stamp, body, now),
+                None if is_stamped_message(body) => SigCheck::Invalid,
+                None => if hex_eq(sig.trim_start_matches("sha256="), &hmac_bytes(secret, body)) { SigCheck::Ok } else { SigCheck::Invalid },
+            },
         },
     }
+}
+
+/// When the sender's request arrived. cloud-api holds deliveries for a computer that is off, for up
+/// to 24 hours, and says when it got them; a caller's own copy of that header never gets past it.
+fn arrived_at(headers: &HeaderMap, arrival: Arrival, now: i64) -> i64 {
+    if arrival != Arrival::Relayed {
+        return now;
+    }
+    header(headers, crate::channel_relay::QUEUED_AT_HEADER)
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|at| (now - 24 * 3600..=now + 60).contains(at))
+        .unwrap_or(now)
 }
 
 /// The event name in the sender's own words: `pull_request.opened`,
@@ -976,7 +1017,11 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     } else if trigger.verify == "address" && arrival != Arrival::Relayed {
         SigCheck::Missing("relay signature (use the trigger's public address)")
     } else {
-        check_signature(&trigger.verify, loaded.secret.as_deref(), headers, body, chrono::Utc::now().timestamp())
+        let mut now = chrono::Utc::now().timestamp();
+        if trigger.verify == "allternit" {
+            now = arrived_at(headers, arrival, now);
+        }
+        check_signature(&trigger.verify, loaded.secret.as_deref(), headers, body, now)
     };
     // Triggers made before secrets were stored: the old secret header still works.
     if check == SigCheck::NoSecret && trigger.verify == "allternit" {
@@ -1106,28 +1151,62 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     (StatusCode::ACCEPTED, Json(json!({ "status": "accepted", "delivery_id": delivery_id }))).into_response()
 }
 
-/// Senders that give no id: the same content within this many seconds is the same event.
+/// Deliveries without a signature or an id: the same content within this many seconds is the same
+/// event.
 const SAME_EVENT_SECS: i64 = 300;
 
-/// The sender's id for this event, from what its signature covers where that is possible: a header
-/// is not signed, so a copied delivery could carry a new one. `(id, the id it had just before)`.
-fn event_id(verify: &str, headers: &HeaderMap, names: &[String], payload: &Value, body: &[u8], now: i64) -> (String, Option<String>) {
-    let content = hex::encode(sha2::Sha256::digest(body));
+/// What makes two deliveries the same event.
+#[derive(Debug, PartialEq)]
+struct EventId {
+    id: String,
+    /// The id it had in the minutes before, when it is known by its content for a while only.
+    before: Option<String>,
+    /// Nothing the sender signed tells this delivery from a copy of it.
+    no_mark: bool,
+}
+
+/// The id of this event. For a signed delivery it comes only from what the signature covers. The
+/// headers beside it, ids and event names included, are anyone's: a copied delivery could carry new
+/// ones and start its task again.
+fn event_id(verify: &str, headers: &HeaderMap, names: &[String], payload: &Value, body: &[u8], now: i64) -> EventId {
+    let hash = |signed: &[u8]| hex::encode(Sha256::digest(signed));
     let named = |keys: &[&str]| keys.iter().find_map(|k| payload[*k].as_str()).filter(|id| !id.is_empty()).map(str::to_string);
-    let known = match verify {
+    const IDS: &[&str] = &["eventId", "event_id", "deliveryId", "delivery_id"];
+    let known = |id: String| EventId { id, before: None, no_mark: false };
+    match verify {
         // These bodies hold their own ids and times.
-        "github" | "shopify" => Some(content.clone()),
-        "stripe" => named(&["id"]),
-        "linear" => header(headers, "linear-delivery").map(str::to_string),
-        _ => named(&["eventId", "event_id", "deliveryId", "delivery_id"])
-            .or_else(|| ["x-allternit-delivery", "webhook-id", "idempotency-key"].iter().find_map(|h| header(headers, h)).map(str::to_string)),
-    };
-    if let Some(id) = known {
-        return (id, None);
+        "github" | "shopify" => known(hash(body)),
+        "stripe" => known(named(&["id"]).unwrap_or_else(|| hash(body))),
+        "linear" => {
+            // The time of sending is new at every retry; `createdAt` is the event's own.
+            let mut event = payload.clone();
+            if payload["createdAt"].is_string() {
+                if let Some(fields) = event.as_object_mut() {
+                    fields.remove("webhookTimestamp");
+                }
+            }
+            known(hash(event.to_string().as_bytes()))
+        }
+        // Nothing is signed: whoever has the address can send anything.
+        "address" => {
+            let sent = || ["x-allternit-delivery", "webhook-id", "idempotency-key"].iter().find_map(|h| header(headers, h)).map(str::to_string);
+            if let Some(id) = named(IDS).or_else(sent) {
+                return known(id);
+            }
+            let part = |n: i64| format!("{}:{}:{n}", hash(body), names[0]);
+            let n = now.div_euclid(SAME_EVENT_SECS);
+            EventId { id: part(n), before: Some(part(n - 1)), no_mark: false }
+        }
+        _ => {
+            if let Some(id) = named(IDS) {
+                return known(id);
+            }
+            match header(headers, "x-allternit-signature").and_then(stamped) {
+                Some((ts, _)) => known(hash(&stamped_message(ts, body))),
+                None => EventId { no_mark: true, ..known(hash(body)) },
+            }
+        }
     }
-    let part = |n: i64| format!("{content}:{}:{n}", names[0]);
-    let n = now.div_euclid(SAME_EVENT_SECS);
-    (part(n), Some(part(n - 1)))
 }
 
 /// Start the automation tasks this delivery is for. `Some`: it was made for a task, so no bot runs
@@ -1147,7 +1226,7 @@ async fn start_tasks(
     if arrival == Arrival::Test {
         return Ok(task.map(|_| ("accepted", "Test event received. The task runs on real events only.")));
     }
-    let (id, id_before) = event_id(&trigger.verify, headers, names, payload, body, chrono::Utc::now().timestamp());
+    let EventId { id, before, no_mark } = event_id(&trigger.verify, headers, names, payload, body, chrono::Utc::now().timestamp());
     let mut data = match payload {
         Value::Object(fields) => fields.clone(),
         other => serde_json::Map::from_iter([("value".to_string(), other.clone())]),
@@ -1159,7 +1238,7 @@ async fn start_tasks(
         from: trigger.id.clone(),
         names: names.to_vec(),
         event_id: id.clone(),
-        event_id_before: id_before,
+        event_id_before: before,
         data: Value::Object(data),
         task: task.map(str::to_string),
         ..Default::default()
@@ -1186,6 +1265,7 @@ async fn start_tasks(
     Ok(task.map(|_| match fired {
         starts::Fired { paused: true, .. } => ("accepted", "Skipped: all bots are paused."),
         starts::Fired { started, .. } if !started.is_empty() => ("accepted", "The task started."),
+        starts::Fired { before: 1.., .. } if no_mark => ("accepted", "The same message started this task before. For a new start, put a new eventId in it or sign the time."),
         starts::Fired { before: 1.., .. } => ("accepted", "Delivered before. The task ran once."),
         starts::Fired { refused: 1.., .. } => ("rejected", "The task couldn't start. Open it to see why."),
         _ => ("rejected", "Skipped: the task is off or deleted, waits for something else, or runs on another computer."),
@@ -2014,6 +2094,76 @@ mod tests {
         assert_eq!(event_name("stripe", &h, &json!({"type":"invoice.paid"})), "invoice.paid");
         assert!(event_matches("invoice.paid, customer", &["customer.created".to_string()]));
         assert!(!event_matches("invoice.paid", &["invoice.payment_failed".to_string()]));
+    }
+
+    /// `t=…,v1=…` over "<t>.<body>" in X-Allternit-Signature, beside the plain body signature.
+    #[test]
+    fn allternit_signature_with_a_time() {
+        let body = br#"{"event":"ping"}"#;
+        let now = 1_800_000_000;
+        let mac = hex::encode(hmac_bytes("s", &stamped_message(now, body)));
+        let with = |sig: String| {
+            let mut h = HeaderMap::new();
+            h.insert("x-allternit-signature", sig.parse().unwrap());
+            h
+        };
+        let check = |h: &HeaderMap, body: &[u8], at: i64| check_signature("allternit", Some("s"), h, body, at);
+        let stamp = with(format!("t={now},v1={mac}"));
+        assert_eq!(check(&stamp, body, now + 300), SigCheck::Ok);
+        assert_eq!(check(&stamp, body, now + 301), SigCheck::Invalid);
+        // Another time, or none, is not what was signed.
+        assert_eq!(check(&with(format!("t={},v1={mac}", now + 900)), body, now + 900), SigCheck::Invalid);
+        assert_eq!(check(&with(format!("t={},v1={mac}", i64::MIN)), body, now), SigCheck::Invalid);
+        assert_eq!(check(&with(mac.clone()), body, now), SigCheck::Invalid);
+        // The signed message itself passed off as a plain body.
+        assert_eq!(check(&with(mac), &stamped_message(now, body), now), SigCheck::Invalid);
+        for plain in [&body[..], b"12.5", b"no JSON. at all"] {
+            assert_eq!(check(&with(sign_hex("s", plain)), plain, now), SigCheck::Ok);
+        }
+
+        // Held in the cloud for a computer that was off: judged by when it arrived there.
+        let mut held = stamp;
+        held.insert(crate::channel_relay::QUEUED_AT_HEADER, now.to_string().parse().unwrap());
+        assert_eq!(arrived_at(&held, Arrival::Relayed, now + 7200), now);
+        assert_eq!(arrived_at(&held, Arrival::Direct, now + 7200), now + 7200);
+        assert_eq!(arrived_at(&held, Arrival::Relayed, now + 90_000), now + 90_000);
+    }
+
+    #[test]
+    fn a_signed_event_is_known_only_by_what_was_signed() {
+        let now = 1_800_000_000;
+        let id = |verify: &str, pairs: &[(&'static str, &str)], body: &Value, at: i64| {
+            let mut h = HeaderMap::new();
+            for (name, value) in pairs {
+                h.insert(*name, value.parse().unwrap());
+            }
+            let names = event_names(verify, &h, body);
+            event_id(verify, &h, &names, body, body.to_string().as_bytes(), at)
+        };
+        let bare = json!({ "order": 12 });
+        let first = id("allternit", &[], &bare, now);
+        assert!(first.no_mark);
+        let changed = [("x-allternit-delivery", "new"), ("webhook-id", "new"), ("idempotency-key", "new"), ("x-allternit-event", "new")];
+        for header in changed {
+            assert_eq!(id("allternit", &[header], &bare, now + 86_400), first, "{header:?}");
+        }
+        // Two honest deliveries of the same content differ by their signed time or id.
+        let stamp = |t: &str| id("allternit", &[("x-allternit-signature", t)], &bare, now);
+        assert_ne!(stamp("t=1800000000,v1=aa"), stamp("t=1800000001,v1=bb"));
+        assert!(!stamp("t=1800000000,v1=aa").no_mark);
+        assert_eq!(id("allternit", &[("webhook-id", "new")], &json!({ "eventId": "e1" }), now).id, "e1");
+
+        // Linear sends again with a new time of sending.
+        let linear = |sent: i64, title: &str| json!({ "type": "Issue", "action": "update", "createdAt": "2026-12-01T00:00:00Z",
+                                                      "webhookTimestamp": sent, "data": { "title": title } });
+        let one = id("linear", &[("linear-delivery", "a")], &linear(1, "Fix"), now);
+        assert_eq!(id("linear", &[("linear-delivery", "b")], &linear(2, "Fix"), now + 86_400), one);
+        assert_ne!(id("linear", &[("linear-delivery", "a")], &linear(1, "Ship"), now), one);
+
+        // An address without a signature works as before: the same content for a few minutes.
+        let one = id("address", &[], &bare, now);
+        assert_eq!(id("address", &[], &bare, now + 300).before, Some(one.id));
+        assert_eq!(id("address", &[("webhook-id", "w1")], &bare, now).id, "w1");
     }
 
     fn gh_names(payload: Value) -> Vec<String> {
