@@ -5,8 +5,8 @@
  *   gizzi inbox approve <id> [--trust-host]
  *   gizzi inbox deny <id>
  *
- * Approving a held email, text or call prints the whole message, then asks. With no
- * terminal to ask on, nothing is approved.
+ * Approving a held email, text or call prints the whole message, then opens it in the
+ * Allternit app: a send is approved only with the person's own sign-in. Deny works here.
  *
  * approve and deny are for a person at their own terminal. The model's tool has
  * no such action and the guard refuses `gizzi inbox approve|deny` from its shell
@@ -19,8 +19,8 @@
 import { createInterface } from "node:readline"
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
-import { approveItem, getInboxItems, inboxLine, kernelRequestId, listInbox, resolveInbox } from "@/runtime/services/api/inbox"
-import { needsReview, reviewBlocked, reviewLines, reviewTitle } from "@/runtime/services/api/inbox-review"
+import { approveItem, getInboxItems, InboxError, inboxLine, kernelRequestId, listInbox, openInApp, resolveInbox } from "@/runtime/services/api/inbox"
+import { approvesInApp, inAppUrl, reviewBlocked, reviewLines, reviewTitle } from "@/runtime/services/api/inbox-review"
 import { hostsProblem, trustHostFrom } from "@/cli/commands/kernel"
 
 async function list(json: boolean): Promise<number> {
@@ -50,40 +50,35 @@ async function ask(question: string): Promise<string | undefined> {
   }
 }
 
-/** Approves one item, after the full review when it is a message. False when the person said no. */
+/** Approves one item. False when it is a send: that one is shown in full and approved in the app. */
 async function approve(id: string): Promise<boolean> {
   // The kernel route needs only the id. An id that isn't listed goes to the runtime, which says why.
   const item = kernelRequestId(id) ? undefined : (await getInboxItems([id])).found[0]
-  if (!item) {
-    await resolveInbox(id, "approve")
-    return true
-  }
-  if (!needsReview(item)) {
-    await approveItem(item, false)
+  if (!item || !approvesInApp(item)) {
+    await (item ? approveItem(item) : resolveInbox(id, "approve"))
     return true
   }
   const blocked = reviewBlocked(item)
   if (blocked) throw new Error(blocked)
+  console.log(reviewTitle(item))
   for (const line of reviewLines(item)) console.log(line)
   console.log("")
-  const answer = await ask(`${reviewTitle(item)} [y/N] `)
-  if (answer === undefined) throw new Error("Nothing was approved: this needs a terminal where you can answer.")
-  if (!/^y(es)?$/i.test(answer.trim())) return false
-  await approveItem(item, true)
-  return true
+  const answer = await ask("Open it in the Allternit app to approve? [Y/n] ")
+  if (answer === undefined) throw new Error(`Nothing was approved. Approve it in the Allternit app: ${inAppUrl(id)}`)
+  if (/^n(o)?$/i.test(answer.trim())) console.log(`Nothing was approved. It is still waiting. Deny it with: gizzi inbox deny ${id}`)
+  else console.log(await openInApp(id))
+  return false
 }
 
 async function decide(id: string, decision: "approve" | "deny"): Promise<number> {
   try {
     if (decision === "deny") await resolveInbox(id, "deny")
-    else if (!(await approve(id))) {
-      console.log("Nothing was approved. It is still waiting.")
-      return 0
-    }
+    else if (!(await approve(id))) return 0
     console.log(`${decision === "approve" ? "Approved" : "Denied"} ${id}.`)
     return 0
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e))
+    if (e instanceof InboxError && e.code === "person_required") console.error(await openInApp(id))
     return 1
   }
 }
@@ -146,7 +141,7 @@ export const InboxCommand = cmd({
       })
       .command({
         command: "approve <id>",
-        describe: "approve one item; a message is shown in full first (a person's decision; the model cannot)",
+        describe: "approve one item; a message is shown in full, then opened in the app (a person's decision; the model cannot)",
         builder: (y: Argv) =>
           idArg(y).option("trust-host", {
             type: "boolean",

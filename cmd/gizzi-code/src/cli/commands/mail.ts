@@ -18,7 +18,7 @@ export function withLocalMailCommands(yargs: Argv): Argv {
   return yargs
       .command(
         "send-external",
-        "Send an external email from a provisioned agent (held until you read and approve it in `/inbox` or with `gizzi inbox`)",
+        "Send an external email from a provisioned agent (held until you read it and approve it in the Allternit app)",
         (yargs) =>
           yargs
             .option("agent-id", {
@@ -58,7 +58,7 @@ export function withLocalMailCommands(yargs: Argv): Argv {
             })
             if (result.status === "pending_approval") {
               console.log("✉️  Email held for your approval. Nothing was sent yet.")
-              console.log(`   Read and approve it with: gizzi inbox approve ${inboxId(result.thread, result.id)}`)
+              console.log(`   Read it, then approve it in the app, with: gizzi inbox approve ${inboxId(result.thread, result.id)}`)
             } else {
               console.log(`✅ Email sent (message id: ${result.messageId ?? result.id})`)
             }

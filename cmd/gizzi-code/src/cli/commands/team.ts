@@ -140,6 +140,7 @@ const TeamAsksCommand = cmd({
     const decision = args.approve ? "approve" : "reject"
     const store = ask.store ?? "cowork"
     if (store === "platform") throw new Error("This ask cannot be decided here (read only). Open it in Allternit.")
+    if (args.approve && ask.contentsHidden) throw new Error("This one is approved in the Allternit app, where you see the whole message. Nothing was approved.")
     const base = (ask.resolve?.body ?? {}) as Record<string, unknown>
     if (store === "meeting") {
       // Meeting approvals live on cloud-api.

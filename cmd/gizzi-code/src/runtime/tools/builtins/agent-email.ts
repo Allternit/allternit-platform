@@ -7,8 +7,8 @@ const SEND_DESCRIPTION = `Send an external email from this agent's provisioned A
 
 Approval gate: sends are held for human approval by default — the tool does NOT deliver
 the email directly. It returns a review thread id (mail:email-out-<uuid>). A human reads the
-whole message and approves or denies it in their inbox: any Allternit app, /inbox in Gizzi Code,
-or gizzi inbox in a terminal. You cannot approve it.
+whole message and approves it in an Allternit app. They can deny it there or with gizzi inbox deny
+in a terminal. You cannot approve it.
 Only when the operator has disabled the approval requirement does the send go straight to
 the provider queue (status "sent").
 
@@ -65,7 +65,7 @@ export const SendAgentEmailTool = Tool.define("send_agent_email", {
     if (result.status === "pending_approval") {
       return {
         title: "Email held for approval",
-        output: `Email queued for human approval — review thread: ${result.thread ?? result.id}. It will not be delivered until a human reads and approves it in their inbox (/inbox in Gizzi Code, or any Allternit app).`,
+        output: `Email queued for human approval — review thread: ${result.thread ?? result.id}. It will not be delivered until a human reads and approves it in an Allternit app.`,
         metadata,
       }
     }

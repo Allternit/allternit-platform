@@ -1,6 +1,6 @@
 ---
 title: "gizzi inbox"
-description: "See what is waiting on you and approve or deny it yourself from the terminal."
+description: "See what is waiting on you, deny it or approve it, and open held messages in the app."
 ---
 
 `gizzi inbox` lists the items waiting on you. You decide on each one. The agent cannot.
@@ -14,19 +14,28 @@ gizzi inbox deny <id>
 | Command | Meaning |
 | --- | --- |
 | `gizzi inbox [list] [--json]` | Items that need you, with urgency, deadline and the exact action. |
-| `gizzi inbox approve <id>` | Approve one item. A held email, text or call is printed in full first, then you answer `y` or `n`. |
+| `gizzi inbox approve <id>` | Approve one item. A held email, text or call is printed in full, then opened in the Allternit app, where you approve it. |
 | `gizzi inbox deny <id>` | Deny one item. |
 
 In Gizzi Code, `/inbox` does the same: arrow keys to choose, `a` to approve, `d` to deny.
 
-## Emails, texts and calls are read first
+## Emails, texts and calls are approved in the app
 
-A message a bot wants to send is approved only after you see all of it: every recipient (cc and bcc too), the subject, the whole text, the HTML source when the email has one, and each file's name, size and SHA-256.
+A message a bot wants to send goes out only after you approve it signed in to an Allternit app. A terminal can't prove it is you, so Gizzi shows you all of it (every recipient, cc and bcc too, the subject, the whole text, the HTML source when the email has one, and each file's name, size and SHA-256) and then opens that one item in the app. The same goes for a post on a connected channel and for a change to your Mac's calendar or reminders.
 
-- `/inbox`: press `a` to open the message. `space` goes to the next page. `y` approves, and works only once you reached the end. `d` denies.
-- `gizzi inbox approve <id>`: prints the message and asks. Without a terminal to answer in, such as in a script, nothing is approved.
-- If the bot changes the message while you read, nothing is sent. In `/inbox` the new version opens from the top.
+- `/inbox`: press `a` to open the message. `space` goes to the next page. `y` opens it in the app. `d` denies it right there.
+- `gizzi inbox approve <id>`: prints the message, asks, and opens the app. Without a terminal to answer in, it prints the link.
+- `gizzi inbox deny <id>`: works from the terminal. Nothing is sent.
 - Hidden characters and terminal codes in the message are printed as `<U+001B>`, so a message can't hide part of itself.
 - A message whose full text is not on file, or one from an older runtime, can only be denied. Update Allternit and ask the bot to send it again.
 
-Approving needs your own signed-in session (`gizzi login`). An agent's shell is refused when it runs `gizzi inbox approve` or `gizzi inbox deny`, or posts to an inbox approve or deny address. See the [inbox tool](/tools/inbox).
+## What the answer means
+
+| Gizzi says | What happened |
+| --- | --- |
+| `Approved` | It was approved. |
+| `Not sent` and a reason | It did not go out. Run `gizzi inbox` to see whether it is still waiting. |
+| `This may have gone out` or `It isn't clear whether this went through` | Nobody can say yet. Check the conversation before you try again. |
+| `already sent`, `already denied` | Someone answered it before you. Your answer changed nothing. |
+
+Everything else you approve here needs `gizzi login`. An agent's shell is refused when it runs `gizzi inbox approve` or `gizzi inbox deny`, or posts to an inbox approve or deny address. See the [inbox tool](/tools/inbox).

@@ -1,8 +1,8 @@
 import * as React from 'react'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command'
-import { approveItem, InboxError, listInbox, resolveInbox, snoozeInbox, type InboxItem } from '@/runtime/services/api/inbox'
-import { needsReview, reviewBlocked, reviewLines, reviewTitle } from '@/runtime/services/api/inbox-review'
+import { approveItem, InboxError, listInbox, openInApp, resolveInbox, snoozeInbox, type InboxItem } from '@/runtime/services/api/inbox'
+import { approvesInApp, reviewBlocked, reviewLines, reviewTitle } from '@/runtime/services/api/inbox-review'
 import { useTerminalSize } from '../../hooks/useTerminalSize'
 import { wrapAnsi } from '../../ink/wrapAnsi'
 import {
@@ -18,6 +18,12 @@ type State =
   | { kind: 'loading' }
   | { kind: 'error'; text: string }
   | { kind: 'ready'; items: InboxItem[]; cursor: number; notice?: string }
+
+/** The line for a failed answer. One that needs the person's sign-in opens the item in the app. */
+async function failed(e: unknown, id: string): Promise<string> {
+  if (e instanceof InboxError && e.code === 'person_required') return openInApp(id)
+  return e instanceof Error ? e.message : String(e)
+}
 
 type DoneFn = (text: string, next?: { nextInput: string }) => void
 
@@ -67,7 +73,7 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
           const fresh = await fetchReadyInbox()
           if (fresh) setReady(fresh)
           setNotice('This changed. Review it again.')
-        } else setNotice(e instanceof Error ? e.message : String(e))
+        } else setNotice(item ? await failed(e, item.id) : String(e))
       })
       .finally(() => { busy.current = false })
   }
@@ -112,7 +118,11 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
             card={item.card}
             onReply={text => onDone('Inbox closed.', { nextInput: text })}
             onMutation={async action => {
-              await resolveInbox(item.id, 'approve')
+              try {
+                await resolveInbox(item.id, 'approve')
+              } catch (e) {
+                throw new Error(await failed(e, item.id))
+              }
               return `Allowed: ${action.label}`
             }}
             onInbox={async action => {
@@ -132,15 +142,10 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
   )
 }
 
-/**
- * A held email, text or call, whole. `y` works only once the last page was on
- * screen, so nothing is approved unread. A changed message starts over.
- */
-function MessageReview({ item: opened, onClose }: { item: InboxItem; onClose: (notice?: string) => void }) {
+/** A held email, text or call, whole. `y` opens it in the app, where a yes is given. `d` denies it here. */
+function MessageReview({ item, onClose }: { item: InboxItem; onClose: (notice?: string) => void }) {
   const { columns, rows } = useTerminalSize()
-  const [item, setItem] = React.useState(opened)
   const [top, setTop] = React.useState(0)
-  const [read, setRead] = React.useState(false)
   const [notice, setNotice] = React.useState<string | undefined>()
   const busy = React.useRef(false)
   const lines = React.useMemo(
@@ -150,22 +155,16 @@ function MessageReview({ item: opened, onClose }: { item: InboxItem; onClose: (n
   const page = Math.max(3, rows - 10)
   const last = Math.max(0, lines.length - page)
   const from = Math.min(top, last)
-  const atEnd = from >= last
-  React.useEffect(() => { if (atEnd) setRead(true) }, [atEnd, item])
 
-  const answer = (decision: 'approve' | 'deny') => {
+  const deny = () => {
     busy.current = true
-    void (decision === 'approve' ? approveItem(item, true) : resolveInbox(item.id, 'deny'))
-      .then(() => onClose(decision === 'approve' ? 'Approved.' : 'Denied. Nothing was sent.'))
-      .catch(async e => {
+    void resolveInbox(item.id, 'deny')
+      .then(() => onClose('Denied. Nothing was sent.'))
+      .catch(e => {
         const text = e instanceof Error ? e.message : String(e)
-        if (!(e instanceof InboxError) || e.code !== 'changed') { setNotice(text); return }
-        const fresh = (await listInbox('needs_you').catch(() => [])).find(i => i.id === item.id)
-        if (!fresh || reviewBlocked(fresh)) { onClose(text); return }
-        setRead(false)
-        setTop(0)
-        setItem(fresh)
-        setNotice(text)
+        // Decided before, or gone: this message is no longer waiting.
+        if (e instanceof InboxError && (e.status === 404 || e.code === 'already_decided')) onClose(text)
+        else setNotice(text)
       })
       .finally(() => { busy.current = false })
   }
@@ -176,8 +175,8 @@ function MessageReview({ item: opened, onClose }: { item: InboxItem; onClose: (n
     else if (key.upArrow || input === 'k') setTop(Math.max(0, from - 1))
     else if (key.pageDown || input === ' ') setTop(Math.min(last, from + page))
     else if (key.pageUp) setTop(Math.max(0, from - page))
-    else if (input === 'd') answer('deny')
-    else if (input === 'y') read ? answer('approve') : setNotice('Read to the end first: press space.')
+    else if (input === 'd') deny()
+    else if (input === 'y') void openInApp(item.id).then(onClose)
   })
   return (
     <Box flexDirection="column">
@@ -188,7 +187,7 @@ function MessageReview({ item: opened, onClose }: { item: InboxItem; onClose: (n
       {last > 0 && <Text dimColor>Lines {from + 1}-{Math.min(lines.length, from + page)} of {lines.length}</Text>}
       {notice && <Text color="warning">{notice}</Text>}
       <Box marginTop={1}>
-        <Text dimColor>{read ? 'y approve' : 'space next page'} · d deny · ↑/↓ scroll · Esc back</Text>
+        <Text dimColor>y approve in the app · d deny · ↑/↓ scroll · space next page · Esc back</Text>
       </Box>
     </Box>
   )
@@ -226,16 +225,17 @@ function InboxList({ onDone }: { onDone: (text: string) => void }) {
       const item = state.items[state.cursor]
       if (!item) return
       const decision = input === 'a' ? 'approve' : 'deny'
-      if (decision === 'approve' && needsReview(item)) {
+      if (decision === 'approve' && approvesInApp(item)) {
         const blocked = reviewBlocked(item)
         if (blocked) setState({ ...state, notice: blocked })
         else setReviewing(item)
         return
       }
       busy.current = true
-      void (decision === 'approve' ? approveItem(item, false) : resolveInbox(item.id, 'deny'))
+      void (decision === 'approve' ? approveItem(item) : resolveInbox(item.id, 'deny'))
         .then(() => load(`${decision === 'approve' ? 'Approved' : 'Denied'}: ${item.action_summary ?? item.summary ?? item.id}`))
-        .catch(e => setState({ ...state, notice: e instanceof Error ? e.message : String(e) }))
+        // Failed, or not clear: read the list again, so what is still waiting is what shows.
+        .catch(async e => load(await failed(e, item.id)))
         .finally(() => { busy.current = false })
     }
   }, { isActive: !reviewing })

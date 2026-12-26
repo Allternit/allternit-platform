@@ -1,7 +1,8 @@
 /**
  * The full review of a held email, text or call (docs/contracts/CONTRACT-need-you.md).
- * Such an item is approved only after a person saw every line `reviewLines` returns,
- * with the `contentHash` of the item those lines came from. Pure: no network, no UI.
+ * A yes to one needs the person's own sign-in, which a terminal doesn't have (the runtime answers
+ * 403 PERSON_REQUIRED), so Gizzi shows all of it and opens the item in the app. A no works here.
+ * Pure: no network, no UI.
  */
 import type { InboxItem } from "@/runtime/services/api/inbox"
 
@@ -28,23 +29,24 @@ export function visible(text: string): string {
 }
 const oneLine = (text: string) => visible(text).replace(/\n/g, code("\n"))
 
-/** True when approving takes the full message first. A missing `approveInline` on an item with a hash means no. */
-export function needsReview(i: InboxItem): boolean {
+const IN_APP = ["text_send", "device_write", "mail_send"]
+
+/** True when a yes is given in the app. A missing `approveInline` on an item with a hash means it is. */
+export function approvesInApp(i: InboxItem): boolean {
   if (i.kernel) return false
-  if (i.review !== undefined || i.kind === "email_draft" || i.subkind === "text_send" || i.subkind === "device_write") return true
+  if (i.review !== undefined || i.kind === "email_draft" || i.kind === "held_send" || IN_APP.includes(i.subkind ?? "")) return true
   return i.approveInline === false || (i.approveInline !== true && Boolean(i.contentHash))
 }
 
-/** Why this can't be approved here, or null when `reviewLines` shows all of it. */
+/** The page that opens this one item. It approves nothing by itself. */
+export const inAppUrl = (id: string): string => `https://ai.allternit.com/?allternit_inbox=${encodeURIComponent(id)}`
+
+/** Why nobody can approve this, or null when the app can. */
 export function reviewBlocked(i: InboxItem): string | null {
-  const id = i.id.replace(/^approval:/, "")
   if (i.expiresAt && Date.parse(i.expiresAt) <= Date.now()) return "This expired. Nothing was sent. Ask the bot to send it again."
-  if (i.review && i.contentHash) return null
   if (i.review === null) return i.reviewUnavailable?.message ?? "The full message is not on file, so it can only be denied. Ask the bot to send it again."
-  if (i.subkind === "text_send") return `Review it with: gizzi phone messages approve ${id}`
-  if (i.subkind === "device_write") return `Review it with: gizzi device approve ${id}`
-  if (i.kind === "email_draft") return "This runtime keeps only the first lines of an email. Update Allternit to review and send it, or deny it."
-  return "This needs a review the terminal can't show. Open it in the Allternit app, or deny it."
+  if (i.kind === "email_draft" && !i.review) return "This runtime keeps only the first lines of an email. Update Allternit to review and send it, or deny it."
+  return null
 }
 
 const person = (p: { name?: string | null; address?: string | null }) =>
@@ -54,7 +56,7 @@ const TITLE = { email: "Send this email?", text: "Send this text?", call: "Make 
 
 export const reviewTitle = (i: InboxItem): string => (i.review && TITLE[i.review.kind]) || "Allow this?"
 
-/** Everything the approval sends. Nothing is left out or shortened. */
+/** Everything the approval sends. Nothing is left out or shortened. Without a `review`, the one-line summary. */
 export function reviewLines(i: InboxItem): string[] {
   const r = i.review
   if (!r) return [oneLine(i.action_summary ?? i.summary ?? i.id)]
