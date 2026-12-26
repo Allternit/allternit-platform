@@ -534,8 +534,45 @@ Tapping an agent browser notification opens that run's screen, not the console.
 
 For developers: `AciData.kt` in `feature/computer` reads the computer's toolset events (`/api/v1/computers/:id/toolset/events`, one SSE name `computer.action`, kind in the JSON `type`) and calls approve, deny, human-done, block-resolve and a re-run (`rerun_of`). `AciRunGate.kt` is the sheet. `core/auth/DeviceAuth.kt` is the unlock check, and `feature/push` maps `aci_approval`, `aci_human` and `aci_blocked` to the ACI_APPROVAL, ACI_HUMAN and ACI_BLOCKED notification categories.
 
+## Watch a bot's computer: Point and Setup
+
+Open a bot, then **Computer**.
+
+**Point** asks about something you see. Open **View** to watch the screen, then:
+
+1. Tap the Point button at the top. The picture freezes. The bot keeps working.
+2. Drag over the part you mean, or tap **Whole screen**.
+3. Type your question and tap Send. It goes to what the bot is doing now, or to its main chat. **Open chat** takes you there.
+
+The picture stays on your phone until you tap Send. If the connection drops, check the chat before you send it again.
+
+**Setup**, on the Computer screen, shows the computer's name, size, status and who uses it. There you can:
+
+- see which agents are signed in, when the app is running on that computer;
+- choose when it sleeps: after 15 minutes to 24 hours without use, or never;
+- make a copy of the computer, or go back to an earlier copy. Going back replaces everything on the computer with that copy, for every bot that uses it. You press and hold to confirm. If the connection drops, the computer may already be back at that copy, so look before you try again;
+- open the computer's own settings to erase it, for an Allternit cloud computer.
+
+## Vault
+
+**Settings → Vault** lists the logins, bot keys and connected apps your bots can use. For each bot, choose **Ask**, **Allow for a day** or **Always**. Allowing more shows a warning first. You can add and remove keys. The values are never shown. See [Vault](/security/vault).
+
+## Who can reach an app you made
+
+Open the app's settings, its actions, or its **Share** sheet, and tap **Who can reach this**. Only the owner sees it. It lists the people, the rules and the data the app keeps. Red marks what anyone can reach without signing in.
+
+To change who reads or changes the shared data, tap the rule, choose, and tap **Save rule**. **Only me** closes both at once. It can't take back a copy that someone already read. Form and website settings open on ai.allternit.com.
+
 ## Approvals
 
 On an approval for a network call, **Approve and trust** adds the host to your computer's trusted list after your phone's own check. The list is in the autonomy row under Settings, Privacy, and reads the paired computer. See [Trust a host](/guides/aci-desktop#trust-a-host).
 
 Approval requests show in the inbox and arrive as a push. Read the exact action, then approve or deny. Rolling out with the next release, not live yet. See [Approvals in your inbox](/guides/inbox-approvals).
+
+### Emails, texts and calls
+
+A message a bot wants to send shows **Review**, not Approve, in the inbox and in notifications. Review opens the whole message: every recipient, the full text and the files. Approve it there, signed in as yourself, or choose **Don't send**. If the full message can't be shown, you can only decline.
+
+- **Not sent** says why. If it is still waiting, you can review it again.
+- **It may have gone out** means nobody can tell yet. Check the conversation before you send it again.
+- An older version of the app can decline a message but not approve one. Update the app.

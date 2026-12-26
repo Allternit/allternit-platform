@@ -2011,7 +2011,8 @@
         "allternit-ai/src/views/design",
         "allternit-ai/src/views/chat",
         "allternit-ai/src/components/artifact-share",
-        "allternit/cmd/allternit-api/src/answer_pages.rs"
+        "allternit/cmd/allternit-api/src/answer_pages.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts"
       ],
       "decisions": [
         {
@@ -2077,6 +2078,10 @@
         {
           "on": "2026-10-27",
           "note": "Accepted Duet-inspired organization adapted to existing components: list/grid grouped by kind, Saved work/Archive per authenticated viewer through PUT /api/v2/artifacts/:id/library and migration 109, distinct archive caches with stale-response guards, phone Back and desktop expand/return controls. Sharing and artifact content stay unchanged. Source prepared for Desktop, ai phone and m PWA; release pending."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Who can reach this is on iPhone, Android, web and in Gizzi for the owner of an app. PRs 4027, 4037, 4044, 4057, ai 1865."
         }
       ],
       "evidence": [
@@ -6035,7 +6040,8 @@
         "allternit/surfaces/allternit-mobile/ios/Features/ACI/Services/ACIComputersClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/AciData.kt",
         "allternit-ai/src/components/computers",
-        "allternit/surfaces/docs/dev/computer-pairing.mdx"
+        "allternit/surfaces/docs/dev/computer-pairing.mdx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/Desktop"
       ],
       "decisions": [
         {
@@ -6069,6 +6075,10 @@
         {
           "on": "2026-11-23",
           "note": "2026-11-23 Eoj approved mobile refresh A/A2/B: block-type tab titles that dock letter by letter on scroll, first-visit intros per tab and mode"
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Phones: Point asks a bot about part of its screen; Setup shows a bot's computer, its idle sleep and its copies. Erase and restore take only the person's own sign-in, so Gizzi explains them and opens the web page. PRs 4025, 4038, 4043, 4049, 4050, 4052."
         },
         {
           "on": "2026-11-24",
@@ -7535,12 +7545,18 @@
         "allternit/surfaces/allternit-mobile/android/feature/shell",
         "allternit/cmd/gizzi-code/src/runtime/services/api",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox",
-        "allternit/surfaces/docs/api/inbox.mdx"
+        "allternit/surfaces/docs/api/inbox.mdx",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/cmd/gizzi-code/src/runtime/services/api/inbox.ts"
       ],
       "decisions": [
         {
           "on": "2026-12-03",
           "note": "2026-12-03 Eoj: Ready for you takes all nine needs_you kinds. Contract B: ?scope=ready&v=2 answers { items, ready, kinds }; V317 inbox_ready_seq is additive. Files in the train-ready PRs (not on main yet): migrations/V317__inbox_ready_seq.sql (platform #3572), ready_scan.rs changes (#3574), ReadySequenceView.swift and ReadySequence.kt (#3576), inbox-ready.ts (#3577), ReadyKindCard.tsx (allternit-ai #1610)."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Held emails, texts and calls on iPhone, Android and in Gizzi: approved only from a full review, with the person's own sign-in. Gizzi shows the message and opens it in the app; a no works in the terminal. Every surface says not sent, may have gone out or already answered. PRs 4017, 4021, 4029, ai 1854."
         }
       ],
       "evidence": [
