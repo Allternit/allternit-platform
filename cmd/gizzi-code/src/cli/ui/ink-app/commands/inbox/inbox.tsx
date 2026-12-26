@@ -1,7 +1,10 @@
 import * as React from 'react'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command'
-import { listInbox, resolveInbox, snoozeInbox, type InboxItem } from '@/runtime/services/api/inbox'
+import { approveItem, InboxError, listInbox, resolveInbox, snoozeInbox, type InboxItem } from '@/runtime/services/api/inbox'
+import { needsReview, reviewBlocked, reviewLines, reviewTitle } from '@/runtime/services/api/inbox-review'
+import { useTerminalSize } from '../../hooks/useTerminalSize'
+import { wrapAnsi } from '../../ink/wrapAnsi'
 import {
   answerReadyApprove, answerReadyReply, answerReadyResolve, dismissInbox, fetchReadyInbox, markReadySeen,
   readyAnswerOf, reviewItems, ReadyChangedError, type ReadyInbox, type ReadyItem,
@@ -129,8 +132,71 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
   )
 }
 
+/**
+ * A held email, text or call, whole. `y` works only once the last page was on
+ * screen, so nothing is approved unread. A changed message starts over.
+ */
+function MessageReview({ item: opened, onClose }: { item: InboxItem; onClose: (notice?: string) => void }) {
+  const { columns, rows } = useTerminalSize()
+  const [item, setItem] = React.useState(opened)
+  const [top, setTop] = React.useState(0)
+  const [read, setRead] = React.useState(false)
+  const [notice, setNotice] = React.useState<string | undefined>()
+  const busy = React.useRef(false)
+  const lines = React.useMemo(
+    () => reviewLines(item).flatMap(line => wrapAnsi(line, Math.max(20, columns - 4), { hard: true, trim: false }).split('\n')),
+    [item, columns],
+  )
+  const page = Math.max(3, rows - 10)
+  const last = Math.max(0, lines.length - page)
+  const from = Math.min(top, last)
+  const atEnd = from >= last
+  React.useEffect(() => { if (atEnd) setRead(true) }, [atEnd, item])
+
+  const answer = (decision: 'approve' | 'deny') => {
+    busy.current = true
+    void (decision === 'approve' ? approveItem(item, true) : resolveInbox(item.id, 'deny'))
+      .then(() => onClose(decision === 'approve' ? 'Approved.' : 'Denied. Nothing was sent.'))
+      .catch(async e => {
+        const text = e instanceof Error ? e.message : String(e)
+        if (!(e instanceof InboxError) || e.code !== 'changed') { setNotice(text); return }
+        const fresh = (await listInbox('needs_you').catch(() => [])).find(i => i.id === item.id)
+        if (!fresh || reviewBlocked(fresh)) { onClose(text); return }
+        setRead(false)
+        setTop(0)
+        setItem(fresh)
+        setNotice(text)
+      })
+      .finally(() => { busy.current = false })
+  }
+  useInput((input, key) => {
+    if (busy.current) return
+    if (key.escape || input === 'q') { onClose(); return }
+    if (key.downArrow || input === 'j') setTop(Math.min(last, from + 1))
+    else if (key.upArrow || input === 'k') setTop(Math.max(0, from - 1))
+    else if (key.pageDown || input === ' ') setTop(Math.min(last, from + page))
+    else if (key.pageUp) setTop(Math.max(0, from - page))
+    else if (input === 'd') answer('deny')
+    else if (input === 'y') read ? answer('approve') : setNotice('Read to the end first: press space.')
+  })
+  return (
+    <Box flexDirection="column">
+      <Text bold>{reviewTitle(item)}</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {lines.slice(from, from + page).map((line, n) => <Text key={from + n}>{line || ' '}</Text>)}
+      </Box>
+      {last > 0 && <Text dimColor>Lines {from + 1}-{Math.min(lines.length, from + page)} of {lines.length}</Text>}
+      {notice && <Text color="warning">{notice}</Text>}
+      <Box marginTop={1}>
+        <Text dimColor>{read ? 'y approve' : 'space next page'} · d deny · ↑/↓ scroll · Esc back</Text>
+      </Box>
+    </Box>
+  )
+}
+
 function InboxList({ onDone }: { onDone: (text: string) => void }) {
   const [state, setState] = React.useState<State>({ kind: 'loading' })
+  const [reviewing, setReviewing] = React.useState<InboxItem | null>(null)
   const busy = React.useRef(false)
 
   const load = React.useCallback(async (notice?: string) => {
@@ -160,14 +226,21 @@ function InboxList({ onDone }: { onDone: (text: string) => void }) {
       const item = state.items[state.cursor]
       if (!item) return
       const decision = input === 'a' ? 'approve' : 'deny'
+      if (decision === 'approve' && needsReview(item)) {
+        const blocked = reviewBlocked(item)
+        if (blocked) setState({ ...state, notice: blocked })
+        else setReviewing(item)
+        return
+      }
       busy.current = true
-      void resolveInbox(item.id, decision)
-        .then(() => load(`${decision === 'approve' ? 'Approved' : 'Denied'}: ${item.action_summary}`))
+      void (decision === 'approve' ? approveItem(item, false) : resolveInbox(item.id, 'deny'))
+        .then(() => load(`${decision === 'approve' ? 'Approved' : 'Denied'}: ${item.action_summary ?? item.summary ?? item.id}`))
         .catch(e => setState({ ...state, notice: e instanceof Error ? e.message : String(e) }))
         .finally(() => { busy.current = false })
     }
-  })
+  }, { isActive: !reviewing })
 
+  if (reviewing) return <MessageReview item={reviewing} onClose={notice => { setReviewing(null); void load(notice) }} />
   if (state.kind === 'loading') return <Text dimColor>Loading your inbox…</Text>
   if (state.kind === 'error') {
     return (
@@ -183,13 +256,13 @@ function InboxList({ onDone }: { onDone: (text: string) => void }) {
       {state.items.length === 0 && <Text dimColor>Nothing needs you.</Text>}
       {state.items.map((i, n) => (
         <Box key={i.id} flexDirection="column" marginTop={1}>
-          <Text bold={n === state.cursor}>{n === state.cursor ? '> ' : '  '}{i.action_summary}</Text>
-          <Text dimColor>    {i.action_class} · {i.urgency} · due {i.deadline} · {i.id}</Text>
+          <Text bold={n === state.cursor}>{n === state.cursor ? '> ' : '  '}{i.action_summary ?? i.summary ?? i.id}</Text>
+          <Text dimColor>    {i.action_class === undefined ? [i.botName, i.expiresAt && `expires ${i.expiresAt}`, i.id].filter(Boolean).join(' · ') : `${i.action_class} · ${i.urgency} · due ${i.deadline} · ${i.id}`}</Text>
         </Box>
       ))}
       {state.notice && <Text color="warning">{state.notice}</Text>}
       <Box marginTop={1}>
-        <Text dimColor>↑/↓ choose · a approve · d deny · r refresh · Esc close</Text>
+        <Text dimColor>↑/↓ choose · a approve (a message opens in full first) · d deny · r refresh · Esc close</Text>
       </Box>
     </Box>
   )

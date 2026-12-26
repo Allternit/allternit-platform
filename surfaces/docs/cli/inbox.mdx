@@ -14,9 +14,19 @@ gizzi inbox deny <id>
 | Command | Meaning |
 | --- | --- |
 | `gizzi inbox [list] [--json]` | Items that need you, with urgency, deadline and the exact action. |
-| `gizzi inbox approve <id>` | Approve one item. |
+| `gizzi inbox approve <id>` | Approve one item. A held email, text or call is printed in full first, then you answer `y` or `n`. |
 | `gizzi inbox deny <id>` | Deny one item. |
 
 In Gizzi Code, `/inbox` does the same: arrow keys to choose, `a` to approve, `d` to deny.
+
+## Emails, texts and calls are read first
+
+A message a bot wants to send is approved only after you see all of it: every recipient (cc and bcc too), the subject, the whole text, the HTML source when the email has one, and each file's name, size and SHA-256.
+
+- `/inbox`: press `a` to open the message. `space` goes to the next page. `y` approves, and works only once you reached the end. `d` denies.
+- `gizzi inbox approve <id>`: prints the message and asks. Without a terminal to answer in, such as in a script, nothing is approved.
+- If the bot changes the message while you read, nothing is sent. In `/inbox` the new version opens from the top.
+- Hidden characters and terminal codes in the message are printed as `<U+001B>`, so a message can't hide part of itself.
+- A message whose full text is not on file, or one from an older runtime, can only be denied. Update Allternit and ask the bot to send it again.
 
 Approving needs your own signed-in session (`gizzi login`). An agent's shell is refused when it runs `gizzi inbox approve` or `gizzi inbox deny`, or posts to an inbox approve or deny address. See the [inbox tool](/tools/inbox).

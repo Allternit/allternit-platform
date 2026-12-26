@@ -10,12 +10,15 @@
 import type { Argv } from "yargs"
 import { getAgentEmailStatus, sendAgentEmail } from "@/cli/agent-email-client"
 
+/** A held email's id in `gizzi inbox`: its review thread is `mail:email-out-<id>`. */
+const inboxId = (thread: string | undefined, id: string): string => `email:${thread?.match(/^mail:email-out-(.+)$/)?.[1] ?? id}`
+
 /** Mount the local mail verbs on a yargs builder. */
 export function withLocalMailCommands(yargs: Argv): Argv {
   return yargs
       .command(
         "send-external",
-        "Send an external email from a provisioned agent (approval-gated; review it with `gizzi orchestration mail decide <threadId>`)",
+        "Send an external email from a provisioned agent (held until you read and approve it in `/inbox` or with `gizzi inbox`)",
         (yargs) =>
           yargs
             .option("agent-id", {
@@ -54,8 +57,8 @@ export function withLocalMailCommands(yargs: Argv): Argv {
               html: argv.html as string | undefined,
             })
             if (result.status === "pending_approval") {
-              console.log(`✉️  Email queued for approval — review thread: ${result.thread}`)
-              console.log(`   Approve with: gizzi orchestration mail decide "${result.thread}" --approve`)
+              console.log("✉️  Email held for your approval. Nothing was sent yet.")
+              console.log(`   Read and approve it with: gizzi inbox approve ${inboxId(result.thread, result.id)}`)
             } else {
               console.log(`✅ Email sent (message id: ${result.messageId ?? result.id})`)
             }

@@ -9,6 +9,7 @@
  * them (guard/permission/catastrophic.ts).
  */
 import { apiFetch, getAllternitApiConfigWithDeviceToken } from "@/runtime/services/api/allternitApi"
+import { needsReview, reviewBlocked, type InboxReview } from "@/runtime/services/api/inbox-review"
 
 /**
  * InboxItemV1, copied from spec/Contracts/os/v1/schemas/inbox.schema.json (1.0.0).
@@ -16,7 +17,7 @@ import { apiFetch, getAllternitApiConfigWithDeviceToken } from "@/runtime/servic
  */
 export interface InboxItem {
   id: string
-  kind: "approval" | "informational"
+  kind: "approval" | "informational" | (string & {})
   action_class: string
   action_summary: string
   action_payload: Record<string, unknown>
@@ -33,6 +34,17 @@ export interface InboxItem {
    * trust its host (CONTRACT 4.2a D9).
    */
   kernel?: { requestId?: string; actionClass?: string; trustHost?: string }
+  // The owner list's own fields (docs/contracts/CONTRACT-need-you.md). An older runtime omits them.
+  subkind?: string
+  summary?: string
+  botName?: string
+  /** true: approve without a review. Missing means no when there is a `contentHash`. */
+  approveInline?: boolean
+  contentHash?: string
+  expiresAt?: string
+  /** Everything a held email, text or call sends. null: not on file, so it can only be denied. */
+  review?: InboxReview | null
+  reviewUnavailable?: { code?: string; message?: string }
 }
 
 export type InboxScope = "needs_you" | "snoozed" | "all"
@@ -41,10 +53,25 @@ export class InboxError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The runtime's refusal: `review_required`, `changed`, `expired` or `full_text_missing`. */
+    readonly code?: string,
   ) {
     super(message)
     this.name = "InboxError"
   }
+}
+
+const REFUSED: Record<string, string> = {
+  review_required: "Read the whole message before you approve it: use `/inbox` in Gizzi Code or `gizzi inbox approve <id>`.",
+  changed: "This changed since you looked. Nothing was approved. Review it again.",
+  expired: "This expired. Nothing was sent. Ask the bot to send it again.",
+  full_text_missing: "The full message is not on file, so it can only be denied. Ask the bot to send it again.",
+}
+
+/** The sentence for a 409, and its code when the runtime sent one. */
+export function conflict(json: any): { message: string; code?: string } {
+  const code = typeof json?.error === "string" && Object.hasOwn(REFUSED, json.error) ? json.error : undefined
+  return code ? { message: REFUSED[code]!, code } : { message: "That item changed since you looked. List it again." }
 }
 
 async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<any> {
@@ -65,7 +92,10 @@ async function call(method: "GET" | "POST", path: string, body?: unknown): Promi
     if (response.status === 401 || response.status === 403)
       throw new InboxError(response.status, "Allternit would not accept this request. Sign in with `gizzi login`; approving needs a person's own session.")
     if (response.status === 404) throw new InboxError(404, "Not found: that inbox item is gone or was handled elsewhere.")
-    if (response.status === 409) throw new InboxError(409, "That item changed since you looked. List it again.")
+    if (response.status === 409) {
+      const refused = conflict(json)
+      throw new InboxError(409, refused.message, refused.code)
+    }
     throw new InboxError(response.status, typeof json?.error === "string" ? json.error : `HTTP ${response.status}`)
   }
   return json
@@ -125,6 +155,24 @@ export async function resolveInbox(id: string, decision: "approve" | "deny"): Pr
   await call("POST", `/api/v1/inbox/${enc(id)}/approve`, decision === "deny" ? { decision: "deny" } : {})
 }
 
+/**
+ * Approve a listed item. `reviewed` is true only when the person was just shown every
+ * line of `reviewLines(item)`; an item that needs that is refused here without it.
+ */
+export async function approveItem(item: InboxItem, reviewed: boolean): Promise<void> {
+  if (needsReview(item)) {
+    const blocked = reviewBlocked(item)
+    if (blocked) throw new InboxError(409, blocked, "review_required")
+    if (!reviewed) throw new InboxError(409, REFUSED.review_required!, "review_required")
+    await call("POST", `/api/v1/inbox/${enc(item.id)}/approve`, { decision: "approve", surface: "gizzi", contentHash: item.contentHash })
+    return
+  }
+  if (kernelRequestId(item.id) || !item.contentHash) return resolveInbox(item.id, "approve")
+  await call("POST", `/api/v1/inbox/${enc(item.id)}/approve`, { decision: "approve", contentHash: item.contentHash })
+}
+
 export function inboxLine(i: InboxItem): string {
-  return `${i.id}  [${i.urgency}] ${i.action_class}: ${i.action_summary}  (due ${i.deadline})`
+  const what = i.action_summary ?? i.summary ?? ""
+  if (i.action_class === undefined) return `${i.id}  ${i.botName ? `${i.botName}: ` : ""}${what}${i.expiresAt ? `  (expires ${i.expiresAt})` : ""}`
+  return `${i.id}  [${i.urgency}] ${i.action_class}: ${what}  (due ${i.deadline})`
 }

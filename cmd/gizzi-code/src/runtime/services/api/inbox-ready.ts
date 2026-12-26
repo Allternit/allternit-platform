@@ -5,6 +5,7 @@
  */
 import type { AnswerEnvelope } from '@/runtime/integrations/artifacts/answer-contract'
 import { apiFetch, getAllternitApiConfigWithDeviceToken } from '@/runtime/services/api/allternitApi'
+import { conflict } from '@/runtime/services/api/inbox'
 
 export interface ReadyItem {
   id: string
@@ -72,7 +73,12 @@ export async function fetchReadyInbox(): Promise<ReadyInbox | null> {
 
 async function post(path: string, body: unknown, what: string): Promise<void> {
   const res = await send('POST', path, body)
-  if (res.status === 409) throw new ReadyChangedError()
+  if (res.status === 409) {
+    const refused = conflict(await res.json().catch(() => undefined))
+    if (refused.code === 'review_required') throw new Error('Read the whole message first: press s, choose it in the list, then a.')
+    if (refused.code && refused.code !== 'changed') throw new Error(refused.message)
+    throw new ReadyChangedError()
+  }
   if (!res.ok) throw new Error(`Could not ${what} (HTTP ${res.status}).`)
 }
 
