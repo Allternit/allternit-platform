@@ -3768,6 +3768,29 @@
       ]
     },
     {
+      "id": "feature:office-company",
+      "label": "Office: your company of people and bots",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Signed in, Office has company pages beside the floor: Today, Map, Rooms, Computers, People and teams, Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Seat limits are recorded, not enforced. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged); native iPhone and Android are not built.",
+      "touches": [
+        "allternit-ai/src/views/office/company",
+        "allternit-ai/src/views/office/OfficeView.tsx",
+        "allternit-ai/src/lib/account-projects.ts",
+        "allternit-ai/src/lib/bots/startBotGroupChat.ts",
+        "allternit/surfaces/docs/guides/office-company.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: the pages must work on real bots and account data. Office follows Allternit's own patterns, never the reverse. A person or a bot can hold any title."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/office-company.mdx"
+      ]
+    },
+    {
       "id": "feature:facility-campus",
       "label": "Facility campus: twelve districts",
       "product": "product:ai-allternit",
@@ -7933,7 +7956,10 @@
         "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
       ],
       "decisions": [
-        {"on": "2026-12-20", "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."},
+        {
+          "on": "2026-12-20",
+          "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."
+        },
         {
           "on": "2026-12-03",
           "note": "Spec 'Allternit Inference Fabric' slice 1: no company-held free tier passed the 2026-12-03 terms review (resale bans, free-tier training, card-required, unreadable terms), so every company route ships disabled; only user_byok and user_device routes are eligible. Opt-in header; non-opt-in path unchanged; /v1/responses refuses the header."

@@ -1,0 +1,107 @@
+---
+title: "Your company in Office"
+description: "Set up a company of people and bots in Office, give its teams work, and keep what it knows in one place."
+---
+
+When you are signed in, Office has a strip of icons beside the floor. The floor
+is the first page. The others are your company: who is in it, what it is
+working on and what it knows. Point at an icon to see its name and a small view
+of the page. On a phone, press and hold it.
+
+Signed out, Office is only the floor.
+
+## Set up your company
+
+Open **Set up** and go through its eight steps. Pick the kind of business
+closest to yours. It fills in teams, the kinds of things you deal with and the
+documents worth adding. You can change all of it.
+
+**Create your company** makes real bots in your account, one team at a time.
+You can leave while it works. If a team cannot be made, the page says which one
+and why, and **Try again** makes only what is missing.
+
+Later the same button says **Update your company**. It keeps the bots you have
+and adds only new ones. It lists your account's bots first, and if it cannot,
+it makes nothing.
+
+## The pages
+
+| Page | What it is for |
+| --- | --- |
+| **Floor** | The [Workspace floor](/guides/office-view). |
+| **Today** | Every question your bots have for you. Answer it there. |
+| **Map** | You, your rooms and every team on one page. |
+| **Rooms** | Conversations with two to six bots. |
+| **Computers** | Each bot's screen. Open one to watch it, take over or write to the bot. |
+| **People and teams** | Who holds which title, and which teams they oversee. A person or a bot can hold any title. |
+| **Renewals** | What you pay for, on a calendar. You add each one yourself. |
+| **Company brain** | The things your company knows about and how they connect. |
+| **Documents** | Files the company brain learns from. |
+| **Your business** | The kinds of business Set up can start from. |
+
+## Give a team a job
+
+Open a team from **People and teams** and choose **Give it a job**. Pick who
+does it and write what needs doing. The job goes on the team's board under
+**To do**, **Working**, **Needs you** or **Done**.
+
+If a job cannot start, your words stay in the box so you can try again. If it
+fails later, a notice says why while Office is open. The bot's chat keeps the
+error too.
+
+Rules you add to a team go into the instructions of every bot in it.
+
+## Company brain and documents
+
+Add a PDF, Word, text, spreadsheet or code file in **Documents**, then choose
+**Find the facts**. You see each fact before it is saved and keep the ones you
+want. Pictures, sound and video are not read.
+
+Ask a question in **Company brain** to get an answer drawn only from what is
+saved, with the things and documents it used. Finding facts and answering use
+your Allternit model use.
+
+<Warning>
+Before a file is saved, Office takes out passwords and keys, and the details you
+chose to leave out: bank and card numbers, ID numbers, salaries and health
+details. It finds them by their usual pattern and can miss one. Check a file with private
+details before you add it, and keep passwords in the Vault.
+</Warning>
+
+## What bots decide
+
+You can plan what each bot in a seat decides: **On its own**, **Up to a limit**
+or **Ask first**. This is a plan, and it is not enforced yet. What a bot may do
+without asking is set in that bot's own settings. See
+[Bot autonomy](/guides/bot-autonomy).
+
+## Where it is saved
+
+Your company is saved in your Allternit account and opens on any device you
+sign in on, with no computer connected. A copy stays on the device, so changes
+made offline are kept and saved when you are back.
+
+If the company changed on another device, Office opens the newest version and
+tells you. A change you made at the same moment may need to be made again.
+
+One company holds a limited amount of text. When it is full, Office asks you to
+remove a document. Long documents are shortened, and the full file stays with you.
+
+## Where you can use it
+
+The company pages are in the web app, its phone layout, the phone web app and
+Allternit Desktop. The native iPhone and Android apps show the floor only.
+
+## For developers
+
+The pages are in `src/views/office/company/` in allternit-ai, mounted by
+`OfficeView.tsx`.
+
+- `live.tsx` connects the pages to bots, threads, rooms, the inbox and computers.
+- `store.ts` keeps the company in one [account project](/api/cloud-api) row. The
+  record is gzipped into `metadata.officeData`, up to 62,000 characters.
+  `metadata.officeCompany` names the workspace and `metadata.officeRev` changes
+  on every save. A save that finds another revision stops and loads that one.
+- The row is marked `archived`, so project lists leave it out.
+- A bot made here carries `config.officeTeam` and `config.officeRole`. Set up
+  uses them to find a bot it already made.
