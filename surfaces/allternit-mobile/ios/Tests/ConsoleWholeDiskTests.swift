@@ -55,3 +55,27 @@ final class ConsoleWholeDiskTests: XCTestCase {
         }
     }
 }
+
+/// Erase a cloud computer: a lost answer must never read as "nothing happened".
+final class ConsoleEraseTests: XCTestCase {
+    private func failure(_ status: Int, _ body: String) -> ACIComputersClient.EraseFailure {
+        ACIComputersClient.eraseFailure(status: status, data: Data(body.utf8))
+    }
+
+    func testAnswersThatDontSayWhatHappenedAreUnclear() {
+        XCTAssertEqual(failure(504, ""), .unclear)
+        XCTAssertEqual(failure(503, #"{"error":"unavailable","message":"Try again."}"#), .unclear)
+        XCTAssertEqual(failure(503, #"{"error":"erase_failed","message":"Still there."}"#), .refused(code: "erase_failed", message: "Still there."))
+    }
+
+    func testAMissingRouteIsNotAMissingComputer() {
+        XCTAssertEqual(failure(404, ""), .unavailable)
+        XCTAssertEqual(failure(404, #"{"error":"not_a_cloud_computer","message":"No."}"#), .gone)
+    }
+
+    func testNameCountsCapitalsButNotCurlyQuotesOrATrailingSpace() {
+        XCTAssertTrue(ACIComputersClient.eraseNameMatches("Sam\u{2019}s box ", "Sam's box"))
+        XCTAssertFalse(ACIComputersClient.eraseNameMatches("sam's box", "Sam's box"))
+        XCTAssertFalse(ACIComputersClient.eraseNameMatches("", ""))
+    }
+}

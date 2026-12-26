@@ -245,7 +245,7 @@ struct ACIComputerScreens: View {
                 guard readsSavedServers else { return }
                 saved = await SSHConnectionsClient().savedServers().map(ACISavedServers.row)
             }
-            .sheet(item: $selected) { ACIConsoleDetailView(computer: $0) }
+            .sheet(item: $selected) { ACIConsoleDetailView(computer: $0, onListChanged: { Task { await load() } }) }
     }
 
     @ViewBuilder
@@ -329,7 +329,7 @@ struct ACIComputerScreens: View {
     }
 
     private func load() async {
-        if case .ready = phase, reloadKey > 0 || attempt > 0 {} else { phase = .loading }
+        if case .ready = phase {} else { phase = .loading }
         do {
             phase = .ready(try await ACIComputersClient.shared.listConsole())
         } catch ACIComputersClient.Failure.notAvailable {

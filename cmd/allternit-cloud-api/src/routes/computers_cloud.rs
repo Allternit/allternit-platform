@@ -18,10 +18,18 @@
 //!   The new one is created before the old one is deleted. 400
 //!   `confirm_required` / `invalid_location`; 409 `same_location`; 503
 //!   `region_unavailable` `{ location }` (old computer untouched).
-//! - `POST /api/v1/computers/:id/rebuild` `{ confirm: true }` → 202 `{ instance }`
-//!   (status `provisioning` while first boot runs); 400 `confirm_required`;
-//!   409 `no_recent_backup` (no Orgo daily backup in the last 48 h; nothing
-//!   was deleted); 503 `region_unavailable` `{ location }`.
+//! - `GET /api/v1/computers/:id/rebuild` → `{ allowed, code, reason,
+//!   lastBackupAt, maxBackupAgeHours, name, unfinished }`: may this computer be
+//!   erased now, else why not (`code` + plain `reason`). Read only.
+//! - `POST /api/v1/computers/:id/rebuild` `{ confirm: true, name }` → 202
+//!   `{ instance }` (status `provisioning` while first boot runs): erase the
+//!   computer and start a fresh one on the same row. There is no way back. A
+//!   person's own session only: API keys, tokens, OAuth apps, agents and
+//!   runtimes are 403 `person_required`. `name` is the console name, exactly
+//!   (400 `name_required` / `name_mismatch`). Nothing was erased on 400, 403,
+//!   404, 409, 501, 503 `backup_check_failed` and 503 `erase_failed`; 503
+//!   `erase_unfinished` = erased, new computer not started, erase again to
+//!   retry; 503 `erase_unknown` = not confirmed yet.
 //!
 //! - `GET /api/v1/computers/:id/backups` → `{ backups: [{ id, createdAt,
 //!   sizeBytes?, kind }], canRestore }` (step 2.6): the finished Orgo daily
@@ -65,7 +73,10 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::services::provisioning::{CloudActionError, SshKeyInput, STARTER_TEMPLATES};
+use crate::routes::sign_requests::{interactive_signer, Fail};
+use crate::services::provisioning::{
+    CloudActionError, SshKeyInput, REBUILD_BACKUP_MAX_AGE_HOURS, STARTER_TEMPLATES,
+};
 use crate::{ApiError, ApiState};
 
 pub fn routes() -> Router<Arc<ApiState>> {
@@ -73,7 +84,10 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/computers/templates", get(list_templates))
         .route("/api/v1/computers/:id/restart", post(restart))
         .route("/api/v1/computers/:id/move", post(move_computer))
-        .route("/api/v1/computers/:id/rebuild", post(rebuild))
+        .route(
+            "/api/v1/computers/:id/rebuild",
+            get(rebuild_check).post(rebuild),
+        )
         .route("/api/v1/computers/:id/backups", get(list_backups))
         .route(
             "/api/v1/computers/:id/backups/restore",
@@ -177,10 +191,81 @@ async fn move_computer(
     )
 }
 
+/// The person signed in to an Allternit app, or the refusal. An API key, a
+/// device or runtime token, an OAuth app's token and anything an agent sends
+/// is 403; no sign-in is 401.
+async fn erasing_person(headers: &HeaderMap) -> Result<String, Response> {
+    let refused = || {
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "person_required",
+                "message": "Only you can erase a computer, signed in to Allternit yourself. Agents, tokens and API keys can't. Nothing was erased.",
+            })),
+        )
+            .into_response()
+    };
+    if super::kernel_relay::machine_marker(headers).is_some() {
+        return Err(refused());
+    }
+    // Tests stand in for a Clerk session with this header; compiled out of
+    // every non-test build (same pattern as connections::session_user).
+    #[cfg(test)]
+    if let Some(id) = headers
+        .get("x-test-session-user")
+        .and_then(|v| v.to_str().ok())
+    {
+        return Ok(id.to_string());
+    }
+    match interactive_signer(headers).await {
+        Ok(person) => Ok(person.id),
+        Err(Fail::Refused(_)) => Err(refused()),
+        Err(Fail::Api(error)) => Err(error.into_response()),
+    }
+}
+
+/// The name the console shows for the caller's cloud computer.
+async fn console_name(state: &ApiState, user_id: &str, id: &str) -> Result<String, ApiError> {
+    super::computers_console::find_machine(&state.db, user_id, None, id)
+        .await?
+        .map(|computer| computer.name)
+        .ok_or_else(|| ApiError::NotFound("computer".to_string()))
+}
+
+async fn rebuild_check(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    let check = match state
+        .provisioning_service
+        .rebuild_check(&id, &user.id)
+        .await
+    {
+        Ok(check) => check,
+        Err(error) => return Ok(action_error_response(&error)),
+    };
+    let refusal = check.refusal.as_ref().map(|error| error.parts().1);
+    let part = |key: &str| refusal.as_ref().map(|body| body[key].clone());
+    Ok(Json(serde_json::json!({
+        "allowed": refusal.is_none(),
+        "code": part("error"),
+        "reason": part("message"),
+        "lastBackupAt": check.last_backup_at.map(|at| at.to_rfc3339()),
+        "maxBackupAgeHours": REBUILD_BACKUP_MAX_AGE_HOURS,
+        "name": console_name(&state, &user.id, &id).await?,
+        "unfinished": check.unfinished,
+    }))
+    .into_response())
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct RebuildRequest {
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 async fn rebuild(
@@ -189,39 +274,61 @@ async fn rebuild(
     Path(id): Path<String>,
     body: Option<Json<RebuildRequest>>,
 ) -> Result<Response, ApiError> {
-    let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    let user_id = match erasing_person(&headers).await {
+        Ok(user_id) => user_id,
+        Err(refused) => return Ok(refused),
+    };
     if let Err(error) = state
         .provisioning_service
-        .console_cloud_row(&id, &user.id)
+        .console_cloud_row(&id, &user_id)
         .await
     {
         return Ok(action_error_response(&error));
     }
-    let confirmed = body.is_some_and(|Json(request)| request.confirm);
-    if !confirmed {
-        return Ok((
+    let request = body.map(|Json(request)| request).unwrap_or_default();
+    let bad_request = |code: &str, message: &str| {
+        (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({
-                "error": "confirm_required",
-                "message": "Rebuild erases this computer's disk. Send {\"confirm\": true}.",
-            })),
+            Json(serde_json::json!({ "error": code, "message": message })),
         )
-            .into_response());
+            .into_response()
+    };
+    if !request.confirm {
+        return Ok(bad_request(
+            "confirm_required",
+            "This can't be undone. Download what you need first. To erase, send {\"confirm\": true} and the computer's name.",
+        ));
     }
-    Ok(
-        match state
-            .provisioning_service
-            .rebuild_cloud(&id, &user.id)
-            .await
-        {
-            Ok(instance) => (
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "instance": instance })),
-            )
-                .into_response(),
-            Err(error) => action_error_response(&error),
-        },
-    )
+    // Apps from before the name check send no name.
+    let Some(name) = request.name else {
+        return Ok(bad_request(
+            "name_required",
+            "Type this computer's name to erase it. If your app doesn't ask for the name, update it. Nothing was erased.",
+        ));
+    };
+    if name != console_name(&state, &user_id, &id).await? {
+        return Ok(bad_request(
+            "name_mismatch",
+            "That isn't this computer's name. Nothing was erased.",
+        ));
+    }
+    // Its own task: a client that hangs up must not stop an erase between the
+    // delete and the create.
+    let service = state.provisioning_service.clone();
+    let erased = tokio::spawn(async move { service.rebuild_cloud(&id, &user_id).await })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "rebuild task failed; reconcile settles the row");
+            Err(CloudActionError::EraseUnknown)
+        });
+    Ok(match erased {
+        Ok(instance) => (
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "instance": instance })),
+        )
+            .into_response(),
+        Err(error) => action_error_response(&error),
+    })
 }
 
 async fn list_backups(
@@ -375,3 +482,7 @@ async fn remove_ssh_key(
         },
     )
 }
+
+#[cfg(test)]
+#[path = "computers_cloud_tests.rs"]
+mod tests;

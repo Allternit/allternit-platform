@@ -6025,6 +6025,8 @@
       ],
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/routes/computers_console.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/computers_cloud.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/provision_orgo.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/computer_machines.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/runtime_pairing.rs",
         "allternit/cmd/allternit-cloud-api/migrations_pg/206_runtime_version_report.sql",
@@ -6041,6 +6043,10 @@
         {
           "on": "2026-11-23",
           "note": "Pairing review: explicit machine IDs override weak identity evidence; ambiguous or generic legacy names do not merge; unavailable unpair routes do not imply a successful removal. Builds and surface verification remain with the train."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Erase a cloud computer (Eoj: ships although there is no way back; Settings only, never Rescue): GET and POST /api/v1/computers/:id/rebuild. A person's own session and the exact console name are required, the row is claimed before the delete, a retry after a failed create deletes nothing, and no readable backup from the last 48 hours means nothing is deleted. Server side only so far; checked against a fake provider, not a real computer."
         }
       ]
     },

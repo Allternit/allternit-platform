@@ -227,7 +227,8 @@ Errors:
 | `POST /api/v1/computers/snippets/:id/run` | `{ computers: [], approvalConfirmed }` (1 to 25 computers; `approvalConfirmed` must be `true`, else 400 `approval_required`) returns `{ runs: [{ computerId, approvalId, changeId, status, error, message }] }`. `status` is `done`, `failed`, `needs_elevation`, `refused`, `asleep`, `offline`, `not_supported` or `not_found`; `error` and `message` are one plain sentence for every status but `done`. Asleep computers are never woken | built (step 2.9) |
 | `POST /api/v1/computers/:id/restart` | No body. `{ instance }`. 409 `{ error: "asleep", status }` when it is not running (never woken), 409 `{ error: "busy", status }` mid-change | built (step 2.4) |
 | `POST /api/v1/computers/:id/move` | `{ location, confirm: true }` returns 202 `{ instance }` (status `provisioning`, same row id). It starts a fresh computer in the new city and erases this one's files: Orgo keeps a computer in the city it was created in, and backups restore only there. The new computer is created first and the old one deleted after, so a refusal changes nothing. 400 `{ error: "confirm_required" }`, 400 `{ error: "invalid_location", locations }`, 409 `{ error: "same_location", location }`, 503 `{ error: "region_unavailable", location }` (old computer kept) | built (step 2.4) |
-| `POST /api/v1/computers/:id/rebuild` | `{ confirm: true }` returns 202 `{ instance }` (status `provisioning` during first boot, same row id). 400 `{ error: "confirm_required" }`. 409 `{ error: "no_recent_backup", latestBackupAt, maxAgeHours: 48 }`: nothing was deleted. 503 `{ error: "region_unavailable", location }`, 503 `{ error: "backup_check_failed" }` | built (step 2.4) |
+| `GET /api/v1/computers/:id/rebuild` | `{ allowed, code, reason, lastBackupAt, maxBackupAgeHours: 48, name, unfinished }`: may this computer be erased now. See [Erase a cloud computer](#erase-a-cloud-computer) | built, not deployed |
+| `POST /api/v1/computers/:id/rebuild` | `{ confirm: true, name }` returns 202 `{ instance }` (status `provisioning` during first boot, same row id). A person's own session only. Errors are listed in [Erase a cloud computer](#erase-a-cloud-computer) | built, not deployed |
 | `GET /api/v1/computers/:id/backups` | `{ backups: [{ id, createdAt, sizeBytes?, kind }], canRestore }`. Finished Orgo daily backups only, newest first. `kind` is `daily` unless Orgo names another. `canRestore` is Orgo's "can be restored now", or null when Orgo does not say. Read only, never wakes the computer. 503 `{ error: "backup_check_failed" }` when Orgo's answer can't be read | built (step 2.6) |
 | `POST /api/v1/computers/:id/backups/restore` | `{ backupId, confirm: true }` returns 202 `{ instance, backupId }`. An in-place restore: same computer, same row id, and what changed since that backup is erased. 400 `{ error: "confirm_required" }`, 400 `{ error: "backup_id_required" }`, 404 `{ error: "backup_not_found" }` (not one of the finished backups), 409 `{ error: "restore_unavailable" }` (Orgo says not now), 409 `{ error: "busy", status }`, 501 `{ error: "not_supported", action: "backup_restore" }` until restores are turned on (below) | built (step 2.6), off by default |
 | `GET /api/v1/computers/templates` | `{ templates: [{ id, name, description? }] }`. An empty list means default Ubuntu only | built (step 2.4) |
@@ -330,7 +331,7 @@ Each computer has its own list of public keys in `computer_ssh_keys` (migration 
 
 - Location is chosen on create: `nyc`, `chi`, `lon` or `syd`. Restart, rebuild and move are built. Resize, grow disk and clone come in step 2.5.
 - Move (Eoj, 2026-11-21): Orgo keeps a computer in the city it was created in, and its backups restore only there, so moving makes a fresh computer in the new city and erases the old one's files. Clients show a hold-to-confirm sheet that says so in plain words ("Its files are erased and it starts fresh in London"). The new computer is created before the old one is deleted. It gets the Orgo name `<base>-<city>` on the same row id, and pairs on first boot. There is no backup gate, because a backup cannot follow it.
-- Rebuild is delete, create and first boot in the same location, size and template. It is held until an Orgo daily backup newer than 48 hours exists, because it destroys the only disk copy. The row id stays the same. The old runtime device is revoked, and the new computer pairs on first boot.
+- Erase (the `rebuild` route) is delete, create and first boot in the same location, size and template. It is held until an Orgo daily backup newer than 48 hours exists. The row id stays the same. The old runtime device is revoked, and the new computer pairs on first boot. See [Erase a cloud computer](#erase-a-cloud-computer).
 - Daily backups are on. Orgo backs up running computers daily and keeps each backup 7 days. The console lists them and restores one in place. It never restores as a new computer: that would make a second, billed computer with no row of ours.
 - Backup restore is off until `ALLTERNIT_ORGO_BACKUP_RESTORE=1` is set on the cloud API. Orgo does not publish the restore request body, so the cloud sends `{ backup_id, in_place: true }`. It accepts only an answer that is an operation on the same computer (`action: "restore"`, its `desktop_id`, or a `poll_url` under it). Any other answer is a 503 and is logged for an operator to check for a stray copy. Turn restores on only after one real in-place restore has been checked.
 - The backup list shape also comes from the docs, because no real answer has been read yet. The cloud reads `backups`, `data` or `items` (or a bare array). Each item needs an `id` and an RFC 3339 or unix time, and counts only when it has no status or a finished one. An answer it can't read is an error, never "no backups". So both rebuild and restore stop with `backup_check_failed` and change nothing.
@@ -338,6 +339,50 @@ Each computer has its own list of public keys in `computer_ssh_keys` (migration 
 - Image is Ubuntu only (`image: 'ubuntu'`). Starter templates ship only if their `setup.sh` passes.
 - Public URLs are out of scope.
 - Resize, grow, clone and region prices are read from one real request before the UI ships (Eoj gate G3).
+
+## Erase a cloud computer
+
+Erase deletes the computer and its files and starts a fresh one on the same row. **There is no way back from inside the app**: Orgo lists backups per computer, so the old ones can't be reached once it is deleted. Clients say "This can't be undone. Download what you need first." before the hold-to-erase button. The button lives in the computer's Settings, never in Rescue.
+
+**Check first.** `GET /api/v1/computers/:id/rebuild` changes nothing, never wakes the computer, and accepts any credential with the `compute` scope, so Gizzi Code can show the status.
+
+| Field | Meaning |
+|---|---|
+| `allowed` | `true` when an erase would run now |
+| `code` | Why not, one of the codes below. Null when allowed |
+| `reason` | The same in one plain sentence. Show it as it is. Null when allowed |
+| `lastBackupAt` | Newest finished backup (ISO 8601). Null when there is none or it was not read |
+| `maxBackupAgeHours` | `48` |
+| `name` | The console name the person must type, exactly |
+| `unfinished` | `true` when an earlier erase deleted the computer but its new one didn't start. Erasing again only starts the new one: nothing more is deleted and no backup is asked for |
+
+**Erase.** `POST /api/v1/computers/:id/rebuild` with `{ confirm: true, name }`. Only a person's own signed-in session may call it. API keys, device and runtime tokens, OAuth app tokens and requests with an agent, run or runtime header are refused. The call can take a minute. It runs to the end even if the client disconnects, so after a lost connection read the `GET` again instead of guessing.
+
+| Status | `error` | State of the computer |
+|---|---|---|
+| 202 | | Erased. The new computer is starting |
+| 400 | `confirm_required`, `name_required`, `name_mismatch` | Nothing was erased. The name is case-sensitive. Apps from before the name check get `name_required` |
+| 401 | | Not signed in. Nothing was erased |
+| 403 | `person_required` | Nothing was erased |
+| 404 | `not_a_cloud_computer` | Not yours, not a cloud computer, or it doesn't exist. The answer is the same for all three |
+| 409 | `no_recent_backup` (`latestBackupAt`, `maxAgeHours`) | Nothing was erased |
+| 409 | `busy` (`status`) | Nothing was erased. Also the answer for a computer in `error` or `suspended` |
+| 409 | `erase_running` | Another erase of this computer is running. This call did nothing |
+| 501 | `not_supported` | Free and standby computers. Nothing was erased |
+| 503 | `backup_check_failed` | The backups couldn't be read. Nothing was erased |
+| 503 | `erase_failed` | Orgo refused the delete. The computer is still there with its files |
+| 503 | `erase_unfinished` (`reason`: `region_unavailable`, `create_failed` or `no_capacity`; `location`) | Erased, and the new computer didn't start. The row is in `error`. Erase again to finish |
+| 503 | `erase_unknown` | The delete was sent but couldn't be confirmed. The files may be gone. The `GET` says `erase_running` until it is settled |
+| 503 | `unavailable` | Our own database or server didn't answer. Read the `GET` again to see the state |
+
+The `GET` uses the same codes for `code`: `no_recent_backup`, `busy`, `erase_running`, `not_supported` and `backup_check_failed`.
+
+**How it stays safe.**
+
+- The row is claimed in one guarded update before the delete (status `provisioning`, with the phase in `error_message`), so of two calls only one deletes.
+- The new computer is created only after Orgo no longer lists the old one. A create under a name still in use would adopt the old computer with its files.
+- Reconcile leaves a claimed row alone. After 15 minutes without progress (the server restarted mid-erase) it settles the row from what Orgo has: the old computer is kept, or the erase is marked unfinished.
+- On a plan computer the waiting-computer sweep may replace an unfinished erase first. The new computer then has a new row id and the default city, and the old id answers 404. Clients reload the list on 404.
 
 ## Whole-disk files
 
