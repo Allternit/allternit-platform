@@ -84,6 +84,9 @@ internal val RunNode.agents: List<Pair<RunNode, Int>>
 internal val RunNode.stoppable: List<RunNode>
     get() = children.flatMap { if (it.isControllable && it.status.isLive && it.taskId != null) listOf(it) else it.stoppable }
 
+/** This agent or one under it is still at work. */
+private val RunNode.hasLive: Boolean get() = status.isLive || children.any { it.hasLive }
+
 /** Wall time of the whole hand-off; null when no agent reports a start. */
 internal fun RunNode.runElapsedMs(now: Long): Long? {
     val started = agents.map { it.first }.filter { it.startedAt != null }
@@ -108,7 +111,7 @@ internal val RunNode.latestMessage: AgentMessageLine?
         fun display(who: String): String {
             val last = who.substringAfterLast('/')
             if (last.lowercase() in setOf("root", "main", "parent", "lead")) return name
-            return all.firstOrNull { it.id == who || it.taskId == who || it.path == who || (it.slug != null && it.slug == SubagentNames.slug(last)) }?.name ?: who
+            return all.firstOrNull { it.id == who || it.taskId == who || it.childSessionId == who || it.path == who || (it.slug != null && it.slug == SubagentNames.slug(last)) }?.name ?: who
         }
         fun newest(lines: List<AgentMessageLine>) = lines.reduceOrNull { best, line -> if ((line.at ?: 0.0) >= (best.at ?: 0.0)) line else best }
 
@@ -149,7 +152,9 @@ internal fun AgentRunPill(steps: List<ToolCallRecord>, sessionId: String?, strea
     val c = AllternitTheme.colors
     val reduced = rememberReducedMotion()
     val state = remember(sessionId, backend) { SessionTasksState(sessionId, backend) }
-    LaunchedEffect(state) { state.poll() }
+    // A chat can hold many finished pills: one stops asking once its reply ended and no agent runs, and a Resume starts it again.
+    val live = RunTreeBuilder.subagents(state.tasks).any { RunTreeBuilder.node(it).hasLive }
+    LaunchedEffect(state, streaming, live) { state.poll { !streaming && RunTreeBuilder.subagents(state.tasks).none { RunTreeBuilder.node(it).hasLive } } }
     // What the person chose; null = open by itself while the reply runs, folded once it ends.
     var chosen by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val open = chosen ?: streaming
@@ -178,8 +183,9 @@ private fun ClosedPill(root: RunNode, onOpen: () -> Unit) {
     val faces = nodes.take(if (nodes.size == 4) 4 else 3)
     val (label, status) = summary(nodes)
     Row(
-        Modifier.height(52.dp).clickable(role = Role.Button, onClick = onOpen).padding(start = 9.dp, end = 16.dp)
-            .clearAndSetSemantics { contentDescription = "Show ${count(nodes.size)}, $label" }.testTag("agentPill"),
+        // The tag goes first: clearing the semantics below would drop it.
+        Modifier.testTag("agentPill").height(52.dp).clickable(role = Role.Button, onClick = onOpen).padding(start = 9.dp, end = 16.dp)
+            .clearAndSetSemantics { contentDescription = "Show ${count(nodes.size)}, $label" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) { faces.forEach { PillFace(it, 32.dp) } }

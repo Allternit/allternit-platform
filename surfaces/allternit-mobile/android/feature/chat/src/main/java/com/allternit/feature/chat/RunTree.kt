@@ -103,6 +103,8 @@ data class RunNode(
     val output: String? = null,
     /** The newest line between this agent and another, when the runtime reports one. */
     val lastMessage: AgentMessageLine? = null,
+    /** The agent's own session; the runtime names an unnamed agent by it. */
+    val childSessionId: String? = null,
     val children: List<RunNode> = emptyList(),
 ) {
     val descendantCount: Int get() = children.sumOf { 1 + it.descendantCount }
@@ -201,7 +203,8 @@ internal object RunTreeBuilder {
         status = t.runStatus, task = t.description, cost = t.cost, tokens = t.tokens,
         startedAt = if (t.created > 0) t.created.toLong() else null, finishedAt = t.finished?.toLong(), error = t.error,
         taskId = t.id, path = t.path ?: t.name, runs = t.runs, isControllable = t.isControllable,
-        modelId = t.model, output = t.output, lastMessage = t.lastMessage, children = subagents(t.children).map(::node),
+        modelId = t.model, output = t.output, lastMessage = t.lastMessage, childSessionId = t.childSessionId,
+        children = subagents(t.children).map(::node),
     )
 
     private fun norm(s: String) = s.trim().lowercase().split(Regex("\\s+")).joinToString(" ")
@@ -308,10 +311,11 @@ internal class SessionTasksState(private val sessionId: String?, private val bac
         loaded = true
     }
 
-    /** Every 2 s while an agent runs, else every 15 s. Runs until cancelled. */
-    suspend fun poll() {
+    /** Every 2 s while an agent runs, else every 15 s. Runs until cancelled, or until [done] once the list was read. */
+    suspend fun poll(done: () -> Boolean = { false }) {
         while (true) {
             refresh()
+            if (loadError == null && done()) return
             delay(if (tasks.any { it.isLive || it.children.any { ch -> ch.isLive } }) 2_000 else 15_000)
         }
     }
