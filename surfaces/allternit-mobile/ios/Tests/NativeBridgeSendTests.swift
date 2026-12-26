@@ -251,7 +251,8 @@ final class NativeBridgeSendTests: XCTestCase {
         XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["subkind": "messages_access"]))
         XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["approveInline": false]))
         XCTAssertFalse(NotificationActions.approveAllowed(category: NotificationCategoryID.textHold, data: [:]))
-        XCTAssertTrue(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["subkind": "email_draft"]))
+        XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["kind": "approval"]))
+        XCTAssertTrue(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["kind": "approval", "approveInline": true]))
         let textHold = NotificationCategories.all().first { $0.identifier == NotificationCategoryID.textHold }
         XCTAssertEqual(textHold?.actions.map(\.identifier), [NotificationActionID.review.rawValue, NotificationActionID.deny.rawValue])
     }

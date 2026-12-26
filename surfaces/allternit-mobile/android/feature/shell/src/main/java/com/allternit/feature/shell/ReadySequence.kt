@@ -191,7 +191,7 @@ internal class ReadySequenceModel(
         val current = item ?: return
         if (busy || current.approveInline == false) return
         when (current.answerKind) {
-            ReadyAnswerKind.Approve -> perform(current) { approve(current.id, current.contentHash) }
+            ReadyAnswerKind.Approve -> if (current.approvesInline) perform(current) { approve(current.id, current.contentHash) }
             ReadyAnswerKind.Resolve -> {
                 val kernel = current.kernel ?: return
                 perform(current) { ApproveOutcome(resolve(kernel.requestId, true)) }
@@ -572,7 +572,7 @@ private fun ReadyCard(item: InboxItem, model: ReadySequenceModel, backend: ChatB
                         ReadyQuietButton("Deny", !model.busy && !authing, "readyDeny") { scope.launch { model.denyCurrent() } }
                     }
                 ReadyAnswerKind.Approve ->
-                    if (item.canApprove && inline) {
+                    if (item.approvesInline) {
                         ReadyPrimaryButton(
                             if (item.primaryAction == "approve" && item.primaryLabel.isNotBlank()) item.primaryLabel else "Approve",
                             !model.busy, "readyAnswer",

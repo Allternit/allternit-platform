@@ -52,12 +52,31 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     let kernel: ReadyKernel?
     /// The answer card (envelope v1 with `actions`); an unreadable card is nil, never a lost row.
     let card: LossyAnswerCard?
-    /// false = Answer must not approve from the sequence (open the item instead).
+    /// true = a row, card or notification may offer Approve. Missing means no
+    /// (docs/contracts/CONTRACT-need-you.md section 1); read `approvesInline`.
     let approveInline: Bool?
+    /// The item's whole text and recipient, as the owner approves them.
+    let full: Full?
+    /// The `review` key of a text, call or email. nil: the item has no such key.
+    let review: ReviewSlot?
+    /// Why there is no review; shown as the computer wrote it.
+    let reviewUnavailable: HeldSendReview.Unavailable?
     /// Text holds: the hash the review sheet shows and sends back with Send.
     let payloadHash: String?
     /// Text holds: the hold's deadline (ISO 8601).
     let expiresAt: String?
+
+    struct Full: Decodable, Equatable, Sendable {
+        let to: String?
+        let toName: String?
+        let text: String?
+    }
+
+    /// Tells `"review": null` (deny only) apart from no `review` key at all.
+    struct ReviewSlot: Decodable, Equatable, Sendable {
+        /// nil: the whole message is not on file, or not readable here.
+        let review: HeldSendReview.Review?
+    }
 
     struct ReadyKernel: Decodable, Equatable, Sendable {
         let requestId: String
@@ -123,10 +142,50 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     var isDeviceWrite: Bool { subkind == "device_write" }
     /// An outside app asking for Messages access: answered on this iPhone's own screen.
     var isMessagesAccess: Bool { subkind == "messages_access" || kind == "messages_access" }
-    /// Never approved from a row, a notification, a widget or Siri.
-    var needsReviewScreen: Bool { isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess }
+    /// An email with no `review` key comes from an older computer that keeps only a preview.
+    private var isEmailWithoutReview: Bool { kind == "email_draft" && review == nil }
+    /// There is nothing whole to read, so Deny is the only answer.
+    var isDenyOnly: Bool {
+        review.map { $0.review == nil } ?? isEmailWithoutReview || (actions.contains("deny") && !canApprove)
+    }
+    var denyOnlyReason: String {
+        if let message = reviewUnavailable?.message, !message.isEmpty { return message }
+        return isEmailWithoutReview
+            ? "This computer can't show the whole email. Update Allternit on it to read and approve emails here."
+            : "The whole message can't be shown here, so it can't be approved. Deny it and ask the bot to send it again."
+    }
+    /// The only rule for Approve on a row, card, notification, widget or Siri.
+    var approvesInline: Bool {
+        approveInline == true && canApprove && review == nil
+            && !isPhoneAction && !isTextSend && !isDeviceWrite && !isMessagesAccess && !isDenyOnly
+    }
+    /// Answered on a review screen, never from a row, a notification, a widget or Siri.
+    /// A ready draft is answered on its own card, which shows all of it.
+    var needsReviewScreen: Bool {
+        isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess || review != nil || isDenyOnly
+            || (kind != "ready_action" && primary.action == "approve" && canApprove && !approvesInline)
+    }
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }
+}
+
+extension KeyedDecodingContainer {
+    /// Picked by `InboxItem`'s decoding for its `review`: a null or unreadable
+    /// review is still a review item, one that can only be denied.
+    func decodeIfPresent(_ type: InboxItem.ReviewSlot.Type, forKey key: Key) throws -> InboxItem.ReviewSlot? {
+        guard contains(key) else { return nil }
+        return InboxItem.ReviewSlot(review: try? decodeIfPresent(HeldSendReview.Review.self, forKey: key))
+    }
+
+    func decodeIfPresent(_ type: InboxItem.Full.Type, forKey key: Key) throws -> InboxItem.Full? {
+        guard contains(key) else { return nil }
+        return try? decode(InboxItem.Full.self, forKey: key)
+    }
+
+    func decodeIfPresent(_ type: HeldSendReview.Unavailable.Type, forKey key: Key) throws -> HeldSendReview.Unavailable? {
+        guard contains(key) else { return nil }
+        return try? decode(HeldSendReview.Unavailable.self, forKey: key)
+    }
 }
 
 /// How a Ready item is answered (`readyAnswer` of Ready v2).
@@ -453,9 +512,32 @@ final class InboxClient: @unchecked Sendable {
         await InboxStore.shared.noteReceipt(requestId: requestId)
     }
 
-    func approve(_ id: String) async throws { try await act(id, "approve") }
-    /// Approve from the open item (the Review pane): `surface: "app"` and the
-    /// hash it showed, so a hold that changed meanwhile answers 409.
+    /// Approve on a row the computer marked `approveInline`, pinned by the hash
+    /// of what it showed.
+    func approveInline(_ item: InboxItem) async throws {
+        guard item.approvesInline else { throw SendRefusal.reviewRequired }
+        try await approveReviewed(item.id, contentHash: item.contentHash)
+    }
+
+    /// Approve on a full review screen (docs/contracts/CONTRACT-need-you.md
+    /// section 3): `surface: "ios_sheet"` and the `contentHash` it showed.
+    /// A refusal the screen can explain is thrown as `SendRefusal`.
+    func approveFromReview(_ id: String, contentHash: String?) async throws {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        var request = try await client.authorizedRequest(path: "inbox/\(escaped)/approve", method: "POST")
+        var body = ["decision": "approve", "surface": "ios_sheet"]
+        if let contentHash, !contentHash.isEmpty { body["contentHash"] = contentHash }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let refusal = SendRefusal(rawValue: (APIErrorBody.parse(data).code ?? "").lowercased()) {
+            throw refusal
+        }
+        try client.validate(response, data: data)
+    }
+
+    /// Approve on a Ready card: `surface: "app"` and the hash the card showed,
+    /// so a draft that changed meanwhile answers 409.
     /// Returns the response's `result.answerLine` (a ready card's answer line), if any.
     @discardableResult
     func approveReviewed(_ id: String, contentHash: String?) async throws -> String? {
@@ -489,7 +571,7 @@ final class InboxClient: @unchecked Sendable {
         }
     }
 
-    /// Don't Send on the text review sheet. Deny works from any surface.
+    /// Don't send on the text review sheet. Deny works from any surface.
     func denyTextSend(_ id: String) async throws {
         try await act(id, "approve", body: ["decision": "deny", "surface": "ios_sheet"])
     }

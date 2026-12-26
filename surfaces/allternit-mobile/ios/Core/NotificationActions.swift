@@ -238,8 +238,9 @@ enum NotificationActions {
 
     /// Approve from a notification is refused for review-only items: text
     /// holds (`subkind: "text_send"`), Messages access requests, any push in
-    /// the TEXT_HOLD category or marked `approveInline: false`, even when the
-    /// server sent them under a category with an Approve button. Pure, tested.
+    /// the TEXT_HOLD category and any push not marked `approveInline: true`
+    /// (missing means no), even when the server sent them under a category
+    /// with an Approve button. Pure, tested.
     static func approveAllowed(category: String, data: [String: Any]) -> Bool {
         if category == NotificationCategoryID.textHold { return false }
         let subkind = data["subkind"] as? String
@@ -247,8 +248,7 @@ enum NotificationActions {
         if subkind == "text_send" || subkind == "messages_access" || kind == "text_send" || kind == "messages_access" {
             return false
         }
-        if let inline = data["approveInline"] as? Bool, !inline { return false }
-        return true
+        return data["approveInline"] as? Bool == true
     }
 
     // MARK: Agent browser buttons (ACI_APPROVAL / ACI_HUMAN)

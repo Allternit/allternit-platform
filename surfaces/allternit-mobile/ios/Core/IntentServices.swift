@@ -196,8 +196,8 @@ final class IntentServices: IntentServicing, @unchecked Sendable {
         ApprovalInfo(id: i.id, kind: i.kind, botId: i.botId, botName: i.botName, summary: i.summary,
                      fullText: i.text ?? i.summary, recipient: i.person, contentHash: i.contentHash,
                      sessionId: i.threadId, isPeerHeld: i.isPeerHeld,
-                     // A phone hold is Review only: Siri says "Open Allternit to read the whole item".
-                     canApprove: i.canApprove && !i.isPhoneAction, at: i.at)
+                     // Review items: Siri says "Open Allternit to read the whole item".
+                     canApprove: i.approvesInline, at: i.at)
     }
 
     func listApprovals() async throws -> ApprovalList {

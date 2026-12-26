@@ -24,6 +24,13 @@ struct AgentActivityDetailView: View {
     @State private var isDeciding = false
     @State private var actionError: String? = nil
 
+    /// The email this thread holds, read from the Needs you list.
+    private enum HeldEmail: Equatable {
+        case loading, ready(HeldSendReview), gone, failed(String)
+    }
+    @State private var held: HeldEmail = .loading
+    private var emailId: String? { AgentActivityClient.heldEmailId(threadId: thread.threadId) }
+
     private var threadState: AgentActivityThreadState {
         store.state(for: thread.threadId)
     }
@@ -53,6 +60,7 @@ struct AgentActivityDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             store.markViewed(thread.threadId)
+            await loadHeld()
             await loadMessages()
         }
     }
@@ -132,19 +140,40 @@ struct AgentActivityDetailView: View {
     /// heuristic that surfaces this card has no structured "what's being
     /// asked" payload to show (see `AgentActivityStore`'s derivation doc
     /// comment), so the card points at the message history above instead of
-    /// fabricating a summary.
+    /// fabricating a summary. A thread that holds an email is different: the
+    /// card shows the whole email, and Approve sends the hash of what it showed.
     private var reviewCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("REVIEW REQUESTED")
                 .font(.caption2)
                 .fontWeight(.bold)
                 .foregroundColor(Theme.statusWarning)
-            Text("Recent ledger activity on this thread includes a review request with no matching decision yet.")
-                .font(.caption)
-                .foregroundColor(Color("TextPrimary"))
-            HStack(spacing: 10) {
-                reviewButton(label: "Approve", color: Theme.statusSuccess) { decide(approve: true) }
-                reviewButton(label: "Reject", color: .red) { decide(approve: false) }
+            if emailId == nil {
+                Text("Recent ledger activity on this thread includes a review request with no matching decision yet.")
+                    .font(.caption)
+                    .foregroundColor(Color("TextPrimary"))
+                decisionButtons(canApprove: true)
+            } else {
+                switch held {
+                case .loading:
+                    reviewLine("Loading the full email…")
+                    decisionButtons(canApprove: false)
+                case .gone:
+                    reviewLine("This email is no longer waiting for you.")
+                case .failed(let message):
+                    reviewLine("\(message) Approve turns on when you can read all of it.")
+                    Button { held = .loading; Task { await loadHeld() } } label: { Text("Try again").frame(minHeight: 44) }
+                        .font(.footnote.weight(.semibold))
+                    decisionButtons(canApprove: false)
+                case .ready(let item):
+                    if let review = item.review {
+                        SendReviewBody(review: review)
+                        decisionButtons(canApprove: item.approvableHash != nil)
+                    } else {
+                        reviewLine(item.reviewUnavailable?.message ?? "The whole email isn't on file, so it can only be rejected.")
+                        reviewButton(label: "Reject", color: .red) { decide(approve: false) }
+                    }
+                }
             }
         }
         .padding(12)
@@ -157,6 +186,31 @@ struct AgentActivityDetailView: View {
         .disabled(isDeciding)
     }
 
+    private func reviewLine(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundColor(Color("TextPrimary"))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func decisionButtons(canApprove: Bool) -> some View {
+        HStack(spacing: 10) {
+            reviewButton(label: "Approve", color: Theme.statusSuccess) { decide(approve: true) }
+                .disabled(!canApprove)
+                .opacity(canApprove ? 1 : 0.4)
+            reviewButton(label: "Reject", color: .red) { decide(approve: false) }
+        }
+    }
+
+    private func loadHeld() async {
+        guard let emailId else { return }
+        do {
+            held = try await store.heldReview(itemId: emailId).map(HeldEmail.ready) ?? .gone
+        } catch {
+            held = .failed(FriendlyErrorMessage.from(error))
+        }
+    }
+
     private func reviewButton(label: String, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: {
             Haptics.light()
@@ -166,7 +220,7 @@ struct AgentActivityDetailView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(color)
                 .frame(maxWidth: .infinity)
-                .frame(height: 34)
+                .frame(height: 44)
                 .background(Color("BgPanel"))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSM))
                 .overlay(
@@ -309,15 +363,69 @@ struct AgentActivityDetailView: View {
     }
 
     private func decide(approve: Bool) {
+        var reviewedHash: String? = nil
+        if approve, emailId != nil {
+            guard case .ready(let item) = held, let hash = item.approvableHash else { return }
+            reviewedHash = hash
+        }
         isDeciding = true
+        actionError = nil
         Task {
             do {
-                try await store.decide(threadId: thread.threadId, approve: approve)
+                try await store.decide(threadId: thread.threadId, approve: approve, reviewedHash: reviewedHash)
+                await loadHeld()
                 await loadMessages()
+            } catch let refusal as SendRefusal {
+                // Nothing was sent. Show what is waiting now; the person decides again.
+                actionError = refusal.localizedDescription
+                await loadHeld()
             } catch {
                 actionError = "Couldn't record the decision: \(error.localizedDescription)"
             }
             isDeciding = false
+        }
+    }
+}
+
+/// Everything the person approves, never cut: every recipient, the whole body,
+/// the HTML as source text (no scripts, nothing remote), and each file by name.
+struct SendReviewBody: View {
+    let review: HeldSendReview.Review
+
+    private static let roles = [("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let from = review.from { part("From", from.line) }
+            ForEach(Self.roles, id: \.0) { role, label in
+                let people = review.recipients.filter { $0.role == role }
+                if !people.isEmpty { part(label, people.map(\.line).joined(separator: "\n")) }
+            }
+            // A role this app doesn't know is still a recipient.
+            let others = review.recipients.filter { person in !Self.roles.contains { $0.0 == person.role } }
+            if !others.isEmpty { part("Also to", others.map(\.line).joined(separator: "\n")) }
+            if let subject = review.subject { part("Subject", subject.isEmpty ? "(no subject)" : subject) }
+            if let purpose = review.purpose, !purpose.isEmpty { part("Why", purpose) }
+            if !review.body.isEmpty, review.body != review.bodyHtml {
+                part(review.kind == "call" ? "What it will say" : "Message", review.body)
+            }
+            if let html = review.bodyHtml, !html.isEmpty { part("What most mail apps show, as source", html, mono: true) }
+            if !review.attachments.isEmpty {
+                part("Attachments", review.attachments.map(\.line).joined(separator: "\n"))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("send-review")
+    }
+
+    private func part(_ label: String, _ value: String, mono: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption.weight(.medium)).foregroundColor(Color("TextSecondary"))
+            Text(verbatim: value)
+                .font(mono ? .system(size: 12, design: .monospaced) : .system(size: 14))
+                .foregroundColor(Color("TextPrimary"))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
