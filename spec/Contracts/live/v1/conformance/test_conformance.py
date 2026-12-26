@@ -55,7 +55,7 @@ INVALID = sorted(glob.glob(os.path.join(EXAMPLES, "invalid-*.json")))
 
 def test_schema_is_valid_2020_12():
     Draft202012Validator.check_schema(SCHEMA)
-    assert SCHEMA["$id"] == "https://schemas.allternit.com/live/1.1.0/LiveRun.schema.json"
+    assert SCHEMA["$id"] == "https://schemas.allternit.com/live/1.2.0/LiveRun.schema.json"
 
 
 def test_required_examples_exist():
@@ -70,7 +70,7 @@ def test_required_examples_exist():
     assert len(INVALID) >= 2
     # one valid example per command
     commands = {load(p)["command"] for p in VALID if def_for(os.path.basename(p)) == "LiveRunCommand"}
-    assert commands == {"start", "steer", "stop", "set_display", "answer", "result_action"}
+    assert commands == {"start", "steer", "stop", "set_display", "answer", "result_action", "human"}
 
 
 @pytest.mark.parametrize("path", VALID, ids=os.path.basename)

@@ -1,10 +1,10 @@
-# Allternit Live run contract `live_run.v1` (1.1.0)
+# Allternit Live run contract `live_run.v1` (1.2.0)
 
 One envelope per Live run, read by every surface (Desktop Island and cursors, web, phone layout, PWA, iOS, Android, Gizzi). The human contract, with field sources and privacy rules, is `handoffs/allternit-live-2026-12-19/CONTRACT.md`.
 
 ```
 LiveRun.schema.json       JSON Schema 2020-12. Root = LiveRun; $defs also hold LiveRunChanged (event),
-                          LiveRunCommand (start, steer, stop, set_display, answer, result_action) and LiveRunRelay (phone push)
+                          LiveRunCommand (start, steer, stop, set_display, answer, result_action, human) and LiveRunRelay (phone push)
 examples/valid-*.json     command-* = LiveRunCommand, event-* = LiveRunChanged, relay* = LiveRunRelay, else LiveRun
 examples/invalid-*.json   same naming; each must fail
 conformance/              pytest suite over the examples
