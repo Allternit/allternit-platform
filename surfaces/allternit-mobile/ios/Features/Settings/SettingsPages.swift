@@ -1474,7 +1474,7 @@ struct VaultRuleMenu: View {
     let onError: (String?) -> Void
     let onSaved: () -> Void
     @State private var busy = false
-    /// A looser rule for a key, waiting for the person to read the warning.
+    /// A looser rule, waiting for the person to read the warning.
     @State private var asking: VaultRule? = nil
 
     var body: some View {

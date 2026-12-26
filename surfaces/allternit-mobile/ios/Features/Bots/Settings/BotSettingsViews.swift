@@ -84,6 +84,7 @@ private struct BotSettingsRowLabel: View {
     let title: String
     var icon: String? = nil
     var sub: String? = nil
+    var subLines = 2
     var value: String? = nil
     var chevron = true
 
@@ -93,7 +94,7 @@ private struct BotSettingsRowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
                 if let sub, !sub.isEmpty {
-                    Text(sub).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                    Text(sub).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(subLines)
                 }
             }
             Spacer(minLength: 8)
@@ -728,7 +729,7 @@ struct BotCanUsePage: View {
         } else if let mine = item.botList.first(where: { $0.botId == bot.id }) {
             HStack(spacing: 8) {
                 BotSettingsRowLabel(title: item.title, icon: item.isKey ? "key" : "globe",
-                                    sub: mine.note ?? item.username ?? item.hint, chevron: false)
+                                    sub: mine.note ?? item.username ?? item.hint, subLines: 3, chevron: false)
                 VaultRuleMenu(item: item, bot: mine, onError: { error = $0 }, onSaved: { Task { await reload() } })
             }
         }
