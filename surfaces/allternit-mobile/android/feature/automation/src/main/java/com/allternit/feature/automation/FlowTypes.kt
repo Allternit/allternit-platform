@@ -114,9 +114,9 @@ data class FlowRun(
         fun parse(o: JsonObject): FlowRun? {
             val id = o.str("id") ?: return null
             return FlowRun(
-            id, o.str("automationId").orEmpty(), o.str("automationName").orEmpty(), o.str("state") ?: "queued", o.bool("test") == true,
-            o.str("createdAt"), o.str("startedAt"), o.str("endedAt"), hold(o.child("needsYou")), hold(o.child("waiting")), o.child("error").str("message"),
-            o.child("definition")?.let { FlowDef(it) }, if (o["steps"] is JsonArray) o.list("steps").mapNotNull { FlowStepState.parse(it) } else null,
+                id, o.str("automationId").orEmpty(), o.str("automationName").orEmpty(), o.str("state") ?: "queued", o.bool("test") == true,
+                o.str("createdAt"), o.str("startedAt"), o.str("endedAt"), hold(o.child("needsYou")), hold(o.child("waiting")), o.child("error").str("message"),
+                o.child("definition")?.let { FlowDef(it) }, if (o["steps"] is JsonArray) o.list("steps").mapNotNull { FlowStepState.parse(it) } else null,
             )
         }
     }
@@ -243,6 +243,8 @@ internal val ALLTERNIT_EVENTS = listOf(
     "bot.run_completed" to "A bot finishes", "task.failed" to "A task doesn't work", "computer.offline" to "A computer goes offline",
     "spend.alert" to "A spending alert", "reminder.due" to "A reminder is due",
 )
+/** Nothing on the computer reports these yet (contract, open points), so they are named where a task has one but never offered. */
+internal val SILENT_EVENTS = setOf("spend.alert", "computer.offline")
 internal val IPHONE_EVENTS = listOf(
     "alarm_stopped" to "My alarm stops", "arrived" to "I arrive", "left" to "I leave", "focus_on" to "A Focus turns on",
     "message_received" to "I get a message", "app_opened" to "I open an app", "nfc_tag" to "I tap an NFC tag",

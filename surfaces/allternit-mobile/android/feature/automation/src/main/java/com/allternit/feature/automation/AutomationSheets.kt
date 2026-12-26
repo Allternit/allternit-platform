@@ -74,6 +74,8 @@ internal fun AutomationWizardSheet(store: AutomationStore, kind: TaskType?, slot
                 TaskType.Loop -> store.api.createLoop(n, p, bot?.ifEmpty { null }, rule.cron, gid)
                 TaskType.Heartbeat -> store.api.createHeartbeat(n, p, rule.cron, bot?.ifEmpty { null })
                 TaskType.Goal -> store.api.createGoal(n, instruction.trim().ifEmpty { null }, priority, bot?.ifEmpty { null }, target.trim().ifEmpty { null })
+                // Tasks and workflows have their own editor (FlowEditor.kt).
+                TaskType.Flow -> return@launch
             }
             val err = store.create(result)
             saving = false
@@ -92,7 +94,7 @@ internal fun AutomationWizardSheet(store: AutomationStore, kind: TaskType?, slot
                 listOf(
                     TaskType.Routine to "A bot does a task on a schedule.",
                     TaskType.Loop to "A bot works on something again and again.",
-                    TaskType.Goal to "An outcome to track, with routines that serve it.",
+                    TaskType.Goal to "An outcome to track, with tasks that serve it.",
                     TaskType.Heartbeat to "A check your computer runs on a schedule.",
                 ).forEach { (t, line) ->
                     Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("automationKind${t.name}").clickable(role = Role.Button) { picked = t }.padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -107,7 +109,7 @@ internal fun AutomationWizardSheet(store: AutomationStore, kind: TaskType?, slot
                     PillRow(PRIORITIES, priority, { it.replaceFirstChar { c -> c.uppercase() } }, { "automationPriority_$it" }, Modifier.padding(horizontal = 16.dp)) { priority = it }
                     LibraryField("Target date (optional)", target, "2027-01-31", "automationTarget") { target = it }
                 } else {
-                    if (store.bots.isEmpty() && needsBot) Text("Create a bot first. A routine runs as a turn in a bot's chat.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp).testTag("automationNoBots"))
+                    if (store.bots.isEmpty() && needsBot) Text("Create a bot first. A task runs as a turn in a bot's chat.", color = c.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp).testTag("automationNoBots"))
                     val choices = if (needsBot) store.bots else listOf(NO_BOT) + store.bots
                     if (choices.isNotEmpty()) {
                         Text("Run by", color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))

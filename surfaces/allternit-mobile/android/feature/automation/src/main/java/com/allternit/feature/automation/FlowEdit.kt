@@ -270,6 +270,33 @@ internal object FlowEdit {
         put("steps", JsonArray(listOf(blank("bot", "do", emptyList()).with("title" to js("Do it"), "botId" to js(botId), "instructions" to js(words)))))
     })
 
+    private val ROUTINE_FIELDS = setOf("id", "kind", "title", "after", "botId", "instructions")
+    private val FRESH_LIMITS: JsonElement = buildJsonObject { put("maxRunsPerDay", 20); put("maxStepsPerRun", 100) }
+    private fun isEmpty(v: JsonElement?): Boolean = when (v) { null, is kotlinx.serialization.json.JsonNull -> true; is JsonArray -> v.isEmpty(); is JsonObject -> v.isEmpty(); is JsonPrimitive -> v.content.isBlank() }
+
+    /**
+     * An older one-step task became a record: my edits over what the server made of it. The first step keeps every field
+     * the server gave it that this app does not show.
+     */
+    fun overMoved(moved: FlowDef, mine: FlowDef): FlowDef {
+        val was = moved.steps.firstOrNull()?.without("after")?.without("id") ?: JsonObject(emptyMap())
+        val steps = mine.steps.mapIndexed { i, s -> if (i == 0 && s.str("kind") == was.str("kind")) JsonObject(was + s) else s }
+        val kept = listOf("name", "start", "enabled", "brain").mapNotNull { k -> mine.json[k]?.let { k to it } }.toTypedArray()
+        return moved.with(*kept).withSteps(steps)
+    }
+
+    /** Ids that come after [id], so a step can't be made to follow itself. */
+    fun followers(steps: List<JsonObject>, id: String): Set<String> = steps.map { it.sid }.filter { id in ancestors(steps, it) }.toSet()
+
+    /** Makes a step follow [others]. A Yes or No side goes when its question is no longer right before the step. */
+    fun follow(steps: List<JsonObject>, id: String, others: List<String>): List<JsonObject> = steps.map { s ->
+        if (s.sid != id) return@map s
+        val n = s.with("after" to ids(others))
+        if (n.child("branch").str("of").let { it != null && it !in others }) n.without("branch") else n
+    }
+
+    fun change(steps: List<JsonObject>, id: String, f: (JsonObject) -> JsonObject): List<JsonObject> = steps.map { if (it.sid == id) f(it) else it }
+
     fun timeStart(type: String, expression: String, zone: String): JsonObject = buildJsonObject {
         put("kind", "time"); putJsonObject("schedule") { put("type", type); put("expression", expression); put("timezone", zone) }
     }
@@ -277,7 +304,10 @@ internal object FlowEdit {
     /** Contract section 8: one bot step on a time (or by hand), and a computer to hold it, stays with the older kind of record. */
     fun staysRoutine(d: FlowDef): Boolean {
         val s = d.steps.singleOrNull() ?: return false
-        if (s.str("kind") != "bot" || s.str("brain") != null || d.brain != null || s.str("workdir") != null || s.words("outputFields").isNotEmpty()) return false
+        if (s.str("kind") != "bot" || d.brain != null) return false
+        // A routine has no place for anything else, so a task that says more is never squeezed into one.
+        if (s.any { (k, v) -> k !in ROUTINE_FIELDS && !isEmpty(v) }) return false
+        if (!isEmpty(d.json["inputs"]) || (d.json["limits"]?.let { it != FRESH_LIMITS } ?: false)) return false
         return d.start.str("kind") == "time" && d.start.child("schedule").str("type") == "cron"
     }
 }

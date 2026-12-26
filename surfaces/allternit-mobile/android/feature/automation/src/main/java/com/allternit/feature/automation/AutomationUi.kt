@@ -164,9 +164,10 @@ internal fun InfoRow(label: String, value: String, valueColor: Color? = null) {
 internal fun stateColor(state: String): Color {
     val c = AllternitTheme.colors
     return when (state) {
-        "running", "working", "active" -> AllternitStatic.StatusInfo
+        "running", "working", "active", "queued" -> AllternitStatic.StatusInfo
         "done", "completed", "success", "succeeded", "ok" -> AllternitStatic.StatusSuccess
-        "failed", "error", "cancelled" -> AllternitStatic.StatusError
+        "needs_you", "result_unknown", "waiting" -> AllternitStatic.StatusWarning
+        "failed", "error", "cancelled", "out_of_tries" -> AllternitStatic.StatusError
         "paused", "skipped" -> c.textTertiary
         else -> c.textSecondary
     }
@@ -199,6 +200,7 @@ internal fun TypeTag(type: TaskType) {
         TaskType.Routine -> c.accentCode
         TaskType.Loop -> c.accentBrowser
         TaskType.Heartbeat -> c.accentChat
+        TaskType.Flow -> c.textSecondary
     }
     Box(Modifier.clip(RoundedCornerShape(6.dp)).background(tint.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
         Text(type.label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
