@@ -29,6 +29,11 @@ struct ArtifactsLibraryView: View {
     @AppStorage("allternit-overview-layout:phone:artifacts") private var layoutRaw = LibraryLayout.grid.rawValue
     @State private var openArtifact: ArtifactV2Summary?
     @State private var openOnShare = false
+    /// The older version `openArtifact` shows; nil = the latest.
+    @State private var openVersion: Int?
+    /// The stack whose versions are listed, and what was picked there.
+    @State private var stack: ArtifactV2Summary?
+    @State private var pickedVersion: PickedVersion?
     @State private var show: ArtifactShowChip = .all
     @StateObject private var appsModel = AppsShelfModel()
     @State private var openedApp: AppsShelfView.OpenedApp?
@@ -161,9 +166,15 @@ struct ArtifactsLibraryView: View {
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)
-        .fullScreenCover(item: $openArtifact) { summary in
+        .fullScreenCover(item: $openArtifact, onDismiss: { openVersion = nil }) { summary in
             ArtifactWorkspaceHost(id: summary.id, enabled: appIds.contains(summary.id) && !openOnShare) {
-                V2ArtifactView(artifactId: summary.id, initialTitle: summary.title, startOnShare: openOnShare)
+                V2ArtifactView(artifactId: summary.id, initialTitle: summary.title, version: openVersion, startOnShare: openOnShare)
+            }
+        }
+        .sheet(item: $stack, onDismiss: openPicked) { summary in
+            ArtifactVersionsSheet(summary: summary) { number in
+                pickedVersion = PickedVersion(summary: summary, number: number)
+                stack = nil
             }
         }
         .fullScreenCover(item: $openedApp) { app in
@@ -854,7 +865,7 @@ struct ArtifactsLibraryView: View {
             onOpen: {
                 Haptics.light()
                 openOnShare = false
-                openArtifact = summary
+                if appIds.contains(summary.id) || !summary.isStack { openArtifact = summary } else { stack = summary }
             },
             onShare: {
                 openOnShare = true
@@ -878,6 +889,19 @@ struct ArtifactsLibraryView: View {
                 await store.loadMoreIfNeeded(current: saved)
             }
         }
+    }
+
+    private struct PickedVersion {
+        let summary: ArtifactV2Summary
+        let number: Int?
+    }
+
+    /// The viewer covers the screen, so it waits until the version list is gone.
+    private func openPicked() {
+        guard let pickedVersion else { return }
+        self.pickedVersion = nil
+        openVersion = pickedVersion.number
+        openArtifact = pickedVersion.summary
     }
 
     private func changeArchive(_ summary: ArtifactV2Summary) {
@@ -1005,6 +1029,8 @@ private struct ArtifactLibraryCard: View {
     static let deckWidth: CGFloat = 280
 
     private var isApp: Bool { appRow != nil }
+    /// An app opens as the app; any other file with older versions is a stack.
+    private var isStack: Bool { !isApp && summary.isStack }
 
     private var kindLabel: String { isApp ? "App" : (summary.knownKind?.noun ?? summary.kind.capitalized) }
 
@@ -1021,7 +1047,7 @@ private struct ArtifactLibraryCard: View {
     var body: some View {
         Button(action: onOpen) {
             Group {
-                if layout == .list { horizontal } else { vertical }
+                if layout == .list { horizontal } else if isStack { stacked } else { vertical }
             }
             .background(Color("BgPanel"))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1037,7 +1063,8 @@ private struct ArtifactLibraryCard: View {
             Text("This can’t be undone.")
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(summary.title), \(kindLabel)")
+        .accessibilityLabel("\(summary.title), \(isStack ? summary.versionCount : kindLabel)")
+        .accessibilityHint(isStack ? "Lists the versions" : "")
     }
 
     @ViewBuilder
@@ -1107,15 +1134,20 @@ private struct ArtifactLibraryCard: View {
 
     private var horizontal: some View {
         HStack(spacing: 12) {
-            thumbnail
-                .frame(width: 96, height: Self.listThumb)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if isStack {
+                ArtifactStackSheets(summary: summary, size: CGSize(width: 84, height: Self.listThumb - 8), radius: 8, angle: 5, spread: 0)
+                    .frame(width: 96, height: Self.listThumb)
+            } else {
+                thumbnail
+                    .frame(width: 96, height: Self.listThumb)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.title)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(2)
-                Text(ArtifactTileFilter.subtitle(kindLabel: kindLabel, edited: edited))
+                Text(ArtifactTileFilter.subtitle(kindLabel: isStack ? "\(kindLabel) · \(summary.versionCount)" : kindLabel, edited: edited))
                     .font(.system(size: 12))
                     .foregroundColor(Color("TextTertiary"))
                     .lineLimit(1)
@@ -1126,6 +1158,35 @@ private struct ArtifactLibraryCard: View {
         }
         .padding(9)
         .frame(minHeight: 76)
+    }
+
+    /// The pile of sheets, with the name and the count under it.
+    private var stacked: some View {
+        let thumb = layout == .deck ? Self.deckThumb : Self.gridThumb
+        return VStack(spacing: 2) {
+            ZStack(alignment: .top) {
+                ArtifactStackSheets(summary: summary, size: CGSize(width: thumb * 0.68, height: thumb * 0.88))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: thumb)
+                HStack {
+                    ownerAvatar
+                    Spacer()
+                    more
+                }
+                .padding(6)
+            }
+            Text(summary.title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .lineLimit(1)
+                .padding(.top, 8)
+            Text(summary.versionCount)
+                .font(.system(size: 12))
+                .foregroundColor(Color("TextTertiary"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
     }
 
     private var vertical: some View {

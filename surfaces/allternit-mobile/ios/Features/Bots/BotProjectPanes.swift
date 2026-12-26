@@ -474,6 +474,8 @@ struct BotThreadDetailsSheet: View {
     let status: String
     let kind: String
     let botName: String
+    /// Shown only when the server sent one.
+    var orderedBy: OrderedBy? = nil
     let environmentState: LoadState
     let environment: ThreadEnvironment?
     let resolvable: Bool
@@ -497,6 +499,7 @@ struct BotThreadDetailsSheet: View {
                     LabeledContent("Bot", value: botName)
                     if !kind.isEmpty { LabeledContent("Type", value: kind.capitalized) }
                     if !status.isEmpty { LabeledContent("Status", value: status.capitalized) }
+                    if let orderedBy { LabeledContent("Ordered by", value: orderedBy.text) }
                 }
                 if environmentState == .loading {
                     Section { HStack(spacing: 8) { ProgressView(); Text("Loading details…").foregroundColor(.secondary) } }
@@ -1691,6 +1694,7 @@ struct ProjectNodePageView: View {
     let title: String
 
     @State private var page: FactoryNodePage?
+    @State private var prs: [ThreadPrRef] = []
     @State private var isLoading = true
     @State private var error: String?
 
@@ -1705,6 +1709,10 @@ struct ProjectNodePageView: View {
                     Text([page.card.statusLabel, page.card.assignee].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 12.5))
                         .foregroundColor(Color("TextSecondary"))
+                    Text("Ordered by: \(page.card.orderedBy?.text ?? "Not recorded")")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Color("TextSecondary"))
+                    ForEach(prs, id: \.self) { pullRequest($0) }
                     if let intent = page.spec?.intent, !intent.isEmpty {
                         Text(intent)
                             .font(.system(size: 13.5))
@@ -1744,11 +1752,29 @@ struct ProjectNodePageView: View {
         .task { await load() }
     }
 
+    @ViewBuilder
+    private func pullRequest(_ pr: ThreadPrRef) -> some View {
+        let label = HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.pull").font(.system(size: 12))
+            Text("PR #\(String(pr.number))").foregroundColor(Color("TextPrimary")) + Text("  \(pr.statusText)").foregroundColor(Color("TextSecondary"))
+        }
+        .font(.system(size: 13))
+        .foregroundColor(Color("TextPrimary"))
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        if let url = pr.url.flatMap(URL.init(string:)), url.scheme == "https" {
+            Link(destination: url) { label }.accessibilityHint("Opens the pull request")
+        } else {
+            label
+        }
+    }
+
     private func load() async {
         defer { isLoading = false }
         do {
             page = try await BotProjectClient.shared.node(dagId: dagId, nodeId: nodeId)
             error = nil
+            prs = await BotProjectClient.shared.jobFacts(dagId: dagId)?.prs(nodeId) ?? []
         } catch is CancellationError {
         } catch {
             self.error = "Couldn't load this node. \(FriendlyErrorMessage.from(error.localizedDescription))"

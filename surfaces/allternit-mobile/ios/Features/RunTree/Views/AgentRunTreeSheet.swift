@@ -29,7 +29,7 @@ struct AgentRunTreeSheet: View {
         self.isStreaming = isStreaming
         self.rootName = rootName
         self.onRetry = onRetry
-        _tasksStore = StateObject(wrappedValue: SessionTasksStore(sessionId: sessionId))
+        _tasksStore = StateObject(wrappedValue: .shared(sessionId: sessionId))
     }
 
     private var root: RunNode {

@@ -9,7 +9,7 @@ import SwiftUI
 /// why under it, with Retry on the latest reply; a row whose call waits on
 /// a permission carries Deny / Always / Allow.
 /// Done: one line "Used 4 tools · 12s ›"; a tap opens every row.
-/// Two or more subagents add an "Agents" row that opens the run tree.
+/// Two or more subagents add the agent pill (`AgentRunPill`).
 struct ToolCallsRail: View {
     let calls: [ToolCallRecord]
     let isStreaming: Bool
@@ -21,6 +21,8 @@ struct ToolCallsRail: View {
     var permissions: [AgentPermissionAsk] = []
     /// Opens the agent run tree sheet.
     var onOpenRunTree: () -> Void = {}
+    /// Sends a prompt to the agent as a new turn (the agent pill's Retry).
+    var onSendPrompt: ((String) -> Void)? = nil
     /// Runs the turn again; only given on the latest finished reply.
     var onRetry: (() -> Void)? = nil
 
@@ -73,6 +75,11 @@ struct ToolCallsRail: View {
                 if stopFailed { Text("Couldn’t stop the job. Try again.").foregroundStyle(.red) }
             }
             railBody(shown)
+            let agentSteps = shown.filter(\.isAgentStep)
+            if agentSteps.count >= Self.minAgentsForTree {
+                AgentRunPill(steps: agentSteps, sessionId: sessionId, isStreaming: isStreaming,
+                             onOpenRunTree: onOpenRunTree, onSendPrompt: onSendPrompt)
+            }
             ForEach(computerCalls) { ACIComputerSubagentLine(call: $0, isStreaming: isStreaming) }
         }
     }
@@ -95,7 +102,6 @@ struct ToolCallsRail: View {
     private func content(_ shown: [ToolCallRecord], now: Date) -> some View {
         let failed = shown.filter { $0.state == .failed }.count
         let waiting = shown.contains { call in permissions.contains { $0.toolCallId == call.id } }
-        let agentSteps = shown.filter(\.isAgentStep)
         let railOpen = isStreaming || isExpanded
 
         VStack(alignment: .leading, spacing: 6) {
@@ -131,10 +137,6 @@ struct ToolCallsRail: View {
                         .padding(.vertical, 6)
                 }
                 .transition(.opacity)
-            }
-
-            if agentSteps.count >= Self.minAgentsForTree {
-                agentsRow(agentSteps)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -374,34 +376,5 @@ struct ToolCallsRail: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color("BgPrimary"))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-
-    // MARK: - Agents row
-
-    private func agentsRow(_ steps: [ToolCallRecord]) -> some View {
-        let running = steps.filter { $0.state == .running }.count
-        let failed = steps.filter { $0.state == .failed }.count
-        var parts = ["\(steps.count) agents"]
-        if running > 0 { parts.append("\(running) running") }
-        if failed > 0 { parts.append("\(failed) failed") }
-        return Button(action: onOpenRunTree) {
-            HStack(spacing: 6) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 20, height: 20)
-                Text("Agents")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                Text(parts.joined(separator: " · "))
-                    .font(.caption)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundColor(Color("TextSecondary"))
-            .frame(minHeight: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens the agent run tree")
     }
 }
