@@ -1203,7 +1203,7 @@ pub fn list_approvals(db: &DbHandle, owner: &str, thread_id: &str, state: Option
 /// and the authority kernel resolves the linked `approval_requests` row first (one approve/deny
 /// receipt, plan step 11a), before anything is forwarded or sent.
 ///
-/// A text hold ([`is_text_action`]: a phone text, a Mac iMessage or a Mac device write) is never approved here:
+/// A text or call to a person, or a Mac device write ([`is_text_hold`]), is never approved here:
 /// 409 `REVIEW_REQUIRED`, before the kernel is touched. Only the inbox's full review surface
 /// approves one ([`respond_reviewed_text`]). Deny works here for every approval.
 pub async fn respond_approval(
@@ -1223,8 +1223,8 @@ pub async fn respond_approval(
 }
 
 /// Approve a text hold the inbox already checked: `phone_messages::text_approval_gate` (full
-/// review surface, payload hash, deadline) for a phone text, the full review surface for a Mac
-/// iMessage hold. The only approve path for a text; callers outside the inbox use
+/// review surface, payload hash, deadline) for a phone text, `send_review::gate` (full review
+/// surface, content hash) for every other text or call. The only approve path for a text; callers outside the inbox use
 /// [`respond_approval`], which refuses one.
 pub(crate) async fn respond_reviewed_text(
     db: &DbHandle,
@@ -1281,19 +1281,23 @@ pub fn is_text_action(action: &str) -> bool {
     action == crate::phone_messages::ACTION || action == crate::messages_mac::ACTION || action == crate::device_mac_holds::ACTION
 }
 
-/// Is this approval a held text ([`is_text_action`])?
+/// Is this approval a held text ([`is_text_action`]), or any other text or call to a person
+/// (`send_review::of_approval`: an SMS or WhatsApp post, a bot number's text or call, a call on
+/// a phone the bot drives)?
 pub(crate) fn is_text_hold(db: &DbHandle, approval_id: &str) -> Result<bool, RunErr> {
     let conn = db.connect()?;
-    let action: Option<String> = conn
-        .query_row("SELECT action FROM gateway_approvals WHERE id = ?1", params![approval_id], |r| r.get(0))
+    let row: Option<(String, String, String)> = conn
+        .query_row("SELECT authority, action, COALESCE(detail_json, '{}') FROM gateway_approvals WHERE id = ?1", params![approval_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
-    Ok(action.as_deref().is_some_and(is_text_action))
+    Ok(row.is_some_and(|(authority, action, detail)| {
+        is_text_action(&action) || crate::send_review::of_approval(&authority, &action, &serde_json::from_str(&detail).unwrap_or(Value::Null)).is_some()
+    }))
 }
 
 /// 409 `REVIEW_REQUIRED`: a text is approved only from a screen that shows the exact recipient
 /// and text (iOS sheet, Android sheet, Desktop/web inbox, Gizzi).
 fn review_required() -> RunErr {
-    RunErr::new(409, "REVIEW_REQUIRED", "Open the full review to approve this text. You can deny it from here.")
+    RunErr::new(409, "REVIEW_REQUIRED", "Open the full review in Needs you to approve this. You can deny it from here.")
 }
 
 /// [`respond_approval`], then, on approve, the write a ready draft staged behind this approval
@@ -1311,6 +1315,33 @@ pub(crate) async fn respond_approval_and_run(
 ) -> Result<Value, RunErr> {
     let tx = transport(state);
     let mut v = respond_approval(&state.db, tx.as_ref(), owner, approval_id, decision, actor, gate).await?;
+    if decision == "approve" {
+        if let Some(run) = crate::ready_scan::run_staged(state, owner, approval_id).await {
+            v["run"] = run;
+        }
+    }
+    Ok(v)
+}
+
+/// A decision a developer's own app made through the Platform API (`platform_twin::decide_h`).
+/// That API hands the app the whole `detail` and has no Allternit review screen, so its bots'
+/// texts and calls are decided here; a person's own phone texts, Mac messages and device
+/// writes ([`is_text_action`]) still answer 409 `REVIEW_REQUIRED`.
+pub(crate) async fn respond_platform_approval(
+    state: &Arc<AppState>,
+    owner: &str,
+    approval_id: &str,
+    decision: &str,
+    actor: (&str, &str),
+    gate: &crate::authority::adapters::Gate,
+) -> Result<Value, RunErr> {
+    check_caller(decision, actor, gate)?;
+    let action: Option<String> = state.db.connect()?.query_row("SELECT action FROM gateway_approvals WHERE id = ?1", params![approval_id], |r| r.get(0)).optional()?;
+    if decision == "approve" && action.as_deref().is_some_and(is_text_action) {
+        return Err(review_required());
+    }
+    let tx = transport(state);
+    let mut v = resolve_and_finish(&state.db, tx.as_ref(), owner, approval_id, decision, actor, gate).await?;
     if decision == "approve" {
         if let Some(run) = crate::ready_scan::run_staged(state, owner, approval_id).await {
             v["run"] = run;
@@ -2655,7 +2686,7 @@ mod tests {
         let st = setup("text-gate").await;
         let f = Fake::default();
         let state_of = |aid: &str| -> String { st.db.connect().unwrap().query_row("SELECT state FROM gateway_approvals WHERE id = ?1", params![aid], |r| r.get(0)).unwrap() };
-        for (i, action) in [crate::phone_messages::ACTION, crate::messages_mac::ACTION].into_iter().enumerate() {
+        for (i, action) in [crate::phone_messages::ACTION, crate::messages_mac::ACTION, "post to sms", "post to whatsapp", "text +15550102030", "call +15550102030"].into_iter().enumerate() {
             let aid = create_approval(&st.db, &native_cx(), "allternit", action, None, json!({ "kind": "text_send", "text": "hi", "to": "+15550102030" }), Some(format!("c-text-{i}").as_str())).unwrap();
             let e = respond_approval(&st.db, &f, "user-a", &aid, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap_err();
             assert_eq!((e.status, e.code.as_str()), (409, "REVIEW_REQUIRED"), "{action}");

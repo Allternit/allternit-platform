@@ -6,7 +6,7 @@
 //!
 //! | kind          | source                                                    | inline action          |
 //! |---------------|-----------------------------------------------------------|------------------------|
-//! | `email_draft` | `agent_email_outbound` pending approval                   | approve / deny         |
+//! | `email_draft` | `agent_email_outbound` pending approval                   | review, then approve / deny |
 //! | `approval`    | `gateway_approvals` pending (tools, vendor gates)         | approve / deny         |
 //! | `held_send`   | the same, when the approval holds a channel post (the     | approve = send         |
 //! |               | text is sent as soon as it is approved)                   |                        |
@@ -70,10 +70,13 @@
 //! `respond_reviewed_text`. Deny works from any surface. Desktop then claims it once
 //! (`POST /device-mac/holds/:id/claim`).
 //!
-//! A held Mac iMessage (`held_send`, `messages_mac::ACTION`) is never approved inline either
-//! (`approveInline: false`): approve needs a full review surface, `app` or no surface, else 409
-//! `review_required`, then `respond_reviewed_text`. Every other approve path for a text
-//! (`gateway_runner::respond_approval`, the kernel resolve route) answers 409 `review_required`.
+//! Every held email, text and call (`docs/contracts/CONTRACT-need-you.md`) carries `review`:
+//! all recipients, the full text, the attachment names (`send_review`). It is never approved
+//! inline: approve needs a full review surface and the `contentHash` it showed, else 409
+//! `review_required` or `changed`; an email held before the whole message was kept answers 409
+//! `full_text_missing` and can only be denied. Every other approve path for a text or call
+//! (`gateway_runner::respond_approval`, the kernel resolve route) answers 409
+//! `review_required`; `POST /factory/mail/decide` follows the same rule for an email.
 //!
 //! "Grant messages access" (`messages_access`, id `messages_access:<activity id>`, Native Bridge B3):
 //! an outside app on `mcp.allternit.com/mcp/phone` with no grant yet. It carries `expiresAt`,
@@ -239,6 +242,13 @@ fn with_provenance(it: &mut Value, detail: &Value) {
     if let Some(p) = detail.get("provenance").filter(|p| p.is_object()) {
         it["provenance"] = p.clone();
     }
+}
+
+/// Mark `it` as a send the owner reviews in full before approving (CONTRACT-need-you §2).
+fn needs_review(it: &mut Value, review: Value) {
+    it["review"] = review;
+    it["approveInline"] = json!(false);
+    it["approveFrom"] = json!(crate::phone_messages::FULL_REVIEW_SURFACES);
 }
 
 /// A held text from the phone (`subkind: "text_send"`). The summary names no one and quotes
@@ -422,22 +432,36 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
 
     // Held outbound email.
     let mut st = conn.prepare(
-        "SELECT o.id, o.agent_id, o.thread_id, o.to_address, o.subject, o.snippet, o.created_at, COALESCE(a.name, ''), o.idempotency_key
+        "SELECT o.id, o.agent_id, o.thread_id, o.to_address, o.subject, o.snippet, o.created_at, COALESCE(a.name, ''), o.idempotency_key, o.message_json
          FROM agent_email_outbound o LEFT JOIN agents a ON a.id = o.agent_id
          WHERE o.user_id = ?1 AND o.status = 'pending_approval' ORDER BY o.created_at DESC LIMIT ?2",
     )?;
     for r in st.query_map(params![user_id, PER_SOURCE], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?, r.get::<_, Option<String>>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get::<_, Option<String>>(9)?))
     })? {
-        let (id, bot, _thread, to, subject, snip, at, bot_name, key) = r?;
+        let (id, bot, _thread, to, subject, snip, at, bot_name, key, message) = r?;
         let what = subject.clone().filter(|s| !s.is_empty()).or(snip.clone()).unwrap_or_default();
-        let mut it = item(format!("email:{id}"), "email_draft", "email", &bot, &bot_name, None, Some(to.clone()), format!("Email to {to} is waiting for your OK: {}", snippet(&what, 120)), at.as_deref().unwrap_or(""), ("approve", "Send"), true);
-        // The runtime keeps a 200-character snippet and no attachment list, so
-        // it can't show the whole email: never approved inline. The row never
-        // changes under one id; the idempotency key covers the full body.
+        let mut it = item(format!("email:{id}"), "email_draft", "email", &bot, &bot_name, None, Some(to.clone()), format!("Email to {to} is waiting for your OK: {}", snippet(&what, 120)), at.as_deref().unwrap_or(""), ("approve", "Review"), true);
+        // Never inline: approved only from a screen that shows the whole `review`.
         let (subject, snip) = (subject.unwrap_or_default(), snip.unwrap_or_default());
         let text = if subject.is_empty() { snip.clone() } else { format!("{subject}\n\n{snip}") };
-        approvable(&mut it, content_hash("email_draft", &[&id, &to, &subject, &snip, &key]), Some(&to), None, &text, false);
+        let stored = message.as_deref().and_then(|m| serde_json::from_str::<Value>(m).ok().map(|v| (m, v)));
+        let hash = match &stored {
+            Some((m, _)) => crate::agent_email_routes::held_content_hash(&id, m),
+            None => content_hash("email_draft", &[&id, &to, &subject, &snip, &key]),
+        };
+        approvable(&mut it, hash, Some(&to), None, &text, false);
+        match stored {
+            Some((_, m)) => needs_review(&mut it, crate::send_review::email(&bot_name, &m)),
+            // Held before the whole message was kept: there is nothing to review, so only Deny.
+            None => {
+                it["review"] = Value::Null;
+                it["reviewUnavailable"] = crate::send_review::unavailable();
+                it["approveFrom"] = json!([]);
+                it["primary"] = json!({ "action": "open", "label": "Review" });
+                it["actions"] = json!(["deny", "dismiss", "snooze"]);
+            }
+        }
         out.push(it);
     }
 
@@ -459,8 +483,11 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         let (id, bot, thread, authority, action, detail, at, bot_name, title, provider, runtime_session) = r?;
         let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
         let held = authority == "allternit" && action.starts_with("post to ") && detail["text"].is_string();
+        let review = crate::send_review::of_approval(&authority, &action, &detail);
         if authority == "allternit" && action == crate::phone_messages::ACTION && detail["kind"] == "text_send" {
-            out.push(text_send_item(&id, &bot, &bot_name, &detail, &at));
+            let mut it = text_send_item(&id, &bot, &bot_name, &detail, &at);
+            it["review"] = review.unwrap_or(Value::Null);
+            out.push(it);
         } else if authority == "allternit" && action == crate::device_mac_holds::ACTION && detail["subkind"] == crate::device_mac_holds::SUBKIND {
             out.push(device_write_item(&id, &bot, &bot_name, &detail, &at));
         } else if authority == "allternit" && action == crate::messages_mac::ACTION && detail["text"].is_string() {
@@ -469,10 +496,13 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
             let to_name = detail["toName"].as_str().filter(|n| !n.is_empty()).map(str::to_string);
             let thread = (thread != "messages-mac").then_some(thread.as_str());
             let who = if bot_name.is_empty() { "Messages".to_string() } else { bot_name.clone() };
-            let mut it = item(format!("approval:{id}"), "held_send", "imessage", &bot, &bot_name, thread, Some(to_name.clone().unwrap_or_else(|| to.to_string())), format!("{who} wants to send a message to {}: {}", to_name.as_deref().unwrap_or(to), snippet(text, 120)), &at, ("approve", "Send"), true);
+            let mut it = item(format!("approval:{id}"), "held_send", "imessage", &bot, &bot_name, thread, Some(to_name.clone().unwrap_or_else(|| to.to_string())), format!("{who} wants to send a message to {}: {}", to_name.as_deref().unwrap_or(to), snippet(text, 120)), &at, ("approve", "Review"), true);
             with_provenance(&mut it, &detail);
             // Never inline: a text is approved only on a screen that shows it in full (C3b).
             approvable(&mut it, content_hash("held_send", &[&id, "imessage", to, text]), Some(to), to_name.as_deref(), text, false);
+            if let Some(r) = review {
+                needs_review(&mut it, r);
+            }
             if let Some(e) = detail["expiresAt"].as_str() {
                 it["expiresAt"] = json!(e);
             }
@@ -484,7 +514,15 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
             let text = detail["text"].as_str().unwrap_or("");
             let files = detail.get("files").filter(|f| f.as_array().is_some_and(|a| !a.is_empty()));
             let files_s = files.map(|f| f.to_string()).unwrap_or_default();
-            approvable(&mut it, content_hash("held_send", &[&id, &provider, &thread, text, &files_s]), Some(&provider), title.as_deref(), text, files.is_none());
+            approvable(&mut it, content_hash("held_send", &[&id, &provider, &thread, detail["channel"].as_str().unwrap_or(""), text, &files_s]), Some(&provider), title.as_deref(), text, files.is_none());
+            // A text to a person (SMS, WhatsApp); a Slack or Discord post keeps its approve on the row.
+            if let Some(mut r) = review {
+                if r["recipients"][0]["name"].is_null() {
+                    r["recipients"][0]["name"] = json!(title);
+                }
+                it["primary"]["label"] = json!("Review");
+                needs_review(&mut it, r);
+            }
             out.push(it);
         } else {
             let mut it = item(format!("approval:{id}"), "approval", if authority == "vendor" { "vendor" } else { "tool" }, &bot, &bot_name, Some(&thread), title.clone(), format!("{bot_name} needs approval: {}", snippet(&action, 120)), &at, ("approve", "Approve"), true);
@@ -509,6 +547,12 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
                 it["detail"] = json!({ "phone": p });
                 it["approveInline"] = json!(false);
                 it["private"] = json!(true);
+            }
+            // A text or call by the bot's own number, or on a phone it drives.
+            if let Some(r) = review {
+                it["private"] = json!(true);
+                it["primary"]["label"] = json!("Review");
+                needs_review(&mut it, r);
             }
             out.push(it);
         }
@@ -928,8 +972,8 @@ struct ActBody {
     /// The `contentHash` the owner saw. A mismatch answers 409 `changed`.
     #[serde(rename = "contentHash")]
     content_hash: Option<String>,
-    /// Where the owner acted (logged on `inbox.changed`). A text approves only from a
-    /// full review surface (`phone_messages::FULL_REVIEW_SURFACES`).
+    /// Where the owner acted (logged on `inbox.changed`). A text, call or email approves only
+    /// from a full review surface (`phone_messages::FULL_REVIEW_SURFACES`).
     surface: Option<String>,
     /// A text's `payloadHash` the review screen showed. A different one answers 409 `changed`.
     #[serde(rename = "payloadHash")]
@@ -985,8 +1029,9 @@ async fn approve(
     if it["subkind"] == "text_send" {
         let aid = id.trim_start_matches("approval:");
         let surface = crate::phone_messages::ApprovalSurface::parse(b.surface.as_deref().unwrap_or(""));
+        let shown = shown_payload(&b, &it);
         let done = if approve {
-            approve_text(&state, &headers, &user, credential.is_some(), aid, surface, b.payload_hash.as_deref().unwrap_or("")).await
+            approve_text(&state, &headers, &user, credential.is_some(), aid, surface, shown.unwrap_or("")).await
         } else {
             deny_text(&state, &headers, &user, credential.is_some(), aid, surface).await
         };
@@ -1002,7 +1047,7 @@ async fn approve(
     // then the reviewed decide. Deny works from any surface and takes the shared path below.
     if approve && it["subkind"] == crate::device_mac_holds::SUBKIND {
         let aid = id.trim_start_matches("approval:");
-        if let Err((s, v)) = crate::device_mac_holds::approve_gate(&state.db, &user.user_id, aid, b.surface.as_deref(), b.payload_hash.as_deref()) {
+        if let Err((s, v)) = crate::device_mac_holds::approve_gate(&state.db, &user.user_id, aid, b.surface.as_deref(), shown_payload(&b, &it)) {
             return (s, Json(v)).into_response();
         }
         return match decide_reviewed_text(&state, &headers, &user, credential.is_some(), aid).await {
@@ -1013,27 +1058,36 @@ async fn approve(
             Err(r) => r,
         };
     }
-    // A held Mac iMessage: approved only from a screen that shows the exact recipient and text,
-    // then through the reviewed decide (any other approve path answers 409 review_required).
-    // Deny works from any surface and takes the shared path below.
-    if approve && it["kind"] == "held_send" {
+    // Any other held text or call (a Mac iMessage, an SMS or WhatsApp post, a bot number's text
+    // or call, a call on a phone the bot drives): approved only from a full review surface with
+    // the hash it showed, then through the reviewed decide (any other approve path answers 409
+    // review_required). Deny works from any surface and takes the shared path below.
+    if approve && it["kind"] != "email_draft" && it["review"].is_object() {
         let aid = id.trim_start_matches("approval:");
-        if crate::gateway_runner::is_text_hold(&state.db, aid).unwrap_or(false) {
-            if !mac_hold_review_surface(b.surface.as_deref()) {
-                return (StatusCode::CONFLICT, Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "message": "Open the full review to approve this text. You can deny it from here.", "id": id }))).into_response();
-            }
-            return match decide_reviewed_text(&state, &headers, &user, credential.is_some(), aid).await {
-                Ok(v) => {
-                    changed_from(&state, &it, "approve", b.surface.as_deref());
+        if let Err(refusal) = crate::send_review::gate(b.surface.as_deref(), b.content_hash.as_deref(), it["contentHash"].as_str().unwrap_or("")) {
+            return refusal.into_response_for(&id);
+        }
+        return match decide_reviewed_text(&state, &headers, &user, credential.is_some(), aid).await {
+            Ok(v) => {
+                changed_from(&state, &it, "approve", b.surface.as_deref());
+                let result = if it["kind"] == "held_send" {
                     let send = match v.get("send") {
                         Some(sent) => sent.clone(),
                         None => send_held(&state, &user.user_id, aid).await,
                     };
-                    Json(json!({ "id": id, "result": { "state": "approved", "send": send, "approval": v } })).into_response()
-                }
-                Err(r) => r,
-            };
-        }
+                    json!({ "state": "approved", "send": send, "approval": v })
+                } else {
+                    v
+                };
+                Json(json!({ "id": id, "result": result })).into_response()
+            }
+            Err(r) => r,
+        };
+    }
+    // A flow step can hold several texts, calls and app actions, so the yes is given only on the
+    // flow's own review screen, through its own route. Deny works from the list.
+    if approve && it["subkind"] == "flow_step" {
+        return (StatusCode::CONFLICT, Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "id": id, "message": "Open this workflow approval to review everything in it. If you can't open it, update Allternit." }))).into_response();
     }
     // A phone hold is approved only where the owner sees the screen it is about:
     // never from a notification, a Live Activity, a widget or Siri. Deny is always allowed.
@@ -1046,11 +1100,22 @@ async fn approve(
             let thread: Option<String> = state.db.connect().ok().and_then(|c| c.query_row("SELECT thread_id FROM agent_email_outbound WHERE id = ?1 AND user_id = ?2", params![oid, user.user_id], |r| r.get(0)).optional().ok().flatten());
             match thread {
                 None => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "this email is already handled")),
-                Some(t) => match crate::agent_email_routes::decide_outbound_for_thread(&state, &t, approve).await {
-                    crate::agent_email_routes::EmailDecisionOutcome::Applied => Ok(json!({ "state": if approve { "sent" } else { "rejected" } })),
-                    crate::agent_email_routes::EmailDecisionOutcome::NotEmailThread => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "this email is already handled")),
-                    crate::agent_email_routes::EmailDecisionOutcome::Failed(e) => Err(err(StatusCode::BAD_GATEWAY, "EMAIL_DECISION_FAILED", &e)),
-                },
+                Some(t) => {
+                    let decision = if approve {
+                        if let Some(r) = machine_refused(&state, &headers, &user, credential.is_some()).await {
+                            return r;
+                        }
+                        crate::agent_email_routes::EmailDecision::Approve { surface: b.surface.as_deref(), content_hash: b.content_hash.as_deref() }
+                    } else {
+                        crate::agent_email_routes::EmailDecision::Deny
+                    };
+                    match crate::agent_email_routes::decide_outbound_for_thread(&state, &t, decision).await {
+                        crate::agent_email_routes::EmailDecisionOutcome::Applied => Ok(json!({ "state": if approve { "sent" } else { "rejected" } })),
+                        crate::agent_email_routes::EmailDecisionOutcome::NotEmailThread => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "this email is already handled")),
+                        crate::agent_email_routes::EmailDecisionOutcome::Refused(refusal) => Err(refusal.into_response_for(&id)),
+                        crate::agent_email_routes::EmailDecisionOutcome::Failed(e) => Err(err(StatusCode::BAD_GATEWAY, "EMAIL_DECISION_FAILED", &e)),
+                    }
+                }
             }
         }
         "approval" | "held_send" => {
@@ -1173,23 +1238,28 @@ async fn decide_gateway(
     .map_err(|e| e.into_response())
 }
 
+/// 403 when a machine credential (an agent, a run, an API key) asks to approve a held email: a
+/// bot never approves its own send. The same check every gateway approval has.
+pub(crate) async fn machine_refused(state: &Arc<AppState>, headers: &axum::http::HeaderMap, user: &AuthUser, api_credential: bool) -> Option<Response> {
+    match crate::authority::adapters::gate(state, headers, user, api_credential).await {
+        crate::authority::adapters::Gate::Refuse(why) => Some(err(StatusCode::FORBIDDEN, "FORBIDDEN_CALLER", why)),
+        _ => None,
+    }
+}
+
+/// The `payloadHash` a review screen showed for a phone text or a Mac device write: the one
+/// sent, or the item's own when the caller sent its `contentHash` (already matched), which
+/// covers it.
+fn shown_payload<'a>(b: &'a ActBody, it: &'a Value) -> Option<&'a str> {
+    b.payload_hash.as_deref().or_else(|| b.content_hash.as_ref().and(it["payloadHash"].as_str()))
+}
+
 /// [`decide_gateway`] for an approve of a held text the caller already checked (the text gate,
-/// or a Mac hold's review surface): the only approve path `gateway_runner` accepts for a text.
+/// or `send_review::gate`): the only approve path `gateway_runner` accepts for a text.
 async fn decide_reviewed_text(state: &Arc<AppState>, headers: &axum::http::HeaderMap, user: &AuthUser, api_credential: bool, approval_id: &str) -> Result<Value, Response> {
     let gate = crate::authority::adapters::gate(state, headers, user, api_credential).await;
     let tx = crate::gateway_runner::transport(state);
     crate::gateway_runner::respond_reviewed_text(&state.db, tx.as_ref(), &user.user_id, approval_id, ("user", &user.user_id), &gate).await.map_err(|e| e.into_response())
-}
-
-/// May this surface approve a held Mac iMessage? The full review surfaces
-/// (`phone_messages::FULL_REVIEW_SURFACES`), plus the app's open item (`"app"`) and a client
-/// that names no surface: both show the hold's full recipient and text. Never a notification,
-/// widget, Live Activity, Siri or shortcut.
-fn mac_hold_review_surface(surface: Option<&str>) -> bool {
-    match surface {
-        None | Some("app") => true,
-        Some(s) => crate::phone_messages::ApprovalSurface::parse(s).may_approve_text(),
-    }
 }
 
 /// 409 `expired` when this approval row is `expired`, or still `pending` past its
@@ -1334,8 +1404,13 @@ async fn send_held(state: &Arc<AppState>, owner: &str, approval_id: &str) -> Val
         c.query_row("SELECT thread_id, correlation_id, detail_json FROM gateway_approvals WHERE id = ?1 AND owner = ?2", params![approval_id, owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()
     });
     let Some((thread, corr, detail)) = row else { return json!({ "state": "unknown" }) };
-    let text = serde_json::from_str::<Value>(&detail).ok().and_then(|d| d["text"].as_str().map(str::to_string)).unwrap_or_default();
+    let detail = serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null);
+    let text = detail["text"].as_str().unwrap_or_default().to_string();
     let Some(binding) = crate::channel_gateway::binding_for_thread(&state.db, owner, &thread) else { return json!({ "state": "no_binding" }) };
+    // The thread now talks to someone else: what was approved named the old recipient.
+    if detail["channel"].is_string() && detail["channel"] != json!(binding.channel) {
+        return json!({ "state": "not_sent", "error": "This conversation was connected to someone else after the message was held." });
+    }
     let Some(tx) = crate::channel_transports::transport_for(state, &binding) else { return json!({ "state": "channel_offline", "provider": binding.provider }) };
     let req = crate::channel_gateway::SendReq { text, posting_identity_id: None, correlation_id: corr, consequential: Some(true), allternit_approval_id: Some(approval_id.to_string()), files: vec![], calling_session: None };
     match crate::channel_gateway::send(&state.db, tx.as_ref(), owner, &thread, &req).await {

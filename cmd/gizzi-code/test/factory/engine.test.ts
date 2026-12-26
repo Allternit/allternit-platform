@@ -17,7 +17,8 @@ import {
   runEngine,
   type LocateDeps,
 } from "../../src/cli/factory/engine"
-import { forwardToEngine, forwardedArgs, forwardInteractive, type ForwardIO } from "../../src/cli/factory/forward"
+import { addPullRequests, forwardToEngine, forwardedArgs, forwardInteractive, type ForwardIO } from "../../src/cli/factory/forward"
+import { orderText, renderDocument } from "../../src/cli/factory/render"
 import { approveNode, loadFactoryFloor, openActionFor } from "../../src/cli/ui/tui/screens/factory-floor/data"
 import { checkFactoryEngine, checkFactoryHomeMove } from "../../src/cli/commands/doctorChecks"
 
@@ -379,3 +380,26 @@ describe("engineStderrFact", () => {
   })
 })
 
+
+describe("job cards", () => {
+  const card = { dagId: "d1", nodeId: "n1", title: "Fix checkout", status: "working" as const }
+
+  test("an order is named only when the server recorded one, never by id", () => {
+    expect(orderText(undefined)).toBe("Not recorded")
+    expect(orderText({ kind: "unknown", via: "phone" })).toBe("Not recorded")
+    expect(orderText({ kind: "person", id: "user_ann", name: null, via: "chat" })).toBe("a person, from chat")
+    expect(orderText({ kind: "bot", id: "bot-mia", name: "Mia", via: "coordinator" })).toBe("Mia, through the Coordinator")
+  })
+
+  test("pull requests are added to their own job's cards, and a failed lookup adds none", async () => {
+    const pr = { repo: "example/shop", number: 412, url: "https://github.com/example/shop/pull/412", state: "open", checks: "failing" }
+    const doc = { dagId: "d1", nodes: [{ ...card }, { ...card, dagId: "d2" }] }
+    await addPullRequests(doc, async (dagId) => {
+      if (dagId === "d2") throw new Error("signed out")
+      return { n1: { prs: [pr] } }
+    })
+    expect((doc.nodes[0] as { prs?: unknown }).prs).toEqual([pr])
+    expect((doc.nodes[1] as { prs?: unknown }).prs).toBeUndefined()
+    expect(renderDocument(doc)).toContain("PR #412 open, checks failing  https://github.com/example/shop/pull/412")
+  })
+})

@@ -132,7 +132,8 @@ async fn send_route(State(state): State<Arc<AppState>>, Extension(user): Extensi
         _ => return err(StatusCode::INTERNAL_SERVER_ERROR, "Could not read the project."),
     };
     let text = format!("From {}'s main chat:\n\n{message}", c.name);
-    match crate::coordinator_routes::send_from_bot(&state, &c.user_id, &project_id, &title, &text, &c.session_id).await {
+    let order = crate::order_source::bot(&state.db, &c.user_id, &c.bot_id, Some("coordinator"));
+    match crate::order_source::scope(order, crate::coordinator_routes::send_from_bot(&state, &c.user_id, &project_id, &title, &text, &c.session_id)).await {
         Ok(r) => (StatusCode::CREATED, Json(json!({ "project": { "id": project_id, "title": title }, "message": r["message"], "threads": r["threads"] }))).into_response(),
         Err(e) => err(StatusCode::BAD_GATEWAY, e),
     }

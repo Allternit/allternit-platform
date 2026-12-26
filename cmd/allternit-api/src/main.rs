@@ -1475,6 +1475,7 @@ async fn main() {
         // The cowork Tasks board (cowork tasks are nodes kept with the
         // account): /api/factory/tasks/board, /api/factory/tasks/nodes/:node.
         .nest("/api", allternit_api::factory_tasks::router())
+        .nest("/api", allternit_api::job_facts::router())
         // Factory bots (create + bind in one call) and vendor tickets as node
         // deliveries: /api/v1/factory/bots, /api/v1/factory/node-tickets.
         .nest("/api", allternit_api::factory_bots::router())

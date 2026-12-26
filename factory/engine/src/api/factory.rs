@@ -30,6 +30,7 @@ use crate::agents::backend;
 use crate::agents::registry::{self, Registry};
 use crate::agents::view::{self, Agent};
 use crate::api::service::ServiceState;
+use crate::core::order::{OrderedBy, ORDER_HEADER};
 use crate::core::types::{Actor, ActorType, AllternitEvent, EventScope, LedgerQuery};
 use crate::judge::state::project_node_judge;
 use crate::send::{self, ApiLink, DeliveryFilter, SendCtx, SendRequest};
@@ -482,6 +483,12 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
 /// Who is calling: allternit-api's proxy names the signed-in user.
 fn caller(headers: &HeaderMap) -> String {
     header(headers, "x-allternit-user").map(|u| format!("user:{u}")).unwrap_or_else(|| "engine".to_string())
+}
+
+/// Who gave the order, as allternit-api's proxy worked it out. A call straight
+/// to this port carries none and is stored as not recorded.
+fn order(headers: &HeaderMap) -> Option<OrderedBy> {
+    serde_json::from_slice(headers.get(ORDER_HEADER)?.as_bytes()).ok()
 }
 
 /// How to reach allternit-api for this request: the proxy says where it is
@@ -959,7 +966,7 @@ async fn runs_create(State(state): S, headers: HeaderMap, body: Option<Json<RunB
             "records": ["PromptCreated", "DagCreated", "DagNodeCreated…", RUN_EVENT] } }))
         .into_response();
     }
-    let result = match crate::templates::plan_from_template_with_roles(&state.gate, &template, &params, b.intent.as_deref(), Some(campaign_id.clone()), None, roles.as_ref()).await {
+    let result = match crate::templates::plan_from_template_ordered(&state.gate, &template, &params, b.intent.as_deref(), Some(campaign_id.clone()), None, roles.as_ref(), order(&headers).as_ref()).await {
         Ok(r) => r,
         Err(e) => return error("refused", format!("{e:#}"), "Read the Gate's reason, then change the request."),
     };
@@ -1047,6 +1054,7 @@ fn depth_of(dag: &DagState, node_id: &str, memo: &mut HashMap<String, usize>, se
 pub fn cards(dag: &DagState, events: &[AllternitEvent]) -> Vec<Value> {
     let ready: std::collections::HashSet<String> = ready_nodes(dag).into_iter().collect();
     let now = chrono::Utc::now();
+    let ordered_by = OrderedBy::of_dag(events, &dag.dag_id);
     let mut memo = HashMap::new();
     let mut nodes: Vec<&DagNode> = dag.nodes.values().filter(|n| n.parent_node_id.is_some()).collect();
     nodes.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.node_id.cmp(&b.node_id)));
@@ -1088,6 +1096,7 @@ pub fn cards(dag: &DagState, events: &[AllternitEvent]) -> Vec<Value> {
                 "needsYou": status == "needs_you",
                 "depth": depth_of(dag, &n.node_id, &mut memo, &mut Vec::new()),
                 "gate": gate_kind.map(|k| json!({ "kind": k })),
+                "orderedBy": ordered_by,
             })
         })
         .collect()
@@ -1117,7 +1126,7 @@ async fn dag_get(State(state): S, Path(dag_id): Path<String>) -> Response {
         .filter(|e| (e.edge_type == "blocked_by" || e.edge_type == "on_fail") && is_card(&e.from_node_id) && is_card(&e.to_node_id))
         .map(|e| json!({ "from": e.from_node_id, "to": e.to_node_id, "type": e.edge_type }))
         .collect();
-    Json(json!({ "dagId": dag_id, "title": title, "nodes": cards(&dag, &events), "edges": edges })).into_response()
+    Json(json!({ "dagId": dag_id, "title": title, "orderedBy": OrderedBy::of_dag(&events, &dag_id), "nodes": cards(&dag, &events), "edges": edges })).into_response()
 }
 
 fn campaign_ops(state: &ServiceState) -> crate::campaign::CampaignOps {

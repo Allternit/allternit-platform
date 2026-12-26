@@ -1625,10 +1625,50 @@ struct MailDecideRequest {
     decision: Option<String>,
     approve: Option<bool>,
     notes_ref: Option<String>,
+    /// For a thread that holds an email: the full review surface the person approved from and
+    /// the `contentHash` it showed (docs/contracts/CONTRACT-need-you.md §3).
+    surface: Option<String>,
+    #[serde(rename = "contentHash")]
+    content_hash: Option<String>,
+}
+
+/// Why this answer to a thread's held email is refused, if it is: someone else's email (404), a
+/// machine credential approving (403), or an approve without a full review (409). `None` for a
+/// thread with no held email.
+async fn held_email_refusal(
+    state: &Arc<AppState>,
+    thread_id: &str,
+    decision: crate::agent_email_routes::EmailDecision<'_>,
+    user: Option<&crate::auth::AuthUser>,
+    api_credential: bool,
+    headers: &axum::http::HeaderMap,
+) -> Option<axum::response::Response> {
+    let db_error = |e: rusqlite::Error| Some((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response());
+    let (outbound_id, owner) = match state.db.connect().and_then(|c| crate::agent_email_routes::pending_email(&c, thread_id)) {
+        Ok(Some(row)) => row,
+        Ok(None) => return None,
+        Err(e) => return db_error(e),
+    };
+    let Some(user) = user.filter(|u| u.user_id == owner) else {
+        return Some((StatusCode::NOT_FOUND, Json(json!({ "error": "not_found", "code": "NOT_FOUND" }))).into_response());
+    };
+    if matches!(decision, crate::agent_email_routes::EmailDecision::Approve { .. }) {
+        if let Some(refused) = crate::inbox_needs::machine_refused(state, headers, user, api_credential).await {
+            return Some(refused);
+        }
+    }
+    match state.db.connect().and_then(|c| crate::agent_email_routes::check_email_decision(&c, &outbound_id, decision)) {
+        Ok(Ok(())) => None,
+        Ok(Err(refusal)) => Some(refusal.into_response_for(&format!("email:{outbound_id}"))),
+        Err(e) => db_error(e),
+    }
 }
 
 async fn mail_decide(
     State(state): State<Arc<AppState>>,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<MailDecideRequest>,
 ) -> impl IntoResponse {
     let decision = match req.decision.or_else(|| {
@@ -1648,6 +1688,17 @@ async fn mail_decide(
         Ok(id) => id,
         Err(response) => return response,
     };
+    let approved = matches!(decision.as_str(), "accepted" | "approved" | "approve" | "accept");
+    let email_decision = if approved {
+        crate::agent_email_routes::EmailDecision::Approve { surface: req.surface.as_deref(), content_hash: req.content_hash.as_deref() }
+    } else {
+        crate::agent_email_routes::EmailDecision::Deny
+    };
+    // A held email: checked before the review decision reaches the ledger, so a refused
+    // approve records nothing and sends nothing.
+    if let Some(refused) = held_email_refusal(&state, &thread_id, email_decision, user.as_deref(), credential.is_some(), &headers).await {
+        return refused;
+    }
     match state
         .rails
         .mail
@@ -1657,9 +1708,8 @@ async fn mail_decide(
         Ok(_) => {
             // When the thread belongs to a pending outbound agent email, action
             // the mailflare side (approve/reject). No-op for ordinary threads.
-            let approved = matches!(decision.as_str(), "accepted" | "approved" | "approve" | "accept");
             let email_outcome = crate::agent_email_routes::decide_outbound_for_thread(
-                &state, &thread_id, approved,
+                &state, &thread_id, email_decision,
             )
             .await;
             let mut body = json!({ "decided": true, "thread_id": thread_id });
@@ -1671,6 +1721,8 @@ async fn mail_decide(
                         "status": if approved { "sent" } else { "rejected" },
                     });
                 }
+                // Only when the held email changed between the check above and here.
+                crate::agent_email_routes::EmailDecisionOutcome::Refused(refusal) => return refusal.into_response_for(&thread_id),
                 crate::agent_email_routes::EmailDecisionOutcome::Failed(message) => {
                     // The review decision stands (already in the ledger); the
                     // provider-side action failed and is recorded on the
@@ -2803,11 +2855,28 @@ async fn dags_view(
     }
 }
 
+/// Who asked for this plan, by the request's credential; the body has no say.
+async fn plan_order(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+) -> crate::order_source::OrderedBy {
+    match user {
+        Some(user) => crate::order_source::from_request(state, headers, &user.0, credential.as_ref().map(|c| &c.0), None).await,
+        None => Default::default(),
+    }
+}
+
 async fn plan_new(
     State(state): State<Arc<AppState>>,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(request): Json<PlanNewRequest>,
 ) -> impl IntoResponse {
-    match state.rails.gate.plan_new(&request.text, None).await {
+    let order = plan_order(&state, &headers, user, credential).await;
+    match state.rails.gate.plan_new_ordered(&request.text, None, None, Some(&order)).await {
         Ok((prompt_id, dag_id, node_id)) => {
             allternit_factory_engine::observer::spawn_on_plan(
                 state.rails.root_dir.clone(),
@@ -2877,6 +2946,9 @@ async fn plan_refine(
 
 async fn plan_from_text(
     State(state): State<Arc<AppState>>,
+    user: Option<axum::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: axum::http::HeaderMap,
     Json(request): Json<PlanFromTextRequest>,
 ) -> impl IntoResponse {
     let title = request.title.trim();
@@ -2909,7 +2981,8 @@ async fn plan_from_text(
             .into_response();
     }
 
-    let (_, dag_id, root_node_id) = match state.rails.gate.plan_new(title, None).await {
+    let order = plan_order(&state, &headers, user, credential).await;
+    let (_, dag_id, root_node_id) = match state.rails.gate.plan_new_ordered(title, None, None, Some(&order)).await {
         Ok(ids) => ids,
         Err(e) => {
             return (

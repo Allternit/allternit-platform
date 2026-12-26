@@ -13,6 +13,7 @@ import {
   type RunEngineOptions,
 } from "@/cli/factory/engine"
 import { renderDocument, renderError } from "@/cli/factory/render"
+import type { NodeCard, PrRef } from "@/cli/factory/types"
 
 export type FactoryPart = "agents" | "orchestration" | "workflows" | "workspace"
 
@@ -53,13 +54,46 @@ export interface ForwardIO {
   stdout: (s: string) => void
   stderr: (s: string) => void
   color: boolean
+  /** Pull requests per node of one job, from allternit-api. Absent = none are looked up. */
+  jobFacts?: (dagId: string) => Promise<Record<string, { prs?: PrRef[] }>>
 }
 
 const defaultIO = (): ForwardIO => ({
   stdout: (s) => process.stdout.write(s + "\n"),
   stderr: (s) => process.stderr.write(s + "\n"),
   color: !!process.stdout.isTTY && !process.env.NO_COLOR,
+  jobFacts: async (dagId) => {
+    const { platformRequest } = await import("@/runtime/bots/platform-api")
+    const doc = await platformRequest<{ nodes?: Record<string, { prs?: PrRef[] }> }>(
+      "GET",
+      `/api/factory/job-facts?dagId=${encodeURIComponent(dagId)}`,
+      undefined,
+      { timeoutMs: 3000 },
+    )
+    return doc.nodes ?? {}
+  },
 })
+
+/**
+ * Put each job's pull requests on its cards, in place. The engine doesn't know
+ * them. A failed or signed-out lookup prints the cards without them.
+ */
+export async function addPullRequests(doc: unknown, jobFacts: NonNullable<ForwardIO["jobFacts"]>): Promise<void> {
+  const cards: NodeCard[] = []
+  const walk = (v: unknown) => {
+    if (!v || typeof v !== "object") return
+    const card = v as Partial<NodeCard>
+    if (card.dagId && card.nodeId) cards.push(card as NodeCard)
+    for (const child of Object.values(v)) walk(child)
+  }
+  walk(doc)
+  await Promise.all(
+    [...new Set(cards.map((c) => c.dagId))].map(async (dagId) => {
+      const nodes = await jobFacts(dagId).catch(() => ({}) as Record<string, { prs?: PrRef[] }>)
+      for (const card of cards) if (card.dagId === dagId && nodes[card.nodeId]?.prs?.length) card.prs = nodes[card.nodeId]!.prs
+    }),
+  )
+}
 
 /**
  * Run one forwarded engine call and print it. Returns the exit code (also
@@ -75,7 +109,10 @@ export async function forwardToEngine(
   try {
     const { data } = await runEngine(args, opts)
     if (json) io.stdout(JSON.stringify(data ?? null, null, 2))
-    else io.stdout(renderDocument(data, { color: io.color }))
+    else {
+      if (io.jobFacts) await addPullRequests(data, io.jobFacts)
+      io.stdout(renderDocument(data, { color: io.color }))
+    }
     return EXIT.ok
   } catch (err) {
     const e =

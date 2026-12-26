@@ -1,0 +1,32 @@
+{
+  "approve": {
+    "request": { "decision": "approve", "surface": "web_inbox", "contentHash": "0f3c5a7e9b1d2f4a6c8e0a2b4c6d8e0f" },
+    "status": 200,
+    "response": { "id": "email:out-1", "result": { "state": "sent" } }
+  },
+  "deny": {
+    "request": { "decision": "deny" },
+    "status": 200,
+    "response": { "id": "email:out-1", "result": { "state": "rejected" } }
+  },
+  "approvedWaiting": {
+    "request": { "decision": "approve", "surface": "ios_sheet", "contentHash": "5e6f708192a3b4c5d6e7f8091a2b3c4d" },
+    "status": 200,
+    "response": { "id": "approval:apr-flow", "result": { "state": "approved_waiting", "validUntil": "2026-12-26T14:30:00Z" } }
+  },
+  "fromNotification": {
+    "request": { "decision": "approve", "surface": "notification", "contentHash": "0f3c5a7e9b1d2f4a6c8e0a2b4c6d8e0f" },
+    "status": 409,
+    "response": { "error": "review_required", "code": "REVIEW_REQUIRED", "message": "Open the full review to approve this. If you don't see one, update the app. You can deny it from here.", "id": "email:out-1" }
+  },
+  "changed": {
+    "request": { "decision": "approve", "surface": "web_inbox", "contentHash": "ffffffffffffffffffffffffffffffff" },
+    "status": 409,
+    "response": { "error": "changed", "code": "CHANGED", "id": "email:out-1", "contentHash": "0f3c5a7e9b1d2f4a6c8e0a2b4c6d8e0f" }
+  },
+  "heldBeforeFullText": {
+    "request": { "decision": "approve", "surface": "web_inbox", "contentHash": "1a2b3c4d5e6f708192a3b4c5d6e7f809" },
+    "status": 409,
+    "response": { "error": "full_text_missing", "code": "FULL_TEXT_MISSING", "message": "This email was held before Allternit kept the whole message, so it can't be reviewed or sent. Deny it and ask the bot to send it again.", "id": "email:out-0" }
+  }
+}

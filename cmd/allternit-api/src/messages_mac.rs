@@ -738,7 +738,8 @@ mod tests {
         let (_, v) = call(&app, "POST", "/messages-mac/send", Some(json!({ "to": "ann@example.com", "text": "Hello" }))).await;
         let aid2 = v["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
         let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
-        let (s, r) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
+        let hash = crate::inbox_needs::collect(&st.db.connect().unwrap(), "user-a", 60).unwrap().into_iter().find(|i| i["id"] == json!(format!("approval:{aid2}"))).unwrap()["contentHash"].clone();
+        let (s, r) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox", "contentHash": hash }))).await;
         assert_eq!(s, StatusCode::OK, "{r}");
         assert_eq!(r["result"]["send"]["state"], "error", "tests never run osascript: {r}");
         let (s, _) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
@@ -806,6 +807,11 @@ mod tests {
         for surface in ["notification", "widget", "live_activity", "siri", "shortcut"] {
             let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "surface": surface, "contentHash": it["contentHash"] }))).await;
             assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{surface}: {v}");
+        }
+        // Naming no surface, or no hash of what was shown, is not a review.
+        for body in [json!({ "contentHash": it["contentHash"] }), json!({ "surface": "desktop_inbox" })] {
+            let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(body)).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{v}");
         }
         let tx = crate::gateway_runner::transport(&st);
         let e = crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap_err();

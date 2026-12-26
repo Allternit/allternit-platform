@@ -9,8 +9,9 @@ Your bots work on their own until something needs a person. The **Needs you** in
 
 | Item | What it means | Main button |
 |---|---|---|
-| **Email** | A bot wrote an email that waits for your OK before it is sent. | **Send** (or **Don't send**) |
-| **Held message** | A bot wants to post in a channel (Slack, Telegram, …) and your settings ask you first. | **Send** (or **Deny**) |
+| **Email** | A bot wrote an email that waits for your OK before it is sent. | **Review** (or **Don't send**) |
+| **Text or call** | A bot wants to text or call someone: SMS, iMessage, WhatsApp, its own number, or a phone it drives. | **Review** (or **Deny**) |
+| **Held message** | A bot wants to post in a channel (Slack, Discord, …) and your settings ask you first. | **Send** (or **Deny**) |
 | **Approval** | A tool or a connected bot is asking permission to do something. | **Approve** (or **Deny**) |
 | **Waiting** | A bot's task is waiting on you, or ready for your review. | **Open** / **Review** |
 | **Suggested** | A bot suggests a task you didn't ask for, with its reason. Nothing runs until you answer. See [tasks your bot suggests](/guides/bot-threads#tasks-your-bot-suggests). | **Go ahead** (or **Not now**) |
@@ -23,10 +24,23 @@ Your bots work on their own until something needs a person. The **Needs you** in
 | **Draft** | A bot wrote a message but kept it as a draft, because its [autonomy level](/guides/bot-autonomy) on that channel is *Draft only*. | **Review** |
 | **Ready for you** | A drafted action your bot prepared from your connected apps, shown as an answer card with its own buttons. See [Ready for you](#ready-for-you). | **Answer** (or **Skip**) |
 
-Send, Approve and Deny act on the real thing. **Send** on a held message posts it right away. **Send** on an email sends it. Nothing is a copy that can fall out of step.
+Send, Approve and Deny act on the real thing. **Send** on a held message posts it right away. Nothing is a copy that can fall out of step.
+
+### Emails, texts and calls are read first
+
+An email, a text or a call goes out only after you open it. **Review** shows every recipient (including cc and bcc), the full text and the names of the files, and the button to send is there. A notification, a widget or the list row can only deny it. If the bot changes the message while you read, Allternit shows the new version and sends nothing until you approve that one.
+
+An email that was already waiting before this was added can't be shown in full, so it can't be sent. Deny it and ask the bot to send it again.
+
+A request can run out of time. The review shows the minutes left when there is a limit.
+
+### When your computer is off
+
+The list is read from your computer. When it can't be reached, Allternit shows the last list, marked as out of date. With nothing to show, it says it could not load. It never says you are caught up.
 
 ## Where to find it
 
+- **At the top of the menu:** while something needs you, a card at the top of the left rail (on a phone, at the top of the menu) says how many things wait and shows the first three. **See all** opens the full list. When nothing waits, the card is gone.
 - **Desktop and the web app:** the **Inbox** button in the left rail, next to **Phones**. The number on it is how many items need you.
 - **Phone and the m.allternit.com phone app:** open the menu and tap the **Inbox** tray icon at the top right. It opens as a full-screen sheet.
 - **A bot's phone:** when something needs you from that bot, a banner at the top of its home screen says so ("2 things need you"). Tap it to see just that bot's items.
