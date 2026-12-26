@@ -9,11 +9,11 @@ description: 'The open-weights catalog Allternit apps read, and how a downloaded
 
 ### When a release appears
 
-**New from publishers** shows recent releases from watchlisted labs between catalog builds. These links open the exact file revision on Hugging Face. The publisher declares the license. Check its terms before using the files. Freeweights has not signed these downloads.
+**New from publishers** shows recent releases from watchlisted labs and individually reviewed revisions between catalog builds. Reviewing one revision does not automatically qualify the publisher’s next release. These links open the exact file revision on Hugging Face. The publisher declares the license. Check its terms before using the files. Freeweights has not signed these downloads.
 
 Automatic listings require a public model card, a supported task, a recognized permissive license and Safetensors weight hashes. Releases that need a content or license review follow the regular catalog process. Publisher links can disappear when the source changes or becomes unavailable. Apps and the CLI keep using reviewed catalog entries.
 
-Freeweights checks Hugging Face for new models and changes to older repositories. A new commit can change documentation alone. The importer compares available weight hashes and queues revisions separately from additions. Format, license, content, quality and inclusion rules apply before publication.
+Freeweights checks Hugging Face for new models and changes to older repositories. A new commit can change documentation alone. The importer compares weight files by path and SHA-256 hash. It flags renames and changed files for review and marks incomplete evidence as unknown. Revisions stay separate from new listings. Format, license, content, quality and inclusion rules apply before publication.
 
 Until a reviewed catalog release ships, clients keep reading the previous pin. Compare the commit on the model page with the publisher’s revision if you need a particular release. See [what gets listed](https://freeweights.allternit.com/docs/inclusion/).
 
@@ -118,6 +118,10 @@ gizzi models publish ./my-model eoj/my-model
 ```
 
 `gizzi models publish` creates the repo if it is new, asks Freeweights which files go through Git LFS, uploads each file (in parts when it is large), and makes one commit. The repo shows as scanning until every file is clean. Executables and archives are refused, and a held file keeps the repo from being served.
+
+If a multipart upload stops, check the repository status before retrying. Run the same `gizzi models publish` or `fw upload` command with the original folder. The CLI can reuse completed parts when the hub reissues the same reservation. A new reservation or changed file starts from the first part. The local checkpoint contains part numbers and storage ETags. It excludes signed URLs, keys and file contents.
+
+When you rename a public repository, use the returned URL and update any links you shared. The community page lists the last clean commit while a newer upload is scanning. A deleted repository drops out of the community listing. Cached pages can take a few minutes to refresh.
 
 The upload API is compatible with Hugging Face clients. With `HF_HUB_DISABLE_XET=1` and `HF_ENDPOINT=https://freeweights.allternit.com`, `hf upload` works with an `alt_` key too. Hugging Face tokens (`hf_...`) are refused.
 

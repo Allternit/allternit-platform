@@ -61,7 +61,7 @@
     "published": true,
     "source": {
       "repo": "https://github.com/Allternit/studio-engines",
-      "sha": "e520474f67ec93888fcd07716f313ad5dbda3db9"
+      "sha": "6f653b57fc7e10475c7225aa803217d354717654"
     },
     "process": "separate_process",
     "default": false,
@@ -93,7 +93,7 @@
     "published": true,
     "source": {
       "repo": "https://github.com/Allternit/studio-engines",
-      "sha": "e520474f67ec93888fcd07716f313ad5dbda3db9"
+      "sha": "6f653b57fc7e10475c7225aa803217d354717654"
     },
     "process": "separate_process",
     "default": false,
@@ -127,7 +127,7 @@
     "published": true,
     "source": {
       "repo": "https://github.com/Allternit/studio-engines",
-      "sha": "e520474f67ec93888fcd07716f313ad5dbda3db9"
+      "sha": "6f653b57fc7e10475c7225aa803217d354717654"
     },
     "process": "separate_process",
     "default": false,
