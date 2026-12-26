@@ -210,10 +210,10 @@ struct TextSendReviewView: View {
                 outcome("hourglass", .orange, TextSendApproveError.rateLimited.errorDescription ?? "")
                 buttons
             }
-        case .alreadyHandled:
-            outcome("checkmark.circle", Color("TextSecondary"), TextSendApproveError.alreadyHandled.errorDescription ?? "")
         case .closed(let message):
             outcome("exclamationmark.triangle", .orange, message)
+        case .alreadyHandled:
+            outcome("checkmark.circle", Color("TextSecondary"), TextSendApproveError.alreadyHandled.errorDescription ?? "")
         }
     }
 
