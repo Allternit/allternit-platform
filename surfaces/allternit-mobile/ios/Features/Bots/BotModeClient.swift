@@ -448,12 +448,13 @@ final class BotModeClient: @unchecked Sendable {
     /// (web native-agent-api.ts `sessionApi.sendMessage(id, { text })`:
     /// `POST /api/v1/agent-sessions/:id/messages`). Returns once the
     /// message is accepted; the reply streams in the chat.
-    func sendUserMessage(sessionId: String, text: String, attachments: [AttachmentRef]? = nil) async throws {
+    /// `source` says where it was typed when that isn't the chat ("steer": while watching the bot's computer).
+    func sendUserMessage(sessionId: String, text: String, attachments: [AttachmentRef]? = nil, source: String? = nil) async throws {
         /// `time_zone` (IANA name): the runtime answers in the user's local time.
         struct Metadata: Encodable { let time_zone: String }
-        struct Body: Encodable { let text: String; let metadata: Metadata; let attachments: [AttachmentRef]? }
+        struct Body: Encodable { let text: String; let source: String?; let metadata: Metadata; let attachments: [AttachmentRef]? }
         try await client.post(path: "agent-sessions/\(Self.query(sessionId))/messages",
-                              body: Body(text: text, metadata: Metadata(time_zone: TimeZone.current.identifier),
+                              body: Body(text: text, source: source, metadata: Metadata(time_zone: TimeZone.current.identifier),
                                          attachments: attachments?.isEmpty == false ? attachments : nil))
     }
 
