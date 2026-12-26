@@ -120,6 +120,18 @@ Type **@** to open a picker above the composer. Its tabs are **All**, **Connecto
 - **An empty tab is animated.** It shows Gizzi with a book and a magnifier, the same art as other empty screens. With reduced motion the picture stays still.
 - **It works in Bots too.** In the Bots composer, **@** opens the same menu above the **To:** row, with the same rows and icons. Pick a bot and it lands in **To:**. Pick a skill and `/skill ` leads the text. Pick an artifact and it attaches. Pick a plugin or connector and it becomes the **plugin chip** of the Bots home, with no `@Name` left in the text.
 
+### Connect an app from the @ menu
+
+Each app in the menu shows its state:
+
+- **Use**: the app is connected. Choose it to add it to your message.
+- **Connect**: the app isn't connected yet. A small sheet opens above the message box. Sign in there, and the app is ready to use.
+- **Reconnect**: the sign-in has expired. Sign in again the same way.
+
+Your draft stays in the message box while you connect. If the app needs an API key, Allternit opens [Connections](/guides/connections) in Settings. If connecting fails, the sheet says why and lets you try again.
+
+**Keyboard:** the up and down arrows move through the list. With the cursor at the end of your text, the right arrow moves to **Connect** and Enter opens it. The left arrow goes back. Escape closes the sheet and returns you to your message.
+
 ### The @ chip
 
 The chip is a full pill with a 16 px picture: the tile picture for an artifact kind, the A://TERNIT mark for Allternit, the logo for a connector or plugin, or a plain glyph. Its name reads in full up to 32 characters; a longer name is cut with an ellipsis (point at **✕** to see the whole name). Backspace removes the chip whole. The text that is sent still reads `@Name`. Home and Bots use the same chip.
