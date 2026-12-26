@@ -200,6 +200,20 @@ final class NativeBridgeSendTests: XCTestCase {
         XCTAssertEqual(item.provenance?.tainted, true)
     }
 
+    func testAgentMailIsReviewOrDeclineOnly() throws {
+        let json = """
+        {"id":"mail:ask_1","kind":"approval","botId":"b1","botName":"Helper","summary":"Helper needs your OK in Gmail. Open it to review.",
+         "at":"2026-12-25T10:00:00Z","primary":{"action":"open","label":"Review"},"actions":["dismiss","snooze"],
+         "subkind":"mail_send","approveInline":false}
+        """
+        let item = try JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
+        XCTAssertTrue(item.isMailSend)
+        XCTAssertEqual(item.webReviewURL?.absoluteString, "https://ai.allternit.com/?allternit_inbox=mail:ask_1")
+        XCTAssertTrue(item.needsReviewScreen)
+        XCTAssertFalse(item.isDenyOnly)
+        XCTAssertFalse(item.approvesInline)
+    }
+
     // MARK: - Notifications never approve a text
 
     func testNotificationApproveRefusedForTextHoldsAndAccessRequests() {
@@ -207,7 +221,8 @@ final class NativeBridgeSendTests: XCTestCase {
         XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["subkind": "messages_access"]))
         XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["approveInline": false]))
         XCTAssertFalse(NotificationActions.approveAllowed(category: NotificationCategoryID.textHold, data: [:]))
-        XCTAssertTrue(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["subkind": "email_draft"]))
+        XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["kind": "approval"]))
+        XCTAssertTrue(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["kind": "approval", "approveInline": true]))
         let textHold = NotificationCategories.all().first { $0.identifier == NotificationCategoryID.textHold }
         XCTAssertEqual(textHold?.actions.map(\.identifier), [NotificationActionID.review.rawValue, NotificationActionID.deny.rawValue])
     }

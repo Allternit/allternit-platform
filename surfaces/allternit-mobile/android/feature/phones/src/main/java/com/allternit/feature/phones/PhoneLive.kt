@@ -274,7 +274,7 @@ internal class PhoneLiveSession(private val phone: CloudPhone, private val backe
         try {
             var m = mint(false, null)
             if (m is Minted.Confirmation) {
-                val r = backend.runtimeJson("POST", "/api/aci/handoff/${CloudCall.component(m.id)}/approve", "{}")
+                val r = backend.runtimeJson("POST", "/api/aci/handoff/${CloudCall.component(m.id)}/approve", "{}", headers = com.allternit.feature.chat.personProof())
                 if (r is RuntimeCall.NoComputer || r is RuntimeCall.Failed) { notice = PhoneLiveCopy.RELAY_OFFLINE; return }
                 if (r !is RuntimeCall.Ok) { notice = "Taps couldn’t be approved. Try again."; return }
                 m = mint(false, m.id)

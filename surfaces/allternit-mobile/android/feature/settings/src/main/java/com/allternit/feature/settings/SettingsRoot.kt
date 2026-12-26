@@ -135,6 +135,7 @@ internal val ALL_PAGES: List<SPageInfo> = listOf(
     SPageInfo("connected-apps", "App approvals", DesignR.drawable.ph_plug, "bots", 7),
     SPageInfo("twin", "Your twin", DesignR.drawable.ph_users_three, "bots", 8),
     SPageInfo("plugins", "Plugins", DesignR.drawable.ph_package, "bots", 6),
+    SPageInfo("vault", "Vault", DesignR.drawable.ph_key, "bots", 11),
     SPageInfo("lens", "Lens Context", DesignR.drawable.ph_database, "bots", 9),
     SPageInfo("models", "Models", DesignR.drawable.ph_cpu, "operator", 1),
     SPageInfo("image-providers", "Image providers", DesignR.drawable.ph_image, "operator", 2),
@@ -293,6 +294,7 @@ fun SettingsRoot(host: SettingsHost) {
             "mcp" -> McpPage(host, back)
             // Automation > Events rows land here: the Events list straight away, back leaves Settings.
             "mcp-events" -> McpPage(host, back, startOnEvents = true)
+            "vault" -> VaultPage(host, back, push)
             "webhooks" -> WebhooksPage(host, back)
             "about" -> AboutPage(host, back)
             "customize" -> CustomizeRoot(host, back)

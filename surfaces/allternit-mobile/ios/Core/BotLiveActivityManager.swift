@@ -587,12 +587,12 @@ struct AppLiveActivityActions: LiveActivityActionHandling {
                 BotLiveActivityManager.shared.didResolve(inboxId: inboxId)
             }
             return .done
-        case .changed:
+        case .changed, .refused(_, closed: true):
             await MainActor.run { BotLiveActivityManager.shared.didChange(inboxId: inboxId) }
             return .changed
         case .offline: return .offline
         case .signedOut: return .signedOut
-        case .failed, .invalid: return .failed
+        case .failed, .refused, .invalid: return .failed
         }
     }
 

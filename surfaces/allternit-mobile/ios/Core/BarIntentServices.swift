@@ -121,8 +121,10 @@ enum BarWire {
     /// `noReplyIsNoComputer`: no network reply counts as no computer
     /// (CONTRACT section 3, used for run only).
     static func call(_ api: APIClient, _ method: String, _ path: String,
-                     body: [String: Any]? = nil, noReplyIsNoComputer: Bool = false) async throws -> [String: Any] {
+                     body: [String: Any]? = nil, noReplyIsNoComputer: Bool = false,
+                     personProof: Bool = false) async throws -> [String: Any] {
         var request = try await api.authorizedRequest(path: path, method: method)
+        if personProof { try await request.addPersonProof() }
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let data: Data
         let response: URLResponse

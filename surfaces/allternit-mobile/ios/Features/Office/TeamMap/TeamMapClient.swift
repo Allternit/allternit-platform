@@ -91,7 +91,8 @@ struct TeamMapClient {
         if method != "GET" {
             request.httpBody = try JSONEncoder().encode(body)
         }
-        _ = try await send(request)
+        if approve { try await request.addPersonProof() }
+        _ = try await send(request, answer: approve)
     }
 
     // MARK: Transport
@@ -116,11 +117,18 @@ struct TeamMapClient {
     }
 
     /// Sends and returns the body of a 2xx reply; anything else is a `TeamMapError`.
-    private func send(_ request: URLRequest) async throws -> Data {
+    /// `answer`: this decides an ask, so what became of the send is read too.
+    private func send(_ request: URLRequest, answer: Bool? = nil) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await client.send(request)
+            do {
+                (data, response) = try await client.send(request)
+            } catch {
+                throw SendProblem.lost(error, maySend: answer == true)
+            }
+        } catch let problem as SendProblem {
+            throw TeamMapError.refused(problem.message)
         } catch let error as APIError {
             // `.unavailable` routing (Cloud picked, no paired computer) arrives as a 503 here.
             if case .httpError(let status, _) = error, status == 503 || status == 409 || status == 428 {
@@ -134,6 +142,9 @@ struct TeamMapClient {
             throw TeamMapError.noRuntime
         }
         guard let http = response as? HTTPURLResponse else { throw TeamMapError.storeUnavailable }
+        if let answer, let problem = SendProblem.read(status: http.statusCode, data: data, approve: answer) {
+            throw TeamMapError.refused(problem.message)
+        }
         guard (200...299).contains(http.statusCode) else {
             throw TeamMapError.from(status: http.statusCode, body: TeamErrorBody.parse(data))
         }

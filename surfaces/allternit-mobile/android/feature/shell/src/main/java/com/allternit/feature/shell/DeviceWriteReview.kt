@@ -72,7 +72,9 @@ internal suspend fun InboxStore.decideDeviceWrite(item: InboxItem, approve: Bool
         put("surface", kotlinx.serialization.json.JsonPrimitive("android_sheet"))
         if (approve) (item.payloadHash ?: item.deviceWrite?.payloadHash)?.takeIf { it.isNotEmpty() }?.let { put("payloadHash", kotlinx.serialization.json.JsonPrimitive(it)) }
     }
-    return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())) {
+    val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (approve) com.allternit.feature.chat.personProof() else emptyMap())
+    com.allternit.feature.chat.sendProblem(r, approve)?.let { return if (settle(item.id, it)) TextDecision.Closed(it.message) else TextDecision.Failed(it.message) }
+    return when (r) {
         is com.allternit.feature.chat.RuntimeCall.Ok -> TextDecision.Done.also { removeLocally(item.id) }
         is com.allternit.feature.chat.RuntimeCall.Http -> when (r.status) {
             409 -> TextDecision.Rejected(textHoldPhaseFor(r.code ?: r.message))
@@ -112,6 +114,7 @@ internal fun DeviceWriteReviewSheet(item: InboxItem, store: InboxStore, onClose:
                 TextDecision.Done -> phase = if (approve) TextHoldPhase.Sent else TextHoldPhase.Denied
                 is TextDecision.Rejected -> phase = r.phase
                 is TextDecision.Failed -> error = r.message
+                is TextDecision.Closed -> { error = r.message; phase = TextHoldPhase.Closed }
             }
             busy = false
         }
@@ -139,6 +142,7 @@ internal fun DeviceWriteReviewSheet(item: InboxItem, store: InboxStore, onClose:
                 TextHoldPhase.Expired -> HoldOutcome(DesignR.drawable.ph_clock, c.textSecondary, "Expired. Nobody answered in time, so nothing was changed.")
                 TextHoldPhase.Changed -> HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "Changed. The request moved since your bot asked, so nothing was changed. Open it again from your inbox to read the new one.")
                 TextHoldPhase.ReviewRequired -> HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "This change can only be approved from its full review screen. Open it from your inbox to read it first.")
+                TextHoldPhase.Closed -> HoldOutcome(DesignR.drawable.ph_warning, AllternitStatic.StatusWarning, error.orEmpty())
                 TextHoldPhase.Shown -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!canApprove && left != 0L) Text("Approve turns on when the whole change is showing.", color = c.textSecondary, fontSize = 13.sp)
                     error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }

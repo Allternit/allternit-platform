@@ -194,6 +194,8 @@ enum NotificationActions {
         /// No credential worked (401/403, or none available).
         case signedOut
         case failed(String)
+        /// The answer did not end as asked; `closed` = the item is not offered again.
+        case refused(String, closed: Bool)
         /// The action does not apply (no inbox id, no session, empty reply).
         case invalid
     }
@@ -205,6 +207,13 @@ enum NotificationActions {
         case reply(sessionId: String, text: String)
         case retry
         case snooze(minutes: Int)
+
+        var maySend: Bool {
+            switch self {
+            case .approve, .retry: return true
+            case .deny, .reply, .snooze: return false
+            }
+        }
     }
 
     /// What to do with the notification afterwards.
@@ -238,8 +247,9 @@ enum NotificationActions {
 
     /// Approve from a notification is refused for review-only items: text
     /// holds (`subkind: "text_send"`), Messages access requests, any push in
-    /// the TEXT_HOLD category or marked `approveInline: false`, even when the
-    /// server sent them under a category with an Approve button. Pure, tested.
+    /// the TEXT_HOLD category and any push not marked `approveInline: true`
+    /// (missing means no), even when the server sent them under a category
+    /// with an Approve button. Pure, tested.
     static func approveAllowed(category: String, data: [String: Any]) -> Bool {
         if category == NotificationCategoryID.textHold { return false }
         let subkind = data["subkind"] as? String
@@ -247,8 +257,7 @@ enum NotificationActions {
         if subkind == "text_send" || subkind == "messages_access" || kind == "text_send" || kind == "messages_access" {
             return false
         }
-        if let inline = data["approveInline"] as? Bool, !inline { return false }
-        return true
+        return data["approveInline"] as? Bool == true
     }
 
     // MARK: Agent browser buttons (ACI_APPROVAL / ACI_HUMAN)
@@ -401,6 +410,7 @@ enum NotificationActions {
 
     static func classify(_ error: Error) -> Result {
         switch error {
+        case let problem as SendProblem: return .refused(problem.message, closed: problem.isClosed)
         case APIError.httpError(let status, _):
             switch status {
             case 404: return .alreadyHandled
@@ -424,6 +434,7 @@ enum NotificationActions {
         case .offline: return .notify(NotificationStrings.offline)
         case .signedOut: return .notify(NotificationStrings.signedOut)
         case .failed: return .notify(NotificationStrings.failed)
+        case .refused(let message, let closed): return closed ? .replace(message) : .notify(message)
         case .invalid: return .none
         }
     }
@@ -452,7 +463,8 @@ enum NotificationActions {
             }
             result = .done
         } catch {
-            result = classify(error)
+            // Out of time while an approve or resend was on its way: nobody knows whether it went out.
+            result = classify(SendProblem.lost(error, maySend: operation.maySend))
         }
         let elapsed = ContinuousClock.now - started
         log.notice("action \(action.rawValue, privacy: .public) result=\(String(describing: result), privacy: .public) credential=\(credential.kind.rawValue, privacy: .public) elapsed_ms=\(elapsed.milliseconds, privacy: .public)")

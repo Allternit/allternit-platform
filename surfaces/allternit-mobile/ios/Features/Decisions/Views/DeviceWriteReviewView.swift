@@ -150,6 +150,13 @@ struct DeviceWriteReviewView: View {
                 InboxStore.shared.removeLocally(item.id)
             default: break
             }
+        } catch let problem as SendProblem {
+            self.error = problem.message
+            if problem.isClosed {
+                done = problem.message
+                InboxStore.shared.removeLocally(item.id)
+            }
+            await InboxStore.shared.refresh()
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }

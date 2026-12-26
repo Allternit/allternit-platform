@@ -18,11 +18,13 @@ struct TextSendSource: Sendable {
 /// It shows the exact recipient, the group label, the whole text, how long is
 /// left, and "Written after reading your messages" when the agent read the
 /// owner's messages first. Send posts `surface: "ios_sheet"` with the hash it
-/// showed; Don't Send always works. A text is never approved from a row,
+/// showed; Don't send always works. A text is never approved from a row,
 /// notification, widget, Live Activity, Siri or a shortcut.
 struct TextSendReviewView: View {
     enum Phase: Equatable {
         case ready, sent, denied, changed, expired, reviewRequired, rateLimited, alreadyHandled
+        /// Decided before, or the outcome is unknown: the computer's message.
+        case closed(String)
     }
 
     let item: InboxItem
@@ -134,7 +136,7 @@ struct TextSendReviewView: View {
                         .padding(.leading, 48)
                         .accessibilityLabel("Draft, not sent: \(text)")
                 } else {
-                    Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't Send.")
+                    Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't send.")
                         .font(.footnote)
                         .foregroundColor(Color("TextSecondary"))
                         .fixedSize(horizontal: false, vertical: true)
@@ -210,6 +212,8 @@ struct TextSendReviewView: View {
             }
         case .alreadyHandled:
             outcome("checkmark.circle", Color("TextSecondary"), TextSendApproveError.alreadyHandled.errorDescription ?? "")
+        case .closed(let message):
+            outcome("exclamationmark.triangle", .orange, message)
         }
     }
 
@@ -222,7 +226,7 @@ struct TextSendReviewView: View {
     private var buttons: some View {
         HStack(spacing: 10) {
             Button { Task { await decide(send: false) } } label: {
-                Text("Don't Send")
+                Text("Don't send")
                     .font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundColor(Color("TextPrimary"))
@@ -287,6 +291,14 @@ struct TextSendReviewView: View {
             } else {
                 error = refusal.errorDescription
             }
+        } catch let problem as SendProblem {
+            if problem.isClosed {
+                phase = .closed(problem.message)
+                InboxStore.shared.removeLocally(item.id)
+            } else {
+                self.error = problem.message
+            }
+            await InboxStore.shared.refresh()
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
