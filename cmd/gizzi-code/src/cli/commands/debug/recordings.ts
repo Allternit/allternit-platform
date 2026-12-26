@@ -7,6 +7,7 @@
  *   gizzi debug recordings verify <id> --url <u>   replay a recording on a page and compare
  *   gizzi debug recordings receipt <check>         whether a check's receipt was changed since
  */
+import { createInterface } from "node:readline/promises"
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { visible } from "@/runtime/services/api/automation-review"
@@ -65,6 +66,18 @@ async function check(body: Record<string, unknown>, asJson: boolean): Promise<nu
   return result.error || /fail|error/i.test(result.status) || result.network?.deviations.length ? 1 : 0
 }
 
+/** A replay does every step for real, also ones that send or buy. A person says yes to that at their own terminal. */
+async function agreed(id: string, url: string): Promise<boolean> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("A replay does every step for real, so it needs your yes. Run this in your own terminal.")
+  const ask = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const answer = await ask.question(visible(`Replay ${id} on ${url}? Every step is done for real, including any that send, buy or delete. Type yes: `))
+    return answer.trim().toLowerCase() === "yes"
+  } finally {
+    ask.close()
+  }
+}
+
 function verb(work: (argv: any) => Promise<number>) {
   return async (argv: any) => {
     try {
@@ -108,8 +121,12 @@ export const RecordingsCommand = cmd({
           json(y)
             .positional("id", { type: "string", demandOption: true, describe: "the recording's id" })
             .option("url", { type: "string", demandOption: true, describe: "the page, http(s)://…" }),
-        handler: verb((argv) => {
+        handler: verb(async (argv) => {
           if (!/^https?:\/\//i.test(String(argv.url))) throw new Error("--url needs a whole address, like http://127.0.0.1:8080/form")
+          if (!(await agreed(String(argv.id), String(argv.url)))) {
+            console.error("Nothing was replayed.")
+            return 1
+          }
           return check({ skill_id: String(argv.id), target_url: String(argv.url) }, !!argv.json)
         }),
       })

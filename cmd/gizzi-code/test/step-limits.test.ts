@@ -36,6 +36,7 @@ describe("a step of a task on Claude's own program", () => {
     expect(asks("Bash", { command: "npm test" })).toBe(true)
     expect(asks("Bash", { command: "gizzi inbox approve x" })).toBe(false)
     expect(asks("Bash", { command: "gizzi automations run x" })).toBe(false)
+    expect(asks("Bash", { command: "gizzi debug recordings verify r --url http://a.test" })).toBe(false)
   })
 
   test("links and patterns don't lead out of its folder", () => {
