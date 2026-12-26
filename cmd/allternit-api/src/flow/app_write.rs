@@ -247,6 +247,12 @@ async fn by_service(state: &Arc<AppState>, owner: &str, id: &str, tool: &str, ar
 /// The service answers 4xx when an action was refused, and 500 for every other end, a provider
 /// that gave no answer among them.
 fn service_refused(status: u16, message: &str, unreachable: bool) -> Sent {
+    // The error carries the service's whole answer; the person needs its `message`.
+    let words = message
+        .find('{')
+        .and_then(|at| serde_json::from_str::<Value>(&message[at..]).ok())
+        .and_then(|answer| answer["message"].as_str().map(str::to_string));
+    let words = words.unwrap_or_else(|| status.to_string());
     let account = [
         "connection_not_found",
         "oauth_token_expired",
@@ -257,7 +263,7 @@ fn service_refused(status: u16, message: &str, unreachable: bool) -> Sent {
         408 => Sent::Unknown,
         // It had no account to call the app with.
         400..=499 if account.iter().any(|code| message.contains(code)) => not_started(SIGN_IN),
-        400..=499 => failed(format!("The app said no: {message}")),
+        400..=499 => failed(format!("The app said no: {words}")),
         _ => Sent::Unknown,
     }
 }

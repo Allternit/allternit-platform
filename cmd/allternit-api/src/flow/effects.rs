@@ -111,8 +111,10 @@ fn claim(db: &DbHandle, effect_id: &str, hash: &str) -> Result<bool> {
 }
 
 /// Write down how a claimed action ended or goes on. It counts whatever became of the run in the
-/// meantime. For a call that was going on when its run was stopped, B4 calls this too.
-pub fn settle(db: &DbHandle, effect_id: &str, end: &Sent) -> Result<()> {
+/// meantime. What is known to have begun never becomes `approved` again. For a call that was going
+/// on when its run was stopped, B4 calls this too. `false`: it was no longer `sending`, because a
+/// restart or a person has settled it.
+pub fn settle(db: &DbHandle, effect_id: &str, end: &Sent) -> Result<bool> {
     let (state, external_ref, result) = match end {
         Sent::Sent {
             external_ref,
@@ -126,9 +128,10 @@ pub fn settle(db: &DbHandle, effect_id: &str, end: &Sent) -> Result<()> {
         }
         Sent::Unknown => ("result_unknown", None, None),
     };
-    db.connect()?.execute(
+    let rows = db.connect()?.execute(
         "UPDATE flow_effects
-         SET state = CASE WHEN ?2 = 'approved' AND EXISTS (SELECT 1 FROM flow_runs r
+         SET state = CASE WHEN ?2 = 'approved' AND external_ref IS NOT NULL THEN 'sending'
+                          WHEN ?2 = 'approved' AND EXISTS (SELECT 1 FROM flow_runs r
                                WHERE r.id = flow_effects.run_id AND r.ended_at IS NOT NULL)
                           THEN 'cancelled' ELSE ?2 END,
              external_ref = COALESCE(?3, external_ref), result = ?4, updated_at = ?5
@@ -141,7 +144,7 @@ pub fn settle(db: &DbHandle, effect_id: &str, end: &Sent) -> Result<()> {
             store::stamp(Utc::now())
         ],
     )?;
-    Ok(())
+    Ok(rows == 1)
 }
 
 /// Hand a claimed action over, exactly as approved.
@@ -173,10 +176,11 @@ async fn hand_over(
 }
 
 /// Lost, this would turn into `result_unknown`: never sent again, but the person has to look.
+/// `false`: whoever called doesn't hold this effect any more and must not go on with the set.
 async fn write_down(db: &DbHandle, effect_id: &str, end: &Sent) -> bool {
     for pause in [1, 5, 15, 0] {
         match settle(db, effect_id, end) {
-            Ok(()) => return true,
+            Ok(settled) => return settled,
             Err(e) => tracing::warn!(
                 effect = effect_id,
                 code = e.code,
