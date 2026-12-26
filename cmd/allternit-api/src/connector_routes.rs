@@ -873,7 +873,7 @@ fn caller(headers: &axum::http::HeaderMap) -> String {
 /// True for the curated 3 (github/notion/slack) — ids with an explicit entry
 /// in `assets/connectors.meta.json`. Those keep the rust-native path; every
 /// other catalog id is served by the open-connector sidecar.
-fn is_curated(id: &str) -> bool {
+pub(crate) fn is_curated(id: &str) -> bool {
     meta().get(id).is_some()
 }
 
@@ -1291,7 +1291,7 @@ async fn sync_added_accounts(
 /// The sidecar `connectionName` a call for `connector_id` should run under
 /// (see `pick_account` for the selection rule). 404 `account_not_found` when
 /// an explicit connection/account matches none of the user's accounts.
-async fn sidecar_alias(
+pub(crate) async fn sidecar_alias(
     db: &crate::db::DbHandle,
     user_id: &str,
     connector_id: &str,
@@ -3019,17 +3019,17 @@ async fn connect_api_key(
 }
 
 #[derive(Deserialize)]
-struct ExecuteBody {
-    tool: Option<String>,
-    input: Option<Value>,
-    path: Option<String>,
-    method: Option<String>,
+pub(crate) struct ExecuteBody {
+    pub(crate) tool: Option<String>,
+    pub(crate) input: Option<Value>,
+    pub(crate) path: Option<String>,
+    pub(crate) method: Option<String>,
     /// Which connected account to use: an account row id ...
     #[serde(default, alias = "connectionId")]
-    connection_id: Option<String>,
+    pub(crate) connection_id: Option<String>,
     /// ... or its email / name (case-insensitive). Neither: the default.
     #[serde(default)]
-    account: Option<String>,
+    pub(crate) account: Option<String>,
 }
 
 /// Synthesized connector-MCP: execute any tool declared in `meta.tools[]` against
@@ -3149,7 +3149,7 @@ fn generic_dispatch(
     Some((method, url, req_body))
 }
 
-async fn execute_connector(
+pub(crate) async fn execute_connector(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
@@ -3351,6 +3351,18 @@ async fn execute_connector(
     }
 }
 
+/// Whether a curated connector's tool only reads: our own GET calls above, and the catalog's tools
+/// that say `GET`. Anything not listed is not known to.
+pub(crate) fn curated_read(id: &str, tool: &str) -> bool {
+    (id == "github" && matches!(tool, "github_search_repositories" | "github_get_issue"))
+        || meta_for(id)["tools"].as_array().is_some_and(|tools| {
+            tools.iter().any(|t| {
+                t["name"].as_str() == Some(tool)
+                    && t["method"].as_str().is_some_and(|m| m.eq_ignore_ascii_case("GET"))
+            })
+        })
+}
+
 /// Execute a non-curated connector through the sidecar: resolve the tool name
 /// to a sidecar action id (`{service}.{name}`), then proxy `POST
 /// /v1/actions/:actionId` with the per-user alias. Response is normalized to
@@ -3442,7 +3454,7 @@ async fn execute_sidecar(
 /// `{service}.{name}` string using either the Allternit catalog id or the
 /// sidecar provider id as prefix (rewriting to the sidecar id before calling
 /// /v1/actions).
-fn resolve_action_id(
+pub(crate) fn resolve_action_id(
     allternit_id: &str,
     sidecar_id: &str,
     tool: &str,

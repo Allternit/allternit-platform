@@ -665,6 +665,8 @@ pub(crate) fn requires_confirmation(mode: PermissionMode, tool: &Value) -> bool 
 enum Gate {
     Turn { approved: bool },
     Edge,
+    /// An automation step with nobody there: only a tool that says it changes nothing.
+    ReadOnly,
 }
 
 /// Why a call was held, in plain words, naming the connector setting that would
@@ -831,6 +833,14 @@ async fn call_tool(
                 )
                 .into());
             }
+            if matches!(gate, Gate::ReadOnly) && !changes_nothing(tool) {
+                return Err(AppsError::new(
+                    StatusCode::FORBIDDEN,
+                    "not_read_only",
+                    format!("tool '{tool_name}' can change something"),
+                )
+                .into());
+            }
             let approved = matches!(gate, Gate::Turn { approved: true });
             let needs_confirmation = !approved && requires_confirmation(mode, tool);
             // Team map (levels, then rules) before the install mode. Rules only add asks.
@@ -892,6 +902,52 @@ async fn call_tool(
         Ok(result) => result,
         Err(e) => Err(e.into()),
     }
+}
+
+fn changes_nothing(tool: &Value) -> bool {
+    let a = &tool["annotations"];
+    a["readOnlyHint"] == json!(true) && a["destructiveHint"] != json!(true)
+}
+
+/// Whether an automation step may run this listed tool with nobody there: it changes nothing and
+/// the person did not set the app to ask every time.
+pub(crate) fn runs_unattended(listed: &Value) -> bool {
+    changes_nothing(listed) && listed["_meta"][REQUIRES_CONFIRMATION_META_KEY] == json!(false)
+}
+
+/// The namespaced name of one connector's tool when [`runs_unattended`]; `None` for every other
+/// tool and whenever that can't be found out.
+pub(crate) async fn unattended_tool(state: &Arc<AppState>, user_id: &str, connector: &Connector, tool: &str, allow_private: bool) -> Option<String> {
+    let one = std::slice::from_ref(connector);
+    let modes = load_install_modes(state, user_id).await;
+    let listed = list_tools(state, user_id, one, &modes, PER_CONNECTOR_TIMEOUT, allow_private).await;
+    let name = namespaced(connector_prefixes(one).first()?, tool);
+    listed["tools"]
+        .as_array()?
+        .iter()
+        .any(|t| t["name"].as_str() == Some(name.as_str()) && runs_unattended(t))
+        .then_some(name)
+}
+
+/// Run one connector's tool for an automation step. The connector is asked again in the same
+/// session as the call, so a tool that is not read-only at that moment is refused.
+pub(crate) async fn call_unattended(
+    state: &Arc<AppState>,
+    user_id: &str,
+    connector: &Connector,
+    tool: &str,
+    arguments: Value,
+    allow_private: bool,
+) -> Result<Value, AppsError> {
+    let name = unattended_tool(state, user_id, connector, tool, allow_private).await.ok_or_else(|| {
+        AppsError::new(StatusCode::FORBIDDEN, "not_read_only", format!("tool '{tool}' is not known to change nothing"))
+    })?;
+    let one = std::slice::from_ref(connector);
+    let modes = load_install_modes(state, user_id).await;
+    let team = TeamCall { user_id: user_id.to_string(), ..Default::default() };
+    call_tool(state, one, &modes, &name, arguments, Gate::ReadOnly, allow_private, CallOptions::default(), team)
+        .await
+        .map_err(|e| e.err)
 }
 
 /// A refused `tools/call`. `data` replaces the JSON-RPC error's default

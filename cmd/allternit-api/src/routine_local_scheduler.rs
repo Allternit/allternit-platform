@@ -1121,7 +1121,7 @@ impl RoutineDriver for GizziDriver {
 /// A routine carries only a `user_id`. Resolve what an authenticated request would carry:
 /// the user's organization (`users.organization_id`, else their membership), else `users.tenant_id`.
 /// `None` (the `default` chain) only when the user has neither.
-fn user_kernel_scope(db: &crate::db::DbHandle, user_id: &str) -> Option<String> {
+pub(crate) fn user_kernel_scope(db: &crate::db::DbHandle, user_id: &str) -> Option<String> {
     let conn = db.connect().ok()?;
     let one = |sql: &str| -> Option<String> {
         conn.query_row(sql, rusqlite::params![user_id], |r| r.get::<_, Option<String>>(0)).ok().flatten().filter(|v| !v.is_empty())

@@ -4685,6 +4685,19 @@ pub(crate) async fn create_bot_thread_session(
     canonical: bool,
     thread_id: Option<&str>,
 ) -> Result<String, String> {
+    create_bot_thread_session_in(db, bot_id, bot_name, title, canonical, thread_id, None).await
+}
+
+/// [`create_bot_thread_session`] working in `folder` instead of the bot's own project folder.
+pub(crate) async fn create_bot_thread_session_in(
+    db: &DbHandle,
+    bot_id: &str,
+    bot_name: &str,
+    title: &str,
+    canonical: bool,
+    thread_id: Option<&str>,
+    folder: Option<&str>,
+) -> Result<String, String> {
     let owner: String = db.connect().map_err(|e| e.to_string())?.query_row("SELECT user_id FROM agents WHERE id = ?1", params![bot_id], |r| r.get(0)).map_err(|e| e.to_string())?;
     let mut bag = json!({
         "isBot": true,
@@ -4696,6 +4709,10 @@ pub(crate) async fn create_bot_thread_session(
     bag[if canonical { "botCanonicalFor" } else { "botThreadOf" }] = json!(bot_id);
     if let Some(id) = thread_id {
         bag["threadId"] = json!(id);
+    }
+    // Every later turn goes to the folder the session was made in.
+    if let Some(folder) = folder {
+        bag["directory"] = json!(folder);
     }
     // Placed on another Allternit (P4.2): the session lives there.
     if let Some(target) = crate::placement::bot_target(db, bot_id) {
@@ -4715,6 +4732,7 @@ pub(crate) async fn create_bot_thread_session(
     }
     let mut headers = HeaderMap::new();
     let directory: Option<String> = db.connect().ok().and_then(|conn| conn.query_row("SELECT json_extract(config, '$.projectWorkspace.directory') FROM agents WHERE id = ?1", params![bot_id], |r| r.get(0)).ok()).flatten();
+    let directory = folder.map(str::to_string).or(directory);
     if let Some(directory) = directory.filter(|value| !value.is_empty()) {
         if let Ok(value) = axum::http::HeaderValue::from_str(&directory) { headers.insert("x-gizzi-directory", value); }
     }
@@ -6265,6 +6283,44 @@ pub(crate) async fn latest_turn_digest(db: &DbHandle, session_id: &str) -> Optio
     let path = format!("/v1/session/{}/messages?limit=40", urlencoding::encode(session_id));
     let messages = gizzi_json::<Vec<GizziMessage>>(&client, reqwest::Method::GET, &path, None).await.ok()?;
     Some(digest_turn(&messages)).filter(|d| d != &TurnDigest::default())
+}
+
+/// What became of a session's newest turn, for a caller that lost the reply (a restart).
+pub(crate) enum TurnEnd {
+    Busy,
+    Gone,
+    Ended(Result<String, String>),
+}
+
+/// [`TurnEnd`] of a session. A gizzi that doesn't answer yet counts as busy, never as gone.
+pub(crate) async fn turn_end(db: &DbHandle, session_id: &str) -> TurnEnd {
+    if crate::placement::session_target(db, session_id).is_some() {
+        return TurnEnd::Gone;
+    }
+    // gizzi keeps turns per folder: ask in the folder this session works in.
+    let client = gizzi_client(&session_directory_headers(db, session_id));
+    let Ok(all) = gizzi_json::<serde_json::Value>(&client, reqwest::Method::GET, "/v1/session/status", None).await else {
+        return TurnEnd::Busy;
+    };
+    if session_status_kind(&all, session_id) != "idle" {
+        return TurnEnd::Busy;
+    }
+    let path = format!("/v1/session/{}/messages?limit=40", urlencoding::encode(session_id));
+    match gizzi_json::<Vec<GizziMessage>>(&client, reqwest::Method::GET, &path, None).await {
+        Ok(messages) => ended_turn(&messages).map_or(TurnEnd::Gone, TurnEnd::Ended),
+        Err(response) if response.status() == StatusCode::NOT_FOUND => TurnEnd::Gone,
+        Err(_) => TurnEnd::Busy,
+    }
+}
+
+/// The newest turn's reply, or the error it ended with. `None`: it was cut off before its answer.
+fn ended_turn(messages: &[GizziMessage]) -> Option<Result<String, String>> {
+    let last = messages.last().filter(|m| m.info.role == "assistant")?;
+    if let Some(error) = last.info.error.as_ref() {
+        return Some(Err(error.message.clone().unwrap_or_else(|| "the turn ended with an error".to_string())));
+    }
+    last.info.time.as_ref()?.completed?;
+    turn_report(&last.parts).ok().map(Ok)
 }
 
 fn digest_turn(messages: &[GizziMessage]) -> TurnDigest {

@@ -155,7 +155,7 @@ fn top(def: &Definition, out: &mut Vec<Problem>) {
 }
 
 /// Brains that go through our servers with a person's plan stay chat only (section 7).
-fn chat_only(brain: Option<&str>) -> bool {
+pub(super) fn chat_only(brain: Option<&str>) -> bool {
     brain.is_some_and(|b| {
         [
             "plan/",
