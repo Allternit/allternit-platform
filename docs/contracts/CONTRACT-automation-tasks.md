@@ -453,7 +453,7 @@ Approval requested/resolved also write the ledger rows that drive push (`approva
 
 ## 12. Storage (additive only; recheck numbers before push)
 
-**allternit-api V351** (a working number: renumber to the next free one above main and all open PRs just before the push, because a lower number that arrives late is skipped):
+**allternit-api V355** (a working number: renumber to the next free one above main and all open PRs just before the push, because a lower number that arrives late is skipped):
 
 | Table / change | Columns |
 |---|---|

@@ -1,4 +1,4 @@
--- V351: automation tasks and workflows (docs/contracts/CONTRACT-automation-tasks.md section 12).
+-- V355: automation tasks and workflows (docs/contracts/CONTRACT-automation-tasks.md section 12).
 -- One file for every allternit-api lane of the feature so the number can't race.
 -- Additive only: new tables, nullable columns, indexes. The old `workflows` tables are untouched.
 
