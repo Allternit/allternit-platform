@@ -52,12 +52,31 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     let kernel: ReadyKernel?
     /// The answer card (envelope v1 with `actions`); an unreadable card is nil, never a lost row.
     let card: LossyAnswerCard?
-    /// false = Answer must not approve from the sequence (open the item instead).
+    /// true = a row, card or notification may offer Approve. Missing means no
+    /// (docs/contracts/CONTRACT-need-you.md section 1); read `approvesInline`.
     let approveInline: Bool?
+    /// The item's whole text and recipient, as the owner approves them.
+    let full: Full?
+    /// The `review` key of a text, call or email. nil: the item has no such key.
+    let review: ReviewSlot?
+    /// Why there is no review; shown as the computer wrote it.
+    let reviewUnavailable: HeldSendReview.Unavailable?
     /// Text holds: the hash the review sheet shows and sends back with Send.
     let payloadHash: String?
     /// Text holds: the hold's deadline (ISO 8601).
     let expiresAt: String?
+
+    struct Full: Decodable, Equatable, Sendable {
+        let to: String?
+        let toName: String?
+        let text: String?
+    }
+
+    /// Tells `"review": null` (deny only) apart from no `review` key at all.
+    struct ReviewSlot: Decodable, Equatable, Sendable {
+        /// nil: the whole message is not on file, or not readable here.
+        let review: HeldSendReview.Review?
+    }
 
     struct ReadyKernel: Decodable, Equatable, Sendable {
         let requestId: String
@@ -123,10 +142,53 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     var isDeviceWrite: Bool { subkind == "device_write" }
     /// An outside app asking for Messages access: answered on this iPhone's own screen.
     var isMessagesAccess: Bool { subkind == "messages_access" || kind == "messages_access" }
-    /// Never approved from a row, a notification, a widget or Siri.
-    var needsReviewScreen: Bool { isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess }
+    /// An agent's mail from the owner's own account (`mail:<id>`). Its text is not
+    /// in the item and this app has no screen for it: denied here, approved on the web or computer.
+    var isMailSend: Bool { subkind == "mail_send" }
+    /// An email with no `review` key comes from an older computer that keeps only a preview.
+    private var isEmailWithoutReview: Bool { kind == "email_draft" && review == nil }
+    /// There is nothing whole to read, so Deny is the only answer.
+    var isDenyOnly: Bool {
+        !isMailSend && (review.map { $0.review == nil } ?? isEmailWithoutReview || (actions.contains("deny") && !canApprove))
+    }
+    var denyOnlyReason: String {
+        if let message = reviewUnavailable?.message, !message.isEmpty { return message }
+        return isEmailWithoutReview
+            ? "This computer can't show the whole email. Update Allternit on it to read and approve emails here."
+            : "The whole message can't be shown here, so it can't be approved. Deny it and ask the bot to send it again."
+    }
+    /// The only rule for Approve on a row, card, notification, widget or Siri.
+    var approvesInline: Bool {
+        approveInline == true && canApprove && review == nil
+            && !isPhoneAction && !isTextSend && !isDeviceWrite && !isMessagesAccess && !isMailSend && !isDenyOnly
+    }
+    /// Answered on a review screen, never from a row, a notification, a widget or Siri.
+    /// A ready draft is answered on its own card, which shows all of it.
+    var needsReviewScreen: Bool {
+        isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess || isMailSend || review != nil || isDenyOnly
+            || (kind != "ready_action" && primary.action == "approve" && canApprove && !approvesInline)
+    }
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }
+}
+
+extension KeyedDecodingContainer {
+    /// Picked by `InboxItem`'s decoding for its `review`: a null or unreadable
+    /// review is still a review item, one that can only be denied.
+    func decodeIfPresent(_ type: InboxItem.ReviewSlot.Type, forKey key: Key) throws -> InboxItem.ReviewSlot? {
+        guard contains(key) else { return nil }
+        return InboxItem.ReviewSlot(review: try? decodeIfPresent(HeldSendReview.Review.self, forKey: key))
+    }
+
+    func decodeIfPresent(_ type: InboxItem.Full.Type, forKey key: Key) throws -> InboxItem.Full? {
+        guard contains(key) else { return nil }
+        return try? decode(InboxItem.Full.self, forKey: key)
+    }
+
+    func decodeIfPresent(_ type: HeldSendReview.Unavailable.Type, forKey key: Key) throws -> HeldSendReview.Unavailable? {
+        guard contains(key) else { return nil }
+        return try? decode(HeldSendReview.Unavailable.self, forKey: key)
+    }
 }
 
 /// How a Ready item is answered (`readyAnswer` of Ready v2).
@@ -318,6 +380,18 @@ enum KernelResolveError: LocalizedError, Equatable {
     }
 }
 
+/// `GET /api/v1/inbox/{id}`.
+private struct WaitingOne<Item: Decodable>: Decodable { let item: Item }
+
+/// `GET /api/v1/inbox?scope=needs_you`; a row that can't be read is left out.
+private struct WaitingList<Item: Decodable>: Decodable {
+    struct Row: Decodable {
+        let item: Item?
+        init(from decoder: Decoder) throws { item = try? Item(from: decoder) }
+    }
+    let needsYou: [Row]?
+}
+
 final class InboxClient: @unchecked Sendable {
     static let shared = InboxClient()
 
@@ -327,7 +401,7 @@ final class InboxClient: @unchecked Sendable {
         self.client = client
     }
 
-    /// nil = this computer's runtime has no inbox yet (404 / 503).
+    /// nil = this computer's runtime has no inbox yet (404). A 503 is thrown, so the last list stays.
     func list() async throws -> [InboxItem]? {
         let request = try await client.authorizedRequest(path: "inbox?scope=needs_you")
         do {
@@ -347,8 +421,38 @@ final class InboxClient: @unchecked Sendable {
             } catch {
                 throw APIError.decoding(error)
             }
-        } catch APIError.httpError(let status, _) where status == 404 || status == 503 {
+        } catch APIError.httpError(let status, _) where status == 404 {
             return nil
+        }
+    }
+
+    /// One item that is still waiting, also when it was dismissed or snoozed;
+    /// nil once it is decided. An older computer has no such route (404 without
+    /// a code), so its list is read instead.
+    func waiting(_ id: String) async throws -> InboxItem? {
+        try await Self.waitingItem(id, as: InboxItem.self, client: client)
+    }
+
+    static func waitingItem<Item: Decodable & Identifiable & Sendable>(
+        _ id: String, as type: Item.Type, client: APIClient
+    ) async throws -> Item? where Item.ID == String {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        let request = try await client.authorizedRequest(path: "inbox/\(escaped)")
+        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 404, APIErrorBody.parse(data).code != nil { return nil }
+        do {
+            if status != 404, status != 405 {
+                try client.validate(response, data: data)
+                return try JSONDecoder().decode(WaitingOne<Item>.self, from: data).item
+            }
+            let all = try await client.authorizedRequest(path: "inbox?scope=needs_you")
+            let (rows, answer) = try await InstanceConnection.runtimeAPIData(for: all, session: client.session)
+            try client.validate(answer, data: rows)
+            return try JSONDecoder().decode(WaitingList<Item>.self, from: rows).needsYou?
+                .compactMap(\.item).first { $0.id == id }
+        } catch let error as DecodingError {
+            throw APIError.decoding(error)
         }
     }
 
@@ -453,9 +557,34 @@ final class InboxClient: @unchecked Sendable {
         await InboxStore.shared.noteReceipt(requestId: requestId)
     }
 
-    func approve(_ id: String) async throws { try await act(id, "approve") }
-    /// Approve from the open item (the Review pane): `surface: "app"` and the
-    /// hash it showed, so a hold that changed meanwhile answers 409.
+    /// Approve on a row the computer marked `approveInline`, pinned by the hash
+    /// of what it showed.
+    func approveInline(_ item: InboxItem) async throws {
+        guard item.approvesInline else { throw SendRefusal.reviewRequired }
+        try await approveReviewed(item.id, contentHash: item.contentHash)
+    }
+
+    /// Approve on a full review screen (docs/contracts/CONTRACT-need-you.md
+    /// section 3): `surface: "ios_sheet"` and the `contentHash` it showed.
+    /// A refusal the screen can explain is thrown as `SendRefusal`.
+    func approveFromReview(_ id: String, contentHash: String?) async throws {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        var request = try await client.authorizedRequest(path: "inbox/\(escaped)/approve", method: "POST")
+        var body = ["decision": "approve", "surface": "ios_sheet"]
+        if let contentHash, !contentHash.isEmpty { body["contentHash"] = contentHash }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        try await request.addPersonProof()
+        let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: true)
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let refusal = SendRefusal(rawValue: (APIErrorBody.parse(data).code ?? "").lowercased()) {
+            throw refusal
+        }
+        try SendProblem.check(response, data: data, approve: true)
+        try client.validate(response, data: data)
+    }
+
+    /// Approve on a Ready card: `surface: "app"` and the hash the card showed,
+    /// so a draft that changed meanwhile answers 409.
     /// Returns the response's `result.answerLine` (a ready card's answer line), if any.
     @discardableResult
     func approveReviewed(_ id: String, contentHash: String?) async throws -> String? {
@@ -481,7 +610,9 @@ final class InboxClient: @unchecked Sendable {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
         var request = try await client.authorizedRequest(path: "inbox/\(escaped)/approve", method: "POST")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["surface": "ios_sheet", "payloadHash": payloadHash])
-        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+        try await request.addPersonProof()
+        let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: true)
+        try SendProblem.check(response, data: data, approve: true)
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         guard (200...299).contains(http.statusCode) else {
             let body = APIErrorBody.parse(data)
@@ -489,7 +620,7 @@ final class InboxClient: @unchecked Sendable {
         }
     }
 
-    /// Don't Send on the text review sheet. Deny works from any surface.
+    /// Don't send on the text review sheet. Deny works from any surface.
     func denyTextSend(_ id: String) async throws {
         try await act(id, "approve", body: ["decision": "deny", "surface": "ios_sheet"])
     }
@@ -519,29 +650,46 @@ final class InboxClient: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        // The person's session when Clerk has loaded; a device token isn't one and the runtime ignores it.
+        let maySend = Self.maySend(verb, body)
+        if verb == "approve", maySend { request.setValue(bearer, forHTTPHeaderField: URLRequest.personProofHeader) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data
         let response: URLResponse
         if let runtimeId {
             let relay = RuntimeRelayClient(session: client.session, tokenProvider: { bearer })
-            (data, response) = try await relay.send(request, runtimeId: runtimeId)
+            do {
+                (data, response) = try await relay.send(request, runtimeId: runtimeId)
+            } catch {
+                throw SendProblem.lost(error, maySend: maySend)
+            }
         } else {
-            (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: maySend)
         }
+        if verb == "approve" || maySend { try SendProblem.check(response, data: data, approve: maySend) }
         try client.validate(response, data: data)
+    }
+
+    /// An approve or a resend can make something go out; a deny, dismiss or snooze can't.
+    private static func maySend(_ verb: String, _ body: [String: Any]) -> Bool {
+        verb == "retry" || (verb == "approve" && body["decision"] as? String != "deny")
     }
 
     @discardableResult
     private func act(_ id: String, _ verb: String, body: [String: Any] = [:]) async throws -> Data? {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
         var request = try await client.authorizedRequest(path: "inbox/\(escaped)/\(verb)", method: "POST")
+        let maySend = Self.maySend(verb, body)
+        if verb == "approve", maySend { try await request.addPersonProof() }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
-            let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
+            let (data, response) = try await SendProblem.data(for: request, session: client.session, maySend: maySend)
+            if verb == "approve" || maySend { try SendProblem.check(response, data: data, approve: maySend) }
             try client.validate(response, data: data)
             return data
         } catch APIError.httpError(let status, _) where status == 404 {
-            // Already handled elsewhere (another device, the bot).
+            // Already handled elsewhere (another device, the bot). Never shown as approved.
+            if verb == "approve", maySend { throw SendProblem.decided(NotificationStrings.alreadyHandled) }
             return nil
         }
     }

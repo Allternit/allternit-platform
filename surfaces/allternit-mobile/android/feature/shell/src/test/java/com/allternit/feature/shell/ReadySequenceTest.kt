@@ -20,7 +20,7 @@ class ReadySequenceTest {
     @After fun stop() = scope.cancel()
 
     private fun item(
-        id: String, ready: Boolean = true, kind: String = "ready_action", approveInline: Boolean? = null, hash: String? = "h-$id",
+        id: String, ready: Boolean = true, kind: String = "ready_action", approveInline: Boolean? = true, hash: String? = "h-$id",
         answer: String? = null, threadId: String? = null, kernel: InboxItem.ReadyKernel? = null, text: String? = null,
     ) = InboxItem(
         id = id, kind = kind, botId = "b", botName = "Bot", person = null, summary = "s", at = "", primaryAction = "approve", primaryLabel = "Send",
@@ -35,6 +35,7 @@ class ReadySequenceTest {
         var glides = mutableListOf<Pair<Boolean, Int>>()
         var approveFailure: String? = null
         var approveConflict = false
+        var approveClosed = false
         val denied = mutableListOf<Pair<String, String?>>()
         val replies = mutableListOf<Pair<String, String>>()
         val resolved = mutableListOf<Pair<String, Boolean>>()
@@ -44,7 +45,7 @@ class ReadySequenceTest {
         scope = scope,
         fetch = fetch ?: { inbox },
         markSeen = { calls.seen += it },
-        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure, conflict = calls.approveConflict) },
+        approve = { id, hash -> calls.approved += id to hash; ApproveOutcome(calls.approveFailure, conflict = calls.approveConflict, closed = calls.approveClosed) },
         deny = { id, hash -> calls.denied += id to hash; ApproveOutcome(null) },
         reply = { thread, text -> calls.replies += thread to text; null },
         resolve = { id, ok -> calls.resolved += id to ok; null },
@@ -164,7 +165,7 @@ class ReadySequenceTest {
 
     @Test fun approveAndDenySendTheContentHash() = runBlocking {
         val calls = Calls()
-        val m = model(calls, ReadyInbox(listOf(item("a", kind = "email_draft", answer = "approve"), item("b", kind = "email_draft", answer = "approve")), ReadyCounts(2, 3, 0)))
+        val m = model(calls, ReadyInbox(listOf(item("a", kind = "held_send", answer = "approve"), item("b", kind = "email_draft", answer = "approve")), ReadyCounts(2, 3, 0)))
         m.load()
         m.answer()
         m.denyCurrent()
@@ -192,13 +193,24 @@ class ReadySequenceTest {
         assertTrue(calls.approved.isEmpty())
     }
 
+    @Test fun anUnclearSendKeepsItsMessageAndIsNeverSentAgain() = runBlocking {
+        val calls = Calls().also { it.approveClosed = true; it.approveFailure = "This may have gone out." }
+        val m = model(calls, ReadyInbox(listOf(item("a", kind = "held_send", answer = "approve")), ReadyCounts(1, 4, 0)))
+        m.load()
+        m.answer()
+        m.answer()
+        assertEquals(1, calls.approved.size)
+        assertEquals("This may have gone out.", m.error)
+        assertEquals("a", m.item?.id)
+    }
+
     @Test fun aConflictReloadsTheCardInsteadOfFailing() = runBlocking {
         val calls = Calls().also { it.approveConflict = true; it.approveFailure = "That changed since it was drafted. Skip it for now." }
-        var fresh = item("a", kind = "email_draft", answer = "approve")
+        var fresh = item("a", kind = "held_send", answer = "approve")
         var fetches = 0
         val m = model(calls, null) { fetches += 1; ReadyInbox(listOf(fresh), ReadyCounts(1, 4, 0)) }
         m.load()
-        fresh = item("a", kind = "email_draft", answer = "approve", text = "New text")
+        fresh = item("a", kind = "held_send", answer = "approve", text = "New text")
         m.answer()
         assertEquals(ReadyPhase.Feed, m.phase)
         assertEquals("New text", m.item?.text)

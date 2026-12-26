@@ -1032,6 +1032,7 @@ struct SettingsView: View {
         case .deviceAccess: DeviceAccessSettingsView()
         case .selfHosted: SelfHostedSettingsView()
         case .testCases: TestCasesView()
+        case .vault: VaultSettingsPage(openPage: { path.append($0) })
         }
     }
 

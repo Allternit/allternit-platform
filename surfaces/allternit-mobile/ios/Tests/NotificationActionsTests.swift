@@ -56,6 +56,60 @@ final class NotificationActionsTests: XCTestCase {
         if case .notify = NotificationActions.followUp(for: result) {} else { XCTFail("expected a local notification") }
     }
 
+    // MARK: What a send came to
+
+    private func problem(_ status: Int, _ json: String = "", approve: Bool = true) -> SendProblem? {
+        SendProblem.read(status: status, data: Data(json.utf8), approve: approve)
+    }
+
+    func testOnlyASentOrSilent200IsApproved() {
+        XCTAssertNil(problem(200, #"{"id":"approval:a","result":{"state":"approved","send":{"state":"sent"}}}"#))
+        XCTAssertNil(problem(200, #"{"id":"approval:a","result":{"state":"approved"}}"#))
+        XCTAssertNil(problem(200, #"{"decided":true,"email":{"actioned":true,"status":"sent"}}"#))
+        // An older computer says 200 for a send that failed.
+        XCTAssertEqual(problem(200, #"{"result":{"send":{"state":"channel_offline"}}}"#), .notSent("Not sent. The channel did not take it."))
+        XCTAssertEqual(problem(200, #"{"result":{"send":{"state":"unconfirmed"}}}"#), .unconfirmed(SendProblem.unclear))
+        XCTAssertEqual(problem(200, #"{"decided":true,"email":{"actioned":false,"error":"x"}}"#), .notSent("Not sent. The mail service did not take it."))
+    }
+
+    func testRefusalsKeepTheComputersMessage() {
+        XCTAssertEqual(problem(502, #"{"error":"send_failed","code":"SEND_FAILED","message":"Not sent. Slack is offline.","waiting":true}"#), .notSent("Not sent. Slack is offline."))
+        XCTAssertEqual(problem(502, #"{"error":"send_unconfirmed","code":"SEND_UNCONFIRMED","message":"This may have gone out."}"#), .unconfirmed("This may have gone out."))
+        XCTAssertEqual(problem(409, #"{"error":"already_decided","code":"ALREADY_DECIDED","message":"This email was already sent."}"#, approve: false), .decided("This email was already sent."))
+        XCTAssertEqual(problem(403, #"{"error":"person_required","code":"PERSON_REQUIRED","message":"Only you can approve this."}"#), .personOnly("Only you can approve this."))
+        XCTAssertEqual(problem(403, #"{"error":"An agent can't approve this.","code":"FORBIDDEN_CALLER"}"#), .personOnly("An agent can't approve this."))
+    }
+
+    func testA502WithNoBodyIsUnknownOnlyForAnApprove() {
+        XCTAssertEqual(problem(502), .unconfirmed(SendProblem.unclear))
+        XCTAssertNil(problem(502, approve: false))
+        XCTAssertNil(problem(503, #"{"error":"runtime_offline"}"#))
+        XCTAssertNil(problem(409, #"{"error":"changed","code":"CHANGED"}"#))
+    }
+
+    func testALostConnectionIsUnknownOnlyWhenSomethingMayHaveLeft() {
+        func lost(_ code: URLError.Code, maySend: Bool = true) -> SendProblem? {
+            SendProblem.lost(URLError(code), maySend: maySend) as? SendProblem
+        }
+        XCTAssertEqual(lost(.networkConnectionLost), .unconfirmed(SendProblem.unclear))
+        XCTAssertEqual(lost(.timedOut), .unconfirmed(SendProblem.unclear))
+        XCTAssertNil(lost(.notConnectedToInternet))
+        XCTAssertNil(lost(.timedOut, maySend: false))
+        XCTAssertEqual(SendProblem.lost(NotificationActionTimeout(), maySend: true) as? SendProblem, .unconfirmed(SendProblem.unclear))
+        XCTAssertTrue(NotificationActions.Operation.approve(contentHash: nil).maySend)
+        XCTAssertTrue(NotificationActions.Operation.retry.maySend)
+        XCTAssertFalse(NotificationActions.Operation.deny.maySend)
+    }
+
+    func testARefusedSendTellsTheOwnerInTheNotification() {
+        let person = NotificationActions.classify(SendProblem.personOnly("Only you can approve this."))
+        XCTAssertEqual(NotificationActions.followUp(for: person), .notify("Only you can approve this."))
+        let kept = NotificationActions.classify(SendProblem.notSent("Not sent."))
+        XCTAssertEqual(NotificationActions.followUp(for: kept), .notify("Not sent."))
+        let closed = NotificationActions.classify(SendProblem.unconfirmed("This may have gone out."))
+        XCTAssertEqual(NotificationActions.followUp(for: closed), .replace("This may have gone out."))
+    }
+
     func testRevokeMatchesByTagThreadOrInboxId() {
         let info: [AnyHashable: Any] = ["tag": "approval-ap1", "data": ["inboxId": "approval:ap1"]]
         XCTAssertTrue(NotificationActions.matches(identifier: "uuid-1", threadId: "", userInfo: info,

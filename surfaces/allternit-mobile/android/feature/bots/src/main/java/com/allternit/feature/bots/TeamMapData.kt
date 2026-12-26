@@ -9,6 +9,9 @@ import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.mayHaveLeft
+import com.allternit.feature.chat.sendProblem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -373,8 +376,19 @@ object TeamMapClient {
         val url = (if (resolve.path.startsWith("/")) LibraryNet.absolute(resolve.path) else LibraryNet.url(resolve.path).toString()).toHttpUrlOrNull()
             ?: return TeamResult.Failed(TeamMapError.StoreUnavailable)
         val body = JsonObject((resolve.body ?: JsonObject(emptyMap())) + ("decision" to JsonPrimitive(if (approve) "approve" else "deny")))
-        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString())
-        return when (val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())) {
+        val proof = if (approve) com.allternit.feature.chat.personProof() else emptyMap()
+        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString()).newBuilder()
+            .apply { proof.forEach { (k, v) -> header(k, v) } }.build()
+        val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())
+        // What became of the send: an older computer's 200 can still mean it did not go out.
+        val answer = when (r) {
+            is ApiResult.Ok -> RuntimeCall.Ok(r.value)
+            is ApiResult.HttpError -> RuntimeCall.Http(r.status, r.code, r.message)
+            is ApiResult.Network -> RuntimeCall.Failed("", mayHaveRun = mayHaveLeft(r.cause))
+            is ApiResult.Decode -> null
+        }
+        answer?.let { sendProblem(it, approve) }?.let { return TeamResult.Failed(TeamMapError.Refused(it.message)) }
+        return when (r) {
             is ApiResult.Decode -> TeamResult.Ok(Unit)
             else -> unit(r)
         }

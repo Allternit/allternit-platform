@@ -8,7 +8,7 @@ final class ReadySequenceTests: XCTestCase {
     private func item(_ id: String, kind: String = "ready_action", seq: Int = 1) -> InboxItem {
         let json = """
         {"id":"\(id)","kind":"\(kind)","botId":"b","botName":"Gizzi","summary":"Draft","at":"2026-12-01T10:00:00Z",
-         "primary":{"action":"approve","label":"Send"},"actions":["approve","dismiss","snooze"],"readySeq":\(seq),"contentHash":"h-\(id)"}
+         "primary":{"action":"approve","label":"Send"},"actions":["approve","dismiss","snooze"],"approveInline":true,"readySeq":\(seq),"contentHash":"h-\(id)"}
         """
         return try! JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
     }
@@ -21,7 +21,7 @@ final class ReadySequenceTests: XCTestCase {
         let answerField = answer.map { ",\"readyAnswer\":\"\($0)\"" } ?? ""
         let json = """
         {"id":"\(id)","kind":"\(kind)","botId":"b","botName":"Gizzi","summary":"S","at":"2026-12-01T10:00:00Z",
-         "primary":{"action":"approve","label":"Send"},"actions":["approve"],"readySeq":1,"contentHash":"h-\(id)"\(answerField)\(extra)}
+         "primary":{"action":"approve","label":"Send"},"actions":["approve"],"approveInline":true,"readySeq":1,"contentHash":"h-\(id)"\(answerField)\(extra)}
         """
         return try! JSONDecoder().decode(InboxItem.self, from: Data(json.utf8))
     }
@@ -62,7 +62,7 @@ final class ReadySequenceTests: XCTestCase {
         var approved: [String?] = []
         var denied: [String?] = []
         let model = ReadySequenceModel(
-            fetch: { ReadyInbox(items: [self.v2Item("a", kind: "email_draft", answer: "approve"), self.v2Item("b", kind: "email_draft", answer: "approve")], counts: ReadyCounts(count: 2, newestSeq: 3, seenSeq: 0)) },
+            fetch: { ReadyInbox(items: [self.v2Item("a", kind: "held_send", answer: "approve"), self.v2Item("b", kind: "held_send", answer: "approve")], counts: ReadyCounts(count: 2, newestSeq: 3, seenSeq: 0)) },
             markSeen: { _ in },
             approve: { _, hash in approved.append(hash); return nil },
             deny: { _, hash in denied.append(hash) }
@@ -131,7 +131,7 @@ final class ReadySequenceTests: XCTestCase {
     }
 
     func testConflictReloadsTheCardInsteadOfFailing() async {
-        var fresh = v2Item("a", kind: "email_draft", answer: "approve")
+        var fresh = v2Item("a", kind: "held_send", answer: "approve")
         var calls = 0
         let model = ReadySequenceModel(
             fetch: {
@@ -142,11 +142,27 @@ final class ReadySequenceTests: XCTestCase {
             approve: { _, _ in throw APIError.httpError(statusCode: 409, message: "changed") }
         )
         await model.load()
-        fresh = v2Item("a", kind: "email_draft", answer: "approve", extra: ",\"text\":\"New text\"")
+        fresh = v2Item("a", kind: "held_send", answer: "approve", extra: ",\"text\":\"New text\"")
         await model.answer()
         XCTAssertEqual(model.phase, .feed)
         XCTAssertEqual(model.item?.text, "New text")
         XCTAssertEqual(calls, 2)
+    }
+
+    func testAnUnclearSendKeepsItsMessageAndIsNeverSentAgain() async {
+        var calls = 0
+        let card = v2Item("a", kind: "held_send", answer: "approve")
+        let model = ReadySequenceModel(
+            fetch: { ReadyInbox(items: [card], counts: ReadyCounts(count: 1, newestSeq: 4, seenSeq: 0)) },
+            markSeen: { _ in },
+            approve: { _, _ in calls += 1; throw SendProblem.unconfirmed("This may have gone out.") }
+        )
+        await model.load()
+        await model.answer()
+        await model.answer()
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(model.error, "This may have gone out.")
+        XCTAssertEqual(model.item?.id, "a")
     }
 
     // MARK: Show rule
