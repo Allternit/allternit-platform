@@ -174,6 +174,9 @@ export async function s1Decide(
     state: state.slice(-2000),
     reversible: true,
     backend: "auto",
+    // No predictions while the evaluated model is down: an unevaluated stand-in
+    // would only cost local compute and fill the ledger with noise.
+    no_fallback: true,
     request: {
       envelope: {
         abi_version: "1.0.0",
@@ -329,16 +332,18 @@ export function routeLabel(tools: string[], opts: { template?: boolean } = {}): 
   return t.length === 1 ? "single_tool" : "agent_run"
 }
 
-/** End of a turn: label the ROUTE decision from what the turn did. */
+/** End of a turn: label the ROUTE decision from what the turn did. A failed turn is not labelled. */
 export async function finishTurn(sessionID: string, observed: { tools: string[]; errored: boolean }) {
   const rec = pending.get(sessionID)
   if (!rec) return
+  if (observed.errored) {
+    // A failed turn shows neither what it needed nor that a bigger model would
+    // have worked (quota, network and provider errors land here too): no labels.
+    rec.routeModelLabeled = true
+    return
+  }
   const truth = routeLabel(observed.tools, { template: rec.template })
   await reportOutcome(rec.routeDecisionId, truth, rec.template ? "turn_template" : "turn_tools", { "x-tools": observed.tools.length })
-  if (observed.errored && rec.incumbentClass && !rec.routeModelLabeled) {
-    rec.routeModelLabeled = true
-    await reportOutcome(rec.routeModelDecisionId, escalate(rec.incumbentClass), "turn_error", costExtra(rec))
-  }
   // The last turn of a session has no next turn to label its ROUTE_MODEL: if
   // none comes within the idle window, label it accepted (see endSession).
   if (!rec.routeModelLabeled) armIdle(sessionID)

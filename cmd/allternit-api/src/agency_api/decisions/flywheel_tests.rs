@@ -112,6 +112,14 @@ fn decisions_truth_from_outcomes() {
     assert_eq!(flywheel::truth(None, Some("failure"), None), Truth::Unknown);
 }
 
+#[test]
+fn decisions_error_bound_matches_the_q26_gate() {
+    for (wrong, n, want) in [(0, 150, 0.0198), (2, 150, 0.0414), (3, 150, 0.0509), (10, 2937, 0.00577)] {
+        assert!((flywheel::error_upper(wrong, n) - want).abs() < 1e-4, "{wrong}/{n}");
+    }
+    assert_eq!(flywheel::error_upper(0, 0), 1.0);
+}
+
 fn m(labelled: u64, correct: u64, overconf: f64) -> Metrics {
     Metrics {
         labelled,
@@ -128,7 +136,14 @@ fn decisions_promote_and_demote_thresholds_with_hysteresis() {
     assert_eq!((b.min_samples, b.promote_at, b.demote_at), (200, 0.97, 0.93));
     // Under the sample minimum: stays shadow, however accurate.
     assert_eq!(flywheel::next_state(SHADOW, &m(199, 199, 0.0), &b), None);
-    assert_eq!(flywheel::next_state(SHADOW, &m(200, 194, -0.2), &b).map(|x| x.0), Some(LIVE));
+    assert_eq!(flywheel::next_state(SHADOW, &m(200, 196, -0.2), &b).map(|x| x.0), Some(LIVE));
+    // 97% over 200 rows still allows a true error rate above 5%: not enough evidence.
+    assert_eq!(flywheel::next_state(SHADOW, &m(200, 194, -0.2), &b), None);
+    // A head that generalizes must beat the most common answer, over distinct decisions.
+    let g = |baseline, distinct| Metrics { baseline: Some(baseline), distinct: Some(distinct), ..m(200, 199, 0.0) };
+    assert_eq!(flywheel::next_state(SHADOW, &g(0.6, 200), &b).map(|x| x.0), Some(LIVE));
+    assert_eq!(flywheel::next_state(SHADOW, &g(0.995, 200), &b), None);
+    assert_eq!(flywheel::next_state(SHADOW, &g(0.6, 20), &b), None);
     assert_eq!(flywheel::next_state(SHADOW, &m(200, 193, -0.2), &b), None);
     // Overconfident heads do not go live.
     assert_eq!(flywheel::next_state(SHADOW, &m(200, 200, 0.06), &b), None);
@@ -145,7 +160,7 @@ fn decisions_promote_and_demote_thresholds_with_hysteresis() {
 #[test]
 fn decisions_head_earns_promotion_then_drops_on_drift_audited() {
     let db = db();
-    let b = Bar { min_samples: 3, min_demote_samples: 3, ..Bar::default() };
+    let b = Bar { min_samples: 3, min_demote_samples: 3, max_error_upper: 1.0, ..Bar::default() };
     let conn = db.connect().unwrap();
     // Teach one context, then the head answers it right three times in shadow.
     decide(&db, "t0", "element", "ctx", Some("a"));

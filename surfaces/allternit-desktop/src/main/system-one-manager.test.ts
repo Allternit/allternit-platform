@@ -494,16 +494,25 @@ describe('lifecycle', () => {
   });
 
   it('serves a local checkpoint path instead of a hub revision', async () => {
-    const h = harness({ env: { ALLTERNIT_LAYA_CHECKPOINT_PATH: '/models/laya-ft' } });
+    const checkpoint = fs.mkdtempSync(path.join(os.tmpdir(), 'laya-ft-'));
+    const h = harness({ env: { ALLTERNIT_LAYA_CHECKPOINT_PATH: checkpoint } });
     installLaya(h.root);
     h.healthy.s1 = true;
     const p = h.manager.startLaya();
     await flush();
     const env = h.spawnSidecar.mock.calls[0][2].env;
-    expect(env.LAYA_CHECKPOINT_PATH).toBe('/models/laya-ft');
+    expect(env.LAYA_CHECKPOINT_PATH).toBe(checkpoint);
     expect(env).not.toHaveProperty('LAYA_REVISION');
     h.healthy.laya = true;
     await p;
+    fs.rmSync(checkpoint, { recursive: true, force: true });
+  });
+
+  it('says so when the checkpoint folder is missing instead of waiting for Laya', async () => {
+    const h = harness({ env: { ALLTERNIT_LAYA_CHECKPOINT_PATH: '/nope/laya-ft' } });
+    installLaya(h.root);
+    await expect(h.manager.startLaya()).rejects.toThrow('Laya checkpoint folder is missing: /nope/laya-ft');
+    expect(h.spawnSidecar).not.toHaveBeenCalled();
   });
 
   it('skips Laya without uv and never blocks S1', async () => {

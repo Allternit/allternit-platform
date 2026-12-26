@@ -84,6 +84,7 @@ describe("turn routing shadow (O2/O14)", () => {
     expect(banks.map((b) => b.request.decision_bank_id).sort()).toEqual([TR.ROUTE_BANK, TR.ROUTE_MODEL_BANK])
     for (const b of banks) {
       expect(b.backend).toBe("auto")
+      expect(b.no_fallback).toBe(true)
       expect(b.request.candidates.at(-1)).toEqual({ candidate_id: "unknown", label: "unknown", is_unknown: true })
     }
     expect(banks.find((b) => b.request.decision_bank_id === TR.ROUTE_BANK).request.candidates.length).toBe(9)
@@ -153,6 +154,17 @@ describe("outcome labels", () => {
     expect(rm.source).toBe("user_retry")
     expect(rm["x-incumbent_cost"]).toBe(by("cheap").cost)
     expect(rm["x-kernel_cost"]).toBe(by("mid").cost)
+  })
+
+  test("a failed turn labels nothing, even when the person retries", async () => {
+    const { calls, f } = fake({ kernel: kernelAnswer, s1: s1Answer })
+    TR.setDeps({ fetch: f as any, pool: async () => POOL, env })
+    await TR.startTurn(turn())
+    await settle()
+    await TR.finishTurn("s1", { tools: [], errored: true })
+    await TR.startTurn(turn())
+    await settle()
+    expect(calls.filter((c) => c.url.endsWith("/outcome"))).toEqual([])
   })
 
   test("a model switch labels the switched-to class; an accepted turn keeps the incumbent's", async () => {

@@ -151,6 +151,11 @@ export function createHandler(opts: ServeOptions = {}) {
       let b: any;
       try { b = await req.json(); } catch { return err(422, "invalid_request_error", "body is not valid JSON"); }
       if (!b?.request?.operation || typeof b.state !== "string") return err(422, "invalid_request_error", "need {request: DecisionRequestV1, state: string}");
+      // `no_fallback`: with backend "auto", refuse instead of answering with the
+      // local engine while Laya is down (callers that only want evaluated heads).
+      if (b.no_fallback === true && b.backend === "auto" && !opts.decision && !(await layaHealthy())) {
+        return err(503, "api_error", "Laya is not running and no_fallback was requested");
+      }
       const decision = await decisionFor(b.backend);
       if (!decision) return err(401, "authentication_error", "jev_api backend requested but TYPESAFE_API_KEY is not set");
       try {
