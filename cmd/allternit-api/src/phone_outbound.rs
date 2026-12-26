@@ -45,7 +45,7 @@ use serde_json::{json, Value};
 
 use crate::channel_gateway::{ensure_binding_on, send, Inbound, InboundKind, SendOutcome, SendReq};
 use crate::channel_phone::{build_sms, is_e164, phone_key, resolve_thread_async, PhoneNumber, SMS_MAX_CHARS};
-use crate::channel_transports::{HttpReq, HttpSend, ReqwestSend};
+use crate::channel_transports::{HttpReq, HttpSend, ReqwestSend, NOT_CONNECTED};
 use crate::db::DbHandle;
 use crate::thread_routes::ThreadRuntime;
 use crate::{auth::AuthUser, AppState};
@@ -199,6 +199,33 @@ pub async fn text_in_session<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<
     if body.chars().count() > SMS_MAX_CHARS * 4 {
         return Err(OutError::BadRequest("That text is too long. Shorten it and try again.".into()));
     }
+    let (thread_id, sent) = deliver(db, rt, http, n, to, SendReq { text: body, calling_session: session.map(str::to_string), ..Default::default() }).await?;
+    match sent {
+        Ok(SendOutcome::Sent { remote_id, .. }) => Ok((thread_id, remote_id)),
+        Ok(SendOutcome::Rejected(m)) => Err(text_refused(&m, to)),
+        Ok(SendOutcome::ReadOnly) => Err(OutError::Failed("That conversation is read-only.".into())),
+        Ok(SendOutcome::Unconfirmed { .. }) => Err(OutError::Failed("I couldn't confirm the text went out; check the thread before resending.".into())),
+        Ok(SendOutcome::RateLimited { .. }) => Err(OutError::Failed("Texting is rate limited right now; nothing was sent. Try again in a minute.".into())),
+        Ok(SendOutcome::Denied(m)) => Err(OutError::Failed(m)),
+        Ok(SendOutcome::ApprovalRequired { .. }) => Err(OutError::Failed("That text is waiting for your approval.".into())),
+        Ok(other) => Err(OutError::Failed(format!("The text wasn't sent ({other:?})."))),
+        Err(e) => Err(OutError::Failed(e)),
+    }
+}
+
+fn text_refused(why: &str, to: &str) -> OutError {
+    match plain_slug(why) {
+        "no_consent" => OutError::NoTextConsent(to.to_string()),
+        "recipient_opted_out" => OutError::OptedOut(to.to_string()),
+        "sms_not_active" => OutError::NotActive,
+        "daily_limit" => OutError::DailyLimit,
+        _ => OutError::Failed(format!("The text wasn't sent: {why}")),
+    }
+}
+
+/// Into the contact's thread and out through the gateway, which keeps every rule of its own.
+/// `Err` here means that nothing was sent; so does an inner `Err`.
+async fn deliver<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<dyn HttpSend>, n: &PhoneNumber, to: &str, req: SendReq) -> Result<(String, Result<SendOutcome, String>), OutError> {
     let (_, _, secret) = cloud_for(db, n)?;
     let (thread_id, _) = resolve_thread_async(db, rt, &n.number_id, to).await.map_err(OutError::Failed)?;
     let account: Option<String> = db.connect().ok().and_then(|c| c.query_row("SELECT account_id FROM channel_phone_numbers WHERE number_id = ?1", params![n.number_id], |r| r.get(0)).ok().flatten());
@@ -219,24 +246,10 @@ pub async fn text_in_session<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<
         own: false,
     };
     ensure_binding_on(db, &n.owner, &thread_id, "sms", &ev, account.as_deref()).map_err(|e| OutError::Failed(e.to_string()))?;
-    let tx = build_sms(http, &secret);
-    match send(db, &tx, &n.owner, &thread_id, &SendReq { text: body, calling_session: session.map(str::to_string), ..Default::default() }).await {
-        Ok(SendOutcome::Sent { remote_id, .. }) => Ok((thread_id, remote_id)),
-        Ok(SendOutcome::Rejected(m)) => Err(match plain_slug(&m) {
-            "no_consent" => OutError::NoTextConsent(to.to_string()),
-            "recipient_opted_out" => OutError::OptedOut(to.to_string()),
-            "sms_not_active" => OutError::NotActive,
-            "daily_limit" => OutError::DailyLimit,
-            _ => OutError::Failed(format!("The text wasn't sent: {m}")),
-        }),
-        Ok(SendOutcome::ReadOnly) => Err(OutError::Failed("That conversation is read-only.".into())),
-        Ok(SendOutcome::Unconfirmed { .. }) => Err(OutError::Failed("I couldn't confirm the text went out; check the thread before resending.".into())),
-        Ok(SendOutcome::RateLimited { .. }) => Err(OutError::Failed("Texting is rate limited right now; nothing was sent. Try again in a minute.".into())),
-        Ok(SendOutcome::Denied(m)) => Err(OutError::Failed(m)),
-        Ok(SendOutcome::ApprovalRequired { .. }) => Err(OutError::Failed("That text is waiting for your approval.".into())),
-        Ok(other) => Err(OutError::Failed(format!("The text wasn't sent ({other:?})."))),
-        Err(e) => Err(OutError::Failed(e)),
-    }
+    // A number synced from the cloud has no user token of its own: this computer's sign-in sends.
+    let tx = build_sms(http, &secret).with_runtime_token(crate::phone_sync::runtime_bearer()).with_idempotency(req.approved_effect.clone());
+    let sent = send(db, &tx, &n.owner, &thread_id, &req).await;
+    Ok((thread_id, sent))
 }
 
 /// Ask the cloud to ring `to`; returns the thread and the call room.
@@ -273,8 +286,9 @@ pub async fn call_in_session<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<
             _ => String::new(),
         };
         let conn = db.connect().map_err(|e| OutError::Failed(e.to_string()))?;
+        // A yes is for this person and this purpose: another purpose asks again.
         let approved: Option<String> = conn
-            .query_row("SELECT id FROM gateway_approvals WHERE owner = ?1 AND thread_id = ?2 AND authority = 'allternit' AND state = 'approved' AND consumed = 0 AND correlation_id = ?3", params![n.owner, thread_id, corr], |r| r.get(0))
+            .query_row("SELECT id FROM gateway_approvals WHERE owner = ?1 AND thread_id = ?2 AND authority = 'allternit' AND state = 'approved' AND consumed = 0 AND correlation_id = ?3 AND json_extract(detail_json, '$.purpose') = ?4", params![n.owner, thread_id, corr, purpose], |r| r.get(0))
             .ok();
         match (approved, &e.verdict) {
             (Some(a), crate::autonomy::Verdict::Hold { .. }) => consume = Some(a),
@@ -284,7 +298,7 @@ pub async fn call_in_session<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<
             }
             _ => {
                 let pending: Option<String> = conn
-                    .query_row("SELECT id FROM gateway_approvals WHERE owner = ?1 AND thread_id = ?2 AND authority = 'allternit' AND state = 'pending' AND correlation_id = ?3", params![n.owner, thread_id, corr], |r| r.get(0))
+                    .query_row("SELECT id FROM gateway_approvals WHERE owner = ?1 AND thread_id = ?2 AND authority = 'allternit' AND state = 'pending' AND correlation_id = ?3 AND json_extract(detail_json, '$.purpose') = ?4", params![n.owner, thread_id, corr, purpose], |r| r.get(0))
                     .ok();
                 if pending.is_none() {
                     let cx = crate::gateway_runner::Cx { owner: n.owner.clone(), thread_id: thread_id.clone(), bot_id: n.bot_id.clone(), generation: 1, session_id: session.unwrap_or_default().to_string(), exec: json!({ "vendor": "call" }) };
@@ -295,30 +309,140 @@ pub async fn call_in_session<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<
             }
         }
     }
-    let (status, body) = cloud_post(http.as_ref(), format!("{base}/api/v1/phone/calls/outbound"), &token, json!({ "numberId": n.number_id, "to": to, "botId": n.bot_id, "purpose": purpose })).await?;
-    match status {
-        200..=299 => {}
-        403 => return Err(OutError::NoConsent(to.to_string())),
-        s => return Err(OutError::Failed(format!("The call wasn't placed (Allternit answered {s}: {}).", body["error"].as_str().unwrap_or("refused")))),
-    }
-    let Some(room) = body["room"].as_str().filter(|_| body["dialing"].as_bool() == Some(true)) else { return Err(OutError::CallsUnavailable) };
+    let room = match dial(http.as_ref(), &base, &token, n, to, purpose).await {
+        Dial::Ringing { room } => room,
+        Dial::Refused(e) => return Err(e),
+        Dial::NotReached(m) | Dial::Unknown(m) => return Err(OutError::Failed(m)),
+    };
     if let Some(a) = consume {
         if let Ok(c) = db.connect() {
             let _ = c.execute("UPDATE gateway_approvals SET consumed = 1 WHERE id = ?1", params![a]);
         }
     }
-    crate::autonomy::finish(db, &act, aut.as_ref(), "sent", room, purpose, "", Some(&thread_id), json!({ "room": room, "purpose": purpose }));
+    dialed(db, n, &act, aut.as_ref(), &thread_id, to, purpose, &room);
+    Ok((thread_id, room))
+}
+
+/// How a request to ring someone ended.
+#[derive(Debug, PartialEq)]
+pub enum Dial {
+    Ringing { room: String },
+    /// Nothing left this computer.
+    NotReached(String),
+    /// The cloud said no, so nobody was called.
+    Refused(OutError),
+    /// It may be ringing.
+    Unknown(String),
+}
+
+async fn dial(http: &dyn HttpSend, base: &str, token: &str, n: &PhoneNumber, to: &str, purpose: &str) -> Dial {
+    let body = json!({ "numberId": n.number_id, "to": to, "botId": n.bot_id, "purpose": purpose });
+    let req = HttpReq { url: format!("{base}/api/v1/phone/calls/outbound"), headers: vec![("Authorization".into(), format!("Bearer {token}"))], body };
+    let (status, body) = match http.post_json(req).await {
+        Ok(r) => (r.status, r.body),
+        Err(e) if e.starts_with(NOT_CONNECTED) => return Dial::NotReached(format!("Couldn't reach Allternit: {e}")),
+        Err(e) => return Dial::Unknown(format!("Couldn't reach Allternit: {e}")),
+    };
+    let why = body["error"].as_str().unwrap_or("refused");
+    let words = format!("The call wasn't placed (Allternit answered {status}: {why}).");
+    // `livekit_dial_failed` comes after the line was asked to ring; these come before.
+    let before = ["phone_not_configured", "livekit_not_configured", "livekit_blocked", "livekit_public_url_not_configured", "consent_ref_required"];
+    match status {
+        200..=299 => match body["room"].as_str().filter(|_| body["dialing"].as_bool() == Some(true)) {
+            Some(room) => Dial::Ringing { room: room.to_string() },
+            None => Dial::Refused(OutError::CallsUnavailable),
+        },
+        403 => Dial::Refused(OutError::NoConsent(to.to_string())),
+        500..=599 if !before.contains(&why) => Dial::Unknown(words),
+        _ => Dial::Refused(OutError::Failed(words)),
+    }
+}
+
+/// Write a call that is ringing into the contact's thread.
+#[allow(clippy::too_many_arguments)]
+fn dialed(db: &DbHandle, n: &PhoneNumber, act: &crate::autonomy::Action<'_>, aut: Option<&crate::autonomy::Eval>, thread_id: &str, to: &str, purpose: &str, room: &str) {
+    crate::autonomy::finish(db, act, aut, "sent", room, purpose, "", Some(thread_id), json!({ "room": room, "purpose": purpose }));
     crate::gateway_runner::led(
         db,
         &n.bot_id,
-        &thread_id,
+        thread_id,
         None,
         "call.started",
         ("bot", &n.bot_id),
         json!({ "callId": room, "direction": "outbound", "from": n.e164, "to": to, "numberId": n.number_id, "purpose": purpose, "placeholder": true }),
         Some(format!("call:{room}:call.started:0")),
     );
-    Ok((thread_id, room.to_string()))
+}
+
+// ---------------------------------------------------------------- what an automation's review approved
+
+/// Why this bot may not do it at all, whoever says yes: `(is it draft only, the reason)`. A hold is
+/// no refusal here, because the review screen has asked.
+pub fn blocked(db: &DbHandle, n: &PhoneNumber, channel: &str, to: &str, text: &str) -> Option<(bool, String)> {
+    let action = if channel == "call" { "call" } else { "message" };
+    let act = crate::autonomy::Action { owner: &n.owner, bot_id: &n.bot_id, channel, persons: vec![to.to_string()], action, amount_cents: 0 };
+    match crate::autonomy::evaluate_ctx(db, &act, false, &crate::autonomy::Ctx { thread_id: None, text, destination: "" })?.verdict {
+        crate::autonomy::Verdict::Block { reason } => Some((false, reason)),
+        crate::autonomy::Verdict::Draft { reason } => Some((true, reason)),
+        _ => None,
+    }
+}
+
+/// Ask the cloud whether this number may text or call this person: consent, STOP and carrier
+/// registration. Only a clear no counts: the send itself is checked again, and an older cloud
+/// doesn't know the question.
+pub async fn may_reach(db: &DbHandle, http: Arc<dyn HttpSend>, n: &PhoneNumber, to: &str, channel: &str) -> Result<(), OutError> {
+    let (base, token, _) = cloud_for(db, n)?;
+    let url = format!("{base}/api/v1/phone/numbers/{}/check", n.number_id);
+    let Ok((403, body)) = cloud_post(http.as_ref(), url, &token, json!({ "to": to, "channel": channel })).await else { return Ok(()) };
+    match body["error"].as_str().unwrap_or("") {
+        "no_consent" if channel == "call" => Err(OutError::NoConsent(to.to_string())),
+        "no_consent" => Err(OutError::NoTextConsent(to.to_string())),
+        "recipient_opted_out" => Err(OutError::OptedOut(to.to_string())),
+        "sms_not_active" => Err(OutError::NotActive),
+        _ => Ok(()),
+    }
+}
+
+/// Send one text the owner approved on the review screen, once per `effect`. Every rule but the
+/// hold still applies. `Err`: nothing was sent.
+pub async fn text_approved<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<dyn HttpSend>, n: &PhoneNumber, to: &str, body: &str, effect: &str) -> Result<SendOutcome, OutError> {
+    let req = SendReq { text: body.to_string(), correlation_id: Some(effect.to_string()), approved_effect: Some(effect.to_string()), ..Default::default() };
+    match deliver(db, rt, http, n, to, req).await?.1 {
+        Ok(SendOutcome::Rejected(m)) => Err(text_refused(&m, to)),
+        Ok(SendOutcome::Denied(m)) => Err(OutError::BadRequest(m)),
+        Ok(SendOutcome::ReadOnly | SendOutcome::NoBinding) => Err(OutError::BadRequest("That conversation is read-only.".into())),
+        Ok(other) => Ok(other),
+        Err(e) => Err(OutError::Failed(e)),
+    }
+}
+
+/// Ring someone for exactly the purpose the owner approved on the review screen.
+pub async fn call_approved<R: ThreadRuntime>(db: &DbHandle, rt: &R, http: Arc<dyn HttpSend>, n: &PhoneNumber, to: &str, purpose: &str) -> Dial {
+    let (base, token, _) = match cloud_for(db, n) {
+        Ok(found) => found,
+        Err(e) => return Dial::Refused(e),
+    };
+    let thread_id = match resolve_thread_async(db, rt, &n.number_id, to).await {
+        Ok((thread_id, _)) => thread_id,
+        Err(e) => return Dial::NotReached(e),
+    };
+    let end = dial(http.as_ref(), &base, &token, n, to, purpose).await;
+    if let Dial::Ringing { room } = &end {
+        let act = crate::autonomy::Action { owner: &n.owner, bot_id: &n.bot_id, channel: "call", persons: vec![to.to_string()], action: "call", amount_cents: 0 };
+        dialed(db, n, &act, None, &thread_id, to, purpose, room);
+    }
+    end
+}
+
+/// Hang up a call this computer placed. `call_id` is the cloud's (`voice_calls`), not the room.
+pub async fn hang_up(db: &DbHandle, http: Arc<dyn HttpSend>, n: &PhoneNumber, call_id: &str) -> Result<(), OutError> {
+    let (base, token, _) = cloud_for(db, n)?;
+    let (status, body) = cloud_post(http.as_ref(), format!("{base}/api/v1/voice/calls/{call_id}/control"), &token, json!({ "action": "hangup" })).await?;
+    match status {
+        200..=299 => Ok(()),
+        s => Err(OutError::Failed(format!("The call wasn't ended (Allternit answered {s}: {}).", body["error"].as_str().unwrap_or("refused")))),
+    }
 }
 
 /// Record the owner's explicit consent to text and call `e164` from this number.
