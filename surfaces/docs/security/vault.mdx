@@ -38,6 +38,7 @@ A rule covers only filling in the login or handing over the key. Texts, calls, e
 - **Expect every login to ask for now, whatever the rule.** Using a login without asking is built, but it has not been checked on a live cloud computer yet.
 - **For a day** and **Always** need a website on the login. They are for the bot's own Linux cloud computer, when the browser there shows that exact website over https with the cursor in its password field. `www.` counts as the same website. Any other subdomain asks.
 - Everything else asks: this Mac, Windows and Mac cloud computers, a login form inside a frame, and any page the server can't read.
+- With **For a day** or **Always**, anything the bot reads could trick it into misusing the login. A bot that can run commands on its computer could also read the password. Use Ask for logins that can spend money.
 - Changing the login's website, or saving the login again, resets its rules to Ask.
 - [Watch mode and the safety monitor](/tools/computer-safety) can still ask when a rule allows the fill.
 - A bot or tool that starts a sandbox run with a saved login asks first. A run you start yourself does not.

@@ -2407,7 +2407,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     // A Vault rule ("For a day", "Always") for the bot that owns this computer, on the page the
     // server saw. Watch mode, the safety monitor and every irreversible class but the login itself
     // still ask, and so does a login from outside the Vault.
-    let rule_allowed = !run_allowed && vault_rule_covers(state, user, &computer, &req.input, &req.member, &safety);
+    let rule_allowed = !run_allowed && vault_rule_covers(state, user, &computer, &target, &req.input, &req.member, &safety);
     let login_covered = run_allowed || rule_allowed;
     // "For this task" (plan D9), checked before the confirmation: a live
     // grant for this run, this computer and this call's class (member + op +
@@ -2657,9 +2657,12 @@ fn vault_login(user: &AuthUser, input: &Value) -> Option<String> {
 /// Whether a Vault rule lets this `use_credential` call run without asking. The bot is the one that
 /// owns the computer, never the call's own `agent_id`, and the page is the one the server observed,
 /// never the declared `domain`. A call that names an element asks: the element can be in another
-/// window than that page.
-fn vault_rule_covers(state: &Arc<AppState>, user: &AuthUser, computer: &ComputerResponse, input: &Value, member: &str, safety: &crate::computer_safety::Assessment) -> bool {
+/// window than that page. Only a run's own Chrome on a Linux guest can be filled this way
+/// (`computer_login_page`), so every other target asks, even one that reports its page.
+fn vault_rule_covers(state: &Arc<AppState>, user: &AuthUser, computer: &ComputerResponse, target: &Target, input: &Value, member: &str, safety: &crate::computer_safety::Assessment) -> bool {
+    let own_chrome = matches!(target, Target::Guest { os, agent_display: Some(_), .. } if os != "windows");
     if member != "use_credential"
+        || !own_chrome
         || safety.watch.is_some()
         || !matches!(safety.irreversible, None | Some(crate::computer_safety::Irreversible::Credentials))
         || safety.monitor.as_ref().is_some_and(|m| matches!(m.verdict.as_str(), "confirm" | "pause" | "unsure" | "failed"))
