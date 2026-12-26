@@ -396,7 +396,10 @@ impl Engine {
             }
             store::settle_unknown(tx, run_id, step_id, went_out)?;
             let kind = &w.def.steps[i].kind;
-            let sends = matches!(kind, Kind::App(_) | Kind::Text(_) | Kind::Call(_));
+            let sends = matches!(
+                kind,
+                Kind::App(_) | Kind::Text(_) | Kind::Call(_) | Kind::Iphone(_)
+            );
             if went_out && (sends || store::has_approved(tx, run_id, step_id)?) {
                 // `send` skips what is sent, goes on with the rest of the set under its yes, and
                 // builds the result from all of it.
@@ -1016,7 +1019,8 @@ impl Engine {
                 self.driver.send(job, items, each).await
             }
             Kind::Iphone(s) => {
-                sending.store(true, Ordering::SeqCst);
+                // Without a yes it only reads, opens or asks.
+                sending.store(job.approved, Ordering::SeqCst);
                 self.driver.iphone(job, s).await
             }
             Kind::Replay(s) => self.driver.replay(job, s).await,
@@ -1189,7 +1193,8 @@ impl Engine {
                 | Kind::Draft(_)
                 | Kind::App(_)
                 | Kind::Text(_)
-                | Kind::Call(_),
+                | Kind::Call(_)
+                | Kind::Iphone(_),
                 _,
             ) => give_back(&mut w.steps[i]),
             _ => return self.apply(tx, w, i, interrupted(), m),

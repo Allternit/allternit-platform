@@ -7,7 +7,7 @@ use super::engine::{Covered, Item, Job};
 use super::errors::FlowError;
 use super::store::Result;
 use super::types::{CallStep, IphoneStep, Kind, TextStep};
-use super::{app_write, canon, phone, validate};
+use super::{app_write, canon, iphone, phone, validate};
 use crate::AppState;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -101,7 +101,7 @@ async fn call(state: &Arc<AppState>, job: &Job, item: &Item, step: &CallStep) ->
 }
 
 /// An iPhone action or shortcut has no app of its own to name, so `connectorId` is `iphone`.
-fn iphone(item: &Item, step: &IphoneStep) -> Go {
+fn on_iphone(item: &Item, step: &IphoneStep) -> Go {
     let mut args = json!({ "app": step.app });
     if let Some(params) = &step.params {
         args["params"] = json!(params);
@@ -113,7 +113,8 @@ fn iphone(item: &Item, step: &IphoneStep) -> Go {
             "shortcut"
         }
     };
-    let action = json!({ "type": "app", "connectorId": "iphone", "tool": tool, "args": args });
+    let action =
+        json!({ "type": "app", "connectorId": iphone::CONNECTOR, "tool": tool, "args": args });
     go("app", item, action, "Your iPhone", json!([]))
 }
 
@@ -137,7 +138,7 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
                 let to = recipients(&action["args"]);
                 all.push(go("app", item, action, &label, to));
             }
-            Kind::Iphone(step) => all.push(iphone(item, step)),
+            Kind::Iphone(step) => all.push(on_iphone(item, step)),
             _ => return Err(FlowError::new("internal")),
         }
     }
@@ -148,6 +149,7 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
 /// than asking.
 pub async fn allowed(state: &Arc<AppState>, job: &Job, go: &Go) -> Result<()> {
     match go.kind {
+        "app" if go.action["connectorId"] == iphone::CONNECTOR => iphone::allowed(&go.action),
         "app" => app_write::allowed(state, &job.owner, &go.action).await,
         _ => phone::allowed(state, job, &go.action).await,
     }

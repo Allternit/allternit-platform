@@ -21,7 +21,7 @@ use super::errors::{self, FlowError};
 use super::phone::{self, Sent};
 use super::store::{self, Result};
 use super::types::Kind;
-use super::{app_write, approvals};
+use super::{app_write, approvals, iphone};
 use crate::db::DbHandle;
 use crate::AppState;
 use chrono::Utc;
@@ -158,6 +158,9 @@ async fn hand_over(
     let answer = match action["type"].as_str() {
         Some("text") => phone::text(state, job, id, action, going).await,
         Some("call") => phone::call(state, job, id, action, going).await,
+        _ if action["connectorId"] == iphone::CONNECTOR => {
+            Ok(iphone::act(&job.owner, action).await)
+        }
         _ => Ok(app_write::run(state, &job.owner, action).await),
     };
     match answer {
@@ -260,14 +263,24 @@ fn waiting(reason: &'static str, message: &str, check_after: Duration) -> Outcom
 }
 
 /// Nothing left this computer. The yes still counts.
-fn held_up(reason: &'static str) -> Outcome {
+pub(super) fn held_up(reason: &'static str) -> Outcome {
     match reason {
         "sign_in" => Outcome::NeedsYou {
             reason,
             message: "Connect this app again, then try again. Nothing was sent.".into(),
             approval_id: None,
         },
+        "shortcut_missing" => Outcome::NeedsYou {
+            reason,
+            message: errors::message(reason).into(),
+            approval_id: None,
+        },
         "phone_offline" => waiting(reason, errors::message(reason), REACH_AGAIN),
+        iphone::SWITCHED_OFF => waiting(
+            "phone_offline",
+            "Turn on Shortcuts for Allternit on your iPhone: Settings, Device Access.",
+            REACH_AGAIN,
+        ),
         "desktop_closed" => waiting(reason, "Open Allternit Desktop.", REACH_AGAIN),
         _ => waiting(
             "event",

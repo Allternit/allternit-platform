@@ -121,14 +121,14 @@ impl Bench {
         Asked { run, approval }
     }
 
-    async fn as_me(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
+    pub(super) async fn as_me(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
         let proof = crate::subscription_routes::test_desktop_proof();
         self.call("me", method, path, body, &[(PROOF, proof.as_str())])
             .await
     }
 
     /// The run's one open approval, as the review screen gets it.
-    async fn pending(&self, run: &str) -> Value {
+    pub(super) async fn pending(&self, run: &str) -> Value {
         let (_, all) = self.get("me", "/automation/approvals?state=pending").await;
         let all = all["approvals"].as_array().unwrap();
         let mine: Vec<&Value> = all.iter().filter(|a| a["runId"] == *run).collect();
@@ -139,19 +139,19 @@ impl Bench {
         full["approval"].clone()
     }
 
-    async fn say(&self, approval: &Value, decision: &str) -> (u16, Value) {
+    pub(super) async fn say(&self, approval: &Value, decision: &str) -> (u16, Value) {
         let id = approval["id"].as_str().unwrap();
         let path = format!("/automation/approvals/{id}/decision");
         let body = json!({ "decision": decision, "hash": approval["hash"] });
         self.as_me("POST", &path, body).await
     }
 
-    async fn run_now(&self, run: &str) -> Value {
+    pub(super) async fn run_now(&self, run: &str) -> Value {
         let (_, found) = self.get("me", &format!("/automation/runs/{run}")).await;
         found["run"].clone()
     }
 
-    async fn until(&self, run: &str, state: &str) -> Value {
+    pub(super) async fn until(&self, run: &str, state: &str) -> Value {
         for _ in 0..200 {
             let now = self.run_now(run).await;
             if now["state"] == *state {
@@ -164,7 +164,7 @@ impl Bench {
 
     /// The approval is stored and this computer dies before the next thing happens: the work that
     /// would follow needs a runtime, and this thread has none.
-    fn yes_then_die(&self, approval: &Value) {
+    pub(super) fn yes_then_die(&self, approval: &Value) {
         let (db, engine) = (self.state.db.clone(), self.engine.clone());
         let (id, answer) = (approval["id"].as_str().unwrap().to_string(), yes(approval));
         let died = std::thread::spawn(move || {
@@ -175,7 +175,7 @@ impl Bench {
     }
 
     /// The same computer after a restart.
-    fn restart(&self) -> Bench {
+    pub(super) fn restart(&self) -> Bench {
         let again = started(self.state.clone(), self.dir.clone());
         again.engine.recover();
         again.engine.tick();
@@ -191,7 +191,7 @@ fn yes(approval: &Value) -> Answer {
     }
 }
 
-fn states(run: &Value) -> Vec<&str> {
+pub(super) fn states(run: &Value) -> Vec<&str> {
     let effects = run["effects"].as_array().unwrap();
     effects
         .iter()

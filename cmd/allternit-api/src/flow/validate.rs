@@ -24,7 +24,8 @@ const TEMPLATE_FIELDS: &[&str] = &[
     "forEach",
 ];
 /// iPhone actions that send by themselves: a text, call or email step does that, with its own yes.
-const SEND_ACTIONS: &[&str] = &["messages.send", "mail.send", "phone.call", "facetime.call"];
+pub(super) const SEND_ACTIONS: &[&str] =
+    &["messages.send", "mail.send", "phone.call", "facetime.call"];
 /// Names a step may not set for its command: they change which program runs or what it loads.
 const LOCKED_ENV: &[&str] = &[
     "PATH",

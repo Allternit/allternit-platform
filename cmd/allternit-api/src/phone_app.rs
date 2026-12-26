@@ -566,6 +566,42 @@ pub async fn messages_phone_ids(account: &str) -> Vec<String> {
     ids
 }
 
+/// The account's iPhones whose app holds its control socket now (sorted).
+pub(crate) async fn connected_iphones(account: &str) -> Vec<String> {
+    let controls = hub().controls.read().await;
+    let mut ids: Vec<String> = controls
+        .iter()
+        .filter(|((owner, _), conn)| owner == account && matches!(conn.platform, AppPlatform::Ios))
+        .map(|((_, phone), _)| phone.clone())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Test edge: `account`'s open iPhone with Shortcuts on. Its app answers each
+/// request with `answer(method, params)`.
+#[cfg(test)]
+pub(crate) async fn test_iphone(account: &str, phone_id: &str, answer: impl Fn(&str, &Value) -> Value + Send + 'static) -> TestControl {
+    let (to_app, mut requests) = mpsc::channel::<String>(8);
+    let conn = Arc::new(ControlConn {
+        id: u64::MAX - 2,
+        platform: AppPlatform::Ios,
+        to_app,
+        state: RwLock::new(control_state(&json!({ "foreground": true, "deviceAccess": { "shortcuts": true } }))),
+    });
+    let key = (account.to_string(), phone_id.to_string());
+    hub().controls.write().await.insert(key.clone(), conn);
+    let phone = key.clone();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let request: Value = serde_json::from_str(&request).unwrap();
+            let result = answer(request["method"].as_str().unwrap_or_default(), &request["params"]);
+            deliver(&phone, json!({ "id": request["id"], "result": result })).await;
+        }
+    });
+    TestControl(key)
+}
+
 /// Test edge: hold a control socket for `account`'s phone whose `state` frame
 /// says `messages` is `on`. The returned guard drops it again.
 #[cfg(test)]
