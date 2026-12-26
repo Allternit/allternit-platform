@@ -237,7 +237,7 @@ export function watchNeedsYou(computerId: string, listener: Listener): () => voi
   w.linger = undefined
   w.inflight++
   // Events name the run, which is the session id only for its first run
-  // (index.ts starts `<session>:r<n>` after a stop, `<session>:rerun:<id>` after a block).
+  // (index.ts starts `<session>:g<n>` after a stop, `<session>:rerun:<id>` after a block).
   const key = listener.runId ?? listener.ctx.sessionID
   w.listeners.set(key, listener)
   const watch = w

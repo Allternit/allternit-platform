@@ -21,7 +21,7 @@
  *   same `input` object it was listed with (the grant is bound to its hash);
  * - `run_stopped` / `breaker_paused` end the turn's tool loop, no retry;
  *   after a stop, the person's NEXT message starts a new run generation
- *   (`<session>:r<n>`), so the chat can use the computer again while the
+ *   (`<session>:g<n>`), so the chat can use the computer again while the
  *   stopped run stays refused for the rest of its turn;
  * - when the session that drove the calls goes idle, its runs are ended
  *   (POST /computer-agents/:run_id/end), best effort.
@@ -166,9 +166,11 @@ export async function rootSession(sessionID: string): Promise<string> {
  * Run generation per session. The server refuses a stopped run_id for good,
  * so a stop moves the session to a new run on the person's next message:
  * generation 0 sends `run_id` = the session id, generation n sends
- * `<session>:r<n>`. `stoppedTurn` is the user message whose turn was stopped
+ * `<session>:g<n>`. `stoppedTurn` is the user message whose turn was stopped
  * (null while it is being looked up or can't be known: then the run stays
  * stopped). A pause never changes the generation: the run resumes as itself.
+ * Not `:r<n>` or `:s<n>`: the server reads those as children of the run before
+ * the colon (`computer_breaker::parent_of`) and refuses them once it is stopped.
  */
 interface RunGeneration {
   gen: number
@@ -178,12 +180,12 @@ const generations = new Map<string, RunGeneration>()
 const generationLoads = new Map<string, Promise<RunGeneration>>()
 
 export function generationRunId(sessionID: string, gen: number): string {
-  return gen === 0 ? sessionID : `${sessionID}:r${gen}`
+  return gen === 0 ? sessionID : `${sessionID}:g${gen}`
 }
 
 function generationOf(sessionID: string, runId: string): number | undefined {
   if (runId === sessionID) return 0
-  const rest = runId.startsWith(`${sessionID}:r`) ? runId.slice(sessionID.length + 2) : ""
+  const rest = runId.startsWith(`${sessionID}:g`) ? runId.slice(sessionID.length + 2) : ""
   return /^\d+$/.test(rest) ? Number(rest) : undefined
 }
 
@@ -197,7 +199,7 @@ async function userTurnOf(ctx: CallCtx): Promise<string | undefined> {
 
 /**
  * The first call of a session in this process: after a gizzi restart, carry
- * on from the chat's runs on the wall (highest `:r<n>`, plus one when that run
+ * on from the chat's runs on the wall (highest `:g<n>`, plus one when that run
  * was stopped). Without the lookup (a fake executor) or when it fails: 0.
  */
 function loadGeneration(sessionID: string, rootId: string, executor: ExecutorClient): Promise<RunGeneration> {

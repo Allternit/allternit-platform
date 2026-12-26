@@ -117,7 +117,7 @@ describe("computer toolset G2", () => {
         const next = await runToolsetCall("computer", { action: "screenshot" }, turn2 as any, deps)
         expect(next.output).toBe("screenshot done")
 
-        expect(fake.runs.map((r: any) => r.run_id)).toEqual([session.id, session.id, `${session.id}:r1`])
+        expect(fake.runs.map((r: any) => r.run_id)).toEqual([session.id, session.id, `${session.id}:g1`])
         expect(fake.runs.every((r: any) => r.session_id === session.id)).toBe(true)
       },
     })
