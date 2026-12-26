@@ -277,7 +277,7 @@ Later (not in V336): V337 `phone_messages_replica` (Wave 4), cloud 178 `phone_me
 
 ## 8. Flags
 
-- Server: `flags.native_bridge`. On for everyone with `ALLTERNIT_NATIVE_BRIDGE_ENABLED` = `1|true|on|yes`; otherwise only for the user ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS` (comma-separated). Off by default.
+- Server: `flags.native_bridge`. On for everyone by default (since CONTRACT-automation-tasks.md section 5). With `ALLTERNIT_NATIVE_BRIDGE_ENABLED` set to anything but `1|true|on|yes`, only for the user ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS` (comma-separated).
 - Web: `phone.nativeBridge`, default off. Served by cloud `me_flags.rs` (C2).
 - Tools are listed only with the flag on and a paired phone that reports `messages` (C2).
 

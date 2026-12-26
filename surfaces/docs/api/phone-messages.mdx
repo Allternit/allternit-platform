@@ -9,7 +9,7 @@ Status: built behind a flag, not yet live. The phone side is unverified until th
 
 ## Flag
 
-- Server: `flags.native_bridge`. On for everyone when `ALLTERNIT_NATIVE_BRIDGE_ENABLED` is `1`, `true`, `on` or `yes`. Otherwise on only for ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS`. Off by default.
+- Server: `flags.native_bridge`. On for everyone by default. With `ALLTERNIT_NATIVE_BRIDGE_ENABLED` set to anything but `1`, `true`, `on` or `yes`, on only for ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS`.
 - Web: `phone.nativeBridge`, default off.
 - With the flag off, every runtime route answers 404 `{"error":"not_enabled"}` and no tool is listed.
 

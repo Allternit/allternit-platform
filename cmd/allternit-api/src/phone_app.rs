@@ -587,7 +587,7 @@ pub(crate) async fn test_iphone(account: &str, phone_id: &str, answer: impl Fn(&
         id: u64::MAX - 2,
         platform: AppPlatform::Ios,
         to_app,
-        state: RwLock::new(control_state(&json!({ "foreground": true, "deviceAccess": { "shortcuts": true } }))),
+        state: RwLock::new(control_state(&json!({ "foreground": true, "deviceAccess": { "shortcuts": true, "messages": true } }))),
     });
     let key = (account.to_string(), phone_id.to_string());
     hub().controls.write().await.insert(key.clone(), conn);
@@ -880,6 +880,37 @@ async fn forward_viewer_input(key: &PhoneKey, request: String) -> bool {
 }
 
 // ── Stored session key (runtime vault) ──────────────────────────────────────
+
+/// A phone the account has paired, connected or not.
+pub(crate) struct PairedPhone {
+    pub id: String,
+    pub name: Option<String>,
+    pub platform: AppPlatform,
+}
+
+/// `account`'s paired phones, the newest pairing first. Which of them is connected now changes
+/// nothing here.
+pub(crate) fn paired_phones(db: &crate::db::DbHandle, account: &str) -> rusqlite::Result<Vec<PairedPhone>> {
+    let conn = db.connect()?;
+    let mut query = conn.prepare(
+        "SELECT provider, encrypted_value FROM allternit_vault_credentials
+          WHERE user_id = ?1 AND substr(provider, 1, length(?2)) = ?2 AND agent_id IS NULL AND session_id = ?3
+            AND vault_id IS NULL AND revoked_at IS NULL
+          ORDER BY created_at DESC, provider",
+    )?;
+    let rows = query
+        .query_map(rusqlite::params![account, VAULT_PROVIDER_PREFIX, VAULT_SESSION], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let phone = |(provider, sealed): (String, String)| {
+        let stored: Value = serde_json::from_str(&crate::token_crypto::open(&sealed)).ok()?;
+        Some(PairedPhone {
+            id: provider.strip_prefix(VAULT_PROVIDER_PREFIX)?.to_string(),
+            name: stored["name"].as_str().map(str::to_string),
+            platform: if stored["platform"] == "android" { AppPlatform::Android } else { AppPlatform::Ios },
+        })
+    };
+    Ok(rows.into_iter().filter_map(phone).collect())
+}
 
 struct StoredPhone {
     key: EnvelopeKey,
@@ -1648,6 +1679,10 @@ async fn rpc(
     let params = body.params.unwrap_or_else(|| json!({}));
     if let Err(message) = validate_rpc(&body.method, &params) {
         return err(StatusCode::BAD_REQUEST, "bad_request", message);
+    }
+    // Only an automation's own approved text names a number (`phone_messages::dispatch_flow`).
+    if body.method == "device.messages.send.execute" && params.get("to").is_some() {
+        return err(StatusCode::BAD_REQUEST, "bad_request", "Texts from here go to a shared chat");
     }
     if body.method == SCREEN_READ {
         let key = (user.user_id.clone(), phone_id);
