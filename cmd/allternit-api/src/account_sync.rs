@@ -144,7 +144,7 @@ fn company_seats(metadata: &Value) -> Option<(String, Vec<SeatRule>)> {
     Some((org.to_string(), seats))
 }
 
-/// A seat's cap: `yes` missing or `person` = ask, `limit` = its dollar amounts, `same` = none.
+/// A seat's cap: `yes` missing = none (nobody picked a rule), `person` = ask, `limit` = its dollar amounts, `same` = none.
 /// Anything unreadable asks.
 fn seat_rule(seat: &Value) -> Option<SeatRule> {
     let holder = &seat["holder"];
@@ -157,6 +157,7 @@ fn seat_rule(seat: &Value) -> Option<SeatRule> {
         _ => None,
     };
     let rule = match seat["yes"].as_str() {
+        None if seat["yes"].is_null() => None,
         Some("same") => None,
         Some("limit") => Some(match (dollars(&seat["limit"]), &seat["limitDay"]) {
             (Some(item), Value::Null) => Rule::Limit { item, day: None },
@@ -443,15 +444,16 @@ mod tests {
     #[tokio::test]
     async fn a_company_row_creates_and_tightens_caps_but_never_loosens_one() {
         let db = test_db("company").await;
-        for (id, owner) in [("bot-ask", "user_1"), ("bot-limit", "user_1"), ("bot-same", "user_1"), ("bot-two", "user_1"), ("bot-theirs", "user_2")] {
+        for (id, owner) in [("bot-ask", "user_1"), ("bot-limit", "user_1"), ("bot-same", "user_1"), ("bot-unset", "user_1"), ("bot-two", "user_1"), ("bot-theirs", "user_2")] {
             db.connect().unwrap().execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES (?1,?2,'B','m','p',1,'{}')", params![id, owner]).unwrap();
         }
         let bot = |id: &str| json!({ "kind": "bot", "name": "B", "botId": id });
         let limited = |id: &str, limit: Value, day: Value| json!({ "id": "s", "holder": bot(id), "yes": "limit", "limit": limit, "limitDay": day });
         let capped = sync_company(&db, json!([
-            { "id": "s1", "holder": bot("bot-ask") },
+            { "id": "s1", "holder": bot("bot-ask"), "yes": "person" },
+            { "id": "s0", "holder": bot("bot-unset") },
             { "id": "s2", "holder": bot("bot-same"), "yes": "same" },
-            { "id": "s3", "holder": bot("bot-theirs") },
+            { "id": "s3", "holder": bot("bot-theirs"), "yes": "person" },
             { "id": "s4", "holder": { "kind": "person", "name": "Ann" } },
             limited("bot-limit", json!(50), json!(200.5)),
             limited("bot-two", json!(100), json!(150)),
@@ -461,7 +463,7 @@ mod tests {
         assert_eq!(cap(&db, "bot-ask"), Some(Rule::Ask));
         assert_eq!(cap(&db, "bot-limit"), Some(Rule::Limit { item: 5000, day: Some(20050) }));
         assert_eq!(cap(&db, "bot-two"), Some(Rule::Limit { item: 2000, day: Some(15000) }), "the tightest of its two seats");
-        assert_eq!((cap(&db, "bot-same"), cap(&db, "bot-theirs")), (None, None));
+        assert_eq!((cap(&db, "bot-same"), cap(&db, "bot-unset"), cap(&db, "bot-theirs")), (None, None, None), "no rule picked changes nothing");
 
         // Looser, gone, or no longer capped in the row: every cap stays.
         let looser = json!([{ "id": "s1", "holder": bot("bot-ask"), "yes": "same" }, limited("bot-limit", json!(900), Value::Null)]);
@@ -474,7 +476,7 @@ mod tests {
         assert_eq!(cap(&db, "bot-limit"), Some(Rule::Ask));
 
         // The same row again does not undo what a person lifted; a changed seat applies.
-        let ask = json!([{ "id": "s2", "holder": bot("bot-same") }]);
+        let ask = json!([{ "id": "s2", "holder": bot("bot-same"), "yes": "person" }]);
         assert_eq!(sync_company(&db, ask.clone()).await, ["bot-same"]);
         db.connect().unwrap().execute("UPDATE bot_seat_caps SET mode = 'none', version = version + 1 WHERE bot_id = 'bot-same'", []).unwrap();
         assert!(sync_company(&db, ask).await.is_empty());
