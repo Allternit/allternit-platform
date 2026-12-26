@@ -81,21 +81,23 @@ A bot, a plan or a code step can read from your apps but cannot send. Sending be
 
 ### Texts
 
-From your bot's number, a person must have texted or called that number first, a reply of STOP is final, and the number must be registered for US texts. These are checked before you are asked where possible.
+From your bot's number, a person must have texted or called that number first, a reply of STOP is final, and the number must be registered for US texts. Consent and STOP are checked before you are asked, and again when the text goes.
 
-**From your iPhone** works with chats you shared and with any number you type. It asks for a yes every time. Each text can be 4,000 characters, with at most 5 texts per conversation per hour. Texting from your own Android phone does not work yet. A text step reaches at most 50 items from a list, or 25 numbers you type.
+**From your iPhone** works with chats you shared and with any number you type. It asks for a yes every time, and each approved text goes out once. It needs Messages turned on on the iPhone: **Settings, Device Access, Messages**. See [Messages on your iPhone for your agents](/guides/iphone-native-bridge). Each text can be 4,000 characters, with at most 5 texts per conversation per hour. Texting from your own Android phone does not work yet. A text step reaches at most 50 items from a list, or 25 numbers you type.
 
 ### Calls
 
-The review shows who is called, why, and the longest the call can be (up to 30 minutes). If a machine answers, the bot leaves a short message. After the call, later steps can use the outcome and a summary.
+The review shows who is called, why, and the longest the call can be (up to 30 minutes). If a machine answers, the bot leaves a short message. A second try happens only if the review you approved said "up to 2 tries". Stopping the task hangs up. After the call, later steps can use the outcome and a summary.
 
 ### iPhone steps
 
-Your iPhone must be unlocked with Allternit open. Otherwise the step waits and says "Open Allternit on your iPhone". Texting, emailing and calling are not iPhone actions. Use a text, call or app step, so you see the full review. If a shortcut is missing, the run asks you to add it.
+Your iPhone must be unlocked with Allternit open. Otherwise the step waits and says "Open Allternit on your iPhone". Only actions that read or open something run without a yes, and even those ask when your phone's safety rules would hold them. Every other action, and every shortcut of your own, asks.
+
+Texting, emailing and calling are not iPhone actions. Use a text, call or app step, so you see the full review. If a shortcut is missing, the run asks you to add it.
 
 ### Teach recordings
 
-A Teach recording plays in the Allternit Desktop window. With Desktop closed, a bot can replay it only when no recorded step is marked unsafe. Otherwise the step waits and says "Open Allternit Desktop". An unsafe step always asks you, even if the recording was set to run unsafe steps without asking.
+A Teach recording plays in the Allternit Desktop window, so Allternit Desktop must be open. Otherwise the step waits and says "Open Allternit Desktop". An unsafe step always asks you, even if the recording was set to run unsafe steps without asking.
 
 ## Brains and plans
 
@@ -185,5 +187,6 @@ If your computer runs an older Allternit, the apps say **Update Allternit on you
 - Tasks run only while their computer is awake and online.
 - A command or code step can do what your own shell can do on that computer. Read it before you save it.
 - iPhone actions need the phone unlocked with Allternit open.
+- Teach replays need Allternit Desktop open.
 - If the sending account changes after your yes, the send stops and you review it again.
 - An app that reports its own timeout as an error may be shown as failed even though the action happened. Check in that app before you send it again.

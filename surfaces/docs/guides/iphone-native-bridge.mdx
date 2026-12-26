@@ -1,11 +1,11 @@
 ---
 title: Messages on your iPhone for your agents
-description: Let your agents read the chats you pick on your iPhone and ask to send a text for you. Every text waits for your approval on a full review screen. This is the Native Bridge feature, shipping behind a flag.
+description: Let your agents read the chats you pick on your iPhone and ask to send a text for you. Every text waits for your approval on a full review screen. This is the Native Bridge feature.
 ---
 
 Native Bridge lets your agents work with the Messages on your iPhone. They can read the chats you choose, search them, and write a draft. When an agent wants to send a text, it asks you first, every time.
 
-This ships behind a flag that is off by default. The steps below describe how it works when the flag is on for your account.
+Phone Messages is on by default on the server. A server operator can turn it off by setting `ALLTERNIT_NATIVE_BRIDGE_ENABLED` to anything but true (`1`, `true`, `on` or `yes`). Nothing is read until you turn Messages on on the phone and pick chats. The Messages screens on Desktop and the web are still behind their own switch, which is off by default. None of this has been checked on a real iPhone yet.
 
 When a text is ready, you get a notification that says only that something is ready to send. It opens the review screen. It has no names or text, and it cannot send.
 

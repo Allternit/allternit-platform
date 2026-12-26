@@ -235,7 +235,7 @@ One `flow_effects` row per outside action (per recipient, per call, per app writ
 
 **iPhone action.** Runs through `phone.actions.run` / `phone.shortcuts.run` under the existing phone guard. The phone must be unlocked with Allternit open, else `waiting` `phone_offline` ("Open Allternit on your iPhone") until the timeout, then `onFail`.
 - 25 of the 29 built-in actions are allowed. `messages.send`, `mail.send`, `phone.call`, `facetime.call` are refused at validation (`send_type_not_allowed`).
-- Third-party app actions of kind `send` and the person's own shortcuts ask every time. Actions of kind `read` or `open` do not ask. All others follow the phone guard: they ask when it would hold, and count as not read-only for retry and unknown results.
+- An action runs without a yes only when its kind is `read` or `open` AND the phone guard would not hold it (`free()` in `flow/iphone.rs`). Every other action (`send`, `create`, `control`, `other`) and every shortcut of the person's own asks every time, and counts as not read-only for retry and unknown results.
 - Allternit's own shortcuts trust nothing in their input except `request_id`: any web page or app can open a `shortcuts://` link. The action and params stay in the app, which hands them out once, to the named shortcut, before the timeout. An empty answer stops the shortcut.
 - Missing shortcut → `needs_you` `shortcut_missing` with an add button. Lost contact after dispatch of a non-read action → `result_unknown`.
 
