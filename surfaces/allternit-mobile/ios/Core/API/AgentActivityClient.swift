@@ -192,10 +192,10 @@ enum SendRefusal: String, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .changed: return "This email changed, so nothing was sent. Read it again below."
+        case .changed: return "This changed, so nothing was approved. Read it again below."
         case .expired: return "This ran out of time. Nothing was sent."
-        case .reviewRequired: return "Nothing was sent. Read the full email below, then approve it."
-        case .fullTextMissing: return "The whole email isn't on file, so it can't be sent. Reject it and ask the bot to send it again."
+        case .reviewRequired: return "Nothing was approved. Read all of it below, then approve it."
+        case .fullTextMissing: return "The whole message isn't on file, so it can't be sent. Deny it and ask the bot to send it again."
         }
     }
 }

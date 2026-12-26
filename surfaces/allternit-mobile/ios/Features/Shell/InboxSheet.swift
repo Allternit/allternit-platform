@@ -176,6 +176,8 @@ struct InboxSheet: View {
     /// A text hold open on its full review sheet (Native Bridge; Send only there).
     @State private var textReview: InboxItem?
     @State private var deviceReview: InboxItem?
+    /// A held email, text or call (or anything not marked `approveInline`), read whole before Approve.
+    @State private var sendReview: InboxItem?
     /// An outside app's Messages access request, answered on this iPhone.
     @State private var accessRequest: MessageAccessRequest?
     @State private var accessNote: String?
@@ -207,6 +209,7 @@ struct InboxSheet: View {
         .sheet(item: $reviewing) { PhoneHoldReviewSheet(item: $0) }
         .sheet(item: $textReview) { TextSendReviewSheet(item: $0) }
         .sheet(item: $deviceReview) { DeviceWriteReviewSheet(item: $0) }
+        .sheet(item: $sendReview) { SendReviewSheet(item: $0) }
         .sheet(item: $accessRequest) { MessagesAccessRequestSheet(request: $0) }
         .alert("Messages access", isPresented: Binding(get: { accessNote != nil }, set: { if !$0 { accessNote = nil } })) {
             Button("OK", role: .cancel) {}
@@ -314,8 +317,10 @@ struct InboxSheet: View {
                         .id(item.id)
                         .listRowBackground(item.id == store.focusedId ? Color("AccentPrimary").opacity(0.12) : Color("BgPrimary"))
                         .swipeActions(edge: .leading) {
-                            Button(item.needsReviewScreen ? "Review" : item.primary.label) { primary(item) }
-                                .tint(Color("AccentPrimary"))
+                            if !item.isDenyOnly {
+                                Button(item.needsReviewScreen ? "Review" : item.primary.label) { primary(item) }
+                                    .tint(Color("AccentPrimary"))
+                            }
                         }
                         .swipeActions(edge: .trailing) {
                             Button("Dismiss", role: .destructive) {
@@ -352,8 +357,8 @@ struct InboxSheet: View {
     private func primary(_ item: InboxItem) {
         if item.needsReviewScreen {
             review(item)
-        } else if item.primary.action == "approve", item.canApprove {
-            store.act(item) { try await $0.approve(item.id) }
+        } else if item.primary.action == "approve", item.approvesInline {
+            store.act(item) { try await $0.approveInline(item) }
         } else if item.primary.action == "retry", item.canRetry {
             store.act(item) { try await $0.retry(item.id) }
         } else {
@@ -361,10 +366,13 @@ struct InboxSheet: View {
         }
     }
 
-    /// Review-only items: a phone hold, a text hold, or a Messages access
-    /// request (answered on this iPhone's own sheet, never from the row).
+    /// Review-only items, never answered with Approve from the row: a phone
+    /// hold, a text hold and a Messages access request on their own sheets,
+    /// everything else on the full send review.
     private func review(_ item: InboxItem) {
-        if item.isTextSend {
+        if item.isDenyOnly {
+            sendReview = item
+        } else if item.isTextSend, item.detail?.textSend != nil {
             textReview = item
         } else if item.isDeviceWrite {
             deviceReview = item
@@ -379,8 +387,10 @@ struct InboxSheet: View {
             } else {
                 accessNote = "Open this on the iPhone that has your messages: Settings > Device Access > Messages on your iPhone."
             }
-        } else {
+        } else if item.isPhoneAction, item.detail?.phone != nil {
             reviewing = item
+        } else {
+            sendReview = item
         }
     }
 
@@ -428,6 +438,213 @@ private struct ReadyInboxRow: View {
                 InboxStore.shared.removeLocally(item.id)
             }
         )
+    }
+}
+
+private extension InboxItem {
+    var denyLabel: String {
+        if isDenyOnly { return "Deny" }
+        switch kind {
+        case "email_draft": return "Don't send"
+        case "suggestion": return "Not now"
+        default:
+            if isTextSend { return "Don't Send" }
+            if isDeviceWrite { return "Deny" }
+            if isMessagesAccess { return "Don't Allow" }
+            return isPeerHeld ? "Refuse" : "Deny"
+        }
+    }
+}
+
+/// The whole message before it goes out (docs/contracts/CONTRACT-need-you.md
+/// sections 2 and 3): every recipient, the full text and each file name.
+/// Approve sends `surface: "ios_sheet"` with the hash of what is on screen; a
+/// message that changed is loaded again to be read again, never approved
+/// again by itself. With no whole message on file only Deny is offered.
+struct SendReviewSheet: View {
+    private enum Outcome { case approved, denied, handled, expired }
+
+    @State private var item: InboxItem
+    @State private var outcome: Outcome?
+    @State private var busy = false
+    @State private var notice: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(item: InboxItem) { _item = State(initialValue: item) }
+
+    /// Only a text, call or email is "sent"; everything else is approved.
+    private var isSend: Bool { item.review?.review != nil }
+    private var canApprove: Bool {
+        item.canApprove && !item.isDenyOnly && (!isSend || item.contentHash?.isEmpty == false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(item.botName.isEmpty ? "Waiting for your OK" : "\(item.botName) is waiting for your OK")
+                        .font(.footnote)
+                        .foregroundColor(Color("TextSecondary"))
+                    content
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Color("BgPrimary").ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private var title: String {
+        switch item.review?.review?.kind ?? (item.kind == "email_draft" ? "email" : "") {
+        case "email": return "Review email"
+        case "text": return "Review text"
+        case "call": return "Review call"
+        default: return "Review"
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let review = item.review?.review {
+            SendReviewBody(review: review)
+        } else {
+            Text(AutomationScheduleLogic.displayName(item.summary))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(Color("TextPrimary"))
+                .fixedSize(horizontal: false, vertical: true)
+            if item.isDenyOnly {
+                Text(item.denyOnlyReason)
+                    .font(.subheadline)
+                    .foregroundColor(Color("TextSecondary"))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let whole = item.full?.text ?? item.text, !whole.isEmpty, whole != item.summary {
+                Text(verbatim: whole)
+                    .font(.system(size: 14))
+                    .foregroundColor(Color("TextPrimary"))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let outcome {
+                Text(line(for: outcome))
+                    .font(.subheadline)
+                    .foregroundColor(Color("TextPrimary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                if let notice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    Button { Task { await deny() } } label: {
+                        Text(item.denyLabel)
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundColor(Color("TextPrimary"))
+                            .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
+                    }
+                    .accessibilityIdentifier("send-review-deny")
+                    if canApprove {
+                        Button { Task { await approve() } } label: {
+                            Text(busy ? "Working…" : approveLabel)
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundColor(Color("BgPrimary"))
+                                .background(Color("TextPrimary"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .accessibilityIdentifier("send-review-approve")
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+            }
+        }
+        .padding(16)
+        .background(Color("BgPrimary"))
+        .overlay(alignment: .top) { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
+    }
+
+    private var approveLabel: String {
+        switch item.review?.review?.kind {
+        case "call": return "Approve call"
+        case .some: return "Approve and send"
+        case nil: return item.primary.label.isEmpty || item.primary.label == "Review" ? "Approve" : item.primary.label
+        }
+    }
+
+    private func line(for outcome: Outcome) -> String {
+        switch outcome {
+        case .approved: return isSend && item.review?.review?.kind != "call" ? "Approved. It is being sent." : "Approved."
+        case .denied: return isSend || item.isDenyOnly ? "Denied. Nothing was sent." : "Denied."
+        case .handled: return NotificationStrings.alreadyHandled
+        case .expired: return SendRefusal.expired.errorDescription ?? ""
+        }
+    }
+
+    private func finish(_ result: Outcome) {
+        outcome = result
+        notice = nil
+        InboxStore.shared.removeLocally(item.id)
+    }
+
+    private func approve() async {
+        guard !busy, canApprove else { return }
+        busy = true
+        notice = nil
+        defer { busy = false }
+        do {
+            try await InboxClient.shared.approveFromReview(item.id, contentHash: item.contentHash)
+            finish(.approved)
+        } catch SendRefusal.expired {
+            finish(.expired)
+        } catch let refusal as SendRefusal {
+            await reload(after: refusal)
+        } catch {
+            notice = FriendlyErrorMessage.from(error.localizedDescription)
+        }
+    }
+
+    /// The computer refused: show what is waiting now, to be read again.
+    private func reload(after refusal: SendRefusal) async {
+        let store = InboxStore.shared
+        await store.refresh()
+        if let fresh = store.items.first(where: { $0.id == item.id }) {
+            item = fresh
+            notice = refusal.errorDescription
+        } else if store.error == nil, store.isAvailable {
+            finish(.handled)
+        } else {
+            notice = "This changed, and the new version didn't load. Close this and open it again."
+        }
+    }
+
+    private func deny() async {
+        guard !busy else { return }
+        busy = true
+        notice = nil
+        defer { busy = false }
+        do {
+            if item.isPeerHeld { try await InboxClient.shared.dismiss(item.id) } else { try await InboxClient.shared.deny(item.id) }
+            finish(.denied)
+        } catch {
+            notice = FriendlyErrorMessage.from(error.localizedDescription)
+        }
     }
 }
 
@@ -486,17 +703,25 @@ private struct InboxRow: View {
                     .font(.footnote)
                     .foregroundColor(Color("TextSecondary"))
             }
+            if item.isDenyOnly {
+                Text(item.denyOnlyReason)
+                    .font(.footnote)
+                    .foregroundColor(Color("TextSecondary"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let failure = store.failures[item.id] {
                 Text(failure)
                     .font(.footnote)
                     .foregroundColor(.red)
             }
             HStack(spacing: 8) {
-                Button(busy ? "Working…" : (item.needsReviewScreen ? "Review" : item.primary.label)) { primaryTapped() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color("AccentPrimary"))
-                    .controlSize(.small)
-                    .disabled(busy)
+                if !item.isDenyOnly {
+                    Button(busy ? "Working…" : (item.needsReviewScreen ? "Review" : item.primary.label)) { primaryTapped() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color("AccentPrimary"))
+                        .controlSize(.small)
+                        .disabled(busy)
+                }
                 if item.needsReviewScreen || (item.canApprove && item.primary.action == "approve") {
                     Button(denyLabel) {
                         store.act(item) { client in
@@ -513,17 +738,7 @@ private struct InboxRow: View {
         .padding(.vertical, 6)
     }
 
-    private var denyLabel: String {
-        switch item.kind {
-        case "email_draft": return "Don't send"
-        case "suggestion": return "Not now"
-        default:
-            if item.isTextSend { return "Don't Send" }
-            if item.isDeviceWrite { return "Deny" }
-            if item.isMessagesAccess { return "Don't Allow" }
-            return item.isPeerHeld ? "Refuse" : "Deny"
-        }
-    }
+    private var denyLabel: String { item.denyLabel }
 
     private var whyLine: String? {
         guard let trust = item.provenance?.trust else { return nil }
@@ -535,8 +750,8 @@ private struct InboxRow: View {
     private func primaryTapped() {
         if item.needsReviewScreen {
             onReview()
-        } else if item.primary.action == "approve", item.canApprove {
-            store.act(item) { try await $0.approve(item.id) }
+        } else if item.primary.action == "approve", item.approvesInline {
+            store.act(item) { try await $0.approveInline(item) }
         } else if item.primary.action == "retry", item.canRetry {
             store.act(item) { try await $0.retry(item.id) }
         } else {

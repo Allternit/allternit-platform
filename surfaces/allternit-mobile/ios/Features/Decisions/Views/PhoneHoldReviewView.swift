@@ -12,7 +12,7 @@ struct PhoneHoldSource: Sendable {
     static let live = PhoneHoldSource(
         crop: { await PhoneTaskClient.shared.crop(holdId: $0) },
         state: { try? await PhoneTaskClient.shared.hold(id: $0) },
-        approve: { try await InboxClient.shared.approveReviewed($0.id, contentHash: $0.contentHash) },
+        approve: { try await InboxClient.shared.approveFromReview($0.id, contentHash: $0.contentHash) },
         deny: { try await InboxClient.shared.deny($0.id) }
     )
 }
@@ -123,8 +123,12 @@ struct PhoneHoldReviewView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let goal = phone?.goal?.nilIfEmpty { detailRow("Goal", goal) }
-            if let to = phone?.to?.nilIfEmpty { detailRow("To", to) }
-            if let text = phone?.text?.nilIfEmpty { detailRow("Message", text) }
+            if let review = item.review?.review {
+                SendReviewBody(review: review)
+            } else {
+                if let to = phone?.to?.nilIfEmpty { detailRow("To", to) }
+                if let text = phone?.text?.nilIfEmpty { detailRow("Message", text) }
+            }
             detailRow("Action", actionLabel)
         }
     }
