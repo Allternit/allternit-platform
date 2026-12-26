@@ -2019,6 +2019,10 @@
           "note": "Account apps resolve the private page identity before install checks and load through the isolated sandbox. Navigation pins follow published versions unless the installation is version locked. Paired compute is for execution, independent of page hosting."
         },
         {
+          "on": "2026-12-26",
+          "note": "Make an app has 16 templates: Booking page, Cafe orders, Task board and Map search added from saved clip 22. Web, iOS and Android carry the same table. The templates take no card payments and the map is drawn, not a map service."
+        },
+        {
           "on": "2026-12-15",
           "note": "Artifacts combines the user’s app shelf with installed server apps from GET /api/v1/apps. See all stays in the Artifacts Apps view. The catalog remains available for discovery. A single active delivery workspace supplies its own display name. Account navigation pins sort the shelf and add Home and ACI shortcuts independently of install version locks."
         },

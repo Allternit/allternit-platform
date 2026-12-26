@@ -1,0 +1,131 @@
+---
+title: "First lesson: build a small page with Gizzi"
+description: "Eight short steps in the Gizzi Code terminal: plan, approve, check, change and undo, on a page you can throw away"
+---
+
+<img src="/logo/gizzi-mascot.svg" alt="Gizzi" noZoom style={{ height: 88, margin: '0 0 1rem' }} />
+
+**Gizzi writes the code. You decide what gets built and what stays.** This lesson shows you where you make those decisions. You will build a tip calculator, change it, and undo a change.
+
+## Before you start
+
+You need three things:
+
+1. **Gizzi Code installed.** Run `gizzi --version`. If you don't see a number, go to [Installation](/cli/installation).
+2. **You signed in.** Run `gizzi login` once. To use a model from another account, see [Connect](/cli/connect).
+3. **An empty folder.** Nothing you own is touched, so you can delete it at the end.
+
+```bash
+mkdir tip-lesson
+cd tip-lesson
+git init
+git commit --allow-empty -m "Start"
+```
+
+The two `git` lines give Gizzi a starting point to compare with in step 5.
+
+## The lesson
+
+### 1. Open Gizzi
+
+`■□□□□□□□`
+
+Start it inside the folder. Gizzi works in the folder you open it from.
+
+```bash
+gizzi
+```
+
+### 2. Ask for a plan first
+
+`■■□□□□□□`
+
+Say what you want in plain words. `/plan` makes Gizzi write the steps down before it changes any file.
+
+```text
+/plan Make a tip calculator in one file called index.html. I type the bill, pick 15, 18 or 20 percent, and see the tip and the total. No libraries.
+```
+
+### 3. Read the plan and decide
+
+`■■■□□□□□`
+
+Gizzi shows the plan under **Ready to code?** and waits for you.
+
+- To go ahead and see each edit, choose **Yes, manually approve edits**.
+- To change something, choose **No, keep planning** and say what is wrong.
+
+### 4. Approve the edit
+
+`■■■■□□□□`
+
+Before Gizzi writes the file, it shows you the content and asks. Choose **Yes** if it looks like the plan. If it doesn't, choose **No** and say why.
+
+You don't have to sit and watch. Type `/remote` and scan the code to [follow along and approve from your phone](/cli/continue-anywhere). To stop Gizzi while it works, press `esc`.
+
+### 5. Look at what changed
+
+`■■■■■□□□`
+
+```text
+/diff
+```
+
+This lists the files that changed. Press `→` to see the changes from each of your messages, and `enter` to open a file and read its lines. Read them even when the answer sounds right.
+
+### 6. Try it yourself
+
+`■■■■■■□□`
+
+Open `index.html` in your browser. Type a bill of `50` and pick 20 percent. You should see a tip of **10.00** and a total of **60.00**.
+
+If you see something else, tell Gizzi what you typed, what you expected and what you got.
+
+### 7. Ask for one change
+
+`■■■■■■■□`
+
+Ask for one thing at a time. Small changes are easier to check.
+
+```text
+Add a box for how many people are splitting the bill, and show what each person pays.
+```
+
+Approve the edit, reload the page, and try 50 with 20 percent and 4 people. Each person pays **15.00**.
+
+### 8. Undo it
+
+`■■■■■■■■`
+
+```text
+/rewind
+```
+
+Pick your last message, then **Restore code and conversation**. Reload the page: the people box is gone. You can go back like this after any change Gizzi made to a file.
+
+## Check your work
+
+You are done when you can say yes to all four:
+
+- You read a plan before any file changed.
+- You approved an edit yourself.
+- You checked the page with numbers you worked out first.
+- You undid a change.
+
+Delete the `tip-lesson` folder when you like.
+
+## Use it on your own project
+
+Open `gizzi` in your project folder and work the same way: plan, approve, look, try, then keep or undo. Run `/init` first so Gizzi writes down how your project works, and `/review` before you commit.
+
+<CardGroup cols={3}>
+  <Card title="Plan mode" icon="/icons/prompt.svg" href="/cli/plan">
+    Edit a plan before it runs
+  </Card>
+  <Card title="Permission profiles" icon="/icons/gear.svg" href="/cli/permission-profiles">
+    Choose what Gizzi may do without asking
+  </Card>
+  <Card title="Slash commands" icon="/icons/gizzi.svg" href="/cli/slash-commands">
+    Every command, grouped by job
+  </Card>
+</CardGroup>
