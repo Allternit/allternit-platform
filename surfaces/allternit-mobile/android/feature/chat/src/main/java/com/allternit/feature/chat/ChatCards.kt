@@ -401,25 +401,25 @@ internal fun ToolKindIcon(icon: Int, running: Boolean, done: Boolean, size: andr
 }
 
 @Composable
-internal fun ToolCallsRail(allCalls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend? = null) {
+internal fun ToolCallsRail(allCalls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend? = null, onSendPrompt: ((String) -> Unit)? = null) {
     // Computer subagents get their own line (Agents wall P9), always visible, not folded into "Used N tools".
     val computerCalls = allCalls.filter { it.isComputerSubagent }
     val calls = if (computerCalls.isEmpty()) allCalls else allCalls.filter { !it.isComputerSubagent }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (calls.isNotEmpty()) ToolCallsRailBody(calls, streaming, waiting, backend)
+        if (calls.isNotEmpty()) ToolCallsRailBody(calls, streaming, waiting, backend, onSendPrompt)
         computerCalls.forEach { androidx.compose.runtime.key(it.id) { ComputerSubagentLine(it, streaming, backend) } }
     }
 }
 
 @Composable
-private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend?) {
+private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend?, onSendPrompt: ((String) -> Unit)?) {
     val c = AllternitTheme.colors
     var open by remember { mutableStateOf(false) }
     // Wave E: a reply that handed work to other agents opens the run tree (iOS AgentRunTreeSheet from MessageRow).
     val agentSteps = calls.count { isAgentStep(it) }
     var treeOpen by remember { mutableStateOf(false) }
     val treeSession = LocalRunTreeSession.current
-    if (treeOpen) AgentRunTreeSheet(calls, treeSession, streaming, backend, onDismiss = { treeOpen = false })
+    if (treeOpen) AgentRunTreeSheet(calls, treeSession, streaming, backend, onRetry = onSendPrompt.takeIf { !streaming }, onDismiss = { treeOpen = false })
     val jobs = calls.filter { it.jobRef != null && it.state == ToolState.Running }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var stopping by remember(treeSession) { mutableStateOf(emptySet<String>()) }
@@ -471,8 +471,9 @@ private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, w
             else if (streaming) com.allternit.core.design.ThinkingOrb(size = com.allternit.core.design.ThinkingOrbSize.Inline, state = com.allternit.core.design.ThinkingOrbState.forToolName(calls.lastOrNull()?.toolName ?: ""))
             Text(header, color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Icon(painterResource(if (open) com.allternit.core.design.R.drawable.ph_caret_up else com.allternit.core.design.R.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
-            if (agentSteps > 0) Text(
-                "· $agentSteps ${if (agentSteps == 1) "agent" else "agents"}", color = c.accentPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            // Two or more agents get the pill below; one keeps the short link.
+            if (agentSteps == 1) Text(
+                "· 1 agent", color = c.accentPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("toolRailAgents").clickable(role = Role.Button, onClickLabel = "Show the agents") { treeOpen = true },
             )
         }
@@ -498,6 +499,7 @@ private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, w
                 (SkillCalls.reason(call) ?: call.error)?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp), maxLines = 3) }
             }
         }
+        if (agentSteps > 1) AgentRunPill(calls.filter { isAgentStep(it) }, treeSession, streaming, backend, onDetails = { treeOpen = true }, onSendPrompt = onSendPrompt)
     }
 }
 

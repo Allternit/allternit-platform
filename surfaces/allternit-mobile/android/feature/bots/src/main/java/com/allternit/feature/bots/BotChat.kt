@@ -422,6 +422,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             acting = acting,
             onResolve = { detailsOpen = false; act(t, "resolve") },
             onDismiss = { detailsOpen = false },
+            orderedBy = t.orderedBy.takeIf { t.kind == "task" },
         )
     }
     if (lookOpen) host.lookSheet(bot, { scope.launch { store.refreshAgents() } }, { lookOpen = false })

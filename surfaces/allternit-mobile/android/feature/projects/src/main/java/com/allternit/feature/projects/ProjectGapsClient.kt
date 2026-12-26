@@ -88,13 +88,28 @@ data class ThreadPrRef(val repo: String, val number: Int, val url: String?, val 
     }
 }
 
-/** The additions a thread view gains (older servers omit them): worktree branch, linked PRs, artifact count. */
-data class ThreadGapAdds(val branch: String? = null, val prs: List<ThreadPrRef>? = null, val artifactCount: Int? = null) {
+/** Who gave an order (iOS OrderedBy). Set by the server; older ones send none, and any other kind means it was not recorded. */
+data class OrderedBy(val kind: String?, val name: String?, val via: String?) {
+    /** "Ann · chat", or "Not recorded" (web `orderText`). Never a raw id, and never a guess. */
+    val text: String get() {
+        val who = name?.trim()?.ifEmpty { null } ?: when (kind) { "person" -> "A person"; "bot" -> "A bot"; else -> null }
+        if (who == null || (kind != "person" && kind != "bot")) return "Not recorded"
+        val how = when (via) {
+            "chat" -> "chat"; "routine" -> "a routine"; "mention" -> "a mention"; "coordinator" -> "the project lead"
+            "phone" -> "phone"; "outside_app" -> "an outside app"; "terminal" -> "the terminal"; else -> null
+        }
+        return listOfNotNull(who, how).joinToString(" · ")
+    }
+}
+
+/** The additions a thread view gains (older servers omit them): worktree branch, linked PRs, artifact count, who ordered it. */
+data class ThreadGapAdds(val branch: String? = null, val prs: List<ThreadPrRef>? = null, val artifactCount: Int? = null, val orderedBy: OrderedBy? = null) {
     companion object {
         fun from(thread: JsonObject?): ThreadGapAdds = ThreadGapAdds(
             branch = thread.str("branch"),
             prs = (thread?.get("prs") as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(ThreadPrRef::from) },
             artifactCount = thread.int("artifactCount"),
+            orderedBy = (thread?.get("orderedBy") as? JsonObject)?.let { OrderedBy(it.str("kind"), it.str("name"), it.str("via")) },
         )
     }
 }

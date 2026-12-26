@@ -125,6 +125,7 @@ data class BotThread(
     val branch: String? = null,
     val prs: List<com.allternit.feature.projects.ThreadPrRef>? = null,
     val artifactCount: Int? = null,
+    val orderedBy: com.allternit.feature.projects.OrderedBy? = null,
 ) {
     /** The list group: threads in review (not resolved) get their own "Ready for review" group. */
     val listGroup: String get() = if (status == "review" && group != "resolved") "review" else group
@@ -165,7 +166,7 @@ data class BotThread(
                 dependencyConditions = (o["dependencyConditions"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
                 workerKind = o.str("workerKind"),
                 resultKind = o.str("resultKind"),
-                branch = adds.branch, prs = adds.prs, artifactCount = adds.artifactCount,
+                branch = adds.branch, prs = adds.prs, artifactCount = adds.artifactCount, orderedBy = adds.orderedBy,
             )
         }
 

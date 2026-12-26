@@ -173,7 +173,8 @@ fun ChatScreen(
     val runtimeLatest = remember(messages.toList()) {
         buildMap<String, String> { messages.forEach { m -> m.runtimeCards.forEachIndexed { i, id -> put(id, "${m.id}:rc$i") } } }
     }
-    val actions = remember(viewModel, callbacks, hasSession) {
+    val streaming = viewModel.isStreaming
+    val actions = remember(viewModel, callbacks, hasSession, streaming) {
         RowActions(
             onChooseModel = callbacks.onChooseModel,
             onRetry = { id ->
@@ -207,6 +208,11 @@ fun ChatScreen(
             onOpenArtifact = callbacks.onOpenArtifact,
             onOpenConnections = callbacks.onOpenConnections,
             onOpenSession = { sid -> viewModel.loadSession(sid) },
+            // A send while a reply streams is dropped, so there is no Retry then.
+            onSendPrompt = if (streaming) null else ({ text ->
+                val (model, effort) = callbacks.currentModel()
+                viewModel.send(ChatSendRequest(text, runtimeModelId = model, effort = effort))
+            }),
         )
     }
 
