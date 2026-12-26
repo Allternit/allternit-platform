@@ -44,9 +44,9 @@ enum BotRoute: Hashable {
     case projectThread(BotThread)
     /// A Factory node (factoryNodePane).
     case projectNode(dagId: String, nodeId: String, title: String)
-    /// The bots' floor (the web's Office view).
+    /// Office: the company's pages, or the 3D floor when `OfficeFloorFlag` is on.
     case office
-    /// One of the company's pages, opened from the floor's menu.
+    /// One of the company's pages.
     case company(CompanyPage)
 }
 
@@ -193,7 +193,7 @@ struct BotsModeRootView: View {
         .onChange(of: store.bots.count, initial: true) { _, _ in
             guard let raw = UserDefaults.standard.string(forKey: "open-office-company"), !store.bots.isEmpty,
                   navigator.path.isEmpty else { return }
-            // `floor`: the Office floor, whose menu opens the pages.
+            // `floor`: Office itself, as the Bots menu opens it.
             guard let route = raw == "floor" ? BotRoute.office : CompanyPage(debugName: raw).map(BotRoute.company) else { return }
             UserDefaults.standard.removeObject(forKey: "open-office-company")
             navigator.path = [route]
@@ -313,7 +313,7 @@ struct BotRouteDestination: View {
         case .groups:
             GroupsListView()
         case .office:
-            OfficeFloorView()
+            if OfficeFloorFlag.isOn { OfficeFloorView() } else { CompanyOfficeView() }
         case .company(let page):
             CompanyPageView(page: page)
         case .group(let id):

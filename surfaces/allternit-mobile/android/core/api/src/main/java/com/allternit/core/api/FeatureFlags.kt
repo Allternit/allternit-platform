@@ -40,5 +40,8 @@ object FeatureFlags {
 
     const val SPACES = "spaces"
 
-    private val OFF_BY_DEFAULT = setOf(BAR_ISLAND, TEAM_MAP, SPACES)
+    /** The 3D floor in Office (web `office.floor`). Off while it is rebuilt as a 3D view of the company; Office opens on the company pages. */
+    const val OFFICE_FLOOR = "office.floor"
+
+    private val OFF_BY_DEFAULT = setOf(BAR_ISLAND, TEAM_MAP, SPACES, OFFICE_FLOOR)
 }

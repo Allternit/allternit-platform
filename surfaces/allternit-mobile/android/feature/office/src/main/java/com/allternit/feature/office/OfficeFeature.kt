@@ -31,7 +31,7 @@ object OfficeFeature {
     val floor: @Composable (store: BotModeStore, backend: ChatBackend, openBot: (String) -> Unit, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
         { store, backend, openBot, _, kit -> OfficeFloorScreen(store, backend, openBot, kit = kit) }
 
-    /** `BotsHost.officeCompany`: "Your company" in the floor's menu. */
+    /** `BotsHost.officeCompany`: what Office opens on, or "Your company" in the 3D floor's menu when that is on. */
     val company: @Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
         { store, onBack, kit -> CompanyScreen(store, kit, onBack) }
 

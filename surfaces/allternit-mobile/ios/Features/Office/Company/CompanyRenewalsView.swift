@@ -41,7 +41,10 @@ struct CompanyRenewalsView: View {
             Section(day.map { "\(name) \($0)" } ?? "Coming up") {
                 ForEach(shown) { row($0, month: month) }
                     .onDelete { offsets in offsets.map { shown[$0].id }.forEach(store.removeRenewal) }
-                if shown.isEmpty { CompanyNote(store.renewals.isEmpty ? "Nothing here yet." : "Nothing else renews in \(name).").companyRow() }
+                if store.renewals.isEmpty {
+                    CompanyEmpty(art: .calendar, title: "Nothing here yet", message: "Add what you pay for and see it on the days it is due.",
+                                 actionTitle: "Add a renewal", action: { isAdding = true })
+                } else if shown.isEmpty { CompanyNote("Nothing else renews in \(name).").companyRow() }
                 if day != nil { Button("Show all") { day = nil }.companyRow() }
             }
             let passed = due.filter { $0.day < today }

@@ -1,7 +1,14 @@
 import SwiftUI
 
-/// The company's pages, pushed from the Office floor's menu ("Your company")
-/// on the Bots stack. Rooms, Computers and bot chats are the app's own screens.
+/// The 3D floor in Office, off while it is rebuilt as a 3D view of the company
+/// (web `office.floor`). Turn it on for one phone with the launch argument
+/// `-allternit.flag.office.floor YES`.
+enum OfficeFloorFlag {
+    static let key = "allternit.flag.office.floor"
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
+/// The company's pages on the Bots stack, opened from Office. Rooms, Computers and bot chats are the app's own screens.
 enum CompanyPage: Hashable {
     case home, today, map
     case people, seat(String), whoSaysYes, titles
@@ -27,6 +34,25 @@ enum CompanyPage: Hashable {
         self = page
     }
     #endif
+}
+
+/// Office without the 3D floor: the company home, or a way to sign in.
+struct CompanyOfficeView: View {
+    @ObservedObject private var auth = AuthManager.shared
+
+    var body: some View {
+        // The company is kept in the account, so signed out there is none to open.
+        if auth.currentUserId != nil {
+            CompanyPageView(page: .home)
+        } else {
+            FriendlyStateView(title: "Sign in to open your office", message: "Your company, its bots and what they are working on.",
+                              actionTitle: "Sign in", action: { auth.isPresentingAuth = true }, art: .gizzi)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color("BgPrimary").ignoresSafeArea())
+                .navigationTitle("Office")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
 }
 
 struct CompanyPageView: View {
@@ -329,14 +355,18 @@ struct CompanyHomeView: View {
     @ObservedObject private var store = CompanyStore.shared
     @ObservedObject private var bots = BotModeStore.shared
     @ObservedObject private var asks = AgentAskStore.shared
+    @StateObject private var top = CompanyHomeTop()
 
     var body: some View {
         List {
-            if !store.isMade || !store.building.isEmpty {
+            // With the floor on, it shows these itself.
+            if !OfficeFloorFlag.isOn { CompanyHomeNews(top: top) }
+            if !store.isMade, store.building.isEmpty {
+                CompanyEmpty(art: .gizzi, title: "Your office is empty", message: "Say what your business does. It builds your teams, their bots and a company brain.")
+            } else if !store.building.isEmpty {
                 Section {
-                    CompanyLink(to: .company(.setup), title: store.building.isEmpty ? "Set up your company" : "Making your teams",
-                                detail: store.building.isEmpty ? "Pick your kind of business and it fills in teams, words and documents. You can change all of it."
-                                    : "\(store.building.filter { $0.state == .ready }.count) of \(companyCount(store.building.count, "team")) ready") {
+                    CompanyLink(to: .company(.setup), title: "Making your teams",
+                                detail: "\(store.building.filter { $0.state == .ready }.count) of \(companyCount(store.building.count, "team")) ready") {
                         CompanyIcon(name: "sparkles")
                     }
                 }
@@ -359,13 +389,218 @@ struct CompanyHomeView: View {
             }
         }
         .companyList(store.name)
+        .modifier(CompanyHomeSheets(top: top))
         .task { await CompanyTodayView.refresh() }
+        .task { if !OfficeFloorFlag.isOn { await top.load() } }
+        .onDisappear { top.left() }
     }
 
     private var needs: Int { bots.bots.reduce(0) { $0 + OfficeNeeds.all(for: $1.id).count } }
 
     private func row(_ page: CompanyPage, _ title: String, _ icon: String, _ detail: String) -> some View {
         CompanyLink(to: .company(page), title: title, detail: detail) { CompanyIcon(name: icon) }
+    }
+}
+
+/// A page with nothing in it yet: moving art, a line, and a way into Set up until there is a company.
+struct CompanyEmpty: View {
+    let art: EmptyArtKind
+    let title: String
+    let message: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+    @ObservedObject private var store = CompanyStore.shared
+    @EnvironmentObject private var navigator: BotNavigator
+
+    var body: some View {
+        let setUp = action == nil && !store.isMade && store.building.isEmpty
+        FriendlyStateView(title: title, message: message,
+                          actionTitle: setUp ? (store.company["setup"] == nil ? "Set up your company" : "Finish setting up") : actionTitle,
+                          action: setUp ? { navigator.open(.company(.setup)) } : action, art: art)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+}
+
+/// What Office tells you before its pages: documents to sign, what happened
+/// while you were away, and Autopilot. The same server calls the 3D floor makes.
+@MainActor
+final class CompanyHomeTop: ObservableObject {
+    @Published var digest: FloorDigest?
+    @Published var isAutopilotPresented = false
+    @Published var isMainSetupPresented = false
+    @Published var isTeamMapPresented = false
+    /// The map's "Add a bot": the main-bot setup opens once the map has closed.
+    var addBotAfterTeamMap = false
+    @Published private(set) var floor: FloorStateV2?
+    let autopilot = FloorAutopilotModel()
+    let signs = OfficeSignRequestsModel()
+    private var checked = false
+
+    var mainBot: AgentRecord? {
+        let store = BotModeStore.shared
+        if let id = floor?.mainBotId, let bot = store.bot(id) { return bot }
+        return store.bots.first { $0.isMainBot } ?? store.bots.first { $0.isPrimaryTemplateBot }
+    }
+    var mainBotName: String { mainBot?.botDisplayName ?? "your main bot" }
+
+    func load() async {
+        async let rules: Void = autopilot.load()
+        async let sign: Void = signs.refresh(signedIn: true)
+        async let news: Void = checkDigest()
+        if let state = try? await BotModeClient.shared.floorState() { floor = state }
+        _ = await (rules, sign, news)
+    }
+
+    /// Once per visit; shown after 30 minutes away. A failed load leaves last-seen alone for the next visit.
+    private func checkDigest() async {
+        guard !checked, let latest = try? await BotModeClient.shared.floorDigest() else { return }
+        checked = true
+        if latest.until - latest.since >= 30 * 60 * 1000, latest.count > 0 { digest = latest } else { markSeen() }
+    }
+
+    func markSeen() { Task { _ = try? await BotModeClient.shared.markFloorSeen() } }
+    /// Leaving counts as seen, so the next digest covers only the time away.
+    func left() { if checked { markSeen() } }
+}
+
+private struct CompanyHomeNews: View {
+    @ObservedObject var top: CompanyHomeTop
+    @ObservedObject private var autopilot: FloorAutopilotModel
+    @ObservedObject private var signs: OfficeSignRequestsModel
+    @ObservedObject private var bots = BotModeStore.shared
+    @ObservedObject private var store = CompanyStore.shared
+    @EnvironmentObject private var navigator: BotNavigator
+
+    init(top: CompanyHomeTop) {
+        self.top = top
+        autopilot = top.autopilot
+        signs = top.signs
+    }
+
+    var body: some View {
+        if !signs.pending.isEmpty {
+            OfficeSignCards(model: signs, signedIn: true).modifier(CompanyCardRow())
+        }
+        if let digest = top.digest {
+            OfficeDigestView(digest: digest, mainBotName: top.mainBotName, onOpenBot: { id in
+                top.digest = nil
+                navigator.open(.chat(botId: id, sessionId: nil))
+            }, onClose: { top.digest = nil })
+                .modifier(CompanyCardRow())
+                .onAppear { top.markSeen() }
+        }
+        // Before there is a company, one that can't be read yet is not worth a warning.
+        if !bots.bots.isEmpty, store.isMade || autopilot.autopilot != nil {
+            Section { autopilotRow }
+        }
+    }
+
+    @ViewBuilder private var autopilotRow: some View {
+        if top.mainBot == nil {
+            Button { top.isMainSetupPresented = true } label: {
+                HStack(spacing: 12) {
+                    CompanyIcon(name: "bolt")
+                    CompanyText(title: "Pick your main bot", detail: "It runs Autopilot for you")
+                }
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .companyRow()
+        } else {
+            HStack(spacing: 12) {
+                CompanyIcon(name: "bolt")
+                CompanyText(title: "Autopilot", detail: line)
+                Spacer(minLength: 8)
+                if autopilot.autopilot != nil {
+                    Toggle("Autopilot", isOn: Binding(get: { autopilot.enabled }, set: { on in Task { await autopilot.setEnabled(on) } }))
+                        .labelsHidden()
+                        .tint(Color("AccentPrimary"))
+                        .disabled(autopilot.saving)
+                } else if autopilot.state == .loading || autopilot.state == .idle {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Try again") { Task { await autopilot.load() } }.buttonStyle(.borderless)
+                }
+                Button { top.isAutopilotPresented = true } label: {
+                    Image(systemName: "info.circle").foregroundStyle(Color("TextSecondary")).frame(width: 36, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Autopilot rules")
+            }
+            .companyRow()
+        }
+    }
+
+    private var line: String {
+        if let error = autopilot.saveError { return error }
+        guard let now = autopilot.autopilot else {
+            switch autopilot.state {
+            case .offline: return "You're offline"
+            case .failed(let why): return why
+            default: return "Checking"
+            }
+        }
+        return now.enabled ? "On, \(companyCount(now.rules.count, "rule"))" : "Off"
+    }
+}
+
+/// One of Office's own cards, as a row of its own.
+private struct CompanyCardRow: ViewModifier {
+    func body(content: Content) -> some View {
+        Section {
+            content.frame(maxWidth: .infinity).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }
+    }
+}
+
+/// The home's sheets, and the Team map button when that is on.
+private struct CompanyHomeSheets: ViewModifier {
+    @ObservedObject var top: CompanyHomeTop
+    @ObservedObject private var bots = BotModeStore.shared
+    @EnvironmentObject private var navigator: BotNavigator
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $top.isAutopilotPresented) {
+                AutopilotSheet(model: top.autopilot, mainBotName: top.mainBotName, bots: bots.bots, pods: top.floor?.pods ?? [],
+                               onOpenBotSettings: top.mainBot.map { bot -> () -> Void in { openSettings(bot.id) } })
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $top.isMainSetupPresented) {
+                MainBotSetupSheet(bots: bots.bots) { _ in
+                    AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
+                    Task { await top.load() }
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $top.isTeamMapPresented, onDismiss: {
+                if top.addBotAfterTeamMap {
+                    top.addBotAfterTeamMap = false
+                    top.isMainSetupPresented = true
+                }
+            }) {
+                TeamMapSheet(onAddBot: { top.addBotAfterTeamMap = true })
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+            .toolbar {
+                if TeamMapFlag.isOn, !OfficeFloorFlag.isOn {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { top.isTeamMapPresented = true } label: { Image(systemName: "person.3") }.accessibilityLabel("Team map")
+                    }
+                }
+            }
+    }
+
+    /// Pushed once the Autopilot sheet has closed.
+    private func openSettings(_ botId: String) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            navigator.open(.settings(botId))
+        }
     }
 }
 
@@ -388,9 +623,7 @@ struct CompanyTodayView: View {
         let waiting = waiting
         List {
             if waiting.isEmpty, inbox.items.isEmpty {
-                FriendlyStateView(style: .empty, icon: "checkmark.circle", title: "Nothing needs you right now",
-                                  message: "When a bot has a question, it shows here.")
-                    .listRowBackground(Color.clear)
+                CompanyEmpty(art: .bell, title: "Nothing needs you right now", message: "When a bot has a question, it shows here.")
             }
             ForEach(waiting, id: \.need.id) { item in
                 Section {
@@ -470,7 +703,7 @@ struct CompanyMapView: View {
                 CompanyLink(to: .company(.today), title: "You, \(you?.title ?? "Owner")", detail: waitingLine) { CompanyFace(holder: you?.holder) }
             }
             if teams.isEmpty {
-                Section { CompanyNote("No teams yet. Create your company in Set up and they show up here.").companyRow() }
+                CompanyEmpty(art: .people, title: "No teams yet", message: "Your teams and their bots show up here.")
             }
             if !bots.groups.isEmpty {
                 Section("Rooms") {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -18,12 +19,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.allternit.core.api.FeatureFlags
 import com.allternit.core.auth.AllternitAuth
 import com.allternit.core.auth.AuthState
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.FriendlyState
 import com.allternit.core.design.FriendlyStyle
 import com.allternit.core.design.R as DesignR
@@ -33,6 +37,7 @@ import com.allternit.feature.artifacts.str
 import com.allternit.feature.bots.BotModeStore
 import com.allternit.feature.bots.BotsOfficeKit
 import com.allternit.feature.office.OfficeNeeds
+import com.allternit.feature.office.OfficeSignRequestCard
 import kotlinx.coroutines.delay
 
 private class PageInfo(val id: String, val label: String, val group: String, val icon: Int)
@@ -51,7 +56,7 @@ private val PAGES = listOf(
 )
 
 /**
- * "Your company" (web `src/views/office/company`): one list of pages over the Office floor, each a page or two deep.
+ * Office (web `src/views/office/company`): one list of the company's pages, each a page or two deep.
  * Questions, rooms, chats and computers open on the screens Bots mode already has.
  */
 @Composable
@@ -63,7 +68,7 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
     if (account == null) {
         Column(Modifier.fillMaxSize().background(c.bgPrimary)) {
             LibraryHeader(title = "Your company", onBack = onBack, backTag = "companyBack")
-            FriendlyState(title = "Sign in to see your company", message = "Your company is kept in your Allternit account.", actionTitle = "Sign in", onAction = { kit.openSignIn() }) { Icon(painterResource(DesignR.drawable.ph_buildings), null, tint = c.textSecondary) }
+            FriendlyState(title = "Sign in to open your office", message = "Your company, its bots and what they are working on.", actionTitle = "Sign in", onAction = { kit.openSignIn() }, art = EmptyArtKind.Gizzi)
         }
         return
     }
@@ -172,13 +177,16 @@ private fun CompanyHome(ctx: CompanyContext) {
         "business" -> company.str("kind")?.takeIf { it.isNotEmpty() } ?: "What kind of business this is"
         else -> "Change how your company is set up"
     }
+    // With the 3D floor on, it shows these itself.
+    val context = LocalContext.current
+    val top = if (FeatureFlags.isOn(context, FeatureFlags.OFFICE_FLOOR)) null else rememberHomeTop()
     CompanyList("companyHome") {
+        if (top != null) {
+            item("sign") { OfficeSignRequestCard(top.userId, Modifier.padding(vertical = 6.dp)) }
+            item("news") { HomeNews(ctx, top) }
+        }
         if (!company.flag("made")) item("start") {
-            CompanyCard {
-                CompanyText("Set up your company")
-                CompanyText("Pick your kind of business and Allternit starts you with teams, bots and a company brain. You can change all of it.", quiet = true)
-                CompanyButton(if (company.section("setup").isEmpty()) "Set up" else "Carry on", "companyStart", main = true) { ctx.go("setup") }
-            }
+            CompanyEmpty(ctx, "Your office is empty", "Say what your business does. It builds your teams, their bots and a company brain.", EmptyArtKind.Gizzi)
         }
         PAGES.forEachIndexed { i, p ->
             if (p.group.isNotEmpty() && p.group != PAGES[i - 1].group) item("group-${p.group}") { CompanyTitle(p.group) }
