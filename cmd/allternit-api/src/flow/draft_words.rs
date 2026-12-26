@@ -148,6 +148,10 @@ fn brain(
         // The person tapped Create, which is what a plan's brain asks for.
         BrainRule::Fine | BrainRule::NeedsConsent => Ok((provider, model)),
         BrainRule::ChatOnly => Err(FlowError::new("brain_chat_only")),
+        // Fine for writing a draft while the person waits; its own steps can't use it.
+        BrainRule::OwnProgram if crate::cli_catalog::find(&provider).is_some() => {
+            Ok((provider, model))
+        }
         BrainRule::OwnProgram => Err(FlowError {
             message: OWN_PROGRAM.into(),
             ..FlowError::new("draft_failed")

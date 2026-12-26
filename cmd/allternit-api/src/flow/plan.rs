@@ -9,13 +9,14 @@
 //! Both limits hold whatever the plan says. When the time is up, or the step is stopped, this
 //! future is dropped and with it every helper; the engine ends the session it was told about.
 
-use super::driver::{failed, model_ref, read_answer, tool_rules, turn_failed, Loose, RealDriver};
+use super::driver::{
+    failed, model_ref, read_answer, tool_rules, turn_failed, turn_marker, Loose, RealDriver,
+};
 use super::engine::{Job, OnSession, Outcome};
 use super::refs;
 use super::store::Result;
 use super::types::PlanStep;
 use crate::agent_session_routes as sessions;
-use crate::routine_local_scheduler::run_marker;
 use crate::AppState;
 use chrono::{Duration as Span, Utc};
 use serde_json::{json, Value};
@@ -176,9 +177,8 @@ impl Work<'_> {
 
     async fn turn(&self, session: &str, bot: Option<&str>, text: &str) -> Either<String> {
         let db = &self.state.db;
-        // It marks the turn as this run's, so the task routes refuse whatever it asks of them.
-        let marker = run_marker(&self.job.automation_id, &self.job.run_id);
         let brain = self.brain.as_str();
+        let marker = turn_marker(self.job, brain);
         let answer = match bot {
             Some(bot) => {
                 sessions::send_bot_turn_marked(db, session, bot, text, Some(brain), &marker).await

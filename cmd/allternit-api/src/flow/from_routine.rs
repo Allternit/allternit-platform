@@ -192,7 +192,7 @@ fn definition(r: &Routine) -> Result<Map<String, Value>> {
         "name": title,
         "enabled": r.status == "active",
         "runsOn": null,
-        "brain": null,
+        "brain": text("model").filter(|m| m.contains('/')),
         "start": start,
         "inputs": [],
         "limits": { "maxRunsPerDay": most, "maxStepsPerRun": 100 },

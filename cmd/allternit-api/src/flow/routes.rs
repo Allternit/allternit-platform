@@ -12,7 +12,7 @@ use super::errors::FlowError;
 use super::store::{self, NewRun, Result, RunState};
 use super::types::{self, Definition, Kind, Problem};
 use super::validate;
-use super::{draft_words, driver, from_routine, items, replay};
+use super::{consents, draft_words, driver, from_routine, items, replay};
 use crate::agent_session_routes::session_parent;
 use crate::auth::{AuthUser, INTERNAL_SERVICE_USER_ID};
 use crate::authority::adapters::{gate, Gate};
@@ -326,6 +326,18 @@ pub(super) fn owned_parts(
     found
 }
 
+/// A plan accepted a moment ago counts for this save: the account is asked before the rules are.
+async fn look_up_consent(call: &Call, fields: &Map<String, Value>) {
+    let steps = fields.get("steps").and_then(Value::as_array);
+    let on_a_plan = fields
+        .get("brain")
+        .into_iter()
+        .chain(steps.into_iter().flatten().filter_map(|s| s.get("brain")))
+        .filter_map(Value::as_str)
+        .find(|brain| consents::on_a_plan(brain));
+    consents::look(call.db(), call.owner(), on_a_plan).await;
+}
+
 /// Everything a save checks, before the store writes it.
 pub(super) fn ready(
     db: &DbHandle,
@@ -360,6 +372,7 @@ async fn create(call: Call, sent: Payload) -> Result<(StatusCode, Json<Value>)> 
             "A new task gets its id and version here.",
         ));
     }
+    look_up_consent(&call, &fields).await;
     let definition = ready(call.db(), &call.db().connect()?, call.owner(), fields)?;
     let saved = store::create(call.db(), call.owner(), &definition)?;
     Ok((StatusCode::CREATED, Json(json!({ "definition": saved }))))
@@ -397,6 +410,7 @@ async fn update(call: Call, Path(id): Path<String>, sent: Payload) -> Result<Jso
     if version != current.version {
         return Err(store::stale(&current));
     }
+    look_up_consent(&call, &fields).await;
     let definition = ready(call.db(), &call.db().connect()?, call.owner(), fields)?;
     let saved = store::update(call.db(), call.owner(), &id, &definition)?;
     Ok(Json(json!({ "definition": saved })))
@@ -437,7 +451,9 @@ async fn move_routine(
 }
 
 async fn check(call: Call, sent: Payload) -> Result<Json<Value>> {
-    let value = complete(body::<DefinitionBody>(sent)?.definition);
+    let fields = body::<DefinitionBody>(sent)?.definition;
+    look_up_consent(&call, &fields).await;
+    let value = complete(fields);
     if value.to_string().len() > validate::MAX_BYTES {
         // `check` says it with the right problem, before anything is parsed.
         validate::check(&value)?;

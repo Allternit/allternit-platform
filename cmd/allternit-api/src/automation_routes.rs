@@ -56,6 +56,23 @@ impl axum::response::IntoResponse for RoutineApiError {
 pub const AGENT_REQUIRED_MESSAGE: &str =
     "Pick a bot for this routine. A routine runs as a turn in a bot's chat, so it needs one.";
 
+/// The rules for a routine's own brain (docs/contracts/CONTRACT-automation-tasks.md section 7),
+/// answered in that contract's error form. `consents::look` comes first.
+fn check_brain(db: &crate::db::DbHandle, owner: &str, config: &serde_json::Value, always_on: bool) -> Result<(), RoutineApiError> {
+    let Some(brain) = crate::routine_local_scheduler::chosen_brain(config) else {
+        return Ok(());
+    };
+    // The always-on scheduler can't see what was accepted, so ChatGPT's own sign-in never answers it.
+    let chatgpt_there = always_on && brain.starts_with("chatgpt/");
+    let refused = crate::flow::consents::refused(db, owner, brain).or(chatgpt_there.then_some("brain_chat_only"));
+    let Some(code) = refused else {
+        return Ok(());
+    };
+    let error = crate::flow::errors::FlowError::new(code);
+    let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::FORBIDDEN);
+    Err(RoutineApiError(status, Some(error.body())))
+}
+
 /// `agent_id` must name an existing agent. Empty strings count as missing.
 fn check_agent(conn: &rusqlite::Connection, agent_id: Option<&str>) -> Result<Option<String>, RoutineApiError> {
     let Some(id) = agent_id.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -1262,6 +1279,8 @@ async fn create_routine(
     };
     let config = req.config.unwrap_or_else(|| json!({}));
     refuse_project_delivery(&config)?;
+    crate::flow::consents::look(&state.db, &user.user_id, crate::routine_local_scheduler::chosen_brain(&config)).await;
+    check_brain(&state.db, &user.user_id, &config, uses_cloud_scheduler(&execution_domain))?;
     // A scheduled task that posts into one session (`config.delivery.sessionId`)
     // needs no bot: the scheduler posts the turn there itself. Only on this
     // computer's scheduler: the cloud daemon still runs routines as a bot.
@@ -1386,6 +1405,8 @@ async fn update_routine(
     Json(req): Json<UpdateRoutineRequest>,
 ) -> Result<Json<Routine>, RoutineApiError> {
     let user = get_user(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let brain = req.config.as_ref().and_then(crate::routine_local_scheduler::chosen_brain);
+    crate::flow::consents::look(&state.db, &user.user_id, brain).await;
     let conn = state.db.connect().map_err(|e| {
         warn!("db error: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
@@ -1409,6 +1430,7 @@ async fn update_routine(
     refuse_moved(&conn, &id)?;
 
     let mut config: serde_json::Value = serde_json::from_str(&existing.0).unwrap_or_default();
+    let new_config_sent = req.config.is_some();
     if let Some(new_config) = req.config {
         refuse_project_delivery(&new_config)?;
         config = new_config;
@@ -1424,6 +1446,11 @@ async fn update_routine(
         .execution_domain
         .as_ref()
         .map(|d| normalize_execution_domain(Some(d.clone())));
+    // Turning a routine off or renaming it never depends on its brain.
+    if new_config_sent || new_execution_domain.is_some() {
+        let domain = new_execution_domain.as_deref().unwrap_or(&existing.2);
+        check_brain(&state.db, &user.user_id, &config, uses_cloud_scheduler(domain))?;
+    }
 
     let now = chrono::Utc::now().to_rfc3339();
 

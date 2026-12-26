@@ -12,7 +12,7 @@ use super::approvals::{self, Answer, Decision, Queued};
 use super::engine::Engine;
 use super::errors::FlowError;
 use super::store::{self, Result};
-use super::{events, routes, starts, validate};
+use super::{consents, events, routes, starts, validate};
 use crate::account_sync::{AccountCloud, SignedAccountCloud};
 use crate::db::DbHandle;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -170,6 +170,10 @@ impl Copier {
     pub async fn everything(&self, engine: &Engine, me: &Me) -> Pass<()> {
         self.decisions(engine, me).await?;
         engine.release_questions();
+        // Not worth stopping for: the copy from before stays.
+        if let Err(e) = consents::refresh(engine.db(), self.cloud.as_ref(), &me.owner).await {
+            tracing::debug!(error = %e, "plan consents were not read");
+        }
         self.fetch(engine, me).await?;
         self.send(engine, me).await
     }

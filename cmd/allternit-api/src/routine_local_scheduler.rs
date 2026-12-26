@@ -854,7 +854,7 @@ pub trait RoutineDriver: Send + Sync {
     fn create_session(&self, bot_id: &str, bot_name: &str) -> impl Future<Output = Result<String, String>> + Send;
     /// A turn as the bot. `metadata` rides on the user message ([`run_marker`]).
     fn send_turn(&self, session_id: &str, bot_id: &str, text: &str, metadata: &Value) -> impl Future<Output = Result<String, String>> + Send;
-    /// `send_turn` with `"provider/model"` in place of the bot's own model (a loop's `config.model`).
+    /// `send_turn` with `"provider/model"` in place of the bot's own model (`config.model`).
     fn send_turn_on_model(
         &self,
         session_id: &str,
@@ -864,10 +864,11 @@ pub trait RoutineDriver: Send + Sync {
         metadata: &Value,
     ) -> impl Future<Output = Result<String, String>> + Send;
     /// A user turn posted straight into a session that has no bot (a scheduled
-    /// task's `config.delivery.sessionId`). The runtime uses the session's own
-    /// model and queues the turn while the session is busy.
-    fn send_session_turn(&self, session_id: &str, text: &str, metadata: &Value) -> impl Future<Output = Result<String, String>> + Send {
-        let _ = (session_id, text, metadata);
+    /// task's `config.delivery.sessionId`). The runtime uses `model`
+    /// ("provider/model"), else the session's own, and queues the turn while the
+    /// session is busy.
+    fn send_session_turn(&self, session_id: &str, text: &str, model: Option<&str>, metadata: &Value) -> impl Future<Output = Result<String, String>> + Send {
+        let _ = (session_id, text, model, metadata);
         std::future::ready(Err("this driver can't post into a session without a bot".to_string()))
     }
     /// A fresh session for one run: a heartbeat's side session (deleted after
@@ -957,8 +958,9 @@ impl RoutineDriver for GizziDriver {
         crate::agent_session_routes::send_bot_turn_marked(&self.state.db, session_id, bot_id, text, Some(model), metadata).await
     }
 
-    async fn send_session_turn(&self, session_id: &str, text: &str, metadata: &Value) -> Result<String, String> {
-        crate::agent_session_routes::send_session_turn(&self.state.db, session_id, text, metadata, None).await
+    async fn send_session_turn(&self, session_id: &str, text: &str, model: Option<&str>, metadata: &Value) -> Result<String, String> {
+        let model = model.and_then(crate::flow::driver::model_ref);
+        crate::agent_session_routes::send_session_turn(&self.state.db, session_id, text, metadata, model).await
     }
 
     async fn create_run_session(&self, r: &LocalRoutine, title: &str, like: &str) -> Result<String, String> {
@@ -1002,8 +1004,8 @@ impl RoutineDriver for GizziDriver {
     }
 
     async fn run_phone_skill(&self, r: &LocalRoutine, skill: &str, serial: Option<&str>, inputs: &[(String, String)]) -> Result<String, String> {
-        // A moved step re-decides on the routine's bot's brain.
-        let model = crate::phone_replay::brain(&self.state.db, r.agent_id.as_deref(), None);
+        // A moved step re-decides on the routine's brain, else its bot's.
+        let model = crate::phone_replay::brain(&self.state.db, r.agent_id.as_deref(), chosen_brain(&r.config));
         // A sensitive step asks the routine's owner (no thread: the guard uses `phone:<serial>`).
         let ctx = crate::phone_guard::TaskCtx { owner: r.user_id.clone(), bot_id: r.agent_id.clone(), source: "routine".into(), ..Default::default() };
         let report = crate::phone_replay::run_skill(&self.state.db, &self.state.data_dir, skill, serial, inputs, model, "routine", None, &ctx).await?;
@@ -1625,13 +1627,24 @@ fn previous_heartbeat_output(db: &DbHandle, r: &LocalRoutine) -> Option<String> 
     .ok()
 }
 
-/// One turn of a scheduled task: as its bot when it has one (the bot's brain
-/// and identity), else posted straight into the session.
+/// The brain chosen for a routine or loop (`config.model`), when it's the
+/// "provider/model" a turn needs.
+pub(crate) fn chosen_brain(config: &Value) -> Option<&str> {
+    config.get("model").and_then(Value::as_str).map(str::trim).filter(|m| m.contains('/'))
+}
+
+/// One turn of a scheduled task: as its bot when it has one (its identity, and
+/// its brain unless the task has one of its own), else posted straight into the
+/// session.
 async fn delivery_turn<D: RoutineDriver>(driver: &D, r: &LocalRoutine, bot: Option<&BotInfo>, session: &str, text: &str, marker: &Value) -> Result<String, String> {
+    let brain = chosen_brain(&r.config);
     match r.agent_id.as_deref().filter(|a| !a.trim().is_empty()) {
-        Some(agent_id) if bot.is_some() => driver.send_turn(session, agent_id, text, marker).await,
+        Some(agent_id) if bot.is_some() => match brain {
+            Some(brain) => driver.send_turn_on_model(session, agent_id, text, brain, marker).await,
+            None => driver.send_turn(session, agent_id, text, marker).await,
+        },
         Some(_) => Err("the routine's agent no longer exists".to_string()),
-        None => driver.send_session_turn(session, text, marker).await,
+        None => driver.send_session_turn(session, text, brain, marker).await,
     }
 }
 
@@ -1817,6 +1830,11 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
 
     // Every turn this run posts says which scheduled run it is.
     let marker = run_marker(&r.id, &run_id);
+    let brain = chosen_brain(&r.config);
+    let marker = match brain {
+        Some(brain) => crate::flow::consents::pin(marker, brain),
+        None => marker,
+    };
     let timeout_secs = r.timeout_seconds.filter(|t| *t > 0).unwrap_or(DEFAULT_TIMEOUT_SECS);
     // A phone replay may wait on the owner: never cut it off inside that wait.
     let timeout_secs = if phone_replay_of(&r.config).is_some() { timeout_secs.max(crate::phone_guard::WAIT.as_secs() as i64 + 600) } else { timeout_secs };
@@ -1825,6 +1843,13 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
         // tool grant (`files_v2::rules`): never as a free bot turn.
         if crate::files_v2::is_folder_rule(&r.config) {
             return Ok(("folder rules run when a file lands in their folder".to_string(), "skipped", None));
+        }
+        // A routine's own brain keeps to the plan rules. A bot's brain and a loop's work as before.
+        if let Some(brain) = brain.filter(|_| r.kind == TaskKind::Routine) {
+            crate::flow::consents::look(db, &r.user_id, Some(brain)).await;
+            if let Some(code) = crate::flow::consents::refused(db, &r.user_id, brain) {
+                return Err(crate::flow::errors::message(code).to_string());
+            }
         }
         // A phone skill replays with no model turn and needs no bot thread.
         if let Some((skill, serial, inputs)) = phone_replay_of(&r.config) {
@@ -1886,10 +1911,8 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
             }
         };
         note_session(&session);
-        // A loop's `config.model`, when it's the "provider/model" a brain needs.
-        let model = r.config.get("model").and_then(Value::as_str).filter(|m| r.kind == TaskKind::Loop && m.contains('/'));
-        let reply = match model {
-            Some(model) => driver.send_turn_on_model(&session, agent_id, &text, model, &marker).await?,
+        let reply = match brain {
+            Some(brain) => driver.send_turn_on_model(&session, agent_id, &text, brain, &marker).await?,
             None => driver.send_turn(&session, agent_id, &text, &marker).await?,
         };
         // A PR the bot opened says so in a receipt line: the report card's ledger.
@@ -2395,7 +2418,7 @@ mod tests {
             self.models.lock().unwrap().push(model.to_string());
             self.send_turn(s, b, t, meta).await
         }
-        async fn send_session_turn(&self, s: &str, t: &str, meta: &Value) -> Result<String, String> {
+        async fn send_session_turn(&self, s: &str, t: &str, _model: Option<&str>, meta: &Value) -> Result<String, String> {
             if self.fail {
                 return Err("provider_rate_limit".into());
             }
@@ -2686,6 +2709,22 @@ mod tests {
         force_due(&state, "r1");
         assert_eq!(run_due(&state.db, &d, Utc::now()).await, 0, "archived thread: the reminder doesn't fire");
         assert!(runs(&state, "r1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_routine_runs_on_its_own_brain_and_a_plan_only_once_accepted() {
+        let state = setup("routine-brain").await;
+        insert(&state, "r-cloud", "interval", "1h", json!({ "model": "openrouter/x/y" }), Some("bot-1"));
+        insert(&state, "r-plan", "interval", "1h", json!({ "model": "claude-cli/claude-opus-5-5" }), Some("bot-1"));
+        insert(&state, "r-server", "interval", "1h", json!({ "model": "plan/claude/sonnet" }), Some("bot-1"));
+        let d = Fake::default();
+        run_due(&state.db, &d, Utc::now()).await;
+        for id in ["r-cloud", "r-plan", "r-server"] {
+            force_due(&state, id);
+        }
+        run_due(&state.db, &d, Utc::now()).await;
+        assert_eq!(*d.models.lock().unwrap(), vec!["openrouter/x/y"], "nothing falls back to the bot's brain");
+        assert_eq!(d.turns.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

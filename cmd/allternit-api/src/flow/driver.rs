@@ -8,7 +8,7 @@
 use super::engine::{Collected, Covered, Driver, Item, Job, OnSession, Outcome};
 use super::store::Result;
 use super::types::{AppStep, BotStep, CommandStep, IfStep, IphoneStep, PlanStep, ReplayStep};
-use super::{approvals, effects, errors, iphone, phone, plan, refs, replay, validate};
+use super::{approvals, consents, effects, errors, iphone, phone, plan, refs, replay};
 use crate::agent_session_routes::{self as sessions, TurnEnd};
 use crate::connector_routes as connectors;
 use crate::db::DbHandle;
@@ -95,7 +95,7 @@ fn tail(text: &str, max: usize) -> &str {
 pub(super) enum BrainRule {
     Fine,
     ChatOnly,
-    /// A program the person added themselves: it runs its own tools, whatever a session's rules say.
+    /// A program that runs its own tools, whatever a session's rules say.
     OwnProgram,
     /// It runs on a plan whose disclosure the person has not accepted yet.
     NeedsConsent,
@@ -104,27 +104,31 @@ pub(super) enum BrainRule {
 pub(super) const OWN_PROGRAM: &str =
     "This step's brain can't be limited to reading apps. Pick another brain.";
 
+/// The one vendor's program that the runtime can hold to a step's rules ([`tool_rules`]). The
+/// others run their own shell and apps next to those rules, so no step works with them.
+const LIMITED_PROGRAM: &str = "claude-cli";
+
 pub(super) fn brain_rule(db: &DbHandle, owner: &str, brain: &str) -> BrainRule {
-    let vendor = brain.split('/').next().unwrap_or_default();
-    // A `subs-` brain needs a person's own act for every message.
-    if validate::chat_only(Some(brain)) || vendor.starts_with("subs-") {
+    let provider = brain.split('/').next().unwrap_or_default();
+    let refused = consents::refused(db, owner, brain);
+    if refused == Some("brain_chat_only") {
         return BrainRule::ChatOnly;
     }
-    let own_program = db
+    let added_by_the_person = db
         .connect()
         .and_then(|conn| {
             conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM custom_cli_tools WHERE id = ?1)",
-                params![vendor],
+                params![provider],
                 |r| r.get::<_, bool>(0),
             )
         })
         .unwrap_or(true);
-    if own_program {
+    let program = provider != LIMITED_PROGRAM && crate::cli_catalog::find(provider).is_some();
+    if added_by_the_person || program {
         return BrainRule::OwnProgram;
     }
-    let on_a_plan = vendor == "chatgpt" || crate::cli_catalog::find(vendor).is_some();
-    if on_a_plan && !plan_consented(owner, vendor) {
+    if refused.is_some() {
         return BrainRule::NeedsConsent;
     }
     BrainRule::Fine
@@ -143,15 +147,14 @@ fn brain_allowed(db: &DbHandle, owner: &str, brain: &str) -> std::result::Result
     }
 }
 
-/// The one place that says whether `owner` accepted how `vendor`'s plan is used. B9 reads the
-/// stored answer here; until then nobody has. B9 also has to limit the tools of a vendor's own
-/// program (`claude-cli`, …): those do not keep to the session rules of [`tool_rules`].
-fn plan_consented(_owner: &str, _vendor: &str) -> bool {
-    false
+/// What every turn of a step carries. It marks the turn as this run's, so the task routes refuse
+/// whatever it asks of them, and keeps it on the brain that was chosen.
+pub(super) fn turn_marker(job: &Job, brain: &str) -> Value {
+    consents::pin(run_marker(&job.automation_id, &job.run_id), brain)
 }
 
 /// `{providerID, modelID}` as the runtime takes it, from `provider/model`.
-pub(super) fn model_ref(brain: &str) -> Option<Value> {
+pub(crate) fn model_ref(brain: &str) -> Option<Value> {
     let (provider, model) = brain.split_once('/')?;
     let model = model.strip_prefix(&format!("{provider}/")).unwrap_or(model);
     (!provider.is_empty() && !model.is_empty())
@@ -219,6 +222,15 @@ async fn stop_turn(db: &DbHandle, session: &str) {
     );
 }
 
+/// Nothing is allowed. The second rule says that this is a step of a task: a vendor's own program
+/// is then started with these rules in place of its own (gizzi `drivers/step-limits.ts`).
+fn closed_rules() -> Vec<Value> {
+    ["*", "automation_step"]
+        .iter()
+        .map(|p| json!({ "permission": p, "pattern": "*", "action": "deny" }))
+        .collect()
+}
+
 /// Everything is refused except what is listed; the runtime takes the last rule that matches.
 /// So no turn can send, ask, start another agent, or make, change or run a task.
 pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Value {
@@ -253,7 +265,7 @@ pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Valu
     let rule = |permission: &str, pattern: &str, action: &str| json!({ "permission": permission, "pattern": pattern, "action": action });
     let app = |tool: &str| format!("mcp__{}__{tool}", proxy::PROXY_SERVER_NAME);
 
-    let mut rules = vec![rule("*", "*", "deny")];
+    let mut rules = closed_rules();
     rules.extend(READS.iter().map(|t| rule(t, "*", "allow")));
     rules.extend(APP_READS.iter().map(|t| rule(&app(t), "*", "allow")));
     rules.extend(app_tools.iter().map(|t| rule(&app(t), "*", "allow")));
@@ -404,6 +416,12 @@ pub(super) fn bot_name(conn: &rusqlite::Connection, owner: &str, bot_id: &str) -
     .flatten()
 }
 
+/// The brain this computer uses when nobody picked one.
+fn usual_brain() -> Option<String> {
+    let (provider, model) = crate::default_model();
+    Some(format!("{provider}/{model}"))
+}
+
 impl RealDriver {
     fn bot_name(&self, owner: &str, bot_id: &str) -> Option<String> {
         bot_name(&self.state.db.connect().ok()?, owner, bot_id)
@@ -449,6 +467,12 @@ impl RealDriver {
         .ok()
         .flatten()
         .filter(|d| !d.is_empty())
+    }
+
+    /// Read from the account whether the brain [`Self::brain`] is going to take may be used.
+    async fn look_up_consent(&self, job: &Job, usual: impl FnOnce() -> Option<String> + Send) {
+        let brain = job.brain.clone().or_else(usual);
+        consents::look(&self.state.db, &job.owner, brain.as_deref()).await;
     }
 
     /// The brain a turn runs on: the step's or task's, else `usual`.
@@ -509,7 +533,14 @@ impl RealDriver {
         let db = &self.state.db;
         let bot = step.bot_id.clone();
         let name = self.usable_bot(&job.owner, &bot)?;
+        self.look_up_consent(job, || self.bot_brain(&bot)).await;
         let brain = self.brain(job, || self.bot_brain(&bot))?;
+        if code && brain.starts_with("chatgpt/") {
+            return Err(failed(
+                "ChatGPT can only write text in a task, not change files. Pick another brain for this step.",
+                false,
+            ));
+        }
         let dir = match step.workdir.as_deref() {
             Some(dir) => Some(folder(dir)?.to_string_lossy().into_owned()),
             None => self.bot_folder(&bot),
@@ -552,7 +583,7 @@ impl RealDriver {
             return Err(failed("This step was stopped.", false));
         }
         let session = session.keep();
-        let marker = run_marker(&job.automation_id, &job.run_id);
+        let marker = turn_marker(job, &brain);
         let text = bot_prompt(job, step);
         let turn =
             sessions::send_bot_turn_marked(db, &session, &bot, &text, Some(&brain), &marker).await;
@@ -575,10 +606,8 @@ impl RealDriver {
 
     async fn yes_or_no(&self, job: &Job, step: &IfStep) -> std::result::Result<Outcome, Outcome> {
         let db = &self.state.db;
-        let brain = self.brain(job, || {
-            let (provider, model) = crate::default_model();
-            Some(format!("{provider}/{model}"))
-        })?;
+        self.look_up_consent(job, usual_brain).await;
+        let brain = self.brain(job, usual_brain)?;
         if let Some(wait) = self.held_up(&job.owner).await {
             return Err(wait);
         }
@@ -591,7 +620,7 @@ impl RealDriver {
         };
         // Never kept: it is ended and deleted when this returns or is dropped.
         let session = Loose::open(db, made).await.map_err(|e| failed(e, true))?;
-        sessions::deny_all_tools(db, session.id())
+        sessions::restrict_session(session.id(), Value::Array(closed_rules()))
             .await
             .map_err(|e| failed(e, true))?;
         let text = format!(
@@ -600,7 +629,7 @@ impl RealDriver {
             refs::DATA_NOTE,
             step.question
         );
-        let marker = run_marker(&job.automation_id, &job.run_id);
+        let marker = turn_marker(job, &brain);
         let turn =
             sessions::send_session_turn(db, session.id(), &text, &marker, model_ref(&brain)).await;
         Ok(match turn {
@@ -1176,6 +1205,9 @@ impl Driver for RealDriver {
     }
 
     async fn plan(&self, job: &Job, step: &PlanStep, on_session: OnSession<'_>) -> Result<Outcome> {
+        let bot = step.bot_id.as_deref().filter(|b| !b.is_empty());
+        let usual = || bot.map_or_else(usual_brain, |bot| self.bot_brain(bot));
+        self.look_up_consent(job, usual).await;
         plan::run(&self.state, job, step, on_session).await
     }
 }
@@ -1183,6 +1215,20 @@ impl Driver for RealDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_program_that_keeps_to_the_steps_rules_works_in_a_task() {
+        let dir = std::env::temp_dir().join(format!("flow-brains-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = DbHandle::new(dir.join("test.db")).unwrap();
+        let rule = |brain: &str| brain_rule(&db, "ann", brain);
+        assert_eq!(rule("allternit/fast"), BrainRule::Fine);
+        assert_eq!(rule("plan/claude/sonnet"), BrainRule::ChatOnly);
+        assert_eq!(rule("claude-cli/claude-opus-5-5"), BrainRule::NeedsConsent);
+        assert_eq!(rule("chatgpt/gpt-6.1-sol"), BrainRule::NeedsConsent);
+        assert_eq!(rule("codex-cli/default"), BrainRule::OwnProgram);
+        assert_eq!(rule("grok/grok-4.6"), BrainRule::OwnProgram);
+    }
 
     fn step(command: &str) -> CommandStep {
         serde_json::from_value(json!({ "command": command })).unwrap()

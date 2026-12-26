@@ -4,6 +4,7 @@ pub mod actions;
 pub mod app_write;
 pub mod approvals;
 pub mod canon;
+pub mod consents;
 pub mod draft_words;
 pub mod driver;
 pub mod effects;
