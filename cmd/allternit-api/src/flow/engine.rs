@@ -395,8 +395,11 @@ impl Engine {
                 return Err(FlowError::new("already_resolved"));
             }
             store::settle_unknown(tx, run_id, step_id, went_out)?;
-            if went_out && store::has_approved(tx, run_id, step_id)? {
-                // The rest of the set still has its yes: go on with it. `send` skips what is sent.
+            let kind = &w.def.steps[i].kind;
+            let sends = matches!(kind, Kind::App(_) | Kind::Text(_) | Kind::Call(_));
+            if went_out && (sends || store::has_approved(tx, run_id, step_id)?) {
+                // `send` skips what is sent, goes on with the rest of the set under its yes, and
+                // builds the result from all of it.
                 give_back(&mut w.steps[i]);
                 return Ok(());
             }

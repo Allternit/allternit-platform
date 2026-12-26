@@ -8,7 +8,7 @@
 use super::engine::{Collected, Covered, Driver, Item, Job, OnSession, Outcome};
 use super::store::Result;
 use super::types::{AppStep, BotStep, CommandStep, IfStep, IphoneStep, PlanStep, ReplayStep};
-use super::{effects, errors, iphone, phone, plan, refs, replay, validate};
+use super::{approvals, effects, errors, iphone, phone, plan, refs, replay, validate};
 use crate::agent_session_routes::{self as sessions, TurnEnd};
 use crate::connector_routes as connectors;
 use crate::db::DbHandle;
@@ -742,7 +742,7 @@ impl RealDriver {
 // ─── Apps ──────────────────────────────────────────────────────────────────
 
 /// Where a step's app is reached.
-enum App {
+pub(super) enum App {
     /// An MCP server the person connected.
     Mcp(Connector),
     /// One of the apps this server talks to itself (GitHub, …).
@@ -752,7 +752,7 @@ enum App {
 }
 
 /// `(code, message)` of a read that didn't work.
-type AppError = (String, String);
+pub(super) type AppError = (String, String);
 
 fn app_failed((code, message): AppError) -> Outcome {
     match code.as_str() {
@@ -779,12 +779,12 @@ fn named_as_read(tool: &str) -> bool {
 }
 
 /// Take a field out of a JSON object; `Null` when it isn't there.
-fn take(from: &mut Value, key: &str) -> Value {
+pub(super) fn take(from: &mut Value, key: &str) -> Value {
     from.get_mut(key).map(Value::take).unwrap_or_default()
 }
 
 /// The bare output of an MCP tool result.
-fn tool_output(result: Value) -> std::result::Result<Value, AppError> {
+pub(super) fn tool_output(result: Value) -> std::result::Result<Value, AppError> {
     let texts: Vec<&str> = result["content"]
         .as_array()
         .into_iter()
@@ -820,34 +820,68 @@ fn service_output(result: Value) -> std::result::Result<Value, AppError> {
     ))
 }
 
+pub(super) async fn find_app(state: &Arc<AppState>, owner: &str, id: &str) -> App {
+    // An app connected through its own MCP server is a catalog row that names the server.
+    let server: Option<String> = state.db.connect().ok().and_then(|conn| {
+        conn.query_row(
+            "SELECT COALESCE(json_extract(metadata, '$.official_mcp.mcp_connector_id'),
+                             json_extract(metadata, '$.managed.mcp_connector_id'))
+             FROM connector_connections
+             WHERE connector_id = ?1 AND user_id = ?2 AND status = 'connected'
+               AND json_valid(metadata)
+             ORDER BY is_default DESC, updated_at DESC LIMIT 1",
+            params![id, owner],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten()
+    });
+    let wanted = server.as_deref().unwrap_or(id);
+    let theirs = load_user_connectors(state, owner, allow_private_hosts()).await;
+    if let Some(found) = theirs.into_iter().find(|c| c.id == wanted) {
+        App::Mcp(found)
+    } else if connectors::is_curated(id) {
+        App::Curated
+    } else {
+        App::Service
+    }
+}
+
+/// One request through a curated app's own connection: this server's status and answer.
+pub(super) async fn curated_call(
+    state: &Arc<AppState>,
+    owner: &str,
+    id: &str,
+    body: Value,
+) -> std::result::Result<(u16, Value), String> {
+    let mut headers = HeaderMap::new();
+    let user = HeaderValue::from_str(owner).map_err(|e| e.to_string())?;
+    headers.insert("x-allternit-user-id", user);
+    let body: connectors::ExecuteBody = serde_json::from_value(body).map_err(|e| e.to_string())?;
+    let response = connectors::execute_connector(
+        State(state.clone()),
+        headers,
+        UrlPath(id.to_string()),
+        Json(body),
+    )
+    .await
+    .into_response();
+    let status = response.status().as_u16();
+    // The request is over by now: an answer too big to read doesn't change what happened.
+    let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap_or_default();
+    Ok((
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    ))
+}
+
 impl RealDriver {
     async fn app(&self, owner: &str, id: &str) -> App {
-        // An app connected through its own MCP server is a catalog row that names the server.
-        let server: Option<String> = self.state.db.connect().ok().and_then(|conn| {
-            conn.query_row(
-                "SELECT COALESCE(json_extract(metadata, '$.official_mcp.mcp_connector_id'),
-                                 json_extract(metadata, '$.managed.mcp_connector_id'))
-                 FROM connector_connections
-                 WHERE connector_id = ?1 AND user_id = ?2 AND status = 'connected'
-                   AND json_valid(metadata)
-                 ORDER BY is_default DESC, updated_at DESC LIMIT 1",
-                params![id, owner],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .ok()
-            .flatten()
-            .flatten()
-        });
-        let wanted = server.as_deref().unwrap_or(id);
-        let theirs = load_user_connectors(&self.state, owner, allow_private_hosts()).await;
-        if let Some(found) = theirs.into_iter().find(|c| c.id == wanted) {
-            App::Mcp(found)
-        } else if connectors::is_curated(id) {
-            App::Curated
-        } else {
-            App::Service
-        }
+        find_app(&self.state, owner, id).await
     }
 
     /// One GET through a curated app's own connection.
@@ -857,31 +891,15 @@ impl RealDriver {
         id: &str,
         body: Value,
     ) -> std::result::Result<Value, AppError> {
-        let internal = |e: String| ("internal".to_string(), e);
-        let mut headers = HeaderMap::new();
-        let user = HeaderValue::from_str(owner).map_err(|e| internal(e.to_string()))?;
-        headers.insert("x-allternit-user-id", user);
-        let body: connectors::ExecuteBody =
-            serde_json::from_value(body).map_err(|e| internal(e.to_string()))?;
-        let response = connectors::execute_connector(
-            State(self.state.clone()),
-            headers,
-            UrlPath(id.to_string()),
-            Json(body),
-        )
-        .await
-        .into_response();
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+        let (status, mut answer) = curated_call(&self.state, owner, id, body)
             .await
-            .map_err(|e| internal(e.to_string()))?;
-        let mut answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        if status.is_success() {
+            .map_err(|e| ("internal".to_string(), e))?;
+        if (200..300).contains(&status) {
             return Ok(take(&mut answer, "result"));
         }
         let text = |v: &Value| v.as_str().map(str::to_string);
         // The app's own 401 comes back as this server's status, with its answer in `result`.
-        let code = match status.as_u16() {
+        let code = match status {
             401 => "not_connected".to_string(),
             _ => text(&answer["error"]).unwrap_or_else(|| "app_error".into()),
         };
@@ -1120,7 +1138,7 @@ impl Driver for RealDriver {
     }
 
     async fn request_approval(&self, job: &Job, covered: &[Covered]) -> Result<Outcome> {
-        effects::request_approval(&self.state, job, covered).await
+        approvals::request_approval(&self.state, job, covered).await
     }
 
     async fn send(&self, job: &Job, items: &[Item], each: bool) -> Result<Outcome> {

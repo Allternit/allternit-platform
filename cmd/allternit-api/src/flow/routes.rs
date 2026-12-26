@@ -6,7 +6,7 @@
 //! "nobody proved otherwise", whatever mode the authority kernel is in), and [`Call::not_a_run`]
 //! for what a running task may not do.
 
-use super::effects::{self, Answer, Decision};
+use super::approvals::{self, approval_row, Answer, Decision, APPROVAL};
 use super::engine::Engine;
 use super::errors::FlowError;
 use super::store::{self, NewRun, Result, RunState};
@@ -26,7 +26,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -731,39 +731,6 @@ const APPROVAL_STATES: &[&str] = &[
     "cancelled",
 ];
 
-const APPROVAL: &str = "a.id, a.run_id, a.step_id, a.state, a.hash, a.detail, a.created_at,
-    a.expires_at, a.decided_at, a.valid_until, a.note, r.automation_id, r.definition_version,
-    r.test, json_extract(r.definition, '$.name')
-    FROM flow_approvals a JOIN flow_runs r ON r.id = a.run_id AND r.owner = a.owner";
-
-/// The stored detail with what the row itself knows laid over it.
-fn approval_row(row: &Row<'_>) -> rusqlite::Result<Value> {
-    let detail: String = row.get(5)?;
-    let mut out = match serde_json::from_str(&detail) {
-        Ok(Value::Object(fields)) => fields,
-        _ => Map::new(),
-    };
-    for (i, key) in [
-        (0, "id"),
-        (1, "runId"),
-        (2, "stepId"),
-        (3, "state"),
-        (4, "hash"),
-        (6, "createdAt"),
-        (7, "expiresAt"),
-        (8, "decidedAt"),
-        (9, "validUntil"),
-        (10, "note"),
-        (11, "automationId"),
-        (14, "automationName"),
-    ] {
-        out.insert(key.into(), json!(row.get::<_, Option<String>>(i)?));
-    }
-    out.insert("definitionVersion".into(), json!(row.get::<_, i64>(12)?));
-    out.insert("test".into(), json!(row.get::<_, bool>(13)?));
-    Ok(Value::Object(out))
-}
-
 /// `ApprovalSummary`: no items and no hash, so a list row can't approve.
 fn approval_summary(full: &Value) -> Value {
     let mut counts = Map::new();
@@ -811,22 +778,13 @@ async fn approvals(call: Call, asked: Asked<StateQuery>) -> Result<Json<Value>> 
 
 async fn approval(call: Call, Path(id): Path<String>) -> Result<Json<Value>> {
     call.person().await?;
-    let found = call
-        .db()
-        .connect()?
-        .query_row(
-            &format!("SELECT {APPROVAL} WHERE a.id = ?1 AND a.owner = ?2"),
-            params![id, call.owner()],
-            approval_row,
-        )
-        .optional()?
-        .ok_or_else(|| FlowError::new("not_found"))?;
+    let found = approvals::full(call.db(), call.owner(), &id)?;
     Ok(Json(json!({ "approval": found })))
 }
 
 async fn prepare(call: Call, Path(id): Path<String>) -> Result<Json<Value>> {
     call.person().await?;
-    let approval = effects::prepare(&call.state, call.owner(), &id).await?;
+    let approval = approvals::prepare(&call.state, call.owner(), &id).await?;
     Ok(Json(json!({ "approval": approval })))
 }
 
@@ -868,7 +826,7 @@ async fn decide(call: Call, Path(id): Path<String>, sent: Payload) -> Result<Jso
         hash,
         note,
     };
-    let approval = effects::decide(&call.state, &call.engine, call.owner(), &id, &answer).await?;
+    let approval = approvals::decide(call.db(), &call.engine, call.owner(), &id, &answer)?;
     Ok(Json(json!({ "approval": approval })))
 }
 

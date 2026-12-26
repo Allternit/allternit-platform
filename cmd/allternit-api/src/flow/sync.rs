@@ -1,7 +1,7 @@
 //! Copies between this computer and the account (contract sections 3 and 6.5). Step B8 fills this
 //! in. `push` runs after a local save, delete or run change and must never fail the save itself:
 //! the caller logs the error. `pull` runs on reconnect and every 60 seconds; it applies account
-//! changes by version and queued decisions through `effects::decide`'s checks.
+//! changes by version and queued decisions through `approvals::decide_queued`.
 //! Signed out, both do nothing useful and definitions stay local.
 
 use super::engine::Engine;

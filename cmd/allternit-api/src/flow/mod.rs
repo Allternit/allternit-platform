@@ -1,5 +1,8 @@
 //! Automation tasks and workflows (docs/contracts/CONTRACT-automation-tasks.md).
 
+pub mod actions;
+pub mod app_write;
+pub mod approvals;
 pub mod canon;
 pub mod draft_words;
 pub mod driver;
@@ -10,6 +13,7 @@ pub mod events;
 pub mod from_routine;
 pub mod iphone;
 pub mod items;
+pub mod needs;
 pub mod phone;
 pub mod plan;
 pub mod refs;
