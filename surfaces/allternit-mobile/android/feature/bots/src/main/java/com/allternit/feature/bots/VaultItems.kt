@@ -238,7 +238,7 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    // A looser rule for a key, waiting for the person to read the warning.
+    // A looser rule, waiting for the person to read the warning.
     var asking by remember { mutableStateOf<VaultRule?>(null) }
     val current = if (bot.beforeRules) null else bot.rule ?: VaultRule.Ask
     val choices = item.choices(bot)

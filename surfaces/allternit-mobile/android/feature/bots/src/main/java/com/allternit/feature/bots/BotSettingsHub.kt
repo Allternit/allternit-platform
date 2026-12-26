@@ -365,7 +365,7 @@ private fun <T> LoadStateBlock(state: BotLoad<T>, what: String, art: EmptyArtKin
 }
 
 @Composable
-private fun SubRow(title: String, sub: String?, icon: Int?, value: String? = null, testTag: String? = null, iconTint: androidx.compose.ui.graphics.Color? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
+private fun SubRow(title: String, sub: String?, icon: Int?, value: String? = null, testTag: String? = null, iconTint: androidx.compose.ui.graphics.Color? = null, subLines: Int = 2, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val c = AllternitTheme.colors
     Row(
         Modifier.fillMaxWidth().then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
@@ -376,7 +376,7 @@ private fun SubRow(title: String, sub: String?, icon: Int?, value: String? = nul
         if (icon != null) Icon(painterResource(icon), null, tint = iconTint ?: c.textSecondary, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!sub.isNullOrEmpty()) Text(sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!sub.isNullOrEmpty()) Text(sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = subLines, overflow = TextOverflow.Ellipsis)
         }
         if (value != null) Text(value, color = c.textSecondary, fontSize = 13.5.sp, maxLines = 1)
         trailing?.invoke()
@@ -740,7 +740,7 @@ private fun CanUsePage(bot: BotRecord, host: BotsHost?, signedIn: Boolean) {
             rows.forEach { item ->
                 val mine = item.bots.first { it.id == bot.id }
                 if (item.isApp) SubRow(item.title, "Set in Connections", DesignR.drawable.ph_plug, testTag = "botCanUse_${item.id}") { host?.openConnections?.invoke() }
-                else SubRow(item.title, mine.note(context) ?: item.username ?: item.hint, if (item.isKey) DesignR.drawable.ph_key else DesignR.drawable.ph_globe, testTag = "botCanUse_${item.id}", trailing = {
+                else SubRow(item.title, mine.note(context) ?: item.username ?: item.hint, if (item.isKey) DesignR.drawable.ph_key else DesignR.drawable.ph_globe, testTag = "botCanUse_${item.id}", subLines = 3, trailing = {
                     if (host != null) VaultRuleControl(item, mine, host.backend, onError = { error = it }, onSaved = { tick++ })
                 })
             }
