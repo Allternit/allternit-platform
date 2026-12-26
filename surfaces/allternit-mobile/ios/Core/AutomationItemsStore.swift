@@ -158,16 +158,16 @@ final class AutomationItemsStore: ObservableObject {
     // MARK: Live
 
     /// Follows the event stream while the screen is up. Waits 1, 2, 4… up to
-    /// 30 seconds between tries.
+    /// 30 seconds between tries; a connection that held that long starts over at 1.
     func follow() async {
         var wait = 1.0
         var first = true
         while !Task.isCancelled {
+            let began = Date()
             if place == .computer {
                 do {
                     for try await event in client.events() {
                         if case .connected = event {
-                            wait = 1
                             // The first connection follows a fresh read.
                             if !first { await reread() }
                             first = false
@@ -176,6 +176,7 @@ final class AutomationItemsStore: ObservableObject {
                         }
                     }
                 } catch {}
+                if Date().timeIntervalSince(began) > 30 { wait = 1 }
             }
             try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { return }
