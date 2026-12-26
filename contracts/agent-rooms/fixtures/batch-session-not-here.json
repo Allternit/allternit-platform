@@ -1,0 +1,49 @@
+{
+  "name": "batch-session-not-here",
+  "endpoint": "POST /api/v1/bot-routing/deliver-batch",
+  "caller": "cloud",
+  "note": "Cloud keeps the message until it expires.",
+  "request": {
+    "schema": "DeliverBatchRequest",
+    "body": {
+      "idempotencyKey": "msg_01",
+      "target": "sam/api-codex",
+      "sessionId": "sess_9",
+      "items": [
+        {
+          "id": "msg_01",
+          "kind": "message",
+          "author": {
+            "kind": "person",
+            "userId": "user_eoj",
+            "display": "Eoj"
+          },
+          "trust": "team",
+          "text": "Tests are green.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "replyTo": null
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "DeliverBatchResponse",
+    "body": {
+      "hopId": "hop_g1",
+      "state": "refused",
+      "tier": "pull",
+      "note": "That session isn't running on this computer any more.",
+      "items": [
+        {
+          "id": "msg_01",
+          "state": "refused",
+          "tier": "pull",
+          "note": "That session isn't running on this computer any more.",
+          "code": "session_not_here"
+        }
+      ],
+      "code": "session_not_here"
+    }
+  }
+}

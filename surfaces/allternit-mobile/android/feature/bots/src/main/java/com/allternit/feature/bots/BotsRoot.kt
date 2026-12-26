@@ -343,6 +343,8 @@ sealed interface BotRoute {
     data class Settings(val botId: String) : BotRoute
     data class BotHome(val botId: String, val tab: BotHomeTab) : BotRoute
     data class Group(val groupId: String) : BotRoute
+    /** A chat with coding agents (rooms/). */
+    data class AgentRoom(val roomId: String) : BotRoute
     /** Group chats (iOS GroupsListView). */
     data object Groups : BotRoute
     data class ProjectThread(val thread: BotThread) : BotRoute
@@ -1268,6 +1270,7 @@ private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeS
         is BotRoute.BotHome -> withBot(route.botId) { BotHomeTabsScreen(it, route.tab, host, store, nav) }
         is BotRoute.Group -> GroupRoomScreen(route.groupId, host, store, nav)
         BotRoute.Groups -> GroupsListScreen(store, nav)
+        is BotRoute.AgentRoom -> com.allternit.feature.bots.rooms.AgentRoomScreen(route.roomId, host, store, nav)
         BotRoute.Office -> host.officeFloor?.let { floor ->
             Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeFloorScreen")) {
                 LibraryHeader(title = "Office", onBack = nav::back, backTag = "botsBack")

@@ -11,6 +11,8 @@ enum BotRoute: Hashable {
     case project(BotProjectSummary)
     case groups
     case group(String)
+    /// A chat with coding agents (Features/Bots/Rooms).
+    case room(String)
     case computers
     case computer(ComputerRecord)
     case botComputer(String)
@@ -301,6 +303,8 @@ struct BotRouteDestination: View {
             OfficeFloorView()
         case .group(let id):
             GroupChatView(groupId: id)
+        case .room(let id):
+            RoomView(roomId: id)
         case .computers:
             ComputersListView()
         case .computer(let computer):

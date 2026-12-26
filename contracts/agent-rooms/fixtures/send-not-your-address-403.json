@@ -1,0 +1,24 @@
+{
+  "name": "send-not-your-address-403",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Which branch?",
+      "fromAddress": "sam/web-claude",
+      "fromRuntimeId": "rt_mac",
+      "idempotencyKey": "9f1c2a7e-send-2"
+    }
+  },
+  "response": {
+    "status": 403,
+    "schema": "ApiError",
+    "body": {
+      "error": "not_your_address",
+      "message": "fromAddress is not one of your sessions.",
+      "code": "not_your_address"
+    }
+  }
+}

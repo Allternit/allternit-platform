@@ -1,0 +1,24 @@
+{
+  "name": "messages-delivered",
+  "endpoint": "GET /api/v1/team/messages?state=delivered",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "TeamMessagesResponse",
+    "body": {
+      "messages": [
+        {
+          "messageId": "msg_delivered",
+          "to": "sam/api-codex",
+          "state": "delivered",
+          "stage": "session",
+          "tier": "push",
+          "note": "Sent to an earlier session in this folder.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "expiresAt": "2027-01-01T12:00:00Z",
+          "updatedAt": "2026-12-25T12:01:05Z"
+        }
+      ]
+    }
+  }
+}
