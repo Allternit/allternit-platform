@@ -85,6 +85,9 @@ private val OWN_PROVIDERS = setOf("host", "fabric")
 /** This server or this computer has no copies. */
 private val NO_COPIES = setOf(400, 404, 405, 409, 501)
 
+/** A server in between gave up waiting: the computer may still have done it. */
+private val NO_REAL_ANSWER = setOf(408, 502, 503, 504)
+
 private val SLEEP_CHOICES: List<Pair<Long?, String>> = listOf(
     15 * 60L to "After 15 minutes",
     30 * 60L to "After 30 minutes",
@@ -130,7 +133,7 @@ internal object ComputerCopyWork {
             val r = block()
             states[id] = when (r) {
                 is ComputersApi.Result.Ok -> State(notice = notice, done = before.done + 1)
-                is ComputersApi.Result.Failed -> State(error = if (r.status == null) lost else setupError(r, fallback), done = before.done + 1)
+                is ComputersApi.Result.Failed -> State(error = if (r.status == null || r.status in NO_REAL_ANSWER) lost else setupError(r, fallback), done = before.done + 1)
             }
         }
     }
