@@ -66,19 +66,19 @@ Allternit adds actions to the Shortcuts app. Search for "Allternit" when you add
 | Reply to a Bot | The conversation |
 | Snooze an Item | The time it is snoozed until |
 | Bot status | A list of bots with status, step and time. Filter: all, working or needs me |
-| Get last routine result | The routine, its status and time |
+| Get last task or routine result | Its name, status and time |
 | Find a conversation | A list of conversations whose title contains your text |
 | Get latest artifact from a bot | The file |
 | Watch a bot | Starts a Live Activity |
 | Pause all bots | The paused state |
 | Resume all bots | The paused state |
 | Pause or resume all bots | The paused state (you choose with a switch) |
-| Stop a run | Stopped |
+| Stop a run | Stopped. Takes a run or a task |
 | Turn quiet hours on or off | The quiet hours state |
 | Switch active computer | The computer |
 | Set a bot's brain | The bot and its model |
 | Remember this | Saved |
-| Create a routine | The routine |
+| Create a task or routine | What it made. A task can also run only when you start it |
 
 **Run a Task or Workflow** takes the Siri phrase slot that Run a routine had. Shortcuts you already made with Run a Routine keep working. Use it in a personal automation to start a task from your iPhone. See [Automation tasks](/guides/automation-tasks#on-an-event) and [Apple actions](/guides/apple-actions).
 
@@ -101,7 +101,7 @@ Approve an Item and Deny an Item only run inside the app, not from an extension.
 
 **Limits.**
 - Get latest artifact from a bot returns text artifacts only.
-- Create a routine repeats daily, on weekdays, or every 1 to 4 hours.
+- Create a task or routine repeats daily, on weekdays, or every 1 to 4 hours.
 - Find a conversation matches the title only.
 - Start a Code Task on My Computer needs a computer that is online.
 
@@ -161,7 +161,7 @@ If you turn on Native Bridge (a flag, off by default), your agents can also read
 - Widget push updates need iOS 26. On earlier versions, the widget updates when the app does.
 - Files shared to a bot reach it as links, not as inline attachments.
 - Get latest artifact from a bot returns text artifacts only.
-- Create a routine does not support custom schedules.
+- Create a task or routine does not support custom schedules.
 - Gizzi Code loops and Gizzi cron routines are not covered by Pause all bots yet.
 - Control Center and Action Button controls open the app. They do not act on their own, and Pause all bots opens the app too.
 - The Hand off a task control opens the main bot chat.
