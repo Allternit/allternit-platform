@@ -12,6 +12,7 @@ import { HardwareCommand } from "@/cli/commands/hardware"
 import { ServeCommand } from "@/cli/commands/serve"
 import { PairCommand, LoginCommand } from "@/cli/commands/pair"
 import { ComputersCommand, LiveCommand } from "@/cli/commands/computers"
+import { CompanyCommand } from "@/cli/commands/company"
 import { ControlCommand } from "@/cli/commands/control"
 import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
@@ -149,6 +150,8 @@ export const COMMANDS: RegisteredCommand[] = [
   ServeCommand,
   PairCommand,
   ComputersCommand,
+  // The company set up in Office on the web or phone.
+  CompanyCommand,
   // Allternit Live (live_run.v1): status, stop, approve, here.
   LiveCommand,
   ControlCommand,

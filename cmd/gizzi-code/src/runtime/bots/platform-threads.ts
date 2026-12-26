@@ -54,6 +54,8 @@ export interface PlatformThread {
 export interface CreateThreadInput {
   botId: string
   title: string
+  /** What the thread is to get done. */
+  objective?: string
   kind?: "standing" | "task"
   incognito?: boolean
   createdBy?: string

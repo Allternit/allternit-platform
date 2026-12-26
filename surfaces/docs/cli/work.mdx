@@ -212,3 +212,31 @@ These views read Allternit Desktop's gateway on this machine (`127.0.0.1:8013`, 
 - [Plan mode](/cli/plan): press `e` on a plan approval to edit the plan before it runs
 - [Continue a terminal session anywhere](/cli/continue-anywhere)
 - [Edit and approve an agent's plan](/guides/plan-approval)
+
+## Company
+
+`gizzi company` reads and changes the company you set up in [Office](/guides/office-company) on the web or
+phone. It does not set one up. It needs `gizzi login`.
+
+```bash
+gizzi company                       # name, teams, renewals, brain
+gizzi company teams                 # leads and rules
+gizzi company renewals
+gizzi company brain                 # saved facts and their sources
+gizzi company ask "how much is bread?"
+gizzi company add-rule Engineering "Review on Mondays"
+gizzi company add-renewal "Till software" --day 9 --amount 29 --yearly --month 12
+gizzi company job Engineering "Triage the new bugs"    # --bot "QA Reviewer" for another bot
+```
+
+- Add `--json` to any of them.
+- The workspace is the organization this computer signed in under. Use `--org <id>` or `--org personal`
+  for another one. To change the default, sign in again while that organization is active.
+- `ask` sends the question and the saved facts to your Allternit model. It answers only from those.
+- `add-rule` also writes the team's rules into its bots' instructions.
+- `job` goes to the team's lead as a new task and waits for the reply. If it cannot start, the command to
+  try again is printed. If it fails later, the reason is printed with the card to open.
+- Bots, jobs and rules for bots go through the Allternit gateway, so Allternit Desktop (or
+  `ALLTERNIT_API_URL`) must be reachable. Reading and editing the company does not.
+- Offline, the copy saved on this computer is shown, and changes are saved the next time you run a command
+  online. If the company changed on another device first, the newer version is kept and you are told.
