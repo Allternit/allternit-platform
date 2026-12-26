@@ -32,7 +32,7 @@ class AciApproveConfirmActivity : Activity() {
             if (!ok) { finish(); return@confirm }
             scope.launch {
                 val path = "/api/aci/handoff/" + URLEncoder.encode(approvalId, "UTF-8").replace("+", "%20") + "/approve"
-                val r = AciPushCalls.post(app, path, null, data["runtimeId"] ?: data["computer_id"])
+                val r = AciPushCalls.post(app, path, null, data["runtimeId"] ?: data["computer_id"], asPerson = true)
                 when {
                     r is RuntimeCall.Ok || (r is RuntimeCall.Http && (r.status == 404 || r.status == 409)) -> PushNotifications.cancel(app, tag)
                     r is RuntimeCall.Http && r.status == 403 && (r.code == "forbidden_caller" || r.code == "person_required") ->

@@ -373,7 +373,9 @@ object TeamMapClient {
         val url = (if (resolve.path.startsWith("/")) LibraryNet.absolute(resolve.path) else LibraryNet.url(resolve.path).toString()).toHttpUrlOrNull()
             ?: return TeamResult.Failed(TeamMapError.StoreUnavailable)
         val body = JsonObject((resolve.body ?: JsonObject(emptyMap())) + ("decision" to JsonPrimitive(if (approve) "approve" else "deny")))
-        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString())
+        val proof = if (approve) com.allternit.feature.chat.personProof() else emptyMap()
+        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString()).newBuilder()
+            .apply { proof.forEach { (k, v) -> header(k, v) } }.build()
         return when (val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())) {
             is ApiResult.Decode -> TeamResult.Ok(Unit)
             else -> unit(r)

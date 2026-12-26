@@ -93,7 +93,12 @@ final class AgentAsksClient: @unchecked Sendable {
 
     /// `reply`: "once" | "always" | "reject".
     func replyPermission(id: String, reply: String) async throws {
-        try await client.post(path: "permissions/\(Self.escape(id))/reply", body: PermissionReplyBody(reply: reply))
+        var request = try await client.authorizedRequest(path: "permissions/\(Self.escape(id))/reply", method: "POST")
+        request.httpBody = try JSONEncoder().encode(PermissionReplyBody(reply: reply))
+        // A yes can let a saved login be used, which only the person may allow.
+        if reply != "reject" { try await request.addPersonProof() }
+        let (data, response) = try await client.send(request)
+        try client.validate(response, data: data)
     }
 
     private static func escape(_ id: String) -> String {

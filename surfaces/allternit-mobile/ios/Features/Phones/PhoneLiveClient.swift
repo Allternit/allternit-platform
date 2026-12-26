@@ -377,6 +377,7 @@ final class PhoneLiveSession: ObservableObject {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data("{}".utf8)
+        try await request.addPersonProof()
         let (_, response) = try await RuntimeRelayClient.shared.send(request, runtimeId: runtimeId)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw ACIComputersClient.Failure.server("Taps couldn’t be approved. Try again.")
