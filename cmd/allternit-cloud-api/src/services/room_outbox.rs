@@ -5,7 +5,7 @@
 //! as one `deliver-batch`, at most once a minute per room. Runs after the kept
 //! messages in the same drain ([`super::kept_messages::drain_runtime`]) and
 //! follows the same rule: what may have arrived is only retried as the very
-//! same batch.
+//! same batch, and later each time it fails.
 //!
 //! [`move_receipt`] and [`end_receipts`] are the only writers of a receipt's
 //! state; each adds a trace row with every change and never edits one.
@@ -17,8 +17,9 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::kept_messages::{
-    default_note, forward_sql, live_sessions, lock_runtime, log_batch, may_reach, progress, read_answer, takes_batches, ts, within_limits, Author, Edge, Permit, Reading, Receipt, RelayResult,
-    BATCH_MAX_BYTES, BATCH_MAX_ITEMS, BATCH_PATH, CLAIM_LEASE_SECS, KEPT_TTL_DAYS, NOTE_BUSY, NOTE_KEPT, NOTE_NOT_PERMITTED, NOTE_UNCONFIRMED, RECEIPT_TTL_DAYS, RETRY_SECS,
+    default_note, forward_sql, live_sessions, lock_runtime, log_batch, may_reach, no_answer, progress, read_answer, retry_wait_sql, takes_batches, ts, within_limits, Author, Edge, Permit, Reading,
+    Receipt, RelayResult, ASIDE, BATCH_MAX_BYTES, BATCH_MAX_ITEMS, BATCH_PATH, CLAIM_LEASE_SECS, KEPT_TTL_DAYS, NOTE_BUSY, NOTE_KEPT, NOTE_NOT_PERMITTED, NOTE_UNCONFIRMED, RECEIPT_TTL_DAYS,
+    RETRY_SECS,
 };
 
 /// How long room posts are kept. DEFAULT WAITING FOR EOJ.
@@ -80,7 +81,8 @@ pub async fn move_receipt(tx: &mut Transaction<'_, Postgres>, post_id: &str, mem
 pub enum Which<'a> {
     /// Everything still waiting for these members (they left the room).
     Members(&'a [String]),
-    /// What one member skipped: its waiting posts before `seq`.
+    /// What one member skipped: its waiting posts before `seq`, except a batch
+    /// that failed and is still being retried.
     Before(&'a str, i64),
     /// One post for one member, only while no computer can have seen it.
     One(&'a str, &'a str),
@@ -100,7 +102,7 @@ pub async fn end_receipts(tx: &mut Transaction<'_, Postgres>, which: Which<'_>, 
     let ended = sqlx::query(
         "WITH ended AS ( \
              UPDATE agent_room_receipts SET state = $1, note = $2, progress = 9, pending = FALSE, claim_id = NULL, claimed_until = NULL, at = GREATEST(at, now()) \
-             WHERE pending AND ($3::text[] IS NULL OR member_id = ANY($3)) AND ($4::bigint IS NULL OR seq < $4) \
+             WHERE pending AND ($3::text[] IS NULL OR member_id = ANY($3)) AND ($4::bigint IS NULL OR (seq < $4 AND batch_key IS NULL)) \
                AND ($5::timestamptz IS NULL OR (created_at < $5 AND (claimed_until IS NULL OR claimed_until <= now()))) \
                AND ($6::text IS NULL OR (post_id = $6 AND claim_id IS NULL AND NOT unconfirmed)) \
              RETURNING post_id, member_id, state, stage, note, at) \
@@ -208,16 +210,18 @@ fn pick(posts: Vec<Post>) -> Vec<Post> {
 async fn claim_next(db: &PgPool, owner: &str, runtime_id: &str) -> Result<Option<Claim>, sqlx::Error> {
     let mut tx = db.begin().await?;
     lock_runtime(&mut tx, runtime_id).await?;
-    // While a room is paused, only a person's post wakes anyone.
-    let due: Vec<Due> = sqlx::query_as(
+    // While a room is paused, only a person's post wakes anyone. A new post
+    // waits for an unconfirmed batch, until that has failed often enough.
+    let due: Vec<Due> = sqlx::query_as(&format!(
         "SELECT m.id, m.room_id, m.owner_user_id, m.address, r.name AS room_name, r.owner_user_id AS room_owner \
          FROM agent_room_members m JOIN agent_rooms r ON r.id = m.room_id \
          WHERE m.runtime_id = $1 AND (m.last_batch_at IS NULL OR m.last_batch_at <= now() - make_interval(secs => $2)) \
            AND NOT EXISTS (SELECT 1 FROM agent_room_receipts x WHERE x.member_id = m.id AND x.pending AND x.claimed_until > now()) \
+           AND NOT EXISTS (SELECT 1 FROM agent_room_receipts x WHERE x.member_id = m.id AND x.pending AND x.batch_key IS NOT NULL AND x.next_attempt_at > now() AND NOT {ASIDE}) \
            AND EXISTS (SELECT 1 FROM agent_room_receipts x WHERE x.member_id = m.id AND x.pending AND x.next_attempt_at <= now() \
                          AND (x.batch_key IS NOT NULL OR (x.wake AND (r.paused_at IS NULL OR NOT x.agent_wake)))) \
          ORDER BY m.last_batch_at NULLS FIRST, m.id",
-    )
+    ))
     .bind(runtime_id)
     .bind(MEMBER_BATCH_SECS as f64)
     .fetch_all(&mut *tx)
@@ -228,11 +232,11 @@ async fn claim_next(db: &PgPool, owner: &str, runtime_id: &str) -> Result<Option
     let live = live_sessions(&mut tx, runtime_id).await?;
     for member in due {
         let Some((_, session_id)) = live.iter().find(|(a, _)| a.eq_ignore_ascii_case(&member.address)).cloned() else { continue };
-        let waiting: Vec<Post> = sqlx::query_as(
+        let waiting: Vec<Post> = sqlx::query_as(&format!(
             "SELECT p.id, p.seq, p.author_kind, p.author_user_id, p.author_display, p.author_member_id, p.author_address, p.body_cipher, p.body_bytes, p.reply_to, p.depth, p.created_at, \
                  x.wake, x.batch_key \
-             FROM agent_room_receipts x JOIN agent_room_posts p ON p.id = x.post_id WHERE x.member_id = $1 AND x.pending ORDER BY x.seq",
-        )
+             FROM agent_room_receipts x JOIN agent_room_posts p ON p.id = x.post_id WHERE x.member_id = $1 AND x.pending AND NOT {ASIDE} ORDER BY x.seq",
+        ))
         .bind(&member.id)
         .fetch_all(&mut *tx)
         .await?;
@@ -305,7 +309,7 @@ pub async fn drain_runtime(db: &PgPool, cipher: Option<&CredentialCipher>, edge:
 /// Back in the queue: this attempt did not reach the session.
 async fn release(db: &PgPool, claim: &Claim, note: &str, wait_secs: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE agent_room_receipts SET claim_id = NULL, claimed_until = NULL, next_attempt_at = now() + make_interval(secs => $4), \
+        "UPDATE agent_room_receipts SET fails = 0, claim_id = NULL, claimed_until = NULL, next_attempt_at = now() + make_interval(secs => $4), \
              note = CASE WHEN unconfirmed THEN note ELSE $3 END, batch_key = CASE WHEN unconfirmed THEN batch_key END \
          WHERE member_id = $1 AND claim_id = $2 AND pending",
     )
@@ -313,6 +317,21 @@ async fn release(db: &PgPool, claim: &Claim, note: &str, wait_secs: i64) -> Resu
     .bind(&claim.id)
     .bind(note)
     .bind(wait_secs as f64)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// It may have arrived: the same batch goes again, later each time.
+async fn unconfirmed(db: &PgPool, claim: &Claim) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "UPDATE agent_room_receipts SET unconfirmed = TRUE, claim_id = NULL, claimed_until = NULL, note = $3, next_attempt_at = now() + {}, fails = LEAST(fails + 1, 100) \
+         WHERE member_id = $1 AND claim_id = $2 AND pending",
+        retry_wait_sql()
+    ))
+    .bind(&claim.member.id)
+    .bind(&claim.id)
+    .bind(NOTE_UNCONFIRMED)
     .execute(db)
     .await?;
     Ok(())
@@ -359,6 +378,11 @@ async fn deliver(db: &PgPool, cipher: &CredentialCipher, edge: &dyn Edge, owner:
         body["sessionId"] = json!(claim.session_id);
     }
     match edge.post(owner, runtime_id, BATCH_PATH, &body, false).await {
+        // This batch failed, the computer did not go away: the other agents get their turn.
+        RelayResult::Answer { status, .. } if no_answer(status) => {
+            unconfirmed(db, &claim).await?;
+            Ok(true)
+        }
         RelayResult::Answer { status, body } => {
             settle(db, &claim, status, &body).await?;
             Ok(true)
@@ -370,16 +394,7 @@ async fn deliver(db: &PgPool, cipher: &CredentialCipher, edge: &dyn Edge, owner:
             Ok(false)
         }
         RelayResult::Unknown => {
-            sqlx::query(
-                "UPDATE agent_room_receipts SET unconfirmed = TRUE, claim_id = NULL, claimed_until = NULL, note = $3, next_attempt_at = now() + make_interval(secs => $4) \
-                 WHERE member_id = $1 AND claim_id = $2 AND pending",
-            )
-            .bind(&claim.member.id)
-            .bind(&claim.id)
-            .bind(NOTE_UNCONFIRMED)
-            .bind(RETRY_SECS as f64)
-            .execute(db)
-            .await?;
+            unconfirmed(db, &claim).await?;
             Ok(false)
         }
         RelayResult::Denied => {

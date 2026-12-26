@@ -34,7 +34,8 @@ CREATE INDEX IF NOT EXISTS team_addresses_key_idx ON team_addresses (address_key
 CREATE INDEX IF NOT EXISTS team_addresses_user_idx ON team_addresses (user_id);
 
 -- One row per POST /api/v1/team/send. `pending` = the cloud still has to act;
--- `kept` = waiting in the queue (not a first attempt in flight). from_address =
+-- `kept` = waiting in the queue (not a first attempt in flight). `fails` =
+-- attempts in a row without an answer, for the wait before the next. from_address =
 -- the sender's own session, checked to be theirs when accepted and at delivery.
 CREATE TABLE IF NOT EXISTS team_messages (
     id               TEXT PRIMARY KEY,
@@ -62,6 +63,7 @@ CREATE TABLE IF NOT EXISTS team_messages (
     kept             BOOLEAN NOT NULL DEFAULT FALSE,
     unconfirmed      BOOLEAN NOT NULL DEFAULT FALSE,
     replays          SMALLINT NOT NULL DEFAULT 0,
+    fails            SMALLINT NOT NULL DEFAULT 0,
     batch_key        TEXT,
     sent_target      TEXT,
     sent_via         TEXT,
@@ -181,6 +183,7 @@ CREATE TABLE IF NOT EXISTS agent_room_receipts (
     agent_wake       BOOLEAN NOT NULL DEFAULT FALSE,
     unconfirmed      BOOLEAN NOT NULL DEFAULT FALSE,
     replays          SMALLINT NOT NULL DEFAULT 0,
+    fails            SMALLINT NOT NULL DEFAULT 0,
     batch_key        TEXT,
     claim_id         TEXT,
     claimed_until    TIMESTAMPTZ,

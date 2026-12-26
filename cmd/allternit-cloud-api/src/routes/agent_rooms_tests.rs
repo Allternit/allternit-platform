@@ -320,6 +320,36 @@ async fn a_busy_computer_delays_a_post_and_never_ends_it() {
 }
 
 #[tokio::test]
+async fn a_5xx_keeps_a_post_and_after_five_it_no_longer_holds_up_the_next() {
+    let t = Test::new().await;
+    let b = t.join(&computer("sam", "rt_studio"), "sam/api-codex").await;
+    let broken = || RelayResult::Answer { status: 502, body: json!({ "error": "database is locked" }) };
+    t.post(&person("eoj"), says("one", "1")).await;
+    t.edge.answer(broken());
+    t.drain("sam", "rt_studio").await;
+    t.post(&person("eoj"), says("two", "2")).await;
+    sqlx::query("UPDATE agent_room_members SET last_batch_at = NULL").execute(&t.db).await.unwrap();
+    t.drain("sam", "rt_studio").await;
+    assert_eq!(t.edge.requests().len(), 1, "a new post does not cut the wait short");
+    for _ in 0..4 {
+        t.later().await;
+        t.edge.answer(broken());
+        t.drain("sam", "rt_studio").await;
+    }
+    assert_eq!(t.receipts_of(&b).await, ["queued", "queued"]);
+    let seen = t.edge.requests();
+    assert_eq!(seen.len(), 5);
+    assert!(seen.iter().all(|r| (&r.2["idempotencyKey"], &r.2["items"]) == (&seen[0].2["idempotencyKey"], &seen[0].2["items"])), "always the same batch");
+
+    sqlx::query("UPDATE agent_room_members SET last_batch_at = NULL").execute(&t.db).await.unwrap();
+    t.drain("sam", "rt_studio").await;
+    assert_eq!(t.receipts_of(&b).await, ["queued", "delivered"], "the first is still retried, not skipped");
+    t.later().await;
+    t.drain("sam", "rt_studio").await;
+    assert_eq!(t.receipts_of(&b).await, ["delivered", "delivered"]);
+}
+
+#[tokio::test]
 async fn a_pair_over_its_limit_waits_and_loses_nothing() {
     let t = Test::new().await;
     let b = t.join(&computer("sam", "rt_studio"), "sam/api-codex").await;

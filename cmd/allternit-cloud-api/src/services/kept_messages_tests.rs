@@ -239,8 +239,7 @@ async fn what_the_computer_or_the_relay_refuses_is_not_kept() {
         (ok(json!({ "state": "refused", "note": LEGACY_NOT_HERE })), "failed", Some("session_ended")),
         (ok(say("held")), "held", None),
         (ok(say("refused")), "refused", None),
-        // The runtime's own 503 is an answer, not "offline".
-        (RelayResult::Answer { status: 503, body: json!({ "error": "runtime_offline" }) }, "failed", None),
+        (RelayResult::Answer { status: 400, body: json!({ "error": "bad" }) }, "failed", None),
     ] {
         edge.answer(answer);
         let v = put(&db, &edge, &to_sam("x")).await;
@@ -274,6 +273,91 @@ async fn a_busy_computer_delays_a_message_and_never_ends_it() {
     store_features(&db, "rt_studio", &json!({})).await.unwrap();
     edge.answer(busy());
     assert_eq!(put(&db, &edge, &to_sam("old")).await["state"], "held");
+}
+
+fn broken(status: u16) -> RelayResult {
+    RelayResult::Answer { status, body: json!({ "error": "database is locked" }) }
+}
+
+/// Seconds until the next try, rounded to a minute.
+async fn wait_of(db: &PgPool, id: &str) -> i64 {
+    let secs: f64 = sqlx::query_scalar("SELECT extract(epoch FROM next_attempt_at - now())::float8 FROM team_messages WHERE id = $1").bind(id).fetch_one(db).await.unwrap();
+    (secs / 60.0).round() as i64
+}
+
+#[tokio::test]
+async fn a_5xx_keeps_the_message_and_retries_it_with_the_same_key_ever_later() {
+    // Both routes: `deliver-batch`, and the older `message`, whose computer dedupes on the key alone.
+    for features in [json!({ "features": ["batch_v1"] }), json!({})] {
+        let (db, edge) = (world().await, friends());
+        store_features(&db, "rt_studio", &features).await.unwrap();
+        edge.answer(broken(502));
+        let v = put(&db, &edge, &to_sam("keep me")).await;
+        assert_eq!((v["state"].as_str(), v["kept"].as_bool(), v["note"].as_str()), (Some("queued"), Some(true), Some(NOTE_UNCONFIRMED)), "{v}");
+        let id = v["messageId"].as_str().unwrap().to_string();
+        assert!(matches!(cancel(&db, "eoj", &id).await, Err(ApiError::Conflict(_))), "the error may have come after it landed");
+        drain(&db, &edge).await;
+        assert_eq!(edge.requests().len(), 1, "not before the wait is over");
+        assert_eq!(wait_of(&db, &id).await, 1);
+        for (status, wait) in [(500, 2), (503, 4), (502, 8), (504, 16), (502, 32), (502, 60), (502, 60)] {
+            later(&db).await;
+            sqlx::query("DELETE FROM agent_delivery_log").execute(&db).await.unwrap();
+            edge.answer(broken(status));
+            drain(&db, &edge).await;
+            assert_eq!((state_of(&db, &id).await.0.as_str(), wait_of(&db, &id).await), ("queued", wait));
+            assert_eq!(bodies_left(&db).await, 1);
+        }
+        later(&db).await;
+        drain(&db, &edge).await;
+        assert_eq!((state_of(&db, &id).await.0.as_str(), bodies_left(&db).await), ("delivered", 0));
+        let seen = edge.requests();
+        assert_eq!(seen.len(), 9);
+        assert!(seen.iter().all(|(_, path, body)| *path == seen[0].1 && body["idempotencyKey"] == id.as_str() && body["target"] == "sam/api-codex"), "one key, one target, one route: {seen:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_5xx_ends_only_when_the_seven_days_do() {
+    let (db, edge) = (world().await, friends());
+    edge.answer(broken(502));
+    let id = put(&db, &edge, &to_sam("x")).await["messageId"].as_str().unwrap().to_string();
+    sweep(&db, Utc::now() + Duration::days(KEPT_TTL_DAYS) - Duration::minutes(5)).await.unwrap();
+    assert_eq!(state_of(&db, &id).await.0, "queued");
+    sweep(&db, Utc::now() + Duration::days(KEPT_TTL_DAYS) + Duration::minutes(1)).await.unwrap();
+    assert_eq!((state_of(&db, &id).await.0.as_str(), bodies_left(&db).await), ("expired", 0));
+
+    // Nothing to retry with.
+    edge.answer(broken(502));
+    let v = send(&db, None, &edge, &to_sam("no cipher")).await.unwrap();
+    assert_eq!((v["state"].as_str(), v["code"].as_str()), (Some("failed"), Some("not_kept")));
+}
+
+#[tokio::test]
+async fn a_failing_message_does_not_hold_up_the_rest() {
+    let (db, edge) = (world().await, friends());
+    report(&db, "rt_studio", "sam", &[("sam/api-codex", "ses_s"), ("sam/web-claude", "ses_w")]).await;
+    let bad = keep(&db, &edge, 1).await.remove(0);
+    let other = NewMessage { address: "sam/web-claude".into(), session_id: "ses_w".into(), ..to_sam("elsewhere") };
+    edge.answer(RelayResult::NotSent);
+    let other = put(&db, &edge, &other).await["messageId"].as_str().unwrap().to_string();
+    edge.answer(broken(502));
+    drain(&db, &edge).await;
+    assert_eq!((state_of(&db, &bad).await.0.as_str(), state_of(&db, &other).await.0.as_str()), ("queued", "delivered"), "the other address, in the same drain");
+
+    // Behind it at the same address: in order at first, past it once it has failed five times.
+    let next = put(&db, &edge, &to_sam("next")).await["messageId"].as_str().unwrap().to_string();
+    for _ in 0..4 {
+        drain(&db, &edge).await;
+        assert_eq!(state_of(&db, &next).await.0, "queued");
+        later(&db).await;
+        edge.answer(broken(502));
+        drain(&db, &edge).await;
+    }
+    drain(&db, &edge).await;
+    assert_eq!((state_of(&db, &bad).await.0.as_str(), state_of(&db, &next).await.0.as_str()), ("queued", "delivered"));
+    later(&db).await;
+    drain(&db, &edge).await;
+    assert_eq!(state_of(&db, &bad).await.0, "delivered", "it still gets its own turns");
 }
 
 #[tokio::test]

@@ -10,6 +10,11 @@
 //! message may have arrived it is only ever retried with the same key, target
 //! and route (`batch_key`, `sent_target`, `sent_via`), and can no longer be
 //! cancelled. A claim (`claim_id`, 2 minutes) keeps two drains apart.
+//!
+//! A 5xx is not an answer (a busy database, or nothing listening behind the
+//! relay): it counts as "may have arrived" and is retried until it expires,
+//! with a growing wait ([`retry_wait_sql`]), so that one failing message
+//! neither uses up the computer's limits nor holds up the rest ([`ASIDE`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -53,6 +58,8 @@ const DIRECT_LEASE_SECS: i64 = 300;
 /// Before the next try of a message that may have arrived. The runtime
 /// delivers a replayed hop again once it has been `stored` for 60 s.
 pub const RETRY_SECS: i64 = 60;
+/// SQL: failed five times in a row and not due yet. What waits behind it may go first.
+pub const ASIDE: &str = "(fails >= 5 AND next_attempt_at > now())";
 const LIST_MAX: i64 = 200;
 
 pub const BATCH_FEATURE: &str = "batch_v1";
@@ -208,6 +215,20 @@ pub enum Reading {
     /// `deliver-batch` said 429: a full pair or a busy bot. It recorded
     /// nothing, so the same items go again later.
     Wait,
+    /// A 5xx, see [`no_answer`].
+    Retry,
+}
+
+/// A 5xx says nothing about the message: it may even have arrived before the
+/// error. It goes again with the same key, which the computer dedupes on.
+pub fn no_answer(status: u16) -> bool {
+    status >= 500
+}
+
+/// SQL: the wait before the next try, from the `fails` before this one:
+/// 1, 2, 4 … 32 minutes, then every hour.
+pub fn retry_wait_sql() -> String {
+    format!("make_interval(secs => LEAST({RETRY_SECS} * power(2, LEAST(fails, 6)), 3600))")
 }
 
 pub fn clip(s: &str, max: usize) -> String {
@@ -222,6 +243,9 @@ pub fn read_answer(status: u16, body: &Value, item_id: &str, batch: bool) -> Rea
     }
     if status == 429 && batch {
         return Reading::Wait;
+    }
+    if no_answer(status) {
+        return Reading::Retry;
     }
     let hop_id = body["hopId"].as_str().or_else(|| body["hop_id"].as_str()).map(str::to_string);
     let error = body["error"].as_str().map(|e| clip(e, 300));
@@ -562,6 +586,14 @@ async fn keep_unsent(db: &PgPool, m: &NewMessage, id: &str, claim: &str, note: &
     Ok(full.map(|(code, note)| send_failed(code, note)))
 }
 
+/// A first send that may have arrived. Not capped: only a retry can tell.
+async fn maybe_sent(db: &PgPool, id: &str, claim: &str, sealed: bool) -> Result<(), sqlx::Error> {
+    if sealed {
+        return unconfirmed(db, &[id.to_string()], claim).await;
+    }
+    finish(db, id, claim, "failed", "cloud", Some("not_kept"), "Sent, but not confirmed, and this server can't retry it.").await
+}
+
 /// Send now, or keep it. Returns `TeamSendResponse`.
 pub async fn send(db: &PgPool, cipher: Option<&CredentialCipher>, edge: &dyn Edge, m: &NewMessage) -> Result<Value, sqlx::Error> {
     if let Some(key) = &m.idempotency_key {
@@ -662,6 +694,7 @@ pub async fn send(db: &PgPool, cipher: Option<&CredentialCipher>, edge: &dyn Edg
                     return Ok(full);
                 }
             }
+            Reading::Retry => maybe_sent(db, &id, &claim, sealed.is_some()).await?,
         },
         RelayResult::NotSent if sealed.is_none() => finish(db, &id, &claim, "failed", "cloud", Some("not_kept"), "Their computer is off and this server can't keep messages.").await?,
         RelayResult::NotSent => {
@@ -669,9 +702,7 @@ pub async fn send(db: &PgPool, cipher: Option<&CredentialCipher>, edge: &dyn Edg
                 return Ok(full);
             }
         }
-        // Not capped: it may already be there, and only a retry can tell.
-        RelayResult::Unknown if sealed.is_some() => unconfirmed(db, &[id.clone()], &claim).await?,
-        RelayResult::Unknown => finish(db, &id, &claim, "failed", "cloud", Some("not_kept"), "Sent, but not confirmed, and this server can't retry it.").await?,
+        RelayResult::Unknown => maybe_sent(db, &id, &claim, sealed.is_some()).await?,
         RelayResult::Denied => finish(db, &id, &claim, "failed", "cloud", Some("not_permitted"), "You can't send to that computer any more.").await?,
         RelayResult::Unavailable => finish(db, &id, &claim, "failed", "cloud", Some("not_kept"), "Their computer is not reachable, so nothing was sent.").await?,
     }
@@ -726,7 +757,7 @@ async fn finish(db: &PgPool, id: &str, claim: &str, state: &str, stage: &str, co
 /// unconfirmed attempt keeps its key, target and route.
 async fn release<'e, X: sqlx::Executor<'e, Database = Postgres>>(db: X, ids: &[String], claim: &str, note: &str, wait_secs: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE team_messages SET kept = TRUE, claim_id = NULL, claimed_until = NULL, next_attempt_at = now() + make_interval(secs => $4), \
+        "UPDATE team_messages SET kept = TRUE, fails = 0, claim_id = NULL, claimed_until = NULL, next_attempt_at = now() + make_interval(secs => $4), \
              note = CASE WHEN unconfirmed THEN note ELSE $3 END, updated_at = now(), \
              batch_key = CASE WHEN unconfirmed THEN batch_key END, sent_target = CASE WHEN unconfirmed THEN sent_target END, sent_via = CASE WHEN unconfirmed THEN sent_via END \
          WHERE id = ANY($1) AND claim_id = $2 AND pending",
@@ -740,16 +771,16 @@ async fn release<'e, X: sqlx::Executor<'e, Database = Postgres>>(db: X, ids: &[S
     Ok(())
 }
 
-/// It may have arrived: retry later, with the same id.
+/// It may have arrived: retry later, with the same id, and later each time.
 async fn unconfirmed(db: &PgPool, ids: &[String], claim: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sqlx::query(&format!(
         "UPDATE team_messages SET kept = TRUE, unconfirmed = TRUE, claim_id = NULL, claimed_until = NULL, note = $3, \
-             next_attempt_at = now() + make_interval(secs => $4), updated_at = now() WHERE id = ANY($1) AND claim_id = $2 AND pending",
-    )
+             next_attempt_at = now() + {}, fails = LEAST(fails + 1, 100), updated_at = now() WHERE id = ANY($1) AND claim_id = $2 AND pending",
+        retry_wait_sql()
+    ))
     .bind(ids)
     .bind(claim)
     .bind(NOTE_UNCONFIRMED)
-    .bind(RETRY_SECS as f64)
     .execute(db)
     .await?;
     Ok(())
@@ -900,11 +931,11 @@ fn resolve(w: &Waiting, live: &[(String, String)]) -> Option<(String, bool)> {
 async fn claim_next(db: &PgPool, owner: &str, runtime_id: &str, batches: bool) -> Result<Option<Claim>, sqlx::Error> {
     let mut tx = db.begin().await?;
     lock_runtime(&mut tx, runtime_id).await?;
-    let waiting: Vec<Waiting> = sqlx::query_as(
+    let waiting: Vec<Waiting> = sqlx::query_as(&format!(
         "SELECT id, sender_user_id, owner_user_id, address, session_id, from_address, body_bytes, batch_key, sent_target, sent_via, \
              COALESCE(claimed_until > now(), FALSE) AS claimed, next_attempt_at <= now() AS due \
-         FROM team_messages WHERE runtime_id = $1 AND pending AND body_cipher IS NOT NULL AND expires_at > now() ORDER BY seq LIMIT 1000",
-    )
+         FROM team_messages WHERE runtime_id = $1 AND pending AND body_cipher IS NOT NULL AND expires_at > now() AND NOT {ASIDE} ORDER BY seq LIMIT 1000",
+    ))
     .bind(runtime_id)
     .fetch_all(&mut *tx)
     .await?;
@@ -1082,8 +1113,10 @@ async fn deliver(db: &PgPool, cipher: &CredentialCipher, edge: &dyn Edge, owner:
                     Reading::NotHere => release(db, &[id.clone()], &claim.id, "Their computer is on. Waiting for that session.", RETRY_SECS).await?,
                     Reading::NotRead => release(db, &[id.clone()], &claim.id, NOTE_KEPT, RETRY_SECS).await?,
                     Reading::Wait => release(db, &[id.clone()], &claim.id, NOTE_BUSY, RETRY_SECS).await?,
+                    Reading::Retry => unconfirmed(db, &[id.clone()], &claim.id).await?,
                 }
             }
+            // Also after a 5xx: the computer did not go away, so the other addresses get their turn.
             Ok(true)
         }
         RelayResult::NotSent => {

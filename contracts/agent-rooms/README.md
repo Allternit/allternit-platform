@@ -37,6 +37,7 @@ them here; each is numbered so it can be found.
 | `ROOM_HISTORY_POSTS` | 2,000 | |
 | `LEGACY_DRAIN_RATE` | 10 per 10 min | Kept messages to a runtime without `batch_v1` |
 | `CLAIM_LEASE` | 2 min | Drain claim on a row (relay timeout is 90 s) |
+| `RETRY_BACKOFF` | 1, 2, 4 … 32 min, then every hour | Wait after each unconfirmed attempt or 5xx in a row, until `KEPT_TTL` |
 | `REPLAY_STORED_AFTER` | 60 s | A replayed hop still `stored` is delivered again under the same hop id |
 
 ## States and stages
@@ -82,7 +83,7 @@ A send that reaches `team/send` but cannot be delivered or kept stays **200** wi
 |---|---|---|---|---|
 | `POST /api/v1/team/send` | user | `TeamSendRequest` (adds `idempotencyKey`, `fromAddress`, `fromRuntimeId`) | `TeamSendResponse` | 400 (bad address, empty, over 64 KiB), 401, 403 `not_your_address` |
 | `GET /api/v1/team/messages?state=` | user (own sent only) | `state` optional | `TeamMessagesResponse` (no bodies) | 400 unknown state |
-| `DELETE /api/v1/team/messages/:id` | user (sender) | | `TeamMessage`, `cancelled` | 404 not yours, 409 claimed or final |
+| `DELETE /api/v1/team/messages/:id` | user (sender) | | `TeamMessage`, `cancelled` | 404 not yours, 409 claimed, unconfirmed or final |
 
 - **Compatibility:** `{hopId, state, tier, note}` is unchanged and always present. `hopId` is null when the
   cloud holds the message. Added: `kept`, `messageId`, `expiresAt`, `stage`, `code`. `kept: true` means the
@@ -95,9 +96,11 @@ A send that reaches `team/send` but cannot be delivered or kept stays **200** wi
   (gone: `refused`, `not_permitted`), returned on `TeamMessage`, and reaches the runtime as the item's
   `author.address` next to `author.userId` (`kind` stays `person`; a runtime without `batch_v1` gets
   `from.address`). The envelope shows "from <address> (<person>)". It never changes trust. Absent: as before.
-- Keep only on 503 `runtime_offline`/`runtime_warming` produced by the relay, or 504 / a broken reply
-  (unconfirmed, same id on retry). Revoked, forbidden and no capacity fail. No cipher: do not keep.
-- Oldest first per address. A new send joins the queue if older mail waits. Delivery prefers the same
+- Keep only on 503 `runtime_offline`/`runtime_warming` produced by the relay, on 504 / a broken reply, or on any
+  other 5xx from the computer or its relay client (all but the first: unconfirmed, same id on retry, waits per
+  `RETRY_BACKOFF`). Revoked, forbidden and no capacity fail. No cipher: do not keep.
+- Oldest first per address. A new send joins the queue if older mail waits. Exception: what waits behind a message
+  (or room batch) that got no answer five times in a row may go before its next try. Delivery prefers the same
   session id, then the same address with the note "sent to an earlier session in this folder".
 - Permission is checked again at delivery. If it is gone: `refused`, `code: not_permitted`, body wiped. If
   the membership lookup fails: wait.
@@ -153,8 +156,12 @@ All under `/api/v1/agent-rooms`. "Owner" = the room's creator **(PROPOSED 5)**.
   `team`), fence and handling rules. `text` arrives raw; the runtime fences and defangs it.
 - `sessionId` is the preferred session; `room` is present for posts (`olderCount` = catch-up remainder).
 - 200 for every delivery outcome, including `state: "refused"`, `code: "session_not_here"`. Replay:
-  `replayed: true`. Errors: 400 over `BATCH_MAX` or bad body, 401, 429 full pair or busy bot, 502 failed; body `{error}`.
+  `replayed: true`. Errors: 400 over `BATCH_MAX` or bad body, 401, 429 full pair or busy bot, 5xx passing trouble; body `{error}`.
   A 429 records nothing: the cloud keeps every item `queued` and sends it again later. It is delayed, never dropped.
+- A 5xx (502 for a busy database, or from the relay client when allternit-api does not answer) is not an outcome.
+  The cloud keeps every item `queued` and sends the same batch again, same key and target, per `RETRY_BACKOFF`
+  until it expires. It may have come after the delivery, so the runtime answers the retry from its records: an item
+  that landed is not delivered again, and one it recorded as `failed` is final. A 4xx other than 401 and 429 is `failed`.
 
 ### Room routes on allternit-api (signed proxy) **(PROPOSED 15)**
 
@@ -177,6 +184,7 @@ Heartbeat errors are unchanged: 400, 401, 413, 500.
 ### Runtimes without `batch_v1`
 
 Kept messages go one at a time through today's `POST /api/v1/bot-routing/message` (`LegacyMessageRequest`),
-with `idempotencyKey` = message id, at most `LEGACY_DRAIN_RATE`. Such a runtime sends no `code`; a
+with `idempotencyKey` = message id, at most `LEGACY_DRAIN_RATE`. A 5xx is retried as above; the runtime answers a
+repeated key from its first hop and does not deliver it again. Such a runtime sends no `code`; a
 `refused` with note "That session isn't running on this computer any more." is treated as
 `session_not_here` **(PROPOSED 17)**.
