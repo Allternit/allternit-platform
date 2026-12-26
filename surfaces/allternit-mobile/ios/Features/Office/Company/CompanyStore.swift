@@ -1,0 +1,702 @@
+import ClerkKit
+import Combine
+import Foundation
+
+/// The company the person set up in Office, the same record the web and
+/// Desktop use (allternit-ai src/views/office/company). Loaded once, kept on
+/// this phone, and saved to the account a moment after every change.
+///
+/// Every change edits the raw tree (`CompanyJSON`), so a field this app
+/// doesn't know is never dropped. A save that finds another device's revision
+/// writes nothing and opens that one.
+@MainActor
+final class CompanyStore: ObservableObject {
+    static let shared = CompanyStore()
+
+    enum Trouble: Equatable {
+        /// It could not be opened, and there is no copy here.
+        case load
+        case account(CompanyAccount.Trouble)
+
+        var text: String {
+            switch self {
+            case .load: return "Your company could not be opened."
+            case .account(.offline): return "You’re offline. Your changes are kept on this phone and save when you’re back."
+            case .account(.signin): return "Sign in again to save your company to your account. Your changes are kept on this phone."
+            case .account(.big): return "Your company has more text than your account can keep. Remove a document you don’t need."
+            case .account(.changed): return "Your company changed on another device, so the newest version was opened."
+            case .account(.failed): return "Your changes did not save to your account. They are kept on this phone."
+            }
+        }
+        var canRetry: Bool { self != .account(.changed) }
+    }
+
+    /// One team while its bots are made.
+    struct Building: Identifiable, Equatable {
+        enum State: Equatable { case waiting, making, ready, failed(String) }
+        let id: String
+        var state: State
+    }
+
+    @Published private(set) var kept: CompanyKept?
+    @Published private(set) var trouble: Trouble?
+    /// Something that did not work, in plain words.
+    @Published var problem: String?
+    /// The teams of the last Create or Update, with how each is going.
+    @Published private(set) var building: [Building] = []
+    /// Teams whose bots are being made now.
+    @Published private(set) var making: Set<String> = []
+    @Published private(set) var reading = false
+
+    let catalog = CompanyCatalog.shared
+    private let account: CompanyAccount
+    private let cache: CompanyCache
+    private let model: CompanyModel
+    private let jobs = CompanyJobs()
+    private let crewMaker = CompanyCrewMaker()
+    private var scope: CompanyScope?
+    private var you = "You"
+    private var timer: Task<Void, Never>?
+    private var pushing: Task<Void, Never>?
+    private var again = false
+    /// Goes up when the account changes, so an answer for the old one is dropped.
+    private var epoch = 0
+    private var opened = false
+
+    init(account: CompanyAccount = CompanyAccount(), cache: CompanyCache = CompanyCache(), model: CompanyModel = CompanyModel()) {
+        self.account = account
+        self.cache = cache
+        self.model = model
+    }
+
+    // MARK: Open
+
+    static func currentScope() -> CompanyScope? {
+        guard let user = AuthManager.shared.currentUserId else { return nil }
+        return CompanyScope(userId: user, orgId: SampleWorkspace.isEnabled ? nil : Clerk.shared.session?.lastActiveOrganizationId)
+    }
+
+    /// Opens the signed-in person's company: the copy here at once, then the account's.
+    func open() async {
+        guard let scope = Self.currentScope() else { return }
+        opened = true
+        await open(scope, you: AuthManager.shared.displayName)
+    }
+
+    /// After an account switch: opens the new account's company when its pages were in use.
+    func reopen() async { if opened { await open() } }
+
+    func open(_ scope: CompanyScope, you: String) async {
+        if self.scope != scope {
+            reset()
+            self.scope = scope
+            kept = cache.read(scope)
+        }
+        self.you = you
+        await load()
+    }
+
+    private func load() async {
+        // A save on its way decides the revision; reading beside it could undo it.
+        if timer != nil || pushing != nil { return }
+        guard let scope else { return }
+        let started = epoch
+        do {
+            let theirs = try await account.load(scope)
+            guard started == epoch, timer == nil, pushing == nil else { return }
+            if trouble != .account(.changed) { trouble = nil }
+            guard let theirs else {
+                if var mine = kept, mine.dirty || mine.rev != nil {
+                    (mine.id, mine.rev) = (nil, nil)
+                    kept = mine
+                    await push()
+                } else if kept == nil {
+                    // Not saved until something changes.
+                    kept = CompanyKept(id: nil, rev: nil, company: Self.blank(you: you))
+                }
+                return
+            }
+            if let mine = kept, mine.dirty, mine.rev == theirs.rev { await push(); return }
+            guard kept?.rev != theirs.rev || kept?.id != theirs.id else { return }
+            if kept?.dirty == true { trouble = .account(.changed) }
+            show(theirs)
+        } catch is CancellationError {
+        } catch {
+            guard started == epoch else { return }
+            let why = error as? CompanyAccount.Trouble
+            trouble = kept == nil ? .load : .account(why ?? .failed)
+        }
+    }
+
+    func retry() {
+        Task { if kept?.dirty == true { await push() } else { await load() } }
+    }
+    func dismissTrouble() { trouble = nil }
+
+    /// Saves what is still unsaved, before the account goes away.
+    func flush() async {
+        guard kept?.dirty == true else { return }
+        timer?.cancel()
+        timer = nil
+        await push()
+    }
+
+    /// Forgets the open company. `clearDisk`: every copy on this phone too (sign-out, another person).
+    func reset(clearDisk: Bool = false) {
+        epoch += 1
+        timer?.cancel()
+        pushing?.cancel()
+        (timer, pushing, again) = (nil, nil, false)
+        (scope, kept, trouble, problem) = (nil, nil, nil, nil)
+        (building, making, reading) = ([], [], false)
+        jobs.stopWatching()
+        if clearDisk { cache.clear() }
+    }
+
+    static func blank(you: String) -> CompanyJSON {
+        .make([
+            ("seats", .array([.make([("id", .string("you")), ("title", .string("Owner")), ("boss", .null), ("holder", person(you, isYou: true))])])),
+            ("names", .empty), ("joined", .array([])), ("over", .empty), ("rules", .empty), ("renewals", .array([])),
+            ("brains", .make([("main", .make([
+                ("name", .string("Company brain")), ("home", .string("company")),
+                ("kinds", .make([("Company", .make([("p", .strings(["Name"])), ("must", .null)]))])),
+                ("s", .array([])),
+                ("n", .make([("company", .array([.string("Your company"), .string("Company"), .string("all"), .array([])]))])),
+                ("l", .array([])),
+            ]))])),
+            ("docs", .array([])), ("crew", .empty),
+            ("leaveOut", .make(["bank", "id", "pay", "health"].map { ($0, .bool(true)) })),
+        ])
+    }
+
+    private static func person(_ name: String, isYou: Bool) -> CompanyJSON {
+        .make([("kind", .string("person")), ("name", .string(name))] + (isYou ? [("you", .bool(true))] : []))
+    }
+
+    // MARK: Save
+
+    private func show(_ next: CompanyKept) {
+        kept = next
+        if let scope { cache.write(next, scope: scope) }
+    }
+
+    /// One change to the record: kept here now, saved to the account a moment later.
+    func edit(_ change: (inout CompanyJSON) -> Void) {
+        guard var next = kept else { return }
+        change(&next.company)
+        guard next.company != kept?.company else { return }
+        next.dirty = true
+        show(next)
+        timer?.cancel()
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, let self else { return }
+            self.timer = nil
+            await self.push()
+        }
+    }
+
+    private func push() async {
+        if let pushing {
+            again = true
+            await pushing.value
+            return
+        }
+        let started = epoch
+        let task = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.again = false
+                await self.pushOnce()
+            } while self.again && !Task.isCancelled
+            // Cleared here, not after the wait below: a save asked for in between would be skipped.
+            if started == self.epoch { self.pushing = nil }
+        }
+        pushing = task
+        await task.value
+        if pushing == task { pushing = nil }
+    }
+
+    private func pushOnce() async {
+        guard let scope, let mine = kept else { return }
+        let started = epoch
+        do {
+            let saved = try await account.save(mine, scope: scope)
+            guard started == epoch, var now = kept else { return }
+            let changedSince = now.company != mine.company
+            (now.id, now.rev, now.dirty) = (saved.id, saved.rev, changedSince)
+            show(now)
+            trouble = nil
+        } catch is CancellationError {
+        } catch CompanyAccount.Trouble.changed {
+            let theirs = try? await account.load(scope)
+            guard started == epoch else { return }
+            if let theirs { show(theirs) }
+            trouble = .account(theirs == nil ? .failed : .changed)
+        } catch {
+            guard started == epoch else { return }
+            trouble = .account(error as? CompanyAccount.Trouble ?? .failed)
+        }
+    }
+
+    // MARK: Reading
+
+    var company: CompanyJSON { kept?.company ?? .empty }
+    var isMade: Bool { company["made"]?.flag == true }
+    var name: String {
+        let name = company["name"]?.text ?? ""
+        return name.isEmpty ? "Your company" : name
+    }
+    var seats: [CompanySeat] { (company["seats"]?.items ?? []).compactMap(CompanySeat.init) }
+    var joined: [String] { company["joined"]?.texts ?? [] }
+    var renewals: [CompanyRenewal] { (company["renewals"]?.items ?? []).compactMap(CompanyRenewal.init) }
+    var docs: [CompanyDoc] { (company["docs"]?.items ?? []).compactMap(CompanyDoc.init) }
+    /// The first one is the company's own.
+    private var brainKey: String { company["brains"]?.fields.keys.first ?? "main" }
+    var brain: CompanyBrain { CompanyBrain(company["brains"]?[brainKey] ?? Self.blank(you: you)["brains"]?["main"] ?? .empty) }
+    var leaveOut: Set<String> { Set((company["leaveOut"]?.fields.pairs ?? []).filter { $0.value.flag == true }.map(\.key)) }
+
+    func nameOf(_ key: String, _ was: String) -> String { company["names"]?[key]?.text ?? was }
+    func teamName(_ team: CompanyCatalog.Team) -> String { nameOf("team:\(team.id)", team.name) }
+    func leadName(_ team: CompanyCatalog.Team) -> String {
+        if let bot = crew(team.id)["lead"].flatMap(BotModeStore.shared.bot) { return bot.botDisplayName }
+        return nameOf("bot:\(team.ln)", team.ln)
+    }
+    /// The bots made for a team: the catalog's name for each (the lead is `lead`), then the real bot.
+    func crew(_ team: String) -> [String: String] {
+        Dictionary((company["crew"]?[team]?.fields.pairs ?? []).compactMap { pair in pair.value.text.map { (pair.key, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+    /// The team's bots that are in the account now, its lead first.
+    func bots(of team: String) -> [AgentRecord] {
+        let crew = crew(team), ids = Set(crew.values)
+        return BotModeStore.shared.bots.filter { ids.contains($0.id) }.sorted { a, _ in a.id == crew["lead"] }
+    }
+    /// A bot belongs to the team it was made for; the rest are yours without a team.
+    func team(ofBot id: String) -> String? { joined.first { crew($0).values.contains(id) } }
+
+    func rules(_ team: CompanyCatalog.Team) -> [String] { company["rules"]?[team.id].map(\.texts) ?? team.rules }
+
+    func overseer(_ team: CompanyCatalog.Team) -> CompanySeat? {
+        let seats = seats
+        if let chosen = company["over"]?[team.id]?.text, let seat = seats.first(where: { $0.id == chosen }) { return seat }
+        let id = CompanyChart.overseer(seats, team: team.id, lead: nameOf("bot:\(team.ln)", team.ln))
+        return seats.first { $0.id == id }
+    }
+
+    // MARK: Seats
+
+    private func editSeat(_ id: String, _ change: (inout CompanyJSON) -> Void) {
+        edit { c in
+            c["seats"] = .array((c["seats"]?.items ?? []).map { seat in
+                guard seat["id"]?.text == id else { return seat }
+                var seat = seat
+                change(&seat)
+                return seat
+            })
+        }
+    }
+
+    @discardableResult
+    func addSeat(title: String, person: String?) -> String {
+        let all = seats
+        let id = "seat-\(Self.stamp())-\(all.count)"
+        let isYou = all.contains { $0.isYou && $0.holder?.name == person }
+        edit { c in
+            c["seats"] = .array((c["seats"]?.items ?? []) + [.make([
+                ("id", .string(id)), ("title", .string(title)),
+                ("holder", person.map { Self.person($0, isYou: isYou) } ?? .null),
+                ("boss", CompanyChart.boss(for: title, in: all).map(CompanyJSON.string) ?? .null),
+            ])])
+        }
+        return id
+    }
+
+    /// "Priya Shah, CTO": takes the empty seat with that title, else adds one.
+    func add(person: String, title: String) {
+        if let empty = seats.first(where: { $0.holder == nil && $0.title.lowercased() == title.lowercased() }) {
+            fill(empty.id, person: person)
+        } else {
+            addSeat(title: title, person: person)
+        }
+    }
+
+    func fill(_ seat: String, person: String) {
+        let isYou = seats.contains { $0.isYou && $0.holder?.name == person }
+        editSeat(seat) { $0["holder"] = Self.person(person, isYou: isYou) }
+    }
+    func fill(_ seat: String, bot: AgentRecord) {
+        editSeat(seat) {
+            $0["holder"] = .make([("kind", .string("bot")), ("look", .string("host")), ("name", .string(bot.botDisplayName)), ("job", .string(bot.botTagline))])
+        }
+    }
+    func empty(_ seat: String) { editSeat(seat) { $0["holder"] = .null } }
+    func setTitle(_ seat: String, _ title: String) { editSeat(seat) { $0["title"] = .string(CompanyChart.findTitle(title)?.n ?? title) } }
+    func setBoss(_ seat: String, _ boss: String?) { editSeat(seat) { $0["boss"] = boss.map(CompanyJSON.string) ?? .null } }
+    func setRule(_ seat: String, _ rule: CompanySeat.Rule) {
+        editSeat(seat) {
+            $0["yes"] = .string(rule.rawValue)
+            if $0["limit"]?.double == nil { $0["limit"] = .int(200) }
+        }
+    }
+    func setLimit(_ seat: String, _ limit: Int) { editSeat(seat) { $0["limit"] = .int(max(0, limit)) } }
+
+    /// Its team moves up to the seat above.
+    func removeSeat(_ id: String) {
+        edit { c in
+            let all = c["seats"]?.items ?? []
+            let up = all.first { $0["id"]?.text == id }?["boss"] ?? .null
+            c["seats"] = .array(all.filter { $0["id"]?.text != id }.map { seat in
+                guard seat["boss"]?.text == id else { return seat }
+                var seat = seat
+                seat["boss"] = up
+                return seat
+            })
+        }
+    }
+
+    /// Renames a person or bot on every seat they hold. False when someone else has the name.
+    @discardableResult
+    func rename(_ holder: CompanySeat.Holder, to raw: String) -> Bool {
+        let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !to.isEmpty else { return false }
+        if to == holder.name { return true }
+        let taken = seats.contains { $0.holder?.isBot == holder.isBot && $0.holder?.name != holder.name && $0.holder?.name.lowercased() == to.lowercased() }
+        guard !taken else { return false }
+        edit { c in
+            c["seats"] = .array((c["seats"]?.items ?? []).map { seat in
+                guard seat["holder"]?["name"]?.text == holder.name, (seat["holder"]?["kind"]?.text == "bot") == holder.isBot, var next = seat["holder"] else { return seat }
+                var seat = seat
+                next["name"] = .string(to)
+                seat["holder"] = next
+                return seat
+            })
+            if holder.isBot {
+                let key = c["names"]?.fields.pairs.first { $0.key.hasPrefix("bot:") && $0.value.text == holder.name }?.key ?? "bot:\(holder.name)"
+                Self.set(&c, "names", key, .string(to))
+            }
+        }
+        return true
+    }
+
+    // MARK: Teams
+
+    private static func set(_ c: inout CompanyJSON, _ group: String, _ key: String, _ value: CompanyJSON?) {
+        var next = c[group] ?? .empty
+        next[key] = value
+        c[group] = next
+    }
+
+    func setName(_ key: String, _ to: String) { edit { Self.set(&$0, "names", key, .string(to)) } }
+    func setOverseer(_ team: String, seat: String) { edit { Self.set(&$0, "over", team, .string(seat)) } }
+    func toggleTeam(_ id: String) {
+        let now = joined
+        edit { $0["joined"] = .strings(now.contains(id) ? now.filter { $0 != id } : now + [id]) }
+    }
+
+    /// Rules go into the record and into the instructions of every bot in the team.
+    func setRules(_ team: CompanyCatalog.Team, _ rules: [String]) {
+        edit { Self.set(&$0, "rules", team.id, .strings(rules)) }
+        let bots = Array(crew(team.id).values), started = epoch
+        Task {
+            for id in bots where BotModeStore.shared.bot(id) != nil {
+                do {
+                    let bot = try await AgentHubStore.shared.refreshAgent(id: id)
+                    guard started == epoch else { return }
+                    try await AgentHubStore.shared.updateAgent(id: id, systemPrompt: CompanyCrewMaker.teach(bot.systemPrompt ?? "", rules: rules))
+                } catch {
+                    if started == epoch { problem = "The rule is saved, but a bot in \(teamName(team)) did not get it. \(CompanyProblem.text(error))" }
+                    return
+                }
+            }
+        }
+    }
+
+    /// Makes a team's bots, for a team added after Set up. The problem is told here.
+    func makeTeam(_ team: CompanyCatalog.Team) async {
+        do { try await makeCrew(team, off: []) } catch { problem = CompanyProblem.text(error) }
+    }
+
+    private func makeCrew(_ team: CompanyCatalog.Team, off: Set<String>) async throws {
+        // One at a time per team: two at once would make its bots twice.
+        guard making.insert(team.id).inserted else { throw CompanyProblem("Its bots are already being made.") }
+        let started = epoch
+        defer { if started == epoch { making.remove(team.id) } }
+        let roles = [CompanyCrewMaker.Role(key: "lead", name: nameOf("bot:\(team.ln)", team.ln), art: team.art)]
+            + team.bots.filter { !off.contains($0.name) }.map { .init(key: $0.name, name: nameOf("bot:\(team.id)/\($0.name)", $0.name), art: $0.art) }
+        try await crewMaker.make(team: team, roles: roles, rules: rules(team), known: crew(team.id), model: MeetTemplateCreate.currentModel()) { [weak self] key, id in
+            guard let self, started == self.epoch else { return }
+            self.edit { c in
+                var crew = c["crew"]?[team.id] ?? .empty
+                crew[key] = .string(id)
+                Self.set(&c, "crew", team.id, crew)
+            }
+        }
+        AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
+    }
+
+    /// A new name for a made bot, in its own profile.
+    func renameBot(_ bot: AgentRecord, to name: String) async {
+        do {
+            guard let row = try await MeetAgentsAPI.roster().first(where: { $0.id == bot.id }) else { throw CompanyProblem("That bot is not here any more.") }
+            var profile = row.profile, config = row.config
+            profile["displayName"] = .string(name)
+            config["botProfile"] = .object(profile)
+            try await MeetAgentsAPI.update(id: bot.id, body: ["bot_profile": .object(profile), "config": .object(config)])
+            try await AgentHubStore.shared.refreshAgent(id: bot.id)
+        } catch { problem = CompanyProblem.text(error) }
+    }
+
+    /// Throws when the job cannot start, so the page keeps the words. A later failure is told here.
+    func giveJob(_ text: String, to bot: AgentRecord) async throws {
+        let started = epoch
+        try await jobs.give(text, to: bot) { [weak self] why in
+            guard let self, started == self.epoch else { return }
+            self.problem = "\(bot.botDisplayName) could not finish “\(text)”. \(why)"
+        }
+    }
+
+    // MARK: Renewals
+
+    func addRenewal(name: String, day: Int, price: Double, yearlyMonth: Int?) {
+        var pairs: [(String, CompanyJSON)] = [
+            ("id", .string("added-\(Int(Date().timeIntervalSince1970 * 1000))")), ("n", .string(name)), ("d", .int(min(max(day, 1), 31))), ("a", .double(price)),
+        ]
+        if let yearlyMonth { pairs += [("year", .int(1)), ("m", .int(yearlyMonth))] }
+        edit { $0["renewals"] = .array(($0["renewals"]?.items ?? []) + [.make(pairs)]) }
+    }
+    func removeRenewal(_ id: String) { edit { $0["renewals"] = .array(($0["renewals"]?.items ?? []).filter { $0["id"]?.text != id }) } }
+
+    // MARK: Company brain
+
+    private func editBrain(_ change: (inout CompanyJSON) -> Void) {
+        let key = brainKey
+        edit { c in
+            var brain = c["brains"]?[key] ?? Self.blank(you: you)["brains"]?["main"] ?? .empty
+            change(&brain)
+            Self.set(&c, "brains", key, brain)
+        }
+    }
+
+    /// The thing with this name, made when there is none.
+    private static func thing(_ b: inout CompanyJSON, _ name: String, _ type: String) -> String {
+        if let known = b["n"]?.fields.pairs.first(where: { $0.value[0]?.text?.lowercased() == name.lowercased() }) { return known.key }
+        let id = "t-\(stamp())-\(b["n"]?.fields.count ?? 0)"
+        if b["kinds"]?[type] == nil { set(&b, "kinds", type, .make([("p", .strings(["Name"])), ("must", .null)])) }
+        set(&b, "n", id, .array([.string(name), .string(type), .string("all"), .array([])]))
+        return id
+    }
+
+    private static func editFacts(_ b: inout CompanyJSON, _ id: String, _ change: (inout [CompanyJSON]) -> Void) {
+        var parts = b["n"]?[id]?.items ?? []
+        guard parts.count > 3 else { return }
+        var facts = parts[3].items
+        change(&facts)
+        parts[3] = .array(facts)
+        set(&b, "n", id, .array(parts))
+    }
+
+    @discardableResult
+    func addThing(_ name: String, type: String, fact: String? = nil) -> String {
+        var id = ""
+        if let fact {
+            addFacts([.init(thing: name, type: type, fact: fact)], from: nil)
+            return brain.things.first { $0.name.lowercased() == name.lowercased() }?.id ?? ""
+        }
+        editBrain { id = Self.thing(&$0, name, type) }
+        return id
+    }
+    func addFact(_ text: String, to thing: String) {
+        editBrain { Self.editFacts(&$0, thing) { $0.append(.array([.string(text), .string("You wrote it")])) } }
+    }
+    /// Changes one fact and keeps what it said before.
+    func editFact(_ row: Int, of thing: String, to text: String) {
+        editBrain { b in
+            var old: CompanyJSON?
+            Self.editFacts(&b, thing) { facts in
+                guard facts.indices.contains(row) else { return }
+                old = facts[row]
+                facts[row] = .array([.string(text), .string("You, just now")])
+            }
+            guard let old else { return }
+            let before = CompanyJSON.array([.string(old[0]?.text ?? ""), .string(old[1]?.text ?? "")])
+            Self.set(&b, "before", thing, .array([before] + (b["before"]?[thing]?.items ?? [])))
+        }
+    }
+    func connect(_ from: String, _ label: String, _ to: String) {
+        let link = CompanyJSON.strings([from, to, label])
+        editBrain { b in
+            let all = b["l"]?.items ?? []
+            if !all.contains(link) { b["l"] = .array(all + [link]) }
+        }
+    }
+    func removeThing(_ id: String) {
+        editBrain { b in
+            Self.set(&b, "n", id, nil)
+            b["l"] = .array((b["l"]?.items ?? []).filter { $0[0]?.text != id && $0[1]?.text != id })
+        }
+    }
+
+    func ask(_ question: String) async throws -> (answer: String, used: [String])? {
+        try await model.answer(question, brain: brain, docs: docs)
+    }
+
+    // MARK: Documents
+
+    func setLeaveOut(_ id: String, _ on: Bool) { edit { Self.set(&$0, "leaveOut", id, .bool(on)) } }
+
+    /// Reads the words of each file here on the phone, takes out what is left out, and keeps the rest.
+    @discardableResult
+    func addDocs(_ urls: [URL]) async -> [String] {
+        reading = true
+        let started = epoch
+        defer { if started == epoch { reading = false } }
+        var added: [String] = []
+        for (index, url) in urls.enumerated() {
+            let name = url.lastPathComponent
+            let text = await Task.detached(priority: .userInitiated) { CompanyFileText.read(url) }.value
+            guard started == epoch else { return added }
+            guard let text else {
+                problem = "\(name) has no words it can read. Try a PDF, Word, text or spreadsheet file."
+                continue
+            }
+            // Read now, so a switch changed while the file was being read still counts.
+            let words = CompanyClean.clean(text, leaveOut: leaveOut)
+            let day = Date().formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
+            let doc = CompanyJSON.make([
+                ("id", .string("d-\(Self.stamp())-\(index)")), ("n", .string(name)), ("s", .string("Added \(day)")), ("from", .string("Your files")),
+                ("b", .array([.array([.string("text"), .string("What it says"), .string(words), .array([])])])),
+            ])
+            edit { c in c["docs"] = .array((c["docs"]?.items ?? []).filter { $0["n"]?.text != name } + [doc]) }
+            added.append(name)
+        }
+        return added
+    }
+    func removeDoc(_ id: String) { edit { $0["docs"] = .array(($0["docs"]?.items ?? []).filter { $0["id"]?.text != id }) } }
+
+    /// Looks for facts in a document. Nothing is saved until you add them.
+    func findFacts(_ id: String) async throws -> [CompanyModel.Found] {
+        guard let doc = docs.first(where: { $0.id == id }) else { return [] }
+        return try await model.learn(from: doc, brain: brain)
+    }
+
+    func addFacts(_ list: [CompanyModel.Found], from docId: String?) {
+        let doc = docs.first { $0.id == docId }
+        var learned: [CompanyJSON] = []
+        editBrain { b in
+            let home = b["home"]?.text ?? "company"
+            for found in list {
+                let id = Self.thing(&b, found.thing, found.type)
+                Self.editFacts(&b, id) { facts in
+                    guard !facts.contains(where: { $0[0]?.text == found.fact }) else { return }
+                    facts.append(.array([.string(found.fact)] + (doc.map { [.string($0.name), .string($0.id), .int(0)] } ?? [.string("You wrote it")])))
+                }
+                let links = b["l"]?.items ?? []
+                if id != home, !links.contains(where: { $0[0]?.text == id || $0[1]?.text == id }) {
+                    b["l"] = .array(links + [.strings([home, id, "has"])])
+                }
+                learned.append(.strings([id, found.fact]))
+            }
+        }
+        guard let doc else { return }
+        edit { c in
+            c["docs"] = .array((c["docs"]?.items ?? []).map { item in
+                guard item["id"]?.text == doc.id, var parts = item["b"]?.items, var first = parts.first?.items, first.count > 3 else { return item }
+                first[3] = .array(first[3].items + learned)
+                parts[0] = .array(first)
+                var item = item
+                item["b"] = .array(parts)
+                return item
+            })
+        }
+    }
+
+    // MARK: Set up
+
+    func setup(_ key: String) -> CompanyJSON? { company["setup"]?[key] }
+    func setSetup(_ pairs: [(String, CompanyJSON)]) {
+        edit { c in for (key, value) in pairs { Self.set(&c, "setup", key, value) } }
+    }
+
+    var business: CompanyCatalog.Business? { catalog.business(setup("biz")?.text ?? "software-company") ?? catalog.biz.first }
+    var ontology: CompanyOntology {
+        if let saved = setup("onto") { return CompanyOntology(saved) }
+        return business.map(catalog.ontology) ?? CompanyOntology(types: [], links: [])
+    }
+    /// Teams (`support`) and bots (`support/Refund Helper`) that are left out.
+    var off: [String] { setup("off")?.texts ?? [] }
+
+    /// A business sets the teams, the ontology and the documents worth adding.
+    func choose(_ business: CompanyCatalog.Business) {
+        setSetup([("biz", .string(business.id)), ("have", .empty), ("apps", .array([])), ("off", .array([])), ("onto", catalog.ontology(of: business).json)])
+    }
+    func flipOff(_ id: String) {
+        let now = off
+        setSetup([("off", .strings(now.contains(id) ? now.filter { $0 != id } : now + [id]))])
+    }
+
+    var isBuilding: Bool { building.contains { $0.state == .waiting || $0.state == .making } }
+
+    /// Create or update: the record first, then each team's bots, one team at a time.
+    /// Goes on when the page is closed.
+    func build() {
+        guard !isBuilding, let business else { return }
+        let typed = (setup("name")?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = typed.isEmpty ? "Your company" : typed
+        let off = off, onto = ontology
+        let teams = catalog.teams(for: business).filter { !off.contains($0.id) }
+        edit { c in
+            c["name"] = .string(title)
+            c["kind"] = .string(business.n)
+            c["made"] = .bool(true)
+            c["joined"] = .strings(teams.map(\.id))
+        }
+        // What the person already taught it stays; new types and relationships are added.
+        editBrain { b in
+            b["name"] = .string(title)
+            var kinds = CompanyJSON.make(onto.types.map { ($0.name, .make([("p", .strings($0.fields.isEmpty ? ["Name"] : $0.fields)), ("must", .null)])) })
+            for (key, value) in b["kinds"]?.fields.pairs ?? [] { kinds[key] = value }
+            b["kinds"] = kinds
+            let known = b["s"]?.items ?? []
+            b["s"] = .array(known + onto.links.map { .strings([$0.from, $0.label, $0.to]) }.filter { !known.contains($0) })
+            let home = b["home"]?.text ?? "company"
+            Self.set(&b, "n", home, .array([.string(title), .string("Company"), .string("all"), b["n"]?[home]?[3] ?? .array([])]))
+        }
+        building = teams.map { Building(id: $0.id, state: .waiting) }
+        run(teams)
+    }
+
+    /// Makes only what is missing.
+    func retryBuild() {
+        guard !isBuilding else { return }
+        let teams = building.filter { if case .failed = $0.state { return true } else { return false } }.compactMap { catalog.team($0.id) }
+        for team in teams { mark(team.id, .waiting) }
+        run(teams)
+    }
+
+    func clearBuild() { if !isBuilding { building = [] } }
+
+    private func run(_ teams: [CompanyCatalog.Team]) {
+        let started = epoch
+        let off = off
+        Task {
+            for team in teams {
+                guard started == epoch else { return }
+                mark(team.id, .making)
+                let leaves = Set(team.bots.map(\.name).filter { off.contains("\(team.id)/\($0)") })
+                do {
+                    try await makeCrew(team, off: leaves)
+                    if started == epoch { mark(team.id, .ready) }
+                } catch {
+                    if started == epoch { mark(team.id, .failed(CompanyProblem.text(error))) }
+                }
+            }
+        }
+    }
+
+    private func mark(_ id: String, _ state: Building.State) {
+        if let index = building.firstIndex(where: { $0.id == id }) { building[index].state = state }
+    }
+
+    /// The web's id stamp: milliseconds in base 36.
+    private static func stamp() -> String { String(Int(Date().timeIntervalSince1970 * 1000), radix: 36) }
+}

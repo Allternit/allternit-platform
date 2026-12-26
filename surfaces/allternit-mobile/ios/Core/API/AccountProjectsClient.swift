@@ -126,6 +126,14 @@ struct AccountProjectsClient: Sendable {
         }
     }
 
+    /// The rows `list` leaves out: the companies Office keeps (Features/Office/Company).
+    /// Any failure throws, a 404 too: "could not be reached" must never read as "there is none".
+    func officeCompanies() async throws -> [AccountProject] {
+        struct Envelope: Decodable { let projects: [AccountProject] }
+        let envelope: Envelope = try await send("GET", "\(Self.route)?kind=bot", Optional<String>.none)
+        return envelope.projects.filter { !$0.isDeleted && $0.isOfficeCompany }
+    }
+
     struct CreateBody: Encodable {
         let id: String?
         let kind: String

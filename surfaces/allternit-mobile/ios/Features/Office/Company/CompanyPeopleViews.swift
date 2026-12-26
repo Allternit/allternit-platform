@@ -1,0 +1,493 @@
+import SwiftUI
+
+// MARK: - People
+
+struct CompanyPeopleView: View {
+    @ObservedObject private var store = CompanyStore.shared
+    @State private var query = ""
+
+    var body: some View {
+        let rows = CompanyChart.rows(store.seats).filter { row in
+            query.isEmpty || "\(row.seat.title) \(row.seat.who) \(row.seat.holder?.name ?? "")".localizedCaseInsensitiveContains(query)
+        }
+        List {
+            Section {
+                CompanyLink(to: .company(.teams), title: "Teams", detail: "\(store.joined.count) in your company") { CompanyIcon(name: "person.3") }
+                CompanyLink(to: .company(.whoSaysYes), title: "Who says yes", detail: "Which questions come to whom") { CompanyIcon(name: "checklist") }
+                CompanyLink(to: .company(.titles), title: "Titles", detail: "Every title a person or a bot can hold") { CompanyIcon(name: "person.text.rectangle") }
+            }
+            CompanyAddPerson()
+            Section("Your people") {
+                ForEach(rows, id: \.seat.id) { CompanySeatRow(seat: $0.seat, depth: query.isEmpty ? $0.depth : 0) }
+                if rows.isEmpty { CompanyNote("Nobody by that name.").companyRow() }
+            }
+        }
+        .companyList("People and teams")
+        .searchable(text: $query, prompt: "Search people and bots")
+    }
+}
+
+struct CompanySeatRow: View {
+    let seat: CompanySeat
+    var depth = 0
+
+    var body: some View {
+        CompanyLink(to: .company(.seat(seat.id)), title: seat.who, detail: seat.holder?.isBot == true ? "\(seat.title), bot" : seat.title) {
+            CompanyFace(holder: seat.holder).padding(.leading, CGFloat(min(depth, 4)) * 16)
+        }
+    }
+}
+
+/// "Priya Shah, CTO" adds a person. It says where they will go before you press Add.
+struct CompanyAddPerson: View {
+    @ObservedObject private var store = CompanyStore.shared
+    @State private var line = ""
+
+    var body: some View {
+        let got = CompanyChart.readLine(line)
+        Section {
+            HStack(spacing: 10) {
+                TextField("Priya Shah, CTO", text: $line)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel("Name and title")
+                    .onSubmit { add(got) }
+                Button("Add") { add(got) }.disabled(got?.title.isEmpty ?? true).buttonStyle(.borderless).font(.body.weight(.semibold))
+            }
+            .frame(minHeight: 36)
+            .companyRow()
+        } header: { Text("Add someone") } footer: { Text(hint(got)) }
+    }
+
+    private func hint(_ got: (name: String, title: String)?) -> String {
+        guard let got else { return "Write a name and a title. It works out the rest." }
+        if got.title.isEmpty { return "\(got.name) and what do they do? Add a comma, then a title." }
+        if store.seats.contains(where: { $0.holder == nil && $0.title.lowercased() == got.title.lowercased() }) { return "\(got.name) takes the empty \(got.title) seat." }
+        return "\(got.name) goes under \(CompanyChart.levelName(got.title)) as \(got.title)."
+    }
+
+    private func add(_ got: (name: String, title: String)?) {
+        guard let got, !got.title.isEmpty else { return }
+        Haptics.light()
+        store.add(person: got.name, title: got.title)
+        line = ""
+    }
+}
+
+struct CompanySeatView: View {
+    let id: String
+    @ObservedObject private var store = CompanyStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var newPerson = ""
+    @State private var isNaming = false
+
+    var body: some View {
+        if let seat = store.seats.first(where: { $0.id == id }) {
+            List { fields(seat) }
+                .companyList(seat.title)
+                .alert("Who holds it?", isPresented: $isNaming) {
+                    TextField("Name", text: $newPerson)
+                    Button("Save") {
+                        let name = newPerson.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !name.isEmpty { store.fill(id, person: name) }
+                        newPerson = ""
+                    }
+                    Button("Cancel", role: .cancel) { newPerson = "" }
+                }
+        } else {
+            FriendlyStateView(style: .empty, icon: "person", title: "This seat is not here any more")
+        }
+    }
+
+    @ViewBuilder private func fields(_ seat: CompanySeat) -> some View {
+        let below = CompanyChart.under(seat.id, in: store.seats)
+        Section {
+            HStack(spacing: 12) {
+                CompanyFace(holder: seat.holder, size: 44)
+                CompanyText(title: seat.who, detail: "\(seat.title), \(CompanyChart.levelName(seat.title))")
+            }
+            .companyRow()
+            CompanyMenuRow(label: "Held by", value: seat.who) {
+                Section("People") {
+                    ForEach(people, id: \.self) { name in Button(name) { store.fill(seat.id, person: name) } }
+                    Button("Someone new") { isNaming = true }
+                }
+                Section("Bots") { ForEach(bots.bots) { bot in Button(bot.botDisplayName) { store.fill(seat.id, bot: bot) } } }
+                if !seat.isYou { Button("Nobody yet") { store.empty(seat.id) } }
+            }
+        }
+        Section {
+            if let holder = seat.holder {
+                CompanyField(label: holder.isBot ? "Bot’s name here" : "Name", value: holder.name) { store.rename(holder, to: $0) }
+            }
+            CompanyField(label: "Title", value: seat.title) { store.setTitle(seat.id, $0); return true }
+            let boss = store.seats.first { $0.id == seat.boss }
+            CompanyMenuRow(label: "Reports to", value: boss?.title ?? "Nobody") {
+                Picker("Reports to", selection: Binding(get: { boss?.id ?? "" }, set: { store.setBoss(seat.id, $0.isEmpty ? nil : $0) })) {
+                    Text("Nobody").tag("")
+                    ForEach(store.seats.filter { $0.id != seat.id && !below.contains($0.id) }) { Text("\($0.title), \($0.who)").tag($0.id) }
+                }
+            }
+        }
+        if seat.holder?.isBot == true {
+            Section { CompanyRuleFields(seat: seat) } header: { Text("What it decides") } footer: { Text("\(seat.rule.text) This is your plan. It is not enforced yet: each bot follows its own settings.") }
+        }
+        let teams = store.joined.compactMap(store.catalog.team).filter { store.overseer($0)?.id == seat.id }
+        if !teams.isEmpty {
+            Section("Teams it oversees") {
+                ForEach(teams) { team in
+                    CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: team.line) { CompanyArt(art: team.art) }
+                }
+            }
+        }
+        if !seat.isYou {
+            Section {
+                Button("Remove this seat", role: .destructive) {
+                    dismiss()
+                    store.removeSeat(seat.id)
+                }
+                .companyRow()
+            } footer: {
+                let team = store.seats.filter { $0.boss == seat.id }.count
+                if team > 0 { Text("\(team == 1 ? "The one under it moves" : "The \(team) under it move") to the seat above.") }
+            }
+        }
+    }
+
+    private var people: [String] {
+        var seen = Set<String>()
+        return store.seats.compactMap { $0.holder }.filter { !$0.isBot && seen.insert($0.name).inserted }.map(\.name)
+    }
+}
+
+/// On its own, up to a limit, or ask first. A plan, and the page around it says so.
+struct CompanyRuleFields: View {
+    let seat: CompanySeat
+    @ObservedObject private var store = CompanyStore.shared
+
+    var body: some View {
+        Picker("Decides", selection: Binding(get: { seat.rule }, set: { Haptics.selection(); store.setRule(seat.id, $0) })) {
+            ForEach(CompanySeat.Rule.allCases) { Text($0.name).tag($0) }
+        }
+        .companyRow()
+        if seat.rule == .limit {
+            Stepper(value: Binding(get: { Int(seat.limit ?? 200) }, set: { store.setLimit(seat.id, $0) }), in: 0...1_000_000, step: 50) {
+                LabeledContent("Limit", value: CompanyRenewal.money(seat.limit ?? 200))
+            }
+            .companyRow()
+        }
+    }
+}
+
+struct CompanyWhoSaysYesView: View {
+    @ObservedObject private var store = CompanyStore.shared
+    var body: some View {
+        let seats = store.seats
+        List {
+            Section { CompanyNote("Who answers what, by your plan. It is not enforced yet: each bot follows its own settings.").companyRow() }
+            ForEach(CompanyChart.questions) { question in
+                let steps = CompanyChart.answers(seats, question)
+                Section(question.label) {
+                    ForEach(steps, id: \.seat.id) { step in
+                        CompanyLink(to: .company(.seat(step.seat.id)), title: "\(step.seat.who), \(step.seat.title)",
+                                    detail: steps.count > 1 ? step.limit.map { "Up to \(CompanyRenewal.money($0))" } ?? "Anything above" : nil) { CompanyFace(holder: step.seat.holder) }
+                    }
+                }
+            }
+        }
+        .companyList("Who says yes")
+    }
+}
+
+struct CompanyTitlesView: View {
+    @ObservedObject private var store = CompanyStore.shared
+    @State private var query = ""
+
+    var body: some View {
+        let held = Dictionary(grouping: store.seats, by: \.title)
+        List {
+            ForEach(CompanyChart.levels, id: \.id) { level in
+                let titles = store.catalog.titles.filter { $0.lv == level.id && (query.isEmpty || "\($0.n) \($0.l)".localizedCaseInsensitiveContains(query)) }
+                if !titles.isEmpty {
+                    Section(level.name) {
+                        ForEach(titles, id: \.self) { title in
+                            if let seat = held[title.n]?.first {
+                                CompanyLink(to: .company(.seat(seat.id)), title: title.n, detail: seat.who) { CompanyFace(holder: seat.holder) }
+                            } else {
+                                HStack {
+                                    CompanyText(title: title.n, detail: [title.l, title.d].filter { !$0.isEmpty }.joined(separator: ". "))
+                                    Spacer(minLength: 8)
+                                    Button("Add") { Haptics.light(); store.addSeat(title: title.n, person: nil) }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("Add an empty \(title.n) seat")
+                                }
+                                .companyRow()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .companyList("Titles")
+        .searchable(text: $query, prompt: "Search titles")
+    }
+}
+
+// MARK: - Teams
+
+struct CompanyTeamsView: View {
+    @ObservedObject private var store = CompanyStore.shared
+    @State private var query = ""
+
+    var body: some View {
+        let joined = Set(store.joined)
+        let teams = store.catalog.teams.filter { query.isEmpty || "\(store.teamName($0)) \($0.line)".localizedCaseInsensitiveContains(query) }
+        List {
+            if query.isEmpty {
+                Section { CompanyLink(to: .company(.handovers), title: "How work moves between teams", detail: "From a lead to a customer, and more") { CompanyIcon(name: "arrow.triangle.swap") } }
+            }
+            section("In your company", teams.filter { joined.contains($0.id) })
+            section("Not added yet", teams.filter { !joined.contains($0.id) })
+        }
+        .companyList("Teams")
+        .searchable(text: $query, prompt: "Search teams")
+    }
+
+    @ViewBuilder private func section(_ title: String, _ teams: [CompanyCatalog.Team]) -> some View {
+        if !teams.isEmpty {
+            Section(title) {
+                ForEach(teams) { team in
+                    CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: team.line) { CompanyArt(art: team.art, size: 36) }
+                }
+            }
+        }
+    }
+}
+
+struct CompanyHandoversView: View {
+    @ObservedObject private var store = CompanyStore.shared
+    var body: some View {
+        List {
+            ForEach(store.catalog.flows) { flow in
+                Section {
+                    ForEach(Array(flow.steps.enumerated()), id: \.offset) { _, step in
+                        if let team = store.catalog.team(step.team) {
+                            CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: step.asks ? "\(step.does). Asks you first" : step.does) { CompanyArt(art: team.art) }
+                        }
+                    }
+                } header: { Text(flow.name) } footer: { Text(flow.line) }
+            }
+        }
+        .companyList("Between teams")
+    }
+}
+
+/// One team in full: its work, rules and bots, and the job form.
+struct CompanyTeamView: View {
+    let id: String
+    @ObservedObject private var store = CompanyStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+    @State private var isGivingJob = false
+
+    var body: some View {
+        if let team = store.catalog.team(id) {
+            page(team)
+        } else {
+            FriendlyStateView(style: .empty, icon: "person.3", title: "This team is not here any more")
+        }
+    }
+
+    private func page(_ team: CompanyCatalog.Team) -> some View {
+        let joined = store.joined.contains(id), crew = joined ? store.bots(of: id) : []
+        return List {
+            header(team, joined: joined, crew: crew)
+            if !crew.isEmpty { board(team, crew) }
+            rules(team)
+            Section("Working here") {
+                if crew.isEmpty {
+                    ForEach(team.bots, id: \.self) { bot in
+                        HStack(spacing: 12) {
+                            CompanyArt(art: bot.art)
+                            CompanyText(title: store.nameOf("bot:\(id)/\(bot.name)", bot.name), detail: "Ready to start")
+                        }
+                        .companyRow()
+                    }
+                } else {
+                    ForEach(crew) { CompanyBotRow(bot: $0) }
+                }
+            }
+            names(team, joined: joined, crew: crew)
+            Section("Jobs it can do") { ForEach(team.jobs, id: \.self) { Text($0.name).companyRow() } }
+            Section("Does without asking") { ForEach(team.alone, id: \.self) { Text($0).companyRow() } }
+            Section("Goes to whoever holds the title") { ForEach(team.you, id: \.self) { Text($0).companyRow() } }
+            if joined {
+                Section {
+                    Button("Remove from company", role: .destructive) { Haptics.light(); store.toggleTeam(id) }.companyRow()
+                } footer: { if !crew.isEmpty { Text("Its bots stay in your account.") } }
+            }
+        }
+        .companyList(store.teamName(team))
+        .sheet(isPresented: $isGivingJob) { CompanyJobSheet(team: team, crew: crew) }
+        .refreshable { await CompanyTodayView.refresh() }
+        .task { await CompanyTodayView.refresh() }
+    }
+
+    private func header(_ team: CompanyCatalog.Team, joined: Bool, crew: [AgentRecord]) -> some View {
+        Section {
+            HStack(spacing: 14) {
+                CompanyArt(art: team.art, size: 56)
+                CompanyText(title: companyLeads(store.leadName(team), crew.isEmpty ? team.bots.count : crew.count - 1), detail: team.goal)
+            }
+            .companyRow()
+            Group {
+                if store.making.contains(id) {
+                    HStack(spacing: 10) { ProgressView(); Text("Making its bots") }
+                } else if !crew.isEmpty {
+                    Button("Give it a job") { isGivingJob = true }.fontWeight(.semibold)
+                } else if joined {
+                    Button("Make its bots") { Haptics.light(); Task { await store.makeTeam(team) } }.fontWeight(.semibold)
+                } else {
+                    Button("Add to company") { Haptics.light(); store.toggleTeam(id) }.fontWeight(.semibold)
+                }
+            }
+            .companyRow()
+        }
+    }
+
+    @ViewBuilder private func board(_ team: CompanyCatalog.Team, _ crew: [AgentRecord]) -> some View {
+        let ids = Set(crew.map(\.id))
+        let work = bots.threads.filter { ids.contains($0.botId) && $0.kind == "task" && !$0.incognito && $0.archived != true }
+            .sorted { $0.lastActivityAt > $1.lastActivityAt }
+        if work.isEmpty {
+            Section("Work") { CompanyNote("No work yet. Give \(store.leadName(team)) a job and it shows up here.").companyRow() }
+        }
+        ForEach(["waiting", "working", "queued", "resolved"], id: \.self) { group in
+            let list = work.filter { $0.group == group || (group == "queued" && $0.group == "idle") }
+            if !list.isEmpty {
+                Section(["waiting": "Needs you", "working": "Working", "queued": "To do"][group] ?? "Done") {
+                    ForEach(list.prefix(group == "resolved" ? 10 : 50)) { thread in
+                        CompanyLink(to: thread.currentSessionId == nil ? .projectThread(thread) : .chat(botId: thread.botId, sessionId: thread.currentSessionId),
+                                    title: thread.displayTitle, detail: line(thread, group)) {
+                            if let bot = bots.bot(thread.botId) { BotAvatarView(bot: bot, size: 28).accessibilityHidden(true) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func line(_ thread: BotThread, _ group: String) -> String {
+        let said = [thread.statusLine, group == "resolved" ? thread.summary : nil].compactMap { $0 }.first { !$0.isEmpty }
+        let now = said ?? (group == "resolved" ? "Finished" : group == "working" ? "Working on it" : group == "waiting" ? "Waiting for you" : "Not started")
+        return "\(bots.bot(thread.botId)?.botDisplayName ?? "A bot"). \(now)"
+    }
+
+    private func rules(_ team: CompanyCatalog.Team) -> some View {
+        let rules = store.rules(team)
+        return Section {
+            ForEach(Array(rules.enumerated()), id: \.offset) { index, rule in
+                CompanyField(label: "Rule", value: rule) { next in
+                    var all = store.rules(team)
+                    guard all.indices.contains(index) else { return true }
+                    all[index] = next
+                    store.setRules(team, all)
+                    return true
+                }
+            }
+            .onDelete { offsets in
+                var all = rules
+                all.remove(atOffsets: offsets)
+                store.setRules(team, all)
+            }
+            CompanyAddLine(label: "Add a rule", placeholder: "Add something to remember") { store.setRules(team, store.rules(team) + [$0]) }
+        } header: { Text("What this team remembers") } footer: { Text("Every bot in the team follows these. Swipe one to forget it.") }
+    }
+
+    private func names(_ team: CompanyCatalog.Team, joined: Bool, crew: [AgentRecord]) -> some View {
+        Section("Names") {
+            CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(id)", $0); return true }
+            CompanyField(label: "Lead’s name", value: store.leadName(team)) { name in
+                if let lead = crew.first(where: { $0.id == store.crew(id)["lead"] }) {
+                    guard !bots.bots.contains(where: { $0.id != lead.id && $0.botDisplayName.lowercased() == name.lowercased() }) else { return false }
+                    Task { await store.renameBot(lead, to: name) }
+                    return true
+                }
+                return store.rename(.init(isBot: true, name: store.nameOf("bot:\(team.ln)", team.ln), isYou: false, art: nil), to: name)
+            }
+            if joined {
+                let over = store.overseer(team)
+                CompanyMenuRow(label: "Who oversees it", value: over?.title ?? "Nobody") {
+                    Picker("Who oversees it", selection: Binding(get: { over?.id ?? "" }, set: { store.setOverseer(id, seat: $0) })) {
+                        ForEach(store.seats) { Text("\($0.title), \($0.who)").tag($0.id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The words stay in the box until the job has started.
+private struct CompanyJobSheet: View {
+    let team: CompanyCatalog.Team
+    let crew: [AgentRecord]
+    @ObservedObject private var store = CompanyStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var botId = ""
+    @State private var text = ""
+    @State private var busy = false
+    @State private var bad: String?
+    @FocusState private var focused: Bool
+
+    private var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Who does it", selection: $botId) {
+                        ForEach(crew) { Text($0.id == store.crew(team.id)["lead"] ? "\($0.botDisplayName), leads the team" : $0.botDisplayName).tag($0.id) }
+                    }
+                    .companyRow()
+                    TextField(team.jobs.first?.name ?? "What needs doing", text: $text, axis: .vertical)
+                        .lineLimit(3...10)
+                        .focused($focused)
+                        .accessibilityLabel("The job")
+                        .companyRow()
+                } footer: {
+                    if let bad { Text(bad).foregroundStyle(Theme.statusError) }
+                }
+            }
+            .companyList("Give it a job")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "Starting" : "Start", action: start).disabled(busy || typed.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(busy)
+        .onAppear {
+            botId = store.crew(team.id)["lead"].flatMap { id in crew.first { $0.id == id }?.id } ?? crew.first?.id ?? ""
+            focused = true
+        }
+    }
+
+    private func start() {
+        guard let bot = crew.first(where: { $0.id == botId }) else { return }
+        (busy, bad) = (true, nil)
+        Task {
+            defer { busy = false }
+            do {
+                try await store.giveJob(typed, to: bot)
+                Haptics.success()
+                dismiss()
+            } catch {
+                Haptics.error()
+                bad = CompanyProblem.text(error)
+            }
+        }
+    }
+}

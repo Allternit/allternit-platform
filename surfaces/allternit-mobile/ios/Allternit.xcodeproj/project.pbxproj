@@ -1284,6 +1284,23 @@
 		C26D4CF9466C7406F9F61E14 /* LocationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EAFA1D84807DB93BEA19C8 /* LocationProvider.swift */; };
 		D7E9213568E3B5C158D6539D /* RemindersProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD8316B7C306574E0B89F07 /* RemindersProvider.swift */; };
 		8700C7B6F4F9B738B291A348 /* MacSwitchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC19A3FA8657CC2DB920C888 /* MacSwitchStore.swift */; };
+		73ACB56004E86A6E8558B115 /* office-company-catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 0C8FB99DC61786B536D99876 /* office-company-catalog.json */; };
+		4A406573FEF84EAFDB8DE274 /* CompanyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A276F5F669B0B7F98150BFE7 /* CompanyViews.swift */; };
+		532079954B3FF39853EB0709 /* CompanyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4A46779337808923A60660 /* CompanyStore.swift */; };
+		1EEEBE23C653010DE4D29D5E /* CompanySetupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B5DE8489926B52C474F8A45 /* CompanySetupViews.swift */; };
+		D790EAE8D2A35D9F0151DC35 /* CompanySeats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D903EA2B803CF31072F2F88 /* CompanySeats.swift */; };
+		88D440805833828F70376C89 /* CompanyRenewalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234577E911C3FB8E3D8A6593 /* CompanyRenewalsView.swift */; };
+		B209E188E9C35D00A3EC6DE9 /* CompanyRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26D3838C2D8D54E2C11C1D5E /* CompanyRecord.swift */; };
+		1058C1726E4070591D5A1507 /* CompanyPeopleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B06E56715D3D5555D0801DF2 /* CompanyPeopleViews.swift */; };
+		82269B942B64498729CD25DF /* CompanyParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 979AB4357B6E4911A3039AB8 /* CompanyParts.swift */; };
+		11DFF98E1057E2515909FF17 /* CompanyJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43EB6B74BAAC465126C27FE1 /* CompanyJSON.swift */; };
+		F2E221518C744AE3180740B5 /* CompanyBrainViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E006B9E49A09CC2BF8A06229 /* CompanyBrainViews.swift */; };
+		4D4B8AA23DCFF3CD67B8B540 /* CompanyBots.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1B1424F1BC6E6920D5628E /* CompanyBots.swift */; };
+		392D5A3C9F9A0DAACB9B478E /* CompanyAI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 291A903863816678A6688FD2 /* CompanyAI.swift */; };
+		FDB5C1726BF503F9FAC7CE6A /* SampleCompany.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6DD28E64B944FBCBE441F3A /* SampleCompany.swift */; };
+		39679F41BE2600E1410F1BBE /* OfficeCompanyRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 620D64C9DACB5B2D36BFB2B8 /* OfficeCompanyRecordTests.swift */; };
+		5083CB9E20B6ABB88D8D5622 /* fixture-packed.txt in Resources */ = {isa = PBXBuildFile; fileRef = D4506BB7D5EE7EB5B68A7D82 /* fixture-packed.txt */; };
+		1F128C96047D0F247D44F9A6 /* fixture-company.json in Resources */ = {isa = PBXBuildFile; fileRef = 2CDE1D1749C22D4DB85B2239 /* fixture-company.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2539,6 +2556,23 @@
 		963F9242ABCAA8C37D9B0A49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		532D3D785F4D4FF26F4791E9 /* AllternitMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AllternitMac.entitlements; sourceTree = "<group>"; };
 		697CB5CFE04816290876567D /* Allternit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Allternit.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0C8FB99DC61786B536D99876 /* office-company-catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "office-company-catalog.json"; sourceTree = "<group>"; };
+		A276F5F669B0B7F98150BFE7 /* CompanyViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyViews.swift; sourceTree = "<group>"; };
+		9E4A46779337808923A60660 /* CompanyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyStore.swift; sourceTree = "<group>"; };
+		3B5DE8489926B52C474F8A45 /* CompanySetupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanySetupViews.swift; sourceTree = "<group>"; };
+		5D903EA2B803CF31072F2F88 /* CompanySeats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanySeats.swift; sourceTree = "<group>"; };
+		234577E911C3FB8E3D8A6593 /* CompanyRenewalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyRenewalsView.swift; sourceTree = "<group>"; };
+		26D3838C2D8D54E2C11C1D5E /* CompanyRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyRecord.swift; sourceTree = "<group>"; };
+		B06E56715D3D5555D0801DF2 /* CompanyPeopleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyPeopleViews.swift; sourceTree = "<group>"; };
+		979AB4357B6E4911A3039AB8 /* CompanyParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyParts.swift; sourceTree = "<group>"; };
+		43EB6B74BAAC465126C27FE1 /* CompanyJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyJSON.swift; sourceTree = "<group>"; };
+		E006B9E49A09CC2BF8A06229 /* CompanyBrainViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyBrainViews.swift; sourceTree = "<group>"; };
+		BC1B1424F1BC6E6920D5628E /* CompanyBots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyBots.swift; sourceTree = "<group>"; };
+		291A903863816678A6688FD2 /* CompanyAI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyAI.swift; sourceTree = "<group>"; };
+		D6DD28E64B944FBCBE441F3A /* SampleCompany.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleCompany.swift; sourceTree = "<group>"; };
+		620D64C9DACB5B2D36BFB2B8 /* OfficeCompanyRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeCompanyRecordTests.swift; sourceTree = "<group>"; };
+		D4506BB7D5EE7EB5B68A7D82 /* fixture-packed.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "fixture-packed.txt"; sourceTree = "<group>"; };
+		2CDE1D1749C22D4DB85B2239 /* fixture-company.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "fixture-company.json"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2666,6 +2700,7 @@
 		046EBF3CAA8ECED2E27827AA /* Fixtures */ = {
 			isa = PBXGroup;
 			children = (
+				811AA60B9D3DADB8C2FBB788 /* OfficeCompany */,
 				BA6E6DDA0802C869CD7EA8E0 /* PickerCatalog */,
 				62E67385740FE3B0E9B37B07 /* SessionStart */,
 			);
@@ -3656,6 +3691,7 @@
 		60650EE2A089756331A8E36C /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				620D64C9DACB5B2D36BFB2B8 /* OfficeCompanyRecordTests.swift */,
 				EB7BF1CF7275E9B4D43A827D /* AccountPairAnswerRoomTests.swift */,
 				48BB72A06AD4E8BB1521A12C /* AccountProjectsTests.swift */,
 				1DF87CE1FA367D8BEDF0C38E /* AccountSwitchTests.swift */,
@@ -4209,6 +4245,7 @@
 		A09E7EB1D746F9609AD702B1 /* Office */ = {
 			isa = PBXGroup;
 			children = (
+				2DB10847222BE2A64364C44E /* Company */,
 				2DE4E63DE8400573B029C358 /* LocalDocumentView.swift */,
 				BD52DC6C0A49D52FAD379FBA /* OfficeArtifactClient.swift */,
 				1932EA8DC5907964F9CC34DD /* OfficeDocumentsView.swift */,
@@ -4346,6 +4383,7 @@
 		B4F56EF5294C836106AEF8DB /* Sample */ = {
 			isa = PBXGroup;
 			children = (
+				D6DD28E64B944FBCBE441F3A /* SampleCompany.swift */,
 				C8E67CA01F113A2DE1283351 /* SampleBotSettings.swift */,
 				95C3DC79ABF3A975A524B4F9 /* SampleConnections.swift */,
 				B0C0DD1C3C60FF988DFCDF96 /* SampleMeetings.swift */,
@@ -4968,6 +5006,35 @@
 			path = AllternitMac;
 			sourceTree = "<group>";
 		};
+		2DB10847222BE2A64364C44E /* Company */ = {
+			isa = PBXGroup;
+			children = (
+				291A903863816678A6688FD2 /* CompanyAI.swift */,
+				BC1B1424F1BC6E6920D5628E /* CompanyBots.swift */,
+				E006B9E49A09CC2BF8A06229 /* CompanyBrainViews.swift */,
+				43EB6B74BAAC465126C27FE1 /* CompanyJSON.swift */,
+				979AB4357B6E4911A3039AB8 /* CompanyParts.swift */,
+				B06E56715D3D5555D0801DF2 /* CompanyPeopleViews.swift */,
+				26D3838C2D8D54E2C11C1D5E /* CompanyRecord.swift */,
+				234577E911C3FB8E3D8A6593 /* CompanyRenewalsView.swift */,
+				5D903EA2B803CF31072F2F88 /* CompanySeats.swift */,
+				3B5DE8489926B52C474F8A45 /* CompanySetupViews.swift */,
+				9E4A46779337808923A60660 /* CompanyStore.swift */,
+				A276F5F669B0B7F98150BFE7 /* CompanyViews.swift */,
+				0C8FB99DC61786B536D99876 /* office-company-catalog.json */,
+			);
+			path = Company;
+			sourceTree = "<group>";
+		};
+		811AA60B9D3DADB8C2FBB788 /* OfficeCompany */ = {
+			isa = PBXGroup;
+			children = (
+				2CDE1D1749C22D4DB85B2239 /* fixture-company.json */,
+				D4506BB7D5EE7EB5B68A7D82 /* fixture-packed.txt */,
+			);
+			path = OfficeCompany;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -5330,6 +5397,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				73ACB56004E86A6E8558B115 /* office-company-catalog.json in Resources */,
 				3B162787D8DA4B4DD15DAD66 /* Allternit Messages Import.shortcut in Resources */,
 				61B97B01B71FA8D83252685A /* Allternit Send Texts.shortcut in Resources */,
 				3EE0E044F4077F8DB8B11647 /* Assets.xcassets in Resources */,
@@ -5402,6 +5470,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1F128C96047D0F247D44F9A6 /* fixture-company.json in Resources */,
+				5083CB9E20B6ABB88D8D5622 /* fixture-packed.txt in Resources */,
 				1AFB0733C745E8E3E2B54306 /* Allternit.storekit in Resources */,
 				CF3DDCF1ECA6987106D2BA7C /* agent-frame-fixtures in Resources */,
 				FDD412BB473F64533100A53B /* fit-vectors.json in Resources */,
@@ -5601,6 +5671,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				39679F41BE2600E1410F1BBE /* OfficeCompanyRecordTests.swift in Sources */,
 				09A9D668A7418083169A1CED /* AccountPairAnswerRoomTests.swift in Sources */,
 				7FA40BA5BDAFC2DF328DAD0D /* AccountProjectsTests.swift in Sources */,
 				5158386BD5118ED2D4A8126E /* AccountSwitchTests.swift in Sources */,
@@ -5688,6 +5759,19 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FDB5C1726BF503F9FAC7CE6A /* SampleCompany.swift in Sources */,
+				392D5A3C9F9A0DAACB9B478E /* CompanyAI.swift in Sources */,
+				4D4B8AA23DCFF3CD67B8B540 /* CompanyBots.swift in Sources */,
+				F2E221518C744AE3180740B5 /* CompanyBrainViews.swift in Sources */,
+				11DFF98E1057E2515909FF17 /* CompanyJSON.swift in Sources */,
+				82269B942B64498729CD25DF /* CompanyParts.swift in Sources */,
+				1058C1726E4070591D5A1507 /* CompanyPeopleViews.swift in Sources */,
+				B209E188E9C35D00A3EC6DE9 /* CompanyRecord.swift in Sources */,
+				88D440805833828F70376C89 /* CompanyRenewalsView.swift in Sources */,
+				D790EAE8D2A35D9F0151DC35 /* CompanySeats.swift in Sources */,
+				1EEEBE23C653010DE4D29D5E /* CompanySetupViews.swift in Sources */,
+				532079954B3FF39853EB0709 /* CompanyStore.swift in Sources */,
+				4A406573FEF84EAFDB8DE274 /* CompanyViews.swift in Sources */,
 				39BC3235B19FDACABE3CA09E /* ACIAddComputerSheet.swift in Sources */,
 				C2434839F06E94F192B828B1 /* ACIAgentClient.swift in Sources */,
 				560BC564951EA02664097BA1 /* ACIAgentReplayView.swift in Sources */,
