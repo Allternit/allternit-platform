@@ -78,6 +78,7 @@ object AppLink : ScreenHost, LinkListener {
             listener = this,
             // Phone Use `bt-android`: Desktop's hid.* commands, sent to the iPhone as Bluetooth keyboard/mouse reports.
             hid = BluetoothRemote.also { it.init(app) }.commands,
+            texts = TextsBridge.also { it.init(app) },
         )
         initialized = true
         // The node lists this phone's Bluetooth link on the iPhone's routes (`bt-android`).
@@ -194,6 +195,7 @@ object AppLink : ScreenHost, LinkListener {
     override fun onControlConnected(connected: Boolean) {
         controlConnected = connected
         Log.i(TAG, "control ${if (connected) "connected" else "disconnected"}")
+        if (connected) TextsBridge.refresh()
         notifyChanged()
     }
 

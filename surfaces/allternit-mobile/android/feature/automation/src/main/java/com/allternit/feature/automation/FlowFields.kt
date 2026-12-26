@@ -142,6 +142,7 @@ private fun KindFields(e: StepEdit, kind: String) {
                 e.state.step(e.id) { x -> x.with("from" to js(from)).let { if (from == "bot_number") it.without("chatId").let { y -> if (y["to"] == null) y.with("to" to js("")) else y } else it } }
             }
             if (s.str("from") == "bot_number") BotField("Which bot", e, "botId")
+            if (s.str("from") == "my_android") Text("On that phone, turn on Messages in Settings, Device Access.", color = c.textSecondary, fontSize = 13.sp)
             if (!s.str("chatId").isNullOrBlank()) {
                 Text("Goes to one chat on your phone.", color = c.textPrimary, fontSize = 15.sp)
                 ActionLink("Use a phone number", "automationStepUseNumber") { e.state.step(e.id) { it.without("chatId").with("to" to js("")) } }
