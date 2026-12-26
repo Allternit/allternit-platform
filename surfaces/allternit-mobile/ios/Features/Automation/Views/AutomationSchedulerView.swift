@@ -1,65 +1,82 @@
 import SwiftUI
-import UIKit
 
-/// One entry on the calendar (RoutineScheduler.tsx `SchedulerItem`).
+/// One entry on the calendar.
 struct SchedulerItem: Identifiable, Equatable {
     let id: String
-    /// The key for its mark (a bot id, or `type|agent` on Automation Tasks).
-    let botId: String
     let title: String
+    /// The app or kind it stands for, drawn on its day and in lists.
+    let mark: AutomationMark
+    /// "Task", "Workflow" or "Goal".
+    let kind: String
     let rule: AutomationRoutineRule
-    let enabled: Bool
-    /// A one-day, all-day item (a goal's target date): shows only on this day, above the hours.
+    /// A one-day item: a goal's due date (all day) or a one-time start (at `rule.at`).
     var on: Date? = nil
+    var allDay = false
     /// Can't be dragged to a new time.
     var locked = false
+    /// Days on which its run finished.
+    var doneDays: Set<Date> = []
 
     func runs(on day: Date) -> Bool {
         if let on { return Calendar.current.isDate(on, inSameDayAs: day) }
         return rule.runs(on: day)
     }
 
+    /// Repeats about daily: a dot on month days, not a tile on every one.
+    var isDaily: Bool {
+        on == nil && rule.repeatKind != .monthly && (rule.repeatKind == .interval || rule.days.count >= 5)
+    }
+
     /// "9:00a", "every 5 min", or "" for all-day items.
     var timeLabel: String {
-        if on != nil { return "" }
+        if allDay { return "" }
         if rule.repeatKind == .interval { return "every \(AutomationRoutineRule.everyLabel(rule.every ?? 60))" }
         return AutomationRoutineRule.fmtClock(rule.at)
     }
 }
 
-/// A port of RoutineScheduler.tsx at phone width (`compact`): Day (default),
-/// Week and Month. Hour grid from 6a to 10p opening at 7a, timed chips in lanes,
-/// frequent items as one repeating band, all-day items above the hours, month
-/// cells with dots and a day list. Tap an empty time to add, tap an item for its
-/// details, press and hold a chip then drag to move it (15-minute steps).
-struct AutomationScheduler: View {
-    enum Mode: String, CaseIterable { case day, week, month }
+/// The desk calendar (allternit-ai src/components/desk-calendar at phone
+/// width): binding rings over a page with two more behind it, Day, Week and
+/// Month through one button, a flip when the month changes. Month shows each
+/// day's app on the day, a check once its run finished, today in a solid
+/// circle and a dot for daily work. Day and Week keep the hour grid: tap an
+/// empty time to add, tap an item to open it, hold and drag to move it
+/// (15-minute steps).
+struct AutomationDeskCalendar: View {
+    enum Mode: String, CaseIterable {
+        case day, week, month
 
-    let items: [SchedulerItem]
-    let avatar: (String, CGFloat) -> AnyView
-    let colorOf: (SchedulerItem) -> Color
-    let hint: String
-    let label: String
-    let onNew: (Date, Int) -> Void
-    let onMove: (String, Int) -> Void
-    /// The details for an item: its id, the day it was picked on, and close.
-    let details: (String, Date, @escaping () -> Void) -> AnyView
+        var next: Mode {
+            let all = Self.allCases
+            return all[((all.firstIndex(of: self) ?? 0) + 1) % all.count]
+        }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var mode: Mode = .day
-    @State private var anchor = Calendar.current.startOfDay(for: Date())
-    @State private var picked: Pick? = nil
-    /// The mode a day was opened from, for the "‹ Month" chip.
-    @State private var backTo: Mode? = nil
-    /// The day cell held down (lifted, listing its runs).
-    @State private var heldDay: Date? = nil
-
-    private struct Pick: Identifiable {
-        let itemId: String
-        let day: Date
-        var id: String { "\(itemId)@\(day.timeIntervalSince1970)" }
+        /// The view it shows now, as the web's mode button draws it.
+        var icon: String {
+            switch self {
+            case .day: return "calendar.day.timeline.left"
+            case .week: return "calendar"
+            case .month: return "square.grid.3x3"
+            }
+        }
     }
 
+    let items: [SchedulerItem]
+    /// The day whose list shows under the month.
+    @Binding var picked: Date
+    @Binding var mode: Mode
+    let onNew: (Date, Int) -> Void
+    let onMove: (String, Int) -> Void
+    let onOpen: (String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @State private var anchor = Calendar.current.startOfDay(for: Date())
+    /// The page's tilt about its rings, in degrees.
+    @State private var tilt = 0.0
+    @State private var turning = false
+
+    private static let ink = Color("TextPrimary")
     private static let h0 = 6
     private static let h1 = 22
 
@@ -94,179 +111,154 @@ struct AutomationScheduler: View {
         }
     }
 
-    private var title: String {
+    /// The page's name, its year in a lighter ink.
+    private var title: (String, String) {
+        let year = anchor.formatted(.dateTime.year())
         switch mode {
         case .day:
-            return anchor.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+            return (anchor.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()), "")
         case .month:
-            return anchor.formatted(.dateTime.month(.wide).year())
+            return (anchor.formatted(.dateTime.month(.wide)), year)
         case .week:
             let list = days
             let f: (Date) -> String = { $0.formatted(.dateTime.month(.abbreviated).day()) }
-            return "\(f(list[0])) – \(f(list[6]))"
+            return ("\(f(list[0])) to \(f(list[6]))", "")
         }
     }
 
-    private var timed: [SchedulerItem] { items.filter { $0.enabled && $0.on == nil } }
-    private var allDay: [SchedulerItem] { items.filter { $0.enabled && $0.on != nil } }
+    private var timed: [SchedulerItem] { items.filter { !$0.allDay } }
+    private var allDay: [SchedulerItem] { items.filter(\.allDay) }
+
+    // MARK: - Turning pages
 
     private func step(_ direction: Int) {
+        let next: Date
         switch mode {
-        case .day: anchor = addDays(anchor, direction)
-        case .week: anchor = addDays(anchor, 7 * direction)
+        case .day: next = addDays(anchor, direction)
+        case .week: next = addDays(anchor, 7 * direction)
         case .month:
-            let c = calendar.dateComponents([.year, .month], from: anchor)
-            let first = calendar.date(from: c) ?? anchor
-            anchor = calendar.date(byAdding: .month, value: direction, to: first) ?? anchor
+            let first = calendar.date(from: calendar.dateComponents([.year, .month], from: anchor)) ?? anchor
+            next = calendar.date(byAdding: .month, value: direction, to: first) ?? anchor
         }
+        go(to: next)
     }
 
-    private func openDay(_ day: Date) {
-        if mode != .day { backTo = mode }
-        anchor = day
-        mode = .day
+    /// Shows `day`, with the pick on it. In a month the pick only follows to today's own month.
+    private func go(to day: Date) {
+        Haptics.light()
+        let change = {
+            anchor = day
+            picked = mode == .month && calendar.isDate(day, equalTo: today, toGranularity: .month) ? today : day
+        }
+        guard !calendar.isDate(day, equalTo: anchor, toGranularity: .month), !reduceMotion, !turning else { return change() }
+        turning = true
+        withAnimation(.timingCurve(0.4, 0, 1, 1, duration: 0.2)) {
+            tilt = 80
+        } completion: {
+            change()
+            tilt = 70
+            withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.3)) { tilt = 0 } completion: { turning = false }
+        }
     }
 
     // MARK: - Body
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            toolbar
-            if mode == .day { dayBar }
-            if mode == .month {
-                monthGrid
-            } else {
-                hourGrid
+            header
+            Group {
+                if mode == .month { monthGrid } else { hourGrid.frame(height: 440) }
             }
-            Text(hint)
-                .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
-                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, 8)
+        .padding(.top, 20)
+        .padding(.bottom, 10)
+        // Only the page turns; the rings hold still.
+        .rotation3DEffect(.degrees(-tilt), axis: (1, 0, 0), anchor: .top, perspective: 0.5)
+        .opacity(tilt == 0 ? 1 : max(0, 1 - tilt / 80))
+        .background { page }
+        .overlay(alignment: .top) { rings }
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .onAppear { anchor = picked }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
-        .sheet(item: $picked) { pick in
-            details(pick.itemId, pick.day, { picked = nil })
-        }
+        .accessibilityLabel("Calendar")
     }
 
-    // MARK: - Toolbar
+    /// The page, and the edges of the two behind it.
+    private var page: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return ZStack {
+            ForEach([6.0, 3.0, 0.0], id: \.self) { drop in
+                shape.fill(Color("BgPanel"))
+                    .overlay(shape.stroke(Color("BorderStrong"), lineWidth: 1))
+                    .padding(.horizontal, drop)
+                    .offset(y: drop)
+            }
+        }
+        .accessibilityHidden(true)
+    }
 
-    private var toolbar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                toolbarButton(icon: "chevron.left", label: "Previous") { step(-1) }
-                Button { anchor = today } label: {
+    private var rings: some View {
+        let edge = scheme == .dark ? Color(white: 0.36) : Color(white: 0.55)
+        let shine = scheme == .dark ? Color(white: 0.66) : Color(white: 0.90)
+        return HStack(spacing: 0) {
+            ForEach(0..<11, id: \.self) { index in
+                if index > 0 { Spacer(minLength: 0) }
+                Capsule()
+                    .fill(LinearGradient(colors: [edge, shine, edge], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 5, height: 20)
+            }
+        }
+        .padding(.horizontal, 20)
+        .offset(y: -10)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            (Text(title.0).foregroundColor(Color("TextPrimary"))
+                + Text(title.1.isEmpty ? "" : " \(title.1)").foregroundColor(Color("TextTertiary")))
+                .font(.system(.callout, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 6)
+                .accessibilityAddTraits(.isHeader)
+            if !calendar.isDate(anchor, equalTo: today, toGranularity: mode == .month ? .month : (mode == .week ? .weekOfYear : .day)) {
+                Button { go(to: today) } label: {
                     Text("Today")
-                        .font(.system(size: 12))
-                        .lineLimit(1)
-                        .fixedSize()
+                        .font(.system(.footnote, weight: .medium))
                         .foregroundColor(Color("TextPrimary"))
+                        .fixedSize()
                         .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color("BgPanel")))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-                        .contentShape(Rectangle().inset(by: -8))
+                        .modifier(DeskButtonLook())
                 }
                 .buttonStyle(.plain)
-                toolbarButton(icon: "chevron.right", label: "Next") { step(1) }
             }
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextPrimary"))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 0) {
-                ForEach(Mode.allCases, id: \.self) { value in
-                    let on = mode == value
-                    Button { backTo = nil; mode = value } label: {
-                        Text(value.rawValue.capitalized)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(on ? Color("BgPanel") : Color.clear)
-                                    .shadow(color: .black.opacity(on ? 0.06 : 0), radius: 2, y: 1)
-                            )
-                            .contentShape(Rectangle().inset(by: -10))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
+            headerButton("chevron.left", "Previous \(mode.rawValue)") { step(-1) }
+            headerButton("chevron.right", "Next \(mode.rawValue)") { step(1) }
+            headerButton(mode.icon, "Show by \(mode.next.rawValue)") {
+                Haptics.light()
+                anchor = picked
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { mode = mode.next }
             }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color("FillNeutral")))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Calendar view")
+            .accessibilityValue(mode.rawValue.capitalized)
+            .accessibilityIdentifier("deskMode")
         }
     }
 
-    private func toolbarButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
+    private func headerButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundColor(Color("TextSecondary"))
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color("BgPanel")))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-                .contentShape(Rectangle().inset(by: -8))
+                .frame(width: 34)
+                .modifier(DeskButtonLook())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-    }
-
-    /// Day mode: a way back to the month or week, and an empty day's "+ New task".
-    @ViewBuilder
-    private var dayBar: some View {
-        let empty = monthDayItems(anchor).isEmpty
-        if backTo != nil || empty {
-            HStack(spacing: 8) {
-                if let back = backTo {
-                    Button {
-                        Haptics.light()
-                        mode = back
-                        backTo = nil
-                    } label: {
-                        Label(back.rawValue.capitalized, systemImage: "chevron.left")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color("TextPrimary"))
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(Capsule().fill(Color("FillNeutral")))
-                            .contentShape(Rectangle().inset(by: -8))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back to \(back.rawValue)")
-                }
-                if empty {
-                    Text("Nothing on \(anchor.formatted(.dateTime.month(.abbreviated).day()))")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Button {
-                        Haptics.light()
-                        onNew(anchor, 9 * 60)
-                    } label: {
-                        Label("New task", systemImage: "plus")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color("TextPrimary"))
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(Capsule().fill(Color("FillNeutral")))
-                            .contentShape(Rectangle().inset(by: -8))
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Spacer(minLength: 0)
-                }
-            }
-        }
     }
 
     // MARK: - Day / Week
@@ -301,10 +293,10 @@ struct AutomationScheduler: View {
                         .frame(height: gridHeight)
                     }
                     .onAppear {
-                        DispatchQueue.main.async { proxy.scrollTo("hour-7", anchor: .top) }
+                        DispatchQueue.main.async { proxy.scrollTo("hour-7", anchor: UnitPoint(x: 0, y: 0.04)) }
                     }
                     .onChange(of: mode) { _, _ in
-                        DispatchQueue.main.async { proxy.scrollTo("hour-7", anchor: .top) }
+                        DispatchQueue.main.async { proxy.scrollTo("hour-7", anchor: UnitPoint(x: 0, y: 0.04)) }
                     }
                 }
             }
@@ -320,10 +312,22 @@ struct AutomationScheduler: View {
             ForEach(list, id: \.self) { day in
                 let isToday = calendar.isDate(day, inSameDayAs: today)
                 let weekday = AutomationRoutineRule.dayShort[calendar.component(.weekday, from: day) - 1]
-                Button { openDay(day) } label: {
-                    Text(verbatim: "\(weekday.prefix(1)) \(calendar.component(.day, from: day))")
-                        .font(.system(size: 11, weight: isToday ? .semibold : .regular))
-                        .foregroundColor(isToday ? Color("AccentPrimary") : Color("TextSecondary"))
+                Button {
+                    Haptics.light()
+                    picked = day
+                    anchor = day
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { mode = .day }
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(weekday.prefix(1)).foregroundColor(Color("TextSecondary"))
+                        Text("\(calendar.component(.day, from: day))")
+                            .fontWeight(isToday ? .semibold : .regular)
+                            .monospacedDigit()
+                            .foregroundColor(isToday ? Color("BgPrimary") : Color("TextPrimary"))
+                            .frame(width: 24, height: 24)
+                            .background { if isToday { Circle().fill(Color("TextPrimary")) } }
+                    }
+                        .font(.system(size: 12))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                         .contentShape(Rectangle().inset(by: -10))
@@ -345,16 +349,18 @@ struct AutomationScheduler: View {
             ForEach(list, id: \.self) { day in
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(all.filter { $0.runs(on: day) }) { item in
-                        Button { picked = Pick(itemId: item.id, day: day) } label: {
+                        Button { onOpen(item.id) } label: {
                             HStack(spacing: 4) {
-                                if mode == .day { avatar(item.botId, 14) }
-                                Text(item.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                                AutomationMarkView(mark: item.mark, size: 14, bare: true)
+                                if mode == .day {
+                                    Text(item.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                                }
                             }
-                            .foregroundColor(SchedulerTint.text(colorOf(item)))
+                            .foregroundColor(Color("TextPrimary"))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .schedulerTint(colorOf(item), percent: 16, radius: 6)
+                            .frame(maxWidth: .infinity, alignment: mode == .day ? .leading : .center)
+                            .schedulerTint(Self.ink, percent: 8, radius: 6)
                             .contentShape(Rectangle().inset(by: -10))
                         }
                         .buttonStyle(.plain)
@@ -439,9 +445,9 @@ struct AutomationScheduler: View {
                 if item.rule.at >= Self.h0 * 60, item.rule.at < Self.h1 * 60 {
                     SchedulerChip(
                         item: item, px: px, narrow: narrow, lane: lanesById[item.id] ?? 0, laneCount: laneCount,
-                        columnWidth: width, hour0: Self.h0, hour1: Self.h1, color: colorOf(item),
-                        avatar: avatar(item.botId, 16),
-                        onOpen: { picked = Pick(itemId: item.id, day: day) },
+                        columnWidth: width, hour0: Self.h0, hour1: Self.h1, color: Self.ink,
+                        avatar: AnyView(AutomationMarkView(mark: item.mark, size: 16, bare: true)),
+                        onOpen: { onOpen(item.id) },
                         onMove: { onMove(item.id, $0) }
                     )
                 }
@@ -455,10 +461,10 @@ struct AutomationScheduler: View {
 
     private func nowLine(top: CGFloat, width: CGFloat) -> some View {
         Rectangle()
-            .fill(Color("AccentPrimary"))
+            .fill(Color("TextPrimary"))
             .frame(width: width, height: 2)
             .overlay(alignment: .leading) {
-                Circle().fill(Color("AccentPrimary")).frame(width: 8, height: 8).offset(x: -4)
+                Circle().fill(Color("TextPrimary")).frame(width: 8, height: 8).offset(x: -4)
             }
             .offset(y: top)
             .zIndex(20)
@@ -467,37 +473,29 @@ struct AutomationScheduler: View {
     }
 
     private func band(_ item: SchedulerItem, day: Date, width: CGFloat, narrow: Bool, laneCount: Int) -> some View {
-        let color = colorOf(item)
+        let color = Self.ink
         let every = item.rule.every ?? 60
         let top = CGFloat(max(item.rule.at, Self.h0 * 60) - Self.h0 * 60) / 60 * px
         let bottom = CGFloat(min((item.rule.until ?? item.rule.at) + 30, Self.h1 * 60) - Self.h0 * 60) / 60 * px
         let height = max(px / 2, bottom - top)
         let bandWidth = narrow ? width * 0.34 - 2 : width / CGFloat(laneCount) - 4
-        let gap = max(4, CGFloat(every) / 60 * px)
         let words = "every \(AutomationRoutineRule.everyLabel(every))"
-        return Button { picked = Pick(itemId: item.id, day: day) } label: {
+        return Button { onOpen(item.id) } label: {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color("BgPanel"))
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.10))
-                Canvas { context, size in
-                    var y = gap - 3
-                    while y < size.height {
-                        context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 3)), with: .color(color.opacity(0.40)))
-                        y += gap
-                    }
-                }
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.06))
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(color.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .strokeBorder(color.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 if !narrow {
                     HStack(alignment: .top, spacing: 4) {
-                        avatar(item.botId, 14)
+                        AutomationMarkView(mark: item.mark, size: 14, bare: true)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(item.title).lineLimit(2)
                             Text(words).opacity(0.75)
                         }
                     }
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(SchedulerTint.text(color))
+                    .foregroundColor(color)
                     .padding(.horizontal, 6)
                     .padding(.top, 4)
                 }
@@ -514,130 +512,101 @@ struct AutomationScheduler: View {
 
     // MARK: - Month
 
-    /// A day's items in month order: all-day first, then by time.
-    private func monthDayItems(_ day: Date) -> [SchedulerItem] {
-        items.filter { $0.enabled && $0.runs(on: day) }.sorted { a, b in
-            if (a.on != nil) != (b.on != nil) { return a.on != nil }
+    private var monthGrid: some View {
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 0), count: 7)
+        return LazyVGrid(columns: columns, spacing: 2) {
+            ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { _, letter in
+                Text(letter)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color("TextSecondary"))
+                    .frame(height: 22)
+                    .accessibilityHidden(true)
+            }
+            ForEach(days, id: \.self) { day in
+                if calendar.isDate(day, equalTo: anchor, toGranularity: .month) {
+                    monthCell(day)
+                } else {
+                    Color.clear.frame(height: 50).accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private func monthCell(_ day: Date) -> some View {
+        let list = Self.items(items, on: day)
+        let marks = list.filter { !$0.isDaily }
+        let isToday = calendar.isDate(day, inSameDayAs: today)
+        let isPicked = calendar.isDate(day, inSameDayAs: picked)
+        // Every tile's run finished on this day.
+        let done = !marks.isEmpty && marks.allSatisfy { $0.doneDays.contains(calendar.startOfDay(for: day)) }
+        let number = "\(calendar.component(.day, from: day))"
+        return Button {
+            Haptics.selection()
+            picked = day
+        } label: {
+            ZStack {
+                if isPicked, !isToday {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral"))
+                }
+                if let mark = marks.first, !isToday {
+                    AutomationMarkView(mark: mark.mark, size: 30, raised: true)
+                        .overlay(alignment: .bottomTrailing) {
+                            HStack(spacing: 1) {
+                                if done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
+                                Text(number).font(.system(size: 11).monospacedDigit())
+                            }
+                            .fixedSize()
+                            .foregroundColor(Color("TextPrimary"))
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(isPicked ? "FillNeutral" : "BgPanel")))
+                            .offset(x: 10, y: 5)
+                        }
+                } else {
+                    Text(number)
+                        .font(.system(size: 15, weight: isToday ? .bold : .regular).monospacedDigit())
+                        .foregroundColor(isToday ? Color("BgPrimary") : Color("TextPrimary"))
+                        .frame(width: 36, height: 36)
+                        .background { if isToday { Circle().fill(Color("TextPrimary")) } }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .overlay(alignment: .bottom) {
+                if list.contains(where: \.isDaily) || (isToday && !marks.isEmpty) {
+                    Circle().fill(Color("TextTertiary")).frame(width: 4, height: 4).padding(.bottom, 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Self.dayLabel(day, list, done: done, today: isToday))
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+    }
+
+    /// A day's items: all-day first, then by time, then by name.
+    static func items(_ items: [SchedulerItem], on day: Date) -> [SchedulerItem] {
+        items.filter { $0.runs(on: day) }.sorted { a, b in
+            if a.allDay != b.allDay { return a.allDay }
             if a.rule.at != b.rule.at { return a.rule.at < b.rule.at }
             return a.title.localizedCompare(b.title) == .orderedAscending
         }
     }
 
-    private var monthGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 7)
-        return ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { _, letter in
-                    Text(letter)
-                        .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
-                        .padding(.horizontal, 4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                ForEach(Array(days.enumerated()), id: \.element) { index, day in
-                    monthCell(day, index: index)
-                }
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
+    private static func dayLabel(_ day: Date, _ list: [SchedulerItem], done: Bool, today: Bool) -> String {
+        let date = day.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        let names = list.isEmpty ? "nothing set" : list.map(\.title).joined(separator: ", ")
+        return "\(today ? "Today, " : "")\(date), \(names)\(done ? ", finished" : "")"
     }
+}
 
-    /// Phone: the cell is too small for chips. A tap opens the day; press and
-    /// hold lifts the cell and lists up to 4 runs, and releasing opens the day.
-    private func monthCell(_ day: Date, index: Int) -> some View {
-        let list = monthDayItems(day)
-        let isToday = calendar.isDate(day, inSameDayAs: today)
-        let inMonth = calendar.component(.month, from: day) == calendar.component(.month, from: anchor)
-        let dateLabel = day.formatted(.dateTime.weekday(.wide).month(.wide).day())
-        let held = heldDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
-        let column = index % 7
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("\(calendar.component(.day, from: day))")
-                .font(.system(size: 12, weight: isToday ? .semibold : .regular).monospacedDigit())
-                .foregroundColor(isToday ? Color("AccentPrimary") : Color("TextSecondary"))
-                .padding(.horizontal, 4)
-            if !list.isEmpty {
-                HStack(spacing: 2) {
-                    ForEach(list.prefix(3)) { item in
-                        Circle().fill(colorOf(item)).frame(width: 8, height: 8)
-                    }
-                    if list.count > 3 {
-                        Text("+\(list.count - 3)")
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundColor(Color("TextTertiary"))
-                    }
-                }
-                .padding(.horizontal, 4)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            }
-        }
-        .padding(4)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(held ? Color("BgPanel") : Color.clear))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isToday ? Color("AccentPrimary") : Color("BorderSubtle"), lineWidth: 1)
-        )
-        .opacity(inMonth ? 1 : 0.5)
-        .scaleEffect(held && !reduceMotion ? 1.03 : 1)
-        .shadow(color: .black.opacity(held ? 0.18 : 0), radius: held ? 8 : 0, y: held ? 4 : 0)
-        .animation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.8), value: held)
-        .overlay(alignment: Alignment(horizontal: column < 3 ? .leading : (column > 3 ? .trailing : .center), vertical: index < 14 ? .bottom : .top)) {
-            if held {
-                heldList(day, list)
-                    .alignmentGuide(index < 14 ? VerticalAlignment.bottom : VerticalAlignment.top) { d in
-                        index < 14 ? d[VerticalAlignment.top] - 6 : d[VerticalAlignment.bottom] + 6
-                    }
-            }
-        }
-        .zIndex(held ? 1 : 0)
-        .contentShape(Rectangle())
-        .onTapGesture { openDay(day) }
-        .onLongPressGesture(minimumDuration: 0.3, maximumDistance: 30, perform: {
-            Haptics.selection()
-            heldDay = day
-        }, onPressingChanged: { pressing in
-            if !pressing, let h = heldDay, calendar.isDate(h, inSameDayAs: day) {
-                heldDay = nil
-                openDay(day)
-            }
-        })
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(list.isEmpty
-            ? "\(dateLabel), nothing scheduled. Open the day"
-            : "\(dateLabel), \(list.count) item\(list.count == 1 ? "" : "s"). Open the day")
-    }
-
-    /// The lifted day's runs: "9:00 · Daily digest · Scheduled", up to 4.
-    private func heldList(_ day: Date, _ list: [SchedulerItem]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color("TextPrimary"))
-            if list.isEmpty {
-                Text("Nothing on \(day.formatted(.dateTime.month(.abbreviated).day()))")
-                    .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
-            }
-            ForEach(list.prefix(4)) { item in
-                Text("\(item.timeLabel.isEmpty ? "All day" : item.timeLabel) · \(item.title) · Scheduled")
-                    .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineLimit(1)
-            }
-            if list.count > 4 {
-                Text("+\(list.count - 4) more").font(.system(size: 10)).foregroundColor(Color("TextTertiary"))
-            }
-        }
-        .padding(10)
-        .frame(width: 220, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-        .fixedSize()
-        .allowsHitTesting(false)
+/// The desk calendar's small buttons: 34 pt high in a 44 pt tap area.
+private struct DeskButtonLook: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(height: 34)
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
+            .contentShape(Rectangle().inset(by: -5))
     }
 }
 
@@ -699,23 +668,24 @@ private struct SchedulerChip: View {
         let inset = max(0, (44 - height) / 2)
 
         HStack(spacing: 4) {
+            avatar.clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            // A week's column holds the icon; its place on the grid is the time.
             if !narrow {
-                avatar.clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                Text(item.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(time)
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .opacity(0.75)
+                    .fixedSize()
             }
-            Text(item.title)
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(time)
-                .font(.system(size: 10.5).monospacedDigit())
-                .opacity(0.75)
-                .fixedSize()
         }
-        .foregroundColor(SchedulerTint.text(color))
+        .foregroundColor(color)
         .padding(.leading, 7)
         .padding(.trailing, 6)
         .frame(width: width, height: height)
-        .schedulerTint(color, percent: 18, radius: 6)
+        .schedulerTint(color, percent: 8, radius: 6)
         .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 3) }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle().inset(by: -inset))

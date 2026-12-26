@@ -1,21 +1,21 @@
 import SwiftUI
 import UIKit
 
-/// Automation Tasks as the web phone draws it (allternit-ai
-/// src/views/tasks/AutomationTasksView.tsx with `phoneChrome`), on the one
-/// phone header standard (batch 2): ☰ and the capsule Search · Filter · View,
-/// the block title, one row of status pills (All, Scheduled, Running, Paused)
-/// with the sliding highlight, a one-line computer row, the list right under,
-/// View cycling List → Grid → Calendar, and the dark New task pill.
+/// Automation Tasks on the phone: ☰ and the capsule Search · Filter · View, the
+/// block title, the clock card, one row of pills (All, Tasks, Workflows,
+/// Templates), then the list, grid, desk calendar or graph.
 ///
-/// Data: goals, routines and loops from allternit-api `/api/v1/automation/*`
-/// (AutomationClient); heartbeats are the scheduler's cron jobs
-/// (`CronJobStore`, the web's listScheduledJobs).
+/// Data: `AutomationItemsStore` (contract format 1). An older computer has no
+/// such routes, so its goals, routines and loops (AutomationClient) are drawn
+/// in the same rows. Heartbeats are the computer's own cron jobs
+/// (`CronJobStore`) on any version.
 struct AutomationTasksPhoneView: View {
     @Binding var isSidebarOpen: Bool
     @EnvironmentObject private var modeStore: AppModeStore
 
     @StateObject private var store = AutomationStore()
+    @StateObject private var items = AutomationItemsStore()
+    @ObservedObject private var relay = RuntimeRelayStore.shared
     @Environment(\.isViewPreview) private var isViewPreview
     @State private var barHidden = false
     @State private var searching = false
@@ -24,23 +24,23 @@ struct AutomationTasksPhoneView: View {
     @State private var afterNewSheet: (() -> Void)? = nil
     @State private var filterOpen = false
     @AppStorage("allternit.automation.layout") private var layoutRaw = AutomationLayout.list.rawValue
-    @State private var statusTab: StatusTab = .all
     @State private var introShowing = false
     @ObservedObject private var cron = CronJobStore.shared
     @ObservedObject private var bots = BotModeStore.shared
     @ObservedObject private var agentHub = AgentHubStore.shared
 
     @State private var activeTab: TaskTab = .all
-    @State private var sortBy: TaskSort = .date
+    @State private var startFilter: StartFilter = .any
+    @State private var sortBy: TaskSort = .added
     @State private var searchQuery = ""
     @State private var loops: [AutomationLoop] = []
     @State private var isLoading = false
     @State private var error: String? = nil
-    /// No computer paired: the lists are empty by design, not failing.
-    @State private var noComputer = false
     @State private var runningTaskId: String? = nil
     @State private var selectedTask: AutomationTaskItem? = nil
-    @State private var selectedRoutine: RoutineSelection? = nil
+    @State private var selectedFlow: AutomationFlowPick? = nil
+    /// A switch just tapped on an older kind of task, until the list is read again.
+    @State private var tapped: [String: Bool] = [:]
     @State private var newTask: NewTask? = nil
     /// The agent whose heartbeats are open on the Agent Heartbeats tab.
     @State private var selectedHeartbeatAgent: String? = nil
@@ -79,55 +79,60 @@ struct AutomationTasksPhoneView: View {
         var template: AutomationStarter? = nil
     }
 
-    private struct RoutineSelection: Identifiable { let id: String }
-
     enum TaskTab: String, CaseIterable {
-        case all, goal, routine, loop, heartbeat, events, templates
+        case all, task, workflow, templates, goal, heartbeat, events
+
+        /// The pill row; the rest sit in the filter menu.
+        static let pills: [TaskTab] = [.all, .task, .workflow, .templates]
 
         var label: String {
             switch self {
             case .all: return "All"
+            case .task: return "Tasks"
+            case .workflow: return "Workflows"
             case .templates: return "Templates"
             case .goal: return "Goals"
-            case .routine: return "Routines"
-            case .loop: return "Loops"
-            case .heartbeat: return "Agent Heartbeats"
-            case .events: return "Events"
+            case .heartbeat: return "Agent heartbeats"
+            case .events: return "Events and webhooks"
             }
         }
 
-        /// Phosphor CalendarCheck / Target / Clock / Repeat / Robot.
         var icon: String {
             switch self {
             case .all: return "calendar.badge.checkmark"
-            case .goal: return "target"
-            case .routine: return "clock"
-            case .loop: return "repeat"
-            case .heartbeat: return "cpu"
-            case .events: return "bolt"
+            case .task: return "checkmark.circle"
+            case .workflow: return "arrow.triangle.branch"
             case .templates: return "square.on.square"
+            case .goal: return "target"
+            case .heartbeat: return "waveform.path.ecg"
+            case .events: return "bolt"
             }
         }
     }
 
-    /// The one pill row (SPEC 4).
-    enum StatusTab: String, CaseIterable {
-        case all, scheduled, running, paused
-        var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    enum StartFilter: String, CaseIterable {
+        case any, time, event, ask
+
+        var label: String {
+            switch self {
+            case .any: return "Any start"
+            case .time: return "On a time"
+            case .event: return "On an event"
+            case .ask: return "When you ask"
+            }
+        }
     }
 
-    /// View cycles List → Grid → Deck → Graph → Calendar.
+    /// One button goes round List, Grid, Calendar, Graph.
     enum AutomationLayout: String, CaseIterable {
-        case list, grid, deck, graph, calendar
+        case list, grid, calendar, graph
         var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-        /// Phosphor List / SquaresFour / CalendarBlank.
         var icon: String {
             switch self {
             case .list: return "list.bullet"
             case .grid: return "square.grid.2x2"
-            case .deck: return "rectangle.stack"
-            case .graph: return "point.3.connected.trianglepath.dotted"
             case .calendar: return "calendar"
+            case .graph: return "point.3.connected.trianglepath.dotted"
             }
         }
         var next: AutomationLayout {
@@ -137,26 +142,20 @@ struct AutomationTasksPhoneView: View {
     }
 
     enum TaskSort: String, CaseIterable {
-        case date, name, type
-        var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    }
-
-    private var layout: AutomationLayout { AutomationLayout(rawValue: layoutRaw) ?? .list }
-
-    /// A task's place under the status pills.
-    private func matches(_ task: AutomationTaskItem, _ tab: StatusTab) -> Bool {
-        let running = runningTaskId == task.id || task.status == "running"
-        switch tab {
-        case .all: return true
-        case .running: return running
-        case .paused: return !task.isActive && !running
-        case .scheduled:
-            let hasSchedule = !(task.schedule ?? "").isEmpty || task.nextRun != nil || task.targetDate != nil
-            return task.isActive && !running && hasSchedule
+        case added, next, name
+        var label: String {
+            switch self {
+            case .added: return "Newest"
+            case .next: return "Next to run"
+            case .name: return "Name"
+            }
         }
     }
 
-    // MARK: - Unified tasks
+    /// "deck" was a layout until 2026-12; it opens the grid.
+    private var layout: AutomationLayout { AutomationLayout(rawValue: layoutRaw) ?? (layoutRaw == "deck" ? .grid : .list) }
+
+    // MARK: - Tasks from the older routes
 
     private var tasks: [AutomationTaskItem] {
         var out: [AutomationTaskItem] = []
@@ -209,34 +208,123 @@ struct AutomationTasksPhoneView: View {
         return out
     }
 
-    private var filteredTasks: [AutomationTaskItem] {
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        // Ties keep their order (goals first), as the web's stable sort does.
-        let rows = tasks
-            .filter { activeTab == .all || $0.type.rawValue == activeTab.rawValue }
-            .filter { matches($0, statusTab) }
-            .filter { query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query) }
-        return rows.enumerated()
-            .sorted { left, right in
-                let a = left.element, b = right.element
-                switch sortBy {
-                case .name:
-                    let order = a.name.localizedCompare(b.name)
-                    return order == .orderedSame ? left.offset < right.offset : order == .orderedAscending
-                case .type:
-                    return a.type.rawValue == b.type.rawValue ? left.offset < right.offset : a.type.rawValue < b.type.rawValue
-                case .date:
-                    let l = a.createdAt ?? .distantPast, r = b.createdAt ?? .distantPast
-                    return l == r ? left.offset < right.offset : l > r
-                }
+    // MARK: - Rows
+
+    private var entries: [AutomationEntry] {
+        let old = Dictionary(tasks.map { ("\($0.type.rawValue):\($0.id)", $0) }, uniquingKeysWith: { $1 })
+        func legacy(_ task: AutomationTaskItem) -> AutomationEntry {
+            var entry = AutomationEntry(task: task, timezone: timezone(of: task), ticks: ticks(of: task))
+            if let on = tapped[entry.id] {
+                entry.enabled = on
+                entry.status = on ? "on" : "off"
             }
-            .map(\.element)
+            return entry
+        }
+        switch items.place {
+        case .oldComputer:
+            return tasks.map(legacy)
+        case .account:
+            return items.definitions.values
+                .sorted { ($0.fields["createdAt"]?.text ?? "") > ($1.fields["createdAt"]?.text ?? "") }
+                .map { AutomationEntry(definition: $0, runs: items.runs(of: $0.id), enabled: items.tappedEnabled[$0.id]) }
+        case .computer:
+            let listed = items.items.map { item -> AutomationEntry in
+                let ref = String(item.id.drop { $0 != ":" }.dropFirst())
+                let task = old[item.id]
+                return AutomationEntry(
+                    item: item, definition: items.definitions[ref], task: task, runs: items.runs(of: ref),
+                    ticks: task.map(ticks(of:)) ?? [], enabled: items.tappedEnabled[ref] ?? tapped[item.id]
+                )
+            }
+            return listed + tasks.filter { $0.type == .heartbeat }.map(legacy)
+        }
     }
 
-    /// The Routines tab's rows, filtered by the search.
-    private var visibleRoutines: [AutomationRoutine] {
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return store.routines.filter { query.isEmpty || $0.name.lowercased().contains(query) }
+    private func timezone(of task: AutomationTaskItem) -> String? {
+        switch task.type {
+        case .routine: return store.routines.first { $0.id == task.id }?.timezone
+        case .heartbeat:
+            if case .cron(_, let zone)? = cron.job(withId: task.id)?.schedule { return zone }
+            return nil
+        default: return nil
+        }
+    }
+
+    private func ticks(of task: AutomationTaskItem) -> [AutomationRunTick] {
+        switch task.type {
+        case .routine: return store.routines.first { $0.id == task.id }?.recentRuns ?? []
+        case .loop: return loops.first { $0.id == task.id }?.recentRuns ?? []
+        default: return []
+        }
+    }
+
+    private var query: String { searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    private var shownEntries: [AutomationEntry] {
+        let query = self.query
+        let rows = entries.filter { entry in
+            switch activeTab {
+            case .task: if entry.isGoal || entry.kind == "workflow" { return false }
+            case .workflow: if entry.kind != "workflow" { return false }
+            case .goal: if !entry.isGoal { return false }
+            case .heartbeat: if entry.source != "heartbeat" { return false }
+            default: break
+            }
+            if startFilter != .any, entry.start?.kind != startFilter.rawValue { return false }
+            return query.isEmpty || entry.name.lowercased().contains(query) || entry.startWords.lowercased().contains(query)
+        }
+        switch sortBy {
+        case .added: return rows
+        case .name: return rows.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        case .next:
+            return rows.sorted { a, b in
+                (a.enabled ? a.nextRun ?? a.dueDay : nil) ?? .distantFuture < (b.enabled ? b.nextRun ?? b.dueDay : nil) ?? .distantFuture
+            }
+        }
+    }
+
+    /// The name of the computer a task runs on; nil while none is chosen.
+    private func computer(_ entry: AutomationEntry) -> String? {
+        entry.runsOn.flatMap { id in relay.devices.first { $0.id == id }?.displayName }
+    }
+
+    private func task(of entry: AutomationEntry) -> AutomationTaskItem? {
+        tasks.first { "\($0.type.rawValue):\($0.id)" == entry.id }
+    }
+
+    private func open(_ entry: AutomationEntry) {
+        Haptics.light()
+        if entry.isFlow {
+            // A run that needs the person opens on that run.
+            selectedFlow = AutomationFlowPick(flowId: entry.refId, runId: entry.needsYou ? entry.activeRun?.id : nil)
+        } else if let task = task(of: entry) {
+            selectedTask = task
+        } else {
+            error = "Couldn't open \(entry.name). Pull down to load it again."
+        }
+    }
+
+    private func setEnabled(_ entry: AutomationEntry, _ on: Bool) {
+        Haptics.light()
+        Task {
+            if entry.isFlow { return await items.setEnabled(entry.refId, on) }
+            guard let task = task(of: entry) else { return }
+            tapped[entry.id] = on
+            await setActive(task, on)
+            tapped[entry.id] = nil
+        }
+    }
+
+    private func move(_ entry: AutomationEntry, to rule: AutomationRoutineRule) {
+        let cron = entry.cron(for: rule)
+        Task {
+            if entry.isFlow {
+                await items.move(entry.refId, cron: cron, timezone: entry.start?.schedule?.timezone ?? TimeZone.current.identifier)
+            } else if let task = task(of: entry) {
+                await move(task, cron: cron)
+                await items.load()
+            }
+        }
     }
 
     private func goalName(_ id: String?) -> String? {
@@ -275,33 +363,15 @@ struct AutomationTasksPhoneView: View {
                     hero: { AutomationIntroHero() }
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
-                        // B-H: the hero sits at the top; the list and its own templates stay below.
-                        if activeTab != .templates, activeTab != .events, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            AutomateTaskHero(
-                                onCreate: { text in
-                                    newTask = NewTask(kind: .routine, template: AutomationStarter(id: "typed", name: text, summary: "", icon: "clock", prompt: text))
-                                },
-                                onTemplate: { id in
-                                    if let starter = AutomationStarter.all.first(where: { $0.id == id }) {
-                                        newTask = NewTask(kind: starter.kind, template: starter)
-                                    } else {
-                                        newTask = NewTask(kind: .routine)
-                                    }
-                                }
-                            )
-                            .padding(.bottom, 8)
+                        if activeTab != .templates, activeTab != .events, query.isEmpty {
+                            AutomateTaskHero(onCreate: { text in
+                                newTask = NewTask(kind: .routine, template: AutomationStarter(id: "typed", name: text, summary: "", icon: "clock", prompt: text))
+                            })
                         }
-                        if activeTab != .templates, activeTab != .events { statusPills }
-                        if noComputer { computerLine }
-                        if let error { errorBanner(error) }
-                        if let actionError = store.actionError { errorBanner(actionError) }
+                        kindPills
+                        placeLine
+                        if let message = error ?? store.actionError ?? items.notice { errorBanner(message) }
                         mainContent
-                        // Web: the same panel shows under the list while search is empty.
-                        if activeTab != .templates, activeTab != .events, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("Start from a template").font(.system(size: 13))
-                                .foregroundColor(Color("TextSecondary")).padding(.top, 14)
-                            templatesList
-                        }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -317,7 +387,7 @@ struct AutomationTasksPhoneView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         // The capsule: Search, Filter (its menu is the overlay
-                        // below and drops from the capsule), then View (List → Grid → Deck → Graph → Calendar).
+                        // below and drops from the capsule), then View.
                         HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
@@ -351,9 +421,15 @@ struct AutomationTasksPhoneView: View {
                 .allowsHitTesting(!introShowing)
             if !(searching || !searchQuery.isEmpty) {
                 PhoneFilterMenu(open: $filterOpen, dot: filtersOn, accessibilityLabelText: "Filter automation tasks", inHeader: true) {
-                    PhoneFilterGroupTitle(title: "Type")
-                    ForEach(TaskTab.allCases, id: \.self) { tab in
-                        PhoneFilterRow(title: tab.label, icon: tab.icon, selected: activeTab == tab) { activeTab = tab }
+                    PhoneFilterGroupTitle(title: "Starts")
+                    ForEach(StartFilter.allCases, id: \.self) { start in
+                        PhoneFilterRow(title: start.label, selected: startFilter == start) { startFilter = start }
+                    }
+                    PhoneFilterGroupTitle(title: "Show only")
+                    ForEach([TaskTab.goal, .heartbeat, .events], id: \.self) { tab in
+                        PhoneFilterRow(title: tab.label, icon: tab.icon, selected: activeTab == tab) {
+                            activeTab = activeTab == tab ? .all : tab
+                        }
                     }
                     PhoneFilterGroupTitle(title: "Sort by")
                     ForEach(TaskSort.allCases, id: \.self) { sort in
@@ -400,8 +476,9 @@ struct AutomationTasksPhoneView: View {
                 edit: editContext(for: task)
             )
         }
-        .sheet(item: $selectedRoutine) { picked in
-            AutomationRoutineDetailsSheet(routineId: picked.id, store: store, onClose: { selectedRoutine = nil })
+        .sheet(item: $selectedFlow) { pick in
+            let entry = entries.first { $0.isFlow && $0.refId == pick.flowId }
+            AutomationFlowSheet(store: items, pick: pick, entry: entry, computer: entry.flatMap(computer))
         }
         .task {
             // An ACI home live preview leaves the drawer's pending tab for the real screen.
@@ -409,38 +486,63 @@ struct AutomationTasksPhoneView: View {
             // The drawer's quick scheduled task lands here on heartbeats.
             switch modeStore.automationKind {
             case .cron: activeTab = .heartbeat
-            case .routines: activeTab = .routine
-            case .loops: activeTab = .loop
+            case .routines, .loops: activeTab = .task
             case .overview: break
             }
             modeStore.automationKind = .overview
             await loadAll()
+            #if DEBUG
+            if let open = launchArgumentValue("automation-open")?.split(separator: "/").map(String.init), let flow = open.first {
+                selectedFlow = AutomationFlowPick(flowId: flow, runId: open.count > 1 ? open[1] : nil)
+            }
+            #endif
+            await items.follow()
+        }
+        // A computer that connects or drops changes where the list comes from.
+        .onChange(of: relay.availability) { old, new in
+            guard old != new, old != .unknown, !isViewPreview else { return }
+            Task { await loadAll() }
         }
     }
 
     // MARK: - Chrome
 
     /// `filtersOn`: the filter button's dot.
-    private var filtersOn: Bool { activeTab != .all || sortBy != .date }
+    private var filtersOn: Bool { !TaskTab.pills.contains(activeTab) || startFilter != .any || sortBy != .added }
 
-    /// ONE row of status pills with the sliding highlight (Artifacts').
-    private var statusPills: some View {
+    private var kindPills: some View {
         FilterPills(
-            items: StatusTab.allCases.map {
-                .init(id: $0, title: $0.label, accessibilityID: "automationStatus\($0.rawValue)")
-            },
-            selection: $statusTab
+            items: TaskTab.pills.map { .init(id: $0, title: $0.label, accessibilityID: "automationTab\($0.rawValue)") },
+            selection: $activeTab
         )
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Task status")
+        .accessibilityLabel("Show")
         .padding(.horizontal, -14)
     }
 
-    /// "N tasks need a computer · Connect": one line, Connect opens the flow.
-    private var computerLine: some View {
-        let n = tasks.count
-        let text = n == 0 ? "Tasks need a computer" : (n == 1 ? "1 task needs a computer" : "\(n) tasks need a computer")
-        return NeedsComputerLine(text: text, style: .line)
+    /// One line when no computer, or an older one, is behind the list.
+    @ViewBuilder
+    private var placeLine: some View {
+        switch (items.phase, items.place) {
+        case (.ready, .account):
+            NeedsComputerLine(text: "No computer connected. You can set things up now. They start when one connects.", style: .card)
+        case (.ready, .oldComputer):
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "arrow.down.circle").accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(FlowFailure.updateComputer).fontWeight(.medium).foregroundColor(Color("TextPrimary"))
+                    Text("Workflows need the newer version. What you have now keeps running.").foregroundColor(Color("TextSecondary"))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .font(.system(.footnote))
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral")))
+            .accessibilityElement(children: .combine)
+        default:
+            EmptyView()
+        }
     }
 
     private func newOption(_ title: String, icon: String, pick: @escaping () -> Void) -> some View {
@@ -469,6 +571,7 @@ struct AutomationTasksPhoneView: View {
             Button("Dismiss") {
                 error = nil
                 store.actionError = nil
+                items.notice = nil
             }
             .font(.system(size: 12))
         }
@@ -482,17 +585,6 @@ struct AutomationTasksPhoneView: View {
     }
 
     // MARK: - Main content
-
-    private var actions: AutomationTaskActions {
-        AutomationTaskActions(
-            runNow: { task in Task { await runNow(task) } },
-            setActive: { task, active in Task { await setActive(task, active) } },
-            delete: { task in Task { await delete(task) } },
-            new: { cron, day in newTask = NewTask(kind: activeKind ?? .routine, cron: cron, targetDate: Self.ymd(day)) },
-            move: { task, cron in Task { await move(task, cron: cron) } },
-            edit: { task in editContext(for: task) }
-        )
-    }
 
     /// What the task's Edit form starts from, read from its full record.
     private func editContext(for task: AutomationTaskItem) -> AutomationTaskEditContext? {
@@ -510,14 +602,14 @@ struct AutomationTasksPhoneView: View {
 
     /// Heartbeats no listed agent runs: the default model's, a bot's own chat
     /// jobs, or a deleted agent's. The agent list can't reach these.
-    private var unassignedHeartbeats: [AutomationTaskItem] {
-        filteredTasks.filter { task in
-            guard let id = task.agentId, !id.isEmpty else { return true }
+    private var unassignedHeartbeats: [AutomationEntry] {
+        shownEntries.filter { entry in
+            guard let id = entry.botIds.first else { return true }
             return agentHub.agent(withId: id) == nil
         }
     }
 
-    /// The tab's kind; nil on All, which mixes them.
+    /// The kind New task starts on: goals and heartbeats have their own.
     private var activeKind: AutomationTaskItem.Kind? { AutomationTaskItem.Kind(rawValue: activeTab.rawValue) }
 
     private static func ymd(_ day: Date) -> String {
@@ -525,58 +617,14 @@ struct AutomationTasksPhoneView: View {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// Routines that can run: a bot runs it, or it posts into a chat
-    /// (`config.delivery.sessionId`). One with neither isn't on the graph or calendar.
-    private var scheduledRoutines: [AutomationRoutine] {
-        visibleRoutines
-            .filter(\.hasRunner)
-            .sorted { a, b in
-                let (botA, botB) = (a.agentId ?? "", b.agentId ?? "")
-                return botA != botB ? botA < botB : a.createdAt < b.createdAt
-            }
-    }
-
-    /// Which view each tab shows: mainContent in AutomationTasksView.tsx with
-    /// `routineViews` on, so the view switch applies to every tab.
     @ViewBuilder
     private var mainContent: some View {
         switch (layout, activeTab) {
         case (_, .templates):
             templatesList
         case (_, .events):
-            // Every layout shows the Events tab as rows; grid as cards. Graph, calendar and deck have no event view.
+            // Every layout shows events as rows; grid as cards.
             eventsContent
-        case (.graph, .routine):
-            AutomationRoutinesGraph(
-                routines: scheduledRoutines,
-                isLoaded: !isLoading,
-                selectedId: selectedRoutine?.id,
-                onSelect: { selectedRoutine = RoutineSelection(id: $0.id) },
-                onRunNow: { routine in Task { await runRoutineNow(routine) } },
-                onNew: { newTask = NewTask(kind: .routine) }
-            )
-        case (.calendar, .routine):
-            AutomationRoutinesCalendar(
-                routines: scheduledRoutines,
-                store: store,
-                onNew: { cron, day in newTask = NewTask(kind: .routine, cron: cron, targetDate: Self.ymd(day)) }
-            )
-        case (.graph, _):
-            AutomationTasksGraph(
-                tasks: filteredTasks,
-                allTasks: tasks,
-                kind: activeKind,
-                isLoaded: !isLoading || !tasks.isEmpty,
-                runningId: runningTaskId,
-                onOpen: { selectedTask = $0 },
-                onRunNow: { task in Task { await runNow(task) } }
-            )
-        case (.calendar, _):
-            AutomationTasksCalendar(tasks: filteredTasks, kind: activeKind, runningId: runningTaskId, actions: actions)
-        case (.grid, _):
-            VStack(alignment: .leading, spacing: 20) { taskGrid; eventsAfterTasks }
-        case (.deck, _):
-            taskDeck
         case (.list, .heartbeat):
             if let id = selectedHeartbeatAgent, let agent = agentHub.agent(withId: id) {
                 HeartbeatSchedulerView(agent: agent, onClose: { selectedHeartbeatAgent = nil })
@@ -585,26 +633,98 @@ struct AutomationTasksPhoneView: View {
                     HeartbeatAgentPicker(query: searchQuery, onPick: { selectedHeartbeatAgent = $0.id })
                     let unassigned = unassignedHeartbeats
                     if !unassigned.isEmpty {
-                        Text("Not assigned to an agent")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
-                        LazyVStack(spacing: 20) {
-                            ForEach(unassigned, id: \.key) { task in
-                                AutomationTaskCard(
-                                    task: task,
-                                    isRunning: runningTaskId == task.id,
-                                    onOpen: { selectedTask = task },
-                                    onRunNow: { Task { await runNow(task) } }
-                                )
-                            }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Not assigned to an agent")
+                                .font(.system(.footnote, weight: .medium))
+                                .foregroundColor(Color("TextSecondary"))
+                            rows(unassigned)
                         }
                     }
                 }
             }
-        case (.list, .routine):
-            routineList
-        case (.list, _):
-            VStack(alignment: .leading, spacing: 20) { taskCards; eventsAfterTasks }
+        default:
+            let shown = shownEntries
+            if shown.isEmpty, !(items.phase == .ready && layout == .calendar && query.isEmpty) {
+                nothingToShow
+                eventsAfterTasks
+            } else {
+                switch layout {
+                case .list:
+                    VStack(alignment: .leading, spacing: 20) { rows(shown); eventsAfterTasks }
+                case .grid:
+                    VStack(alignment: .leading, spacing: 20) { grid(shown); eventsAfterTasks }
+                case .calendar:
+                    AutomationEntriesCalendar(
+                        entries: shown,
+                        onNew: { day, minute in
+                            newTask = NewTask(kind: activeKind ?? .routine, cron: AutomationRoutineRule.forSlot(day: day, at: minute).cron,
+                                              targetDate: Self.ymd(day))
+                        },
+                        onMove: move(_:to:),
+                        onOpen: open,
+                        row: row
+                    )
+                case .graph:
+                    AutomationEntryGraph(entries: shown, onOpen: open)
+                }
+            }
+        }
+    }
+
+    private func row(_ entry: AutomationEntry) -> some View {
+        AutomationEntryRow(entry: entry, computer: computer(entry), isBusy: items.busy.contains(entry.refId),
+                           onOpen: { open(entry) }, onToggle: { setEnabled(entry, $0) })
+    }
+
+    private func rows(_ list: [AutomationEntry]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { Divider().background(Color("BorderSubtle")) }
+                row(entry)
+            }
+        }
+    }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func grid(_ list: [AutomationEntry]) -> some View {
+        // Two columns can't hold the largest text sizes.
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
+        return LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(list) { entry in
+                AutomationEntryCard(entry: entry, isBusy: items.busy.contains(entry.refId),
+                                    onOpen: { open(entry) }, onToggle: { setEnabled(entry, $0) })
+            }
+        }
+    }
+
+    /// Loading, signed out, failed, or nothing there.
+    @ViewBuilder
+    private var nothingToShow: some View {
+        switch items.phase {
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading your tasks…")
+            }
+            .font(.system(.footnote))
+            .foregroundColor(Color("TextTertiary"))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+        case .signedOut:
+            SettingsSignedOutView(message: "Sign in to see your tasks and workflows.")
+        case .failed(let message):
+            FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load your tasks",
+                              message: message, actionTitle: "Try again", action: { Task { await loadAll() } })
+        case .ready:
+            if !query.isEmpty {
+                emptyState(title: "No tasks match your search", message: "Try another word.")
+            } else if activeTab == .all, startFilter == .any {
+                // Events under it already say something is set up.
+                if eventRows.isEmpty { emptyState(title: "No tasks yet", message: "Say what should happen, or tap New task.") }
+            } else {
+                emptyState(title: startFilter == .any ? "No \(activeTab.label.lowercased()) yet" : "Nothing here", message: startFilter == .any ? "Tap New task to add one." : "Nothing starts this way yet.")
+            }
         }
     }
 
@@ -620,7 +740,7 @@ struct AutomationTasksPhoneView: View {
     /// All tab, list and grid: the web merges events after the tasks.
     @ViewBuilder
     private var eventsAfterTasks: some View {
-        if activeTab == .all, statusTab == .all, !eventRows.isEmpty {
+        if activeTab == .all, startFilter == .any, !eventRows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("When something happens")
                     .font(.system(size: 13, weight: .semibold))
@@ -716,131 +836,6 @@ struct AutomationTasksPhoneView: View {
         }
     }
 
-    /// Routines as run rows; routines nothing can run (no bot and no chat
-    /// to post into) keep their card.
-    private var routineList: some View {
-        let shownIds = Set(filteredTasks.map(\.id))
-        let rows = visibleRoutines.filter { $0.hasRunner && shownIds.contains($0.id) }
-        let runnable = Set(rows.map(\.id))
-        let needBot = filteredTasks.filter { ($0.agentId ?? "").isEmpty && !runnable.contains($0.id) }
-        return VStack(spacing: 24) {
-            VStack(spacing: 0) {
-                if rows.isEmpty {
-                    emptyState(
-                        title: searchQuery.isEmpty ? "No routines yet" : "No routines match your search",
-                        message: "Tap 'New task' to add a routine."
-                    )
-                    .padding(.vertical, 40)
-                } else {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, routine in
-                        if index > 0 { Divider().background(Color("BorderSubtle")) }
-                        RoutineRunRowView(routine: routine, store: store)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 10)
-                    }
-                }
-            }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
-            if !needBot.isEmpty {
-                LazyVStack(spacing: 20) {
-                    ForEach(needBot, id: \.key) { task in
-                        AutomationTaskCard(
-                            task: task,
-                            isRunning: runningTaskId == task.id,
-                            onOpen: { selectedTask = task },
-                            onRunNow: { Task { await runNow(task) } }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var taskCards: some View {
-        let shown = filteredTasks
-        if !shown.isEmpty {
-            LazyVStack(spacing: 20) {
-                ForEach(shown, id: \.key) { task in
-                    AutomationTaskCard(
-                        task: task,
-                        isRunning: runningTaskId == task.id,
-                        onOpen: { selectedTask = task },
-                        onRunNow: { Task { await runNow(task) } }
-                    )
-                }
-            }
-        } else if isLoading {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Loading automation tasks…")
-            }
-            .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
-        } else if !(activeTab == .all && statusTab == .all && !eventRows.isEmpty) {
-            // On All, event rows follow under "When something happens"; an empty-tasks box above them reads as "nothing set up".
-            emptyState(
-                title: searchQuery.isEmpty ? "No automation tasks yet" : "No tasks match your search",
-                message: searchQuery.isEmpty
-                    ? "Tap New task to set up your first Goal, Routine or Loop."
-                    : "Try another search or type."
-            )
-        }
-    }
-
-    /// Grid: two columns of the same cards.
-    @ViewBuilder
-    private var taskGrid: some View {
-        let shown = filteredTasks
-        if shown.isEmpty {
-            taskCards
-        } else {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
-                ForEach(shown, id: \.key) { task in
-                    AutomationTaskCard(
-                        task: task,
-                        isRunning: runningTaskId == task.id,
-                        onOpen: { selectedTask = task },
-                        onRunNow: { Task { await runNow(task) } }
-                    )
-                }
-            }
-        }
-    }
-
-    /// Deck: paged cards, one task each (320 × 384 at 402pt).
-    @ViewBuilder
-    private var taskDeck: some View {
-        let shown = filteredTasks
-        if shown.isEmpty {
-            taskCards
-        } else {
-            let width = min(UIScreen.main.bounds.width - 64, 320)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(shown, id: \.key) { task in
-                        AutomationDeckCard(
-                            task: task,
-                            isRunning: runningTaskId == task.id || task.status == "running",
-                            onOpen: { selectedTask = task },
-                            onRunNow: { Task { await runNow(task) } },
-                            onToggle: { active in Task { await setActive(task, active) } }
-                        )
-                        .frame(width: width, height: (width * 1.2).rounded())
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.horizontal, 16)
-            }
-            .scrollTargetBehavior(.viewAligned)
-            .padding(.horizontal, -16)
-        }
-    }
-
     private func emptyState(title: String, message: String) -> some View {
         EmptyBox(title: title, line: message, art: .calendar)
     }
@@ -850,23 +845,24 @@ struct AutomationTasksPhoneView: View {
     private func loadAll() async {
         isLoading = true
         defer { isLoading = false }
-        await store.load()
+        await items.load()
         #if DEBUG
         if previewEvents == nil { await eventsStore.loadOverview() }
         #else
         await eventsStore.loadOverview()
         #endif
         eventsHub.fetchAgentsIfNeeded()
+        // The rest lives on the computer.
+        guard items.place != .account, items.phase == .ready else { return }
+        await store.load()
         await cron.refresh()
-        var failures: [String] = store.loadError.map { [$0] } ?? []
+        var failed = store.loadError != nil || store.goalsError != nil
         do {
             loops = try await AutomationClient.shared.listLoops()
         } catch {
-            failures.append(error.localizedDescription)
+            failed = true
         }
-        // No computer is not a failure: one neutral line, like Projects.
-        noComputer = !failures.isEmpty && failures.allSatisfy { ProjectsLibraryStore.isNoComputerMessage($0) }
-        error = failures.isEmpty || noComputer ? nil : "Failed to load automation tasks"
+        if failed { error = "Couldn't load some of your tasks. Pull down to try again." }
     }
 
     /// The run happens on the server; pick up its result shortly.
@@ -877,11 +873,6 @@ struct AutomationTasksPhoneView: View {
                 await loadAll()
             }
         }
-    }
-
-    private func runRoutineNow(_ routine: AutomationRoutine) async {
-        await store.runNow(routine)
-        refreshAfterRun()
     }
 
     /// A dragged task's new cron, through the same update route as the web's save.
@@ -977,8 +968,7 @@ struct AutomationTaskItem: Identifiable, Hashable {
         var label: String {
             switch self {
             case .goal: return "Goal"
-            case .routine: return "Routine"
-            case .loop: return "Loop"
+            case .routine, .loop: return "Task"
             case .heartbeat: return "Heartbeat"
             }
         }
@@ -990,16 +980,6 @@ struct AutomationTaskItem: Identifiable, Hashable {
             case .routine: return "clock"
             case .loop: return "repeat"
             case .heartbeat: return "waveform.path.ecg"
-            }
-        }
-
-        /// The badge's words (text-*-600); its fill and edge use `scheduleColor` (*-500).
-        var tint: Color {
-            switch self {
-            case .goal: return Color(hex: "#2563EB")
-            case .routine: return Color(hex: "#059669")
-            case .loop: return Color(hex: "#9333EA")
-            case .heartbeat: return Color(hex: "#D97706")
             }
         }
     }
@@ -1044,112 +1024,6 @@ struct AutomationTaskItem: Identifiable, Hashable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.date(from: raw)
-    }
-}
-
-// MARK: - Card
-
-/// TaskCard: type badge + frequency, Active/Paused + Run now, name,
-/// description, and a footer with the executor (or progress) and schedule.
-struct AutomationTaskCard: View {
-    let task: AutomationTaskItem
-    let isRunning: Bool
-    let onOpen: () -> Void
-    let onRunNow: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(task.type.label.uppercased())
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(0.5)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundColor(task.type.tint)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(task.type.scheduleColor.opacity(0.1)))
-                            .overlay(Capsule().stroke(task.type.scheduleColor.opacity(0.2), lineWidth: 1))
-                        if task.type != .goal {
-                            Text(task.frequency)
-                                .font(.system(size: 11))
-                                .foregroundColor(Color("TextTertiary"))
-                                .lineLimit(1)
-                                .layoutPriority(-1)
-                        }
-                    }
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Text(task.isActive ? "Active" : "Paused")
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(task.isActive ? Color(hex: "#10B981").opacity(0.1) : Color(hex: "#71717A").opacity(0.1)))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(task.isActive ? Color(hex: "#10B981").opacity(0.2) : Color.clear, lineWidth: 1))
-                        if task.type != .goal {
-                            Button(action: onRunNow) {
-                                Group {
-                                    if isRunning { ProgressView().controlSize(.mini) } else { Image(systemName: "play").font(.system(size: 12)) }
-                                }
-                                .foregroundColor(Color("TextSecondary"))
-                                .frame(width: 28, height: 28)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color("BgPanel")))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color("BorderStrong"), lineWidth: 1))
-                                .contentShape(Rectangle().inset(by: -8))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isRunning)
-                            .accessibilityLabel("Run Now")
-                        }
-                    }
-                }
-                .padding(.bottom, 12)
-
-                Text(task.name)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .lineLimit(1)
-                    .padding(.bottom, 6)
-                Text(task.description.isEmpty ? "No description provided." : task.description)
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
-                    .lineSpacing(5)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 0)
-                Rectangle().fill(Color("BorderSubtle")).frame(height: 1).padding(.top, 16)
-                HStack {
-                    if task.type == .goal {
-                        HStack(spacing: 4) {
-                            Image(systemName: "target").font(.system(size: 12))
-                            Text("Progress: \(Int(task.progress ?? 0))%")
-                        }
-                    } else {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkle").font(.system(size: 12))
-                            BotNameText(task.executorName, size: 11, ink: "TextTertiary").lineLimit(1)
-                        }
-                    }
-                    Spacer()
-                    Text(task.targetLine).lineLimit(1)
-                }
-                .font(.system(size: 11))
-                .foregroundColor(Color("TextTertiary"))
-                .padding(.top, 12)
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color("BgPanel")))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -1299,7 +1173,16 @@ struct AutomationTaskDetailSheet: View {
             if task.type == .loop {
                 LoopRunHistorySection(loopId: task.id)
             } else if task.type == .routine {
-                RoutineRunHistorySection(runs: edit?.store.routines.first { $0.id == task.id }?.recentRuns ?? [])
+                RoutineRunHistorySection(runs: edit?.store.routines.first { $0.id == task.id }?.recentRuns ?? [], onStop: { runId in
+                    Task {
+                        do {
+                            try await AutomationClient.shared.cancelRun(routineId: task.id, runId: runId)
+                        } catch {
+                            edit?.store.actionError = "Couldn't stop \(task.name)."
+                        }
+                        edit?.onSaved()
+                    }
+                })
             }
         }
     }
@@ -1442,6 +1325,7 @@ private struct AutomationRunHistoryBlock<Content: View>: View {
 /// A routine's run history, from the runs on its row.
 private struct RoutineRunHistorySection: View {
     let runs: [AutomationRunTick]
+    let onStop: (String) -> Void
 
     var body: some View {
         AutomationRunHistoryBlock {
@@ -1455,7 +1339,8 @@ private struct RoutineRunHistorySection: View {
                             trailing: nil,
                             date: libraryParseDate(run.startedAt)?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "—",
                             detail: run.reason,
-                            detailIsError: true
+                            detailIsError: true,
+                            onStop: run.status == "running" ? { onStop(run.id) } : nil
                         )
                     }
                 }
@@ -1530,13 +1415,35 @@ private struct LoopRunHistorySection: View {
     }
 }
 
-// MARK: - Type tabs and view switch
+// MARK: - Progress
+
+/// A goal's progress: a 4 pt bar and the percent.
+struct AutomationProgressBar: View {
+    let progress: Double
+
+    private var percent: Int { Int(max(0, min(100, progress.rounded()))) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color("FillNeutral"))
+                    Capsule().fill(Color("AccentPrimary")).frame(width: geo.size.width * CGFloat(percent) / 100)
+                }
+            }
+            .frame(height: 4)
+            Text("\(percent)%")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundColor(Color("TextTertiary"))
+        }
+    }
+}
 
 // MARK: - Intro hero
 
 /// First-visit intro hero: the real task-row look. The filter pill moves
-/// All -> Goals -> Routines -> Loops, the rows filter with it, and the loop
-/// row turns to Passed. Reduce Motion shows the Loops state, still.
+/// All -> Goals -> Tasks -> Workflows, the rows filter with it, and the workflow
+/// row turns to Passed. Reduce Motion shows the Workflows state, still.
 private struct AutomationIntroHero: View {
     private struct Row: Identifiable {
         let id: String
@@ -1549,11 +1456,11 @@ private struct AutomationIntroHero: View {
         var loop = false
     }
 
-    private let order: [(key: String, label: String)] = [("all", "All"), ("goals", "Goals"), ("routines", "Routines"), ("loops", "Loops")]
+    private let order: [(key: String, label: String)] = [("all", "All"), ("goals", "Goals"), ("routines", "Tasks"), ("loops", "Workflows")]
     private let rows: [Row] = [
-        Row(id: "r", kind: "routines", icon: "clock", title: "Morning inbox triage", note: "Routine · weekdays 9:00", trailing: "in 14h"),
+        Row(id: "r", kind: "routines", icon: "clock", title: "Morning inbox triage", note: "Task · weekdays 9:00", trailing: "in 14h"),
         Row(id: "g", kind: "goals", icon: "target", title: "Ship the FAQ", note: "Goal · 3 of 5 steps", bar: true),
-        Row(id: "l", kind: "loops", icon: "repeat", title: "Fix failing tests", note: "Loop · run 4 · until green", loop: true),
+        Row(id: "l", kind: "loops", icon: "repeat", title: "Fix failing tests", note: "Workflow · until green", loop: true),
     ]
 
     @State private var index = 0
@@ -1600,7 +1507,7 @@ private struct AutomationIntroHero: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Preview: the task list filters as the pill moves, and a loop turns to Passed.")
+        .accessibilityLabel("Preview: the task list filters as the pill moves, and a workflow turns to Passed.")
         .task {
             if reduceMotion { index = order.count - 1; return }
             let hold: [UInt64] = [1_500, 1_500, 1_500, 2_200]
@@ -1654,91 +1561,6 @@ private struct AutomationIntroHero: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(PolishTokens.neutralFill))
-    }
-}
-
-
-// MARK: - Deck card
-
-/// One task as a deck page: mark, name, status pill, schedule, next run, last
-/// result, and Run now / Pause. Tapping the card opens the task's detail.
-private struct AutomationDeckCard: View {
-    let task: AutomationTaskItem
-    let isRunning: Bool
-    let onOpen: () -> Void
-    let onRunNow: () -> Void
-    let onToggle: (Bool) -> Void
-
-    private var scheduleText: String {
-        let raw = (task.schedule ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if task.type == .goal { return task.targetDate.map { "Due \($0)" } ?? "No target date" }
-        return raw.isEmpty ? "Manual" : task.frequency.capitalized
-    }
-
-    private func line(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundColor(Color("TextTertiary"))
-            Text(value).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(1)
-        }
-    }
-
-    private func whenText(_ raw: String?) -> String? {
-        libraryParseDate(raw).map { AutomationScheduleLogic.when($0) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
-                AutomationTaskMark(agentId: task.agentId, kind: task.type, size: 28)
-                Spacer()
-                Text(isRunning ? "Running" : (task.isActive ? "Active" : "Paused"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(task.isActive ? Color(hex: "#059669") : Color("TextTertiary"))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(task.isActive ? Color(hex: "#10B981").opacity(0.1) : Color(hex: "#71717A").opacity(0.1)))
-            }
-            Text(task.name)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(Color("TextPrimary"))
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-            VStack(alignment: .leading, spacing: 10) {
-                line("Schedule", scheduleText)
-                line("Next run", whenText(task.nextRun) ?? "None scheduled")
-                line("Last result", whenText(task.lastRun).map { "Ran \($0)" } ?? "Not run yet")
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                if task.type != .goal {
-                    deckButton(isRunning ? "Running…" : "Run now", icon: "play", action: onRunNow).disabled(isRunning)
-                }
-                deckButton(task.isActive ? "Pause" : "Resume", icon: task.isActive ? "pause" : "play.circle") { onToggle(!task.isActive) }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color("BgPanel")))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color("BorderStrong"), lineWidth: 1))
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .onTapGesture(perform: onOpen)
-        .accessibilityElement(children: .contain)
-    }
-
-    private func deckButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.light()
-            action()
-        } label: {
-            Label(title, systemImage: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextPrimary"))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PolishTokens.neutralFill))
-        }
-        .buttonStyle(.plain)
     }
 }
 
