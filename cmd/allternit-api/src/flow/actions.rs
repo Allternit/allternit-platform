@@ -7,7 +7,7 @@ use super::engine::{Covered, Item, Job};
 use super::errors::FlowError;
 use super::store::Result;
 use super::types::{CallStep, IphoneStep, Kind, TextStep};
-use super::{app_write, canon, iphone, phone, validate};
+use super::{app_write, canon, iphone, phone, replay, validate};
 use crate::AppState;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -139,6 +139,11 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
                 all.push(go("app", item, action, &label, to));
             }
             Kind::Iphone(step) => all.push(on_iphone(item, step)),
+            Kind::Replay(step) => {
+                let action = replay::action(state, &job.owner, step)?;
+                let label = replay::label(&action);
+                all.push(go("app", item, action, label, json!([])));
+            }
             _ => return Err(FlowError::new("internal")),
         }
     }
@@ -150,6 +155,8 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
 pub async fn allowed(state: &Arc<AppState>, job: &Job, go: &Go) -> Result<()> {
     match go.kind {
         "app" if go.action["connectorId"] == iphone::CONNECTOR => iphone::allowed(&go.action),
+        // It refused what it may not do when it made the action.
+        "app" if go.action["connectorId"] == replay::CONNECTOR => Ok(()),
         "app" => app_write::allowed(state, &job.owner, &go.action).await,
         _ => phone::allowed(state, job, &go.action).await,
     }

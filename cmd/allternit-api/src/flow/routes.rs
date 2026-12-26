@@ -836,8 +836,13 @@ async fn replay_jobs(call: Call, asked: Asked<StateQuery>) -> Result<Json<Value>
     let state = query(asked)?.state.unwrap_or_else(|| "pending".into());
     let conn = call.db().connect()?;
     let mut found = conn.prepare(
-        "SELECT id, run_id, step_id, skill_id, inputs, state FROM flow_replay_jobs
-         WHERE owner = ?1 AND state = ?2 ORDER BY created_at, rowid LIMIT ?3",
+        "SELECT id, run_id, step_id, skill_id, inputs, state FROM flow_replay_jobs j
+         WHERE owner = ?1 AND state = ?2
+           AND (state <> 'pending' OR EXISTS (
+                SELECT 1 FROM flow_steps s JOIN flow_runs r ON r.id = s.run_id
+                WHERE s.run_id = j.run_id AND s.step_id = j.step_id
+                  AND s.state IN ('running', 'waiting') AND r.ended_at IS NULL))
+         ORDER BY created_at, rowid LIMIT ?3",
     )?;
     let jobs = found
         .query_map(params![call.owner(), state, LISTED], |r| {

@@ -21,7 +21,7 @@ use super::errors::{self, FlowError};
 use super::phone::{self, Sent};
 use super::store::{self, Result};
 use super::types::Kind;
-use super::{app_write, approvals, iphone};
+use super::{app_write, approvals, iphone, replay};
 use crate::db::DbHandle;
 use crate::AppState;
 use chrono::Utc;
@@ -96,8 +96,8 @@ fn pair(rows: Vec<Effect>, all: &[Go]) -> Vec<Option<Effect>> {
 // ─── One action ────────────────────────────────────────────────────────────
 
 /// The only way to `sending`. `false`: not this time, and nothing may be sent.
-fn claim(db: &DbHandle, effect_id: &str, hash: &str) -> Result<bool> {
-    let rows = db.connect()?.execute(
+fn claim(conn: &Connection, effect_id: &str, hash: &str) -> Result<bool> {
+    let rows = conn.execute(
         "UPDATE flow_effects SET state = 'sending', tries = tries + 1, updated_at = ?3
          WHERE id = ?1 AND state = 'approved' AND action_hash = ?2
            AND EXISTS (SELECT 1 FROM flow_approvals a
@@ -108,6 +108,34 @@ fn claim(db: &DbHandle, effect_id: &str, hash: &str) -> Result<bool> {
         params![effect_id, hash, store::stamp(Utc::now())],
     )?;
     Ok(rows == 1)
+}
+
+/// The same for a step whose one action another window begins, in that window's transaction.
+pub(super) fn claim_step(
+    conn: &Connection,
+    run_id: &str,
+    step_id: &str,
+    hash: &str,
+) -> Result<bool> {
+    let rows = effects(conn, run_id, step_id)?;
+    match rows.last() {
+        Some(e) if e.state == "approved" && e.hash == hash => claim(conn, &e.id, hash),
+        _ => Ok(false),
+    }
+}
+
+/// The effect of this step that has begun and not ended.
+pub(super) fn sending(db: &DbHandle, run_id: &str, step_id: &str) -> Result<Option<String>> {
+    let rows = effects(&db.connect()?, run_id, step_id)?;
+    Ok(rows
+        .into_iter()
+        .find(|e| e.state == "sending")
+        .map(|e| e.id))
+}
+
+pub(super) fn is_sending(conn: &Connection, run_id: &str, step_id: &str) -> Result<bool> {
+    let rows = effects(conn, run_id, step_id)?;
+    Ok(rows.iter().any(|e| e.state == "sending"))
 }
 
 /// Write down how a claimed action ended or goes on. It counts whatever became of the run in the
@@ -160,6 +188,9 @@ async fn hand_over(
         Some("call") => phone::call(state, job, id, action, going).await,
         _ if action["connectorId"] == iphone::CONNECTOR => {
             Ok(iphone::act(&job.owner, action).await)
+        }
+        _ if action["connectorId"] == replay::CONNECTOR => {
+            Ok(replay::act(state, job, action).await)
         }
         _ => Ok(app_write::run(state, &job.owner, action).await),
     };
@@ -219,8 +250,16 @@ pub async fn send(state: &Arc<AppState>, job: &Job, items: &[Item], each: bool) 
     for (go, effect) in all.iter().zip(rows.iter().flatten()) {
         match effect.state.as_str() {
             "sent" | "failed" => continue,
+            // The Desktop window claims this one itself, at the moment it begins.
+            "approved" if replay::in_window(&go.action) => {
+                if expire(db, job)? {
+                    return ask_again(state, job, items).await;
+                }
+                return replay::offer(db, job, &go.action);
+            }
             "approved" => {
-                if !claim(db, &effect.id, &go.hash)? {
+                let mine = claim(&db.connect()?, &effect.id, &go.hash)?;
+                if !mine {
                     if expire(db, job)? {
                         return ask_again(state, job, items).await;
                     }
@@ -367,6 +406,7 @@ fn result_of(go: &Go, effect: &Effect) -> Value {
         return result.clone();
     }
     match go.kind {
+        "app" if go.action["connectorId"] == replay::CONNECTOR => replay::confirmed(),
         "app" => json!({ "output": null, "confirmed": true }),
         "call" => json!({
             "outcome": "answered", "summary": "", "followUps": [], "durationSec": 0, "tries": 1,

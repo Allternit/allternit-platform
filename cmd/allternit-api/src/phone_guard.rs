@@ -102,6 +102,11 @@ pub const SOURCES: [&str; 9] = ["chat", "sms", "imessage_ext", "intent", "voice"
 /// that would hold is refused outright with this reason.
 pub const EXPLORE_SOURCE: &str = "explore";
 pub const EXPLORE_DENIES: &str = "explore_denies";
+/// A phone skill run by an automation task (`flow::replay`). The person said yes to its sensitive
+/// steps beforehand, on the task's review screen ([`ApprovedRun`]): nobody is asked again, and any
+/// other sensitive step is refused with no hold. Left out of [`SOURCES`], so no request can claim it.
+pub const TASK_SOURCE: &str = "automation";
+pub const TASK_DENIES: &str = "not_in_the_yes";
 /// `phone.actions.run messages.send` is refused with no hold (Native Bridge D7):
 /// there is one send path, `phone.messages.send`, which takes a shared
 /// `conversation_id` (never a free `to`) and one approval per text.
@@ -686,6 +691,13 @@ pub fn check(db: &DbHandle, data_dir: Option<&FsPath>, req: &CheckIn) -> Result<
     if req.ctx.source == EXPLORE_SOURCE {
         return Ok(Decision::Refused { effect: effect.to_string(), reason: EXPLORE_DENIES.to_string() });
     }
+    if req.ctx.source == TASK_SOURCE {
+        return Ok(if ApprovedRun::covers(req, effect) {
+            Decision::Allow { hold_id: None }
+        } else {
+            Decision::Refused { effect: effect.to_string(), reason: TASK_DENIES.to_string() }
+        });
+    }
     let owner = req.ctx.owner.trim();
     if owner.is_empty() {
         return Err("this phone action needs the owner's approval, and the caller has no owner to ask".into());
@@ -953,6 +965,35 @@ pub fn check_with_pass(db: &DbHandle, data_dir: Option<&FsPath>, req: &CheckIn) 
     check(db, data_dir, req)
 }
 
+// ─── A run approved beforehand ─────────────────────────────────────────────
+
+/// Run id -> its owner and the steps (1-based, with their effect) a person said yes to.
+static APPROVED_RUNS: std::sync::Mutex<std::collections::BTreeMap<String, (String, Vec<(u32, String)>)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Held for as long as one approved run lasts. In memory only: a restart ends it.
+pub struct ApprovedRun(String);
+
+impl ApprovedRun {
+    pub fn enter(run_id: &str, owner: &str, steps: Vec<(u32, String)>) -> Self {
+        APPROVED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).insert(run_id.to_string(), (owner.to_string(), steps));
+        Self(run_id.to_string())
+    }
+
+    /// Money always needs its own yes at that moment, so it is never covered.
+    fn covers(req: &CheckIn, effect: &str) -> bool {
+        let (Some(run), Some(step)) = (req.run_id.as_deref(), req.step) else { return false };
+        let runs = APPROVED_RUNS.lock().unwrap_or_else(|e| e.into_inner());
+        !is_money_effect(effect)
+            && runs.get(run).is_some_and(|(owner, steps)| *owner == req.ctx.owner && steps.iter().any(|(at, what)| *at == step && what == effect))
+    }
+}
+
+impl Drop for ApprovedRun {
+    fn drop(&mut self) {
+        APPROVED_RUNS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
 // ─── The loop gate (task loop, replay) ─────────────────────────────────────
 
 /// What the caller's screen re-read found after Approve.
@@ -1011,6 +1052,7 @@ where
                 return Gate::Denied("the owner denied this step".into());
             }
             Ok(Decision::Refused { reason, .. }) if reason == USE_PHONE_MESSAGES => return Gate::Denied(format!("{reason}: {USE_PHONE_MESSAGES_HINT}")),
+            Ok(Decision::Refused { effect, reason }) if reason == TASK_DENIES => return Gate::Denied(format!("your yes to this task doesn't cover this step ({effect})")),
             Ok(Decision::Refused { effect, reason }) => return Gate::Denied(format!("{reason}: explore never takes a step that needs approval ({effect})")),
             Ok(Decision::Hold { approval_id, effect, .. }) => (approval_id, effect),
             Ok(Decision::Passed | Decision::BadPass) => return Gate::Failed("unexpected pass answer from the guard".into()),
@@ -1412,6 +1454,31 @@ mod tests {
         open.args = json!({ "app": "Notes" }).as_object().unwrap().clone();
         open.app = Some("Notes".into());
         assert_eq!(check(&st.db, None, &open).unwrap(), Decision::Allow { hold_id: None });
+    }
+
+    #[tokio::test]
+    async fn a_task_may_only_take_the_steps_its_person_said_yes_to() {
+        let st = setup("task-yes").await;
+        assert_ne!(clean_source(Some(TASK_SOURCE)), TASK_SOURCE);
+        let mut req = pay_tap("task-yes", "Send");
+        req.ctx.source = TASK_SOURCE.into();
+        req.step = Some(3);
+        let refused = |effect: &str| Decision::Refused { effect: effect.into(), reason: TASK_DENIES.into() };
+        assert_eq!(check(&st.db, None, &req).unwrap(), refused("send"));
+        let yes = ApprovedRun::enter("task-yes", &req.ctx.owner, vec![(3, "send".into()), (4, "pay".into())]);
+        assert_eq!(check(&st.db, None, &req).unwrap(), Decision::Allow { hold_id: None });
+        // Another step, another person, and money are not in it.
+        let other = CheckIn { step: Some(2), ..req.clone() };
+        assert_eq!(check(&st.db, None, &other).unwrap(), refused("send"));
+        let mut other = req.clone();
+        other.ctx.owner = "user-b".into();
+        assert_eq!(check(&st.db, None, &other).unwrap(), refused("send"));
+        let money = CheckIn { step: Some(4), el: Some(el("Button", "Pay now", "")), ..req.clone() };
+        assert_eq!(check(&st.db, None, &money).unwrap(), refused("pay"));
+        drop(yes);
+        assert_eq!(check(&st.db, None, &req).unwrap(), refused("send"));
+        let holds: i64 = st.db.connect().unwrap().query_row("SELECT COUNT(*) FROM gateway_approvals", [], |r| r.get(0)).unwrap();
+        assert_eq!(holds, 0);
     }
 
     #[tokio::test]

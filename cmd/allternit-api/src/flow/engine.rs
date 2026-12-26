@@ -398,7 +398,7 @@ impl Engine {
             let kind = &w.def.steps[i].kind;
             let sends = matches!(
                 kind,
-                Kind::App(_) | Kind::Text(_) | Kind::Call(_) | Kind::Iphone(_)
+                Kind::App(_) | Kind::Text(_) | Kind::Call(_) | Kind::Iphone(_) | Kind::Replay(_)
             );
             if went_out && (sends || store::has_approved(tx, run_id, step_id)?) {
                 // `send` skips what is sent, goes on with the rest of the set under its yes, and
@@ -607,7 +607,9 @@ impl Engine {
             if store::lose_sending(tx, &w.run.id, &w.steps[i].step_id)? {
                 return self.apply(tx, w, i, Outcome::Unknown, m);
             }
-            return self.apply(tx, w, i, Outcome::failed("timed_out", true), m);
+            // Nobody can say how far a replay got.
+            let again = !matches!(w.def.steps[i].kind, Kind::Replay(_));
+            return self.apply(tx, w, i, Outcome::failed("timed_out", again), m);
         }
         let Some(permit) = self.permit(&w.def.steps[i].kind) else {
             w.steps[i].wake_at = Some(after(BUSY_RETRY));
@@ -933,7 +935,11 @@ impl Engine {
                 tracing::error!(run_id = %job.run_id, "an automation step panicked");
                 Outcome::failed("internal", true)
             }
-            None => Outcome::failed("timed_out", true),
+            None => {
+                let replay = matches!(&task, Task::Items { items, .. }
+                    if items.iter().any(|i| matches!(i.kind, Kind::Replay(_))));
+                Outcome::failed("timed_out", !replay)
+            }
         };
         drop(permit);
         self.live().remove(&id);
@@ -1023,7 +1029,10 @@ impl Engine {
                 sending.store(job.approved, Ordering::SeqCst);
                 self.driver.iphone(job, s).await
             }
-            Kind::Replay(s) => self.driver.replay(job, s).await,
+            Kind::Replay(s) => {
+                sending.store(job.approved, Ordering::SeqCst);
+                self.driver.replay(job, s).await
+            }
             Kind::Plan(s) => self.driver.plan(job, s, &on_session).await,
             Kind::All(_) | Kind::Ask(_) => Err(FlowError::new("internal")),
         };
