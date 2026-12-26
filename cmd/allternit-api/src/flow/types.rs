@@ -450,6 +450,8 @@ impl Step {
             Kind::Wait(_) | Kind::Text(_) | Kind::Call(_) | Kind::Iphone(_) | Kind::Replay(_) => {
                 1440
             }
+            // Its own limit, `maxMinutes`, may be longer than the usual one.
+            Kind::Plan(ref p) => p.max_minutes.max(30),
             _ => 30,
         };
         chrono::Duration::minutes(self.timeout_minutes.unwrap_or(default))

@@ -54,7 +54,7 @@ impl RealDriver {
 
 // ─── Outcomes ──────────────────────────────────────────────────────────────
 
-fn failed(message: impl Into<String>, retryable: bool) -> Outcome {
+pub(super) fn failed(message: impl Into<String>, retryable: bool) -> Outcome {
     Outcome::Failed {
         code: "step_failed",
         message: message.into(),
@@ -151,7 +151,7 @@ fn plan_consented(_owner: &str, _vendor: &str) -> bool {
 }
 
 /// `{providerID, modelID}` as the runtime takes it, from `provider/model`.
-fn model_ref(brain: &str) -> Option<Value> {
+pub(super) fn model_ref(brain: &str) -> Option<Value> {
     let (provider, model) = brain.split_once('/')?;
     let model = model.strip_prefix(&format!("{provider}/")).unwrap_or(model);
     (!provider.is_empty() && !model.is_empty())
@@ -161,7 +161,7 @@ fn model_ref(brain: &str) -> Option<Value> {
 // ─── Sessions ──────────────────────────────────────────────────────────────
 
 /// A session no run knows about: dropped, its turn is stopped and it is deleted.
-struct Loose {
+pub(super) struct Loose {
     db: DbHandle,
     id: Option<String>,
 }
@@ -169,7 +169,7 @@ struct Loose {
 impl Loose {
     /// Make a session. The making goes on when the caller is dropped, so what comes out of it is
     /// still ended.
-    async fn open<F>(db: &DbHandle, make: F) -> std::result::Result<Self, String>
+    pub(super) async fn open<F>(db: &DbHandle, make: F) -> std::result::Result<Self, String>
     where
         F: Future<Output = std::result::Result<String, String>> + Send + 'static,
     {
@@ -178,12 +178,12 @@ impl Loose {
         made.await.unwrap_or_else(|e| Err(e.to_string()))
     }
 
-    fn id(&self) -> &str {
+    pub(super) fn id(&self) -> &str {
         self.id.as_deref().unwrap_or_default()
     }
 
     /// The run knows it now and ends it.
-    fn keep(mut self) -> String {
+    pub(super) fn keep(mut self) -> String {
         self.id.take().unwrap_or_default()
     }
 }
@@ -221,7 +221,7 @@ async fn stop_turn(db: &DbHandle, session: &str) {
 
 /// Everything is refused except what is listed; the runtime takes the last rule that matches.
 /// So no turn can send, ask, start another agent, or make, change or run a task.
-fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Value {
+pub(super) fn tool_rules(shell: bool, edits: bool, app_tools: &[String]) -> Value {
     const READS: &[&str] = &[
         "read",
         "glob",
@@ -302,7 +302,7 @@ fn bot_prompt(job: &Job, step: &BotStep) -> String {
 }
 
 /// `{text, <fields>…}` from an answer that must end with a JSON object holding every field.
-fn read_answer(answer: &str, fields: &[String]) -> std::result::Result<Value, String> {
+pub(super) fn read_answer(answer: &str, fields: &[String]) -> std::result::Result<Value, String> {
     let answer = answer.trim();
     if fields.is_empty() {
         return Ok(json!({ "text": answer }));
@@ -364,7 +364,7 @@ fn answered(answer: &str, fields: &[String]) -> Outcome {
 }
 
 /// A turn that ended with an error instead of an answer.
-fn turn_failed(error: &str) -> Outcome {
+pub(super) fn turn_failed(error: &str) -> Outcome {
     if crate::routine_local_scheduler::classify(error) == "lane_blocked" {
         return needs_you("sign_in", tail(error, ERROR_MAX));
     }
@@ -409,8 +409,37 @@ impl RealDriver {
         bot_name(&self.state.db.connect().ok()?, owner, bot_id)
     }
 
+    /// The bot's name, when a step may work with it.
+    pub(super) fn usable_bot(
+        &self,
+        owner: &str,
+        bot: &str,
+    ) -> std::result::Result<String, Outcome> {
+        let db = &self.state.db;
+        let Some(name) = self.bot_name(owner, bot) else {
+            return Err(failed("The bot of this step isn't there any more.", false));
+        };
+        // Their tools can't be limited from here, so a step may not run on them.
+        if crate::bot_routing::terminal_binding(db, bot).is_some()
+            || crate::placement::bot_target(db, bot).is_some()
+        {
+            return Err(failed(
+                format!("{name} works in a terminal or on another computer, so it can't do this step here. Pick another bot."),
+                false,
+            ));
+        }
+        Ok(name)
+    }
+
+    /// The brain a bot uses by itself.
+    pub(super) fn bot_brain(&self, bot: &str) -> Option<String> {
+        let model = sessions::bot_turn_model(&self.state.db, "", bot)?;
+        let (provider, id) = (model["providerID"].as_str()?, model["modelID"].as_str()?);
+        Some(format!("{provider}/{id}"))
+    }
+
     /// The bot's own project folder, where its turns work when the step names none.
-    fn bot_folder(&self, bot_id: &str) -> Option<String> {
+    pub(super) fn bot_folder(&self, bot_id: &str) -> Option<String> {
         let conn = self.state.db.connect().ok()?;
         conn.query_row(
             "SELECT json_extract(config, '$.projectWorkspace.directory') FROM agents WHERE id = ?1",
@@ -423,7 +452,7 @@ impl RealDriver {
     }
 
     /// The brain a turn runs on: the step's or task's, else `usual`.
-    fn brain(
+    pub(super) fn brain(
         &self,
         job: &Job,
         usual: impl FnOnce() -> Option<String>,
@@ -439,7 +468,7 @@ impl RealDriver {
     }
 
     /// `None`: a turn can start now.
-    async fn held_up(&self, owner: &str) -> Option<Outcome> {
+    pub(super) async fn held_up(&self, owner: &str) -> Option<Outcome> {
         if crate::bots_pause::is_paused_db(&self.state.db, owner) {
             return Some(busy(
                 "Your bots are paused. This goes on when you resume them.",
@@ -452,7 +481,7 @@ impl RealDriver {
     }
 
     /// Tools of the person's own app connections that a turn may use with nobody there.
-    async fn app_tools(&self, owner: &str) -> Vec<String> {
+    pub(super) async fn app_tools(&self, owner: &str) -> Vec<String> {
         let actor = proxy::TokenActor::Person;
         let caller = proxy::RpcCaller::Turn {
             session_id: "",
@@ -479,23 +508,8 @@ impl RealDriver {
     ) -> std::result::Result<Outcome, Outcome> {
         let db = &self.state.db;
         let bot = step.bot_id.clone();
-        let Some(name) = self.bot_name(&job.owner, &bot) else {
-            return Err(failed("The bot of this step isn't there any more.", false));
-        };
-        // Their tools can't be limited from here, so a step may not run on them.
-        if crate::bot_routing::terminal_binding(db, &bot).is_some()
-            || crate::placement::bot_target(db, &bot).is_some()
-        {
-            return Err(failed(
-                format!("{name} works in a terminal or on another computer, so it can't do this step here. Pick another bot."),
-                false,
-            ));
-        }
-        let brain = self.brain(job, || {
-            let model = sessions::bot_turn_model(db, "", &bot)?;
-            let (provider, id) = (model["providerID"].as_str()?, model["modelID"].as_str()?);
-            Some(format!("{provider}/{id}"))
-        })?;
+        let name = self.usable_bot(&job.owner, &bot)?;
+        let brain = self.brain(job, || self.bot_brain(&bot))?;
         let dir = match step.workdir.as_deref() {
             Some(dir) => Some(folder(dir)?.to_string_lossy().into_owned()),
             None => self.bot_folder(&bot),

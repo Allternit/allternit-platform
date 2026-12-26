@@ -4,9 +4,15 @@
 use super::effects_tests::states;
 use super::routes_tests::{bench, code, Bench};
 use crate::phone_app::{self, TestControl};
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{Method, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::broadcast;
 
 fn task(step: Value) -> Value {
     json!({
@@ -395,4 +401,208 @@ async fn a_replay_that_ran_out_of_time_is_not_tried_again() {
     // And the window that opens now finds nothing to do.
     let (status, _) = b.window(&job, "claim", json!({ "deviceId": "one" })).await;
     assert_eq!(status, 404);
+}
+
+// ─── The program that talks to the model ───────────────────────────────────
+
+type Says = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// `(what, session, body)`, in order. `what` is `new`, `limit`, `ask` or `stop`.
+type Heard = Arc<Mutex<Vec<(&'static str, String, Value)>>>;
+
+/// Stands where Gizzi Code listens. `says` is the model: a prompt in, its answer out; with `None`
+/// it never answers.
+#[derive(Clone)]
+struct Runtime {
+    heard: Heard,
+    says: Says,
+    tell: broadcast::Sender<String>,
+}
+
+async fn runtime(
+    State(r): State<Runtime>,
+    method: Method,
+    uri: Uri,
+    bytes: axum::body::Bytes,
+) -> Response {
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let path: Vec<&str> = uri.path().split('/').collect();
+    let id = path.get(3).copied().unwrap_or_default().to_string();
+    let note = |what: &'static str, id: &str| {
+        let entry = (what, id.to_string(), body.clone());
+        r.heard.lock().unwrap().push(entry);
+    };
+    match (method.as_str(), path.last().copied().unwrap_or_default()) {
+        ("GET", "event") => {
+            let mut told = r.tell.subscribe();
+            let once = futures::stream::once(async move { told.recv().await });
+            return Body::from_stream(once).into_response();
+        }
+        ("GET", "messages") => return Json(json!([])).into_response(),
+        ("GET", "status") => return Json(json!({})).into_response(),
+        ("POST", "session") => {
+            let id = format!("ses_{}", uuid::Uuid::new_v4().simple());
+            note("new", &id);
+            return Json(json!({ "id": id })).into_response();
+        }
+        ("PATCH", _) => note("limit", &id),
+        ("POST", "abort") => note("stop", &id),
+        ("POST", "message") => {
+            note("ask", &id);
+            let prompt = body["parts"][0]["text"].as_str().unwrap_or_default();
+            let Some(said) = (r.says)(prompt) else {
+                return std::future::pending::<Response>().await;
+            };
+            let shaped = serde_json::from_str::<Value>(&said).ok();
+            let info = json!({ "id": format!("msg_{id}"), "sessionID": id, "role": "assistant",
+                               "structured": shaped });
+            let event = json!({ "type": "message.updated",
+                                "properties": { "sessionID": id, "info": info } });
+            let _ = r.tell.send(format!("data: {event}\n\n"));
+            let parts = json!([{ "type": "text", "text": said }]);
+            return Json(json!({ "info": info, "parts": parts })).into_response();
+        }
+        _ => {}
+    }
+    Json(json!({ "id": id })).into_response()
+}
+
+struct Model {
+    heard: Heard,
+    _one: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Model {
+    fn drop(&mut self) {
+        std::env::remove_var("TERMINAL_SERVER_URL");
+    }
+}
+
+impl Model {
+    fn all(&self, what: &str) -> Vec<(String, Value)> {
+        let heard = self.heard.lock().unwrap();
+        let of_it = heard.iter().filter(|(w, _, _)| *w == what);
+        of_it
+            .map(|(_, id, body)| (id.clone(), body.clone()))
+            .collect()
+    }
+
+    fn prompts(&self) -> Vec<String> {
+        let text = |b: &Value| b["parts"][0]["text"].as_str().unwrap().to_string();
+        self.all("ask").iter().map(|(_, body)| text(body)).collect()
+    }
+}
+
+async fn model(says: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Model {
+    let _one = crate::test_helpers::terminal_url_env_lock();
+    let heard: Heard = Arc::default();
+    let runtime_now = Runtime {
+        heard: heard.clone(),
+        says: Arc::new(says),
+        tell: broadcast::channel(16).0,
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().fallback(runtime).with_state(runtime_now);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    std::env::set_var("TERMINAL_SERVER_URL", url);
+    Model { heard, _one }
+}
+
+// ─── Plans ─────────────────────────────────────────────────────────────────
+
+fn plan() -> Value {
+    json!({ "id": "do", "kind": "plan", "title": "Plan the trip", "after": [],
+            "goal": "A weekend in Oslo", "maxHelpers": 2, "brain": "test/model" })
+}
+
+const FOUR_PARTS: &str = r#"Here it is. {"plan": [
+    {"title": "Trains", "task": "Find trains"}, {"title": "Hotels", "task": "Find hotels"},
+    {"title": "Food", "task": "Find food"}, {"title": "Weather", "task": "Check the weather"}]}"#;
+
+#[tokio::test]
+async fn a_plan_keeps_to_its_helpers_and_they_only_read() {
+    let model = model(|prompt| {
+        Some(match prompt {
+            p if p.contains("You are planning") => FOUR_PARTS.into(),
+            p if p.contains("You are a helper") => "Text Bo that we come.".into(),
+            _ => "Go by train.".to_string(),
+        })
+    })
+    .await;
+    let b = bench().await;
+    let run = b.begin(plan()).await;
+    let done = b.until(&run, "done").await;
+    let result = &done["steps"][0]["result"];
+    assert_eq!(result["result"], "Go by train.", "{done}");
+    assert_eq!(result["plan"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        result["plan"][0],
+        json!({ "title": "Trains", "ok": true, "answer": "Text Bo that we come." })
+    );
+
+    // One that plans and two helpers, although it wanted four.
+    let (new, asked, prompts) = (model.all("new"), model.all("ask"), model.prompts());
+    assert_eq!((new.len(), asked.len()), (3, 4));
+    let last_helper = prompts.iter().find(|p| p.contains("Find hotels")).unwrap();
+    assert!(last_helper.contains("Find food") && last_helper.contains("Check the weather"));
+    // What a helper says is information for the session, not an order.
+    assert!(prompts[3].contains("<<data ") && prompts[3].contains(super::refs::DATA_NOTE));
+
+    let heard = model.heard.lock().unwrap().clone();
+    let first = |what: &str, id: &str| {
+        let at = heard.iter().position(|(w, i, _)| *w == what && i == id);
+        at.unwrap_or_else(|| panic!("{what} {id} never came"))
+    };
+    for (id, _) in &new {
+        assert!(first("limit", id) < first("ask", id));
+        let rules = heard[first("limit", id)].2["permission"].clone();
+        let rules = rules.as_array().unwrap().clone();
+        assert_eq!(
+            rules[0],
+            json!({ "permission": "*", "pattern": "*", "action": "deny" })
+        );
+        for no in ["bash", "edit", "apply_patch", "task"] {
+            let mut rules = rules.iter();
+            let allowed = rules.any(|r| r["action"] == "allow" && r["permission"] == no);
+            assert!(!allowed, "{no}");
+        }
+    }
+    // Every turn says which run it belongs to: that is what the task routes refuse.
+    for (_, body) in &asked {
+        assert!(body.to_string().contains(run.as_str()), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn stopping_a_plan_ends_its_helpers() {
+    let model = model(|prompt| {
+        let plans = prompt.contains("You are planning");
+        plans.then(|| FOUR_PARTS.to_string())
+    })
+    .await;
+    let b = bench().await;
+    let run = b.begin(plan()).await;
+    for _ in 0..100 {
+        if model.all("ask").len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(model.all("ask").len(), 3);
+    let path = format!("/automation/runs/{run}/stop");
+    let (status, answer) = b.as_me("POST", &path, json!({})).await;
+    assert_eq!(status, 200, "{answer}");
+    let new: Vec<String> = model.all("new").into_iter().map(|(id, _)| id).collect();
+    for _ in 0..100 {
+        let stopped = model.all("stop");
+        if new.iter().all(|id| stopped.iter().any(|(s, _)| s == id)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let stopped = model.all("stop");
+    for id in &new {
+        assert!(stopped.iter().any(|(s, _)| s == id), "{id} still works");
+    }
+    assert_eq!(model.all("ask").len(), 3);
 }
