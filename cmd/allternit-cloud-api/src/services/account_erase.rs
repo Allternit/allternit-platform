@@ -371,6 +371,14 @@ pub const ERASE: &[(&str, &str)] = &[
     // daily counters. Token counts only; the usage rows stay in inference_usage.
     ("zero_cost_reservations", USER),
     ("zero_cost_quota_windows", USER),
+    // Automation tasks (migration 209): the account copy, run summaries,
+    // approvals (they hold message texts), queued decisions and plan consents.
+    // account_automation_versions has no user column and cascades with its task.
+    ("automation_queued_decisions", USER),
+    ("automation_approval_snapshots", USER),
+    ("automation_plan_consents", USER),
+    ("account_automation_runs", USER),
+    ("account_automations", USER),
     // Apps + MCP 2026 (migrations 161, 162, 164). share_link_usage* cascade
     // from share_links; vendor apps an org owns have no owner_user_id.
     ("app_handoffs", USER),
