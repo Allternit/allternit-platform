@@ -63,10 +63,11 @@ pub async fn run(state: &Arc<AppState>, job: &Job, step: &ReplayStep) -> Result<
         value: None,
         kind: Kind::Replay(step.clone()),
     };
+    // It is compared with what was approved, also when by now it wouldn't have to ask.
+    if job.approved {
+        return effects::send(state, job, &[item], false).await;
+    }
     if asks(&action) {
-        if job.approved {
-            return effects::send(state, job, &[item], false).await;
-        }
         let own = Covered {
             step_id: job.step_id.clone(),
             title: job.title.clone(),
@@ -162,11 +163,13 @@ fn taught(
     }
     let mut steps = Vec::new();
     unsafe_steps(&workflow["steps"], &mut steps);
+    // Everything of the recording that the window goes by.
+    let does = json!([workflow, skill["inputs"], skill["steps"], skill["domain"]]);
     let action = json!({
         "type": "app", "connectorId": CONNECTOR, "tool": skill_id,
         "args": {
             "source": TEACH, "title": skill["title"], "inputs": inputs, "steps": steps,
-            "content": canon::sha256(&canon::canonical(workflow)),
+            "content": canon::sha256(&canon::canonical(&does)),
         },
     });
     Ok((action, skill))
@@ -536,8 +539,10 @@ fn settle(db: &DbHandle, found: &Row) -> Result<()> {
 // ─── The window's side ─────────────────────────────────────────────────────
 
 /// Returns `{job, leaseUntil}`; a second claim is `already_claimed`. `job.skill` is the recording
-/// that was checked, and the one to run. `job.unsafeApproved` says whether its `unsafe_to_repeat`
-/// steps have their yes; without it none of them may run.
+/// that was checked, and the one to run. For a step with a yes that is exactly what was approved,
+/// whatever the recording asks for by now; anything else is `approval_changed`.
+/// `job.unsafeApproved` says whether its `unsafe_to_repeat` steps have their yes; without it none
+/// of them may run.
 pub async fn claim(
     state: &Arc<AppState>,
     owner: &str,
@@ -555,7 +560,7 @@ pub async fn claim(
     }
     let (action, skill) = taught(&tx, owner, &found.skill_id, &found.inputs)?;
     let unsafe_approved = asks(&action);
-    if unsafe_approved
+    if (unsafe_approved || has_yes(&tx, &found)?)
         && !effects::claim_step(
             &tx,
             &found.run_id,
@@ -683,6 +688,19 @@ fn wanted(conn: &Connection, found: &Row) -> Result<bool> {
         )
         .optional()?;
     Ok(tries.is_some_and(|tries| job_id(&found.run_id, &found.step_id, tries) == found.id))
+}
+
+/// Whether this try of the step stands on a yes. An earlier try's yes is used up and doesn't count.
+fn has_yes(conn: &Connection, found: &Row) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(json_extract(s.detail, '$.approved'), 0)
+                OR EXISTS (SELECT 1 FROM flow_effects e
+                           WHERE e.run_id = s.run_id AND e.step_id = s.step_id
+                             AND e.state IN ('frozen', 'approved', 'sending'))
+         FROM flow_steps s WHERE s.run_id = ?1 AND s.step_id = ?2",
+        params![found.run_id, found.step_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Have the engine look at the step on its next tick.

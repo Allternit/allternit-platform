@@ -433,6 +433,80 @@ async fn a_replay_with_an_unsafe_step_waits_for_a_yes_to_exactly_that_recording(
 }
 
 #[tokio::test]
+async fn an_approved_recording_that_changed_in_any_way_never_reaches_a_window() {
+    // It no longer says that a step must not happen twice, or the window would go by something else.
+    let changes = [
+        "json_remove(body_json, '$.workflow.steps[1].steps[0].unsafe_to_repeat')",
+        "json_set(body_json, '$.inputs', json('[{\"name\":\"dish\",\"required\":false}]'))",
+        "json_set(body_json, '$.domain', 'other.example')",
+    ];
+    for change in changes {
+        let b = bench().await;
+        b.teach(true);
+        let run = b.begin(replay()).await;
+        b.approve(&run).await;
+        b.until(&run, "waiting").await;
+        let job = b.jobs(&run).await.remove(0);
+        b.sql(&format!("UPDATE teach_skills SET body_json = {change}"), []);
+        let device = json!({ "deviceId": "one" });
+        let (status, answer) = b.window(&job, "claim", device).await;
+        assert_eq!(
+            (status, code(&answer)),
+            (409, "approval_changed"),
+            "{change}"
+        );
+        assert!(answer["job"].is_null(), "{answer}");
+        b.engine.tick();
+        let failed = b.until(&run, "failed").await;
+        assert_eq!(failed["error"]["code"], "approval_changed", "{failed}");
+        assert_eq!(states(&failed), ["cancelled"]);
+        assert!(b.jobs(&run).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_yes_that_ran_out_is_asked_for_again_and_not_claimed() {
+    let b = bench().await;
+    b.teach(true);
+    let run = b.begin(replay()).await;
+    b.approve(&run).await;
+    b.until(&run, "waiting").await;
+    let job = b.jobs(&run).await.remove(0);
+    b.sql(
+        "UPDATE flow_approvals SET valid_until = '2020-01-01T00:00:00.000Z' WHERE run_id = ?1",
+        [&run],
+    );
+    let device = json!({ "deviceId": "one" });
+    assert_eq!(b.window(&job, "claim", device).await.0, 409);
+    b.engine.tick();
+    let asks = b.until(&run, "needs_you").await;
+    assert_eq!(states(&asks), ["expired", "frozen"], "{asks}");
+}
+
+#[tokio::test]
+async fn a_recording_that_became_unsafe_after_it_was_offered_asks_first() {
+    let b = bench().await;
+    b.teach(false);
+    let run = b.begin(replay()).await;
+    b.until(&run, "waiting").await;
+    let job = b.jobs(&run).await.remove(0);
+    b.teach(true);
+    let device = json!({ "deviceId": "one" });
+    let (status, answer) = b.window(&job, "claim", device.clone()).await;
+    assert_eq!((status, code(&answer)), (409, "approval_changed"));
+    assert!(answer["job"].is_null(), "{answer}");
+    b.engine.tick();
+    b.approve(&run).await;
+    b.until(&run, "waiting").await;
+    // Now that very recording has its yes.
+    let (status, answer) = b.window(&job, "claim", device).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["job"]["unsafeApproved"], true);
+    let step = &answer["job"]["skill"]["workflow"]["steps"][1]["steps"][0];
+    assert_eq!(step["unsafe_to_repeat"], true);
+}
+
+#[tokio::test]
 async fn a_window_that_goes_quiet_leaves_an_unknown_replay_that_never_starts_again() {
     let b = bench().await;
     b.teach(true);
