@@ -40,7 +40,12 @@ struct SettingsView: View {
         }
     }
 
-    @State private var path = NavigationPath()
+    @State private var path: NavigationPath
+
+    /// `startPage`: a link asked for this page; back leads to the Settings root.
+    init(startPage: SettingsPageID? = nil) {
+        _path = State(initialValue: startPage.map { NavigationPath([$0]) } ?? NavigationPath())
+    }
     @State private var isCustomizePresented = false
     @State private var isConnectorsPresented = false
     @State private var isInfoOpen = false

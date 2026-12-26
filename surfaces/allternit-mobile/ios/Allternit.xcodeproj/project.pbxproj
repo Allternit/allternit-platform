@@ -118,6 +118,7 @@
 		14E596C397AA1173F3C314A2 /* OverviewBulkActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746581C22A7F7F2E8019787C /* OverviewBulkActions.swift */; };
 		1526643C864CF4A2D20144E8 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1A0D0734D3D239827ECD6A /* SettingsStore.swift */; };
 		152B248DFEB55AC7E8461064 /* StatusSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */; };
+		1A43E26455C1CBB98728CCD1 /* RenewalsSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */; };
 		15970CE94E88293413A0AE86 /* InstancesClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E471B33D6779D3C68395D818 /* InstancesClient.swift */; };
 		15984B13D602A4B20CDEC02B /* PolishedTabPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 584FE7A24C0D1C56DE612516 /* PolishedTabPage.swift */; };
 		15B6CBBDB97FED3D8F1D1649 /* OnDeviceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = E28D18EE41AB6B34ABA0B545 /* OnDeviceRuntime.swift */; };
@@ -398,6 +399,7 @@
 		52FD37453399E2E4EAB18151 /* AccountPlanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 470CC175B241BBABE5192CEF /* AccountPlanStore.swift */; };
 		53385534C1A01BBAFFA0F9E6 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8C8EB27211AA19A3CDE4C975 /* UniformTypeIdentifiers.framework */; };
 		533AFC6DD06BFF755FF26B0B /* StatusSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */; };
+		F13297D4A2EFE9444FDBB3E9 /* RenewalsSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */; };
 		53507A35FFCB366B0E017695 /* WebhookClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CCFABAA5DAC2922F88593D /* WebhookClient.swift */; };
 		53D0FC08611B2DC23A9DAFD7 /* FilesDriveBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3B6257153D7A1E3BDAEB70 /* FilesDriveBridge.swift */; };
 		53D54D8692CD424759F3672A /* IntentGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD27499F59E5CDE9AC9911A1 /* IntentGate.swift */; };
@@ -796,6 +798,7 @@
 		A03CF0BF807EC08C47590927 /* TeamRuleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57571B2B6B525F1C151DEC4E /* TeamRuleEditorView.swift */; };
 		A04A4796644F30C94952A26A /* VoiceModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D55AE23DF47255312BD3B49 /* VoiceModeView.swift */; };
 		A04B25EE4A6B2039619B6A8B /* StatusSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */; };
+		DA43FC71E40DA829241DD229 /* RenewalsSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */; };
 		A058F4C15BB72F7A743B5E12 /* StatusIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AA47FC9C8EFA2D7A77BEF6 /* StatusIntents.swift */; };
 		A0596002A06A1EE608EB6F26 /* ControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2EDB46F04BBA1DCA3AFA758 /* ControlIntents.swift */; };
 		A06384AC4D74A5073384FC5A /* VoiceSessionProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BE0D69148A6704E388F4890 /* VoiceSessionProtocolTests.swift */; };
@@ -831,6 +834,7 @@
 		A552832ED8ABEF75FA6EF584 /* TeamMapRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4D9BF240E3F38869743666A /* TeamMapRows.swift */; };
 		A56FE92B12A5CDB54006521A /* AppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5222EE1EE170C34F038CA47 /* AppGroup.swift */; };
 		A5E37AA99CDB05A6DAD774DB /* StatusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E02EBDAD27261BA0319ABA /* StatusWidget.swift */; };
+		3E0051E94A726B4035BE4F0B /* RenewalsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9FB9C0B3DA1195A51C9C25 /* RenewalsWidget.swift */; };
 		A5E478A5820FDBDA922AF091 /* DeviceAccessStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C68F042FE0F94AA953526DE0 /* DeviceAccessStore.swift */; };
 		A633C52EC726A05E9B538B32 /* OfficeArtifactClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD52DC6C0A49D52FAD379FBA /* OfficeArtifactClient.swift */; };
 		A639D22B52A09DC3901DAAD3 /* UsageHybridViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1890E1CB09D24E293FB5306D /* UsageHybridViews.swift */; };
@@ -839,6 +843,7 @@
 		A6999CBF86D83E4624ECBB97 /* ToolPermissionsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB52C38B7A20C6BD98BCDCC7 /* ToolPermissionsSheet.swift */; };
 		A6C391F0CA6F3270CDF268CB /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3353E5E8F5B2720B71723A38 /* Haptics.swift */; };
 		A6E8E33922CFD1BB2C33689F /* StatusSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */; };
+		470ED92223C82FDBB393B47E /* RenewalsSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */; };
 		A70F4221BE9C5EF754F1C5EA /* ProjectsExplainerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4871CD5B12900E31BC70ACF5 /* ProjectsExplainerTests.swift */; };
 		A72341C09A4E4BEE3D1B6A71 /* RailBigPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9E03403E9E58D910E25733C /* RailBigPreviews.swift */; };
 		A74CE5B5DD554E6AA4C5F40A /* AgentMarketplaceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B064316232322EDD0056B5DD /* AgentMarketplaceClient.swift */; };
@@ -1161,6 +1166,7 @@
 		E71A3541278126F1EFCF8C45 /* PhoneTaskClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65DE584766D15F75782CB57E /* PhoneTaskClient.swift */; };
 		E739501E6E791B31021747A3 /* ConnectComputerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324344A5DC94AD9D1F524C6F /* ConnectComputerView.swift */; };
 		E766B7CA156D9677CA25B849 /* StatusSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */; };
+		B4F6F784B0F32336EF26D740 /* RenewalsSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */; };
 		E77941A5D18F299DB6919FFE /* StorePurchaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7666F789DD18B9FDE684F8B /* StorePurchaseTests.swift */; };
 		E7BFF01538F2745D57A73B9E /* PDFSignView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE87062DF914F64F131FF85 /* PDFSignView.swift */; };
 		E80D25622F01737C2441EF34 /* ProviderContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 707E80B758B33C4A14D87846 /* ProviderContext.swift */; };
@@ -1451,6 +1457,7 @@
 		0CE2E0005C53D2DDD84DBDB5 /* IslandStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandStrip.swift; sourceTree = "<group>"; };
 		0CE7FC9A661803D01A04DDA2 /* ArtifactStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactStudio.swift; sourceTree = "<group>"; };
 		0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusSnapshot.swift; sourceTree = "<group>"; };
+		FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenewalsSnapshot.swift; sourceTree = "<group>"; };
 		0D011B052E3F3ABA469EBA92 /* CodeModeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeModeView.swift; sourceTree = "<group>"; };
 		0D426FDD301AF30FF991F8E0 /* LiveModeLookSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveModeLookSection.swift; sourceTree = "<group>"; };
 		0D5638BF5764B6C95167828D /* BotLaunchpadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotLaunchpadView.swift; sourceTree = "<group>"; };
@@ -2152,6 +2159,7 @@
 		A6CE6A73EB3A571195E31C6C /* RFBCredentialsForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RFBCredentialsForm.swift; sourceTree = "<group>"; };
 		A7CC9F781B0ADDE0BB8143AD /* PauseControlIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseControlIntent.swift; sourceTree = "<group>"; };
 		A7E02EBDAD27261BA0319ABA /* StatusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusWidget.swift; sourceTree = "<group>"; };
+		9F9FB9C0B3DA1195A51C9C25 /* RenewalsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenewalsWidget.swift; sourceTree = "<group>"; };
 		A84BAD5D7DD9D8FE7AE2A5E4 /* DeliveryMCP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryMCP.swift; sourceTree = "<group>"; };
 		A859CA9C89734067ED441455 /* AACEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AACEncoder.swift; sourceTree = "<group>"; };
 		A88A96EE967DEFAB910C51A6 /* AutomationTasksListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTasksListView.swift; sourceTree = "<group>"; };
@@ -2874,6 +2882,7 @@
 				45F44F59BA1C2AB3506C0B8A /* LoopLiveActivity.swift */,
 				7F7AE935FE249DCDD6341E1F /* MeetingLiveActivity.swift */,
 				A7E02EBDAD27261BA0319ABA /* StatusWidget.swift */,
+				9F9FB9C0B3DA1195A51C9C25 /* RenewalsWidget.swift */,
 				232A7BD685A8D110370BCAEB /* StatusWidgetFaces.swift */,
 				4A4CD3126556F31E933BBDB2 /* TaskLiveActivity.swift */,
 			);
@@ -4376,6 +4385,7 @@
 				134EECE81F53DFAD7A3B0703 /* OutboxStore.swift */,
 				C2A9B142E1D8FA2463A37DB2 /* SharedAccess.swift */,
 				0CF9E241C88BE3895072E07B /* StatusSnapshot.swift */,
+				FF38ED2470673310C4FFF4DA /* RenewalsSnapshot.swift */,
 				97212F4BDDE5652FF47596FD /* WidgetFace.swift */,
 				AEFBBF8BB94FF1CF3CFA942B /* Intents */,
 			);
@@ -5490,6 +5500,7 @@
 				B500E4BA43738EC5B3F26F54 /* SharedAccess.swift in Sources */,
 				A058F4C15BB72F7A743B5E12 /* StatusIntents.swift in Sources */,
 				A04B25EE4A6B2039619B6A8B /* StatusSnapshot.swift in Sources */,
+				DA43FC71E40DA829241DD229 /* RenewalsSnapshot.swift in Sources */,
 				749A3E569C9E5F9135B69232 /* TalkIntents.swift in Sources */,
 				0D2E366E69DFDDADC3ADEE56 /* WidgetFace.swift in Sources */,
 			);
@@ -5531,7 +5542,9 @@
 				9F8DE077471CE1E70C2B0645 /* SharedAccess.swift in Sources */,
 				455B37A707BF3AB9B24BD8E8 /* StatusIntents.swift in Sources */,
 				E766B7CA156D9677CA25B849 /* StatusSnapshot.swift in Sources */,
+				B4F6F784B0F32336EF26D740 /* RenewalsSnapshot.swift in Sources */,
 				A5E37AA99CDB05A6DAD774DB /* StatusWidget.swift in Sources */,
+				3E0051E94A726B4035BE4F0B /* RenewalsWidget.swift in Sources */,
 				BF718F8F54D70338EB24E7D8 /* StatusWidgetFaces.swift in Sources */,
 				CEBA5B0E5446EA915B95779D /* TalkIntents.swift in Sources */,
 				857BC51A7878984FFB110CEE /* TaskActivityAttributes.swift in Sources */,
@@ -5580,6 +5593,7 @@
 				35C56E15D2762E00059AB478 /* SharedPhoneRun.swift in Sources */,
 				6FE735B63FDD7E165C44AA1B /* StatusIntents.swift in Sources */,
 				A6E8E33922CFD1BB2C33689F /* StatusSnapshot.swift in Sources */,
+				470ED92223C82FDBB393B47E /* RenewalsSnapshot.swift in Sources */,
 				6469C7A823E233DFC2BE0734 /* TalkIntents.swift in Sources */,
 				632F892CC1624B1583432A72 /* WidgetFace.swift in Sources */,
 			);
@@ -6499,6 +6513,7 @@
 				55C02AC8F94D156CA510D8ED /* StartDeviceList.swift in Sources */,
 				D71588443F0CE7D3B0997286 /* StatusIntents.swift in Sources */,
 				533AFC6DD06BFF755FF26B0B /* StatusSnapshot.swift in Sources */,
+				F13297D4A2EFE9444FDBB3E9 /* RenewalsSnapshot.swift in Sources */,
 				812E56684939937BA283C336 /* StatusSnapshotWriter.swift in Sources */,
 				14081BFA7520ED0B72FC6FDE /* StatusUpdateRow.swift in Sources */,
 				67AEEE8A9263972556E33459 /* StoreBillingClient.swift in Sources */,
@@ -6626,6 +6641,7 @@
 				9408177BE0C2FA76E88F424B /* SharedAccess.swift in Sources */,
 				653ED8D43615DE6EF848B57D /* StatusIntents.swift in Sources */,
 				152B248DFEB55AC7E8461064 /* StatusSnapshot.swift in Sources */,
+				1A43E26455C1CBB98728CCD1 /* RenewalsSnapshot.swift in Sources */,
 				E4B3F2B3FE3C33E1798B5665 /* TalkIntents.swift in Sources */,
 				4F41B5328DF5E3FE0D2281B6 /* WidgetFace.swift in Sources */,
 			);

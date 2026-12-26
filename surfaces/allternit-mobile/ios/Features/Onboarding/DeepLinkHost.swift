@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// Settings opened by a link, on the page it names (`/settings/billing`); nil or unknown = the root.
+private struct SettingsLink: Identifiable {
+    let id = UUID()
+    let page: SettingsPageID?
+}
+
 /// Acts on `DeepLinkRouter.pending` once the workspace is on screen
 /// (attached to `MainWorkspaceView`). A link that arrived during a cold
 /// launch, sign-in or onboarding waits in the router until this appears.
@@ -23,7 +29,7 @@ struct DeepLinkHost: ViewModifier {
     @EnvironmentObject private var agentModeStore: AgentModeStore
 
     @State private var botSheet: AgentRecord?
-    @State private var isSettingsPresented = false
+    @State private var settings: SettingsLink?
     @State private var isComputersPresented = false
     @State private var consoleComputer: ConsoleComputerLink?
     @State private var isDecisionsPresented = false
@@ -109,8 +115,8 @@ struct DeepLinkHost: ViewModifier {
                 .environmentObject(modeStore)
                 .environmentObject(agentModeStore)
             }
-            .sheet(isPresented: $isSettingsPresented) {
-                SettingsView()
+            .sheet(item: $settings) { link in
+                SettingsView(startPage: link.page)
                     // Passed in, not inherited: Sign in closes this sheet and opens the
                     // root sign-in sheet in the same tick, and SettingsView redraws
                     // once more after its presenter's environment is gone (crash 11-22).
@@ -119,7 +125,7 @@ struct DeepLinkHost: ViewModifier {
             }
             // Connections › Runtimes "New chat on …" closes Settings onto the chat.
             .onReceive(NotificationCenter.default.publisher(for: .shellNewChatOnRuntime)) { _ in
-                isSettingsPresented = false
+                settings = nil
             }
             .sheet(isPresented: $isComputersPresented) {
                 NavigationStack {
@@ -172,7 +178,7 @@ struct DeepLinkHost: ViewModifier {
         guard let link = router.consume() else { return }
         // A new link replaces whatever a previous link opened.
         botSheet = nil
-        isSettingsPresented = false
+        settings = nil
         isComputersPresented = false
         consoleComputer = nil
         isDecisionsPresented = false
@@ -213,8 +219,8 @@ struct DeepLinkHost: ViewModifier {
             Task { await openBot(id) }
         case .channel:
             modeStore.selectBarItem(.agents)
-        case .settings:
-            isSettingsPresented = true
+        case .settings(let page):
+            settings = SettingsLink(page: page.flatMap(SettingsPageID.init(rawValue:)))
         case .invite(let url):
             inviteURL = IdentifiableURL(url: url)
         case .computers:

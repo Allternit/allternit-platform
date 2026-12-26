@@ -10,7 +10,10 @@ enum StatusSnapshotWriter {
     /// Stores `snapshot` for the widget and reloads its timelines.
     @MainActor
     static func write(_ snapshot: StatusSnapshot, signedIn: Bool = true, hasComputer: Bool = true) {
+        // The Renewals widget leaves "Sign in to Allternit" too.
+        let changed = AppGroupStore.signedIn != signedIn
         AppGroupStore.signedIn = signedIn
+        if changed { WidgetCenter.shared.reloadTimelines(ofKind: RenewalsSnapshot.widgetKind) }
         AppGroupStore.hasComputer = hasComputer
         AppGroupStore.saveSnapshot(snapshot)
         syncReduceMotion()
@@ -38,6 +41,9 @@ enum StatusSnapshotWriter {
     static func clear() {
         AppGroupStore.clearAll()
         WidgetCenter.shared.reloadTimelines(ofKind: StatusWidgetKind.id)
+        // Settings leaves this account's plan in memory too, and a load may still be on its way.
+        AccountPlanStore.shared.reset()
+        WidgetCenter.shared.reloadTimelines(ofKind: RenewalsSnapshot.widgetKind)
     }
 
     /// The widget reads this when its environment does not carry Reduce Motion.
