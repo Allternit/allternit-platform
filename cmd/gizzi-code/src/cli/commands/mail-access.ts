@@ -94,8 +94,17 @@ export function pickAccount(accounts: MailAccount[], key: string, service?: stri
 
 export async function lowerAccess(account: MailAccount, level: Level): Promise<string> {
   const name = `${account.account} (${account.serviceName})`
+  const now = LEVELS.indexOf(account.access as Level)
+  // An older Allternit sends no level, and a newer one may send a level this Gizzi doesn't know.
+  if (now < 0) {
+    throw new Error(
+      account.access
+        ? `${name} is at "${account.access}", which this version of Gizzi doesn't know. Run \`gizzi upgrade\`, or change it in the Allternit app, under Connections.`
+        : `This computer's Allternit is too old to set what agents may do with ${name}. Update Allternit and try again. Nothing was changed.`,
+    )
+  }
   if (account.access === level) return `${name} is already at ${level}.`
-  if (LEVELS.indexOf(level) > LEVELS.indexOf(account.access as Level)) {
+  if (LEVELS.indexOf(level) > now) {
     throw new Error("A terminal can only lower what agents may do. Raise it in the Allternit app, under Connections.")
   }
   await platformRequest(
