@@ -20,7 +20,9 @@ description: "gizzi computers agents lists the agents driving your computers and
 
 `gizzi computers erase <computer>` erases nothing. It explains what erasing does (the computer and its files are deleted and a fresh one starts), tells you to download what you need first because it can't be undone, says whether that computer can be erased right now and why not, and opens the Computers page on the web. There you open the computer's **Settings** and erase it yourself. The server takes an erase only from a person signed in to Allternit, with the computer's name, so no agent or terminal can do it.
 
-Like the other Computers console commands, it needs `GIZZI_COMPUTERS_CONSOLE=1`.
+Going back to a backup works the same way. `gizzi computers restore <computer> <backup>` restores nothing: it says which backup it is and that everything changed since then is erased, and opens the Computers page. `gizzi computers backups <computer>` lists the backups.
+
+Like the other Computers console commands, these need `GIZZI_COMPUTERS_CONSOLE=1`.
 
 ## The Agents view in the TUI
 

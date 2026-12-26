@@ -149,7 +149,7 @@ Your cloud computer is also backed up off-site every night, encrypted, and kept 
 
 ### Restoring a daily backup from the Computers console
 
-The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first, and `gizzi computers restore <computer> <backup>` asks too unless you pass `--yes`. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
+The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first. Only you can restore, signed in: `gizzi computers restore <computer> <backup>` says what would be erased and opens the web page, and does not restore by itself. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
 
 ## Connected tools
 

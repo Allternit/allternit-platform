@@ -117,15 +117,6 @@ export async function listBackups(id: string): Promise<BackupList> {
   return Array.isArray(body) ? { backups: body, canRestore: true } : { backups: body.backups ?? [], canRestore: body.canRestore ?? true }
 }
 
-/** `POST /api/v1/computers/:id/backups/restore` with `confirm: true` (202). Callers ask the person first. */
-export async function restoreBackup(id: string, backupId: string): Promise<void> {
-  await backupsRequest(`/api/v1/computers/${encodeURIComponent(id)}/backups/restore`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ backupId, confirm: true }),
-  })
-}
-
 /** `GET /api/v1/computers/:id/rebuild`: may this computer be erased now. Changes nothing and never wakes it. */
 export type EraseCheck = { allowed: boolean; reason?: string | null; unfinished?: boolean }
 
@@ -133,8 +124,8 @@ export async function checkErase(id: string): Promise<EraseCheck> {
   return (await (await backupsRequest(`/api/v1/computers/${encodeURIComponent(id)}/rebuild`)).json()) as EraseCheck
 }
 
-/** Where a person erases a computer. There is no erase call in Gizzi: the server takes it only from a signed-in person. */
-export const ERASE_PAGE = "https://ai.allternit.com/shell?view=computers"
+/** Where a person erases or restores a computer. Gizzi has no call for either: the server takes them only from a signed-in person. */
+export const COMPUTERS_PAGE = "https://ai.allternit.com/shell?view=computers"
 
 export function formatErase(name: string, check: EraseCheck | undefined, problem?: string): string {
   const now = !check
@@ -151,8 +142,23 @@ export function formatErase(name: string, check: EraseCheck | undefined, problem
     now,
     "",
     "Gizzi can't erase a computer. Do it yourself, signed in to Allternit:",
-    `  ${ERASE_PAGE}`,
+    `  ${COMPUTERS_PAGE}`,
     `Open ${name}, then Settings.`,
+  ].join("\n")
+}
+
+/** What restoring does, whether it can be done now, and where the person does it. `backup` is what they typed. */
+export function formatRestore(name: string, backup: string, list: BackupList): string {
+  const b = list.backups.find((x) => x.id === backup)
+  if (!b) throw new Error(`${name} has no backup "${backup}". Run \`gizzi computers backups <computer>\` to list them.`)
+  if (!list.canRestore) throw new Error("Restoring from a backup isn't available for this computer right now.")
+  return [
+    `Restore ${name} from the backup of ${b.createdAt} (${b.id}).`,
+    RESTORE_WARNING,
+    "",
+    "Gizzi can't restore a computer. Do it yourself, signed in to Allternit:",
+    `  ${COMPUTERS_PAGE}`,
+    `Open ${name}, then Backups.`,
   ].join("\n")
 }
 
