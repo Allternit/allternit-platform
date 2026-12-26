@@ -184,6 +184,11 @@ PY
     [ -n "$owner_id" ] || log "WARNING: pairing exchange returned no userId; relayed voice calls will answer 503 until ALLTERNIT_RUNTIME_OWNER_ID is set"
 
     umask 077
+    # ALLTERNIT_PLATFORM_KEY_FILE only names where allternit-api keeps the key that encrypts saved
+    # secrets. allternit-api creates it (mode 0600) on the first save. It sits outside $DATA_DIR so
+    # the daily backup never uploads the key next to the data it opens. Only a new instance gets
+    # this line: a running one already has its key at the default path, and moving the path would
+    # make its saved secrets unreadable.
     cat > "$ENV_FILE" <<EOF
 ALLTERNIT_NODE_DEVICE_ID=$runtime_id
 ALLTERNIT_RUNTIME_DEVICE_TOKEN=$device_token
@@ -191,6 +196,7 @@ ALLTERNIT_RUNTIME_OWNER_ID=$owner_id
 ALLTERNIT_CLOUD_API_BASE=$API_BASE
 ALLTERNIT_CLOUD_JWKS_URL=$JWKS_URL
 ALLTERNIT_NODE_DATA_DIR=$DATA_DIR
+ALLTERNIT_PLATFORM_KEY_FILE=$CONF_DIR/platform.key
 ALLTERNIT_PROVISIONED_INSTANCE_ID=$INSTANCE_ID
 EOF
     chmod 600 "$ENV_FILE"
