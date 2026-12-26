@@ -1179,12 +1179,13 @@ struct OpenLinksSettingsPage: View {
 //   PUT   /api/v1/vault/items/:kind/:id/rules/:botId  {rule}
 //   PATCH /api/v1/vault/items/:kind/:id               {username?, hint?, site?}
 //   POST|PUT|DELETE /api/aci/credentials[/:name]      a login's value (write only)
-//   PUT   /api/v1/agents/:id/secrets/:key             a bot key's value (write only)
+//   PUT|DELETE /api/v1/agents/:id/secrets/:key        a bot key's value (write only)
 
 enum VaultPolicy {
-    /// Whether a key (not a login) may be set looser than Ask. Off: an open
-    /// owner decision. A bot that was handed a key keeps it for the session.
-    static let keysMayLoosen = false
+    /// Whether a key (not a login) may be set looser than Ask. The person
+    /// confirms `keyWarning` first.
+    static let keysMayLoosen = true
+    static let keyWarning = "Text the bot reads, like a web page or an email, could trick it into giving this key away. A key it already has can't be taken back in that session."
     /// What a rule covers, on every Vault screen.
     static let ruleScope = "A rule covers only using the login or key. Sending a text, call, email or post always asks you, whatever the rule."
     static let keyInSession = "Once a bot has been given a key, it can't be taken back until that session ends."
@@ -1215,19 +1216,21 @@ struct VaultBot: Decodable, Identifiable, Equatable, Sendable {
     }
 
     var id: String { botId }
-    /// A key the bot had before rules existed: used as before until someone picks a rule.
+    /// A key nobody chose a rule for: the bot doesn't get it until someone does.
     var isBeforeRules: Bool { ruleSource == "before_rules" }
     /// nil while the bot has no rule of its own to show as picked.
     var current: VaultRule? { isBeforeRules ? nil : (rule.flatMap(VaultRule.init(rawValue:)) ?? .ask) }
-    var label: String { current?.label ?? "No rule yet" }
+    /// A looser rule the computer can't apply yet: every use still asks.
+    var isStillAsking: Bool { current != nil && current != .ask && enforced == false }
+    var label: String { isStillAsking ? "Still asks" : current?.label ?? "No rule yet" }
 
     /// The second line under the bot's name.
     var note: String? {
-        if isBeforeRules { return "Used without asking, as before. Pick Ask to change that." }
+        if isBeforeRules { return "No rule yet. The bot doesn't get this key until you choose." }
+        if isStillAsking { return "Still asks each time. This computer can't confirm the page yet." }
         if current == .day, let end = VaultItem.date(until) {
             return "Until \(end.formatted(date: .abbreviated, time: .shortened))"
         }
-        if current != .ask, enforced == false { return "May still ask, when your computer can't tell which bot is acting." }
         return nil
     }
 }
@@ -1274,7 +1277,7 @@ struct VaultItem: Decodable, Identifiable, Equatable, Sendable {
         if isApp { return [] }
         if isKey && !VaultPolicy.keysMayLoosen { return [.ask] }
         if canLoosen == true { return VaultRule.allCases }
-        let now = VaultRule.allCases.firstIndex(of: bot.current ?? .always) ?? 0
+        let now = VaultRule.allCases.firstIndex(of: bot.current ?? .ask) ?? 0
         return Array(VaultRule.allCases.prefix(now + 1))
     }
 
@@ -1391,9 +1394,19 @@ enum VaultClient {
     }
 
     static func remove(_ item: VaultItem) async throws {
-        guard let saved = item.savedName else { throw VaultError(message: "This key can't be removed here.") }
+        let url: URL
+        if let saved = item.savedName {
+            url = credentials(saved)
+        } else if let bot = item.botList.first {
+            url = v1("agents/\(bot.botId)/secrets/\(item.name)")
+        } else {
+            throw VaultError(message: "Couldn't find the bot this key belongs to. Go back and try again.")
+        }
         do {
-            _ = try await call("DELETE", credentials(saved))
+            _ = try await reach("DELETE", url, doing: "remove it")
+        } catch APIError.httpError(404, .some) {
+            // A missing route answers with no message; a missing item says so.
+            throw VaultError(message: "It is no longer saved on this computer.")
         } catch APIError.httpError(let status, _) {
             throw refusal(status, Data(), doing: "remove it")
         }
@@ -1436,14 +1449,17 @@ enum VaultClient {
         let body = APIErrorBody.parse(data)
         if status == 428 || body.isComputeGateCode { return VaultError(message: "Connect a computer to \(doing).") }
         switch (status, body.code) {
-        case (403, "person_required"): return VaultError(message: "Only you can allow more. Sign out, sign in again, then retry.")
+        case (403, "person_required"): return VaultError(message: "Only you can change this. Sign out, sign in again, then retry.")
         case (409, "site_required"): return VaultError(message: "Add its website first. A looser rule only works on that site.")
         case (409, "duplicate_name"): return VaultError(message: "That name is already saved. Open it to replace the password.")
         case (401, _): return VaultError(message: "Sign in to \(doing).")
         case (404, "not_found"): return VaultError(message: "It is no longer saved on this computer.")
-        case (404, _): return VaultError(message: "Update Allternit on this computer to \(doing).")
+        case (400, "invalid_rule"): return VaultError(message: "This computer doesn't know that rule. Update Allternit on it, then try again.")
+        case (400, "invalid_value"): return VaultError(message: "That can't be saved. Check for extra lines, odd characters or very long text, then try again.")
+        case (400, "read_only"): return VaultError(message: "Apps are managed in Connections.")
+        case (404, _), (405, _): return VaultError(message: "Update Allternit on this computer to \(doing).")
         case (503, "encryption_unavailable"):
-            return VaultError(message: "This computer can't encrypt what you save yet. Update Allternit on it, then try again.")
+            return VaultError(message: "This computer can't encrypt it, so nothing was saved. Update Allternit on it, then try again.")
         default: return VaultError(message: "Couldn't \(doing). Try again.")
         }
     }
@@ -1457,6 +1473,8 @@ struct VaultRuleMenu: View {
     let onError: (String?) -> Void
     let onSaved: () -> Void
     @State private var busy = false
+    /// A looser rule for a key, waiting for the person to read the warning.
+    @State private var asking: VaultRule? = nil
 
     var body: some View {
         let choices = item.choices(for: bot)
@@ -1465,13 +1483,13 @@ struct VaultRuleMenu: View {
         } else {
             Menu {
                 ForEach(choices, id: \.self) { rule in
-                    Button { set(rule) } label: {
+                    Button { pick(rule) } label: {
                         if rule == bot.current { Label(rule.label, systemImage: "checkmark") } else { Text(rule.label) }
                     }
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(busy ? "Saving…" : bot.label).font(.system(size: 14)).lineLimit(1)
+                    Text(busy ? "Saving…" : bot.isBeforeRules ? "Choose" : bot.label).font(.system(size: 14)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 11)).foregroundColor(Color("TextSecondary"))
                 }
                 .foregroundColor(Color("TextPrimary"))
@@ -1483,11 +1501,22 @@ struct VaultRuleMenu: View {
             .disabled(busy)
             .accessibilityLabel("Rule for \(bot.name)")
             .accessibilityValue(bot.label)
+            .alert("Give \(bot.name) this key without asking?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { rule in
+                Button(rule == .day ? "Allow for a day" : "Always allow") { set(rule) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(VaultPolicy.keyWarning)
+            }
         }
     }
 
-    private func set(_ rule: VaultRule) {
+    private func pick(_ rule: VaultRule) {
         guard rule != bot.current else { return }
+        // Always to a day is tighter, so only a looser rule warns.
+        if item.isKey, rule != .ask, bot.current != .always { asking = rule } else { set(rule) }
+    }
+
+    private func set(_ rule: VaultRule) {
         busy = true
         Task {
             do {
@@ -1706,6 +1735,7 @@ private struct VaultItemSheet: View {
     @State private var busy = false
     @State private var error: String? = nil
     @State private var done: String? = nil
+    @State private var isRemoveAsked = false
 
     init(item: VaultItem, onChanged: @escaping () -> Void) {
         self.item = item
@@ -1789,7 +1819,22 @@ private struct VaultItemSheet: View {
                             run("Removed.", after: { dismiss() }) { try await VaultClient.remove(item) }
                         }
                     }
+                } else if item.isKey {
+                    Section("Remove") {
+                        Button("Remove key") { isRemoveAsked = true }
+                            .foregroundColor(Theme.statusError)
+                            .frame(minHeight: 44)
+                            .disabled(busy)
+                    }
                 }
+            }
+            .alert("Remove \(item.name)?", isPresented: $isRemoveAsked) {
+                Button("Remove key", role: .destructive) {
+                    run("Removed.", after: { dismiss() }) { try await VaultClient.remove(item) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The bot won't get it again, and this can't be undone. A bot that already has it keeps it until its session ends. To be safe, also make a new key at the service that issued it.")
             }
             .scrollContentBackground(.hidden)
             .background(Color("BgPrimary").ignoresSafeArea())
@@ -1997,8 +2042,8 @@ private struct VaultAddKeySheet: View {
                     isKeySaved = true
                     onSaved()
                 }
-                // A key added here starts at Ask: without its own rule it
-                // would count as one set before rules.
+                // A new key starts at Ask on the computer. A name that was
+                // already there keeps its old rule, so set Ask here too.
                 guard case .ready(let items) = await VaultClient.load(),
                       let item = items.first(where: { item in
                           item.isKey && item.savedName == nil && item.name == key && item.botList.contains { $0.botId == botId }
