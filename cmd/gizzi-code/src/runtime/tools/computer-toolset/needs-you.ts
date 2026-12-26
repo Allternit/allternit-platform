@@ -30,6 +30,7 @@
  */
 import { Log } from "@/shared/util/log"
 import { Bus } from "@/shared/bus"
+import { TuiEvent } from "@/cli/ui/ink-app/event"
 import { PermissionNext } from "@/runtime/tools/guard/permission/next"
 import type { Tool } from "@/runtime/tools/builtins/tool"
 import type { ApprovalCard, ComputerEvent, ExecutorClient } from "./executor-client"
@@ -266,6 +267,19 @@ async function pump(computerId: string, w: Watch, executor: ExecutorClient) {
   }
 }
 
+const API_KEY_NOTICE = "Gizzi is signed in with an API key, which can't answer for you. Run gizzi login, or answer in the Allternit app."
+const NOT_SENT_NOTICE = "Your answer didn't go through. Answer in the Allternit app."
+
+/** A short message in the terminal UI (and any client on the event bus). Never throws. */
+function notice(message: string) {
+  log.warn("needs-you answer not sent", { message })
+  try {
+    void Bus.publish(TuiEvent.ToastShow, { message, variant: "error", duration: 10_000 }).catch(() => {})
+  } catch {
+    // No instance (a bare test call): the log line is all there is.
+  }
+}
+
 /** Needs-you asks with a prompt open here, by the server's `ask_id`. */
 const openAsks = new Map<string, { requestID?: string; closed: boolean }>()
 
@@ -400,8 +414,11 @@ async function onHuman(computerId: string, l: Listener, ev: ComputerEvent) {
   // Closed elsewhere: there is nothing left to answer.
   if (answer === "nobody" || open?.closed) return
   // Done and Stop both release the waiting call; Stop then ends it.
-  // With `ask_id`, a 409 (already answered) changes nothing on the server: no other ask is completed.
-  await l.executor.humanDone?.(computerId, l.ctx.abort, askId).catch(() => false)
+  // With `ask_id`, a 409 (already answered) changes nothing on the server and needs no notice.
+  const sent = await l.executor.humanDone?.(computerId, l.ctx.abort, askId).catch(() => "failed" as const)
+  // The prompt is gone but the agent may still be waiting: say so.
+  if (sent === "machine_caller") notice(API_KEY_NOTICE)
+  else if (sent === "failed" && !l.ctx.abort.aborted) notice(NOT_SENT_NOTICE)
   if (answer.reply === "reject") l.stop(stopped("The person stopped the run at a human hand-off."))
 }
 

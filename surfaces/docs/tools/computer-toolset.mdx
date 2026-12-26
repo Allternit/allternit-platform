@@ -254,7 +254,7 @@ The events stream carries:
 | Event | `data` |
 |---|---|
 | `computer.human_requested` | `{ computer_id, run_id, reason, live_view: true, input_enabled: true, ask_id, app: { name, bundle_id? }, can_bring, app_place: "own" \| "here", picture, phase: "asked" }`. `app` is left out when unknown. |
-| `computer.human_window_changed` | `{ computer_id, run_id, ask_id, phase: "asked" \| "here", app }` |
+| `computer.human_window_changed` | `{ computer_id, run_id, ask_id, phase: "asked" \| "here", app, can_bring }`. `can_bring` turns false when a bring failed, so every screen switches to **Click when done**. |
 | `computer.human_resumed` | `{ computer_id, run_id, reason, ask_id, stopped, app_returned, front_restored, return_note? }`. `return_note` is `app_quit`, `was_here` or `driver_unavailable`. |
 
 All the new fields are optional for readers. A secret ask carries none of them. On cloud computers the agent's lease is released for the wait and taken back afterwards; a person still driving keeps control. `computer.human_requested` also goes out as an `aci_human` push, which adds `ask_id` and `app_name` (`secret: false`; a masked-box request sends `secret: true`).
@@ -278,6 +278,7 @@ All under `/api/v1/computers/:id`, for the computer's owner only.
 | 400 | `bad_input` |
 | 403 | `person_required`, `machine_caller`, `not_this_mac` (bring) |
 | 409 | `no_open_ask`, `ask_changed`, `cannot_bring`, `app_not_running`, `no_picture` (the last two can come from the picture and input routes) |
+| 423 | `computer_controlled_elsewhere` (the input route, when another person has control of that computer) |
 
 For `kind: "key"`, `key` is one of `ENTER`, `TAB`, `BACKSPACE`, `DELETE`, `ESCAPE`, `SPACE`, `UP`, `DOWN`, `LEFT` or `RIGHT`. The server upper-cases what it gets and accepts `RETURN` as `ENTER`; anything else is `400 bad_input`. The Delete button on a phone or web card sends `BACKSPACE`. Key combinations are not supported. For `kind: "scroll"`, `dy` is a fraction of the picture's height: positive scrolls down, and it is clamped to the range -5 to 5.
 
@@ -450,7 +451,7 @@ gizzi answers the three things that stop an agent browser run through its normal
 | `request_human` with a `secret` (`computer.secret_requested`) | *bot* needs you: *label* | Send, Cancel | The value is typed into a masked input and goes straight to `POST /api/v1/computers/:id/secret`. It is never logged, never in the transcript, never shown to the model. A client with no masked input leaves the box open in the live view. |
 | A held block (`computer.block_detected`) | *domain* blocked *bot* | Continue, Re-run on my Mac, Stop | `POST /api/v1/computers/:id/block-resolve`; Re-run starts a new run on the Mac with `rerun_of`, and later steps in the session follow it |
 
-The terminal offers **Click when done** and **Stop**, but not **Bring**. It cannot show the picture either. gizzi's token is not a person's session, so `/human-window` would refuse it; it answers with `human-done` and the `ask_id`, and an ask already answered elsewhere is left alone. Bring the app from Allternit Desktop on that Mac, or see it in the Allternit app; the prompt says so when a picture is available. If the ask is answered somewhere else, or times out, gizzi takes its prompt back.
+The terminal offers **Click when done** and **Stop**, but not **Bring**. It cannot show the picture either. gizzi's token is not a person's session, so `/human-window` would refuse it; it answers with `human-done` and the `ask_id`, and an ask already answered elsewhere is left alone. If gizzi is signed in with only an API key or access token, `human-done` refuses it (`403 machine_caller`) and gizzi says: "Gizzi is signed in with an API key, which can't answer for you. Run gizzi login, or answer in the Allternit app." The agent keeps waiting until you do, or until the timeout. If the answer can't be sent at all, gizzi says it didn't go through. **Stop** still ends gizzi's own waiting call in each case. Bring the app from Allternit Desktop on that Mac, or see it in the Allternit app; the prompt says so when a picture is available. If the ask is answered somewhere else, or times out, gizzi takes its prompt back.
 
 Stop ends the waiting call. Every fill asks: "Allow for this run" covers one credential name and domain for that run and is never remembered.
 

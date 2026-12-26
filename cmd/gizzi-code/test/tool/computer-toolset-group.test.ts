@@ -216,7 +216,7 @@ describe("computer toolset G2", () => {
           },
           async humanDone() {
             done++
-            return true
+            return "ok" as const
           },
         })
         let summary = ""

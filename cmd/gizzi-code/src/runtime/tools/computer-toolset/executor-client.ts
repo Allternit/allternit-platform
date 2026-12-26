@@ -99,6 +99,13 @@ export interface BlockResolveReply {
   rerun_target?: string | null
 }
 
+/**
+ * What POST /computers/:id/human-done did. `closed`: 409, the ask was already
+ * answered. `machine_caller`: 403, this credential can't answer for a person.
+ * `failed`: any other refusal.
+ */
+export type HumanDoneResult = "ok" | "closed" | "machine_caller" | "failed"
+
 /** GET /computers/:id/toolset/schema: what the target runs right now. */
 export interface ToolsetSchema {
   members: Array<{ name: string; enabled: boolean; reason?: string | null }>
@@ -135,11 +142,8 @@ export interface ExecutorClient {
   approveWith?(approvalId: string, scope: "once" | "task", signal?: AbortSignal): Promise<ApproveReply>
   deny?(approvalId: string, signal?: AbortSignal): Promise<boolean>
   events?(computerId: string, signal: AbortSignal): AsyncIterable<ComputerEvent>
-  /**
-   * `askId` completes only that ask; 409 `ask_changed` / `no_open_ask` (false
-   * here) means it was already answered. Without it, the oldest open ask.
-   */
-  humanDone?(computerId: string, signal?: AbortSignal, askId?: string): Promise<boolean>
+  /** `askId` completes only that ask; without it, the oldest open one. Throws when the request never got an answer. */
+  humanDone?(computerId: string, signal?: AbortSignal, askId?: string): Promise<HumanDoneResult>
   /** The masked secret box: `{ text }` or `{ cancel: true }`. Never logs the value. */
   supplySecret?(computerId: string, body: { text: string } | { cancel: true }, signal?: AbortSignal): Promise<boolean>
   blockResolve?(
@@ -252,7 +256,10 @@ export const httpExecutor: ExecutorClient = {
   },
   async humanDone(computerId, signal, askId) {
     const res = await platformFetch("POST", `/api/v1/computers/${enc(computerId)}/human-done`, askId ? { ask_id: askId } : {}, { signal, timeoutMs: 10_000 })
-    return res.ok
+    if (res.ok) return "ok"
+    if (res.status === 409) return "closed"
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    return res.status === 403 && body.error === "machine_caller" ? "machine_caller" : "failed"
   },
   async supplySecret(computerId, body, signal) {
     const res = await platformFetch("POST", `/api/v1/computers/${enc(computerId)}/secret`, body, { signal, timeoutMs: 30_000 })
