@@ -680,8 +680,16 @@ export function renderGroupedAgentToolUse(toolUses: Array<{
     const backgroundedMidExecution = outputStatus === 'async_launched' || outputStatus === 'remote_launched';
     const isAsync = launchedAsAsync || backgroundedMidExecution || isTeammateSpawn;
     const name = parsedInput.success ? parsedInput.data.name : undefined;
+    // Newest line between main and this agent: its reply once it hands back, else what it was asked.
+    const reply = isResolved && !isAsync && !isError ? (result?.output as {
+      content?: Array<{ text?: string }>;
+    } | undefined)?.content?.findLast(block => block.text)?.text : undefined;
+    const asked = parsedInput.success ? parsedInput.data.prompt : undefined;
+    const agentName = name ?? agentType.replace(/^@/, '');
+    const lastMessage = reply ? { from: agentName, to: 'main', text: reply } : asked ? { from: 'main', to: agentName, text: asked } : null;
     return {
       id: param.id,
+      lastMessage,
       agentType,
       description,
       toolUseCount: stats.toolUseCount,
@@ -725,7 +733,7 @@ export function renderGroupedAgentToolUse(toolUses: Array<{
         </Text>
         {!allAsync && <CtrlOToExpand />}
       </Box>
-      {agentStats.map((stat, index) => <AgentProgressLine key={stat.id} agentType={stat.agentType} description={stat.description} descriptionColor={stat.descriptionColor} taskDescription={stat.taskDescription} toolUseCount={stat.toolUseCount} tokens={stat.tokens} color={stat.color} isLast={index === agentStats.length - 1} isResolved={stat.isResolved} isError={stat.isError} isAsync={stat.isAsync} shouldAnimate={shouldAnimate} lastToolInfo={stat.lastToolInfo} hideType={allSameType} name={stat.name} />)}
+      {agentStats.map((stat, index) => <AgentProgressLine key={stat.id} lastMessage={stat.lastMessage} agentType={stat.agentType} description={stat.description} descriptionColor={stat.descriptionColor} taskDescription={stat.taskDescription} toolUseCount={stat.toolUseCount} tokens={stat.tokens} color={stat.color} isLast={index === agentStats.length - 1} isResolved={stat.isResolved} isError={stat.isError} isAsync={stat.isAsync} shouldAnimate={shouldAnimate} lastToolInfo={stat.lastToolInfo} hideType={allSameType} name={stat.name} />)}
     </Box>;
 }
 export function userFacingName(input: Partial<{
