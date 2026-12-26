@@ -32,4 +32,8 @@ mod outside_tests;
 #[cfg(test)]
 mod routes_tests;
 #[cfg(test)]
+mod starts_tests;
+#[cfg(test)]
+mod sync_tests;
+#[cfg(test)]
 mod tests;

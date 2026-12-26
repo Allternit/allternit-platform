@@ -706,11 +706,26 @@ async fn three_failed_runs_turn_a_task_off() {
     assert_eq!(off.paused_reason.as_deref(), Some("failures"));
     assert_eq!(off.definition["enabled"], false);
     assert_eq!((off.version, &off.definition["version"]), (2, &json!(2)));
+    let notices = || -> i64 {
+        let conn = b.db.connect().unwrap();
+        let sql = "SELECT COUNT(*) FROM attention_items
+                   WHERE owner = ?1 AND source_id = ?2 AND resolved_at IS NULL";
+        conn.query_row(sql, [ME, id.as_str()], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(notices(), 1);
+    let event = NewRun {
+        start: json!({ "kind": "event", "source": "webhook" }),
+        ..new_run(&id, "e")
+    };
+    let refused = b.engine.start_run(&event).unwrap_err();
+    assert_eq!((refused.code, refused.status), ("task_off", 409));
 
     let on = with(off.definition, "enabled", json!(true));
     store::update(&b.db, ME, &id, &on).unwrap();
     let on = store::get(&b.db, ME, &id).unwrap();
     assert!(on.enabled && on.paused_reason.is_none());
+    assert_eq!(notices(), 0);
 }
 
 #[tokio::test]

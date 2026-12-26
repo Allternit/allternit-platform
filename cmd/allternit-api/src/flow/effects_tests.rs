@@ -19,7 +19,7 @@ use std::time::Duration as Wait;
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 const SLOW: Wait = Wait::from_secs(2);
 
-fn times(address: &str) -> usize {
+pub(super) fn times(address: &str) -> usize {
     ASKED
         .lock()
         .unwrap()
@@ -101,13 +101,13 @@ fn emails() -> Value {
 }
 
 /// A started run of [`emails`] and the approval it waits for.
-struct Asked {
-    run: String,
-    approval: Value,
+pub(super) struct Asked {
+    pub run: String,
+    pub approval: Value,
 }
 
 impl Bench {
-    async fn ask(&self, people: &[&str]) -> Asked {
+    pub(super) async fn ask(&self, people: &[&str]) -> Asked {
         service();
         let id = self.save(emails()).await;
         let path = format!("/automation/flows/{id}/run");
