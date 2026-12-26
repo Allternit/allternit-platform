@@ -234,21 +234,25 @@ sealed interface PageSource {
  *
  * [appHost] (an installed app's page, Artifacts redesign 6.8): the app may navigate and redirect
  * within its own https host, so its own links and sign-in redirects work; a tapped link to any
- * other host opens outside, and an untapped jump to another host is refused.
+ * other host opens outside, and an untapped jump to another host is refused. Such a page can also pick files, use the
+ * microphone and save files ([WebAppDevice]); a preview can't.
  */
 @Composable
 fun ArtifactPageWebView(source: PageSource, modifier: Modifier = Modifier, appHost: String? = null) {
     val context = LocalContext.current
     // A remote page shows the dot band until the real page-finished event; inline html is instant, so it gets no field.
     var pageLoading by remember(source) { mutableStateOf(source is PageSource.Url) }
+    val device = if (appHost != null && source is PageSource.Url) rememberWebAppDevice(source.url) else null
     Box(modifier) {
     AndroidView(
         modifier = Modifier.fillMaxSize().testTag("artifactPageWeb"),
         factory = { ctx ->
             WebView(ctx).apply {
                 lockDown(js = true, domStorage = source is PageSource.Url)
+                device?.attach(this)
                 webViewClient = object : WebViewClient() {
                     var settled = false
+                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { device?.reset() }
                     override fun onPageFinished(view: WebView, url: String?) { settled = true; pageLoading = false }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         if (!request.isForMainFrame) return false
@@ -264,7 +268,7 @@ fun ArtifactPageWebView(source: PageSource, modifier: Modifier = Modifier, appHo
             }
         },
         update = { web -> if (web.tag != source) load(web, source) },
-        onRelease = { it.destroy() },
+        onRelease = { device?.reset(); it.destroy() },
     )
     if (source is PageSource.Url) com.allternit.core.design.DotLoadingOverlay(pageLoading, Modifier.fillMaxSize().background(AllternitTheme.colors.bgPrimary).testTag("artifactPageDots"))
     }
@@ -291,6 +295,40 @@ private fun seedJson(a: ArtifactV2): String = buildJsonObject {
     put("meta", a.meta ?: JsonObject(emptyMap())); put("version", a.version); put("updated_at", a.summary.updatedAt)
     a.summary.owner.name?.let { put("owner_name", it) }
 }.toString()
+
+/**
+ * Hands a page's own saved files (`<a download>` to a blob: or data: address) and window.print to the app, as `allternitDownload`
+ * messages. The blob is kept from createObjectURL: the web app's security policy refuses fetching a blob: address.
+ */
+internal val DOWNLOAD_HOOK: String = """
+      if (typeof allternitDownload !== 'undefined') {
+        var blobs = {}, makeUrl = URL.createObjectURL, dropUrl = URL.revokeObjectURL;
+        URL.createObjectURL = function (b) { var u = makeUrl.apply(URL, arguments); if (b instanceof Blob) blobs[u] = b; return u; };
+        URL.revokeObjectURL = function (u) { delete blobs[u]; return dropUrl.apply(URL, arguments); };
+        document.addEventListener('click', function (ev) {
+          var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+          if (!a) return;
+          var href = a.getAttribute('href') || '';
+          if (href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
+          ev.preventDefault();
+          var name = a.getAttribute('download') || 'download';
+          var send = function (m) { allternitDownload.postMessage(JSON.stringify(m)); };
+          var read = function (b) {
+            if (b.size > $MAX_DOWNLOAD_BYTES) { send({ error: 'tooLarge' }); return; }
+            var fr = new FileReader();
+            fr.onload = function () { var s = String(fr.result); send({ name: name, mime: b.type || 'application/octet-stream', data: s.slice(s.indexOf(',') + 1) }); };
+            fr.onerror = function () { send({ error: 'read' }); };
+            fr.readAsDataURL(b);
+          };
+          send({ stage: 'start' });
+          var inline = /^data:([^,]*);base64,(.*)$/i.exec(href);
+          if (blobs[href]) read(blobs[href]);
+          else if (inline) send({ name: name, mime: inline[1], data: inline[2] });
+          else fetch(href).then(function (r) { return r.blob(); }).then(read, function () { send({ error: 'read' }); });
+        }, true);
+        window.print = function () { allternitDownload.postMessage(JSON.stringify({ kind: 'print' })); };
+      }
+""".trim()
 
 /**
  * Runs at document start in the web app's main frame (iOS signInScript / seedScript, the
@@ -354,24 +392,7 @@ private fun liveScript(route: LiveRoute): String {
         return origFetch.apply(this, arguments);
       };
       $seedPart
-      if (typeof allternitDownload !== 'undefined') {
-        document.addEventListener('click', function (ev) {
-          var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-          if (!a) return;
-          var href = a.getAttribute('href') || '';
-          if (href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return;
-          ev.preventDefault();
-          allternitDownload.postMessage(JSON.stringify({ stage: 'start' }));
-          fetch(href).then(function (r) { return r.blob(); }).then(function (b) {
-            if (b.size > $MAX_DOWNLOAD_BYTES) { allternitDownload.postMessage(JSON.stringify({ error: 'tooLarge' })); return; }
-            var fr = new FileReader();
-            fr.onload = function () { var s = String(fr.result); allternitDownload.postMessage(JSON.stringify({ name: a.getAttribute('download') || 'download', mime: b.type || 'application/octet-stream', data: s.slice(s.indexOf(',') + 1) })); };
-            fr.onerror = function () { allternitDownload.postMessage(JSON.stringify({ error: 'read' })); };
-            fr.readAsDataURL(b);
-          }, function () { allternitDownload.postMessage(JSON.stringify({ error: 'read' })); });
-        }, true);
-        window.print = function () { allternitDownload.postMessage(JSON.stringify({ kind: 'print' })); };
-      }
+      $DOWNLOAD_HOOK
     })();
     """.trimIndent()
 }
