@@ -128,19 +128,51 @@ final class AutomationFlowClient: Sendable {
     // MARK: Approvals (section 6)
 
     /// The whole approval, read as its review screen opens. This also makes the
-    /// 30-minute jobs for texts from the person's own phone.
+    /// 30-minute jobs for texts from the person's own phone. With the computer
+    /// off it is the account's copy of the same approval (section 6.5).
     func openApproval(_ id: String) async throws -> AutomationApproval {
-        try Self.approval(try await send(.computer, "POST", "automation/approvals/\(settingsPathSegment(id))/prepare",
-                                         body: Data("{}".utf8)), id)
+        do {
+            return try Self.approval(try await send(.computer, "POST", "automation/approvals/\(settingsPathSegment(id))/prepare",
+                                                    body: Data("{}".utf8)), id)
+        } catch FlowFailure.noComputer {
+            return try await accountApproval(id)
+        } catch let lost as FlowFailure {
+            // Opening it changes nothing that a second read could double.
+            guard case .lostAnswer = lost, let copy = try? await accountApproval(id) else { throw lost }
+            return copy
+        }
+    }
+
+    private func accountApproval(_ id: String) async throws -> AutomationApproval {
+        var approval = try Self.approval(try await send(.account, "GET", "account-automations/approvals/\(settingsPathSegment(id))"), id)
+        approval.fromAccount = true
+        return approval
+    }
+
+    /// What still waits for an answer while the computer is off.
+    func accountApprovals() async throws -> [WaitingApproval] {
+        struct Body: Decodable { let approvals: LossyList<WaitingApproval> }
+        let body: Body = try await read(.account, "account-automations/approvals?state=pending")
+        return body.approvals.values
     }
 
     /// The only way this app answers an approval. `shown` is what was on
     /// screen: its hash goes along, so words that changed since are refused.
+    /// With the computer off the account keeps the answer for 24 hours. An
+    /// answer the computer may have got is never sent a second way.
     func decide(_ shown: AutomationApproval, _ decision: String, note: String? = nil) async throws -> AutomationApproval {
         var body = ["decision": decision, "hash": shown.hash]
         if let note { body["note"] = note }
-        return try Self.approval(try await send(.computer, "POST", "automation/approvals/\(settingsPathSegment(shown.id))/decision",
-                                                body: try JSONEncoder().encode(body)), shown.id)
+        let data = try JSONEncoder().encode(body)
+        let path = "approvals/\(settingsPathSegment(shown.id))/decision"
+        if !shown.fromAccount {
+            do {
+                return try Self.approval(try await send(.computer, "POST", "automation/\(path)", body: data), shown.id)
+            } catch FlowFailure.noComputer {}
+        }
+        var kept = try Self.approval(try await send(.account, "POST", "account-automations/\(path)", body: data), shown.id)
+        kept.fromAccount = true
+        return kept
     }
 
     private static func approval(_ data: Data, _ id: String) throws -> AutomationApproval {

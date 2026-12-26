@@ -533,6 +533,7 @@ struct AutomationTasksPhoneView: View {
         switch (items.phase, items.place) {
         case (.ready, .account):
             NeedsComputerLine(text: "No computer connected. You can set things up now. They start when one connects.", style: .card)
+            ForEach(items.waiting) { waitingRow($0) }
         case (.ready, .oldComputer):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "arrow.down.circle").accessibilityHidden(true)
@@ -550,6 +551,33 @@ struct AutomationTasksPhoneView: View {
         default:
             EmptyView()
         }
+    }
+
+    /// An approval that can be answered with the computer off.
+    private func waitingRow(_ approval: WaitingApproval) -> some View {
+        Button {
+            Haptics.light()
+            AutomationApprovalReview.open(approval.id) { Task { await loadAll() } }
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ReviewWords.visible(approval.title)).fontWeight(.medium).foregroundColor(Color("TextPrimary"))
+                    if let name = approval.automationName, !name.isEmpty {
+                        Text(ReviewWords.visible(name)).font(.system(.footnote)).foregroundColor(Color("TextSecondary"))
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                AutomationNeedsTag(text: "Review")
+            }
+            .font(.system(.callout))
+            .padding(12)
+            .frame(minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color("FillNeutral")))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func newOption(_ title: String, icon: String, pick: @escaping () -> Void) -> some View {

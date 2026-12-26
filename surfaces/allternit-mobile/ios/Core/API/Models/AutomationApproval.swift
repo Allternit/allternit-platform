@@ -34,6 +34,13 @@ struct ReviewField: Equatable, Sendable {
     }
 }
 
+/// One line of the account's list of approvals.
+struct WaitingApproval: Decodable, Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let automationName: String?
+}
+
 struct AutomationApproval: Equatable, Sendable {
     struct Recipient: Equatable, Sendable {
         let name: String?
@@ -78,6 +85,8 @@ struct AutomationApproval: Equatable, Sendable {
     let canSendBack: Bool
     /// Fields of the approval itself that this build doesn't know.
     let extra: [ReviewField]
+    /// The account's copy: the computer is off, and an answer waits for it.
+    var fromAccount = false
 
     var isPending: Bool { state == "pending" }
     /// Only then may Approve be shown: it is all here, and all of it is understood.

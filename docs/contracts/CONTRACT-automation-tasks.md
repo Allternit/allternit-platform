@@ -314,6 +314,7 @@ allternit-api makes the hashes and clients echo them unchanged. cloud-api works 
 
 - It is **not** the data-plane token in `auth_dp_jwt.rs`: it has no `scope` claim, so that verifier cannot accept it, and the decision verifier rejects any token without this `typ`.
 - The computer pulls it, verifies signature, `typ`, `aud` = itself, `sub` = its paired owner, `exp`, and recomputes every `actionHash` from the frozen effects and the `hash`. It inserts `jti` into `flow_consumed_decisions` (primary key) in the same transaction that resolves the approval. A second use does nothing.
+- Web and iPhone use this route when the computer can't be reached. The iPhone lists `GET /api/v1/account-automations/approvals?state=pending` above its tasks, and keeps the review open after an answer to say that it waits.
 - `validUntil` = `iat` + 24 h; `approved` → `sending` uses the earlier time. Past it: `expired`, ask again.
 - `shown` (6.3) is made by cloud-api from the approval it showed. The computer compares it with its own approval; a difference does nothing and is reported as `refused_hash`. So whoever holds a computer's token and reports first can not get a yes for the right texts under a wrong name, title or "only a test".
 - Result is reported back: `applied`, `expired`, `refused_hash`, `refused_state`.

@@ -370,6 +370,8 @@ struct InboxSheet: View {
     /// hold, a text hold and a Messages access request on their own sheets,
     /// everything else on the full send review.
     private func review(_ item: InboxItem) {
+        // A task's approval has its own review, the only one that can say yes to it.
+        if AutomationApprovalReview.opened(inboxItem: item.id, subkind: item.subkind) { return }
         if item.isDenyOnly {
             sendReview = item
         } else if item.isTextSend, item.detail?.textSend != nil {

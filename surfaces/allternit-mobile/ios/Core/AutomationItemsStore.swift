@@ -17,6 +17,8 @@ final class AutomationItemsStore: ObservableObject {
     @Published private(set) var definitions: [String: FlowDefinition] = [:]
     /// Every run read or heard about, by run id.
     @Published private(set) var runs: [String: FlowRun] = [:]
+    /// Approvals that can be answered although the computer is off.
+    @Published private(set) var waiting: [WaitingApproval] = []
     /// On or off, as just tapped, until the server's list says so.
     @Published private(set) var tappedEnabled: [String: Bool] = [:]
     /// Tasks and runs with a call in flight.
@@ -72,7 +74,9 @@ final class AutomationItemsStore: ObservableObject {
             return
         }
         do {
+            async let approvals = client.accountApprovals()
             let defs = try await client.flows(.account)
+            waiting = (try? await approvals) ?? waiting
             show(account: defs)
         } catch FlowFailure.oldVersion {
             // An older cloud-api: nothing is stored in the account yet.
@@ -96,6 +100,7 @@ final class AutomationItemsStore: ObservableObject {
 
     private func settle() {
         TaskNames.remember(definitions.mapValues(\.name))
+        if place != .account { waiting = [] }
         tappedEnabled = tappedEnabled.filter { busy.contains($0.key) }
         phase = .ready
     }

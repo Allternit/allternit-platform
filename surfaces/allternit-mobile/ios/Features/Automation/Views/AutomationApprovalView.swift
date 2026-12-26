@@ -13,7 +13,7 @@ enum AutomationApprovalReview {
     }
 
     /// Over whatever is on screen.
-    static func open(_ approvalId: String) {
+    static func open(_ approvalId: String, closed: (() -> Void)? = nil) {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let window = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.windows.first(where: \.isKeyWindow)
         guard var top = window?.rootViewController else { return }
@@ -22,6 +22,7 @@ enum AutomationApprovalReview {
         let close: () -> Void = {
             shown?.dismiss(animated: true)
             Task { await InboxStore.shared.refresh() }
+            closed?()
         }
         let host = UIHostingController(rootView: NavigationStack {
             AutomationApprovalView(approvalId: approvalId, done: close)
@@ -118,6 +119,9 @@ struct AutomationApprovalView: View {
                 if let note { sendBack(approval, note, scroll) } else { choices(approval, scroll) }
             } else {
                 line(ReviewWords.ended(approval.state) + (approval.note.map { " \"\($0)\"" } ?? ""))
+                if approval.fromAccount, ["approved", "rejected", "sent_back"].contains(approval.state) {
+                    line("Your computer is off. Your answer is kept for 24 hours and is used when the computer is back on.")
+                }
                 button("Close", strong: false) { done() }
             }
         }
@@ -164,9 +168,12 @@ struct AutomationApprovalView: View {
         Task {
             defer { busy = nil }
             do {
-                approval = try await AutomationFlowClient.shared.decide(shown, decision, note: words)
+                let answered = try await AutomationFlowClient.shared.decide(shown, decision, note: words)
+                approval = answered
+                note = nil
                 Haptics.light()
-                done()
+                // An answer that waits for the computer stays on screen, so the person reads that it waits.
+                if !answered.fromAccount { done() }
             } catch {
                 // What is on screen may be old, or the answer may have gone through: read it again.
                 message = AutomationItemsStore.message(error)
