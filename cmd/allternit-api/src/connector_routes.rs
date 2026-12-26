@@ -93,6 +93,11 @@ fn find_catalog(id: &str) -> Option<Value> {
         .find(|c| c.get("id").and_then(|i| i.as_str()) == Some(id))
 }
 
+/// A catalog app's own name (`gmail` is Gmail).
+pub(crate) fn connector_name(id: &str) -> Option<String> {
+    find_catalog(id)?["name"].as_str().map(str::to_string)
+}
+
 pub fn connector_router() -> Router<Arc<AppState>> {
     // NOTE: `/connectors/oauth/callback` is intentionally NOT mounted here.
     // An OAuth provider's browser redirect cannot carry a Clerk JWT, so the
@@ -3346,7 +3351,8 @@ pub(crate) async fn execute_connector(
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": "provider_request_failed", "id": id, "message": e.to_string() })),
+            // `not_sent`: no connection was made, so the provider can't have done anything.
+            Json(json!({ "error": "provider_request_failed", "id": id, "message": e.to_string(), "not_sent": e.is_connect() })),
         ),
     }
 }
