@@ -10,6 +10,7 @@
  * Claude Code is the only program with a permission channel and a tool list to hold it to. Every
  * other program is refused (allternit-api refuses it first).
  */
+import { lstatSync, realpathSync } from "node:fs"
 import path from "node:path"
 import { Catastrophic } from "@/runtime/tools/guard/permission/catastrophic"
 
@@ -104,11 +105,31 @@ export function stepVerdict(
       if (SECRET_FILE.test(path.basename(target))) return no("secrets stay unread in a task.")
       if (!at.cwd || !inside(at.cwd, target)) return no("a step works only in its own folder.")
     }
+    // A Glob pattern can name another folder by itself.
+    const pattern = tool === "Glob" ? String(input?.pattern ?? "") : ""
+    if (/^[/~]/.test(pattern) || pattern.split("/").includes("..")) return no("a step works only in its own folder.")
   }
   return { allow: true }
 }
 
 function inside(folder: string, target: string): boolean {
-  const from = path.relative(path.resolve(folder), path.resolve(folder, target))
+  // The program reads `~` as the home folder.
+  if (target.startsWith("~")) return false
+  const to = real(path.resolve(folder, target))
+  if (to === undefined) return false
+  const from = path.relative(real(path.resolve(folder)) ?? path.resolve(folder), to)
   return from === "" || (from !== ".." && !from.startsWith(`..${path.sep}`) && !path.isAbsolute(from))
+}
+
+/** Where a path really leads, links followed for as much of it as exists; undefined when that can't be told. */
+function real(target: string): string | undefined {
+  try {
+    return realpathSync(target)
+  } catch {
+    // Something is there, but it can't be followed: a link to nothing, or no access.
+    if (lstatSync(target, { throwIfNoEntry: false })) return undefined
+    const parent = path.dirname(target)
+    const above = parent === target ? undefined : real(parent)
+    return above === undefined ? undefined : path.join(above, path.basename(target))
+  }
 }

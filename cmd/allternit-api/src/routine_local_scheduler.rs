@@ -1831,7 +1831,8 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
     // Every turn this run posts says which scheduled run it is.
     let marker = run_marker(&r.id, &run_id);
     let brain = chosen_brain(&r.config);
-    let marker = match brain {
+    // Only a routine's brain is checked against the plan rules below, so only its turns may say so.
+    let marker = match brain.filter(|_| r.kind == TaskKind::Routine) {
         Some(brain) => crate::flow::consents::pin(marker, brain),
         None => marker,
     };

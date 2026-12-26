@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { claudeStepFlags, stepLimits, stepOffersTool, stepVerdict, type StepRule } from "../src/runtime/drivers/step-limits"
 import { isConsentedTask } from "../src/runtime/providers/person-plan/rules"
 
@@ -27,11 +30,29 @@ describe("a step of a task on Claude's own program", () => {
     const limits = stepLimits([...READS, rule("edit", "allow"), rule("bash", "allow")])!
     const asks = (tool: string, input: Record<string, unknown>) => stepVerdict(limits, tool, input, at).allow
     expect(asks("Edit", { file_path: "/work/shop/a.ts" })).toBe(true)
+    expect(asks("Read", { file_path: "~/.ssh/id_rsa" })).toBe(false)
     expect(asks("Edit", { file_path: "/work/shop/../bank/a.ts" })).toBe(false)
     expect(asks("Read", { file_path: "/work/shop/.env" })).toBe(false)
     expect(asks("Bash", { command: "npm test" })).toBe(true)
     expect(asks("Bash", { command: "gizzi inbox approve x" })).toBe(false)
     expect(asks("Bash", { command: "gizzi automations run x" })).toBe(false)
+  })
+
+  test("links and patterns don't lead out of its folder", () => {
+    const limits = stepLimits([...READS, rule("glob", "allow"), rule("edit", "allow")])!
+    const root = mkdtempSync(path.join(tmpdir(), "step-limits-"))
+    const cwd = path.join(root, "shop")
+    mkdirSync(cwd)
+    mkdirSync(path.join(root, "bank"))
+    symlinkSync(path.join(root, "bank"), path.join(cwd, "link"))
+    symlinkSync(path.join(root, "bank", "new.txt"), path.join(cwd, "dangling"))
+    const asks = (tool: string, input: Record<string, unknown>) => stepVerdict(limits, tool, input, { cwd }).allow
+    expect(asks("Edit", { file_path: path.join(cwd, "link", "a.txt") })).toBe(false)
+    expect(asks("Write", { file_path: path.join(cwd, "dangling") })).toBe(false)
+    expect(asks("Write", { file_path: path.join(cwd, "new", "a.txt") })).toBe(true)
+    expect(asks("Glob", { pattern: "/etc/**" })).toBe(false)
+    expect(asks("Glob", { pattern: "../bank/*" })).toBe(false)
+    expect(asks("Glob", { pattern: "src/**/*.ts" })).toBe(true)
   })
 
   test("gizzi's own bridge can't be the way round", () => {
