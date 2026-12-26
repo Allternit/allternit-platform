@@ -151,6 +151,15 @@ impl Call {
         Err(FlowError::new("forbidden_caller"))
     }
 
+    /// Making, changing, stopping and retrying: no run, and no API key (contract 10.2: a key starts
+    /// tasks and reads runs, nothing else).
+    async fn may_change(&self) -> Result<()> {
+        if self.api_key {
+            return Err(FlowError::new("forbidden_caller"));
+        }
+        self.not_a_run().await
+    }
+
     /// A run can't make, change or start tasks. The caller's session is looked up among the turns
     /// of routines and of steps, and so are the sessions that started it as a helper.
     async fn not_a_run(&self) -> Result<()> {
@@ -338,7 +347,7 @@ async fn list(call: Call) -> Result<Json<Value>> {
 }
 
 async fn create(call: Call, sent: Payload) -> Result<(StatusCode, Json<Value>)> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let fields = body::<DefinitionBody>(sent)?.definition;
     if !missing(&fields, "id") || !missing(&fields, "version") {
         return Err(wrong(
@@ -370,7 +379,7 @@ async fn read(call: Call, Path(id): Path<String>) -> Result<Json<Value>> {
 }
 
 async fn update(call: Call, Path(id): Path<String>, sent: Payload) -> Result<Json<Value>> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let mut fields = body::<DefinitionBody>(sent)?.definition;
     let current = store::get(call.db(), call.owner(), &id)?;
     if !missing(&fields, "id") && fields["id"] != id.as_str() {
@@ -399,7 +408,7 @@ async fn remove(
     Path(id): Path<String>,
     asked: Asked<VersionQuery>,
 ) -> Result<StatusCode> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let version = query(asked)?.version;
     call.engine.delete(call.owner(), &id, version)?;
     Ok(StatusCode::NO_CONTENT)
@@ -411,7 +420,7 @@ async fn move_routine(
     Path(id): Path<String>,
     sent: Payload,
 ) -> Result<(StatusCode, Json<Value>)> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let Nothing {} = body(sent)?;
     let (definition, new) = from_routine::convert(call.db(), call.owner(), &id)?;
     let status = if new {
@@ -644,11 +653,14 @@ async fn one_run(call: Call, Path(id): Path<String>) -> Result<Json<Value>> {
 }
 
 async fn stop(call: Call, Path(id): Path<String>) -> Result<Json<Value>> {
+    if call.api_key {
+        return Err(FlowError::new("forbidden_caller"));
+    }
     Ok(run_answer(call.engine.stop(call.owner(), &id)?))
 }
 
 async fn retry(call: Call, Path((run_id, step_id)): Path<(String, String)>) -> Result<Json<Value>> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     Ok(run_answer(call.engine.retry(
         call.owner(),
         &run_id,
@@ -892,7 +904,7 @@ struct ClaimBody {
 }
 
 async fn claim(call: Call, Path(id): Path<String>, sent: Payload) -> Result<Json<Value>> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let device = body::<ClaimBody>(sent)?.device_id;
     if device.trim().is_empty() || device.len() > 128 {
         return Err(wrong("deviceId", "Send this computer's id."));
@@ -915,7 +927,7 @@ struct ReplayStepBody {
 }
 
 async fn replay_step(call: Call, Path(id): Path<String>, sent: Payload) -> Result<StatusCode> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let entry: Value = body(sent)?;
     shaped::<ReplayStepBody>(&entry)?;
     replay::log(&call.state, call.owner(), &id, &entry).await?;
@@ -933,7 +945,7 @@ struct ReplayResultBody {
 }
 
 async fn replay_result(call: Call, Path(id): Path<String>, sent: Payload) -> Result<Json<Value>> {
-    call.not_a_run().await?;
+    call.may_change().await?;
     let result: Value = body(sent)?;
     shaped::<ReplayResultBody>(&result)?;
     Ok(Json(

@@ -352,7 +352,7 @@ Goals are read-only here (made with `/goal` in Gizzi Code). Loops are edited thr
 
 ## 10. Routes
 
-Auth words: **person** = proven person session; **user** = the signed-in owner, including agent credentials and Gizzi Code; **device** = the paired computer's token; **key** = API key with scope `automations`. All are scoped to the owner; another owner's id is `404 not_found`.
+Auth words: **person** = proven person session; **user** = the signed-in owner, including agent credentials and Gizzi Code; **device** = the paired computer's token; **key** = API key with scope `automations`. An API key that reaches 10.1 may only read and call `POST /flows/:id/run`; every other change is `403 forbidden_caller`. All are scoped to the owner; another owner's id is `404 not_found`.
 
 ### 10.1 allternit-api (prefix `/api/v1/automation`)
 
