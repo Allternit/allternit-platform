@@ -2511,6 +2511,8 @@ pub(crate) fn prepare_approvals_list_stmt(
 async fn list_approvals(
     State(state): State<Arc<AppState>>,
     Extension(_user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> impl IntoResponse {
@@ -2521,6 +2523,8 @@ async fn list_approvals(
     let db = state.db.clone();
     let user_id = _user.user_id;
     let (limit, offset) = clamp_list_window(&q);
+    // Agents hold this user's token too: what a mail ask contains is for the person only.
+    let person = crate::mail_connector_bridge::person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user_id).await;
 
     let rows = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -2528,11 +2532,12 @@ async fn list_approvals(
         let mut stmt = prepare_approvals_list_stmt(&conn)?;
         let rows = stmt
             .query_map(params![user_id, limit, offset], |row| {
+                let (content, source): (String, String) = (row.get(2)?, row.get(3)?);
                 Ok(SuggestionRow {
                     id: row.get(0)?,
                     user_id: row.get(1)?,
-                    content: row.get(2)?,
-                    source: row.get(3)?,
+                    content: if person { content } else { crate::mail_connector_bridge::without_contents(&source, content) },
+                    source,
                     dismissed: row.get(4)?,
                     created_at: row.get(5)?,
                 })
@@ -2786,9 +2791,11 @@ fn reopen_approval(conn: &rusqlite::Connection, approval_id: &str, user_id: &str
         "DELETE FROM runtime_user_events WHERE user_id = ?1 AND idempotency_key = ?2",
         params![user_id, format!("approval:{approval_id}:resolved")],
     );
+    // A mail ask gets its `decidedBy` last. One that has it was taken back meanwhile: that stands.
     let _ = conn.execute(
         "UPDATE cowork_approvals SET dismissed = 0, decision = NULL, decided_at = NULL
-         WHERE id = ?1 AND (user_id = ?2 OR user_id IS NULL)",
+         WHERE id = ?1 AND (user_id = ?2 OR user_id IS NULL)
+           AND (source IS NOT 'mail-send' OR json_extract(content, '$.decidedBy') IS NULL)",
         params![approval_id, user_id],
     );
 }
@@ -2844,6 +2851,9 @@ enum DecideOutcome {
     PersonRequired(&'static str),
     /// A routed (team rule) ask that this caller may not approve.
     ApproverRequired(&'static str),
+    /// A mail ask that was already answered (409 `ask_closed`), or approved without the person's
+    /// proof (403 `person_required`).
+    MailRefused(crate::mail_connector_bridge::Refusal),
     /// The authority kernel refused the decision (plan step 11a): `(code, fact)`. The row was
     /// reopened.
     Kernel(String, String),
@@ -2976,7 +2986,7 @@ async fn decide_approval(
     };
     // Project actions (Projects G1, `source` = `project:*`) run only through their own
     // person-gated routes or the kernel inbox; a plain close here would skip the merge path.
-    let project_action = state
+    let source = state
         .db
         .connect()
         .ok()
@@ -2990,9 +3000,8 @@ async fn decide_approval(
             .ok()
             .flatten()
             .flatten()
-        })
-        .is_some_and(|s| s.starts_with("project:"));
-    if project_action {
+        });
+    if source.as_deref().is_some_and(|s| s.starts_with("project:")) {
         return (
             StatusCode::CONFLICT,
             Json(json!({"error": "decide_in_project", "message": "Approve or deny this in the project chat."})),
@@ -3030,10 +3039,18 @@ async fn decide_approval(
     let want_task = want_task && not_person.is_none();
     // Plan step 11a: only a person approves or rejects. Agent, run, API-key, MCP and service
     // credentials are refused (403); a dismiss (local-only, answers nothing) is still allowed.
-    let gate = crate::authority::adapters::gate(&state, &headers, &auth_user, credential.is_some()).await;
+    let gate = match crate::authority::adapters::gate(&state, &headers, &auth_user, credential.is_some()).await {
+        // Stopping a mail never needs the proof.
+        crate::authority::adapters::Gate::Refuse(why)
+            if matches!(outcome, ApprovalOutcome::Rejected) && source.as_deref() == Some(crate::mail_connector_bridge::ASK_SOURCE) =>
+        {
+            crate::authority::adapters::Gate::Unproven(why)
+        }
+        gate => gate,
+    };
     if let (crate::authority::adapters::Gate::Refuse(why), false) = (&gate, matches!(outcome, ApprovalOutcome::Dismissed)) {
         warn!(approval_id = %id_for_response, "refused an approval decision from a machine credential");
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "detail": why}))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "person_required", "code": "person_required", "message": why, "detail": why}))).into_response();
     }
 
     let result = tokio::task::spawn_blocking(move || {
@@ -3043,12 +3060,23 @@ async fn decide_approval(
         // (nor by an agent: approving needs a person's session). The row is
         // then read and written under its requester's id, as every other row.
         let decider = user_id.clone();
-        let (user_id, routed) = match routed_decider(&conn, &approval_id, &decider, &outcome, not_person.is_some())? {
+        let mail_send = conn
+            .query_row("SELECT source FROM cowork_approvals WHERE id = ?1", params![approval_id], |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten()
+            .as_deref()
+            == Some(crate::mail_connector_bridge::ASK_SOURCE);
+        // A mail ask says `person_required` itself, below, once it is known to be this caller's.
+        let (user_id, routed) = match routed_decider(&conn, &approval_id, &decider, &outcome, not_person.is_some() && !mail_send)? {
             RoutedDecider::NotRouted => (decider.clone(), false),
             RoutedDecider::As(requester) => (requester, true),
             RoutedDecider::Refused(detail) => return Ok(DecideOutcome::ApproverRequired(detail)),
             RoutedDecider::NotFound => return Ok(DecideOutcome::NotFound),
         };
+        // Whatever the kernel mode is: approving a mail needs the person's proof.
+        if mail_send && not_person.is_some() && matches!(outcome, ApprovalOutcome::Approved) {
+            return Ok(DecideOutcome::MailRefused(crate::mail_connector_bridge::person_only()));
+        }
         // Read the row before deciding: its content carries the gizzi
         // request id we must relay to, and its dismissed flag guarantees a
         // single relay per row (a re-decide must not re-answer the runtime).
@@ -3084,12 +3112,34 @@ async fn decide_approval(
             return Ok(DecideOutcome::NotFound);
         };
         let parsed: serde_json::Value = serde_json::from_str(content).unwrap_or(serde_json::Value::Null);
+        // An answered mail ask stays answered: a send may already depend on it.
+        let decide_mail_again = || {
+            let decision = match outcome {
+                ApprovalOutcome::Approved => "approved",
+                ApprovalOutcome::Rejected => "rejected",
+                ApprovalOutcome::Dismissed => "closed",
+            };
+            crate::mail_connector_bridge::decide_again(&conn, &approval_id, &decider, decision).map(|decided| match decided {
+                Ok(()) => DecideOutcome::Decided { relay: None, prepared: false },
+                Err(refusal) => DecideOutcome::MailRefused(refusal),
+            })
+        };
+        if *dismissed != 0 && mail_send {
+            return decide_mail_again();
+        }
         if *dismissed != 0 {
             // A re-decide of a closed row only updates the record: the
             // runtime was answered (and any task run) by the first decision.
             let updated = apply_approval_decision(&conn, &approval_id, &outcome, &user_id)?;
             if updated == 0 {
                 return Ok(DecideOutcome::NotFound);
+            }
+            if routed {
+                // The new decision is this person's.
+                conn.execute(
+                    "UPDATE cowork_approvals SET content = json_set(content, '$.decidedBy', ?2) WHERE id = ?1",
+                    params![approval_id, decider],
+                )?;
             }
             return Ok(DecideOutcome::Decided { relay: None, prepared: false });
         }
@@ -3104,7 +3154,8 @@ async fn decide_approval(
         // double click, two devices) only the one that closes it relays,
         // mints a human action or runs a prepared task.
         if claim_open_approval(&conn, &approval_id, &outcome, &user_id)? == 0 {
-            return Ok(DecideOutcome::Decided { relay: None, prepared: false });
+            // Someone answered in between.
+            return if mail_send { decide_mail_again() } else { Ok(DecideOutcome::Decided { relay: None, prepared: false }) };
         }
         // The authority kernel (plan step 11a): a person's approve/reject resolves the linked
         // `approval_requests` row (one receipt) before anything is relayed, minted or run; a
@@ -3182,7 +3233,7 @@ async fn decide_approval(
     match result {
         Ok(Ok(DecideOutcome::NotFound)) => (
             StatusCode::NOT_FOUND,
-            Json(json!({"error": "approval not found"})),
+            Json(json!({"error": "approval not found", "code": "approval_not_found"})),
         )
             .into_response(),
         Ok(Ok(DecideOutcome::PersonRequired(reason))) => {
@@ -3197,14 +3248,15 @@ async fn decide_approval(
             warn!(approval_id = %id_for_response, "refused a routed approval decision by someone other than its approver");
             (
                 StatusCode::FORBIDDEN,
-                Json(json!({"error": "approver_required", "detail": detail})),
+                Json(json!({"error": "approver_required", "code": "approver_required", "message": detail, "detail": detail})),
             )
                 .into_response()
         }
+        Ok(Ok(DecideOutcome::MailRefused(refusal))) => (refusal.status, Json(refusal.to_json())).into_response(),
         Ok(Ok(DecideOutcome::Kernel(code, fact))) => {
             warn!(approval_id = %id_for_response, code = %code, "the authority kernel refused an approval decision");
             let status = if code == "forbidden_caller" { StatusCode::FORBIDDEN } else { StatusCode::CONFLICT };
-            (status, Json(json!({"error": code, "detail": fact}))).into_response()
+            (status, Json(json!({"error": code, "code": code, "message": fact, "detail": fact}))).into_response()
         }
         Ok(Ok(DecideOutcome::TaskRequired)) => (
             StatusCode::CONFLICT,
