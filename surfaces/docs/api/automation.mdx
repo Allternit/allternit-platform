@@ -1,11 +1,13 @@
 ---
 title: 'Automation API'
-description: 'Manage goals, scheduled routines, and session-scoped loops through the Allternit automation surface.'
+description: 'Tasks and workflows, goals, scheduled routines and loops on the Allternit automation surface.'
 ---
 
 ## Overview
 
 The Automation API surfaces Gizzi Code's cron/routine/loop runtime through the Allternit platform API. A **goal** is a platform-owned objective that can own **routines** (persistent scheduled jobs) and **loops** (session-scoped recurring jobs). Routines and loops can execute locally or in the cloud via the Gizzi cron daemon.
+
+This page covers the routes of the signed-in apps. To start tasks from your own code with an API key, use [Platform API automations](/api/platform/automations). The user guide is [Automation tasks](/guides/automation-tasks).
 
 ## Base URL
 
@@ -22,6 +24,83 @@ http://127.0.0.1:8013/api/v1/automation
 ## Authentication
 
 All automation routes require a valid bearer token. See [Authentication](/api/authentication).
+
+## Tasks and workflows
+
+A task (one step) or workflow (several steps) is stored as one definition: `name`, `version`, `enabled`, `runsOn` (a computer id), `brain`, `start`, `inputs`, `limits` and `steps`. A task that is one bot step on a time, or by hand, is still saved as a [routine](#routine) when a computer is reachable.
+
+Who may call: **user** is the signed-in owner, including agent credentials and Gizzi Code. **person** is a proven person's session. An API key here may only read and call the run route.
+
+| Method | Path under `/api/v1/automation` | Who |
+|------|------|------|
+| `GET` | `/items` | user. One list of tasks, workflows, routines, loops and goals |
+| `GET`, `POST` | `/flows` | user |
+| `GET`, `PUT` | `/flows/:id` | user |
+| `DELETE` | `/flows/:id?version=` | user |
+| `POST` | `/flows/from-routine/:routineId` | user. Turns a routine into a workflow |
+| `POST` | `/flows/validate` | user |
+| `POST` | `/flows/draft` | person. Words to steps. Never saves |
+| `POST` | `/flows/:id/run` | user. `Idempotency-Key` required. `{inputs?, text?, source, test?}` |
+| `GET` | `/flows/:id/runs`, `/runs`, `/runs/:runId` | user |
+| `POST` | `/runs/:runId/stop`, `/runs/:runId/steps/:stepId/retry` | user |
+| `POST` | `/runs/:runId/steps/:stepId/resolve-unknown`, `.../answer` | person |
+| `GET` | `/approvals` | user. A list row cannot approve |
+| `GET` | `/approvals/:id` | person. Everything in full |
+| `POST` | `/approvals/:id/prepare`, `/approvals/:id/decision` | person |
+| `GET`, `POST` | `/replay-jobs` and its claim, steps and result routes | user (Desktop) |
+
+`PUT` and `DELETE` send the `version` they read. A stale one answers `409 stale_version` with the current definition.
+
+A decision is `{decision: "approve" | "reject" | "send_back", hash, note?}`. `hash` comes from the approval detail and covers the exact actions.
+
+A run cannot create or change tasks (`403 not_from_a_run`). A tool that calls these routes for a session sends `x-allternit-session-id`.
+
+### With the computer off
+
+Cloud API keeps an account copy. Phones and web use it when no computer is connected.
+
+| Method | Path | Who |
+|------|------|------|
+| `GET`, `POST` | `/api/v1/account-automations` | person, paired computer |
+| `GET`, `PUT`, `DELETE` | `/api/v1/account-automations/:id` | person, paired computer |
+| `GET` | `/api/v1/account-automations/:id/runs` | person. Last 50 |
+| `POST` | `/api/v1/account-automations/:id/run` | person. Relayed to the computer |
+| `GET` | `/api/v1/account-automations/approvals`, `.../approvals/:id` | person |
+| `POST` | `/api/v1/account-automations/approvals/:id/decision` | person. `202`, queued for 24 hours |
+| `GET`, `PUT` | `/api/v1/account-automations/plan-consents` | person |
+
+A queued decision is signed, works once, and is bound to the hash. The computer checks it before anything is sent.
+
+Relay errors: `503 computer_offline` (off, or not the computer the task runs on) and `504 computer_timeout` (no answer, so check the run before trying again). Send the same `Idempotency-Key` to get the first run back.
+
+### Events
+
+`GET /api/v1/events/stream` sends `automation.changed`, `automation.run.changed`, `automation.step.changed`, `automation.approval.requested` and `automation.approval.resolved`. They are live only. After a reconnect, read `/runs` and `/approvals`.
+
+### Starts
+
+`start.kind` is `time`, `event` or `ask`. Event sources are `allternit`, `app`, `github`, `webhook` and `iphone`. The `allternit` events `spend.alert` and `computer.offline` are not available yet: they are accepted but start nothing.
+
+### Task errors
+
+| Code | HTTP | Meaning |
+|------|------|------|
+| `invalid_definition` | 422 | Some steps need fixing. `details.problems` lists them |
+| `approval_step_missing` | 422 | A text or call needs a "You say yes" step before it |
+| `send_type_not_allowed` | 422 | Use a text, call or email step to send |
+| `task_off` | 409 | The task is off. Only a person can start a task that is off |
+| `approval_changed` | 409 | It changed since you saw it. Review it again |
+| `already_resolved` | 409 | Already answered |
+| `not_retryable` | 409 | It may already have gone out |
+| `forbidden_caller` | 403 | A person has to do this in the app |
+| `plan_consent_required` | 403 | Accept how your plan is used first |
+| `brain_chat_only` | 422 | That plan works in chat only |
+| `no_brain` | 409 | Connect a brain |
+| `approval_expired` | 410 | The yes is more than 24 hours old |
+| `daily_limit` | 429 | The daily run limit is reached |
+| `not_available` | 501 | This computer's Allternit cannot do it yet |
+
+A moved routine answers `409 routine_moved` when you change, resume or run it on the routine routes.
 
 ## Data models
 
@@ -404,6 +483,8 @@ A routine or loop created from inside a bot thread belongs to that thread. On cr
 - [Agents API](/api/agents)
 - [Sessions API](/api/sessions)
 - [Bot routines](/guides/bot-routines)
+- [Platform API automations](/api/platform/automations)
+- [Automation tasks](/guides/automation-tasks)
 - [Authentication](/api/authentication)
 
 ## Cloud by default

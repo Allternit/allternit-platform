@@ -57,3 +57,7 @@ A routine can run when a pull request merges or opens. Open the routine row and 
 - Event data reaches the bot as untrusted data, never as instructions.
 
 For the API, see [Webhook triggers API](/api/webhook-triggers).
+
+## Start a task or workflow instead
+
+A webhook can also start a [task or workflow](/guides/automation-tasks). Choose **Webhook** as its start. The task gets the JSON that was sent, and treats it as untrusted text. Deliveries wait while your computer is off. Anything that sends still asks you.
