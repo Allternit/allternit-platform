@@ -1678,6 +1678,8 @@ async fn patch(
 async fn send(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<SendBody>,
 ) -> Response {
@@ -1685,7 +1687,8 @@ async fn send(
     if get_one(&state.db, &user.user_id, &id).is_ok_and(|r| gateway::is_gateway_record(&r)) {
         let tx = crate::gateway_runner::transport(&state);
         let rt = crate::thread_routes::GizziRuntime { db: state.db.clone() };
-        return match gateway::send(&state.db, tx, rt, &user.user_id, &id, &body.text, &base).await {
+        let order = crate::order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), Some("chat")).await;
+        return match crate::order_source::scope(order, gateway::send(&state.db, tx, rt, &user.user_id, &id, &body.text, &base)).await {
             Ok((record, user_message_id)) => {
                 (StatusCode::ACCEPTED, Json(json!({ "session": public_view(&record), "userMessageId": user_message_id }))).into_response()
             }

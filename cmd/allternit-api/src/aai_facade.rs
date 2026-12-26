@@ -225,7 +225,12 @@ async fn deliver(state: &Arc<AppState>, user_id: &str, i: SendIn<'_>, hop_id: St
             }))
             .map_err(|e| FacadeErr::new(400, "BAD_REQUEST", e.to_string()))?;
             let rt = crate::thread_routes::GizziRuntime { db: state.db.clone() };
-            crate::thread_routes::create(&state.db, &rt, user_id, body).await.map_err(|e| FacadeErr::new(502, "THREAD_CREATE_FAILED", e))?.id
+            let order = match i.from_kind {
+                "bot" => crate::order_source::bot(&state.db, user_id, i.from_id, Some("mention")),
+                "vendor_bot" => crate::order_source::bot(&state.db, user_id, i.from_id, Some("outside_app")),
+                _ => crate::order_source::OrderedBy::unknown_via("outside_app"),
+            };
+            crate::order_source::scope(order, crate::thread_routes::create(&state.db, &rt, user_id, body)).await.map_err(|e| FacadeErr::new(502, "THREAD_CREATE_FAILED", e))?.id
         }
     };
     let session: String = conn.query_row(

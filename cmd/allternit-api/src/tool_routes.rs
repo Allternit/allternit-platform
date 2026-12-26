@@ -313,6 +313,9 @@ async fn decide_tool_execution(
     if let crate::authority::adapters::Gate::Refuse(why) = &gate {
         return Err((StatusCode::FORBIDDEN, Json(json!({ "error": why, "code": "forbidden_caller" }))));
     }
+    if approve && crate::aci_routes::login_needs_person(state, headers, credential.is_some(), &user.user_id, id).await {
+        return Err((StatusCode::FORBIDDEN, Json(json!({ "error": crate::aci_routes::LOGIN_NEEDS_PERSON, "code": "person_required" }))));
+    }
     crate::authority::adapters::tool_approvals::resolve(state, &gate, id, approve, &user.user_id).await.map_err(|e| {
         let status = if e.code == allternit_authority::ErrorCode::NotFound { StatusCode::NOT_FOUND } else if e.code == allternit_authority::ErrorCode::Conflict { StatusCode::CONFLICT } else { StatusCode::FORBIDDEN };
         (status, Json(json!({ "error": e.message, "code": e.code, "receipt_id": e.receipt_id })))

@@ -515,7 +515,8 @@ pub async fn route_traced<R: RouteRuntime>(
                 fail_hop("bad_request");
                 RouteError::Failed(e.to_string())
             })?;
-            let t = match thread_routes::create(db, rt.as_ref(), &caller.user_id, body).await {
+            let order = crate::order_source::bot(db, &caller.user_id, &caller.bot_id, Some("mention"));
+            let t = match crate::order_source::scope(order, thread_routes::create(db, rt.as_ref(), &caller.user_id, body)).await {
                 Ok(t) => t,
                 Err(e) => {
                     fail_hop("thread_create_failed");

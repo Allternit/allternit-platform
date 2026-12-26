@@ -128,7 +128,7 @@ POST /api/v1/computers/:id/toolset
 }
 ```
 
-`session_id` is optional. Send the root chat session (the chat the run belongs to) so the run shows under that chat in the [Agents wall](/dev/agents-wall-contract). The server stores it only when it is one of the caller's own sessions. It is a display link and grants nothing.
+`session_id` is optional. Send the root chat session (the chat the run belongs to) so the run shows under that chat in the [Agents wall](/dev/agents-wall-contract). The server stores it only when it is one of the caller's own sessions. It grants nothing by itself. A [Vault rule](/tools/computer-credentials#vault-rules) for a login applies only when it is a chat of the bot that owns the computer; without it the login asks.
 
 `model_frame` is the size of the last screenshot the model saw. Leave it out and the executor uses the default frame for the screen. `coordinate_space` is `pixels` (the default) or `normalized_1000`.
 

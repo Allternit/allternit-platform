@@ -144,7 +144,7 @@ export namespace Session {
       permission: row.permission ?? undefined,
       agentID: (row as any).agent_id ?? undefined,
       surface: ((row as any).surface as Info["surface"]) ?? undefined,
-      harness: (row as any).harness ?? undefined,
+      harness: harnessWithoutKeys((row as any).harness),
       defaultModel: row.default_model
         ? {
             providerID: row.default_model.providerID,
@@ -177,6 +177,20 @@ export namespace Session {
     }
   }
 
+  /**
+   * The harness as a session keeps and returns it: mode and command, never a
+   * provider key, cloud sign-in or environment value. Only the mode is read.
+   */
+  export function harnessWithoutKeys(harness: Info["harness"] | null): Info["harness"] {
+    if (!harness) return undefined
+    const { mode, local, subprocess } = harness
+    return {
+      mode,
+      ...(local && { local }),
+      ...(subprocess && { subprocess: { command: subprocess.command, ...(subprocess.cwd && { cwd: subprocess.cwd }) } }),
+    }
+  }
+
   export function toRow(info: Info) {
     return {
       id: info.id,
@@ -202,7 +216,7 @@ export namespace Session {
       permission: info.permission,
       agent_id: info.agentID,
       surface: info.surface ?? null,
-      harness: info.harness ?? null,
+      harness: harnessWithoutKeys(info.harness) ?? null,
       default_model: info.defaultModel
         ? {
             ...info.defaultModel,
@@ -691,7 +705,7 @@ export namespace Session {
       permission: input.permission,
       agentID: input.agentID,
       surface: input.surface,
-      harness: input.harness,
+      harness: harnessWithoutKeys(input.harness),
       defaultModel: input.defaultModel,
       defaultModelSource: input.defaultModelSource,
       sourceRef: input.sourceRef,
@@ -1277,6 +1291,9 @@ export namespace Session {
       // Cloud environment: close its egress proxy, forget its secrets.
       await import("@/runtime/session/environment/runtime-state")
         .then(({ EnvironmentRuntime }) => EnvironmentRuntime.dispose(sessionID))
+        .catch(() => {})
+      await import("@/runtime/session/bot-tool-secrets")
+        .then(({ BotToolSecrets }) => BotToolSecrets.dispose(sessionID))
         .catch(() => {})
       // Stop a turn still running in it (a CLI brain keeps going otherwise)
       // and dismiss the questions it asked: nobody can see or answer them.

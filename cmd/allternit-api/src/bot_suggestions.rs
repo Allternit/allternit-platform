@@ -184,7 +184,8 @@ pub async fn suggest_scheduled<R: RouteRuntime>(
         },
     }))
     .map_err(|e| RouteError::Failed(e.to_string()))?;
-    let t = thread_routes::create(db, rt, &caller.user_id, body).await.map_err(RouteError::Failed)?;
+    let order = crate::order_source::bot(db, &caller.user_id, &caller.bot_id, Some("chat"));
+    let t = crate::order_source::scope(order, thread_routes::create(db, rt, &caller.user_id, body)).await.map_err(RouteError::Failed)?;
     if let Some(session) = t.current_session_id.as_deref() {
         if let Err(e) = rt.seed(session, &note_text(caller, &t.title, objective, why)).await {
             tracing::warn!(error = %e, thread = %t.id, "couldn't write the suggestion into its thread");

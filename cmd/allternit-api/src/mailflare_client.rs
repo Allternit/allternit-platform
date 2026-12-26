@@ -84,6 +84,9 @@ fn env_non_empty(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|s| !s.is_empty())
 }
 
+/// The connection was never made, so nothing was asked of the mail service: an approve did not send.
+pub const NOT_REACHED: &str = "the mail service can't be reached";
+
 #[derive(Debug)]
 pub struct MailflareError {
     pub status: Option<StatusCode>,
@@ -483,7 +486,7 @@ impl MailflareClient {
                 .await
                 .map_err(|e| MailflareError {
                     status: None,
-                    message: e.to_string(),
+                    message: if e.is_connect() { NOT_REACHED.to_string() } else { e.to_string() },
                 })?,
         )
         .await?;

@@ -299,6 +299,7 @@ async fn require_ticket(State(st): State<PeerState>, mut req: Request, next: Nex
         Ok(caller) => {
             // Whatever the caller sent, the user is the ticket's.
             req.headers_mut().remove("x-allternit-user");
+            req.headers_mut().remove(crate::core::order::ORDER_HEADER);
             if let Ok(v) = caller.user_id.parse() {
                 req.headers_mut().insert("x-allternit-user", v);
             }

@@ -2000,7 +2000,8 @@ fn list_tools(conn: &Connection, user_id: &str, now_secs: i64) -> Vec<Value> {
         rows_of(
             conn,
             "SELECT s.id, COALESCE(NULLIF(s.name, ''), s.key), COALESCE(a.name, s.agent_id)
-             FROM agent_secrets s LEFT JOIN agents a ON a.id = s.agent_id WHERE s.user_id = ?1 ORDER BY s.name",
+             FROM agent_secrets s LEFT JOIN agents a ON a.id = s.agent_id
+             WHERE s.user_id = ?1 AND s.key NOT LIKE 'harness:%' ORDER BY s.name",
             params![user_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ),

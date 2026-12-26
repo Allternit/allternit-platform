@@ -1141,7 +1141,9 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
     check_trigger_bot(state, trigger).await?;
     let instructions = trigger.prompt_template.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string());
     let rt = crate::thread_routes::GizziRuntime { db: state.db.clone() };
-    let thread = crate::thread_routes::create(
+    // Set up by the owner and set off by an outside app, like a routine by the clock.
+    let order = crate::order_source::person(&state.db, &trigger.user_id, Some("outside_app"));
+    let thread = crate::order_source::scope(order, crate::thread_routes::create(
         &state.db,
         &rt,
         &trigger.user_id,
@@ -1162,7 +1164,7 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
             depends_on: vec![],
             dependency_conditions: Default::default(),
         },
-    )
+    ))
     .await?;
     let session = thread.current_session_id.clone().ok_or("The bot's thread has no session")?;
     {

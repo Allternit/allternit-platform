@@ -527,6 +527,35 @@ fn to_iso(timestamp_ms: Option<i64>) -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// Drop key values and connector tokens from a session's metadata bag. Older
+/// web clients stored both there. Applied on create, update and read, so a
+/// value already saved is never returned; key names (`secretRefs`,
+/// `missingSecrets`) and connector names (`resolvedConnectors`) stay.
+pub(crate) fn strip_secret_values(bag: &mut serde_json::Map<String, serde_json::Value>) {
+    for key in ["resolvedSecrets", "resolved_secrets", "runtimeEnv", "runtime_env", "toolSecrets", "heldSecrets"] {
+        bag.remove(key);
+    }
+    for key in ["secretRefs", "secret_refs", "resolvedConnectors", "resolved_connectors"] {
+        drop_values(bag.get_mut(key));
+    }
+}
+
+/// Remove `value` from every object of a list, keeping its other fields.
+fn drop_values(list: Option<&mut serde_json::Value>) {
+    for item in list.and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+        if let Some(object) = item.as_object_mut() {
+            object.remove("value");
+        }
+    }
+}
+
+/// [`strip_secret_values`] on a request's optional metadata.
+fn strip_metadata(metadata: &mut Option<serde_json::Value>) {
+    if let Some(bag) = metadata.as_mut().and_then(serde_json::Value::as_object_mut) {
+        strip_secret_values(bag);
+    }
+}
+
 fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value {
     let created_at = to_iso(info.time.as_ref().and_then(|t| t.created));
     let updated_at = to_iso(info.time.as_ref().and_then(|t| t.updated.or(t.created)));
@@ -544,12 +573,13 @@ fn transform_session(info: GizziSessionInfo, db: &DbHandle) -> serde_json::Value
     // prompt, …) is persisted in `session_metadata` because the backing Gizzi
     // record does not preserve it. Stored client metadata wins over the
     // synthesized fields below.
-    let stored_metadata = db
+    let mut stored_metadata = db
         .get_session_metadata(&info.id)
         .ok()
         .flatten()
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
+    strip_secret_values(&mut stored_metadata);
     let runtime = session_runtime_of(&stored_metadata);
 
     let mut metadata = serde_json::Map::new();
@@ -1301,6 +1331,8 @@ async fn resolve_agent_harness(db: &DbHandle, agent_id: &str) -> Option<serde_js
             )
             .ok()?;
         serde_json::from_str::<serde_json::Value>(&harness).ok()
+            // gizzi reads only the mode; the keys stay in the secret store.
+            .map(crate::agent_routes::shareable_harness)
     })
     .await
     .ok()
@@ -1311,8 +1343,9 @@ async fn create_session(
     State(state): State<Arc<AppState>>,
     user: Option<axum::extract::Extension<AuthUser>>,
     headers: HeaderMap,
-    Json(body): Json<CreateSessionBody>,
+    Json(mut body): Json<CreateSessionBody>,
 ) -> impl IntoResponse {
+    strip_metadata(&mut body.metadata);
     let _activity = crate::trash::activity_lease(&state.db).await;
 
     let client = gizzi_client(&headers);
@@ -1560,8 +1593,9 @@ async fn update_session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(session_id): Path<String>,
-    Json(body): Json<UpdateSessionBody>,
+    Json(mut body): Json<UpdateSessionBody>,
 ) -> impl IntoResponse {
+    strip_metadata(&mut body.metadata);
     let client = gizzi_client(&headers);
     let path = format!("/v1/session/{}", urlencoding::encode(&session_id));
     let surface = body.origin_surface.or_else(|| {
@@ -1645,6 +1679,8 @@ async fn update_session(
                     for key in crate::runtime_sessions::SERVER_OWNED_BAG_KEYS { object.remove(key); }
                     let had_brain = object.contains_key("botBrain");
                     crate::code_session_status::update_bag(&state.db, &session.id, |bag| {
+                        // What an older client saved leaves the row with this write.
+                        strip_secret_values(bag);
                         for (key, value) in object {
                             bag.insert(key, value);
                         }
@@ -1963,6 +1999,14 @@ async fn send_message(
             metadata.remove("image_prompt");
         }
     }
+    // The bot's keys, for its own tool processes: looked up here, only for the
+    // signed-in owner of that bot and only what the Vault rules allow, and held
+    // in gizzi's memory for the turn. A no-reply note starts no turn, so it must
+    // not spend an approval.
+    if let (Some(user), Some(bot), false) = (user.as_ref(), payload["bot"]["id"].as_str().map(str::to_string), body.no_reply == Some(true)) {
+        let keys = crate::photon_routes::bot_tool_secrets(&state.db, &user.0.user_id, &bot, &session_id);
+        crate::photon_routes::add_turn_keys(&mut payload, &keys, &bot, &session_id);
+    }
 
     apply_membership_context(&state.db, &session_id, &mut payload);
     match gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await {
@@ -2106,6 +2150,9 @@ fn permission_reply_payload(body: &serde_json::Value) -> Option<serde_json::Valu
 }
 
 async fn reply_permission(
+    State(state): State<Arc<AppState>>,
+    user: Option<axum::extract::Extension<crate::auth::AuthUser>>,
+    credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
     oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Path(request_id): Path<String>,
@@ -2121,6 +2168,17 @@ async fn reply_permission(
             .into_response();
     };
     let client = gizzi_client(&headers);
+    // A person's yes to filling in a login also approves the login ask behind it, before the bot is
+    // told. Without their session proof the bot waits until they approve it in the app.
+    if let (Some(axum::extract::Extension(user)), Some(reply)) = (&user, payload["reply"].as_str().filter(|r| *r != "reject")) {
+        if crate::allternit_vault::vault_items::acted_by_person(&state, &headers, credential.is_some(), &user.user_id).await {
+            let open = gizzi_json::<Vec<serde_json::Value>>(&client, reqwest::Method::GET, "/v1/permission", None).await.unwrap_or_default();
+            let ask = open.iter().find(|a| a["id"] == request_id.as_str() && a["permission"] == crate::v1_routes::LOGIN_PERMISSION);
+            if let Some((login, pattern)) = ask.and_then(|a| Some((a["metadata"]["approval_id"].as_str()?, a["patterns"][0].as_str()?))) {
+                crate::aci_routes::approve_login_behind_prompt(&state, &user.user_id, login, pattern, reply == "task").await;
+            }
+        }
+    }
     let path = format!("/v1/permission/{}/reply", urlencoding::encode(&request_id));
     match gizzi_json::<serde_json::Value>(&client, reqwest::Method::POST, &path, Some(payload)).await {
         Ok(value) => Json(value).into_response(),
@@ -3284,7 +3342,10 @@ pub(crate) fn sync_thread_pause(db: &DbHandle, session_id: &str, paused: Option<
 /// Copy the API-side session bag (metadata, origin surface, incognito) from
 /// a handed-off window to its successor, without overwriting what is there.
 pub(crate) fn carry_session_bag(db: &DbHandle, from: &str, to: &str) {
-    if let Ok(Some(bag)) = db.get_session_metadata(from) {
+    if let Ok(Some(mut bag)) = db.get_session_metadata(from) {
+        if let Some(object) = bag.as_object_mut() {
+            strip_secret_values(object);
+        }
         if db.get_session_metadata(to).ok().flatten().is_none() {
             let _ = db.set_session_metadata(to, &bag);
         }
@@ -5468,6 +5529,76 @@ mod tests {
         assert!(updated["metadata"]["limit"].is_null());
     }
 
+    /// A connector token an older web client saved is never read back; the
+    /// connector's name is, because the session panel lists it.
+    #[test]
+    fn saved_connector_tokens_are_absent_from_session_reads() {
+        const TOKEN: &str = "made-up-connector-token-5678";
+        let temp = std::env::temp_dir().join(format!("connector-strip-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let db = crate::db::DbHandle::new(temp.join("test.db")).expect("test db");
+        db.set_session_metadata("ses_conn", &json!({
+            "isBot": true,
+            "resolvedConnectors": [{ "connector_id": "slack", "provider": "slack", "key": "SLACK_ACCESS_TOKEN", "value": TOKEN, "source": "connector_connections" }],
+        }))
+        .unwrap();
+        let info = json!({
+            "id": "ses_conn", "slug": "s", "projectID": "p", "directory": "/tmp", "title": "Ada",
+            "version": "1", "time": { "created": 1, "updated": 2 },
+        });
+        let read = transform_session(serde_json::from_value(info).unwrap(), &db);
+        assert!(!read.to_string().contains(TOKEN));
+        assert_eq!(
+            read["metadata"]["resolvedConnectors"],
+            json!([{ "connector_id": "slack", "provider": "slack", "key": "SLACK_ACCESS_TOKEN", "source": "connector_connections" }])
+        );
+    }
+
+    /// Values an older web client saved are never read back or carried over;
+    /// the names around them are.
+    #[tokio::test]
+    async fn saved_key_values_are_absent_from_session_reads() {
+        const VALUE: &str = "made-up-value-do-not-leak-1234";
+        let temp = std::env::temp_dir().join(format!("secret-strip-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let db = crate::db::DbHandle::new(temp.join("test.db")).expect("test db");
+        let bag = json!({
+            "isBot": true, "agentId": "b1", "missingSecrets": ["GONE_KEY"],
+            "resolvedSecrets": [{ "key": "DEMO_API_KEY", "value": VALUE, "source": "vault" }],
+            "runtimeEnv": { "DEMO_API_KEY": VALUE },
+            "secretRefs": [{ "name": "Demo", "key": "DEMO_API_KEY", "value": VALUE }],
+        });
+        db.set_session_metadata("ses_old", &bag).unwrap();
+        let info = || json!({
+            "id": "ses_old", "slug": "s", "projectID": "p", "directory": "/tmp", "title": "Ada",
+            "version": "1", "time": { "created": 1, "updated": 2 },
+        });
+        let read = transform_session(serde_json::from_value(info()).unwrap(), &db);
+        assert!(!read.to_string().contains(VALUE));
+        assert_eq!(read["metadata"]["agentId"], "b1");
+        assert_eq!(read["metadata"]["missingSecrets"], json!(["GONE_KEY"]));
+        assert_eq!(read["metadata"]["secretRefs"], json!([{ "name": "Demo", "key": "DEMO_API_KEY" }]));
+
+        let event: GizziBusEvent = serde_json::from_value(json!({ "type": "session.created", "properties": { "info": info() } })).unwrap();
+        let created = transform_bus_event(&Client::new(), &db, event).await.expect("created event");
+        assert!(!created.to_string().contains(VALUE));
+
+        carry_session_bag(&db, "ses_old", "ses_new");
+        let carried = db.get_session_metadata("ses_new").unwrap().unwrap();
+        assert!(!carried.to_string().contains(VALUE));
+        assert_eq!(carried["agentId"], "b1");
+
+        // The project's session list returns the stored bag, engine reachable or not.
+        let mut listed = vec![json!({ "sessionId": "ses_old", "metadata": bag })];
+        enrich_project_sessions(&db, &mut listed).await;
+        assert!(!json!(listed).to_string().contains(VALUE));
+
+        // What create and update store from an older client.
+        let mut sent = Some(bag);
+        strip_metadata(&mut sent);
+        assert!(!sent.unwrap().to_string().contains(VALUE));
+    }
+
     #[test]
     fn bot_marker_applies_the_permission_level() {
         let temp = std::env::temp_dir().join(format!("bot-level-{}", uuid::Uuid::new_v4()));
@@ -6575,6 +6706,12 @@ fn passive_project_session(db: &DbHandle, session: &str) -> bool {
 /// Enrich only the already-authorized project result set. Engine projectID is
 /// an execution resource; it never decides membership or ownership here.
 pub(crate) async fn enrich_project_sessions(db: &DbHandle, sessions: &mut [serde_json::Value]) {
+    // These rows carry the stored bag as is; strip it before anything can return early.
+    for session in sessions.iter_mut() {
+        if let Some(bag) = session.get_mut("metadata").and_then(serde_json::Value::as_object_mut) {
+            strip_secret_values(bag);
+        }
+    }
     let client = gizzi_client(&HeaderMap::new());
     let Ok(engine) = gizzi_json::<Vec<GizziSessionInfo>>(&client, reqwest::Method::GET, "/v1/session/list", None).await else { return };
     let mut fields: std::collections::HashMap<String, serde_json::Value> = engine.into_iter().map(|s| (s.id.clone(), transform_session(s, db))).collect();

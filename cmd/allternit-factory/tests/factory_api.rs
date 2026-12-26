@@ -334,6 +334,9 @@ fn factory_api_contract() {
     assert_eq!(s, 200);
     assert_shape(&md, "Flow", &flow);
     assert_eq!(flow["edges"], json!([{ "from": capture["nodeId"], "to": review["nodeId"], "type": "blocked_by" }]));
+    // Started straight on the engine: nobody vouched for who ordered it.
+    let nobody = json!({ "kind": "unknown", "id": null, "name": null, "via": null });
+    assert_eq!((&flow["orderedBy"], &flow["nodes"][0]["orderedBy"]), (&nobody, &nobody));
     let (s, b) = get(&e, "/api/factory/dags/nope");
     assert_error(s, &b, 404, "not_found");
 
@@ -410,6 +413,30 @@ fn factory_api_contract() {
     // A second run of the same project reuses its campaign.
     let (s, run2) = post(&e, "/api/factory/runs", json!({ "template": "promo", "projectId": "p-1", "params": { "topic": "More" } }));
     assert_eq!((s, run2["campaignId"].as_str()), (200, Some("project-p-1")));
+
+    // Who ordered it is what allternit-api's proxy says, on the plan and on every job, and
+    // never what the body claims.
+    let zoe = json!({ "kind": "bot", "id": "bot-zoe", "name": "Zoë", "via": null });
+    let body = json!({ "template": "promo", "projectId": "p-1", "params": { "topic": "Orders" }, "orderedBy": { "kind": "person", "id": "u1" } });
+    let ordered: Value = reqwest::blocking::Client::new()
+        .post(format!("{}/api/factory/runs", e.base))
+        .header("x-allternit-ordered-by", reqwest::header::HeaderValue::from_bytes(zoe.to_string().as_bytes()).unwrap())
+        .json(&body)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let of = |dag: &Value| {
+        let (s, flow) = get(&e, &format!("/api/factory/dags/{}", dag["dagId"].as_str().unwrap()));
+        assert_eq!(s, 200, "{flow}");
+        flow
+    };
+    let flow = of(&ordered);
+    assert_eq!((&flow["orderedBy"], &flow["nodes"][1]["orderedBy"]), (&zoe, &zoe), "{flow}");
+    let (_, claimed) = post(&e, "/api/factory/runs", body);
+    assert_eq!(of(&claimed)["orderedBy"], nobody);
+    let (_, open) = get(&e, "/api/factory/nodes");
+    assert!(open["nodes"].as_array().unwrap().iter().any(|n| n["orderedBy"] == zoe), "{open}");
 }
 
 /// API.md §2 exit codes and the `--json` error envelope, through the CLI.

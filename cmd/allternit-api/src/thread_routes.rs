@@ -28,7 +28,7 @@
 //!   checkpointed / completed / failed / paused / resumed.
 
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -42,6 +42,8 @@ use tracing::warn;
 use crate::auth::AuthUser;
 use crate::bot_event_routes::{append_event, verify_bot_ownership, ActorBody, AppendEventBody};
 use crate::db::DbHandle;
+use crate::enterprise_auth::CredentialContext;
+use crate::order_source::{self, OrderedBy};
 use crate::AppState;
 
 /// Hand off to a fresh generation at this share of the model's window.
@@ -175,6 +177,9 @@ pub struct ThreadView {
     #[serde(default)]
     pub dependency_conditions: std::collections::BTreeMap<String, DependencyCondition>,
     pub created_by: String,
+    /// Who gave the order (V353), set by the server when the thread was created;
+    /// `kind: "unknown"` when it was not recorded. `created_by` is not proof of it.
+    pub ordered_by: OrderedBy,
     pub last_activity_at: String,
     pub resolved_at: Option<String>,
     /// Set when the thread was archived (V277). An archived thread is closed:
@@ -426,7 +431,7 @@ fn now() -> String {
 
 const COLS: &str = "t.id, t.bot_id, t.project_id, t.parent_thread_id, t.kind, t.incognito, t.title, t.objective, \
      t.success_criteria, t.status, t.status_line, t.todo, t.summary, t.checkpoint, t.current_session_id, \
-     t.created_by, t.last_activity_at, t.resolved_at, t.created_at, t.user_id, t.archived_at, t.purpose, t.icon, t.color, t.origin";
+     t.created_by, t.last_activity_at, t.resolved_at, t.created_at, t.user_id, t.archived_at, t.purpose, t.icon, t.color, t.origin, t.ordered_by_json";
 
 struct Stored {
     view: ThreadView,
@@ -468,6 +473,7 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             depends_on: vec![],
             dependency_conditions: Default::default(),
             created_by: row.get(15)?,
+            ordered_by: order_source::from_stored(row.get::<_, Option<String>>(25)?.as_deref()),
             last_activity_at: row.get(16)?,
             resolved_at: row.get(17)?,
             archived: archived_at.is_some(),
@@ -968,8 +974,8 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, mut 
         conn.execute(
             "INSERT INTO bot_threads (id, user_id, bot_id, project_id, parent_thread_id, kind, incognito, title,
                  objective, success_criteria, status, todo, current_session_id, created_by, origin,
-                 started_at, last_activity_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?17)",
+                 started_at, last_activity_at, created_at, updated_at, ordered_by_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?17, ?18)",
             params![
                 id,
                 user_id,
@@ -988,6 +994,7 @@ pub async fn create<R: ThreadRuntime>(db: &DbHandle, rt: &R, user_id: &str, mut 
                 body.origin.as_ref().map(|o| o.to_string()),
                 (group_of(&status) == "working").then(|| ts.clone()),
                 ts,
+                order_source::to_stored(&order_source::current()),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1167,7 +1174,10 @@ pub async fn channel_thread_under<R: ThreadRuntime>(
         "parentThreadId": parent,
     }))
     .map_err(|e| e.to_string())?;
-    create(db, rt, &user_id, body)
+    // A bot that opens the conversation is named by its caller. Otherwise someone
+    // outside wrote or called first, and the channel does not prove who.
+    let order = order_source::current_or(OrderedBy::unknown_via(if channel == "phone" { "phone" } else { "outside_app" }));
+    order_source::scope(order, create(db, rt, &user_id, body))
         .await?
         .current_session_id
         .ok_or_else(|| "the thread has no session".into())
@@ -1243,7 +1253,7 @@ pub async fn routine_generation<R: ThreadRuntime>(
         "createdBy": "routine",
     }))
     .map_err(|e| e.to_string())?;
-    let t = create(db, rt, user_id, body).await?;
+    let t = order_source::scope(order_source::person(db, user_id, Some("routine")), create(db, rt, user_id, body)).await?;
     if let Ok(conn) = db.connect() {
         let _ = conn.execute(
             "UPDATE routines SET metadata = json_set(COALESCE(metadata, '{}'), '$.threadId', ?2) WHERE id = ?1",
@@ -1431,6 +1441,8 @@ async fn list_threads(
 async fn create_thread(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(raw): Json<Value>,
 ) -> Response {
     let body: CreateThreadBody = match serde_json::from_value(raw.clone()) {
@@ -1445,7 +1457,8 @@ async fn create_thread(
         return err(StatusCode::FORBIDDEN, "bot not found or access denied");
     }
     let rt = GizziRuntime { db: state.db.clone() };
-    match create(&state.db, &rt, &user.user_id, body).await {
+    let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), Some("chat")).await;
+    match order_source::scope(order, create(&state.db, &rt, &user.user_id, body)).await {
         Ok(mut t) => {
             if look.purpose.is_some() || look.icon.is_some() || look.color.is_some() {
                 let db = state.db.clone();
@@ -2539,6 +2552,61 @@ mod tests {
         let r = rt.restricted.lock().unwrap().clone();
         assert_eq!(r.len(), 1, "only the mention thread is restricted");
         assert_eq!(r[0].1, json!([{ "permission": "bash", "action": "deny", "pattern": "*" }]));
+    }
+
+    /// Who ordered a thread is the server's word. A bot that names a person in the body, or in
+    /// `createdBy`, is still the bot; nothing sent later changes it.
+    #[tokio::test]
+    async fn who_ordered_a_thread_comes_from_the_caller_not_the_body() {
+        let state = setup("ordered-by").await;
+        let rt = FakeRt::default();
+        let claims = json!({
+            "botId": "bot-1", "title": "Ship it", "createdBy": "user",
+            "orderedBy": { "kind": "person", "id": "user-a", "name": "Ann", "via": "chat" },
+            "ordered_by": { "kind": "person", "id": "user-a", "name": "Ann", "via": "chat" },
+        });
+        let by_bot = order_source::bot(&state.db, "user-a", "bot-1", Some("mention"));
+        let t = order_source::scope(by_bot, create(&state.db, &rt, "user-a", serde_json::from_value(claims.clone()).unwrap())).await.unwrap();
+        let ledger = json!({ "kind": "bot", "id": "bot-1", "name": "Ledger", "via": "mention" });
+        assert_eq!(serde_json::to_value(&t).unwrap()["orderedBy"], ledger);
+
+        let person = json!({ "orderedBy": { "kind": "person", "id": "user-a" }, "title": "Ship it now" });
+        let (status, _) = call(&state, "PATCH", &format!("/threads/{}", t.id), "user-a", Some(person)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, read) = call(&state, "GET", &format!("/threads/{}", t.id), "user-a", None).await;
+        assert_eq!(read["thread"]["orderedBy"], ledger, "{read}");
+
+        // Nobody vouched for the caller: the same claims are stored as not recorded.
+        let t = create(&state.db, &rt, "user-a", serde_json::from_value(claims).unwrap()).await.unwrap();
+        assert_eq!(serde_json::to_value(&t).unwrap()["orderedBy"], json!({ "kind": "unknown", "id": null, "name": null, "via": null }));
+        // A thread from before V353 has no value at all and reads the same, in the list too.
+        state.db.connect().unwrap().execute("UPDATE bot_threads SET ordered_by_json = NULL WHERE id = ?1", params![t.id]).unwrap();
+        let (_, all) = call(&state, "GET", "/threads", "user-a", None).await;
+        let old = all["threads"].as_array().unwrap().iter().find(|x| x["id"] == json!(t.id)).unwrap();
+        assert_eq!(old["orderedBy"]["kind"], "unknown");
+    }
+
+    #[tokio::test]
+    async fn routine_and_channel_threads_say_how_the_order_came_in() {
+        let state = setup("ordered-via").await;
+        let rt = FakeRt::default();
+        let order_of = |session: &str| -> Value {
+            let raw: Option<String> = state.db.connect().unwrap()
+                .query_row("SELECT ordered_by_json FROM bot_threads WHERE current_session_id = ?1", params![session], |r| r.get(0)).unwrap();
+            serde_json::to_value(order_source::from_stored(raw.as_deref())).unwrap()
+        };
+        let s = routine_generation(&state.db, &rt, "user-a", "bot-1", "r1", "Morning briefing", "Brief me").await.unwrap();
+        assert_eq!((order_of(&s)["kind"].clone(), order_of(&s)["id"].clone(), order_of(&s)["via"].clone()), (json!("person"), json!("user-a"), json!("routine")));
+
+        // Whoever wrote or called is not proven, so nobody is named.
+        let s = channel_thread(&state.db, &rt, "bot-1", "phone", "p:1", "Phone", "call").await.unwrap();
+        assert_eq!(order_of(&s), json!({ "kind": "unknown", "id": null, "name": null, "via": "phone" }));
+        let s = channel_thread(&state.db, &rt, "bot-1", "email", "email:x", "Mail", "hello").await.unwrap();
+        assert_eq!(order_of(&s)["via"], "outside_app");
+        // A bot that writes first is the one who ordered it.
+        let by_bot = order_source::bot(&state.db, "user-a", "bot-1", Some("chat"));
+        let s = order_source::scope(by_bot, channel_thread(&state.db, &rt, "bot-1", "email", "email:y", "Mail", "hello")).await.unwrap();
+        assert_eq!(order_of(&s)["kind"], "bot");
     }
 
     /// A Platform agent's phone thread got only channel/envelope rules (none by default), so on a

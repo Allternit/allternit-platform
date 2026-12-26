@@ -281,6 +281,9 @@ pub(crate) fn tool_permission_frame_metadata(
     out
 }
 
+/// gizzi's ask before a saved login is filled in (`CREDENTIAL_PERMISSION` in its needs-you.ts).
+pub(crate) const LOGIN_PERMISSION: &str = "computer.credential";
+
 pub(crate) fn gizzi_permission_approval_content(props: &serde_json::Value) -> serde_json::Value {
     let permission = props
         .get("permission")
@@ -318,10 +321,15 @@ pub(crate) fn gizzi_permission_approval_content(props: &serde_json::Value) -> se
         return crate::project_send_tools::approval_content(request_id, session_id, &patterns, &message_id, &metadata);
     }
 
+    // A login fill: the computer approval behind this ask, so the person's yes here covers it too
+    // (`aci_routes::approve_login_behind_prompt`).
+    let login_approval = (permission == LOGIN_PERMISSION).then(|| metadata.get("approval_id").cloned()).flatten();
+
     json!({
         "actionId": request_id,
         "sessionId": session_id,
         "riskLevel": "medium",
+        "loginApprovalId": login_approval,
         "summary": format!("{} requested by {}", permission, tool_name),
         "details": {
             "actionType": permission,
@@ -2565,6 +2573,16 @@ async fn agent_chat_bridge(
         }
         if let Some(bot) = &bot_marker {
             gizzi_payload["bot"] = bot.clone();
+        }
+        // The bot's keys for its own tool processes, only when the signed-in user owns that bot and
+        // the Vault rules let this turn have them. Nothing the client sends (`runtimeEnv`, key
+        // values) is read. Looked up here, once gizzi is reachable and the turn is about to run: the
+        // lookup spends the owner's one yes, and a turn that never starts must not use it up.
+        // Top-level like `mcpProxy`: gizzi keeps it in memory for the turn.
+        let key_bot = bot_marker.as_ref().and_then(|marker| marker["id"].as_str()).filter(|_| !is_preview && !resuming);
+        if let Some(bot) = key_bot {
+            let keys = crate::photon_routes::bot_tool_secrets(&state.db, &user_id_for_record, bot, &chat_id);
+            crate::photon_routes::add_turn_keys(&mut gizzi_payload, &keys, bot, &chat_id);
         }
         // Turn-only layers: this turn's answer template (the deterministic
         // picker, crate::answer_shapes), the shared location, then a card

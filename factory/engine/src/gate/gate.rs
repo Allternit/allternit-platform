@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use crate::core::ids::{create_event_id, create_lease_id, create_receipt_id};
 use crate::core::io::{ensure_dir, write_json_atomic};
+use crate::core::order::OrderedBy;
 use crate::core::types::{
     AllternitEvent, Actor, ActorType, EventScope, LeaseRequest, LedgerQuery, ReceiptRecord,
 };
@@ -250,6 +251,20 @@ impl Gate {
         project_id: Option<String>,
         origin: Option<&PromptOrigin>,
     ) -> Result<(String, String, String)> {
+        let ordered_by = origin.map(|o| OrderedBy::from_origin(&o.actor));
+        self.plan_new_ordered(raw_text, project_id, origin, ordered_by.as_ref()).await
+    }
+
+    /// [`Gate::plan_new_with_origin`], recording who gave the order. It goes in
+    /// the `DagCreated` payload, so it is written once with the job and no
+    /// later call can change it. `None` = not recorded.
+    pub async fn plan_new_ordered(
+        &self,
+        raw_text: &str,
+        project_id: Option<String>,
+        origin: Option<&PromptOrigin>,
+        ordered_by: Option<&OrderedBy>,
+    ) -> Result<(String, String, String)> {
         self.ensure_policy_scope(&EventScope::default()).await?;
         let prompt_id = format!("p_{}", rand::random::<u32>() % 1_000_000);
         let dag_id = format!("dag_{}", rand::random::<u32>() % 1_000_000);
@@ -294,13 +309,17 @@ impl Gate {
             agent_decision_id: None,
         };
         self.ensure_mutation_provenance(&mutation_prov)?;
+        let mut dag_payload = json!({ "dag_id": dag_id });
+        if let Some(o) = ordered_by {
+            dag_payload["ordered_by"] = json!(o);
+        }
         let dag_created = AllternitEvent {
             event_id: create_event_id(),
             ts: Utc::now().to_rfc3339(),
             actor: gate_actor(&self.actor_id),
             scope: None,
             r#type: "DagCreated".to_string(),
-            payload: json!({ "dag_id": dag_id }),
+            payload: dag_payload,
             provenance: Some(self.provenance_from(&mutation_prov)),
         };
         let dag_created_id = dag_created.event_id.clone();

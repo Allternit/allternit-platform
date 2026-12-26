@@ -1236,6 +1236,7 @@
         "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
         "allternit-ai/src/lib/ai/mcp",
         "allternit/cmd/allternit-api/src/mcp_*",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
         "allternit/cmd/allternit-api/src/events_*",
         "allternit/sdk/apps-server",
         "allternit/sdk/apps-ui",
@@ -1277,6 +1278,10 @@
         {
           "on": "2026-09-30",
           "note": "The program ships under the name MCP Apps."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Mail and calendar for apps and agents (Unified Inbox 1.6, built, not live): /api/mcp/apps serves gmail, outlook, generic_email and googlecalendar from the connector sidecar. One gate covers the app bridge, /connectors/mcp and /connectors/:id/execute: agent access per account (off, read, draft, ask; V349) and a one-use approval from the person for every send. There is no level that sends alone."
         },
         {
           "on": "2026-10-06",
@@ -4274,6 +4279,37 @@
         "allternit/cmd/allternit-api/src/computer_v2.rs",
         "allternit/surfaces/docs/tools/computer-toolset.mdx",
         "allternit-ai/src/components/computers/ComputerSecretBox.tsx"
+      ]
+    },
+    {
+      "id": "feature:vault-access-rules",
+      "label": "Vault: which bot can use what",
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "One list of saved logins, bot keys and connected apps, with a rule per bot: ask, for a day, always. Loosening takes a signed-in person. Bot keys reach a bot's commands only through the rule: a key that asks opens one approval in Needs you when a command needs it, and a yes covers one turn of that chat. A rule covers only filling the login or handing over the key; texts, calls, emails and posts still ask.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/src/allternit_vault.rs",
+        "allternit/cmd/allternit-api/src/photon_routes.rs",
+        "allternit/cmd/allternit-api/src/aci_*",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit/cmd/allternit-api/src/computer_login_page.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session/bot-tool-secrets.ts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: a bot may use a key for a day or always, with a warning that a key already handed over can't be taken back in that session. Rules are in bot_access_rules (V354); login details stay in the sealed credentials file. A key with no rule (saved before rules, or while editing the bot) is not handed over until the owner picks one. A login's day/always needs the page the server sees on the bot's own computer, which no guest driver reports yet, so logins still ask."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Turns no longer open asks: gizzi gets the names of held keys and asks when a bash command reads one, without running it. A yes belongs to the chat that asked. Login day/always is built for a run's own Chrome on a Linux cloud computer: the server reads the page over DevTools through the exec channel, exact https host, top page only, and writes in the same call. Not yet checked on a live cloud computer, so the docs say logins still ask."
+        }
+      ],
+      "evidence": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/migrations/V354__bot_access_rules.sql",
+        "allternit/surfaces/docs/security/vault.mdx"
       ]
     },
     {
@@ -7515,6 +7551,58 @@
         "allternit-ai/src/shell/mode-hub/contract.ts",
         "allternit/surfaces/docs/api/aci.mdx",
         "allternit/surfaces/docs/architecture/phone-shell-behaviour.mdx"
+      ]
+    },
+    {
+      "id": "feature:review-before-send",
+      "label": "Review a held email, text or call before it goes out",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "A held email, text or call shows every recipient, the full text and the attachment names in Needs you, and is approved only from a full review surface with the contentHash it showed. Both approve paths check it: POST /api/v1/inbox/{id}/approve and POST /api/factory/mail/decide. The whole message is stored while the email waits (V352, agent_email_outbound.message_json) and deleted once decided. An email held before that can only be denied. Deny works anywhere. The Unified Inbox send approval is a separate path that shares the review shape. Server built, not compiled or run; clients follow docs/contracts/CONTRACT-need-you.md.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/send_review.rs",
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/allternit-api/src/agent_email_routes.rs",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/rails/mod.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit/docs/contracts/CONTRACT-need-you.md",
+        "allternit-ai/src/lib/inbox",
+        "allternit-ai/src/components/inbox",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/InboxClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox"
+      ],
+      "decisions": [],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-need-you.md",
+        "allternit/surfaces/docs/api/inbox.mdx",
+        "allternit/surfaces/docs/guides/needs-you-inbox.mdx"
+      ]
+    },
+    {
+      "id": "feature:job-order-and-prs",
+      "label": "Who gave the order, and pull requests on a job",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Every thread and Factory run records who gave the order (orderedBy: person, bot or unknown, with how it came in). The server works it out from the request's credential in order_source.rs and writes it once: V353 bot_threads.ordered_by_json for threads, the DagCreated event for Factory runs. A value in a body or header is ignored, so a bot can't sign as a person. Older jobs read Not recorded. GET /api/factory/job-facts?dagId= lists the pull requests each job's threads opened, for the caller's own threads only. Server built, not compiled or run; clients follow docs/contracts/CONTRACT-job-facts.md.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/order_source.rs",
+        "allternit/cmd/allternit-api/src/job_facts.rs",
+        "allternit/cmd/allternit-api/src/thread_routes.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit/cmd/allternit-api/src/factory_proxy.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit/factory/engine/src/core/order.rs",
+        "allternit/factory/engine/src/gate/gate.rs",
+        "allternit/factory/engine/src/api/factory.rs",
+        "allternit/docs/contracts/CONTRACT-job-facts.md"
+      ],
+      "decisions": [],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-job-facts.md",
+        "allternit/surfaces/docs/factory/api-reference.mdx",
+        "allternit/surfaces/docs/guides/bot-threads.mdx"
       ]
     },
     {

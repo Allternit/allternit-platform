@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::agent_routes::{harness_without_credentials, move_saved_secrets, save_harness};
 use crate::agent_workspace_paths::workspace_dir_for;
 use crate::agent_workspace_routes::{unify_legacy_files, ROOT_FILES};
 use crate::auth::AuthUser;
@@ -158,6 +159,9 @@ fn load_agent_fields(conn: &rusqlite::Connection, id: &str, user_id: &str) -> ru
         if let Some(c) = m.remove("config") {
             m.insert("config".into(), strip_private_config(c));
         }
+        if let Some(h) = m.remove("harness_config") {
+            m.insert("harness_config".into(), harness_without_credentials(h));
+        }
         Ok(m)
     })
     .optional()
@@ -181,8 +185,16 @@ enum Upsert {
 }
 
 /// Create or update the agent row with this id for this user. The receiver's
-/// own private config keys (its channels, sign-ins) are kept on update.
+/// own private config keys (its channels, sign-ins) and saved provider keys are
+/// kept on update.
 fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>) -> rusqlite::Result<Upsert> {
+    let tx = conn.unchecked_transaction()?;
+    let saved = upsert_agent_row(&tx, id, user_id, agent)?;
+    tx.commit()?;
+    Ok(saved)
+}
+
+fn upsert_agent_row(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>) -> rusqlite::Result<Upsert> {
     let existing: Option<(String, Option<String>)> = conn
         .query_row("SELECT user_id, config FROM agents WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
@@ -196,6 +208,8 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
         if owner != user_id {
             return Ok(Upsert::OwnedByOther);
         }
+        // Keys an older build saved in this row go to the secret store before it is replaced.
+        move_saved_secrets(conn, id)?;
         // Keep what only this computer knows (its own channels and sign-ins).
         if let Some(Value::Object(local)) = local_config.as_deref().and_then(|s| serde_json::from_str(s).ok()) {
             for (k, v) in local {
@@ -215,6 +229,8 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
         _ => Map::new(),
     };
     fields.insert("config".into(), Value::Object(config.clone()));
+    // A package from an older build may still carry keys; they stay on the computer it came from.
+    let harness = fields.remove("harness_config").filter(Value::is_object).map(harness_without_credentials);
     let is_bot = config.get("isBot").and_then(Value::as_bool).unwrap_or(true);
     let name = fields.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if name.is_empty() {
@@ -261,6 +277,7 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
         values.push(user_id.to_string().into());
         conn.execute(&sql, rusqlite::params_from_iter(values))?;
     }
+    save_harness(conn, id, user_id, harness)?;
     Ok(Upsert::Saved)
 }
 
@@ -347,6 +364,31 @@ mod tests {
         assert_eq!(unpack_files(b.path(), &with_escape).unwrap(), 3);
         assert_eq!(pack_files(b.path()), files);
         assert!(!b.path().parent().unwrap().join("escape.md").exists());
+    }
+
+    #[tokio::test]
+    async fn provider_keys_never_travel_and_the_receiver_keeps_its_own() {
+        let temp = crate::beta_session_routes::tests::temp_dir("package-harness");
+        let state = crate::beta_session_routes::tests::test_app_state(&temp).await;
+        let conn = state.db.connect().unwrap();
+        let harness = |v: &str| {
+            json!({ "mode": "byok", "byok": { "openai": { "apiKey": v, "baseURL": "https://x.example" } }, "cloud": { "accessToken": v } })
+        };
+        let package = |v: &str| json!({ "name": "Demo Bot", "harness_config": harness(v) }).as_object().unwrap().clone();
+        // The receiver's row was saved by an older build, with its own key in it.
+        assert!(matches!(upsert_agent(&conn, "b1", "u1", &package("")).unwrap(), Upsert::Saved));
+        conn.execute("UPDATE agents SET harness_config = ?1 WHERE id = 'b1'", params![harness("made-up-own").to_string()]).unwrap();
+        assert!(matches!(upsert_agent(&conn, "b1", "u1", &package("made-up-sent")).unwrap(), Upsert::Saved));
+        let sealed: String = conn
+            .query_row("SELECT encrypted_value FROM agent_secrets WHERE agent_id = 'b1' AND key = 'harness:byok.openai.apiKey'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(crate::token_crypto::open(&sealed), "made-up-own");
+        let row: String = conn.query_row("SELECT harness_config FROM agents WHERE id = 'b1'", [], |r| r.get(0)).unwrap();
+        assert!(!row.contains("made-up"));
+
+        conn.execute("UPDATE agents SET harness_config = ?1 WHERE id = 'b1'", params![harness("made-up-old").to_string()]).unwrap();
+        let sent = load_agent_fields(&conn, "b1", "u1").unwrap().unwrap();
+        assert_eq!(sent["harness_config"], json!({ "mode": "byok", "byok": { "openai": { "baseURL": "https://x.example" } } }));
     }
 
     #[test]
