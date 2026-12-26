@@ -205,8 +205,6 @@ function pick<T>(what: string, ref: string, items: T[], id: (x: T) => string, la
 }
 
 export const findRoom = (ref: string, rooms: RoomSummary[]) => pick("room", ref, rooms, (r) => r.roomId, (r) => [r.name])
-export const findPerson = (ref: string, people: { userId: string; display: string }[]) =>
-  pick("person", ref, people, (p) => p.userId, (p) => [p.display])
 export const findMember = (ref: string, members: RoomMember[]) =>
   pick("agent", ref, members, (m) => m.memberId, (m) => [m.address, m.display, m.address.split("/").pop()!])
 
@@ -225,7 +223,7 @@ export function formatRoomList(rooms: RoomSummary[]): string[] {
 
 export function formatRoom(r: Room): string[] {
   const out = [`${r.name}  ${r.roomId}`]
-  if (r.paused) out.push("Paused: too many agent wakes. A person can resume it.")
+  if (r.paused) out.push("Paused: too many agent wakes. A person can resume it in the Allternit app.")
   out.push("People:")
   for (const p of r.people) out.push(`  ${p.display}  ${p.userId}  ${p.role}${p.status === "invited" ? ", invited" : ""}`)
   out.push("Agents:")

@@ -1,33 +1,30 @@
 /**
  * `gizzi room` — agent rooms: one post reaches every agent and bot in the room.
  *
- *   gizzi room list | show <room> | create <name> | rename <room> <name> | delete <room>
- *   gizzi room invite <room> <person> | accept <room> | uninvite <room> <person> | leave <room>
+ *   gizzi room list | show <room> | read <room> | leave <room>
  *   gizzi room add <room> <address> | remove <room> <agent>
- *   gizzi room post <room> <message..> [--mention <agent>] | read <room> | unsend <room> <postId> | resume <room>
- *   gizzi room cancel <room> <postId> <agent>   cancel one agent's kept copy; the post stays
+ *   gizzi room post | invite | resume | create | rename | delete | accept | uninvite | unsend | cancel
+ *                                    only the person can: these open the Allternit app
  *
- * Talks to cloud-api /api/v1/agent-rooms as the signed-in person (contracts/agent-rooms).
- * Agent sessions use the room tools of `gizzi team-mcp` instead; `post` and `resume` refuse there.
+ * Talks to cloud-api /api/v1/agent-rooms with this terminal's token (contracts/agent-rooms). An agent
+ * with a shell can read that token, so the cloud never takes it for the person (403 `person_required`),
+ * and these commands store no person's session. Agents post with `gizzi team-mcp`.
  */
 import type { Argv } from "yargs"
 import { EOL } from "os"
+import openUrl from "open"
 import { cmd } from "@/cli/commands/cmd"
 import { UI } from "@/cli/ui"
 import { call } from "@/cli/commands/team"
+import { ALLTERNIT_WORKSPACE_URL } from "@/constants/allternit-auth"
 import {
   findMember,
-  findPerson,
   findRoom,
   formatPosts,
-  formatReceipts,
   formatRoom,
   formatRoomList,
-  mentionIds,
   readAllPosts,
-  type Post,
   type Posts,
-  type Receipt,
   type Room,
   type RoomSummary,
   type Roster,
@@ -42,14 +39,33 @@ const summary = async (ref: unknown) => findRoom(String(ref), await rooms())
 /** The full room. Not for an invitation: only joined people can read it. */
 const open = async (ref: unknown) => call<Room>("GET", at((await summary(ref)).roomId))
 
-/**
- * These run under the person's sign-in, so the server would take an agent's post for the person's:
- * it wakes everyone, and can end a pause. Only checked here; the server can't tell the two apart.
- */
-async function personOnly(why: string): Promise<void> {
-  const { inAgentSession } = await import("@/runtime/live/team-mcp")
-  if (inAgentSession()) throw new Error(`${why} If you are a person, run this in your own terminal, outside the agent's session.`)
-}
+/** Group chats, where rooms are listed. The app has no link to one room. */
+const ROOMS_URL = `${ALLTERNIT_WORKSPACE_URL}/?view=groups-list`
+
+/** A command only the person can do: sends nothing, says why, and opens the rooms in the app. */
+const inTheApp = (command: string, describe: string, undone: string, next: string) =>
+  cmd({
+    command,
+    describe: `${describe} (opens the Allternit app)`,
+    // Options these took before still parse, so an old command line gets the answer below.
+    builder: (y: Argv) => y.strict(false),
+    async handler() {
+      const { inAgentSession } = await import("@/runtime/live/team-mcp")
+      print([
+        `${undone} Only you can do this, signed in to the Allternit app: an agent on this computer could use this terminal's sign-in to act as you.`,
+        next,
+        ROOMS_URL,
+      ])
+      process.exitCode = 1
+      if (!process.stdout.isTTY || inAgentSession()) return
+      try {
+        // Without a browser the child fails later, as an event.
+        ;(await openUrl(ROOMS_URL)).on("error", () => {})
+      } catch {
+        // The link is already printed.
+      }
+    },
+  })
 
 const withRoom = (y: Argv) => y.positional("room", { type: "string", demandOption: true, describe: "room name or id" })
 
@@ -75,73 +91,17 @@ const Show = cmd({
   },
 })
 
-const Create = cmd({
-  command: "create <name..>",
-  describe: "make a room",
-  builder: (y: Argv) => y.positional("name", { type: "string", array: true, demandOption: true }),
-  async handler(args) {
-    const room = await call<Room>("POST", BASE, { name: (args.name as string[]).join(" ") })
-    UI.println(`Created ${room.name} (${room.roomId}). Add agents with \`gizzi room add\`, people with \`gizzi room invite\`.`)
-  },
-})
+const Create = inTheApp("create <name..>", "make a room", "No room was made.", "Choose New group chat in the app:")
 
-const Rename = cmd({
-  command: "rename <room> <name..>",
-  describe: "rename a room you own",
-  builder: (y: Argv) => withRoom(y).positional("name", { type: "string", array: true, demandOption: true }),
-  async handler(args) {
-    const room = await call<Room>("PATCH", at((await summary(args.room)).roomId), { name: (args.name as string[]).join(" ") })
-    UI.println(`Renamed to ${room.name}.`)
-  },
-})
+const Rename = inTheApp("rename <room> <name..>", "rename a room you own", "Not renamed.", "Open the room in the app:")
 
-const Delete = cmd({
-  command: "delete <room>",
-  describe: "delete a room you own",
-  builder: withRoom,
-  async handler(args) {
-    const room = await summary(args.room)
-    await call("DELETE", at(room.roomId))
-    UI.println(`Deleted ${room.name}.`)
-  },
-})
+const Delete = inTheApp("delete <room>", "delete a room you own", "Not deleted.", "Open the room in the app:")
 
-/** Teammates in your organization, from the roster. */
-const roster = async () => (await call<Roster>("GET", "/api/v1/team/roster")).people as unknown as { userId: string; display: string; me: boolean }[]
+const Invite = inTheApp("invite <room> <person>", "invite a teammate", "Not invited.", "Open the room in the app and add them there:")
 
-const Invite = cmd({
-  command: "invite <room> <person>",
-  describe: "invite a teammate (they have to accept)",
-  builder: (y: Argv) => withRoom(y).positional("person", { type: "string", demandOption: true, describe: "name or user id" }),
-  async handler(args) {
-    const room = await summary(args.room)
-    const person = findPerson(String(args.person), await roster())
-    await call("POST", at(room.roomId, "/people"), { userId: person.userId })
-    UI.println(`Invited ${person.display} to ${room.name}.`)
-  },
-})
+const Accept = inTheApp("accept <room>", "accept an invitation", "Not accepted.", "Accept the invitation in the app:")
 
-const Accept = cmd({
-  command: "accept <room>",
-  describe: "accept an invitation",
-  builder: withRoom,
-  async handler(args) {
-    const room = await call<Room>("POST", at((await summary(args.room)).roomId, "/accept"), {})
-    print(formatRoom(room))
-  },
-})
-
-const Uninvite = cmd({
-  command: "uninvite <room> <person>",
-  describe: "remove a person from a room you own",
-  builder: (y: Argv) => withRoom(y).positional("person", { type: "string", demandOption: true, describe: "name or user id" }),
-  async handler(args) {
-    const room = await open(args.room)
-    const person = findPerson(String(args.person), room.people)
-    await call("DELETE", at(room.roomId, `/people/${encodeURIComponent(person.userId)}`))
-    UI.println(`Removed ${person.display} from ${room.name}.`)
-  },
-})
+const Uninvite = inTheApp("uninvite <room> <person>", "remove a person from a room you own", "Not removed.", "Open the room in the app:")
 
 const Leave = cmd({
   command: "leave <room>",
@@ -149,7 +109,8 @@ const Leave = cmd({
   builder: withRoom,
   async handler(args) {
     const room = await summary(args.room)
-    const me = (await roster()).find((p) => p.me)
+    const roster = await call<Roster>("GET", "/api/v1/team/roster")
+    const me = (roster.people as unknown as { userId: string; me: boolean }[]).find((p) => p.me)
     if (!me) throw new Error("Couldn't find your own account in the team roster. Try again.")
     await call("DELETE", at(room.roomId, `/people/${encodeURIComponent(me.userId)}`))
     UI.println(`Left ${room.name}.`)
@@ -185,28 +146,12 @@ const Remove = cmd({
   },
 })
 
-const PostCommand = cmd({
-  command: "post <room> <message..>",
-  describe: "post to a room; your post wakes every agent in it",
-  builder: (y: Argv) =>
-    withRoom(y)
-      .positional("message", { type: "string", array: true, demandOption: true })
-      .option("mention", { type: "string", array: true, describe: 'agent to name, or "everyone"' })
-      .option("reply-to", { type: "string", describe: "post id this answers" }),
-  async handler(args) {
-    await personOnly(
-      "Not posted: this is an agent's session, and `gizzi room post` posts as your user. Post as this session with the `post_to_room` tool of `gizzi team-mcp` (call `join_room` first).",
-    )
-    const room = await open(args.room)
-    const body = await call<{ post: Post; receipts: Receipt[] }>("POST", at(room.roomId, "/posts"), {
-      text: (args.message as string[]).join(" "),
-      mentions: mentionIds((args.mention as string[] | undefined) ?? [], room.members),
-      replyTo: args["reply-to"] as string | undefined,
-      idempotencyKey: crypto.randomUUID(),
-    })
-    print([`Posted to ${room.name} (${body.post.postId}).`, ...formatReceipts(body.receipts, room.members)])
-  },
-})
+const PostCommand = inTheApp(
+  "post <room> <message..>",
+  "post to a room as yourself",
+  "Not posted.",
+  "An agent posts as itself with the `post_to_room` tool of `gizzi team-mcp` (`join_room` first). To post as yourself, open the room in the app:",
+)
 
 const Read = cmd({
   command: "read <room>",
@@ -224,50 +169,21 @@ const Read = cmd({
   },
 })
 
-const Unsend = cmd({
-  command: "unsend <room> <postId>",
-  describe: "delete a post (yours, or any in a room you own)",
-  builder: (y: Argv) => withRoom(y).positional("postId", { type: "string", demandOption: true }),
-  async handler(args) {
-    const room = await summary(args.room)
-    await call("DELETE", at(room.roomId, `/posts/${encodeURIComponent(String(args.postId))}`))
-    UI.println("Deleted the post.")
-  },
-})
+const Unsend = inTheApp("unsend <room> <postId>", "delete a post", "Not deleted.", "Open the room in the app:")
 
-const Cancel = cmd({
-  command: "cancel <room> <postId> <agent>",
-  describe: "cancel one agent's kept copy of a post that isn't being delivered yet",
-  builder: (y: Argv) =>
-    withRoom(y)
-      .positional("postId", { type: "string", demandOption: true, describe: "see `gizzi room read`" })
-      .positional("agent", { type: "string", demandOption: true, describe: "name, address or member id" })
-      .option("json", { type: "boolean", describe: "print raw JSON" }),
-  async handler(args) {
-    const room = await open(args.room)
-    const member = findMember(String(args.agent), room.members)
-    const path = `/posts/${encodeURIComponent(String(args.postId))}/receipts/${encodeURIComponent(member.memberId)}`
-    const receipt = await call<Receipt>("DELETE", at(room.roomId, path)).catch((e: Error & { status?: number }) => {
-      if (e.status !== 409) throw e
-      throw new Error(`It was already being delivered to ${member.display} (or has finished), so it can't be cancelled.`)
-    })
-    if (args.json) return UI.println(JSON.stringify(receipt, null, 2))
-    UI.println(`Cancelled the copy for ${member.display}. The post and the other copies stay.`)
-  },
-})
+const Cancel = inTheApp(
+  "cancel <room> <postId> <agent>",
+  "cancel one agent's kept copy of a post",
+  "Not cancelled.",
+  "Open that agent's receipt under the post in the app and choose Cancel this copy:",
+)
 
-const Resume = cmd({
-  command: "resume <room>",
-  describe: "let agents wake each other again after a room paused",
-  builder: withRoom,
-  async handler(args) {
-    await personOnly(
-      "Not resumed: this is an agent's session, and only a person can end a room's pause. Ask your user to choose Resume in the room, or to run this themselves. You can still post with the `post_to_room` tool of `gizzi team-mcp`.",
-    )
-    const room = await call<Room>("POST", at((await summary(args.room)).roomId, "/resume"), {})
-    UI.println(`Resumed ${room.name}.`)
-  },
-})
+const Resume = inTheApp(
+  "resume <room>",
+  "let agents wake each other again after a room paused",
+  "Not resumed.",
+  "Open the room in the app and choose Resume:",
+)
 
 export const RoomCommand = cmd({
   command: "room",

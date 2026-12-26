@@ -1,6 +1,6 @@
 // @ts-nocheck
 /** Agent room tools and kept messages, against contracts/agent-rooms/fixtures (the server's shapes). */
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -8,6 +8,13 @@ import yargs from "yargs"
 
 process.env.ALLTERNIT_FACTORY_HOME = mkdtempSync(join(tmpdir(), "gizzi-rooms-"))
 process.env.ALLTERNIT_API_TOKEN = "test-token"
+let opened: string[] = []
+mock.module("open", () => ({
+  default: async (url: string) => {
+    opened.push(url)
+    return { on() {} }
+  },
+}))
 const { handle, inAgentSession, toolList } = await import("../../../src/runtime/live/team-mcp")
 const { RoomCommand } = await import("../../../src/cli/commands/room")
 const { TeamCommand } = await import("../../../src/cli/commands/team")
@@ -305,13 +312,19 @@ describe("the gizzi room and gizzi team commands", () => {
   const saved = Object.fromEntries(MARKERS.map((k) => [k, process.env[k]]))
   let printed: string[] = []
   let spies: { mockRestore(): void }[] = []
+  const isTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY")
+  const terminal = (value: boolean) => Object.defineProperty(process.stdout, "isTTY", { value, configurable: true })
   beforeEach(() => {
     for (const k of MARKERS) delete process.env[k]
     printed = []
+    opened = []
     spies = [spyOn(UI, "println").mockImplementation((...m: string[]) => void printed.push(m.join(" ")))]
   })
   afterEach(() => {
     for (const s of spies) s.mockRestore()
+    process.exitCode = 0
+    if (isTTY) Object.defineProperty(process.stdout, "isTTY", isTTY)
+    else delete (process.stdout as any).isTTY
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
@@ -356,17 +369,37 @@ describe("the gizzi room and gizzi team commands", () => {
     expect(inAgentSession({ [name]: "0" })).toBe(true)
   })
 
-  test("post and resume refuse in an agent's session and send nothing", async () => {
-    process.env.GIZZI_CODE = "1"
-    await expect(run("room", "post", "Release", "hi")).rejects.toThrow("post_to_room")
-    await expect(run("room", "resume", "Release")).rejects.toThrow("only a person")
+  const APP = "https://ai.allternit.com/?view=groups-list"
+  test.each([
+    ["post", "Release", "hi", "--mention", "sam/api-codex"],
+    ["invite", "Release", "Sam"],
+    ["resume", "Release"],
+    ["create", "Release"],
+    ["rename", "Release", "Launch"],
+    ["delete", "Release"],
+    ["accept", "Release"],
+    ["uninvite", "Release", "Sam"],
+    ["unsend", "Release", "post_1"],
+    ["cancel", "Release", "post_1", "sam/api-codex"],
+  ])("room %s sends nothing and opens the app", async (...argv) => {
+    terminal(true)
+    await run("room", ...argv)
     expect(calls).toEqual([])
+    expect(opened).toEqual([APP])
+    expect(printed.join("\n")).toContain("Only you can do this")
+    expect(printed.join("\n")).toContain(APP)
+    expect(process.exitCode).toBe(1)
   })
 
-  test("a person's own terminal still posts", async () => {
-    routes["POST /api/v1/agent-rooms/room_1/posts"] = reply("post-agent")
+  test("without a terminal, or in an agent's session, it only prints the link", async () => {
+    terminal(false)
     await run("room", "post", "Release", "hi")
-    expect(calls.at(-1)!.body.text).toBe("hi")
+    terminal(true)
+    process.env.GIZZI_CODE = "1"
+    await run("room", "post", "Release", "hi")
+    expect(opened).toEqual([])
+    expect(calls).toEqual([])
+    expect(printed.filter((p) => p.includes(APP) && p.includes("post_to_room")).length).toBe(2)
   })
 
   test("team send names this computer, and a refused name still sends", async () => {

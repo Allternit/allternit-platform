@@ -3466,7 +3466,7 @@
       "label": "Agent rooms and kept messages",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "One post in a room reaches every coding agent and bot in it, and a message to a computer that is off is kept for 7 days and delivered when it returns. Contract in contracts/agent-rooms. Gizzi Code has `gizzi room`, `gizzi team sent`/`cancel` and room tools in `gizzi team-mcp`. Rooms sit next to today's group chats and do not replace them.",
+      "description": "One post in a room reaches every coding agent and bot in it, and a message to a computer that is off is kept for 7 days and delivered when it returns. Contract in contracts/agent-rooms. Gizzi Code has `gizzi room` (reading, adding agents and leaving; what only the person may do opens the app), `gizzi team sent`/`cancel` and room tools in `gizzi team-mcp`. Rooms sit next to today's group chats and do not replace them.",
       "touches": [
         "allternit/cmd/allternit-cloud-api",
         "allternit/cmd/gizzi-code/src/cli",
