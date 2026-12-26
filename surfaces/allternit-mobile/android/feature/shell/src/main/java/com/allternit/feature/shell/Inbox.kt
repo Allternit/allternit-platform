@@ -784,6 +784,7 @@ internal fun InboxSheet(
     }
 
     fun primary(item: InboxItem) {
+        if (item.isFlowStep) { reviewing = item; return }
         when {
             item.isPhoneAction -> reviewing = item
             item.primaryAction == "approve" && item.canApprove -> scope.launch { store.approve(item) }
@@ -916,6 +917,8 @@ internal fun InboxSheet(
         }
     }
 
+    // A task's texts, calls and app actions have their own review (InboxFlowStep.kt).
+    reviewing?.takeIf { it.isFlowStep }?.let { item -> FlowStepReview(item, store, onClose = { reviewing = null }); return }
     reviewing?.let { item ->
         if (item.isMessagesAccess) MessagesAccessSheet(item = item, store = store, onClose = { reviewing = null })
         else if (item.isDeviceWrite) DeviceWriteReviewSheet(item = item, store = store, onClose = { reviewing = null })
