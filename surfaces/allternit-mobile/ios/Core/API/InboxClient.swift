@@ -571,7 +571,7 @@ final class InboxClient: @unchecked Sendable {
         }
     }
 
-    /// Don't Send on the text review sheet. Deny works from any surface.
+    /// Don't send on the text review sheet. Deny works from any surface.
     func denyTextSend(_ id: String) async throws {
         try await act(id, "approve", body: ["decision": "deny", "surface": "ios_sheet"])
     }

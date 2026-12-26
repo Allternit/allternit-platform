@@ -448,7 +448,7 @@ private extension InboxItem {
         case "email_draft": return "Don't send"
         case "suggestion": return "Not now"
         default:
-            if isTextSend { return "Don't Send" }
+            if isTextSend { return "Don't send" }
             if isDeviceWrite { return "Deny" }
             if isMessagesAccess { return "Don't Allow" }
             return isPeerHeld ? "Refuse" : "Deny"
@@ -659,7 +659,7 @@ private struct InboxRow: View {
         "email_draft": "Email", "approval": "Approval", "held_send": "Held message", "thread": "Waiting",
         "missed_call": "Missed call", "unanswered": "Unanswered", "failed_send": "Not delivered",
         "vendor_result": "Vendor result", "memory_import": "Memory", "attention": "Needs fixing",
-        "suggestion": "Suggested",
+        "suggestion": "Suggested", "factory_approval": "Factory approval", "gizzi_permission": "Permission",
     ]
 
     private static let trust: [String: String] = [
@@ -673,7 +673,7 @@ private struct InboxRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text((item.isPeerHeld ? "Other agent" : item.isTextSend ? "Text · iPhone" : item.isMessagesAccess ? "Messages access"
-                      : item.isPhoneAction ? "Approval · Phone" : Self.words[item.kind] ?? item.kind).uppercased()
+                      : item.isPhoneAction ? "Approval · Phone" : Self.words[item.kind] ?? "Needs you").uppercased()
                      + (item.isCritical ? " · URGENT" : ""))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(item.isCritical ? .red : Color("TextSecondary"))
@@ -716,20 +716,24 @@ private struct InboxRow: View {
             }
             HStack(spacing: 8) {
                 if !item.isDenyOnly {
-                    Button(busy ? "Working…" : (item.needsReviewScreen ? "Review" : item.primary.label)) { primaryTapped() }
+                    Button { primaryTapped() } label: {
+                        Text(busy ? "Working…" : (item.needsReviewScreen ? "Review" : item.primary.label))
+                            .font(.subheadline.weight(.medium)).frame(minHeight: 34)
+                    }
                         .buttonStyle(.borderedProminent)
                         .tint(Color("AccentPrimary"))
-                        .controlSize(.small)
                         .disabled(busy)
                 }
                 if item.needsReviewScreen || (item.canApprove && item.primary.action == "approve") {
-                    Button(denyLabel) {
+                    Button {
                         store.act(item) { client in
                             if item.isPeerHeld { try await client.dismiss(item.id) } else { try await client.deny(item.id) }
                         }
+                    } label: {
+                        Text(denyLabel).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary")).frame(minHeight: 34)
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .tint(Color("TextPrimary"))
                     .disabled(busy)
                 }
             }

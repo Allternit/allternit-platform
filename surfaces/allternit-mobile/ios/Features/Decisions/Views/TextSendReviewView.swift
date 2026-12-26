@@ -18,7 +18,7 @@ struct TextSendSource: Sendable {
 /// It shows the exact recipient, the group label, the whole text, how long is
 /// left, and "Written after reading your messages" when the agent read the
 /// owner's messages first. Send posts `surface: "ios_sheet"` with the hash it
-/// showed; Don't Send always works. A text is never approved from a row,
+/// showed; Don't send always works. A text is never approved from a row,
 /// notification, widget, Live Activity, Siri or a shortcut.
 struct TextSendReviewView: View {
     enum Phase: Equatable {
@@ -134,7 +134,7 @@ struct TextSendReviewView: View {
                         .padding(.leading, 48)
                         .accessibilityLabel("Draft, not sent: \(text)")
                 } else {
-                    Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't Send.")
+                    Text("The text could not be loaded, so Send stays off. Open the inbox on your computer, or tap Don't send.")
                         .font(.footnote)
                         .foregroundColor(Color("TextSecondary"))
                         .fixedSize(horizontal: false, vertical: true)
@@ -222,7 +222,7 @@ struct TextSendReviewView: View {
     private var buttons: some View {
         HStack(spacing: 10) {
             Button { Task { await decide(send: false) } } label: {
-                Text("Don't Send")
+                Text("Don't send")
                     .font(.system(size: 15, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .foregroundColor(Color("TextPrimary"))
