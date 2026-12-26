@@ -6,7 +6,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "homepage": "https://docs.gizziio.com",
-  "packageManager": "bun@1.3.14",
+  "packageManager": "bun@1.5.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/Allternit/allternit-platform.git",

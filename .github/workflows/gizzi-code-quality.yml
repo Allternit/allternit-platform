@@ -6,6 +6,8 @@ on:
     paths:
       - 'cmd/gizzi-code/**'
       - '.github/workflows/gizzi-code-quality.yml'
+      - 'deploy/selfhost/Dockerfile.server'
+      - 'deploy/selfhost/Dockerfile.worker'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
   pull_request:
@@ -13,6 +15,8 @@ on:
     paths:
       - 'cmd/gizzi-code/**'
       - '.github/workflows/gizzi-code-quality.yml'
+      - 'deploy/selfhost/Dockerfile.server'
+      - 'deploy/selfhost/Dockerfile.worker'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
 
@@ -33,7 +37,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install dependencies
         # Full workspace install: gizzi-code imports packages it doesn't
@@ -66,7 +70,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install dependencies
         run: |
@@ -114,7 +118,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install dependencies
         run: |
@@ -169,10 +173,12 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
       # The snapshot is generated from cli-catalog.json and committed. A PR that
       # edits the catalog must also commit `bun script/gen-picker-snapshot.ts`
       # output; the release build refuses a stale snapshot, so catch it here.
+      - name: Verify Gizzi compiler and container defaults
+        run: node cmd/gizzi-code/script/check-bun-pins.mjs
       - name: Check snapshot and runtime registry
         working-directory: cmd/gizzi-code
         run: |
