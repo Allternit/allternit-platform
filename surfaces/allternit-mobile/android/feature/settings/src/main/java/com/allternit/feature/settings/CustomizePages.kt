@@ -286,7 +286,14 @@ private fun ServerSkillsSection(query: String) {
 
 /** The connector list. [onlyConnected] shows only what is connected. */
 @Composable
-internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
+internal fun ConnectorsBody(
+    query: String,
+    onlyConnected: Boolean,
+    /** Starts connecting this connector once the list loads (iOS `initialConnectorId`). */
+    initialConnectorId: String? = null,
+    /** The preselected connector's name, so the list can narrow to its row. */
+    onInitialConnector: (String) -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val openLink = rememberLinkOpener()
     val (load, reload) = rememberLoad("connectorsList") { Net.get("connectors").toLoad("load connectors") }
@@ -299,6 +306,19 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
     // "Who can use this" for a connected connector (Team map, flag `team.map`; iOS ConnectorsListView).
     val teamMapOn = com.allternit.core.api.FeatureFlags.isOn(androidx.compose.ui.platform.LocalContext.current, com.allternit.core.api.FeatureFlags.TEAM_MAP)
     var whoFor by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    // The connector whose sign-in is open in the browser: read again until it is connected (3 minutes at most).
+    var waiting by remember { mutableStateOf<String?>(null) }
+    val latest by androidx.compose.runtime.rememberUpdatedState(load)
+    fun rowOf(id: String) = (latest as? Load.Ready)?.value.listUnder("connectors", "items").firstOrNull { it.str("id") == id }
+    LaunchedEffect(waiting) {
+        val id = waiting ?: return@LaunchedEffect
+        repeat(60) {
+            kotlinx.coroutines.delay(3_000)
+            if (rowOf(id)?.get("connection").obj.str("status") == "connected") { waiting = null; return@LaunchedEffect }
+            reload()
+        }
+        waiting = null
+    }
     fun connect(id: String, key: String?) {
         busy = id; error = null; message = null
         scope.launch {
@@ -306,13 +326,23 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
             val r = Net.send("POST", "connectors/${LibraryNet.escape(id)}/connect", body)
             if (r is ApiResult.Ok) {
                 val o = r.value.obj
-                o.str("authorize_url")?.let { openLink(it) }
+                o.str("authorize_url")?.let { openLink(it); waiting = id }
                 message = o.str("message")
                 keyFor = null; apiKey = ""
                 reload()
             } else error = r.friendly("connect")
             busy = null
         }
+    }
+    // Once, for the preselected connector. One that is connected or can't connect is only shown.
+    var startedInitial by remember { mutableStateOf(false) }
+    LaunchedEffect(load) {
+        if (initialConnectorId == null || startedInitial || load !is Load.Ready) return@LaunchedEffect
+        startedInitial = true
+        val row = rowOf(initialConnectorId) ?: return@LaunchedEffect
+        onInitialConnector(row.str("name") ?: initialConnectorId)
+        if (row["connection"].obj.str("status") == "connected" || row.bool("connectable") == false) return@LaunchedEffect
+        if (row.str("auth_type") == "api_key") keyFor = initialConnectorId else connect(initialConnectorId, null)
     }
     LoadView(load, reload, "load connectors") { body ->
         val rows = body.listUnder("connectors", "items").filter {
@@ -331,7 +361,7 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
                     trailing = {
                         Column(horizontalAlignment = Alignment.End) {
                             ConnectionHardware(if (busy == id) ConnectionHardwareState.Connecting else if (connected) ConnectionHardwareState.Connected else ConnectionHardwareState.Available, compact = true)
-                            androidx.compose.material3.Text(if (busy == id) "..." else if (connected) "Connected" else "Connect", color = com.allternit.core.design.AllternitTheme.colors.textSecondary, fontSize = 14.sp)
+                            androidx.compose.material3.Text(if (busy == id) "..." else if (connected) "Connected" else if (waiting == id) "Waiting for sign-in" else "Connect", color = com.allternit.core.design.AllternitTheme.colors.textSecondary, fontSize = 14.sp)
                             if (connected && teamMapOn) Box(
                                 Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { whoFor = id to c.str("name") }.testTag("connectorWho_$id"),
                                 contentAlignment = Alignment.CenterEnd,
@@ -376,13 +406,13 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
 
 /** iOS ConnectorsListView: the + sheet's Connectors row, Settings > Connectors and the Catalog's connector rows all land here. */
 @Composable
-fun ConnectorsRoot(onBack: () -> Unit) {
+fun ConnectorsRoot(onBack: () -> Unit, initialConnectorId: String? = null) {
     var query by remember { mutableStateOf("") }
     BackHandler(onBack = onBack)
     SPage("Connectors", tag = "connectorsScreen", onBack = onBack) {
         SNote("Connect apps like Gmail, Calendar or GitHub so your bots can use them. You choose what each one can do.")
         SField("Search connectors", query, "connectors_search", { query = it })
-        ConnectorsBody(query, onlyConnected = false)
+        ConnectorsBody(query, onlyConnected = false, initialConnectorId = initialConnectorId, onInitialConnector = { query = it })
         if (query.isBlank()) UseAllternitInOtherApps()
     }
 }

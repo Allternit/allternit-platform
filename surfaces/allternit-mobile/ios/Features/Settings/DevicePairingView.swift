@@ -58,12 +58,45 @@ struct DevicePairingView: View {
     @State private var presence: [String: RuntimePresenceRow] = [:]
     @State private var isLoadingDevices = false
     @State private var devicesError: String? = nil
+    /// The device whose Remove button is showing (one at a time).
+    @State private var openDeviceId: String? = nil
+    @FocusState private var codeFocused: Bool
+    @State private var didFocusCode = false
+
+    private static let codeRowID = "pairing-code-row"
 
     var body: some View {
+        ScrollViewReader { proxy in
+            pageList
+                // The code comes first, so the page opens ready to type it.
+                .task {
+                    guard !didFocusCode else { return }
+                    try? await Task.sleep(for: .milliseconds(450))
+                    guard !Task.isCancelled else { return }
+                    didFocusCode = true
+                    codeFocused = true
+                }
+                .onChange(of: codeFocused) { _, focused in
+                    guard focused else { return }
+                    Task { @MainActor in
+                        // After the keyboard has taken its space.
+                        try? await Task.sleep(for: .milliseconds(350))
+                        guard codeFocused else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(Self.codeRowID, anchor: .center)
+                        }
+                    }
+                }
+        }
+    }
+
+    private var pageList: some View {
         DockingTitleList(title: "Devices") {
             approveSection
             devicesSection
         }
+        // Labels and notes sit close to what they describe; rows you tap set their own height.
+        .environment(\.defaultMinListRowHeight, 1)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color("BgPrimary"))
@@ -82,9 +115,22 @@ struct DevicePairingView: View {
 
     // MARK: - Approve
 
+    /// A label drawn as an ordinary row. The page is a plain List, whose
+    /// section headers stick under the bar: "Approve a device" stuck there and
+    /// covered the code field as soon as the keyboard scrolled the page.
+    private func rowLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(Color("TextSecondary"))
+            .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 2, trailing: 16))
+            .listRowSeparator(.hidden)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     @ViewBuilder
     private var approveSection: some View {
         Section {
+            rowLabel("Code from your computer")
             if let approvedName {
                 Label("\(approvedName) is now connected to your account.", systemImage: "checkmark.circle.fill")
                     .font(.subheadline)
@@ -92,7 +138,10 @@ struct DevicePairingView: View {
             }
             HStack {
                 TextField("XXXX-XXXX", text: $code)
-                    .font(.system(.body, design: .monospaced))
+                    .font(.system(.title3, design: .monospaced))
+                    .focused($codeFocused)
+                    .submitLabel(.done)
+                    .frame(minHeight: 48)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .onChange(of: code) { _, newValue in
@@ -103,12 +152,25 @@ struct DevicePairingView: View {
                     .accessibilityLabel("Pairing code")
                 if isLookingUp { ProgressView() }
             }
+            .padding(.horizontal, 14)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(codeFocused ? Color("TextPrimary") : Color("BorderStrong"), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { codeFocused = true }
+            .listRowSeparator(.hidden)
+            .id(Self.codeRowID)
+            Text("Run `gizzi pair` on the computer to see it.")
+                .font(.footnote)
+                .foregroundColor(Color("TextSecondary"))
+                .listRowSeparator(.hidden)
             if let pairing {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(pairing.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(Color("TextPrimary"))
-                    Text([pairing.runtimeType, pairing.hostname, pairing.platform].compactMap { $0 }.joined(separator: " · "))
+                    Text([pairing.runtimeType, pairing.hostname, Self.systemName(pairing.platform)].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption)
                         .foregroundColor(Color("TextSecondary"))
                     Text("Key \(pairing.publicKeyFingerprint)")
@@ -121,6 +183,8 @@ struct DevicePairingView: View {
                     Button(action: { Task { await approve(pairing) } }) {
                         Text(acting == "approve" ? "Approving…" : "Approve")
                             .font(.subheadline.weight(.semibold))
+                            // The accent is near white in dark mode, where the system's white label vanished.
+                            .foregroundColor(Color("BgPrimary"))
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color("AccentPrimary"))
@@ -137,10 +201,6 @@ struct DevicePairingView: View {
                     .font(.caption)
                     .foregroundColor(Theme.statusError)
             }
-        } header: {
-            Text("Approve a device")
-        } footer: {
-            Text("Run `gizzi pair` on the machine and type the code it shows.")
         }
     }
 
@@ -149,6 +209,7 @@ struct DevicePairingView: View {
     @ViewBuilder
     private var devicesSection: some View {
         Section {
+            rowLabel("Paired devices")
             if isLoadingDevices && devices.isEmpty {
                 ProgressView().frame(maxWidth: .infinity)
             } else if let devicesError, devices.isEmpty {
@@ -175,9 +236,11 @@ struct DevicePairingView: View {
                 ForEach(deviceGroups, id: \.latest.id) { group in
                     deviceRow(group.latest, pairedCount: group.all.count, all: group.all)
                 }
+                Text("Tap a device to remove it.")
+                    .font(.footnote)
+                    .foregroundColor(Color("TextSecondary"))
+                    .listRowSeparator(.hidden)
             }
-        } header: {
-            Text("Paired devices")
         }
     }
 
@@ -196,32 +259,62 @@ struct DevicePairingView: View {
 
     private func deviceRow(_ device: RuntimeDeviceSummary, pairedCount: Int, all: [RuntimeDeviceSummary]) -> some View {
         let state = presenceLabel(for: device)
+        let isOpen = openDeviceId == device.id
         return VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 12) {
-            Image(systemName: device.runtimeType.contains("ios") ? "iphone" : "laptopcomputer")
-                .foregroundColor(Color("TextSecondary"))
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name)
-                    .font(.subheadline)
-                    .foregroundColor(Color("TextPrimary"))
-                Text([device.platform, versionLabel(for: device), pairedCount > 1 ? "paired \(pairedCount) times" : nil].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { openDeviceId = isOpen ? nil : device.id }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: device.runtimeType.contains("ios") ? "iphone" : "laptopcomputer")
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.name)
+                            .font(.subheadline)
+                            .foregroundColor(Color("TextPrimary"))
+                        Text([Self.systemName(device.platform), versionLabel(for: device), pairedCount > 1 ? "paired \(pairedCount) times" : nil].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Circle().fill(state.color).frame(width: 7, height: 7)
+                        Text(state.text)
+                            .font(.caption)
+                            .foregroundColor(Color("TextSecondary"))
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color("TextTertiary"))
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            Spacer()
-            HStack(spacing: 4) {
-                Circle().fill(state.color).frame(width: 7, height: 7)
-                Text(state.text)
-                    .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+            .buttonStyle(.plain)
+            .accessibilityHint(isOpen ? "Hides Remove" : "Shows Remove")
+            // Remove is hold-to-confirm (never a dialog); it removes every pairing of this device.
+            if isOpen {
+                ACIHoldButton(title: "Hold to remove", danger: true) {
+                    openDeviceId = nil
+                    Task { for d in all { await revoke(d) } }
+                }
             }
         }
-        // Remove is hold-to-confirm (never a dialog); it removes every pairing of this device.
-        ACIHoldButton(title: "Hold to remove", danger: true) {
-            Task { for d in all { await revoke(d) } }
-        }
-        }
+    }
+
+    /// "darwin-arm64" → "macOS": the system's name, never the build target.
+    /// An unknown value is shown as it came.
+    nonisolated static func systemName(_ platform: String?) -> String? {
+        guard let platform, !platform.isEmpty else { return nil }
+        let value = platform.lowercased()
+        if value.hasPrefix("darwin") || value.hasPrefix("macos") { return "macOS" }
+        if value.hasPrefix("win") { return "Windows" }
+        if value.hasPrefix("linux") { return "Linux" }
+        if value.hasPrefix("ios") || value.hasPrefix("iphone") { return "iOS" }
+        if value.hasPrefix("android") { return "Android" }
+        return platform
     }
 
     private func versionLabel(for device: RuntimeDeviceSummary) -> String? {
