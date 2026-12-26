@@ -91,6 +91,8 @@ struct AccountProject: Decodable, Identifiable, Hashable, Sendable {
 
     var mode: LibraryProject.Mode { LibraryProject.Mode(rawValue: kind) ?? .chat }
     var isDeleted: Bool { deletedAt != nil }
+    /// The company Office keeps in the account. It is not a project, so lists leave it out.
+    var isOfficeCompany: Bool { metadata?["officeCompany"] != nil }
 
     /// A bot's brief: its `instructions`. A string `metadata.brief` is read
     /// only for rows written before that (never written by this app).
@@ -118,7 +120,7 @@ struct AccountProjectsClient: Sendable {
         if let kind { path += "?kind=\(kind.rawValue)" }
         do {
             let envelope: Envelope = try await send("GET", path, Optional<String>.none)
-            return envelope.projects.filter { !$0.isDeleted }
+            return envelope.projects.filter { !$0.isDeleted && !$0.isOfficeCompany }
         } catch let error as APIError where error.httpStatus == 404 {
             return []
         }

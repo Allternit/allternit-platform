@@ -167,7 +167,8 @@ class ProjectsLibraryStore(private val context: Context) {
     /** Live account projects (kind chat / code / design / bot), by the cloud-api `account-projects` rows. */
     private suspend fun accountProjects(): List<LibraryProject> =
         (LibraryNet.account("GET") as? ApiResult.Ok)?.value.listUnder("projects").mapNotNull { o ->
-            if (o.str("deleted_at") != null) return@mapNotNull null
+            // `officeCompany` is the company Office keeps in the account, not a project.
+            if (o.str("deleted_at") != null || o.child("metadata").str("officeCompany") != null) return@mapNotNull null
             val id = o.str("id") ?: return@mapNotNull null
             val mode = when (o.str("kind")) { "code" -> ProjectMode.Code; "design" -> ProjectMode.Design; "bot", "bots" -> ProjectMode.Bot; else -> ProjectMode.Chat }
             LibraryProject(

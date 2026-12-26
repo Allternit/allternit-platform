@@ -98,10 +98,11 @@ The pages are in `src/views/office/company/` in allternit-ai, mounted by
 `OfficeView.tsx`.
 
 - `live.tsx` connects the pages to bots, threads, rooms, the inbox and computers.
-- `store.ts` keeps the company in one [account project](/api/cloud-api) row. The
+- `store.ts` keeps the company in one [account project](/api/account-projects) row. The
   record is gzipped into `metadata.officeData`, up to 62,000 characters.
   `metadata.officeCompany` names the workspace and `metadata.officeRev` changes
   on every save. A save that finds another revision stops and loads that one.
-- The row is marked `archived`, so project lists leave it out.
+- Project lists leave the row out by its `officeCompany` key, and no computer adopts
+  it. A computer's copy could otherwise delete the company when it is removed there.
 - A bot made here carries `config.officeTeam` and `config.officeRole`. Set up
   uses them to find a bot it already made.
