@@ -275,7 +275,9 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
     }
     LaunchedEffect(editBotId) {
         if (editing) loadBot() else {
-            look.configure(null, accent, "", null)
+            val taken = BotsApi.lastAgents.takeIf { it.isNotEmpty() }
+                ?.filter { it.isBot && it.status != "archived" }?.mapNotNull { NewBotCharacter.wornSheet(it.config) }
+            look.configure(null, accent, "", null, create = true, taken = taken)
             // The wizard's load: knowledge brains and the desktop quota (failures leave them empty).
             (LibraryNet.get("brains") as? ApiResult.Ok)?.value?.let { j ->
                 knowledgeBrains = j.listUnder("brains").mapNotNull { o ->
@@ -333,8 +335,8 @@ private fun BotFormSheet(editBotId: String?, host: BotsHost?, backend: com.allte
             if (desktopEnabled) { put("cpu", preset.cpu); put("memory", preset.memory); put("disk", preset.disk); put("persistent", true) }
         }
         val config = buildJsonObject {
-            // The Look editor's avatar; the wizard's Gizzi default when the looks couldn't load.
-            put("avatar", look.avatar ?: buildJsonObject { put("type", "mascot"); put("mascotTemplate", "gizzi") })
+            // No look (the Look page never loaded): send none, and the server assigns one.
+            look.avatar?.let { put("avatar", it) }
             put("isBot", true); put("botProfile", profile); put("botBrain", botBrain); put("agentView", agentViewToSave()); put("vmOperator", vm)
             if (knowledgeBrainId.isNotEmpty()) put("brainId", knowledgeBrainId)
         }

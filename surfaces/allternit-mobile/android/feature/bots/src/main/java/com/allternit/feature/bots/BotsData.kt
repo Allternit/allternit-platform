@@ -317,7 +317,11 @@ object BotsApi {
 
     // Agents (AgentClient)
     suspend fun listAgents(): BotsResult<List<BotRecord>> =
-        get("agents", "load your bots") { j -> j.listUnder("agents").map { BotRecord(it) }.filter { it.id.isNotEmpty() } }
+        get("agents", "load your bots") { j -> j.listUnder("agents").map { BotRecord(it) }.filter { it.id.isNotEmpty() }.also { lastAgents = it } }
+
+    /** The last roster any screen loaded; empty until one has. */
+    var lastAgents: List<BotRecord> = emptyList()
+        private set
 
     suspend fun getAgent(id: String): BotsResult<BotRecord> =
         get("agents/${esc(id)}", "load this bot") { j -> BotRecord(j.obj?.child("agent") ?: j.obj ?: JsonObject(emptyMap())) }
@@ -370,11 +374,19 @@ object BotsApi {
 
     private suspend fun createFromTemplateRaw(templateId: String): BotsResult<String> =
         if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
-            BundledTemplates.createBody(templateId)?.let { createAgent(it, templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
+            BundledTemplates.createBody(templateId)?.let { createAgent(withFreeCharacter(it), templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
         } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
+
+    /** The template's own look unless another bot wears it, read fresh so bots made in a row see each other. */
+    private suspend fun withFreeCharacter(body: JsonObject): JsonObject {
+        val own = NewBotCharacter.wornSheet(body["config"] as? JsonObject) ?: return body
+        val worn = (listAgents() as? BotsResult.Ok)?.value
+            ?.filter { it.isBot && it.status != "archived" }?.mapNotNull { NewBotCharacter.wornSheet(it.config) }
+        return NewBotCharacter.wearing(body, NewBotCharacter.pickForRoster(worn, own))
+    }
 
     // Workspace files (AgentClient / HermesClient)
     suspend fun listWorkspaceFiles(agentId: String): BotsResult<List<WorkspaceFileInfo>> =

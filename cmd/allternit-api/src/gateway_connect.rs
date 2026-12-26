@@ -840,7 +840,7 @@ async fn ensure_bot(state: &Arc<AppState>, user: &AuthUser, p: &Product, aid: &s
                 "trust_tier": "standard",
                 "avatar": agent["avatarUrl"].as_str(),
             });
-            let (status, v) = crate::agent_routes::create_agent_json(state.clone(), user.clone(), body).await;
+            let (status, v) = crate::agent_routes::create_agent_json(state.clone(), user.clone(), body, false).await;
             if !status.is_success() {
                 return Err(format!("creating the bot for {ext} failed: {}", v["error"].as_str().unwrap_or("unknown error")));
             }

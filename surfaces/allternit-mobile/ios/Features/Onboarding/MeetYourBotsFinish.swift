@@ -80,6 +80,8 @@ struct MeetFinishInput {
     var routines: [MeetRoutineDraft]
     /// The first job: the bot that owns it (`meetMainKey` or a template id) and its text.
     var job: (botKey: String, text: String)?
+    /// Template id → the sprite sheet its tile showed; the bot is saved wearing it.
+    var sheets: [String: String] = [:]
 }
 
 /// What already happened, so a retry doesn't redo it.
@@ -112,6 +114,10 @@ struct MeetRosterBot: Sendable {
     let profile: [String: JSONValue]
     let config: [String: JSONValue]
     let enabledModes: [String]
+    var archived = false
+
+    /// The sprite sheet it wears, when it counts for a new bot's pick.
+    var wornSheet: String? { archived ? nil : NewBotCharacter.wornSheet(config) }
 
     var displayName: String {
         if case .string(let s)? = profile["displayName"], !s.trimmingCharacters(in: .whitespaces).isEmpty { return s }
@@ -158,7 +164,8 @@ enum MeetAgentsAPI {
             var name = id
             if case .string(let n)? = row["name"] { name = n }
             return MeetRosterBot(id: id, name: name, profile: profile ?? [:], config: config,
-                                 enabledModes: strings(row["enabled_modes"]) ?? ["chat"])
+                                 enabledModes: strings(row["enabled_modes"]) ?? ["chat"],
+                                 archived: row["status"] == .string("archived"))
         }
     }
 
@@ -324,7 +331,10 @@ enum MeetTemplateCreate {
     }
 
     /// Creates the bot from the template's web create body; returns its id.
-    static func create(_ template: MeetBotTemplate, name: String? = nil, makeMain: Bool) async throws -> String {
+    /// The bot wears the template's own look unless another bot does. `sheet` is
+    /// the character already shown to the person (first run); without it the
+    /// pick is made here against a roster read for this create.
+    static func create(_ template: MeetBotTemplate, name: String? = nil, makeMain: Bool, sheet: String? = nil) async throws -> String {
         guard case .object(var body)? = template.createBody.map({ fill($0, currentModel() ?? (model: "", provider: "")) }) else {
             throw MeetFinishError("This bot template can’t be created on this device.")
         }
@@ -337,6 +347,24 @@ enum MeetTemplateCreate {
             if case .object(var config)? = body["config"] {
                 config["botProfile"] = .object(profile)
                 body["config"] = .object(config)
+            }
+        }
+        // A template with no sprite sheet (A://) keeps its own avatar.
+        if var config = MeetAgentsAPI.object(body["config"]),
+           let own = NewBotCharacter.wornSheet(config),
+           let baked = MeetAgentsAPI.object(config["avatar"]) {
+            let worn: String
+            if let sheet {
+                worn = sheet
+            } else {
+                let roster = try? await MeetAgentsAPI.roster()
+                worn = NewBotCharacter.pick(forRoster: roster?.compactMap(\.wornSheet), preferred: own)
+            }
+            if worn != own {
+                let avatar = JSONValue.object(NewBotCharacter.assigned(baked, sheet: worn))
+                config["avatar"] = avatar
+                body["config"] = .object(config)
+                if let data = try? JSONEncoder().encode(avatar) { body["avatar"] = .string(String(decoding: data, as: UTF8.self)) }
             }
         }
         return try await MeetAgentsAPI.create(body: body)
@@ -485,7 +513,7 @@ enum MeetFinish {
             do {
                 // The first bot made becomes main when there is none (agent.store createAgent).
                 let makeMain = !roster.contains(where: \.isMain) && state.mainBotId == nil
-                let botId = try await MeetTemplateCreate.create(template, makeMain: makeMain)
+                let botId = try await MeetTemplateCreate.create(template, makeMain: makeMain, sheet: input.sheets[id])
                 state.botIds[id] = botId
                 state.created.insert(id)
                 set(key, .ok, detail: "Added to your bots")

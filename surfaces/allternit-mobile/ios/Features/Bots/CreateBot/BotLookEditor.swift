@@ -31,11 +31,17 @@ final class BotLookModel: ObservableObject {
     private var inited = false
     private var watchdog: Task<Void, Never>?
 
+    /// The page was opened for a new bot.
+    var isCreating: Bool { initial["create"] != nil }
+
     /// What the page opens on. Set before the sheet shows, and again for Retry.
-    func configure(avatar: JSONValue?, accent: String, displayName: String, vendorId: String?) {
+    func configure(avatar: JSONValue?, accent: String, displayName: String, vendorId: String?,
+                   create: Bool = false, taken: [String]? = nil) {
         var payload: [String: JSONValue] = ["accent": .string(accent), "displayName": .string(displayName)]
         if let avatar { payload["avatar"] = avatar }
         if let vendorId { payload["vendorId"] = .string(vendorId) }
+        if create { payload["create"] = .bool(true) }
+        if let taken { payload["taken"] = .array(taken.map(JSONValue.string)) }
         initial = payload
         if phase == .ready, !inited { sendInit() }
     }
@@ -149,7 +155,9 @@ struct BotLookEditor: View {
                 }
             case .failed:
                 VStack(spacing: 8) {
-                    Text("Couldn’t load the looks. The bot keeps the default Gizzi look until they load.")
+                    Text(model.isCreating
+                         ? "Couldn’t load the looks. The bot gets its own character, and you can change it later."
+                         : "Couldn’t load the looks. The bot keeps the default Gizzi look until they load.")
                         .font(.system(size: 13))
                         .foregroundColor(Color("TextSecondary"))
                         .multilineTextAlignment(.center)

@@ -185,7 +185,7 @@ Creates a new agent. The request body is validated against the agent creation ch
 | `config` | object | No | Opaque config. |
 | `status` | string | No | Defaults to `idle`. |
 | `workspace_id` | string | No | Workspace ID. |
-| `avatar` | string | No | Avatar reference. |
+| `avatar` | string | No | Avatar reference. A new bot sent without one is given a character; see below. |
 | `identity_key` | string | No | Public identity key. |
 | `trust_tier` | string | No | Defaults to `standard`. |
 | `harness_config` | object | Yes | Must include `mode`. |
@@ -197,6 +197,12 @@ Creates a new agent. The request body is validated against the agent creation ch
 | `tags` | array | No | Tags. |
 | `data_classification` | string | No | Data classification. |
 | `write_scope` | string | No | Write scope. |
+
+#### A new bot with no avatar
+
+When you create a bot with neither `avatar` nor `config.avatar`, the API picks a character your other live bots don't wear (the least worn once all are taken) and sets both fields. The assigned avatar carries `"assigned": true`. Send an avatar, the Gizzi one included, and it is kept as sent.
+
+No character is assigned to agents that aren't bots, to subagents, to the A:// main bot template (`primary-a`) or to bots made by connecting a vendor gateway. Existing bots are not changed. See [Bot avatars](/guides/bot-avatars#a-new-bots-character) for the rule.
 
 #### Example request
 
