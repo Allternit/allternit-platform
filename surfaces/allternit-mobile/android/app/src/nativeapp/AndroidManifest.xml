@@ -78,7 +78,7 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
-            <!-- Wave I2: allternit://inbox, bot/<id>/chat, call/main, handoff, routines: the widget, the Quick Settings
+            <!-- Wave I2: allternit://inbox, bot/<id>/chat, call/main, handoff, routines, billing: the widgets, the Quick Settings
                  tiles and the shortcuts (iOS DeepLinkRouter's own scheme). Not exported to the web (no BROWSABLE). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -201,6 +201,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/status_widget_info" />
+        </receiver>
+        <!-- Renewals widget: the Allternit plan and its renew or end date, Glance. -->
+        <receiver
+            android:name="com.allternit.feature.system.RenewalsWidgetReceiver"
+            android:exported="true"
+            android:label="Renewals">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/renewals_widget_info" />
         </receiver>
         <receiver
             android:name="com.allternit.feature.system.AccountWidgetReceiver"

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_status_description">What your bots are doing and what needs you, with Ask, Call and Inbox buttons.</string>
+    <string name="widget_renewals_description">Your Allternit plan and the day it renews or ends.</string>
 </resources>
