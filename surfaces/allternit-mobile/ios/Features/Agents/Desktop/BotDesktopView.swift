@@ -41,6 +41,15 @@ struct BotDesktopView: View {
     @State private var isPointerDragging = false
     @State private var isKeyboardVisible = false
 
+    // Point and ask: the frozen picture being marked, what was marked, and the question about it.
+    @State private var frozen: CGImage? = nil
+    @State private var mark: ScreenMark? = nil
+    @State private var question = ""
+    @State private var isSending = false
+    @State private var sendError: String? = nil
+    @State private var note: String? = nil
+    @State private var sentTo: String? = nil
+
     /// `status` is the Desktop-card snapshot the button was tapped with; it
     /// always carries a wsURL there (the card gates on it). Live control
     /// state keeps flowing in from BotDesktopStore via onChange below.
@@ -70,8 +79,11 @@ struct BotDesktopView: View {
                 .contentShape(Rectangle())
                 .gesture(magnificationGesture)
                 .gesture(dragGesture(in: geometry.size))
+                // Outside the gestures, so no touch here pans, zooms or clicks on the computer.
+                .overlay { markOverlay }
             }
             .background(Color.black.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) { pointBar }
             .navigationTitle(session.desktopName.isEmpty ? "\(agent.name) desktop" : session.desktopName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
@@ -83,6 +95,55 @@ struct BotDesktopView: View {
         }
         .task { session.start() }
         .onDisappear { session.stop() }
+    }
+
+    // MARK: - Point and ask
+
+    @ViewBuilder
+    private var markOverlay: some View {
+        if let frozen {
+            MarkOverlay(
+                picture: frozen,
+                onMark: { mark = $0; sendError = nil; self.frozen = nil },
+                onError: { self.frozen = nil; sentTo = nil; note = "Couldn't take a picture of the screen. Try again." },
+                onCancel: { self.frozen = nil }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var pointBar: some View {
+        if frozen != nil {
+            EmptyView()
+        } else if let mark {
+            PointAskBar(botName: agent.botDisplayName, mark: mark, text: $question, sending: isSending,
+                        error: sendError, onRemove: { self.mark = nil }, onSend: ask)
+        } else if let note {
+            PointNote(text: note, onOpenChat: sentTo.map { id in { openChat(id) } }, onDismiss: { self.note = nil })
+        }
+    }
+
+    private func ask() {
+        guard let mark, !isSending,
+              !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        isSending = true
+        sendError = nil
+        Task {
+            defer { isSending = false }
+            do {
+                sentTo = try await PointAtScreen.send(bot: agent, text: question, mark: mark)
+                self.mark = nil
+                question = ""
+                note = "Sent to \(agent.botDisplayName)."
+            } catch {
+                sendError = error.localizedDescription
+            }
+        }
+    }
+
+    private func openChat(_ sessionId: String) {
+        BotModeStore.shared.pendingRoute = .chat(botId: agent.id, sessionId: sessionId)
+        dismiss()
     }
 
     // MARK: - Canvas
@@ -290,7 +351,20 @@ struct BotDesktopView: View {
                 .foregroundColor(Color("TextSecondary"))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if session.allowsInput {
+            if session.state == .live && session.frame != nil && frozen == nil {
+                Button {
+                    // Each frame is its own image, so keeping this one freezes the picture. The bot keeps working.
+                    isKeyboardVisible = false
+                    note = nil
+                    frozen = session.frame
+                } label: {
+                    Image(systemName: "rectangle.dashed")
+                }
+                .disabled(isSending)
+                .accessibilityLabel("Box a part of the screen and ask about it")
+                .accessibilityIdentifier("botDesktopPoint")
+            }
+            if session.allowsInput && frozen == nil && mark == nil {
                 Button(action: { isKeyboardVisible.toggle() }) {
                     Image(systemName: isKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
                 }
