@@ -45,6 +45,7 @@ All authenticated routes require a valid bearer token in the `Authorization` hea
 | `POST` | `/api/v1/photon/outbound/:id/approve` | Owner approves a held Photon text; it is sent once. |
 | `POST` | `/api/v1/photon/outbound/:id/reject` | Owner rejects a held Photon text; nothing is sent. |
 | `PUT` | `/api/v1/agents/:agent_id/secrets/:key` | Set or update an encrypted agent secret. |
+| `DELETE` | `/api/v1/agents/:agent_id/secrets/:key` | Remove an agent secret and its rules. |
 | `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Check which agent secrets are ready. Returns names, never values. |
 | `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Check which connectors an agent can use. Returns names, never tokens. |
 | `GET` | `/api/v1/agents/:agent_id/identity` | Get an agent's identity channels. |
@@ -177,7 +178,7 @@ The body is Photon's public event JSON. A `message.received` event is routed to 
 PUT /api/v1/agents/:agent_id/secrets/:key
 ```
 
-Stores an encrypted secret value for the agent. Values are sealed at rest via `token_crypto`. If a secret with the same key already exists, its value is replaced; `name`, `description` and `required` keep their stored values when left out. `POST` to the same path does the same, for older clients.
+Stores an encrypted secret value for the agent. A new key and its `ask` [rule](/security/vault#which-bot-can-use-what) are saved together, so a new key always asks first. A value is never stored unencrypted: a computer with no encryption key makes one, and if it can't, the answer is `503 encryption_unavailable` and nothing is saved. If a secret with the same key already exists, its value is replaced and its rule stays; `name`, `description` and `required` keep their stored values when left out. `POST` to the same path does the same, for older clients.
 
 #### Request body
 
@@ -208,6 +209,14 @@ curl -X PUT http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/PHOTON
 204 No Content
 ```
 
+### Remove a secret
+
+```http
+DELETE /api/v1/agents/:agent_id/secrets/:key
+```
+
+Removes the key, its rules and any open approval for it. The answer is `204 No Content`, or `404 not_found` when the bot has no key with this name. A turn that is already running keeps the copy it got.
+
 ### Resolve secrets
 
 ```http
@@ -219,16 +228,25 @@ Reports which of the requested secrets are stored and usable. The response has k
 | Field | Type | Description |
 |-------|------|-------------|
 | `secrets` | array | Always empty. Kept so older clients still parse the response. |
-| `ready` | array of string | Keys that are stored and usable. |
-| `held` | array | Keys waiting for the owner's approval: `{ key, approval_id }`. Empty for now. |
+| `ready` | array of string | Keys that are stored and usable. A key with no rule yet is listed here too, and the bot still does not get it. |
+| `held` | array | Keys waiting for the owner's approval: `{ key, approval_id }`. |
 | `missing` | array of string | Required keys that are not stored or cannot be decrypted. |
 | `errors` | array of string | Problems by key name. |
 
-#### Bots do not receive their keys yet
+Asking about a held key opens its approval when none is open. The approval is `approval:` plus `approval_id` in Needs you.
 
-A stored key is encrypted and kept, but no bot can use it: its commands run without it. Text from outside, such as a web page or an email, could otherwise make a command send a key out. Delivery is switched off in the server (`BOT_KEY_DELIVERY`) until access rules exist that ask the owner before a bot uses a key. `ready` means a key is stored and usable, not that the bot has it.
+#### When a bot gets its keys
 
-When delivery is on, the server will pass the keys to the commands the bot runs with the `bash` tool, only on turns the bot's owner sends. The values are not given to the model, and nothing a client sends can add or change them.
+The server checks the [Vault rule](/security/vault#which-bot-can-use-what) of every key at the start of each turn the bot's owner sends. Allowed keys go to the commands the bot runs with the `bash` tool, as environment variables. The values are not given to the model, and nothing a client sends can add or change them.
+
+| Rule | What the turn gets |
+|------|--------------------|
+| `ask` | No key. The owner gets one approval in Needs you, however many turns run. A yes covers one turn, the next one, if it starts within 15 minutes. A no keeps the key held, with no new approval for 24 hours. |
+| `day` | The key, for 24 hours after the owner set the rule. |
+| `always` | The key. |
+| None yet | No key, and no approval. This is a key saved before rules existed, or saved while editing the bot. The owner picks a rule in the Vault. |
+
+A tightened or expired rule stops the next turn. **A key a bot already received can't be taken back within that session.** A command may have kept a copy in a file or sent it somewhere. If that worries you, make a new key at the service that issued it.
 
 #### Request body
 

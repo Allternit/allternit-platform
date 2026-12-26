@@ -4277,6 +4277,31 @@
       ]
     },
     {
+      "id": "feature:vault-access-rules",
+      "label": "Vault: which bot can use what",
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "One list of saved logins, bot keys and connected apps, with a rule per bot: ask, for a day, always. Loosening takes a signed-in person. Bot keys reach a bot's commands only through the rule: a key that asks opens one approval in Needs you, and a yes covers one turn. A rule covers only filling the login or handing over the key; texts, calls, emails and posts still ask.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/src/allternit_vault.rs",
+        "allternit/cmd/allternit-api/src/photon_routes.rs",
+        "allternit/cmd/allternit-api/src/aci_*",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: a bot may use a key for a day or always, with a warning that a key already handed over can't be taken back in that session. Rules are in bot_access_rules (V354); login details stay in the sealed credentials file. A key with no rule (saved before rules, or while editing the bot) is not handed over until the owner picks one. A login's day/always needs the page the server sees on the bot's own computer, which no guest driver reports yet, so logins still ask."
+        }
+      ],
+      "evidence": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/migrations/V354__bot_access_rules.sql",
+        "allternit/surfaces/docs/security/vault.mdx"
+      ]
+    },
+    {
       "id": "feature:delete-account",
       "label": "Delete your account",
       "product": "product:ai-allternit",
