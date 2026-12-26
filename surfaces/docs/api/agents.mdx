@@ -160,6 +160,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ### Create an agent
 
+Without a person's proof the new agent [starts limited](/api/autonomy#bots-added-without-a-person).
+
 ```http
 POST /api/agents
 ```
@@ -300,7 +302,7 @@ curl -X PUT https://api.allternit.com/api/agents/agent_018f3a7c... \
 PATCH /api/agents/:id
 ```
 
-Merge-semantics partial update: only provided fields change. A successful change bumps the agent's `version` and writes an `agent_versions` snapshot. Returns the updated agent. Unknown or un-owned IDs return `404` (unlike `PUT`, which keeps its lenient `{"success": true}` shape).
+Merge-semantics partial update: only provided fields change. A successful change bumps the agent's `version` and writes an `agent_versions` snapshot. Returns the updated agent. Unknown or un-owned IDs return `404` (unlike `PUT`, which keeps its lenient `{"success": true}` shape). On both, a `config` that raises the bot's `envelope` or `spendLimit` needs a [person's proof](/api/autonomy#changes-that-need-a-person); without it the answer is `403 person_required` and nothing is written.
 
 ### Archive an agent
 
@@ -358,7 +360,7 @@ PUT /api/v1/agents/:id/package
 
 Never in a package: credentials, the identity key, inbound email addresses, phone numbers, channel and connector bindings, and sign-ins. Config keys that name any of these (`secret`, `token`, `password`, `credential`, `api_key`, `phone`, `email`, `channel`, `binding`, `messaging`, `webhook`, `vmOperator`, `session`) are removed. They stay on the home computer.
 
-`PUT` takes the same body and creates or updates the bot with the same `id` for the signed-in user, then writes the files. On update, the receiving computer keeps its own private config keys. Returns `{ok, id, files}`; `409 agent_id_taken` when another account owns that id on this computer.
+`PUT` takes the same body and creates or updates the bot with the same `id` for the signed-in user, then writes the files. On update, the receiving computer keeps its own private config keys. A bot that is new here and sent without a [person's proof](/api/autonomy#bots-added-without-a-person) starts limited. Returns `{ok, id, files}`; `409 agent_id_taken` when another account owns that id on this computer.
 
 ## Subagents
 

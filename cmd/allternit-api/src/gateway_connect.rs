@@ -44,6 +44,7 @@ use crate::agent_gateway_routes::{
     set_exec_state, upsert_exec_binding, PutExec, EXEC_COLS,
 };
 use crate::auth::AuthUser;
+use crate::new_bot_limits::AddedBy;
 use crate::AppState;
 
 /// How the person proves they own the product.
@@ -431,19 +432,27 @@ impl Outcome {
     }
 }
 
-async fn connect_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<ConnectBody>) -> Response {
+async fn connect_h(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Json(b): Json<ConnectBody>,
+) -> Response {
     let Some(p) = product(b.product.trim()) else {
         let ids: Vec<&str> = PRODUCTS.iter().map(|p| p.id).collect();
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "unknown product", "products": ids }))).into_response();
     };
-    match connect(&state, &user, p, &b).await {
+    let by = AddedBy::person_or_unknown(crate::autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
+    match connect(&state, &user, p, &b, &by).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
     }
 }
 
-/// Move `p`'s connection for `user` as far as it can go. Idempotent.
-pub(crate) async fn connect(state: &Arc<AppState>, user: &AuthUser, p: &Product, b: &ConnectBody) -> Result<Value, String> {
+/// Move `p`'s connection for `user` as far as it can go. Idempotent. `by` decides the limits
+/// a bot created here starts with.
+pub(crate) async fn connect(state: &Arc<AppState>, user: &AuthUser, p: &Product, b: &ConnectBody, by: &AddedBy) -> Result<Value, String> {
     let owner = user.user_id.clone();
     let db = state.db.clone();
     let dberr = |e: rusqlite::Error| format!("database error: {e}");
@@ -524,7 +533,7 @@ pub(crate) async fn connect(state: &Arc<AppState>, user: &AuthUser, p: &Product,
         None => agents.clone(),
     };
     for agent in &chosen {
-        ensure_bot(state, user, p, &aid, agent).await?;
+        ensure_bot(state, user, p, &aid, agent, by).await?;
     }
     let n = chosen.len();
     let msg = if n == 0 {
@@ -811,7 +820,7 @@ fn bots_of(conn: &rusqlite::Connection, owner: &str, aid: &str) -> rusqlite::Res
 }
 
 /// The bot for one vendor agent: found or created, bound, READY.
-async fn ensure_bot(state: &Arc<AppState>, user: &AuthUser, p: &Product, aid: &str, agent: &Value) -> Result<(), String> {
+async fn ensure_bot(state: &Arc<AppState>, user: &AuthUser, p: &Product, aid: &str, agent: &Value, by: &AddedBy) -> Result<(), String> {
     let owner = user.user_id.as_str();
     let ext = s(agent, "externalAgentId");
     let existing: Option<String> = {
@@ -840,7 +849,7 @@ async fn ensure_bot(state: &Arc<AppState>, user: &AuthUser, p: &Product, aid: &s
                 "trust_tier": "standard",
                 "avatar": agent["avatarUrl"].as_str(),
             });
-            let (status, v) = crate::agent_routes::create_agent_json(state.clone(), user.clone(), body).await;
+            let (status, v) = crate::agent_routes::create_agent_json(state.clone(), user.clone(), body, by.clone()).await;
             if !status.is_success() {
                 return Err(format!("creating the bot for {ext} failed: {}", v["error"].as_str().unwrap_or("unknown error")));
             }

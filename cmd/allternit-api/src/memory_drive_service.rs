@@ -27,6 +27,9 @@ pub enum ServiceError {
     Forbidden,
     #[error("owner directory collides with another registered account")]
     OwnerCollision,
+    /// The change loosens a bot's limits and no signed-in person made it.
+    #[error("{}", crate::autonomy::PERSON_REQUIRED_MESSAGE)]
+    PersonRequired,
     #[error("invalid memory provenance: {0}")]
     Provenance(String),
     #[error("git commit {revision} saved; indexing is pending; retry a read or reindex")]

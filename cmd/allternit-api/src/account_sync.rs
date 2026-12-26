@@ -14,6 +14,9 @@
 //! * **Adopted by this computer, live:** the computer wins. A local project
 //!   that is gone is deleted on the cloud; a changed title, description or
 //!   instructions is PATCHed back.
+//! * **A company row** (`metadata.officeCompany` + `officeData`, base64 gzip JSON; any computer's):
+//!   each seat held by a bot of this account creates or tightens that bot's seat cap
+//!   (`seat_caps::tighten_from_row`). It never loosens one: a computer or a bot can write this row.
 //!
 //! Calls are signed with the runtime's device token (`relay_auth`), the same
 //! scheme as the presence heartbeat and the Files drive, so no user session is
@@ -28,12 +31,16 @@ use serde_json::{json, Map, Value};
 
 use crate::cowork_routes::{delete_project_rows, insert_project, valid_project_id, CreateOutcome};
 use crate::db::DbHandle;
+use crate::seat_caps::{Rule, SeatRule};
 
 pub const PULL_INTERVAL: Duration = Duration::from_secs(300);
 const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 const BASE: &str = "/api/v1/account-projects";
+/// A company row's packed and unpacked size. The app packs at most 62,000 characters.
+const MAX_COMPANY_PACKED: usize = 128 * 1024;
+const MAX_COMPANY_BYTES: u64 = 2 * 1024 * 1024;
 
 static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -114,6 +121,52 @@ pub struct Report {
     pub deleted: Vec<String>,
     pub mirrored: Vec<String>,
     pub skipped: Vec<String>,
+    /// Bots whose seat cap a company row created or tightened.
+    pub capped: Vec<String>,
+}
+
+/// The cap rules in a company row: `(organization id or "personal", one per seat a bot holds)`.
+/// `None` = not a company row, or one that can't be read (nothing changes then).
+fn company_seats(metadata: &Value) -> Option<(String, Vec<SeatRule>)> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+    let org = metadata["officeCompany"].as_str().filter(|o| !o.is_empty() && o.len() <= 200)?;
+    let packed = metadata["officeData"].as_str().filter(|d| d.len() <= MAX_COMPANY_PACKED)?;
+    let packed = base64::engine::general_purpose::STANDARD.decode(packed).ok()?;
+    let mut bytes = Vec::new();
+    // One byte past the limit tells "too big" from "just fits"; a gzip bomb stops here.
+    flate2::read::GzDecoder::new(packed.as_slice()).take(MAX_COMPANY_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_COMPANY_BYTES {
+        return None;
+    }
+    let company: Value = serde_json::from_slice(&bytes).ok()?;
+    let seats = company["seats"].as_array()?.iter().filter_map(seat_rule).collect();
+    Some((org.to_string(), seats))
+}
+
+/// A seat's cap: `yes` missing = none (nobody picked a rule), `person` = ask, `limit` = its dollar amounts, `same` = none.
+/// Anything unreadable asks.
+fn seat_rule(seat: &Value) -> Option<SeatRule> {
+    let holder = &seat["holder"];
+    if holder["kind"] != "bot" {
+        return None;
+    }
+    let bot_id = holder["botId"].as_str().filter(|b| !b.is_empty())?.to_string();
+    let dollars = |v: &Value| match v {
+        Value::Number(n) => crate::seat_money::dollars_to_cents(&n.to_string()),
+        _ => None,
+    };
+    let rule = match seat["yes"].as_str() {
+        None if seat["yes"].is_null() => None,
+        Some("same") => None,
+        Some("limit") => Some(match (dollars(&seat["limit"]), &seat["limitDay"]) {
+            (Some(item), Value::Null) => Rule::Limit { item, day: None },
+            (Some(item), day) => dollars(day).map_or(Rule::Ask, |day| Rule::Limit { item, day: Some(day) }),
+            (None, _) => Rule::Ask,
+        }),
+        _ => Some(Rule::Ask),
+    };
+    Some(SeatRule { bot_id, seat_id: seat["id"].as_str().map(str::to_string), rule })
 }
 
 /// The local `metadata` for an adopted row: the cloud metadata plus
@@ -142,6 +195,24 @@ pub async fn sync_once(db: &DbHandle, owner: &str, runtime_id: &str, cloud: &dyn
     let mut report = Report::default();
     for remote in listing.projects {
         if !valid_project_id(&remote.id) {
+            report.skipped.push(remote.id);
+            continue;
+        }
+        // Whoever adopted it: the company's caps apply on every computer its bots run on.
+        if let Some((org, seats)) = remote.deleted_at.is_none().then(|| company_seats(&remote.metadata)).flatten() {
+            match crate::seat_caps::tighten_from_row(db, owner, &org, &seats) {
+                Ok(bots) => {
+                    for bot in bots {
+                        crate::seat_caps::refresh_sessions_bg(db, &bot);
+                        report.capped.push(bot);
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "the company's seat limits couldn't be saved; the next pass tries again"),
+            }
+        }
+        // The company Office keeps in the account is not a project (allternit-ai views/office/company/store.ts).
+        // A copy here would mirror its own deletion back and take the company with it.
+        if remote.metadata.get("officeCompany").is_some() {
             report.skipped.push(remote.id);
             continue;
         }
@@ -354,6 +425,95 @@ mod tests {
         sync_once(&db, "user_1", "rt_me", &cloud).await.unwrap();
         let count: i64 = db.connect().unwrap().query_row("SELECT COUNT(*) FROM cowork_projects WHERE id = ?1", params![a], |r| r.get(0)).unwrap();
         assert_eq!(count, 1);
+    }
+
+    fn company(seats: Value, adopted: &str) -> Value {
+        use base64::Engine as _;
+        use std::io::Write as _;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(json!({ "seats": seats }).to_string().as_bytes()).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(gz.finish().unwrap());
+        let mut row = project("77777777-7777-4777-8777-777777777777", "Company", Some(adopted), false);
+        row["metadata"] = json!({ "officeCompany": "org_1", "officeRev": 1, "officeData": data, "archived": true });
+        row
+    }
+
+    async fn sync_company(db: &DbHandle, seats: Value) -> Vec<String> {
+        let cloud = FakeCloud { listing: json!({ "projects": [company(seats, "rt_other")] }), adopt_status: 200, calls: Mutex::new(Vec::new()) };
+        sync_once(db, "user_1", "rt_me", &cloud).await.unwrap().capped
+    }
+
+    fn cap(db: &DbHandle, bot: &str) -> Option<Rule> {
+        crate::seat_caps::effective_of(db, bot).and_then(|c| c.rule)
+    }
+
+    #[tokio::test]
+    async fn a_company_row_creates_and_tightens_caps_but_never_loosens_one() {
+        let db = test_db("company").await;
+        for (id, owner) in [("bot-ask", "user_1"), ("bot-limit", "user_1"), ("bot-same", "user_1"), ("bot-unset", "user_1"), ("bot-two", "user_1"), ("bot-theirs", "user_2")] {
+            db.connect().unwrap().execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES (?1,?2,'B','m','p',1,'{}')", params![id, owner]).unwrap();
+        }
+        let bot = |id: &str| json!({ "kind": "bot", "name": "B", "botId": id });
+        let limited = |id: &str, limit: Value, day: Value| json!({ "id": "s", "holder": bot(id), "yes": "limit", "limit": limit, "limitDay": day });
+        let capped = sync_company(&db, json!([
+            { "id": "s1", "holder": bot("bot-ask"), "yes": "person" },
+            { "id": "s0", "holder": bot("bot-unset") },
+            { "id": "s2", "holder": bot("bot-same"), "yes": "same" },
+            { "id": "s3", "holder": bot("bot-theirs"), "yes": "person" },
+            { "id": "s4", "holder": { "kind": "person", "name": "Ann" } },
+            limited("bot-limit", json!(50), json!(200.5)),
+            limited("bot-two", json!(100), json!(150)),
+            limited("bot-two", json!(20), Value::Null),
+        ])).await;
+        assert_eq!(capped, ["bot-ask", "bot-limit", "bot-two"], "another computer's row counts; another owner's bot does not");
+        assert_eq!(cap(&db, "bot-ask"), Some(Rule::Ask));
+        assert_eq!(cap(&db, "bot-limit"), Some(Rule::Limit { item: 5000, day: Some(20050) }));
+        assert_eq!(cap(&db, "bot-two"), Some(Rule::Limit { item: 2000, day: Some(15000) }), "the tightest of its two seats");
+        assert_eq!((cap(&db, "bot-same"), cap(&db, "bot-unset"), cap(&db, "bot-theirs")), (None, None, None), "no rule picked changes nothing");
+
+        // Looser, gone, or no longer capped in the row: every cap stays.
+        let looser = json!([{ "id": "s1", "holder": bot("bot-ask"), "yes": "same" }, limited("bot-limit", json!(900), Value::Null)]);
+        assert!(sync_company(&db, looser.clone()).await.is_empty());
+        assert_eq!(cap(&db, "bot-ask"), Some(Rule::Ask));
+        assert_eq!(cap(&db, "bot-limit"), Some(Rule::Limit { item: 5000, day: Some(20050) }));
+
+        // An amount nobody can read asks.
+        assert_eq!(sync_company(&db, json!([limited("bot-limit", json!("50"), Value::Null)])).await, ["bot-limit"]);
+        assert_eq!(cap(&db, "bot-limit"), Some(Rule::Ask));
+
+        // The same row again does not undo what a person lifted; a changed seat applies.
+        let ask = json!([{ "id": "s2", "holder": bot("bot-same"), "yes": "person" }]);
+        assert_eq!(sync_company(&db, ask.clone()).await, ["bot-same"]);
+        db.connect().unwrap().execute("UPDATE bot_seat_caps SET mode = 'none', version = version + 1 WHERE bot_id = 'bot-same'", []).unwrap();
+        assert!(sync_company(&db, ask).await.is_empty());
+        assert_eq!(cap(&db, "bot-same"), None);
+        assert_eq!(sync_company(&db, json!([limited("bot-same", json!(5), Value::Null)])).await, ["bot-same"]);
+    }
+
+    #[test]
+    fn a_company_row_that_unpacks_too_big_is_ignored() {
+        let huge = company(json!([{ "holder": { "kind": "bot", "botId": "b" }, "pad": "x".repeat(MAX_COMPANY_BYTES as usize) }]), "rt");
+        assert!(huge["metadata"]["officeData"].as_str().unwrap().len() < MAX_COMPANY_PACKED, "small when packed");
+        assert!(company_seats(&huge["metadata"]).is_none());
+        assert!(company_seats(&company(json!([]), "rt")["metadata"]).is_some());
+        assert!(company_seats(&json!({ "officeCompany": "org_1", "officeData": "not gzip" })).is_none());
+        assert!(company_seats(&json!({ "brief": {} })).is_none());
+    }
+
+    /// Adopting it would let a delete on this computer erase the company in the account.
+    #[tokio::test]
+    async fn leaves_the_office_company_in_the_account() {
+        let db = test_db("office").await;
+        let (new, adopted) = ("77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888");
+        let mut rows = [project(new, "Corner Bakery (Office)", None, false), project(adopted, "Corner Bakery (Office)", Some("rt_me"), false)];
+        for row in &mut rows {
+            row["metadata"] = json!({ "officeCompany": "personal", "archived": true });
+        }
+        let cloud = FakeCloud { listing: json!({ "projects": rows }), adopt_status: 200, calls: Mutex::new(Vec::new()) };
+        let report = sync_once(&db, "user_1", "rt_me", &cloud).await.unwrap();
+        assert!(report.adopted.is_empty());
+        assert!(local(&db, new).is_none());
+        assert!(!cloud.calls.lock().unwrap().iter().any(|(method, _, _)| method != "GET"), "nothing is written or deleted in the account");
     }
 
     #[tokio::test]

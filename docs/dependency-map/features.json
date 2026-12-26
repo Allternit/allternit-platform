@@ -580,6 +580,7 @@
         "allternit/cmd/allternit-api/src/task_grants.rs",
         "allternit/cmd/allternit-api/migrations/V276__task_grants.sql",
         "allternit/cmd/allternit-api/src/autonomy.rs",
+        "allternit/cmd/allternit-api/src/new_bot_limits.rs",
         "allternit/cmd/gizzi-code/src/runtime/tools/builtins/grant-task-permission.ts",
         "allternit-ai/src/components/bot-chat/TaskGrantChip.tsx",
         "allternit/surfaces/docs/guides/bot-autonomy.mdx"
@@ -3765,6 +3766,40 @@
       ],
       "evidence": [
         "allternit/surfaces/docs/guides/office-view.mdx"
+      ]
+    },
+    {
+      "id": "feature:office-company",
+      "label": "Office: your company of people and bots",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Signed in, Office has company pages beside the floor: Today, Map, Rooms, Computers, People and teams, Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Each bot seat has a rule (ask first, up to a limit, on its own) that the runtime enforces from its own table through /api/v1/office/seat-caps (not merged). A seat with no rule picked changes nothing. No connector supports a spending amount yet, so a limit asks every time. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged). iPhone, Android and the gizzi company command are in platform PR 4059, not merged.",
+      "touches": [
+        "allternit-ai/src/views/office/company",
+        "allternit-ai/src/views/office/OfficeView.tsx",
+        "allternit-ai/src/lib/account-projects.ts",
+        "allternit-ai/src/lib/bots/startBotGroupChat.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
+        "allternit/cmd/allternit-api/src/account_sync.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Office/Company",
+        "allternit/surfaces/allternit-mobile/android/feature/office/src/main/java/com/allternit/feature/office/company",
+        "allternit/cmd/allternit-api/src/seat_caps.rs",
+        "allternit/cmd/allternit-api/src/seat_money.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/company.ts",
+        "allternit/surfaces/docs/guides/office-company.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: the pages must work on real bots and account data. Office follows Allternit's own patterns, never the reverse. A person or a bot can hold any title."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj: bot seats get an enforced rule with an amount each time and each day; everything held goes to the owner, no bot approves for another. A seat with no rule picked changes nothing."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/office-company.mdx"
       ]
     },
     {

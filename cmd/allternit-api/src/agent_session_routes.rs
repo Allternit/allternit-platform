@@ -1911,6 +1911,11 @@ async fn send_message(
 
     label_owner_turn(&state.db, user.as_ref().map(|u| u.0.user_id.as_str()), credential.is_some(), &session_id, &body);
 
+    // A capped bot (or a room with one) asks before it writes: set on the session before anything runs.
+    if let Err(message) = crate::seat_caps::hold_turn(&state.db, &session_id, &session_id, None).await {
+        return (StatusCode::CONFLICT, Json(json!({ "error": { "code": "seat_cap_not_applied", "message": message } }))).into_response();
+    }
+
     // A vendor runtime or a terminal pane takes text only: it gets the file names, never a silent drop.
     let vendor_text = with_attached_files_line(&body.text, body.attachments.as_ref());
     // A person's message in a terminal worker's thread goes to its pane.
@@ -4750,6 +4755,7 @@ pub(crate) async fn create_bot_thread_session(
 /// the streaming phone-call turn so both keep the same session directory,
 /// project permission mode, model and bot identity/memory.
 pub(crate) async fn native_turn_request(db: &DbHandle, session_id: &str, bot_id: &str, text: &str) -> Result<(Client, String, serde_json::Value), String> {
+    crate::seat_caps::hold_turn(db, session_id, session_id, Some(bot_id)).await?;
     native_turn_request_on(db, session_id, bot_id, text, None).await
 }
 
@@ -4894,6 +4900,7 @@ async fn bot_turn_with_brain(
 ) -> Result<String, String> {
     let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
     crate::trash::ensure_session_live(db, session_id)?;
+    crate::seat_caps::hold_turn(db, session_id, session_id, Some(bot_id)).await?;
     // Terminal-bound workers work in their pane, never on a native brain (or a
     // fallback brain): in their thread the text goes to the pane, elsewhere the
     // turn is refused.
@@ -5137,6 +5144,13 @@ pub(crate) async fn gizzi_lineage(db: &DbHandle, session_id: &str) -> Result<Vec
         .await
         .map_err(|_| "gizzi refused the lineage read".to_string())?;
     Ok(result["sessions"].as_array().cloned().unwrap_or_default())
+}
+
+/// One JSON call about `session_id` to the local gizzi runtime, in the session's own folder (gizzi
+/// keeps a permission mode per folder).
+pub(crate) async fn gizzi_value(db: &DbHandle, session_id: &str, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let client = gizzi_client(&session_directory_headers(db, session_id));
+    gizzi_json(&client, method, path, body).await.map_err(|response| format!("gizzi answered {} for {path}", response.status()))
 }
 
 /// Set a session's gizzi permission ruleset (P8.3 channel tool rules).
@@ -6378,6 +6392,7 @@ pub(crate) async fn send_session_turn(
 ) -> Result<String, String> {
     let _membership_lease = crate::project_session_routes::turn_lease(db, session_id).await;
     crate::trash::ensure_session_live(db, session_id)?;
+    crate::seat_caps::hold_turn(db, session_id, session_id, None).await?;
     if let Some(target) = crate::placement::session_target(db, session_id) {
         let mut body = json!({ "text": text, "metadata": metadata });
         if let Some(model) = model {

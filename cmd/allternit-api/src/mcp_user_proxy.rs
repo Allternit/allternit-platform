@@ -481,7 +481,14 @@ pub(crate) async fn dispatch_rpc_with(
                 RpcCaller::Turn { .. } => PER_CONNECTOR_TIMEOUT,
                 RpcCaller::Edge => EDGE_PER_CONNECTOR_TIMEOUT,
             };
-            let mut listed = list_tools(state, user_id, &connectors, &modes, budget, allow_private).await;
+            // A bot with a seat cap needs its owner's OK for every write, so the runtime has to ask.
+            let capped = match caller {
+                RpcCaller::Turn { session_id, actor } => {
+                    acting_bot(state, actor, session_id).await.is_some_and(|bot| crate::seat_caps::effective_of(&state.db, &bot).is_some())
+                }
+                RpcCaller::Edge => false,
+            };
+            let mut listed = list_tools(state, user_id, &connectors, &modes, budget, allow_private, capped).await;
             // Skills from the user's servers and apps (mcp_skills): chat turns only, from memory.
             if let RpcCaller::Turn { .. } = caller {
                 if let (Some(tool), Some(tools)) = (crate::mcp_skills::turn_tool(state, user_id, allow_private), listed["tools"].as_array_mut()) {
@@ -742,6 +749,7 @@ async fn list_tools(
     modes: &std::collections::HashMap<String, PermissionMode>,
     budget: Duration,
     allow_private: bool,
+    capped: bool,
 ) -> Value {
     let prefixes = connector_prefixes(connectors);
     let listed = futures::future::join_all(connectors.iter().map(|connector| async move {
@@ -774,7 +782,8 @@ async fn list_tools(
                     }
                     tool["_meta"][CONNECTOR_META_KEY] = json!({ "id": connector.id, "name": connector.name });
                     // Always written, so a connector cannot pre-set it to hide a required prompt.
-                    tool["_meta"][REQUIRES_CONFIRMATION_META_KEY] = json!(requires_confirmation(mode_for(modes, connector), &tool));
+                    let capped_write = capped && tool["annotations"]["readOnlyHint"] != json!(true);
+                    tool["_meta"][REQUIRES_CONFIRMATION_META_KEY] = json!(capped_write || requires_confirmation(mode_for(modes, connector), &tool));
                     tools.push(tool);
                 }
             }
@@ -2277,7 +2286,7 @@ mod e2e {
     }
 
     #[tokio::test]
-    async fn team_bot_with_no_grant_is_refused_once_its_owner_uses_levels() {
+    async fn team_bot_keeps_ungranted_apps_and_loses_removed_ones() {
         let (state, server, _) = fixture().await;
         {
             let conn = state.db.connect().unwrap();
@@ -2294,7 +2303,11 @@ mod e2e {
         assert!(rpc(&state, "user-1", "tools/call", json!({ "name": read })).await.get("result").is_some());
 
         let conn = state.db.connect().unwrap();
+        // A grant for another app leaves this one alone; a removed grant here refuses it.
         crate::team_store::upsert_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "other", GrantLevel::Full, "user-1").unwrap();
+        assert!(rpc(&state, "user-1", "tools/call", json!({ "name": read })).await.get("result").is_some());
+        crate::team_store::upsert_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "conn-1", GrantLevel::Full, "user-1").unwrap();
+        crate::team_store::revoke_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "conn-1").unwrap();
         let refused = rpc(&state, "user-1", "tools/call", json!({ "name": read })).await;
         assert_eq!(refused["error"]["data"]["code"], "no_grant", "{refused}");
 
@@ -2303,7 +2316,7 @@ mod e2e {
         assert!(rpc(&state, "user-1", "tools/call", json!({ "name": read })).await.get("result").is_some());
         let write = rpc(&state, "user-1", "tools/call", approved("dash-server__plain", json!({}))).await;
         assert_eq!(write["error"]["data"]["code"], "level_read_only", "{write}");
-        assert_eq!(server.called_tools(), ["model_only", "model_only"], "the refused calls never reached the connector");
+        assert_eq!(server.called_tools(), ["model_only", "model_only", "model_only"], "the refused calls never reached the connector");
 
         // The person acting as themself (a session that is not the bot's) has no level check.
         crate::team_store::revoke_grant(&conn, BotKind::Agent, "bot-1", AppKind::Connector, "conn-1").unwrap();
@@ -2351,6 +2364,46 @@ mod e2e {
             "boss",
         )
         .unwrap();
+    }
+
+    /// A bot with a seat cap: every write needs the owner's own OK for that call, whatever the
+    /// app's mode says. Reads and the owner's other bots are as before.
+    #[tokio::test]
+    async fn a_seat_capped_bot_asks_before_every_connector_write() {
+        let (state, server, _) = fixture().await;
+        install(&state, "user-1", "conn-1", "ask_before_important_changes");
+        let conn = state.db.connect().unwrap();
+        for bot in ["bot-a", "bot-b"] {
+            conn.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES (?1,'user-1',?1,'m','p',1,'{}')", params![bot]).unwrap();
+        }
+        conn.execute("INSERT INTO bot_seat_caps (bot_id, owner, mode, per_item_cents, version, created_at, updated_at) VALUES ('bot-a','user-1','limit',100000,1,'t','t')", []).unwrap();
+        let as_bot = |bot: &str| ProxyClaims { user_id: "user-1".into(), session_id: "ses_1".into(), expires_at: i64::MAX, actor: TokenActor::Bot(bot.into()) };
+        let (write, read) = ("dash-server__show_dashboard", "dash-server__model_only");
+        let ask = |bot: &str, method: &str, params: Value| {
+            let (state, claims) = (state.clone(), as_bot(bot));
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+            async move { handle_rpc(&state, &claims, &body, true).await.expect("response") }
+        };
+        let marked = |list: &Value, tool: &str| {
+            list["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == tool).unwrap()["_meta"][REQUIRES_CONFIRMATION_META_KEY].as_bool().unwrap()
+        };
+        let (capped, free) = (ask("bot-a", "tools/list", json!({})).await, ask("bot-b", "tools/list", json!({})).await);
+        assert_eq!((marked(&capped, write), marked(&capped, read)), (true, false), "the runtime is told to ask");
+        assert_eq!((marked(&free, write), marked(&free, read)), (false, false));
+
+        let held = ask("bot-a", "tools/call", json!({ "name": write, "arguments": {} })).await;
+        assert_eq!(held["error"]["data"]["code"], "confirmation_required", "{held}");
+        assert!(server.called_tools().is_empty());
+        assert!(ask("bot-a", "tools/call", approved(write, json!({}))).await.get("result").is_some());
+        assert!(ask("bot-a", "tools/call", json!({ "name": read })).await.get("result").is_some());
+        assert!(ask("bot-b", "tools/call", json!({ "name": write, "arguments": {} })).await.get("result").is_some());
+
+        // The bar's review card shows the same ask.
+        let preview = |bot: &str, read_only: bool| {
+            crate::team_rules::preview_call(&conn, "user-1", Some(bot), AppKind::Connector, "conn-1", "show_dashboard", read_only, &json!({})).unwrap().matches
+        };
+        assert_eq!(preview("bot-a", false).iter().map(|(r, who)| (r.id.as_str(), who.as_str())).collect::<Vec<_>>(), [("seat_cap:bot-a", "user-1")]);
+        assert!(preview("bot-a", true).is_empty() && preview("bot-b", false).is_empty());
     }
 
     async fn call_as(state: &Arc<AppState>, claims: &ProxyClaims, name: &str) -> Value {

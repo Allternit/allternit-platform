@@ -39,7 +39,7 @@ final class AgentClient: @unchecked Sendable {
     func createAgent(name: String, description: String, type: String = "worker",
                      model: String, provider: String, systemPrompt: String? = nil,
                      avatar: String? = nil, enabledModes: [String]? = nil) async throws -> String {
-        let response: CreateAgentResponse = try await client.post(
+        let response: CreateAgentResponse = try await client.postAsPerson(
             path: "agents",
             body: CreateAgentBody(
                 name: name, description: description, type: type, model: model,
@@ -52,20 +52,25 @@ final class AgentClient: @unchecked Sendable {
 
     /// Updates an agent (`PUT /api/v1/agents/:id` → `{"success": true}`).
     /// Every field is optional; nil keys are omitted from the body so the
-    /// stored value stays untouched.
+    /// stored value stays untouched. `byPerson: false` is for a save the app
+    /// makes on its own: it then can't raise the bot's limits.
     func updateAgent(id: String, name: String? = nil, description: String? = nil,
                      model: String? = nil, provider: String? = nil,
                      systemPrompt: String? = nil, avatar: String? = nil,
                      enabledModes: [String]? = nil,
-                     config: [String: JSONValue]? = nil) async throws {
-        try await client.put(
-            path: "agents/\(Self.escape(id))",
-            body: UpdateAgentBody(
-                name: name, description: description, model: model, provider: provider,
-                systemPrompt: systemPrompt, avatar: avatar, enabledModes: enabledModes,
-                config: config
-            )
+                     config: [String: JSONValue]? = nil,
+                     byPerson: Bool = true) async throws {
+        let path = "agents/\(Self.escape(id))"
+        let body = UpdateAgentBody(
+            name: name, description: description, model: model, provider: provider,
+            systemPrompt: systemPrompt, avatar: avatar, enabledModes: enabledModes,
+            config: config
         )
+        if byPerson {
+            try await client.writeAsPerson(path: path, method: "PUT", body: body)
+        } else {
+            try await client.put(path: path, body: body)
+        }
     }
 
     /// `DELETE /api/v1/agents/:id` → `{"success": true}`.
@@ -85,7 +90,7 @@ final class AgentClient: @unchecked Sendable {
     /// the agent the hub navigates to (201 `{pattern, orchestrator,
     /// subagents}`, agent_routes.rs:974-978).
     func createFromTemplate(templateId: String, nameOverride: String? = nil) async throws -> InstantiateTemplateResponse {
-        try await client.post(
+        try await client.postAsPerson(
             path: "agents/from-template",
             body: InstantiateTemplateBody(templateId: templateId, nameOverride: nameOverride)
         )

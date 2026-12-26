@@ -139,11 +139,19 @@ async fn mcp_proxy(
     let user_id = caller(&headers);
     let bot_conn = bot_connection_header(&headers);
     serve_connectors_mcp(&headers, body, |body| async move {
+        let held = match crate::seat_caps::connector_gate(&state.db, &user_id, &body).await {
+            crate::seat_caps::Gate::Open(held) => held,
+            crate::seat_caps::Gate::Refused(answer) => return Ok(answer),
+        };
         if let Some(resp) = handle_meetings_mcp(&state, &body).await {
+            held.settle(&state.db, crate::seat_caps::outcome_of(Some(&resp))).await;
             return Ok(resp);
         }
         let is_list = body.get("method").and_then(|m| m.as_str()) == Some("tools/list");
-        let mut resp = proxy_mcp_value(&state.db, user_id, body, bot_conn).await?;
+        let resp = proxy_mcp_value(&state.db, user_id, body, bot_conn).await;
+        let outcome = crate::seat_caps::outcome_of(resp.as_ref().ok());
+        held.settle(&state.db, outcome).await;
+        let mut resp = resp?;
         if is_list {
             crate::meetings_mcp::extend_list(&mut resp);
         }
@@ -554,13 +562,21 @@ pub async fn mcp_proxy_internal(
     // inside the tool handlers, same as the REST surface).
     let bot_conn = bot_connection_header(&headers);
     serve_connectors_mcp(&headers, body, |body| async move {
-        if let Some(resp) = handle_meetings_mcp(&state, &body).await {
-            return Ok(resp);
-        }
-        if let Some(resp) = handle_allternit_mail_mcp(&state, &user_id, &body).await {
-            return Ok(resp);
-        }
-        proxy_mcp_value(&state.db, user_id, body, bot_conn).await
+        // A capped bot's writes need its owner's approval of that exact call.
+        let held = match crate::seat_caps::connector_gate(&state.db, &user_id, &body).await {
+            crate::seat_caps::Gate::Open(held) => held,
+            crate::seat_caps::Gate::Refused(answer) => return Ok(answer),
+        };
+        let resp = if let Some(resp) = handle_meetings_mcp(&state, &body).await {
+            Ok(resp)
+        } else if let Some(resp) = handle_allternit_mail_mcp(&state, &user_id, &body).await {
+            Ok(resp)
+        } else {
+            proxy_mcp_value(&state.db, user_id, body, bot_conn).await
+        };
+        let outcome = crate::seat_caps::outcome_of(resp.as_ref().ok());
+        held.settle(&state.db, outcome).await;
+        resp
     })
     .await
 }

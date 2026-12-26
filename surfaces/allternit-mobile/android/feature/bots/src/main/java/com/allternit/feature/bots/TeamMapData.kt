@@ -331,14 +331,14 @@ object TeamMapClient {
 
     suspend fun map(): TeamResult<TeamMap> = wrap(LibraryNet.get("team/map")) { TeamMap.parse(it) }
 
-    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.send("PUT", "team/grants", buildJsonObject {
+    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("PUT", "team/grants", buildJsonObject {
         put("bot_kind", grant.botKind); put("bot_id", grant.botId); put("app_kind", grant.app.kind); put("app_ref", grant.app.ref); put("level", level)
     }))
 
     suspend fun setReportsTo(userId: String, managerUserId: String?): TeamResult<Unit> =
-        unit(LibraryNet.send("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
+        unit(LibraryNet.sendAsPerson("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
 
-    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.send("POST", "team/rules", input.json()))
+    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("POST", "team/rules", input.json()))
 
     /** `GET /team/rules`: every rule with all its fields. */
     suspend fun rules(): TeamResult<List<TeamFullRule>> = wrap(LibraryNet.get("team/rules")) { e ->
@@ -351,20 +351,20 @@ object TeamMapClient {
 
     /** `PATCH /team/rules/:id` (org owner/admin): cleared blanks are sent as null. */
     suspend fun updateRule(id: String, input: TeamRuleInput): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
+        unit(LibraryNet.sendAsPerson("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
 
     /** `PATCH /team/rules/:id` with only `enabled` (the row's On/Off). */
     suspend fun setRuleEnabled(id: String, enabled: Boolean): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
+        unit(LibraryNet.sendAsPerson("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
 
     /** `DELETE /team/grants?bot_kind&bot_id&app_kind&app_ref` (bot owner, org owner, admin). */
-    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.send(
+    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.sendAsPerson(
         "DELETE",
         "team/grants?bot_kind=${LibraryNet.escape(grant.botKind)}&bot_id=${LibraryNet.escape(grant.botId)}" +
             "&app_kind=${LibraryNet.escape(grant.app.kind)}&app_ref=${LibraryNet.escape(grant.app.ref)}",
     ))
 
-    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.send("DELETE", "team/rules/${LibraryNet.escape(id)}"))
+    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("DELETE", "team/rules/${LibraryNet.escape(id)}"))
 
     /** Each store's own route from `ask.resolve`, with `decision` added (no new write path). */
     suspend fun resolve(ask: TeamAsk, approve: Boolean): TeamResult<Unit> {

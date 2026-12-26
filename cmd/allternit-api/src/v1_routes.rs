@@ -2410,6 +2410,15 @@ async fn agent_chat_bridge(
         }
     };
 
+    // A capped bot, or a room with one, asks before it writes. No such turn runs with open tools.
+    if resume.is_none() && !is_preview {
+        let acting = bot_marker.as_ref().and_then(|marker| marker["id"].as_str());
+        if let Err(message) = crate::seat_caps::hold_turn(&state.db, &chat_id, &gizzi_session_id, acting).await {
+            settle_chat_run(&chat_run, false, Some(&message)).await;
+            return (StatusCode::CONFLICT, Json(json!({ "error": "seat_cap_not_applied", "message": message }))).into_response();
+        }
+    }
+
     info!(session_id = %chat_id, gizzi_session_id = %gizzi_session_id, model = %model_label, "agent-chat bridge → gizzi");
 
     // A preview's session is removed when the stream ends.

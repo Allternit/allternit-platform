@@ -166,7 +166,7 @@ enum MeetAgentsAPI {
     /// minimal bot body (agent.service createAgent).
     static func create(body: [String: JSONValue]) async throws -> String {
         do {
-            let response: CreateResponse = try await APIClient.shared.post(path: "agents", body: body)
+            let response: CreateResponse = try await APIClient.shared.postAsPerson(path: "agents", body: body)
             return response.agent.id
         } catch APIError.httpError(statusCode: let status, message: _) where status == 422 {
             var minimal: [String: JSONValue] = [:]
@@ -175,9 +175,12 @@ enum MeetAgentsAPI {
             }
             var config: [String: JSONValue] = ["isBot": .bool(true)]
             if let profile = body["bot_profile"] { config["botProfile"] = profile }
-            if case .object(let full)? = body["config"], let avatar = full["avatar"] { config["avatar"] = avatar }
+            if case .object(let full)? = body["config"] {
+                // Office finds the bots it already made by these two marks; without them a retry makes doubles.
+                for key in ["avatar", "officeTeam", "officeRole"] { if let value = full[key] { config[key] = value } }
+            }
             minimal["config"] = .object(config)
-            let response: CreateResponse = try await APIClient.shared.post(path: "agents", body: minimal)
+            let response: CreateResponse = try await APIClient.shared.postAsPerson(path: "agents", body: minimal)
             return response.agent.id
         }
     }
@@ -186,9 +189,9 @@ enum MeetAgentsAPI {
     static func update(id: String, body: [String: JSONValue]) async throws {
         let path = "agents/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)"
         do {
-            try await APIClient.shared.patch(path: path, body: body)
+            try await APIClient.shared.writeAsPerson(path: path, method: "PATCH", body: body)
         } catch APIError.httpError(statusCode: let status, message: _) where [404, 405, 422].contains(status) {
-            try await APIClient.shared.put(path: path, body: body)
+            try await APIClient.shared.writeAsPerson(path: path, method: "PUT", body: body)
         }
     }
 

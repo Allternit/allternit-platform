@@ -385,7 +385,7 @@ final class BotModeStore: ObservableObject {
         config["canonicalThreadId"] = .string(sessionId)
         let next = config
         Task {
-            try? await AgentClient().updateAgent(id: bot.id, config: next)
+            try? await AgentClient().updateAgent(id: bot.id, config: next, byPerson: false)
         }
     }
 

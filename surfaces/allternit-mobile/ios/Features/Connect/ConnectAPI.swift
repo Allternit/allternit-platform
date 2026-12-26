@@ -52,8 +52,10 @@ private let phoneErrors: [String: String] = [
 
 enum ConnectHTTP {
     /// One JSON call; throws `ConnectError` with the body's code and message.
-    static func call(_ method: String, _ path: String, body: JSONValue? = nil) async throws -> JSONValue {
+    /// `asPerson` adds the person proof, for a press that can add a bot.
+    static func call(_ method: String, _ path: String, body: JSONValue? = nil, asPerson: Bool = false) async throws -> JSONValue {
         var request = try await APIClient.shared.authorizedRequest(path: path, method: method)
+        if asPerson { try await APIClient.shared.addPersonProof(to: &request) }
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -210,7 +212,7 @@ enum VendorConnectAPI {
             let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty { body[k] = .string(t) }
         }
-        return ConnectResult(try await ConnectHTTP.call("POST", "gateway/connect", body: .object(body)))
+        return ConnectResult(try await ConnectHTTP.call("POST", "gateway/connect", body: .object(body), asPerson: true))
     }
 
     /// QuickConnect `extraFields`: what a product asks for before (re)connecting.
