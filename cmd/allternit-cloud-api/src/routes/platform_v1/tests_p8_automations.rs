@@ -26,10 +26,12 @@ const RUN: &str = "run_abcdefgh";
 async fn setup() -> (Arc<ApiState>, Router) {
     let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
     platform_schema(&state.db).await;
-    sqlx::raw_sql(include_str!("../../../migrations_pg/209_account_automations.sql"))
-        .execute(&state.db)
-        .await
-        .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../migrations_pg/209_account_automations.sql"
+    ))
+    .execute(&state.db)
+    .await
+    .unwrap();
     let app = router_gated(&state, Gate::Forced(true))
         .merge(crate::routes::account_automations::routes())
         .with_state(state.clone());
@@ -38,8 +40,14 @@ async fn setup() -> (Arc<ApiState>, Router) {
 
 /// A new project of `owner` and one key with `scope`.
 async fn key(state: &ApiState, owner: &str, scope: &str) -> String {
-    let who = Principal { user_id: owner.into(), org_id: None, org_admin: false };
-    let project = projects::create_project(&state.db, &who, "Automations", ProjectEnv::Sandbox).await.unwrap();
+    let who = Principal {
+        user_id: owner.into(),
+        org_id: None,
+        org_admin: false,
+    };
+    let project = projects::create_project(&state.db, &who, "Automations", ProjectEnv::Sandbox)
+        .await
+        .unwrap();
     super::project_billing::put_test_card(&state.db, &project.id).await;
     api_keys::create_project_key(
         &state.db,
@@ -93,7 +101,10 @@ async fn call(app: &Router, method: &str, path: &str, token: &str) -> (StatusCod
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -131,9 +142,15 @@ async fn a_key_needs_the_scope_and_only_sees_its_own_owner() {
     // Approvals are the person's: the key is refused before any lookup.
     for (method, path) in [
         ("GET", "/api/v1/account-automations/approvals"),
-        ("POST", "/api/v1/account-automations/approvals/apv_abcdefgh/decision"),
+        (
+            "POST",
+            "/api/v1/account-automations/approvals/apv_abcdefgh/decision",
+        ),
     ] {
         let (status, body) = call(&app, method, path, &own).await;
-        assert!(matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN), "{path} {status} {body}");
+        assert!(
+            matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+            "{path} {status} {body}"
+        );
     }
 }

@@ -91,7 +91,11 @@ async fn list(
             })
         })
         .collect();
-    Ok(Json(Page { data, has_more: false, next_cursor: None }))
+    Ok(Json(Page {
+        data,
+        has_more: false,
+        next_cursor: None,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -117,13 +121,27 @@ async fn run(
     }
     if let Some(text) = body.text {
         if text.chars().count() > MAX_TEXT {
-            return Err(PlatformError::invalid_request("usage", "text is at most 2000 characters.").with_param("text"));
+            return Err(PlatformError::invalid_request(
+                "usage",
+                "text is at most 2000 characters.",
+            )
+            .with_param("text"));
         }
         relayed["text"] = Value::String(text);
     }
-    let (_, answered) = relay::start(&state, &caller.owner_user_id, &id, key, relayed.to_string().as_bytes()).await?;
+    let (_, answered) = relay::start(
+        &state,
+        &caller.owner_user_id,
+        &id,
+        key,
+        relayed.to_string().as_bytes(),
+    )
+    .await?;
     let run = &answered["run"];
-    Ok((StatusCode::ACCEPTED, Json(json!({ "id": run["id"], "state": run["state"] }))))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": run["id"], "state": run["state"] })),
+    ))
 }
 
 /// A `RunSummary` for a key: ids, states, times and codes. `steps` is `null`
@@ -131,8 +149,17 @@ async fn run(
 fn public_run(summary: &Value, steps: Option<&Value>) -> Value {
     let mut out = Map::new();
     for field in [
-        "id", "automationId", "automationName", "definitionVersion", "state", "test", "start",
-        "runsOn", "createdAt", "startedAt", "endedAt",
+        "id",
+        "automationId",
+        "automationName",
+        "definitionVersion",
+        "state",
+        "test",
+        "start",
+        "runsOn",
+        "createdAt",
+        "startedAt",
+        "endedAt",
     ] {
         out.insert(field.to_string(), summary[field].clone());
     }
@@ -180,7 +207,10 @@ async fn list_runs(
     Path(id): Path<String>,
 ) -> Result<Json<Page<Value>>, PlatformError> {
     gate(&caller)?;
-    if relay::computer_of(&state.db, &caller.owner_user_id, &id).await?.is_none() {
+    if relay::computer_of(&state.db, &caller.owner_user_id, &id)
+        .await?
+        .is_none()
+    {
         return Err(not_found());
     }
     let summaries: Vec<Value> = sqlx::query_scalar(
@@ -203,7 +233,11 @@ async fn list_runs(
             run
         })
         .collect();
-    Ok(Json(Page { data, has_more: false, next_cursor: None }))
+    Ok(Json(Page {
+        data,
+        has_more: false,
+        next_cursor: None,
+    }))
 }
 
 async fn get_run(
@@ -255,7 +289,11 @@ mod tests {
         });
         let out = public_run(&whole, whole.get("steps"));
         assert!(!out.to_string().contains("SECRET"), "{out}");
-        assert!(out.get("needsYou").is_some_and(|n| n.get("approvalId").is_none()), "{out}");
+        assert!(
+            out.get("needsYou")
+                .is_some_and(|n| n.get("approvalId").is_none()),
+            "{out}"
+        );
         assert_eq!(out["steps"][0]["error"], json!({ "code": "opted_out" }));
     }
 }

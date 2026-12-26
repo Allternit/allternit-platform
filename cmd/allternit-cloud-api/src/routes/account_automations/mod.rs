@@ -158,10 +158,7 @@ impl Refusal {
                 StatusCode::TOO_MANY_REQUESTS,
                 "This has run as often as it can today.",
             ),
-            "no_brain" => (
-                StatusCode::CONFLICT,
-                "Connect a brain to do this.",
-            ),
+            "no_brain" => (StatusCode::CONFLICT, "Connect a brain to do this."),
             "brain_chat_only" => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "This plan works in chat only. Pick another brain for tasks.",
