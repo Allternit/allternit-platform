@@ -37,6 +37,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,6 +65,10 @@ internal object CompanyDevice {
             if (!next.renameTo(to)) { to.delete(); next.renameTo(to) }
         }
     }
+
+    /** Whether any copy here still has changes the account does not. */
+    fun hasUnsaved(context: Context): Boolean =
+        File(context.filesDir, DIR).listFiles().orEmpty().any { f -> f.name.endsWith(".json") && runCatching { Kept.from(f.readText())?.dirty == true }.getOrDefault(false) }
 
     fun clear(context: Context) { File(context.filesDir, DIR).deleteRecursively() }
 }
@@ -214,6 +219,19 @@ internal class CompanyStore private constructor(private val app: Context, val us
         }
         if (saveAgain) { saveAgain = false; if (kept?.dirty == true) push() }
     }
+
+    /** Saves what is still unsaved now, instead of a moment later. */
+    private suspend fun flush() {
+        if (kept == null) withContext(disk) { CompanyDevice.read(app, user, org) }?.let { if (kept == null) kept = it }
+        timer?.cancel()
+        timer = null
+        // A save or a load on its way decides the revision, so this waits for it.
+        while (saving || loading) delay(50)
+        if (kept?.dirty == true && mine()) push()
+    }
+
+    /** Waits for the copies already on their way to this phone's storage. */
+    private suspend fun settle() = withContext(disk) { }
 
     /** One change to the raw record. It is kept on this phone at once and saved to the account a moment later. */
     fun edit(change: (JsonObject) -> JsonObject) {
@@ -453,6 +471,7 @@ internal class CompanyStore private constructor(private val app: Context, val us
 
     companion object {
         const val PERSONAL = "personal"
+        private const val SAVE_WAIT = 8_000L
         private val RULES = Regex("\\n\\nTEAM RULES:\\n(?:- .*(?:\\n|\\z))*")
         private fun rulesText(rules: List<String>) = if (rules.isEmpty()) "" else "\n\nTEAM RULES:\n${rules.joinToString("\n") { "- ${it.replace(Regex("\\s+"), " ")}" }}\n"
 
@@ -464,9 +483,33 @@ internal class CompanyStore private constructor(private val app: Context, val us
             return stores.getOrPut("$user:$o") { CompanyStore(context.applicationContext, user, o, you) }
         }
 
-        /** Sign-out: the copies on this phone go, and nothing still running can write one again. */
+        /**
+         * Before the account goes away: saves the signed-in company's last changes, also ones left from an earlier launch.
+         * False when a copy on this phone still has changes the account does not.
+         */
+        suspend fun saveBeforeLeaving(context: Context): Boolean {
+            val app = context.applicationContext
+            withContext(Dispatchers.Main) {
+                val account = (AllternitAuth.state.value as? AuthState.SignedIn)?.account ?: return@withContext
+                val org = account.organizationId ?: PERSONAL
+                val store = stores["${account.userId}:$org"]
+                    ?: if (withContext(Dispatchers.IO) { CompanyDevice.read(app, account.userId, org) }?.dirty == true) of(app, account.userId, account.organizationId, account.displayName) else null
+                // A network that never answers must not hold the person here.
+                if (store != null) withTimeoutOrNull(SAVE_WAIT) { store.flush() }
+                stores.values.toList().forEach { it.settle() }
+            }
+            return withContext(Dispatchers.IO) { !CompanyDevice.hasUnsaved(app) }
+        }
+
+        /** Sign-out: the last changes are saved, then the copies on this phone go and nothing still running can write one again. */
         suspend fun signOut(context: Context) {
-            withContext(Dispatchers.Main) { stores.values.forEach { it.close() }; stores.clear() }
+            runCatching { saveBeforeLeaving(context) }
+            withContext(Dispatchers.Main) {
+                val all = stores.values.toList()
+                stores.clear()
+                all.forEach { it.close() }
+                all.forEach { it.settle() }
+            }
             withContext(Dispatchers.IO) { runCatching { CompanyDevice.clear(context) } }
         }
     }

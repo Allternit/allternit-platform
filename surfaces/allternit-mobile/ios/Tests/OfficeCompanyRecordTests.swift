@@ -78,6 +78,26 @@ final class OfficeCompanyRecordTests: XCTestCase {
         XCTAssertEqual(cache.read(scope)?.rev, "theirs")
     }
 
+    /// Changes left from an earlier launch are saved at sign-out without opening Office; when they can't be, sign-out is told.
+    @MainActor
+    func testSignOutSavesWhatAnEarlierLaunchLeft() async throws {
+        let cache = CompanyCache(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { cache.clear() }
+        cache.write(CompanyKept(id: nil, rev: nil, dirty: true, company: .make([("name", .string("Bakery"))])), scope: scope)
+
+        AccountProjectsStubProtocol.handler = { _ in (500, "{}") }
+        let failed = await CompanyStore(account: account(), cache: cache).flush(scope)
+        XCTAssertFalse(failed)
+        XCTAssertTrue(cache.hasUnsaved, "The changes stay on the phone")
+
+        AccountProjectsStubProtocol.handler = { request in
+            request.httpMethod == "GET" ? (200, #"{"projects":[]}"#) : (200, #"{"project":{"id":"p1","kind":"bot","title":"x"}}"#)
+        }
+        let saved = await CompanyStore(account: account(), cache: cache).flush(scope)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(cache.read(scope)?.id, "p1")
+    }
+
     /// An unreachable account must never look like an account with no company.
     @MainActor
     func testUnreachableAccountOpensNothingNew() async throws {

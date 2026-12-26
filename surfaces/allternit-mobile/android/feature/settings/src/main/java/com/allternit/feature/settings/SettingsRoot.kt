@@ -359,6 +359,21 @@ private fun RootList(host: SettingsHost, push: (String) -> Unit) {
     var reduceMotion by remember { mutableStateOf(SettingsPrefs.reduceMotion(context)) }
     var inApp by remember { mutableStateOf(SettingsPrefs.openLinksInApp(context)) }
     var signOutError by remember { mutableStateOf<String?>(null) }
+    var signingOut by remember { mutableStateOf(false) }
+    var unsaved by remember { mutableStateOf(false) }
+    fun logOut(evenUnsaved: Boolean) {
+        if (signingOut) return
+        signingOut = true
+        signOutError = null
+        scope.launch {
+            try {
+                if (!evenUnsaved && !AllternitAuth.saveBeforeLeaving()) { unsaved = true; return@launch }
+                // Success flips AllternitAuth.state, and MainActivity shows sign-in.
+                signOutError = AllternitAuth.signOut().error
+            } finally { signingOut = false }
+        }
+    }
+    if (unsaved) com.allternit.core.design.UnsavedCompanyDialog(onStay = { unsaved = false }, onLeave = { unsaved = false; logOut(evenUnsaved = true) })
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val account = host.account
@@ -431,13 +446,7 @@ private fun RootList(host: SettingsHost, push: (String) -> Unit) {
         }
         if (account != null) {
             SCard(Modifier.padding(top = 22.dp)) {
-                SRow("Log out", "settingsSignOut", icon = DesignR.drawable.ph_sign_out, destructive = true, chevron = false, onClick = {
-                    scope.launch {
-                        val result = AllternitAuth.signOut()
-                        // Success flips AllternitAuth.state, and MainActivity shows sign-in.
-                        signOutError = result.error
-                    }
-                })
+                SRow("Log out", "settingsSignOut", icon = DesignR.drawable.ph_sign_out, destructive = true, chevron = false, onClick = { logOut(evenUnsaved = false) })
             }
             if (signOutError != null) SError("Couldn't log out. $signOutError")
         } else {

@@ -126,7 +126,8 @@ class MainActivity : ComponentActivity() {
         com.allternit.feature.settings.SettingsPersonData.start(applicationContext)
         // Product activity: flush the queue while the leaving account's token still works, then clear it.
         AllternitAuth.addSignOutHook { com.allternit.core.api.ActivityClient.detach() }
-        // The Office's company copy on this phone goes with the account.
+        // The Office's company: its last changes are saved while the token still works, then its copy on this phone goes with the account.
+        AllternitAuth.addSaveBeforeLeaving { com.allternit.feature.office.OfficeFeature.saveBeforeLeaving(applicationContext) }
         AllternitAuth.addSignOutHook { com.allternit.feature.office.OfficeFeature.signOut(applicationContext) }
         AllternitAuth.addSignOutHook {
             com.allternit.feature.delivery.DeliverySender.signOut(applicationContext)

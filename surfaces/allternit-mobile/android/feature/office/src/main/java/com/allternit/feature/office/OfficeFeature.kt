@@ -35,6 +35,9 @@ object OfficeFeature {
     val company: @Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
         { store, onBack, kit -> CompanyScreen(store, kit, onBack) }
 
+    /** Saves the company's last changes; false when some could not be saved. */
+    suspend fun saveBeforeLeaving(context: Context): Boolean = CompanyStore.saveBeforeLeaving(context.applicationContext)
+
     /** Sign-out: the company copies on this phone go. */
     suspend fun signOut(context: Context) = CompanyStore.signOut(context.applicationContext)
 }

@@ -525,3 +525,18 @@ struct CompanyBotRow: View {
         return work.statusLine.flatMap { $0.isEmpty ? nil : $0 } ?? work.displayTitle
     }
 }
+
+extension View {
+    /// Asked before a sign-out that would delete company changes the account
+    /// does not have. `leave` is what to do when the person agrees.
+    func unsavedCompanyAlert(_ leave: Binding<(@MainActor () -> Void)?>) -> some View {
+        alert("Some changes aren’t saved",
+              isPresented: Binding(get: { leave.wrappedValue != nil }, set: { if !$0 { leave.wrappedValue = nil } }),
+              presenting: leave.wrappedValue) { go in
+            Button("Log out anyway", role: .destructive) { go() }
+            Button("Stay logged in", role: .cancel) {}
+        } message: { _ in
+            Text("Your company in Office has changes that could not be saved to your account. Logging out deletes them from this phone.")
+        }
+    }
+}

@@ -47,6 +47,8 @@ struct SettingsView: View {
     @State private var searching = false
     @State private var searchQuery = ""
     @State private var signOutError: String? = nil
+    /// Set while the person is asked about company changes that did not save.
+    @State private var leaveUnsaved: (@MainActor () -> Void)? = nil
     /// Live status line for the System status row; nil until fetched or on failure.
     @State private var systemStatus: SystemStatusLevel? = nil
     /// Accounts card: the person's Clerk organizations and which is active.
@@ -131,6 +133,7 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $isNBProbePresented) { NBProbeView() }
             .sheet(isPresented: $isCustomizePresented) { CustomizeSheet() }
             .sheet(isPresented: $isConnectorsPresented) { ConnectorsListView() }
+            .unsavedCompanyAlert($leaveUnsaved)
             .task {
                 PreferencesStore.shared.fetchIfNeeded()
                 await meetings.refreshFlag()
@@ -666,7 +669,7 @@ struct SettingsView: View {
     /// Person switch (`AccountSwitch.switchPerson`). Success leaves for the
     /// sign-in screen; a refused sign-out keeps this account and shows one
     /// calm line.
-    private func switchPerson(key: String, email: String?) {
+    private func switchPerson(key: String, email: String?, evenUnsaved: Bool = false) {
         guard leaving == nil, switchingTo == nil else { return }
         Haptics.selection()
         leaveFailed = false
@@ -677,6 +680,11 @@ struct SettingsView: View {
         #endif
         leaving = key
         Task {
+            if !evenUnsaved, !(await CompanyStore.shared.flush()) {
+                leaving = nil
+                leaveUnsaved = { switchPerson(key: key, email: email, evenUnsaved: true) }
+                return
+            }
             do {
                 try await AccountSwitch.switchPerson(email: email, authManager: authManager)
                 leaving = nil
@@ -918,21 +926,27 @@ struct SettingsView: View {
 
     // MARK: - Log out
 
+    private func logOut(evenUnsaved: Bool = false) {
+        Task {
+            if !evenUnsaved, !(await CompanyStore.shared.flush()) {
+                leaveUnsaved = { logOut(evenUnsaved: true) }
+                return
+            }
+            do {
+                try await authManager.signOut()
+                AccountPlanStore.shared.reset()
+                dismiss()
+            } catch {
+                signOutError = FriendlyErrorMessage.from(error.localizedDescription)
+            }
+        }
+    }
+
     /// `.phone-signout`: a 50pt filled pill; Sign in when signed out.
     private var signOutButton: some View {
         VStack(spacing: 8) {
             if authManager.isSignedIn {
-                Button(action: {
-                    Task {
-                        do {
-                            try await authManager.signOut()
-                            AccountPlanStore.shared.reset()
-                            dismiss()
-                        } catch {
-                            signOutError = FriendlyErrorMessage.from(error.localizedDescription)
-                        }
-                    }
-                }) {
+                Button(action: { logOut() }) {
                     HStack(spacing: 10) {
                         Image(systemName: "rectangle.portrait.and.arrow.right")
                             .font(.system(size: 18))

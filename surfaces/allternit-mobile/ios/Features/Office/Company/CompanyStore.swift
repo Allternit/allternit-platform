@@ -133,12 +133,23 @@ final class CompanyStore: ObservableObject {
     }
     func dismissTrouble() { trouble = nil }
 
-    /// Saves what is still unsaved, before the account goes away.
-    func flush() async {
-        guard kept?.dirty == true else { return }
-        timer?.cancel()
-        timer = nil
-        await push()
+    /// Saves what is still unsaved, before the account goes away, also changes
+    /// left from an earlier launch. False when a copy on this phone still has
+    /// changes the account does not: signing out then deletes them.
+    @discardableResult
+    func flush() async -> Bool {
+        if SampleWorkspace.isEnabled { return true }
+        return await flush(Self.currentScope())
+    }
+
+    func flush(_ current: CompanyScope?) async -> Bool {
+        if scope == nil, let current, let mine = cache.read(current), mine.dirty { (scope, kept) = (current, mine) }
+        if kept?.dirty == true {
+            timer?.cancel()
+            timer = nil
+            await push()
+        }
+        return kept?.dirty != true && !cache.hasUnsaved
     }
 
     /// Forgets the open company. `clearDisk`: every copy on this phone too (sign-out, another person).

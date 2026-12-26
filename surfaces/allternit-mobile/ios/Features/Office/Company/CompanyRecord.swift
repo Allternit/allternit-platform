@@ -157,6 +157,15 @@ struct CompanyCache: Sendable {
         try? Data(tree.serialized.utf8).write(to: file(scope), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    /// Whether any copy here still has changes the account does not.
+    var hasUnsaved: Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.contains { file in
+            guard let data = try? Data(contentsOf: file), let tree = try? CompanyJSON(parsing: data) else { return false }
+            return tree["dirty"]?.flag == true
+        }
+    }
+
     /// Every account's copy, at sign-out and when another person signs in.
     func clear() { try? FileManager.default.removeItem(at: folder) }
 
