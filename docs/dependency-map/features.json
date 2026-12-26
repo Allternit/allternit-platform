@@ -2001,6 +2001,7 @@
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/artifacts",
         "allternit/cmd/allternit-cloud-api/src/routes/artifacts_*",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifact_data_access.rs",
         "allternit-ai/src/app-host",
         "allternit-ai/fabric-session-pwa-functions/_site-headers.js",
         "allternit-ai/src/lib/ai/mcp/sandbox-proxy.ts",
@@ -2014,6 +2015,10 @@
         "allternit/cmd/allternit-api/src/answer_pages.rs"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Who can reach this (server, Eoj's saved-clips plan section 3.6): GET /api/v2/artifacts/:id/data-access gives the owner counts, field names and rules for shared storage, personal storage, form answers and the site, never values. PUT .../data-access/shared_data {action read|write, audience invited|owner} tightens shared storage or sets it back; the owner must be signed in in person. App data can't be opened to the internet. Migration 210 (artifact_data_rules), no row = invited. The page runtime and the MCP edge storage tools both enforce it with 403 data_owner_only."
+        },
         {
           "on": "2026-12-15",
           "note": "Account apps resolve the private page identity before install checks and load through the isolated sandbox. Navigation pins follow published versions unless the installation is version locked. Paired compute is for execution, independent of page hosting."
