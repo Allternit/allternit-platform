@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.allternit.core.design.EmptyArtKind
-import com.allternit.core.design.InlineEmpty
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryFilterMenu
@@ -88,7 +87,7 @@ internal fun BrainPage(ctx: CompanyContext) {
             }
         }
         item("add") { CompanyButton("Add something it should know", "companyThingAdd") { adding = true } }
-        if (shown.isEmpty()) item("none") { InlineEmpty(if (things.isEmpty()) "Nothing here yet. Add a document or write something it should know." else "Nothing matches.", art = EmptyArtKind.Memory) }
+        if (shown.isEmpty()) item("none") { if (things.isEmpty()) CompanyEmpty(ctx, "Your company brain is empty", "It learns from the files you add, and your bots use what it knows.", EmptyArtKind.Memory) else CompanyText("Nothing matches.", quiet = true) }
         shown.forEach { t -> item("t-${t.id}") { CompanyLine(t.name, listOfNotNull(t.type, t.facts.firstOrNull()?.text).joinToString(". "), "companyThing", onClick = { ctx.go("thing", t.id) }) { CompanyIcon(DesignR.drawable.ph_brain) } } }
         item("more") {
             CompanyTitle("More")
@@ -272,7 +271,7 @@ internal fun DocumentsPage(ctx: CompanyContext) {
     val shown = docs.filter { q.isEmpty() || "${it.name} ${it.text}".contains(q, true) }
     CompanyList("companyDocuments") {
         item("add") { CompanyButton(if (ctx.store.reading) "Reading your files" else "Add files", "companyDocAdd", main = true, busy = ctx.store.reading) { pick() } }
-        if (docs.isEmpty()) item("none") { InlineEmpty("No documents yet. Add a price list, a handbook or your policies, and your teams can use what they say.", art = EmptyArtKind.Sheets) }
+        if (docs.isEmpty()) item("none") { CompanyEmpty(ctx, "Add your first files", "Price lists, rules, how you do things.", EmptyArtKind.Sheets) }
         else item("q") { LibrarySearchField(query, "Search documents", "companyDocSearch", Modifier.padding(top = 10.dp)) { query = it } }
         if (docs.isNotEmpty() && shown.isEmpty()) item("miss") { CompanyText("Nothing matches.", quiet = true) }
         shown.forEach { d -> item("d-${d.id}") { CompanyLine(d.name, "${d.state}. ${if (d.factCount > 0) many(d.factCount, "fact") else "No facts saved yet"}", "companyDoc", onClick = { ctx.go("document", d.id) }) { CompanyIcon(DesignR.drawable.ph_file_text) } } }

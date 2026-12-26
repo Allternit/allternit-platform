@@ -214,7 +214,7 @@ class BotsHost(
     val openSettingsPage: (String) -> Unit = {},
     /** The bot Memory page's and Reflect's "Add a computer" (no running computer): opens Computers. Null hides the action. */
     val openComputers: (() -> Unit)? = null,
-    /** "Your company" in the Office floor's menu, from :feature:office like [officeFloor]. Null hides the entry. */
+    /** The company pages Office opens on, from :feature:office like [officeFloor]. With the 3D floor on, "Your company" in its menu; null hides the entry. */
     val officeCompany: (@Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit)? = null,
 )
 
@@ -1287,7 +1287,13 @@ private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeS
         is BotRoute.BotHome -> withBot(route.botId) { BotHomeTabsScreen(it, route.tab, host, store, nav) }
         is BotRoute.Group -> GroupRoomScreen(route.groupId, host, store, nav)
         BotRoute.Groups -> GroupsListScreen(store, nav)
-        BotRoute.Office -> host.officeFloor?.let { floor ->
+        // Without the 3D floor, Office is the company pages, which draw their own header.
+        BotRoute.Office -> if (host.officeCompany != null && !com.allternit.core.api.FeatureFlags.isOn(androidx.compose.ui.platform.LocalContext.current, com.allternit.core.api.FeatureFlags.OFFICE_FLOOR)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeCompanyScreen")) {
+                val kit = remember(host, store, nav) { BotsOfficeKit(host, store, nav) }
+                host.officeCompany.invoke(store, nav::back, kit)
+            }
+        } else host.officeFloor?.let { floor ->
             Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeFloorScreen")) {
                 LibraryHeader(title = "Office", onBack = nav::back, backTag = "botsBack")
                 Box(Modifier.weight(1f).fillMaxWidth()) {

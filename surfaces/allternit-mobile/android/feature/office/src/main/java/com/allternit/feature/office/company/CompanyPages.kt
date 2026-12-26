@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.allternit.core.design.EmptyArtKind
-import com.allternit.core.design.InlineEmpty
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryIconButton
@@ -77,7 +76,7 @@ internal fun TodayPage(ctx: CompanyContext) {
     val asked = ctx.needs.items.map { it.botId }.toSet()
     val review = ctx.bots.threads.filter { !it.incognito && it.waitingOnYou && it.botId !in asked && ctx.bots.bot(it.botId) != null }
     CompanyList("companyToday") {
-        if (ctx.needs.items.isEmpty() && review.isEmpty()) item { InlineEmpty("Nothing needs you right now.", art = EmptyArtKind.Bell) }
+        if (ctx.needs.items.isEmpty() && review.isEmpty()) item { CompanyEmpty(ctx, "Nothing needs you right now", "When a bot has a question, it shows here.", EmptyArtKind.Bell) }
         item("cards") { NeedCards(ctx) }
         if (review.isNotEmpty()) item("t") { CompanyTitle("Waiting for you") }
         review.forEach { t -> item("t-${t.id}") { JobLine(ctx, t) } }
@@ -105,8 +104,7 @@ internal fun MapPage(ctx: CompanyContext) {
         item("q") { LibrarySearchField(query, "Search the map", "companyMapSearch") { query = it } }
         item("you") { CompanyLine("You, ${you?.title ?: "Owner"}", if (mine > 0) "$mine ${if (mine == 1) "question needs" else "questions need"} you" else "Nothing needs you", "companyMapYou", onClick = { ctx.go("today") }) { HolderFace(ctx, you?.holder) } }
         if (ctx.teams.isEmpty()) item("none") {
-            InlineEmpty("No teams yet. Create your company in Set up and they show up here.", art = EmptyArtKind.People)
-            CompanyButton("Open Set up", "companyMapSetup") { ctx.go("setup") }
+            CompanyEmpty(ctx, "No teams yet", "Your teams and their bots show up here.", EmptyArtKind.People)
         }
         if (ctx.bots.groups.isNotEmpty() && q.isEmpty()) {
             item("rooms") { CompanyTitle("Rooms", "Where bots settle things") }
@@ -143,7 +141,7 @@ internal fun RoomsPage(ctx: CompanyContext) {
     CompanyList("companyRooms") {
         item("new") { CompanyButton("New room", "companyRoomNew", main = true, enabled = ctx.bots.bots.size >= 2) { making = true } }
         if (ctx.bots.bots.size < 2) item("two") { CompanyText("You need two bots for a room. Add a team first.", quiet = true) }
-        if (ctx.bots.groups.isEmpty()) item("none") { InlineEmpty("No rooms yet. Put two or more bots in one to work something out.", art = EmptyArtKind.People) }
+        if (ctx.bots.groups.isEmpty()) item("none") { CompanyEmpty(ctx, "No rooms yet", "Put two or more bots in a room to work something out.", EmptyArtKind.People) }
         ctx.bots.groups.forEach { g ->
             item("g-${g.id}") { CompanyLine(g.name, g.lastLine?.takeIf { it.isNotBlank() } ?: "Nothing said yet. ${g.memberNames.joinToString(", ")}", "companyRoom", onClick = { ctx.kit.openGroup(g.id) }) { CompanyIcon(DesignR.drawable.ph_chats_circle) } }
         }
@@ -162,7 +160,7 @@ internal fun ComputersPage(ctx: CompanyContext) {
     }
     CompanyList("companyComputers") {
         item("bots") { CompanyTitle("Bots at work", "Open one to see its computer and what it is doing.") }
-        if (ctx.bots.bots.isEmpty()) item("none") { InlineEmpty("No bots yet. Make a team’s bots in People and teams.", art = EmptyArtKind.People) }
+        if (ctx.bots.bots.isEmpty()) item("none") { CompanyEmpty(ctx, "No bots yet", "Each bot shows here while it works.", EmptyArtKind.People) }
         ctx.bots.bots.sortedBy { ctx.stateOf(it).ordinal }.forEach { b -> item("b-${b.id}") { BotLine(ctx, b) { ctx.kit.openComputer(b.id) } } }
         item("computers") { CompanyTitle("Computers") }
         computerRows(list, wrong) { round++ }
@@ -201,7 +199,7 @@ internal fun RenewalsPage(ctx: CompanyContext) {
         }
         if (all.isNotEmpty()) item("sum") { CompanyText("${money(shown.sumOf { it.first.amount })} this month. ${money(next)} over the next 12 months.", quiet = true) }
         item("add") { CompanyButton("Add a renewal", "companyRenewalAdd", main = true) { adding = true } }
-        if (all.isEmpty()) item("none") { InlineEmpty("Nothing renews yet. Add the tools, rent and insurance you pay for, and see what is due each month.", art = EmptyArtKind.Calendar) }
+        if (all.isEmpty()) item("none") { CompanyEmpty(ctx, "Nothing here yet", "Add what you pay for and see what is due each month.", EmptyArtKind.Calendar) }
         else if (shown.isEmpty()) item("free") { CompanyText("Nothing renews this month.", quiet = true) }
         shown.forEach { (r, on) ->
             item("r-${r.id}") {

@@ -11,6 +11,7 @@ struct CompanyBrainView: View {
     @State private var reply: Reply?
     @State private var bad: String?
     @State private var isAdding = false
+    @EnvironmentObject private var navigator: BotNavigator
 
     private enum Reply { case none, found(String, [String]) }
 
@@ -29,7 +30,11 @@ struct CompanyBrainView: View {
                     }
                 }
             }
-            if things.isEmpty { CompanyNote("Nothing by that name.").companyRow() }
+            if things.isEmpty, !query.isEmpty { CompanyNote("Nothing by that name.").companyRow() }
+            if query.isEmpty, store.docs.isEmpty, brain.things.count <= 1 {
+                CompanyEmpty(art: .memory, title: "Your company brain is empty", message: "It learns from the files you add, and your bots use what it knows.",
+                             actionTitle: "Add files", action: { navigator.open(.company(.documents)) })
+            }
             if query.isEmpty {
                 Section { CompanyLink(to: .company(.ontology), title: "Types and relationships", detail: "The words every bot uses") { CompanyIcon(name: "point.3.connected.trianglepath.dotted") } }
             }
@@ -224,9 +229,8 @@ struct CompanyDocumentsView: View {
         List {
             if store.reading { HStack(spacing: 10) { ProgressView(); Text("Reading your files") }.companyRow() }
             if store.docs.isEmpty, !store.reading {
-                FriendlyStateView(style: .empty, icon: "doc.text", title: "Add your first files", message: "Price lists, rules, how you do things.",
-                                  actionTitle: "Add files", action: { isPicking = true })
-                    .listRowBackground(Color.clear)
+                CompanyEmpty(art: .sheets, title: "Add your first files", message: "Price lists, rules, how you do things.",
+                             actionTitle: "Add files", action: { isPicking = true })
             }
             Section {
                 ForEach(docs) { doc in
