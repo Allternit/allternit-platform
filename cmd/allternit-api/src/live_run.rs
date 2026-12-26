@@ -360,6 +360,43 @@ pub struct Usage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanAskApp {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanAskPhase {
+    Asked,
+    /// The app was brought to the person's screen.
+    Here,
+}
+
+/// An agent waits for the person to do a step in one app (`request_human`,
+/// `computer_v2`). Not an approval: it is answered with the `human` command
+/// and leaves `state` and `needsYou` alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanAsk {
+    pub id: String,
+    pub actor_id: String,
+    pub computer_id: String,
+    /// None = the app isn't known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<HumanAskApp>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub phase: HumanAskPhase,
+    pub can_bring: bool,
+    pub picture: bool,
+    pub timeout_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunError {
     /// snake_case code.
     pub code: String,
@@ -384,6 +421,8 @@ pub struct LiveRun {
     pub actors: Vec<Actor>,
     pub display: Display,
     pub needs_you: Vec<NeedsYou>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub human_asks: Vec<HumanAsk>,
     pub results: Vec<LiveResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -406,15 +445,16 @@ impl LiveRun {
     }
 
     /// What cloud-api relays to a phone Live Activity: counts, state and the
-    /// first needs-you title. No transcript, task text, screen or results.
+    /// first needs-you title (human asks included). No transcript, task text,
+    /// screen or results.
     pub fn relay(&self) -> LiveRunRelay {
         LiveRunRelay {
             v: LIVE_RUN_V,
             run_id: self.run_id.clone(),
             state: self.state,
             actor_count: self.actors.len().min(u8::MAX as usize) as u8,
-            needs_you_count: self.needs_you.len() as u32,
-            needs_you_title: self.needs_you.first().map(|n| n.title.clone()),
+            needs_you_count: (self.needs_you.len() + self.human_asks.len()) as u32,
+            needs_you_title: self.needs_you.first().map(|n| &n.title).or(self.human_asks.first().map(|a| &a.title)).cloned(),
             updated_at: self.updated_at.clone(),
         }
     }
@@ -509,6 +549,23 @@ pub struct ResultActionCommand {
     pub action: ResultAction,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanAskAction {
+    BringHere,
+    Done,
+    Stop,
+}
+
+/// Answer a [`HumanAsk`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanCommand {
+    pub run_id: String,
+    pub ask_id: String,
+    pub action: HumanAskAction,
+}
+
 /// One command body, tagged by `command`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -519,6 +576,7 @@ pub enum LiveRunCommand {
     SetDisplay(SetDisplayCommand),
     Answer(AnswerCommand),
     ResultAction(ResultActionCommand),
+    Human(HumanCommand),
 }
 
 // ── aggregator (step 2) ──────────────────────────────────────────────────────
@@ -591,6 +649,8 @@ struct Entry {
     had_text: bool,
     /// The driver refused `own_screen` on this computer: local actors stay here.
     own_blocked: Option<RunError>,
+    /// Apps to move to the agents' screen once no ask needs them (see [`own_due`]).
+    own_later: Vec<String>,
     /// `launch` calls in flight: an agent row that appears meanwhile joins here.
     launching: usize,
     /// needs-you id → countdown token (see [`PAUSE_SECS`]).
@@ -719,6 +779,7 @@ impl Entry {
                 actors: Vec::new(),
                 display: Display { mode: DisplayMode::Here, own_target: None, preview_available: false, own_unavailable: None },
                 needs_you: Vec::new(),
+                human_asks: Vec::new(),
                 results: Vec::new(),
                 summary: None,
                 settings: settings.unwrap_or_default(),
@@ -732,6 +793,7 @@ impl Entry {
             expects: HashSet::new(),
             had_text,
             own_blocked: None,
+            own_later: Vec::new(),
             launching: 0,
             pauses: HashMap::new(),
             forms: HashMap::new(),
@@ -745,7 +807,7 @@ impl Entry {
     /// Recompute actor status and display, the run's display and state.
     fn rebuild(&mut self, on_mac: bool) {
         let terminal = self.run.state.is_terminal();
-        let waiting: HashSet<String> = self.run.needs_you.iter().map(|n| n.actor_id.clone()).collect();
+        let waiting: HashSet<String> = self.run.needs_you.iter().map(|n| n.actor_id.clone()).chain(self.run.human_asks.iter().map(|a| a.actor_id.clone())).collect();
         for s in self.slots.iter_mut() {
             let mut st = lanes_status(&s.lanes);
             if st == ActorStatus::Working && waiting.contains(&s.actor.actor_id) {
@@ -798,6 +860,7 @@ impl Entry {
         }
         if self.run.state.is_terminal() {
             self.run.needs_you.clear();
+            self.run.human_asks.clear();
             self.pauses.clear();
             self.ended.get_or_insert_with(Instant::now);
         }
@@ -1155,6 +1218,72 @@ fn ask_actor(e: &Entry, rid: Option<&str>) -> String {
         .unwrap_or_else(|| "agent".into())
 }
 
+/// Every `request_human` ask on show (`computer_v2::open_asks`), put on the
+/// run its agent belongs to. The whole list replaces what the runs carried,
+/// so an answered, stopped or timed-out ask leaves on its own.
+fn on_human_asks(mut asks: Vec<crate::computer_v2::OpenAsk>) -> Vec<Emit> {
+    asks.sort_by(|a, b| (&a.timeout_at, &a.ask_id).cmp(&(&b.timeout_at, &b.ask_id)));
+    let mut map = runs();
+    let mut by_run: HashMap<String, Vec<HumanAsk>> = HashMap::new();
+    for a in asks {
+        let Some(k) = pick_run(&map, &a.owner, Some(&a.run_id), None) else { continue };
+        let Some(e) = map.get(&k) else { continue };
+        let actor_id = ask_actor(e, Some(&a.run_id));
+        let who = match &a.app {
+            Some((name, _)) => clip(name, 60),
+            None => e.slots.iter().find(|s| s.actor.actor_id == actor_id).map(|s| s.actor.name.clone()).unwrap_or_else(|| "Your agent".into()),
+        };
+        by_run.entry(k).or_default().push(HumanAsk {
+            id: a.ask_id,
+            actor_id,
+            computer_id: clip(&a.computer_id, ID_MAX),
+            app: a.app.map(|(name, bundle_id)| HumanAskApp { name: clip(&name, 60), bundle_id }),
+            title: clip(&format!("{who} needs you"), TITLE_MAX),
+            detail: clip_opt(Some(&a.reason), TEXT_MAX),
+            phase: if a.here { HumanAskPhase::Here } else { HumanAskPhase::Asked },
+            can_bring: a.can_bring,
+            picture: a.picture,
+            timeout_at: a.timeout_at,
+        });
+    }
+    let mut out = Vec::new();
+    for (k, e) in map.iter_mut().filter(|(_, e)| !e.run.state.is_terminal()) {
+        let now = by_run.remove(k).unwrap_or_default();
+        if e.run.human_asks != now {
+            e.run.human_asks = now;
+            out.extend(e.commit());
+        }
+    }
+    out
+}
+
+/// The app the local actor driving `aci_run_id` last worked in: which app an
+/// ask with no app of its own is about (`computer_v2::pick_app`).
+pub(crate) fn actor_app(owner: &str, aci_run_id: &str) -> Option<String> {
+    runs()
+        .values()
+        .filter(|e| e.owner == owner && !e.run.state.is_terminal())
+        .flat_map(|e| e.slots.iter())
+        .find(|s| !s.cloud && s.lanes.contains_key(aci_run_id))
+        .and_then(|s| s.app.clone())
+}
+
+/// Apps `set_display` left with the person because an ask was about them, now
+/// that it is closed.
+fn own_due() -> Vec<String> {
+    let mut due = Vec::new();
+    for e in runs().values_mut().filter(|e| !e.own_later.is_empty()) {
+        let later = std::mem::take(&mut e.own_later);
+        if e.run.state.is_terminal() {
+            continue;
+        }
+        let (asked, free): (Vec<String>, Vec<String>) = later.into_iter().partition(|a| crate::computer_v2::app_has_ask(a));
+        e.own_later = asked;
+        due.extend(free);
+    }
+    due
+}
+
 /// The owner's open kernel approvals (`authority::approvals::pending_requests`
 /// rows). Each joins the run whose actor lane or thread raised it (`runId`);
 /// one that matches no run stays off every run. A kernel ask that left the
@@ -1389,6 +1518,7 @@ pub fn spawn(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receive
                             _ => continue,
                         }
                     }
+                    Ok((_, ev)) if ev["type"].as_str().is_some_and(|t| t.starts_with("computer.human_")) => on_human_asks(crate::computer_v2::open_asks()),
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },
@@ -1400,6 +1530,15 @@ pub fn spawn(state: Arc<AppState>, mut shutdown: tokio::sync::broadcast::Receive
                 _ = tick.tick() => {
                     let mut out = sweep(&state);
                     out.extend(kernel_poll(&state).await);
+                    out.extend(on_human_asks(crate::computer_v2::open_asks()));
+                    let due = own_due();
+                    if !due.is_empty() {
+                        tokio::spawn(async move {
+                            if let Err(e) = crate::computer_v2::driver_op("own_screen", &json!({ "mode": "own", "apps": due })).await {
+                                tracing::warn!(error = %e.message, "live run: an app stayed on the person's screen after an ask");
+                            }
+                        });
+                    }
                     out
                 }
             };
@@ -1665,6 +1804,7 @@ async fn command_h(
         LiveRunCommand::SetDisplay(c) => c.run_id.clone(),
         LiveRunCommand::Answer(c) => c.run_id.clone(),
         LiveRunCommand::ResultAction(c) => c.run_id.clone(),
+        LiveRunCommand::Human(c) => c.run_id.clone(),
     };
     if named != run_id {
         return fail(StatusCode::BAD_REQUEST, "run_id_mismatch", "The command's runId doesn't match the path.");
@@ -1675,7 +1815,42 @@ async fn command_h(
         LiveRunCommand::SetDisplay(c) => set_display(&state, &user, c).await,
         LiveRunCommand::Answer(c) => answer(&state, &user, credential, &headers, c).await,
         LiveRunCommand::ResultAction(c) => result_action(&state, &user, credential, &headers, c).await,
+        LiveRunCommand::Human(c) => human(&state, &user, credential.is_some(), &headers, c).await,
         LiveRunCommand::Start(_) => fail(StatusCode::BAD_REQUEST, "use_start_route", "Start a run with POST /api/v1/live/runs."),
+    }
+}
+
+/// Answer a [`HumanAsk`]: the same checks and code as
+/// `POST /computers/:id/human-window` (`computer_v2::person_answers`).
+async fn human(state: &Arc<AppState>, user: &AuthUser, machine: bool, headers: &HeaderMap, c: HumanCommand) -> Response {
+    use crate::computer_v2::{open_asks, person_answers, HumanAction, HumanError};
+    let computer_id = {
+        let mut map = runs();
+        let e = match open_run(&mut map, user, &c.run_id) {
+            Ok(e) => e,
+            Err(r) => return r,
+        };
+        match e.run.human_asks.iter().find(|a| a.id == c.ask_id) {
+            Some(a) => a.computer_id.clone(),
+            None if e.run.human_asks.is_empty() => return HumanError::NoOpenAsk.into_response(),
+            None => return HumanError::AskChanged.into_response(),
+        }
+    };
+    let computer = match crate::computer_toolset::resolve_computer(state, user, &computer_id, headers).await {
+        Ok(found) => found,
+        Err((status, message)) => return fail(status, "computer_unavailable", &message),
+    };
+    let action = match c.action {
+        HumanAskAction::BringHere => HumanAction::Bring,
+        HumanAskAction::Done => HumanAction::Done,
+        HumanAskAction::Stop => HumanAction::Stop,
+    };
+    let answered = person_answers(state, user, machine, headers, &computer, &c.ask_id, action).await;
+    // Also after a refusal: a failed bring changes what the ask offers.
+    send(state, on_human_asks(open_asks()));
+    match answered {
+        Ok(_) => current(&c.run_id),
+        Err(e) => e.into_response(),
     }
 }
 
@@ -1786,7 +1961,8 @@ async fn stop(state: &Arc<AppState>, user: &AuthUser, machine: bool, headers: &H
 /// On a Mac with local actors it also calls the driver's `own_screen` (safe to
 /// repeat; the Desktop calls it too). The driver fails closed: when it answers
 /// `mode: here` with a `reason` (or isn't running), the actors stay here and
-/// the reason goes on `display.ownUnavailable`.
+/// the reason goes on `display.ownUnavailable`. An app the person is asked to
+/// use never leaves them: it follows once that ask closes ([`own_due`]).
 async fn set_display(state: &Arc<AppState>, user: &AuthUser, c: SetDisplayCommand) -> Response {
     let (emit, call) = {
         let mut map = runs();
@@ -1808,6 +1984,13 @@ async fn set_display(state: &Arc<AppState>, user: &AuthUser, c: SetDisplayComman
             }
         }
         let local = touched.iter().any(|s| !s.cloud) || touched.is_empty();
+        // This choice replaces what waited for the same apps.
+        e.own_later.retain(|a| c.actor_id.is_some() && !apps.contains(a));
+        if ON_MAC && c.mode == DisplayPlace::Own {
+            let (asked, free): (Vec<String>, Vec<String>) = apps.into_iter().partition(|a| crate::computer_v2::app_has_ask(a));
+            e.own_later.extend(asked);
+            apps = free;
+        }
         match &c.actor_id {
             Some(a) => {
                 if let Some(s) = e.slots.iter_mut().find(|s| &s.actor.actor_id == a) {
@@ -2073,6 +2256,11 @@ mod tests {
         let needs: LiveRun = round_trip(example!("valid-needs-you.json"));
         assert_eq!(needs.needs_you[0].approval_ref.kind, ApprovalKind::Computer);
 
+        let human: LiveRun = round_trip(example!("valid-human-ask.json"));
+        assert_eq!((human.human_asks[0].phase, human.human_asks[0].can_bring), (HumanAskPhase::Asked, true));
+        assert_eq!(human.relay().needs_you_count, 1, "phones count it");
+        assert_eq!(human.relay().needs_you_title.as_deref(), Some("Safari needs you"));
+
         let done: LiveRun = round_trip(example!("valid-done-3-results.json"));
         assert_eq!(done.results.len(), 3);
         assert!(done.state.is_terminal());
@@ -2090,6 +2278,7 @@ mod tests {
             example!("valid-command-bring-here.json"),
             example!("valid-command-answer.json"),
             example!("valid-command-result-action.json"),
+            example!("valid-command-human.json"),
         ] {
             round_trip::<LiveRunCommand>(raw);
         }
@@ -2099,6 +2288,8 @@ mod tests {
     fn live_run_rejects_unknown_enum_values() {
         assert!(serde_json::from_str::<LiveRun>(example!("invalid-actor-unknown-display.json")).is_err());
         assert!(serde_json::from_str::<LiveRunCommand>(example!("invalid-command-answer-unknown-action.json")).is_err());
+        assert!(serde_json::from_str::<LiveRun>(example!("invalid-human-ask-unknown-phase.json")).is_err());
+        assert!(serde_json::from_str::<LiveRunCommand>(example!("invalid-command-human-unknown-action.json")).is_err());
     }
 
     #[test]

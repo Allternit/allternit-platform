@@ -1790,6 +1790,20 @@ async fn this_device_input_gate(
     })
 }
 
+/// A person's input into an ask's app (`computer_v2` human window) needs no
+/// lease, but never fights someone else who has control: the refusal to send
+/// while another person holds it.
+pub(crate) async fn held_by_another_person(state: &Arc<AppState>, user: &AuthUser, computer_id: &str) -> Option<Response> {
+    let (db, id) = (state.db.clone(), computer_id.to_string());
+    let current = tokio::task::spawn_blocking(move || {
+        db.connect().ok().and_then(|conn| lease::current(&conn, &id, chrono::Utc::now().timestamp()).ok().flatten())
+    })
+    .await
+    .ok()
+    .flatten();
+    current.filter(|l| l.holder.kind == HolderKind::User && l.holder.id != user.user_id).map(|l| held_response(&l))
+}
+
 /// The people who answer control asks on this computer and count as its
 /// owner for input (Control plan section 3, Q1): the owner of a personal
 /// computer, the person whose bot owns a bot desktop, and for an org

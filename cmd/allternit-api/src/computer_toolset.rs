@@ -2161,6 +2161,18 @@ pub fn descriptor_for(computer_id: &str, toolset: Toolset, member: &str, input: 
 // The executor.
 // ---------------------------------------------------------------------------
 
+const ONE_OFF_RUN: &str = "toolset-";
+
+/// The id a call gets when it names no run.
+fn one_off_run_id() -> String {
+    format!("{ONE_OFF_RUN}{}", uuid::Uuid::new_v4().simple())
+}
+
+/// Is this an id [`one_off_run_id`] made? No later call can name that run.
+pub(crate) fn is_one_off_run(run_id: &str) -> bool {
+    run_id.strip_prefix(ONE_OFF_RUN).is_some_and(|id| id.len() == 32 && uuid::Uuid::try_parse(id).is_ok())
+}
+
 /// Run one toolset call. Returns the HTTP status and the result body.
 /// One toolset call, its result masked by the authority kernel's redactor before it can reach a
 /// model (plan step 10): the account's vault secrets, every value the kernel attached (a
@@ -2227,6 +2239,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, req.run_id.as_deref(), Some(&computer.id)).await {
         return respond(StatusCode::CONFLICT, error_result(block.code(), block.message(), None));
     }
+    crate::computer_agents::note_call(&user.user_id, &req);
     let batch_key = req.turn_id.as_deref().map(|t| format!("{}:{}:{}", user.user_id, computer.id, t));
     let index = req.call_index.unwrap_or(0);
     if let Some(key) = &batch_key {
@@ -2319,7 +2332,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         Target::Browser { session_id, .. } => format!("browser:{session_id}"),
         _ => computer.id.clone(),
     };
-    let run_id = req.run_id.clone().unwrap_or_else(|| format!("toolset-{}", uuid::Uuid::new_v4().simple()));
+    let run_id = req.run_id.clone().unwrap_or_else(one_off_run_id);
     if let Some(prior) = crate::computer_block::clean_run_id(req.rerun_of.as_deref()) {
         crate::computer_block::remember_rerun_of(&run_id, &prior);
     }
@@ -2921,7 +2934,10 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/computers/:id/toolset/preflight", post(post_preflight))
         .route("/computers/:id/toolset/schema", get(get_toolset_schema))
         .route("/computers/:id/toolset/events", get(get_toolset_events))
-        .route("/computers/:id/human-done", post(post_human_done))
+        .route("/computers/:id/human-done", post(crate::computer_v2::post_human_done))
+        .route("/computers/:id/human-window", post(crate::computer_v2::post_human_window).get(crate::computer_v2::get_human_window))
+        .route("/computers/:id/human-window/picture", get(crate::computer_v2::get_human_picture))
+        .route("/computers/:id/human-window/input", post(crate::computer_v2::post_human_input))
         .route("/computers/:id/block-resolve", post(post_block_resolve))
         // Start an agent run on this computer (re-run on my Mac): aci_routes.
         .route("/computers/:id/runs", post(crate::aci_routes::start_computer_run))
@@ -3252,39 +3268,24 @@ async fn post_preflight(
     (status, Json(body)).into_response()
 }
 
-/// The person signals the human window is complete (CAPTCHA done, 2FA
-/// answered). Wakes the pending `request_human` call, if any; the agent
-/// session resumes on the same run.
-async fn post_human_done(
-    State(state): State<Arc<AppState>>,
-    Extension(user): Extension<AuthUser>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let computer = match resolve_computer(&state, &user, &id, &headers).await {
-        Ok(c) => c,
-        Err((status, message)) => return (status, Json(json!({ "error": "computer_unavailable", "message": message }))).into_response(),
-    };
-    let found = crate::computer_v2::human_gate_done(&computer.id);
-    Json(json!({ "ok": true, "window_open": found })).into_response()
-}
-
 /// Body of `POST /computers/:id/block-resolve`.
 #[derive(Debug, Deserialize)]
-struct BlockResolveBody {
+pub(crate) struct BlockResolveBody {
     action: String,
     #[serde(default)]
     rerun_target: Option<String>,
 }
 
 /// The person answers a `computer.block_detected` hold: `continue` (they
-/// signed in or solved it; the run goes on), `stop` (the run ends), or
+/// signed in or solved it; the run goes on), `stop` (the run ends, stored
+/// before this answers), or
 /// `rerun` (the run ends; the client starts a new run on `rerun_target`, one
 /// of the event's `rerun_targets`, with `rerun_of` = the returned
 /// `run_id`). 409 when no hold is waiting.
-async fn post_block_resolve(
+pub(crate) async fn post_block_resolve(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<BlockResolveBody>,
@@ -3304,7 +3305,8 @@ async fn post_block_resolve(
         }
     };
     let name = action.as_str();
-    match crate::computer_block::resolve(&computer.id, action) {
+    let by = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
+    match crate::computer_block::answer(&state, &computer.id, action, by).await {
         Ok(r) => Json(json!({
             "ok": true,
             "action": name,

@@ -231,6 +231,8 @@ pub fn live_view_display(computer_id: &str, run_id: Option<&str>) -> Option<Stri
 /// that agent on that computer.
 pub fn end_run(run_id: &str) {
     crate::computer_block::forget_run(run_id);
+    // An ask still waiting for the person closes, and its app goes back.
+    crate::computer_v2::end_run_asks(run_id);
     // This-device browser runs (macOS) close their own Safari window.
     crate::computer_safari_window::end_run(run_id);
     let ended = RUNS.lock().unwrap_or_else(|p| p.into_inner()).remove(run_id);
@@ -260,8 +262,15 @@ fn spawn_idle_watch(run_id: String) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            let idle = match RUNS.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id) {
-                Some(e) => e.last_used.elapsed() >= IDLE_STOP,
+            // Waiting for a person counts as use.
+            let asking = crate::computer_v2::run_has_ask(&run_id);
+            let idle = match RUNS.lock().unwrap_or_else(|p| p.into_inner()).get_mut(&run_id) {
+                Some(e) => {
+                    if asking {
+                        e.last_used = Instant::now();
+                    }
+                    e.last_used.elapsed() >= IDLE_STOP
+                }
                 None => return,
             };
             if idle {

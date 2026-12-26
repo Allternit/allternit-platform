@@ -18,13 +18,22 @@
 //! page holds the run for the person (`computer_block`). The two access members (`resolve_access`,
 //! `request_access`) also run through here, into `computer_access`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use axum::{
+    body::Bytes,
+    extract::{Extension, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use once_cell::sync::Lazy;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use tokio::sync::{oneshot, Notify};
 
 use crate::auth::AuthUser;
 use crate::computer_control_lease as lease;
@@ -33,6 +42,8 @@ use crate::computer_toolset::{
     agent_holder, guest_exec, screen_info, text, windows_exec, CoordinateSpace, Fail, Frame, Mapping, ScreenInfo,
     Target, Toolset, ToolsetResult,
 };
+use crate::enterprise_auth::CredentialContext;
+use crate::subscription_routes::PersonProof;
 use crate::this_device_input as td;
 use crate::AppState;
 
@@ -85,6 +96,12 @@ pub(crate) fn driver_timeout(member: &str, input: &Value) -> Duration {
         // and grounding a `target` runs the local model (with a zoom pass).
         "read_ui" if input.get("target").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) => Duration::from_secs(300),
         "read_ui" | "act" => Duration::from_secs(90),
+        // A person's window: typing into Safari can take 30 s; a lookup must not hold the card back.
+        "human_window" => Duration::from_secs(match input.get("op").and_then(Value::as_str) {
+            Some("input") => 40,
+            Some("probe") => 10,
+            _ => 30,
+        }),
         _ => Duration::from_secs(30),
     }
 }
@@ -263,52 +280,1109 @@ pub async fn execute_v2(
 }
 
 // ---------------------------------------------------------------------------
-// request_human: pause the lease, open the human window, resume on done.
+// request_human: one queue of asks per computer, one app per ask.
+//
+// Only the oldest ask is on show. Its app is picked here, by the server
+// ([`pick_app`], then the driver's `human_window probe`), never by a client.
+// `HumanHold` closes the ask on every way out: answered, stopped, timed out,
+// or the waiting call dropped. The std lock below is held for short sync
+// blocks only, never across an await.
 // ---------------------------------------------------------------------------
 
-/// One pending human window per computer. `done` fires when the person
-/// signals done from any surface (`POST /computers/:id/human-done`).
-struct HumanGate {
-    done: Arc<tokio::sync::Notify>,
-    reason: String,
-    since: std::time::Instant,
+/// What a person is told to use, before the driver confirms it.
+enum AppPick {
+    /// A name or bundle id.
+    Named(String),
+    /// Exactly this window (the run's own Safari window).
+    Window { pid: i64, window_id: i64 },
 }
 
-static HUMAN_GATES: Lazy<Mutex<HashMap<String, HumanGate>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-
-/// Open (or refresh) the human window's latch for a computer.
-fn human_gate_open(computer_id: &str, reason: &str) -> Arc<tokio::sync::Notify> {
-    let mut gates = HUMAN_GATES.lock().unwrap_or_else(|p| p.into_inner());
-    let gate = gates.entry(computer_id.to_string()).or_insert_with(|| HumanGate {
-        done: Arc::new(tokio::sync::Notify::new()),
-        reason: reason.to_string(),
-        since: std::time::Instant::now(),
-    });
-    gate.reason = reason.to_string();
-    gate.done.clone()
+/// The ask's app on this device, as the driver found it.
+struct AppTarget {
+    pid: i64,
+    window_id: Option<i64>,
+    /// The ask is about this one window: the person's other windows of the
+    /// same app stay as they are.
+    only_window: bool,
 }
 
-/// Signal that the human is done (from the HTTP route). Returns false when
-/// no window is open.
-pub fn human_gate_done(computer_id: &str) -> bool {
-    let done = HUMAN_GATES.lock().unwrap_or_else(|p| p.into_inner()).get(computer_id).map(|g| g.done.clone());
-    match done {
-        Some(done) => {
-            done.notify_waiters();
-            HUMAN_GATES.lock().unwrap_or_else(|p| p.into_inner()).remove(computer_id);
-            true
-        }
-        None => false,
+impl AppTarget {
+    /// `human_window` params for the window the person sees and types into.
+    fn window_params(&self, op: &str) -> Value {
+        json!({ "op": op, "pid": self.pid, "window_id": self.window_id })
+    }
+
+    /// `human_window` params for moving it: the whole app, or its one window.
+    fn move_params(&self, op: &str) -> Value {
+        json!({ "op": op, "pid": self.pid, "window_id": self.window_id.filter(|_| self.only_window) })
     }
 }
 
-/// Is a human window open on this computer (status for endpoints/events)?
+struct AskApp {
+    name: String,
+    bundle_id: Option<String>,
+    /// `None` = only its name is known (a cloud computer): nothing to bring.
+    target: Option<AppTarget>,
+}
+
+impl AskApp {
+    fn json(&self) -> Value {
+        let mut app = json!({ "name": self.name });
+        if let Some(b) = &self.bundle_id {
+            app["bundle_id"] = json!(b);
+        }
+        app
+    }
+}
+
+/// What the driver says about the ask's app.
+struct FoundApp {
+    app: Option<AskApp>,
+    can_bring: bool,
+    /// It lives on the agents' own screen.
+    own: bool,
+    picture: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AskPhase {
+    /// Behind another ask, or its app is being looked up: not on show yet.
+    Waiting,
+    Asked,
+    /// The app was brought to the person.
+    Here,
+    /// Answered or given up. Its app is going back; nothing works on it now.
+    Closing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HumanAnswer {
+    Done,
+    Stop,
+}
+
+/// How an ask ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Closed {
+    Done,
+    Stopped,
+    TimedOut,
+    /// The waiting call was dropped (the client went away).
+    Cancelled,
+}
+
+struct HumanAsk {
+    ask_id: String,
+    owner: String,
+    run_id: String,
+    reason: String,
+    /// Extra event fields (the Safari setup card's `kind` and `steps`).
+    extra: Map<String, Value>,
+    app: Option<AskApp>,
+    can_bring: bool,
+    own: bool,
+    picture: bool,
+    phase: AskPhase,
+    since: std::time::Instant,
+    timeout_at: String,
+    /// The app in front before `bring`, as the driver recorded it.
+    prev_front: Option<i64>,
+    /// A `bring` is at the driver; resolves when its outcome is on record.
+    bringing: Option<oneshot::Receiver<()>>,
+    turn: Arc<Notify>,
+    answer: Option<oneshot::Sender<HumanAnswer>>,
+}
+
+impl HumanAsk {
+    fn is_open(&self) -> bool {
+        matches!(self.phase, AskPhase::Asked | AskPhase::Here)
+    }
+
+    fn phase_name(&self) -> &'static str {
+        if self.phase == AskPhase::Here { "here" } else { "asked" }
+    }
+
+    /// The ask's fields on `computer.human_requested` and the GET.
+    fn fields(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("ask_id".into(), json!(self.ask_id));
+        if let Some(app) = &self.app {
+            m.insert("app".into(), app.json());
+        }
+        m.insert("can_bring".into(), json!(self.can_bring));
+        m.insert("app_place".into(), json!(if self.own && self.phase != AskPhase::Here { "own" } else { "here" }));
+        m.insert("picture".into(), json!(self.picture));
+        m.insert("phase".into(), json!(self.phase_name()));
+        m
+    }
+
+    /// The fields of `computer.human_window_changed`. `can_bring` goes false
+    /// when the app turned out not to come forward ("Click when done").
+    fn changed_fields(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("ask_id".into(), json!(self.ask_id));
+        m.insert("phase".into(), json!(self.phase_name()));
+        m.insert("can_bring".into(), json!(self.can_bring));
+        if let Some(app) = &self.app {
+            m.insert("app".into(), app.json());
+        }
+        m
+    }
+}
+
+/// computer id → its asks, oldest first. Only the first is ever on show.
+static HUMAN_ASKS: Lazy<Mutex<HashMap<String, VecDeque<HumanAsk>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn human_asks() -> MutexGuard<'static, HashMap<String, VecDeque<HumanAsk>>> {
+    HUMAN_ASKS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Why a person's request about an ask was refused (CONTRACT "Errors").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HumanError {
+    PersonRequired,
+    MachineCaller,
+    NotThisMac,
+    NoOpenAsk,
+    AskChanged,
+    CannotBring,
+    AppNotRunning,
+    NoPicture,
+    BadInput,
+}
+
+impl HumanError {
+    fn parts(self) -> (StatusCode, &'static str, &'static str) {
+        match self {
+            HumanError::PersonRequired => (StatusCode::FORBIDDEN, "person_required", "Only you can do this. Open it in Allternit and try again."),
+            HumanError::MachineCaller => (StatusCode::FORBIDDEN, "machine_caller", "Agents and API keys can't answer for a person."),
+            HumanError::NotThisMac => (StatusCode::FORBIDDEN, "not_this_mac", "Only Allternit on that Mac can bring the app to its screen."),
+            HumanError::NoOpenAsk => (StatusCode::CONFLICT, "no_open_ask", "Nothing is waiting for you on this computer."),
+            HumanError::AskChanged => (StatusCode::CONFLICT, "ask_changed", "The agent is waiting for something else now."),
+            HumanError::CannotBring => (StatusCode::CONFLICT, "cannot_bring", "This app can't be brought here. Open it yourself, then click when done."),
+            HumanError::AppNotRunning => (StatusCode::CONFLICT, "app_not_running", "That app isn't open any more."),
+            HumanError::NoPicture => (StatusCode::CONFLICT, "no_picture", "There's no picture of this app right now."),
+            HumanError::BadInput => (StatusCode::BAD_REQUEST, "bad_input", "That request isn't valid."),
+        }
+    }
+}
+
+impl IntoResponse for HumanError {
+    fn into_response(self) -> Response {
+        let (status, code, message) = self.parts();
+        (status, Json(json!({ "error": code, "message": message }))).into_response()
+    }
+}
+
+/// Run `f` on the ask on show, when it is this owner's and this `ask_id`
+/// (`None` = whichever it is: the older `human-done` route).
+fn with_open_ask<T>(computer_id: &str, owner: Option<&str>, ask_id: Option<&str>, f: impl FnOnce(&mut HumanAsk) -> T) -> Result<T, HumanError> {
+    let mut asks = human_asks();
+    let ask = asks
+        .get_mut(computer_id)
+        .and_then(|q| q.front_mut())
+        .filter(|a| a.is_open() && owner.is_none_or(|o| a.owner == o))
+        .ok_or(HumanError::NoOpenAsk)?;
+    if ask_id.is_some_and(|id| id != ask.ask_id) {
+        return Err(HumanError::AskChanged);
+    }
+    Ok(f(ask))
+}
+
+/// Run `f` on an ask in any phase, for the code that owns it.
+fn with_ask<T>(computer_id: &str, ask_id: &str, f: impl FnOnce(&mut HumanAsk) -> T) -> Option<T> {
+    human_asks().get_mut(computer_id)?.iter_mut().find(|a| a.ask_id == ask_id).map(f)
+}
+
+/// Take an ask off its queue; when it was first, the next one gets its turn.
+fn leave_queue(computer_id: &str, ask_id: &str) {
+    let mut asks = human_asks();
+    let Some(queue) = asks.get_mut(computer_id) else { return };
+    let Some(at) = queue.iter().position(|a| a.ask_id == ask_id) else { return };
+    queue.remove(at);
+    if at == 0 {
+        if let Some(next) = queue.front() {
+            next.turn.notify_one();
+        }
+    }
+    if queue.is_empty() {
+        asks.remove(computer_id);
+    }
+}
+
+/// Answer the ask on show. The waiting call wakes, sends the app back and
+/// tells every surface. Returns the ask's run.
+pub(crate) fn human_answer(computer_id: &str, owner: Option<&str>, ask_id: Option<&str>, answer: HumanAnswer) -> Result<String, HumanError> {
+    with_open_ask(computer_id, owner, ask_id, |ask| {
+        // A refused send: the call just timed out or was dropped, and closes it itself.
+        match ask.answer.take().map(|tx| tx.send(answer)) {
+            Some(Ok(())) => {
+                ask.phase = AskPhase::Closing;
+                Ok(ask.run_id.clone())
+            }
+            _ => Err(HumanError::NoOpenAsk),
+        }
+    })?
+}
+
+/// The ask on show, for the schema endpoint: (reason, seconds waiting).
 pub fn human_gate_pending(computer_id: &str) -> Option<(String, u64)> {
-    HUMAN_GATES
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(computer_id)
-        .map(|g| (g.reason.clone(), g.since.elapsed().as_secs()))
+    with_open_ask(computer_id, None, None, |a| (a.reason.clone(), a.since.elapsed().as_secs())).ok()
+}
+
+/// Does this run have an ask waiting? A run held for a person isn't idle.
+pub(crate) fn run_has_ask(run_id: &str) -> bool {
+    human_asks().values().flatten().any(|a| a.run_id == run_id)
+}
+
+/// Is a person asked to use this app (name or bundle id) on this device, or
+/// is it on its way back? Nothing else moves it meanwhile.
+pub(crate) fn app_has_ask(app: &str) -> bool {
+    human_asks()
+        .values()
+        .flatten()
+        .filter_map(|a| a.app.as_ref().filter(|p| p.target.is_some()))
+        .any(|p| p.name.eq_ignore_ascii_case(app) || p.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(app)))
+}
+
+/// The run ended (stopped from anywhere, or finished): close its asks,
+/// queued ones included, so no app stays with the person.
+pub(crate) fn end_run_asks(run_id: &str) {
+    for ask in human_asks().values_mut().flatten().filter(|a| a.run_id == run_id) {
+        if let Some(tx) = ask.answer.take() {
+            let _ = tx.send(HumanAnswer::Stop);
+            ask.phase = AskPhase::Closing;
+        }
+    }
+}
+
+/// One ask on show, for Allternit Live (`live_run`).
+#[derive(Debug, Clone)]
+pub(crate) struct OpenAsk {
+    pub ask_id: String,
+    pub computer_id: String,
+    pub owner: String,
+    pub run_id: String,
+    pub reason: String,
+    pub app: Option<(String, Option<String>)>,
+    pub here: bool,
+    pub can_bring: bool,
+    pub picture: bool,
+    pub timeout_at: String,
+}
+
+/// Every ask on show, one per computer at most.
+pub(crate) fn open_asks() -> Vec<OpenAsk> {
+    human_asks()
+        .iter()
+        .filter_map(|(computer_id, q)| q.front().filter(|a| a.is_open()).map(|a| (computer_id, a)))
+        .map(|(computer_id, a)| OpenAsk {
+            ask_id: a.ask_id.clone(),
+            computer_id: computer_id.clone(),
+            owner: a.owner.clone(),
+            run_id: a.run_id.clone(),
+            reason: a.reason.clone(),
+            app: a.app.as_ref().map(|p| (p.name.clone(), p.bundle_id.clone())),
+            here: a.phase == AskPhase::Here,
+            can_bring: a.can_bring,
+            picture: a.picture,
+            timeout_at: a.timeout_at.clone(),
+        })
+        .collect()
+}
+
+/// One `human_window` answer. Never carries what a person typed.
+enum HumanReply {
+    Did(Value),
+    /// The driver answered `ok: false`: its reason and the whole answer.
+    Refused(String, Value),
+    BadInput,
+    /// No driver, no answer in time, or a broken connection.
+    Missing,
+}
+
+#[cfg(not(test))]
+async fn human_rpc(params: Value) -> Result<td::DriverReply, td::DriverFailure> {
+    let endpoint = td::DriverEndpoint::resolve().ok_or_else(|| td::DriverFailure::Unavailable("no driver".into()))?;
+    let timeout = driver_timeout("human_window", &params);
+    td::driver_rpc_reply(&endpoint, "human_window", params, timeout).await
+}
+
+/// Tests never reach a real driver: `fake_driver` answers by app name or pid.
+#[cfg(test)]
+async fn human_rpc(params: Value) -> Result<td::DriverReply, td::DriverFailure> {
+    fake_driver::rpc(params).await
+}
+
+/// One driver call for a person's window. Failures are told apart by code
+/// only; the driver's text is not kept, so nothing typed can reach a log.
+async fn human_call(params: Value) -> HumanReply {
+    match human_rpc(params).await {
+        Ok(td::DriverReply::Ok(v)) if v["ok"] == true => HumanReply::Did(v),
+        Ok(td::DriverReply::Ok(v)) => HumanReply::Refused(v["reason"].as_str().unwrap_or("driver_error").to_string(), v),
+        Ok(td::DriverReply::Refused { code, .. }) if code.as_deref() == Some("bad_input") => HumanReply::BadInput,
+        Ok(td::DriverReply::Refused { .. }) => HumanReply::Refused("driver_error".into(), Value::Null),
+        Err(_) => HumanReply::Missing,
+    }
+}
+
+/// One clean line of at most `max` characters; `None` when nothing is left.
+fn one_line(s: &str, max: usize) -> Option<String> {
+    let line: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let line: String = line.trim().chars().take(max).collect();
+    Some(line.trim_end().to_string()).filter(|l| !l.is_empty())
+}
+
+/// Which app the person must use: the one the agent named, else the run's own
+/// Safari window, else the last app this actor worked in. Never the front
+/// app: that is the person's, or Allternit itself.
+fn pick_app(user: &AuthUser, target: &Target, run_id: &str, input: &Value) -> Option<AppPick> {
+    let named = input.get("app").and_then(Value::as_str).and_then(|a| one_line(a, 200));
+    if !matches!(target, Target::ThisDevice) {
+        return named.map(AppPick::Named);
+    }
+    let window = crate::computer_safari_window::window_of(run_id).map(|w| AppPick::Window { pid: w.pid, window_id: w.window_id });
+    match named {
+        // "Safari" from a run with its own Safari window means that window.
+        Some(app) if window.is_some() && matches!(app.to_ascii_lowercase().as_str(), "safari" | "com.apple.safari") => window,
+        Some(app) => Some(AppPick::Named(app)),
+        None => window.or_else(|| crate::live_run::actor_app(&user.user_id, run_id).map(AppPick::Named)),
+    }
+}
+
+/// Ask the driver about the picked app. One it can't confirm (no driver, not
+/// running) is unknown, and the person gets the plain card.
+async fn find_app(target: &Target, pick: Option<AppPick>) -> FoundApp {
+    let here = matches!(target, Target::ThisDevice);
+    let unknown = FoundApp { app: None, can_bring: false, own: !here, picture: false };
+    let (params, only_window) = match pick {
+        None => return unknown,
+        Some(AppPick::Named(name)) if !here => {
+            let app = one_line(&name, 60).map(|name| AskApp { name, bundle_id: None, target: None });
+            return FoundApp { app, ..unknown };
+        }
+        Some(AppPick::Named(name)) => (json!({ "op": "probe", "app": name }), false),
+        Some(AppPick::Window { pid, window_id }) => (json!({ "op": "probe", "pid": pid, "window_id": window_id }), true),
+    };
+    let HumanReply::Did(v) = human_call(params).await else { return unknown };
+    let app = &v["app"];
+    let (Some(name), Some(pid)) = (app["name"].as_str().and_then(|n| one_line(n, 60)), app["pid"].as_i64()) else { return unknown };
+    FoundApp {
+        app: Some(AskApp {
+            name,
+            bundle_id: app["bundle_id"].as_str().and_then(|b| one_line(b, 200)),
+            target: Some(AppTarget { pid, window_id: app["window_id"].as_i64(), only_window }),
+        }),
+        can_bring: v["can_bring"] == true,
+        own: v["was_own"] == true,
+        picture: v["picture"] == true,
+    }
+}
+
+/// An open ask, from the moment it is queued. However the waiting call ends,
+/// `close` (or `Drop`, when the call was dropped mid-wait) closes the ask
+/// once: the app goes back, the person's front app returns, every surface is
+/// told, and the next ask gets its turn.
+struct HumanHold {
+    state: Arc<AppState>,
+    user: AuthUser,
+    computer_id: String,
+    ask_id: String,
+    /// Guests: the agent's holder, whose lease the person has for now.
+    guest: Option<lease::Holder>,
+    turn: Arc<Notify>,
+    open: bool,
+}
+
+/// What closing an ask left behind.
+#[derive(Default)]
+struct Settled {
+    /// Guests: a person who is still driving kept control.
+    held: bool,
+    /// Guests: control couldn't be taken back.
+    failed: Option<Fail>,
+    app_quit: bool,
+}
+
+impl HumanHold {
+    fn open(state: &Arc<AppState>, user: &AuthUser, computer_id: &str, run_id: &str, reason: &str, extra: Map<String, Value>, guest: Option<lease::Holder>) -> (Self, oneshot::Receiver<HumanAnswer>) {
+        let (tx, rx) = oneshot::channel();
+        let hold = HumanHold {
+            state: state.clone(),
+            user: user.clone(),
+            computer_id: computer_id.to_string(),
+            ask_id: format!("ask_{}", uuid::Uuid::new_v4().simple()),
+            guest,
+            turn: Arc::new(Notify::new()),
+            open: true,
+        };
+        let mut asks = human_asks();
+        let queue = asks.entry(computer_id.to_string()).or_default();
+        if queue.is_empty() {
+            hold.turn.notify_one();
+        }
+        queue.push_back(HumanAsk {
+            ask_id: hold.ask_id.clone(),
+            owner: user.user_id.clone(),
+            run_id: run_id.to_string(),
+            reason: reason.to_string(),
+            extra,
+            app: None,
+            can_bring: false,
+            own: false,
+            picture: false,
+            phase: AskPhase::Waiting,
+            since: std::time::Instant::now(),
+            timeout_at: String::new(),
+            prev_front: None,
+            bringing: None,
+            turn: hold.turn.clone(),
+            answer: Some(tx),
+        });
+        drop(asks);
+        (hold, rx)
+    }
+
+    /// Show the ask: the event, the push. `false` when its run ended first.
+    fn announce(&self, found: FoundApp, timeout_ms: u64) -> bool {
+        let shown = with_ask(&self.computer_id, &self.ask_id, |ask| {
+            if ask.phase != AskPhase::Waiting {
+                return None;
+            }
+            ask.phase = AskPhase::Asked;
+            ask.app = found.app;
+            ask.can_bring = found.can_bring;
+            ask.own = found.own;
+            ask.picture = found.picture;
+            ask.since = std::time::Instant::now();
+            ask.timeout_at = (chrono::Utc::now() + chrono::Duration::milliseconds(timeout_ms as i64)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let mut data = ask.extra.clone();
+            data.insert("timeout_ms".into(), json!(timeout_ms));
+            data.extend(ask.fields());
+            Some((ask.run_id.clone(), ask.reason.clone(), ask.app.as_ref().map(|a| a.name.clone()), data))
+        })
+        .flatten();
+        let Some((run_id, reason, app_name, data)) = shown else { return false };
+        emit_human_event(&self.computer_id, "human_requested", &reason, &run_id, data);
+        let mut push = json!({ "kind": "aci_human", "run_id": run_id, "computer_id": self.computer_id, "reason": reason, "secret": false, "ask_id": self.ask_id });
+        if let Some(name) = app_name {
+            push["app_name"] = json!(name);
+        }
+        crate::computer_block::push_to_owner(&self.user.user_id, push);
+        true
+    }
+
+    /// Close the ask and wait until its app is back.
+    async fn close(mut self, how: Closed) -> Settled {
+        match self.settle(how) {
+            Some(task) => task.await.unwrap_or_default(),
+            None => Settled::default(),
+        }
+    }
+
+    /// Start closing, once. It runs as its own task, so a call dropped while
+    /// the app is on its way back can't leave it halfway.
+    fn settle(&mut self, how: Closed) -> Option<tokio::task::JoinHandle<Settled>> {
+        if !std::mem::take(&mut self.open) {
+            return None;
+        }
+        let shown = with_ask(&self.computer_id, &self.ask_id, |ask| {
+            ask.phase = AskPhase::Closing;
+            ask.answer = None;
+            // Set by `announce`, so an ask nobody ever saw closes silently.
+            !ask.timeout_at.is_empty()
+        });
+        match (shown, tokio::runtime::Handle::try_current()) {
+            (Some(true), Ok(rt)) => Some(rt.spawn(settle_ask(
+                self.state.clone(),
+                self.user.clone(),
+                self.computer_id.clone(),
+                self.ask_id.clone(),
+                self.guest.clone(),
+                how,
+            ))),
+            _ => {
+                leave_queue(&self.computer_id, &self.ask_id);
+                None
+            }
+        }
+    }
+}
+
+impl Drop for HumanHold {
+    fn drop(&mut self) {
+        drop(self.settle(Closed::Cancelled));
+    }
+}
+
+/// Frees the ask's place in the queue, also if closing it panics.
+struct QueuePlace {
+    computer_id: String,
+    ask_id: String,
+}
+
+impl Drop for QueuePlace {
+    fn drop(&mut self) {
+        leave_queue(&self.computer_id, &self.ask_id);
+    }
+}
+
+async fn settle_ask(state: Arc<AppState>, user: AuthUser, computer_id: String, ask_id: String, guest: Option<lease::Holder>, how: Closed) -> Settled {
+    let _place = QueuePlace { computer_id: computer_id.clone(), ask_id: ask_id.clone() };
+    // A bring still at the driver lands first, or the app would stay out.
+    if let Some(landed) = with_ask(&computer_id, &ask_id, |a| a.bringing.take()).flatten() {
+        let _ = landed.await;
+    }
+    let Some((run_id, reason, back)) = with_ask(&computer_id, &ask_id, |a| {
+        let back = a.app.as_ref().and_then(|p| p.target.as_ref()).map(|t| {
+            let mut p = t.move_params("return");
+            p["was_own"] = json!(a.own);
+            p["prev_front_pid"] = json!(a.prev_front);
+            p
+        });
+        (a.run_id.clone(), a.reason.clone(), back)
+    }) else {
+        return Settled::default();
+    };
+
+    // Sent for every known app, brought or not: until then the app's new
+    // windows stay on the person's screen.
+    let (mut app_returned, mut front_restored, mut note) = (false, false, None);
+    if let Some(params) = back {
+        match human_call(params).await {
+            HumanReply::Did(v) => {
+                app_returned = v["app_returned"] == true;
+                front_restored = v["front_restored"] == true;
+                note = v["return_note"].as_str().and_then(|n| one_line(n, 40));
+            }
+            HumanReply::Refused(_, v) => {
+                front_restored = v["front_restored"] == true;
+                note = Some("driver_unavailable".to_string());
+            }
+            HumanReply::BadInput | HumanReply::Missing => note = Some("driver_unavailable".to_string()),
+        }
+    }
+    let mut settled = Settled { app_quit: note.as_deref() == Some("app_quit"), ..Settled::default() };
+
+    // Guests: take the lease back. A person who is still driving keeps
+    // control (agents never preempt a person); the next action then answers
+    // 423 and the model can request_human again. A run that is over, or a
+    // call nobody waits for, doesn't take it.
+    let goes_on = matches!(how, Closed::Done | Closed::TimedOut);
+    let mut held_by = None;
+    if let (Some(caller), true) = (&guest, goes_on) {
+        match take_back_after_person(&state, &computer_id, caller).await {
+            Ok(None) => {}
+            Ok(Some(label)) => {
+                settled.held = true;
+                held_by = label;
+            }
+            Err(fail) => settled.failed = Some(fail),
+        }
+    }
+
+    let mut data = Map::new();
+    data.insert("ask_id".into(), json!(ask_id));
+    data.insert("resumed".into(), json!(goes_on && !settled.held && settled.failed.is_none()));
+    data.insert("timed_out".into(), json!(how == Closed::TimedOut));
+    data.insert("stopped".into(), json!(how == Closed::Stopped));
+    data.insert("app_returned".into(), json!(app_returned));
+    data.insert("front_restored".into(), json!(front_restored));
+    if let Some(note) = note {
+        data.insert("return_note".into(), json!(note));
+    }
+    if settled.held {
+        data.insert("held_by".into(), json!(held_by));
+    }
+    // Before the next ask is shown, so an older client never clears the wrong card.
+    emit_human_event(&computer_id, "human_resumed", &reason, &run_id, data);
+    if how != Closed::Stopped {
+        crate::computer_agents::on_person_done(&state, &user, &run_id).await;
+    }
+    settled
+}
+
+/// request_human: hand control to the person, wait for their done signal
+/// (or the timeout), then take the lease back. On this-device the person
+/// already is the controller, so the wait is purely the ask; on guests the
+/// agent's lease is released for the window, so the UI shows the computer
+/// free and the person can take over without a fight.
+async fn request_human(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+    target: &Target,
+    input: &Value,
+    run_id: &str,
+) -> Result<ToolsetResult, Fail> {
+    let reason = input
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .unwrap_or("The agent needs a person to step in.")
+        .to_string();
+    let timeout_ms = input
+        .get("timeout_ms")
+        .and_then(Value::as_f64)
+        .unwrap_or(300_000.0)
+        .clamp(1_000.0, 1_800_000.0) as u64;
+    let pick = pick_app(user, target, run_id, input);
+    ask_person(state, user, computer, target, run_id, &reason, Map::new(), timeout_ms, pick).await
+}
+
+/// A hold that is about a setup step, not an app: the Safari agent-window
+/// setup card (computer_safari_window), whose `steps` are in `extra`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn hold_for_person(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+    target: &Target,
+    run_id: &str,
+    reason: &str,
+    extra: Map<String, Value>,
+    timeout_ms: u64,
+) -> Result<ToolsetResult, Fail> {
+    ask_person(state, user, computer, target, run_id, reason, extra, timeout_ms, None).await
+}
+
+/// One ask, start to end: wait for its turn on this computer,
+/// `computer.human_requested` (with `extra` merged into its data) and the
+/// `aci_human` push, the person's answer or the timeout (which starts when
+/// the ask is shown), then `computer.human_resumed`. Guests give the lease to
+/// the person for the window. Stopped: `run_stopped`.
+#[allow(clippy::too_many_arguments)]
+async fn ask_person(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    computer: &ComputerResponse,
+    target: &Target,
+    run_id: &str,
+    reason: &str,
+    extra: Map<String, Value>,
+    timeout_ms: u64,
+    pick: Option<AppPick>,
+) -> Result<ToolsetResult, Fail> {
+    let guest = (!matches!(target, Target::ThisDevice)).then(|| agent_holder(user, Some(run_id)));
+    if let Some(caller) = &guest {
+        release_for_person(state, &computer.id, caller).await?;
+    }
+    let (hold, mut answer) = HumanHold::open(state, user, &computer.id, run_id, reason, extra, guest);
+    // Before anyone can press Stop: the stop is stored on the run's row.
+    let live = crate::computer_agents::on_ask(state, user, computer, target, run_id).await;
+
+    // Behind another ask on this computer. A run stopped meanwhile leaves.
+    let my_turn = live
+        && tokio::select! {
+            biased;
+            _ = &mut answer => false,
+            _ = hold.turn.notified() => true,
+        };
+    let how = if my_turn && hold.announce(find_app(target, pick).await, timeout_ms) {
+        // The run's row says so too.
+        crate::computer_agents::on_needs_you(state, user, Some(run_id)).await;
+        let said = match tokio::time::timeout(Duration::from_millis(timeout_ms), &mut answer).await {
+            Ok(said) => said.ok(),
+            // Refuse later answers, but keep one that raced the timeout.
+            Err(_) => {
+                answer.close();
+                answer.try_recv().ok()
+            }
+        };
+        match said {
+            Some(HumanAnswer::Done) => Closed::Done,
+            Some(HumanAnswer::Stop) => Closed::Stopped,
+            None => Closed::TimedOut,
+        }
+    } else {
+        Closed::Stopped
+    };
+    let settled = hold.close(how).await;
+    if how == Closed::Stopped {
+        return Err(Fail::coded(crate::computer_breaker::RUN_STOPPED, "The person stopped this run. Stop now and tell them where you got to; don't retry."));
+    }
+    match settled.failed {
+        Some(fail) => Err(fail),
+        None => Ok(human_result(reason, how == Closed::TimedOut, !settled.held, settled.app_quit)),
+    }
+}
+
+// ---- the person's side: bring, done, stop, picture, input -------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HumanAction {
+    Bring,
+    Done,
+    Stop,
+}
+
+/// Only a person passes: machine credentials are refused first, so one can't
+/// borrow a person's proof header.
+async fn person_only(state: &AppState, user: &AuthUser, api_credential: bool, headers: &HeaderMap) -> Result<PersonProof, HumanError> {
+    if crate::authority::routes::machine_marker(headers, api_credential, &user.user_id).is_some() {
+        return Err(HumanError::MachineCaller);
+    }
+    crate::subscription_routes::person_proof(state, headers, &user.user_id).await.map_err(|why| {
+        tracing::debug!(why, "human window: no person proof");
+        HumanError::PersonRequired
+    })
+}
+
+/// Did Allternit Desktop on this very computer send this? Its window proof is
+/// known only to the Desktop that launched this process; the local-dev bypass
+/// counts only for a request nobody forwarded.
+fn from_this_mac(proof: PersonProof, computer: &ComputerResponse, headers: &HeaderMap) -> bool {
+    crate::computer_routes::is_this_device(computer)
+        && match proof {
+            PersonProof::Desktop => true,
+            PersonProof::DevBypass => !crate::auth::has_forwarding_headers(headers),
+            PersonProof::Session => false,
+        }
+}
+
+/// A person's answer to an ask, from the route below or a Live run command
+/// (`live_run`): the same checks for both. `Ok` = the ask's phase now.
+pub(crate) async fn person_answers(
+    state: &Arc<AppState>,
+    user: &AuthUser,
+    api_credential: bool,
+    headers: &HeaderMap,
+    computer: &ComputerResponse,
+    ask_id: &str,
+    action: HumanAction,
+) -> Result<&'static str, HumanError> {
+    let proof = person_only(state, user, api_credential, headers).await?;
+    match action {
+        HumanAction::Bring => {
+            if !from_this_mac(proof, computer, headers) {
+                return Err(HumanError::NotThisMac);
+            }
+            bring_app(&computer.id, &user.user_id, ask_id).await?;
+            Ok("here")
+        }
+        HumanAction::Done => {
+            human_answer(&computer.id, Some(&user.user_id), Some(ask_id), HumanAnswer::Done)?;
+            Ok("closed")
+        }
+        HumanAction::Stop => {
+            let run_id = human_answer(&computer.id, Some(&user.user_id), Some(ask_id), HumanAnswer::Stop)?;
+            let by = crate::computer_breaker::actor_for(headers, api_credential, user);
+            if let Err(e) = crate::computer_agents::stop_run(state, &user.user_id, &run_id, Some("human_stop"), &by).await {
+                // A call without a run id has no row; the call itself still answers `run_stopped`.
+                tracing::warn!(run_id = %run_id, ?e, "human window stop: the run itself was not stopped");
+            }
+            Ok("closed")
+        }
+    }
+}
+
+/// Bring the ask's app to the person. A second click while it is coming, or
+/// once it is here, changes nothing.
+async fn bring_app(computer_id: &str, owner: &str, ask_id: &str) -> Result<(), HumanError> {
+    let (landed, bringing) = oneshot::channel::<()>();
+    let params = with_open_ask(computer_id, Some(owner), Some(ask_id), |ask| {
+        if ask.phase == AskPhase::Here || ask.bringing.is_some() {
+            return Ok(None);
+        }
+        let params = match ask.app.as_ref().and_then(|a| a.target.as_ref()) {
+            Some(t) if ask.can_bring => t.move_params("bring"),
+            _ => return Err(HumanError::CannotBring),
+        };
+        ask.bringing = Some(bringing);
+        Ok(Some(params))
+    })??;
+    let Some(params) = params else { return Ok(()) };
+    let (cid, id) = (computer_id.to_string(), ask_id.to_string());
+    // Its own task: when the click's connection drops, where the app went is
+    // still recorded, and closing the ask waits for it.
+    let task = tokio::spawn(async move {
+        let out = record_bring(&cid, &id, human_call(params).await);
+        drop(landed);
+        out
+    });
+    task.await.unwrap_or(Err(HumanError::CannotBring))
+}
+
+fn record_bring(computer_id: &str, ask_id: &str, reply: HumanReply) -> Result<(), HumanError> {
+    let recorded = with_ask(computer_id, ask_id, |ask| {
+        if let HumanReply::Did(v) | HumanReply::Refused(_, v) = &reply {
+            ask.own = v["was_own"].as_bool().unwrap_or(false) || ask.own;
+            ask.prev_front = v["prev_front_pid"].as_i64();
+        }
+        if !ask.is_open() {
+            // Answered meanwhile: closing it sends the app back.
+            return Err(HumanError::NoOpenAsk);
+        }
+        ask.bringing = None;
+        let out = match &reply {
+            HumanReply::Did(_) => {
+                ask.phase = AskPhase::Here;
+                Ok(())
+            }
+            HumanReply::Refused(why, _) if why == "app_not_running" => Err(HumanError::AppNotRunning),
+            _ => Err(HumanError::CannotBring),
+        };
+        if out.is_err() {
+            ask.can_bring = false;
+        }
+        Ok((out, ask.run_id.clone(), ask.reason.clone(), ask.changed_fields()))
+    });
+    let (out, run_id, reason, fields) = recorded.unwrap_or(Err(HumanError::NoOpenAsk))?;
+    emit_human_event(computer_id, "human_window_changed", &reason, &run_id, fields);
+    out
+}
+
+/// A picture of the ask's window only. `after`: the hash the client shows.
+async fn window_picture(computer_id: &str, owner: &str, ask_id: &str, after: Option<&str>) -> Result<Value, HumanError> {
+    let (app, params) = with_open_ask(computer_id, Some(owner), Some(ask_id), |ask| {
+        let app = ask.app.as_ref().filter(|_| ask.picture)?;
+        Some((app.json(), app.target.as_ref()?.window_params("picture")))
+    })?
+    .ok_or(HumanError::NoPicture)?;
+    let reply = human_call(params).await;
+    // Closed while the driver worked: nobody gets this picture.
+    with_open_ask(computer_id, Some(owner), Some(ask_id), |_| ())?;
+    match reply {
+        HumanReply::Did(v) if v["png_base64"].is_string() => {
+            if after.is_some() && v["hash"].as_str() == after {
+                return Ok(json!({ "unchanged": true, "hash": v["hash"] }));
+            }
+            Ok(json!({ "ask_id": ask_id, "app": app, "png_base64": v["png_base64"], "width": v["width"], "height": v["height"], "hash": v["hash"] }))
+        }
+        HumanReply::Refused(why, _) if why == "app_not_running" => Err(HumanError::AppNotRunning),
+        _ => Err(HumanError::NoPicture),
+    }
+}
+
+/// `POST /computers/:id/human-window/input`. Not `Debug`: `text` may be a password.
+#[derive(Deserialize)]
+struct WindowInput {
+    ask_id: String,
+    kind: String,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    dy: Option<f64>,
+}
+
+const INPUT_KEYS: [&str; 10] = ["ENTER", "TAB", "BACKSPACE", "DELETE", "ESCAPE", "SPACE", "UP", "DOWN", "LEFT", "RIGHT"];
+
+impl WindowInput {
+    /// The driver's fields for this input, or `None` when it isn't valid.
+    fn fields(&self) -> Option<Map<String, Value>> {
+        let mut m = Map::new();
+        m.insert("kind".into(), json!(self.kind));
+        let point = match (self.x, self.y) {
+            (Some(x), Some(y)) if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => Some((x, y)),
+            (None, None) => None,
+            _ => return None,
+        };
+        match self.kind.as_str() {
+            "tap" => {
+                point?;
+            }
+            "scroll" => {
+                // A fraction of the picture's height; positive scrolls down.
+                let dy = self.dy.filter(|d| d.is_finite())?;
+                m.insert("dy".into(), json!(dy.clamp(-5.0, 5.0)));
+            }
+            "type" => {
+                let text = self.text.as_deref().filter(|t| !t.is_empty() && t.len() <= 4096)?;
+                m.insert("text".into(), json!(text));
+                return Some(m);
+            }
+            "key" => {
+                let key = self.key.as_deref()?.trim().to_ascii_uppercase();
+                let key = if key == "RETURN" { "ENTER" } else { key.as_str() };
+                m.insert("key".into(), json!(INPUT_KEYS.iter().find(|k| **k == key)?));
+                return Some(m);
+            }
+            _ => return None,
+        }
+        if let Some((x, y)) = point {
+            m.insert("x".into(), json!(x));
+            m.insert("y".into(), json!(y));
+        }
+        Some(m)
+    }
+}
+
+/// One input from the person into the ask's window, in the background.
+async fn window_input(computer_id: &str, owner: &str, input: &WindowInput) -> Result<(), HumanError> {
+    let fields = input.fields().ok_or(HumanError::BadInput)?;
+    let mut params = with_open_ask(computer_id, Some(owner), Some(&input.ask_id), |ask| {
+        let app = ask.app.as_ref().filter(|_| ask.picture)?;
+        Some(app.target.as_ref()?.window_params("input"))
+    })?
+    .ok_or(HumanError::NoPicture)?;
+    if let Some(p) = params.as_object_mut() {
+        p.extend(fields);
+    }
+    match human_call(params).await {
+        HumanReply::Did(_) => Ok(()),
+        HumanReply::BadInput => Err(HumanError::BadInput),
+        HumanReply::Refused(why, _) if why == "app_not_running" => Err(HumanError::AppNotRunning),
+        _ => Err(HumanError::NoPicture),
+    }
+}
+
+/// The computer of a human-window route, or the refusal to send.
+async fn ask_computer(state: &Arc<AppState>, user: &AuthUser, id: &str, headers: &HeaderMap) -> Result<ComputerResponse, Response> {
+    crate::computer_toolset::resolve_computer(state, user, id, headers)
+        .await
+        .map_err(|(status, message)| (status, Json(json!({ "error": "computer_unavailable", "message": message }))).into_response())
+}
+
+/// `POST /computers/:id/human-window` `{ask_id, action}`.
+pub(crate) async fn post_human_window(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let action = match body["action"].as_str() {
+        Some("bring") => HumanAction::Bring,
+        Some("done") => HumanAction::Done,
+        Some("stop") => HumanAction::Stop,
+        _ => return HumanError::BadInput.into_response(),
+    };
+    let Some(ask_id) = body["ask_id"].as_str().filter(|a| !a.is_empty()) else { return HumanError::BadInput.into_response() };
+    let computer = match ask_computer(&state, &user, &id, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match person_answers(&state, &user, credential.is_some(), &headers, &computer, ask_id, action).await {
+        Ok(phase) => Json(json!({ "ok": true, "ask_id": ask_id, "phase": phase })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// `GET /computers/:id/human-window`: the caller's ask on show, for a screen
+/// opened after the event went out. It changes nothing, so no person proof.
+/// A masked-box ask (`request_secret`) is never in this queue.
+pub(crate) async fn get_human_window(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let computer = match ask_computer(&state, &user, &id, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let ask = with_open_ask(&computer.id, Some(&user.user_id), None, |a| {
+        let mut m = a.fields();
+        m.insert("run_id".into(), json!(a.run_id));
+        m.insert("reason".into(), json!(a.reason));
+        m.insert("timeout_at".into(), json!(a.timeout_at));
+        for k in ["steps", "kind"] {
+            if let Some(v) = a.extra.get(k) {
+                m.insert(k.into(), v.clone());
+            }
+        }
+        Value::Object(m)
+    });
+    Json(json!({ "ask": ask.ok() })).into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PictureQuery {
+    #[serde(default)]
+    ask_id: Option<String>,
+    #[serde(default)]
+    after: Option<String>,
+}
+
+/// `GET /computers/:id/human-window/picture?ask_id=&after=`.
+pub(crate) async fn get_human_picture(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    Path(id): Path<String>,
+    Query(q): Query<PictureQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = person_only(&state, &user, credential.is_some(), &headers).await {
+        return e.into_response();
+    }
+    let Some(ask_id) = q.ask_id.filter(|a| !a.is_empty()) else { return HumanError::BadInput.into_response() };
+    let computer = match ask_computer(&state, &user, &id, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match window_picture(&computer.id, &user.user_id, &ask_id, q.after.as_deref()).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// `POST /computers/:id/human-window/input`. The body is parsed here, so a
+/// malformed one is refused without quoting what was typed.
+pub(crate) async fn post_human_input(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(e) = person_only(&state, &user, credential.is_some(), &headers).await {
+        return e.into_response();
+    }
+    let Ok(input) = serde_json::from_slice::<WindowInput>(&body) else { return HumanError::BadInput.into_response() };
+    let computer = match ask_computer(&state, &user, &id, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    // Someone else the owner let in is driving this Mac: the same rule as its mouse and keyboard.
+    if let Some(held) = crate::computer_routes::held_by_another_person(&state, &user, &computer.id).await {
+        return held;
+    }
+    match window_input(&computer.id, &user.user_id, &input).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// `POST /computers/:id/human-done`: the older "Continue" (Gizzi, older
+/// apps). No person proof: Gizzi answers with its own token. With an
+/// `ask_id` in the body only that ask completes; without one, the ask on show.
+pub(crate) async fn post_human_done(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if crate::authority::routes::machine_marker(&headers, credential.is_some(), &user.user_id).is_some() {
+        return HumanError::MachineCaller.into_response();
+    }
+    // Older clients send nothing, `{}` or a body nobody read.
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let ask_id = match &body["ask_id"] {
+        Value::Null => None,
+        Value::String(s) if !s.is_empty() => Some(s.as_str()),
+        _ => return HumanError::BadInput.into_response(),
+    };
+    let computer = match ask_computer(&state, &user, &id, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match human_answer(&computer.id, None, ask_id, HumanAnswer::Done) {
+        Err(e) if ask_id.is_some() => e.into_response(),
+        done => Json(json!({ "ok": true, "window_open": done.is_ok() })).into_response(),
+    }
 }
 
 fn emit_human_event(computer_id: &str, kind: &str, reason: &str, run_id: &str, extra: Map<String, Value>) {
@@ -378,98 +1452,6 @@ pub(crate) async fn take_back_after_person(state: &Arc<AppState>, computer_id: &
             Err(_) => return Err(Fail::from("internal error taking control back")),
         }
     }
-}
-
-/// request_human: hand control to the person, wait for their done signal
-/// (or the timeout), then take the lease back. On this-device the person
-/// already is the controller, so the wait is purely the latch; on guests the
-/// agent's lease is released for the window, so the UI shows the computer
-/// free and the person can take over without a fight.
-async fn request_human(
-    state: &Arc<AppState>,
-    user: &AuthUser,
-    computer: &ComputerResponse,
-    target: &Target,
-    input: &Value,
-    run_id: &str,
-) -> Result<ToolsetResult, Fail> {
-    let reason = input
-        .get("reason")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-        .unwrap_or("The agent needs a person to step in.")
-        .to_string();
-    let timeout_ms = input
-        .get("timeout_ms")
-        .and_then(Value::as_f64)
-        .unwrap_or(300_000.0)
-        .clamp(1_000.0, 1_800_000.0) as u64;
-    hold_for_person(state, user, computer, target, run_id, &reason, Map::new(), timeout_ms).await
-}
-
-/// The request_human window itself: `computer.human_requested` (with
-/// `extra` merged into its data, e.g. a setup card's `steps`), the
-/// `aci_human` push, the wait for `POST /computers/:id/human-done` or the
-/// timeout, then `computer.human_resumed`. Guests give the lease to the
-/// person for the window. Also used by the Safari agent-window setup hold
-/// (computer_safari_window).
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn hold_for_person(
-    state: &Arc<AppState>,
-    user: &AuthUser,
-    computer: &ComputerResponse,
-    target: &Target,
-    run_id: &str,
-    reason: &str,
-    extra: Map<String, Value>,
-    timeout_ms: u64,
-) -> Result<ToolsetResult, Fail> {
-    let reason = reason.to_string();
-    let is_this_device = matches!(target, Target::ThisDevice);
-    let caller = agent_holder(user, Some(run_id));
-
-    // Guests: release the agent's lease for the human window.
-    if !is_this_device {
-        release_for_person(state, &computer.id, &caller).await?;
-    }
-
-    let done = human_gate_open(&computer.id, &reason);
-    emit_human_event(&computer.id, "human_requested", &reason, run_id, {
-        let mut m = extra;
-        m.insert("timeout_ms".into(), json!(timeout_ms));
-        m
-    });
-    crate::computer_block::push_to_owner(
-        &user.user_id,
-        json!({ "kind": "aci_human", "run_id": run_id, "computer_id": computer.id, "reason": reason, "secret": false }),
-    );
-
-    let timed_out = tokio::time::timeout(Duration::from_millis(timeout_ms), done.notified()).await.is_err();
-    HUMAN_GATES.lock().unwrap_or_else(|p| p.into_inner()).remove(&computer.id);
-
-    // Guests: take the lease back. A person who is still driving keeps
-    // control (agents never preempt a person); the next action then answers
-    // 423 and the model can request_human again.
-    if !is_this_device {
-        if let Some(held_by) = take_back_after_person(state, &computer.id, &caller).await? {
-            emit_human_event(&computer.id, "human_resumed", &reason, run_id, {
-                let mut m = Map::new();
-                m.insert("resumed".into(), json!(false));
-                m.insert("held_by".into(), json!(held_by));
-                m
-            });
-            return Ok(human_result(&reason, timed_out, false));
-        }
-    }
-
-    emit_human_event(&computer.id, "human_resumed", &reason, run_id, {
-        let mut m = Map::new();
-        m.insert("resumed".into(), json!(true));
-        m.insert("timed_out".into(), json!(timed_out));
-        m
-    });
-    Ok(human_result(&reason, timed_out, true))
 }
 
 // ---------------------------------------------------------------------------
@@ -677,17 +1659,18 @@ async fn request_secret(
     }
 }
 
-fn human_result(reason: &str, timed_out: bool, resumed: bool) -> ToolsetResult {
+fn human_result(reason: &str, timed_out: bool, resumed: bool, app_quit: bool) -> ToolsetResult {
     ToolsetResult {
         is_error: false,
         content: vec![text(format!(
-            "Human window closed ({reason}). {}.{}",
+            "Human window closed ({reason}). {}.{}{}",
             if timed_out { "Timed out" } else { "The person signaled done" },
             if resumed {
                 " The session has control again."
             } else {
                 " A person still holds control; your next action will ask them to hand it back."
             },
+            if app_quit { " The app they were using is closed now." } else { "" },
         ))],
         browser_state: None,
         screen: screen_info(None),
@@ -1084,6 +2067,48 @@ async fn use_credential(user: &AuthUser, target: &Target, input: &Value) -> Resu
     })
 }
 
+/// Tests: the driver's `human_window`, by app name or pid. An app nobody
+/// added has no driver behind it.
+#[cfg(test)]
+mod fake_driver {
+    use super::*;
+
+    struct App {
+        name: String,
+        pid: i64,
+        bring: Value,
+        calls: Vec<Value>,
+    }
+
+    static APPS: Lazy<Mutex<Vec<App>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+    /// Add an app on the agents' screen; `bring` is the driver's answer to that op.
+    pub fn add(name: &str, pid: i64, bring: Value) {
+        APPS.lock().unwrap().push(App { name: name.into(), pid, bring, calls: Vec::new() });
+    }
+
+    /// Every call this app got, as sent.
+    pub fn calls(pid: i64) -> Vec<Value> {
+        APPS.lock().unwrap().iter().find(|a| a.pid == pid).map(|a| a.calls.clone()).unwrap_or_default()
+    }
+
+    pub async fn rpc(p: Value) -> Result<td::DriverReply, td::DriverFailure> {
+        let mut apps = APPS.lock().unwrap();
+        let app = apps
+            .iter_mut()
+            .find(|a| p["app"] == a.name.as_str() || p["pid"] == a.pid)
+            .ok_or_else(|| td::DriverFailure::Unavailable("no driver".into()))?;
+        app.calls.push(p.clone());
+        Ok(td::DriverReply::Ok(match p["op"].as_str().unwrap_or_default() {
+            "probe" => json!({ "ok": true, "app": { "name": app.name, "pid": app.pid, "window_id": 7 }, "can_bring": true, "was_own": true, "picture": true }),
+            "bring" => app.bring.clone(),
+            "return" => json!({ "ok": true, "app_returned": true, "front_restored": true }),
+            "picture" => json!({ "ok": true, "png_base64": "cG5n", "width": 2, "height": 1, "hash": "h1" }),
+            _ => json!({ "ok": true }),
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1153,16 +2178,296 @@ mod tests {
         }
     }
 
-    #[test]
-    fn human_gate_opens_and_closes_once() {
-        assert!(!human_gate_done("c-test"));
-        let latch = human_gate_open("c-test", "do the captcha");
-        assert!(human_gate_pending("c-test").is_some());
-        assert!(human_gate_done("c-test"));
-        assert!(!human_gate_done("c-test"), "the window is single-shot");
-        // The latch still wakes its waiter even though the gate is gone.
-        latch.notify_waiters();
-        assert!(human_gate_pending("c-test").is_none());
+    // ---- needs you, one app: real queue, routes and database; only the driver is faked ----
+
+    fn owner(id: &str) -> AuthUser {
+        AuthUser { user_id: id.into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None }
+    }
+
+    /// A state with this device registered to `user`, under an id of its own
+    /// (the ask queues are shared by the process).
+    async fn this_mac(user: &str) -> (Arc<AppState>, ComputerResponse) {
+        let dir = std::env::temp_dir().join(format!("allternit-ask-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = crate::test_helpers::app_state(&dir).await;
+        let id = format!("mac-{}", uuid::Uuid::new_v4().simple());
+        st.db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO computers (id, kind, provider, status, owner_type, owner_id, name, os, native_id, billing_source)
+                 VALUES (?1, 'local', ?2, 'running', 'user', ?3, 'My Mac', 'macos', ?1, 'free')",
+                rusqlite::params![id, crate::computer_routes::THIS_DEVICE_PROVIDER, user],
+            )
+            .unwrap();
+        let computer = crate::computer_routes::fetch_computer(&st, &owner(user), &id).await.unwrap().unwrap();
+        (st, computer)
+    }
+
+    /// The agent's `request_human` call, running.
+    fn ask(st: &Arc<AppState>, user: &str, computer: &ComputerResponse, run: &str, input: Value) -> tokio::task::JoinHandle<Result<ToolsetResult, Fail>> {
+        let (st, user, computer, run) = (st.clone(), owner(user), computer.clone(), run.to_string());
+        tokio::spawn(async move { request_human(&st, &user, &computer, &Target::ThisDevice, &input, &run).await })
+    }
+
+    type Events = tokio::sync::broadcast::Receiver<(String, Value)>;
+
+    /// The next `computer.<kind>` event of this computer.
+    async fn next_event(rx: &mut Events, computer_id: &str, kind: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                match rx.recv().await {
+                    Ok((cid, ev)) if cid == computer_id && ev["type"] == format!("computer.{kind}") => return ev["data"].clone(),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(e) => panic!("event stream closed: {e}"),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no computer.{kind}"))
+    }
+
+    fn person() -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("x-allternit-human-proof", crate::subscription_routes::test_desktop_proof().parse().unwrap());
+        h
+    }
+
+    async fn read(res: Response) -> (StatusCode, Value) {
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn act(st: &Arc<AppState>, user: &str, computer: &ComputerResponse, headers: HeaderMap, ask_id: &Value, action: &str) -> (StatusCode, Value) {
+        let body = Bytes::from(json!({ "ask_id": ask_id, "action": action }).to_string());
+        read(post_human_window(State(st.clone()), Extension(owner(user)), None, Path(computer.id.clone()), headers, body).await).await
+    }
+
+    async fn human_done(st: &Arc<AppState>, user: &str, computer: &ComputerResponse, headers: HeaderMap, body: &str) -> (StatusCode, Value) {
+        read(post_human_done(State(st.clone()), Extension(owner(user)), None, Path(computer.id.clone()), headers, Bytes::from(body.to_string())).await).await
+    }
+
+    async fn on_show(st: &Arc<AppState>, user: &str, computer: &ComputerResponse) -> Value {
+        read(get_human_window(State(st.clone()), Extension(owner(user)), Path(computer.id.clone()), HeaderMap::new()).await).await.1["ask"].clone()
+    }
+
+    fn bring_ok() -> Value {
+        json!({ "ok": true, "was_own": true, "prev_front_pid": 42 })
+    }
+
+    fn returns(pid: i64) -> Vec<Value> {
+        fake_driver::calls(pid).into_iter().filter(|c| c["op"] == "return").collect()
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_in_person_brings_the_app_and_done_sends_it_back() {
+        let (st, mac) = this_mac("ask-u1").await;
+        fake_driver::add("AskAppOne", 9101, bring_ok());
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+        let call = ask(&st, "ask-u1", &mac, "ask-run-1", json!({ "reason": "Sign in", "app": "AskAppOne" }));
+        let asked = next_event(&mut rx, &mac.id, "human_requested").await;
+        assert_eq!((&asked["app"]["name"], &asked["app_place"], &asked["can_bring"], &asked["phase"]), (&json!("AskAppOne"), &json!("own"), &json!(true), &json!("asked")));
+        let id = &asked["ask_id"];
+
+        let (status, body) = act(&st, "ask-u1", &mac, HeaderMap::new(), id, "bring").await;
+        assert_eq!((status, &body["error"]), (StatusCode::FORBIDDEN, &json!("person_required")));
+        // An agent can't borrow the person's proof, on the new route or the older one.
+        let mut agent = person();
+        agent.insert("x-allternit-agent-id", "bot_7".parse().unwrap());
+        for (status, body) in [act(&st, "ask-u1", &mac, agent.clone(), id, "bring").await, human_done(&st, "ask-u1", &mac, agent, "").await] {
+            assert_eq!((status, &body["error"]), (StatusCode::FORBIDDEN, &json!("machine_caller")));
+        }
+        assert!(fake_driver::calls(9101).iter().all(|c| c["op"] == "probe"), "nothing moved");
+
+        let (status, body) = act(&st, "ask-u1", &mac, person(), id, "bring").await;
+        assert_eq!((status, &body["phase"]), (StatusCode::OK, &json!("here")));
+        assert_eq!(next_event(&mut rx, &mac.id, "human_window_changed").await["phase"], "here");
+        assert_eq!(on_show(&st, "ask-u1", &mac).await["app_place"], "here");
+
+        assert_eq!(act(&st, "ask-u1", &mac, person(), id, "done").await.1["phase"], "closed");
+        assert!(!call.await.unwrap().unwrap().is_error);
+        let resumed = next_event(&mut rx, &mac.id, "human_resumed").await;
+        assert_eq!((&resumed["ask_id"], &resumed["app_returned"], &resumed["front_restored"], &resumed["resumed"]), (id, &json!(true), &json!(true), &json!(true)));
+        let back = returns(9101);
+        assert_eq!((back.len(), &back[0]["prev_front_pid"]), (1, &json!(42)));
+        assert_eq!(act(&st, "ask-u1", &mac, person(), id, "bring").await.1["error"], "no_open_ask");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_and_a_dropped_call_both_send_the_app_back() {
+        let (st, mac) = this_mac("ask-u2").await;
+        fake_driver::add("AskAppTwo", 9102, bring_ok());
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+
+        let call = ask(&st, "ask-u2", &mac, "ask-run-2", json!({ "app": "AskAppTwo", "timeout_ms": 1000 }));
+        next_event(&mut rx, &mac.id, "human_requested").await;
+        assert!(!call.await.unwrap().unwrap().is_error);
+        let resumed = next_event(&mut rx, &mac.id, "human_resumed").await;
+        assert_eq!((&resumed["timed_out"], &resumed["app_returned"]), (&json!(true), &json!(true)));
+        assert_eq!(returns(9102).len(), 1, "sent though nothing was brought");
+
+        let call = ask(&st, "ask-u2", &mac, "ask-run-2", json!({ "app": "AskAppTwo" }));
+        let asked = next_event(&mut rx, &mac.id, "human_requested").await;
+        assert_eq!(act(&st, "ask-u2", &mac, person(), &asked["ask_id"], "bring").await.0, StatusCode::OK);
+        call.abort();
+        let resumed = next_event(&mut rx, &mac.id, "human_resumed").await;
+        assert_eq!((&resumed["ask_id"], &resumed["app_returned"], &resumed["resumed"]), (&asked["ask_id"], &json!(true), &json!(false)));
+        assert_eq!(returns(9102).len(), 2);
+        assert_eq!(on_show(&st, "ask-u2", &mac).await, Value::Null);
+    }
+
+    /// The bug: one gate per computer, so one "done" released both agents.
+    #[tokio::test]
+    async fn two_asks_take_turns_and_each_done_closes_one() {
+        let (st, mac) = this_mac("ask-u3").await;
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+        let first = ask(&st, "ask-u3", &mac, "ask-run-3a", json!({ "reason": "first" }));
+        let one = next_event(&mut rx, &mac.id, "human_requested").await;
+        let second = ask(&st, "ask-u3", &mac, "ask-run-3b", json!({ "reason": "second" }));
+        while !run_has_ask("ask-run-3b") {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(on_show(&st, "ask-u3", &mac).await["reason"], "first", "the second waits its turn");
+
+        // The older route, with no body: the oldest ask only.
+        let (status, body) = human_done(&st, "ask-u3", &mac, HeaderMap::new(), "").await;
+        assert_eq!((status, body), (StatusCode::OK, json!({ "ok": true, "window_open": true })));
+        first.await.unwrap().unwrap();
+        let two = next_event(&mut rx, &mac.id, "human_requested").await;
+        assert_eq!(two["reason"], "second");
+        assert!(!second.is_finished(), "the first done did not release the second agent");
+
+        // A late click on the first card names its ask: it can't close the second.
+        let named = |id: &Value| json!({ "ask_id": id }).to_string();
+        let (status, body) = human_done(&st, "ask-u3", &mac, HeaderMap::new(), &named(&one["ask_id"])).await;
+        assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("ask_changed")));
+        assert_eq!(human_done(&st, "ask-u3", &mac, HeaderMap::new(), &named(&two["ask_id"])).await.0, StatusCode::OK);
+        second.await.unwrap().unwrap();
+        assert_eq!(human_done(&st, "ask-u3", &mac, HeaderMap::new(), &named(&two["ask_id"])).await.1["error"], "no_open_ask");
+        assert_eq!(human_done(&st, "ask-u3", &mac, HeaderMap::new(), "{}").await.1, json!({ "ok": true, "window_open": false }));
+    }
+
+    #[tokio::test]
+    async fn an_app_that_is_unknown_or_wont_come_forward_leaves_click_when_done() {
+        let (st, mac) = this_mac("ask-u4").await;
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+        // No driver behind this name: today's card.
+        let call = ask(&st, "ask-u4", &mac, "ask-run-4", json!({ "app": "AskAppNobodyHas" }));
+        let asked = next_event(&mut rx, &mac.id, "human_requested").await;
+        assert!(asked.get("app").is_none() && asked["can_bring"] == false && asked["picture"] == false);
+        assert_eq!(act(&st, "ask-u4", &mac, person(), &asked["ask_id"], "bring").await.1["error"], "cannot_bring");
+        human_done(&st, "ask-u4", &mac, HeaderMap::new(), "").await;
+        call.await.unwrap().unwrap();
+
+        // Probed as movable, then refused.
+        fake_driver::add("AskAppStuck", 9104, json!({ "ok": false, "was_own": false, "prev_front_pid": null, "reason": "cannot_raise" }));
+        let call = ask(&st, "ask-u4", &mac, "ask-run-4", json!({ "app": "AskAppStuck" }));
+        let asked = next_event(&mut rx, &mac.id, "human_requested").await;
+        let (status, body) = act(&st, "ask-u4", &mac, person(), &asked["ask_id"], "bring").await;
+        assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("cannot_bring")));
+        let now = on_show(&st, "ask-u4", &mac).await;
+        assert_eq!((&now["phase"], &now["can_bring"]), (&json!("asked"), &json!(false)));
+        // Stop ends the agent's call as stopped, not as done.
+        assert_eq!(act(&st, "ask-u4", &mac, person(), &asked["ask_id"], "stop").await.0, StatusCode::OK);
+        assert_eq!(call.await.unwrap().unwrap_err().code, Some("run_stopped"));
+    }
+
+    /// The bug: a run whose first call was the ask had no row (and a chat's
+    /// next turn an ended one), so Stop was stored nowhere and the agent's
+    /// next call with that run id went through.
+    #[tokio::test]
+    async fn stop_on_a_first_call_ask_blocks_the_runs_next_call() {
+        use crate::computer_agents as agents;
+        use crate::computer_breaker::{check, Block};
+        let (st, mac) = this_mac("ask-u7").await;
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+        let conn = st.db.connect().unwrap();
+        let row = |id: &str| agents::get_run(&conn, "ask-u7", id).unwrap();
+
+        // Turn one: the first call is an ask, answered. The row then ends like any other.
+        let call = ask(&st, "ask-u7", &mac, "ask-run-7", json!({ "reason": "Sign in" }));
+        next_event(&mut rx, &mac.id, "human_requested").await;
+        let waiting = row("ask-run-7").expect("a row before the person can answer");
+        assert_eq!((waiting.step_count, waiting.computer_id.as_deref()), (0, Some(mac.id.as_str())));
+        conn.execute("UPDATE computer_agent_runs SET updated_at = '2020-01-01T00:00:00.000Z' WHERE run_id = 'ask-run-7'", []).unwrap();
+        assert!(agents::sweep_idle(&conn).unwrap().is_empty(), "a run that waits isn't idle");
+        human_done(&st, "ask-u7", &mac, HeaderMap::new(), "").await;
+        call.await.unwrap().unwrap();
+        assert_eq!(row("ask-run-7").unwrap().status, "working");
+        conn.execute("UPDATE computer_agent_runs SET updated_at = '2020-01-01T00:00:00.000Z' WHERE run_id = 'ask-run-7'", []).unwrap();
+        assert_eq!(agents::sweep_idle(&conn).unwrap().len(), 1, "idle again once answered");
+
+        // Stopped: a run never seen before, and one its client had ended.
+        agents::on_ask(&st, &owner("ask-u7"), &mac, &Target::ThisDevice, "ask-run-7b").await;
+        agents::end_run(&conn, "ask-u7", "ask-run-7b", "done", None).unwrap().unwrap();
+        for run in ["ask-run-7a", "ask-run-7b"] {
+            let call = ask(&st, "ask-u7", &mac, run, json!({ "reason": "Sign in" }));
+            let asked = next_event(&mut rx, &mac.id, "human_requested").await;
+            assert_eq!(check(&conn, "ask-u7", Some(run), Some(&mac.id)).unwrap(), None);
+            assert_eq!(act(&st, "ask-u7", &mac, person(), &asked["ask_id"], "stop").await.0, StatusCode::OK);
+            assert_eq!(call.await.unwrap().unwrap_err().code, Some("run_stopped"));
+            assert_eq!(check(&conn, "ask-u7", Some(run), Some(&mac.id)).unwrap(), Some(Block::RunStopped { run_id: run.into() }));
+        }
+    }
+
+    #[tokio::test]
+    async fn input_and_picture_work_only_while_their_ask_is_open() {
+        let (st, mac) = this_mac("ask-u5").await;
+        fake_driver::add("AskAppFive", 9105, bring_ok());
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+        let call = ask(&st, "ask-u5", &mac, "ask-run-5", json!({ "app": "AskAppFive" }));
+        let id = next_event(&mut rx, &mac.id, "human_requested").await["ask_id"].as_str().unwrap().to_string();
+        let send = |body: Value| {
+            let (st, mac) = (st.clone(), mac.id.clone());
+            async move { read(post_human_input(State(st), Extension(owner("ask-u5")), None, Path(mac), person(), Bytes::from(body.to_string())).await).await }
+        };
+
+        assert_eq!(send(json!({ "ask_id": id, "kind": "key", "key": "return" })).await.0, StatusCode::OK);
+        assert_eq!(send(json!({ "ask_id": id, "kind": "scroll", "dy": 90 })).await.0, StatusCode::OK);
+        let sent: Vec<Value> = fake_driver::calls(9105).into_iter().filter(|c| c["op"] == "input").collect();
+        assert_eq!((&sent[0]["key"], &sent[0]["pid"], &sent[0]["window_id"], &sent[1]["dy"]), (&json!("ENTER"), &json!(9105), &json!(7), &json!(5.0)));
+        for bad in [json!({ "key": "cmd+q", "kind": "key" }), json!({ "kind": "tap", "x": 1.2, "y": 0.5 }), json!({ "kind": "tap" }), json!({ "kind": "scroll" }), json!({ "kind": "type", "text": 5 })] {
+            let mut bad = bad;
+            bad["ask_id"] = json!(id);
+            let (status, body) = send(bad).await;
+            assert_eq!((status, &body["error"]), (StatusCode::BAD_REQUEST, &json!("bad_input")));
+        }
+        assert_eq!(send(json!({ "ask_id": "ask_other", "kind": "key", "key": "TAB" })).await.1["error"], "ask_changed");
+        assert_eq!(window_picture(&mac.id, "ask-u5", &id, None).await.unwrap()["png_base64"], "cG5n");
+        assert_eq!(window_picture(&mac.id, "ask-u5", &id, Some("h1")).await.unwrap(), json!({ "unchanged": true, "hash": "h1" }));
+
+        human_done(&st, "ask-u5", &mac, HeaderMap::new(), "").await;
+        call.await.unwrap().unwrap();
+        let before = fake_driver::calls(9105).len();
+        assert_eq!(send(json!({ "ask_id": id, "kind": "type", "text": "hunter2" })).await.1["error"], "no_open_ask");
+        assert_eq!(window_picture(&mac.id, "ask-u5", &id, None).await.unwrap_err(), HumanError::NoOpenAsk);
+        assert_eq!(fake_driver::calls(9105).len(), before, "nothing reached the app");
+    }
+
+    #[tokio::test]
+    async fn a_late_screen_reads_the_owners_ask_and_never_a_secret_one() {
+        let (st, mac) = this_mac("ask-u6").await;
+        let (user, target) = (owner("ask-u6"), Target::ThisDevice);
+        let mut rx = crate::computer_toolset::ACTION_EVENTS.subscribe();
+        // A masked-box ask is waiting: the lookup says nothing about it.
+        let secret = {
+            let (user, mac) = (user.clone(), mac.clone());
+            tokio::spawn(async move { request_secret(&user, &mac, &target, &json!({ "secret": { "label": "Bank code", "element_id": "e7" } }), "ask-run-6").await })
+        };
+        let asked = next_event(&mut rx, &mac.id, "secret_requested").await;
+        assert!(asked.get("ask_id").is_none());
+        assert_eq!(on_show(&st, "ask-u6", &mac).await, Value::Null);
+
+        let call = ask(&st, "ask-u6", &mac, "ask-run-6", json!({ "reason": "Solve the puzzle" }));
+        let asked = next_event(&mut rx, &mac.id, "human_requested").await;
+        let shown = on_show(&st, "ask-u6", &mac).await;
+        assert_eq!((&shown["ask_id"], &shown["reason"], &shown["run_id"]), (&asked["ask_id"], &json!("Solve the puzzle"), &json!("ask-run-6")));
+        assert!(chrono::DateTime::parse_from_rfc3339(shown["timeout_at"].as_str().unwrap()).is_ok());
+        // Someone else on the same computer has no ask here.
+        assert!(with_open_ask(&mac.id, Some("ask-stranger"), None, |_| ()).is_err());
+        call.abort();
+        secret.abort();
     }
 
     /// Security regression (Safari spike, 2026-11-26): use_credential on

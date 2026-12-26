@@ -866,6 +866,26 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
   /computers/{id}/human-window:
+    get:
+      operationId: getComputerHumanWindow
+      summary: The oldest open `request_human` ask on this computer
+      description: |
+        For a screen opened after `computer.human_requested` went out (from a
+        notification, or after a reconnect). Owner only; it changes nothing, so
+        no person proof. `ask` is null when nothing waits. A secret ask is never
+        returned. A 404 means an older server.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_v2.rs get_human_window
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "The open ask; `ask` is null when nothing waits."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowLookup" }
+        default: { $ref: "#/components/responses/Error" }
     post:
       operationId: answerComputerHumanWindow
       summary: Answer an open `request_human` ask (bring the app here, done, or stop)
@@ -876,9 +896,11 @@ paths:
         same and stops the run. Both answer `phase: closed`. Owner only, with
         person proof (`X-Allternit-Human-Proof`, or the Clerk session bearer).
         `POST /computers/{id}/human-done` stays for older clients and completes
-        the oldest open ask.
+        the oldest open ask, or only the one named by an optional
+        `{ "ask_id": ... }` body (409 `ask_changed` / `no_open_ask`). It needs no
+        person proof but refuses `machine_caller`.
       x-base: api
-      x-handler: cmd/allternit-api/src/computer_v2.rs
+      x-handler: cmd/allternit-api/src/computer_v2.rs post_human_window
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -919,7 +941,7 @@ paths:
         nothing moved. Owner only, with the same person proof as
         `POST /computers/{id}/human-window`.
       x-base: api
-      x-handler: cmd/allternit-api/src/computer_v2.rs
+      x-handler: cmd/allternit-api/src/computer_v2.rs get_human_picture
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -957,7 +979,7 @@ paths:
         shown to the agent. Owner only, with the same person proof as
         `POST /computers/{id}/human-window`.
       x-base: api
-      x-handler: cmd/allternit-api/src/computer_v2.rs
+      x-handler: cmd/allternit-api/src/computer_v2.rs post_human_input
       tags: [Computers]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -987,6 +1009,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "423":
+          description: "`computer_controlled_elsewhere`: another person has control of this computer."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
   /computers/{id}/block-resolve:
     post:
@@ -994,7 +1021,8 @@ paths:
       summary: Answer a `computer.block_detected` hold (continue, stop, or re-run on the person's Mac)
       description: |
         `continue`: the person signed in or solved the page; the run goes on and
-        the same domain + kind won't hold this run again. `stop`: the run ends.
+        the same domain + kind won't hold this run again. `stop`: the run ends,
+        and later calls with its `run_id` answer `run_stopped`.
         `rerun`: the run ends here and the CLIENT starts a new run on
         `rerun_target` (one of the event's `rerun_targets`) with
         `rerun_of` set to the returned `run_id` on its toolset calls. The server
@@ -4106,7 +4134,32 @@ components:
         run_id: { type: string }
         ask_id: { type: string }
         phase: { type: string, enum: [asked, here] }
+        can_bring: { type: boolean, description: "False once the app turned out not to come forward: show Click when done." }
         app: { $ref: "#/components/schemas/HumanWindowApp" }
+    HumanWindowLookup:
+      type: object
+      required: [ask]
+      properties:
+        ask:
+          oneOf:
+            - { $ref: "#/components/schemas/HumanWindowAsk" }
+            - { type: "null" }
+    HumanWindowAsk:
+      type: object
+      description: An open ask, with the same field meanings as `computer.human_requested`.
+      required: [ask_id, run_id, reason, can_bring, app_place, picture, phase, timeout_at]
+      properties:
+        ask_id: { type: string }
+        run_id: { type: string }
+        reason: { type: string }
+        app: { $ref: "#/components/schemas/HumanWindowApp" }
+        can_bring: { type: boolean }
+        app_place: { type: string, enum: [own, here] }
+        picture: { type: boolean }
+        phase: { type: string, enum: [asked, here] }
+        timeout_at: { type: string, format: date-time }
+        steps: { type: array, items: { type: string }, description: "With `kind: safari_profile`: the setup steps." }
+        kind: { type: string, enum: [safari_profile] }
     HumanWindowApp:
       type: object
       description: The app an ask is about.
@@ -4148,8 +4201,8 @@ components:
         x: { type: number, minimum: 0, maximum: 1, description: Fraction of the picture's width. }
         y: { type: number, minimum: 0, maximum: 1, description: Fraction of the picture's height. }
         text: { type: string, description: "`type` only." }
-        key: { type: string, description: "`key` only." }
-        dy: { type: number, description: "`scroll` only." }
+        key: { type: string, enum: [ENTER, TAB, BACKSPACE, DELETE, ESCAPE, SPACE, UP, DOWN, LEFT, RIGHT], description: "`key` only. Any case; `RETURN` is read as `ENTER`. No modifier combinations." }
+        dy: { type: number, description: "`scroll` only, required: a fraction of the picture's height, positive scrolls down (0.5 = half the picture). Clamped to -5..5." }
     HumanWindowError:
       type: object
       required: [error, message]

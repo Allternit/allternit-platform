@@ -2,11 +2,13 @@
 //!
 //! Every surface lists, filters and follows the agents working on the
 //! owner's computers from here (`computer_agent_runs`, V318). Rows are
-//! written at the two choke points only:
+//! written at these choke points only:
 //!
 //! * [`on_step`]: every executed step of `computer_toolset::execute` that
 //!   names a `run_id` (subtask steps included, through `execute_step`). A call
 //!   with no `run_id` is a one-off and makes no row.
+//! * [`on_ask`]: the run waits for a person (`request_human`, a blocked page).
+//!   Its row must be live before they can press Stop, also on its first call.
 //! * [`on_run_started`] / [`on_run_ended`]: `aci_routes::start_run` (ACU
 //!   planning runs and phone web runs) and the end of their task.
 //! * [`subtask_started`] / [`SubtaskRun`]: the child run of a `run_subtask`,
@@ -17,7 +19,9 @@
 //! ACU, phone web, a subtask loop) or `client` (a toolset client). A live
 //! `client` run with no call for [`IDLE_TTL_SECS`] (the control-lease TTL)
 //! ends as `done` with `stop_reason` `idle` ([`sweep_idle`]); a run waiting on
-//! the person (`needs_you`, `paused`) ends after [`WAITING_TTL_SECS`]. A
+//! the person (`needs_you`, `paused`) ends after [`WAITING_TTL_SECS`], and one
+//! held by an ask (`computer_v2::run_has_ask`) or a blocked page
+//! (`computer_block::is_held`) not before that closes. A
 //! `server` run is never swept: a planning step can take longer than the
 //! lease TTL. At API start a `server` run whose task is gone ends as `failed`
 //! with `stop_reason` [`RESTART_REASON`] ([`end_orphaned_after_restart`]).
@@ -46,9 +50,9 @@
 //! `/aci/stop/:id`); [`stop_all`] stops every live run of the owner.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -280,6 +284,54 @@ pub fn get_run(conn: &Connection, owner: &str, run_id: &str) -> rusqlite::Result
     conn.query_row(&format!("SELECT {COLS} FROM computer_agent_runs WHERE run_id = ?1 AND owner = ?2"), params![run_id, owner], row).optional()
 }
 
+fn insert_client_run(conn: &Connection, s: &StepRecord, step_count: i64, at: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, agent_name, session_id, thread_id, project_id, app, status, step_count, step, frame_step_id, started_at, updated_at, driver)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'working', ?15, ?12, ?13, ?14, ?14, 'client')",
+        params![s.run_id, s.owner, s.computer_id, s.computer_name, s.target, s.bot_id, s.agent_name, s.session_id, s.thread_id, s.project_id, s.app, s.step, s.frame_step_id, at, step_count],
+    )
+}
+
+/// The result of [`open_for_ask`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum AskRow {
+    /// The row is new, or was over and is live again.
+    Opened(AgentRun),
+    /// Already live, or another owner's: nothing written.
+    Kept,
+    /// The run was stopped: it may not ask.
+    Stopped,
+}
+
+/// Make sure a run that waits for a person has a live row, so a stop has
+/// something to end. No step is counted. A row that ended without a stop is
+/// opened again, also one its client ended: a chat keeps its run id from one
+/// turn to the next and ends the run after each.
+pub fn open_for_ask(conn: &mut Connection, s: &StepRecord) -> rusqlite::Result<AskRow> {
+    let at = now();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let existing: Option<(String, String, bool)> = tx
+        .query_row("SELECT owner, status, ended_at IS NOT NULL FROM computer_agent_runs WHERE run_id = ?1", params![s.run_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    match existing {
+        None => {
+            insert_client_run(&tx, s, 0, &at)?;
+        }
+        Some((owner, ..)) if owner != s.owner => return Ok(AskRow::Kept),
+        Some((_, _, false)) => return Ok(AskRow::Kept),
+        Some((_, status, true)) if status == "stopped" => return Ok(AskRow::Stopped),
+        Some(_) => {
+            tx.execute(
+                "UPDATE computer_agent_runs SET status = 'working', stop_reason = NULL, ended_at = NULL, driver = 'client', updated_at = ?2 WHERE run_id = ?1",
+                params![s.run_id, at],
+            )?;
+        }
+    }
+    let run = tx.query_row(&format!("SELECT {COLS} FROM computer_agent_runs WHERE run_id = ?1"), params![s.run_id], row)?;
+    tx.commit()?;
+    Ok(AskRow::Opened(run))
+}
+
 /// Insert the run on its first step, else count the step on it.
 pub fn record_step(conn: &mut Connection, s: &StepRecord) -> rusqlite::Result<StepOutcome> {
     let at = now();
@@ -289,11 +341,7 @@ pub fn record_step(conn: &mut Connection, s: &StepRecord) -> rusqlite::Result<St
         .optional()?;
     let changed = match &existing {
         None => {
-            tx.execute(
-                "INSERT INTO computer_agent_runs (run_id, owner, computer_id, computer_name, target, bot_id, agent_name, session_id, thread_id, project_id, app, status, step_count, step, frame_step_id, started_at, updated_at, driver)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'working', 1, ?12, ?13, ?14, ?14, 'client')",
-                params![s.run_id, s.owner, s.computer_id, s.computer_name, s.target, s.bot_id, s.agent_name, s.session_id, s.thread_id, s.project_id, s.app, s.step, s.frame_step_id, at],
-            )?;
+            insert_client_run(&tx, s, 1, &at)?;
             true
         }
         Some((owner, ..)) if owner != &s.owner => return Ok(StepOutcome::Ignored),
@@ -391,8 +439,8 @@ pub fn end_run(conn: &Connection, owner: &str, run_id: &str, status: &str, reaso
 }
 
 /// End every live client-driven run that has gone quiet (see the module
-/// doc); a `driver = 'server'` row is never swept. Returns the ended rows,
-/// every owner's.
+/// doc); a `driver = 'server'` row is never swept, nor is a run held for a
+/// person. Returns the ended rows, every owner's.
 pub fn sweep_idle(conn: &Connection) -> rusqlite::Result<Vec<AgentRun>> {
     let (idle, waiting) = (ago(IDLE_TTL_SECS), ago(WAITING_TTL_SECS));
     let stale: Vec<(String, String)> = conn
@@ -405,6 +453,10 @@ pub fn sweep_idle(conn: &Connection) -> rusqlite::Result<Vec<AgentRun>> {
         .collect::<rusqlite::Result<_>>()?;
     let mut ended = Vec::new();
     for (run_id, owner) in stale {
+        // Held for a person (an ask, queued ones too, or a blocked page).
+        if crate::computer_v2::run_has_ask(&run_id) || crate::computer_block::is_held(&run_id) {
+            continue;
+        }
         if let Some(run) = end_run(conn, &owner, &run_id, "done", Some(IDLE_REASON))? {
             ended.push(run);
         }
@@ -617,12 +669,103 @@ async fn record_step_row(
     );
 }
 
+/// What a run's latest toolset call says about the run, kept so [`on_ask`] can
+/// write the same row [`on_step`] would after the call.
+#[derive(Debug, Clone, Default)]
+struct RunCall {
+    actor: ActionActor,
+    session_id: Option<String>,
+    project_id: Option<String>,
+    app: Option<String>,
+}
+
+/// By `(owner, run_id)`.
+static RUN_CALLS: Lazy<Mutex<HashMap<(String, String), (RunCall, Instant)>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+const RUN_CALL_TTL: Duration = Duration::from_secs(3600);
+
+/// A toolset call of a named run starts (`computer_toolset::execute_unredacted`).
+pub(crate) fn note_call(owner: &str, req: &ToolsetRequest) {
+    let Some(run_id) = clean_run_id(req.run_id.as_deref()) else { return };
+    let call = RunCall {
+        // No step text: it is masked with the owner's secrets only later.
+        actor: ActionActor { step: None, ..ActionActor::from_request(req, &[]) },
+        session_id: req.session_id.clone(),
+        project_id: req.project_id.clone(),
+        app: app_of(&req.input),
+    };
+    let mut calls = RUN_CALLS.lock().unwrap_or_else(|p| p.into_inner());
+    calls.retain(|_, (_, at)| at.elapsed() < RUN_CALL_TTL);
+    calls.insert((owner.to_string(), run_id), (call, Instant::now()));
+}
+
+/// The run is about to wait for a person: its row is live before the ask is
+/// shown ([`open_for_ask`]), so [`stop_run`] has a row to end and the run's
+/// next call gets `run_stopped`. `false`: the run was stopped already. A call
+/// without a run id of its own is a one-off and still makes no row.
+pub(crate) async fn on_ask(state: &Arc<AppState>, user: &AuthUser, computer: &ComputerResponse, target: &Target, run_id: &str) -> bool {
+    let Some(run_id) = clean_run_id(Some(run_id)).filter(|r| !crate::computer_toolset::is_one_off_run(r)) else { return true };
+    let owner = user.user_id.clone();
+    let call = RUN_CALLS.lock().unwrap_or_else(|p| p.into_inner()).get(&(owner.clone(), run_id.clone())).map(|(c, _)| c.clone()).unwrap_or_default();
+    let mut rec = StepRecord {
+        run_id: run_id.clone(),
+        owner,
+        computer_id: Some(computer.id.clone()),
+        computer_name: clip(Some(&computer.name), LINK_MAX),
+        target: target_kind(target).to_string(),
+        agent_name: call.actor.name,
+        app: call.app,
+        ..Default::default()
+    };
+    let fallback_bot = call.actor.agent_id.or_else(|| computer.bot_id.clone().filter(|b| !b.trim().is_empty()));
+    let (session, project) = (call.session_id, call.project_id);
+    let db = state.db.clone();
+    let opened = tokio::task::spawn_blocking(move || -> rusqlite::Result<AskRow> {
+        let mut conn = db.connect()?;
+        let (session_id, thread_id, thread_bot, project_id) = check_links(&conn, &rec.owner, session.as_deref(), project.as_deref());
+        rec.bot_id = thread_bot.filter(|b| !b.is_empty()).or(fallback_bot);
+        (rec.session_id, rec.thread_id, rec.project_id) = (session_id, thread_id, project_id);
+        // The client had ended this run: that task's "For this task" grants
+        // ended with it, and an ask must not make them count again.
+        let over = get_run(&conn, &rec.owner, &rec.run_id)?.is_some_and(|r| !r.is_live() && !matches!(r.stop_reason.as_deref(), Some(IDLE_REASON | RESTART_REASON)));
+        if over {
+            crate::task_grants::revoke_for_run(&db, &rec.owner, &rec.run_id);
+        }
+        open_for_ask(&mut conn, &rec)
+    })
+    .await;
+    match opened {
+        Ok(Ok(AskRow::Opened(run))) => publish_upserted(&run),
+        Ok(Ok(AskRow::Kept)) => {}
+        Ok(Ok(AskRow::Stopped)) => return false,
+        other => tracing::error!(run_id = %run_id, ?other, "no row for a run that asks for a person: a stop can't be stored"),
+    }
+    true
+}
+
 /// A toolset call answered 409 `approval_required`: the run waits on the
 /// person. Only a row that already exists changes.
 pub(crate) async fn on_needs_you(state: &Arc<AppState>, user: &AuthUser, run_id: Option<&str>) {
     let Some(run_id) = clean_run_id(run_id) else { return };
     let (db, owner) = (state.db.clone(), user.user_id.clone());
     if let Ok(Ok(Some(run))) = tokio::task::spawn_blocking(move || set_live_status(&db.connect()?, &owner, &run_id, "needs_you")).await {
+        publish_upserted(&run);
+    }
+}
+
+/// The person answered (or the ask timed out): a run [`on_needs_you`] marked
+/// works again. A run paused or ended meanwhile keeps its status.
+pub(crate) async fn on_person_done(state: &Arc<AppState>, user: &AuthUser, run_id: &str) {
+    let Some(run_id) = clean_run_id(Some(run_id)) else { return };
+    let (db, owner) = (state.db.clone(), user.user_id.clone());
+    let done = tokio::task::spawn_blocking(move || {
+        let conn = db.connect()?;
+        match get_run(&conn, &owner, &run_id)? {
+            Some(run) if run.status == "needs_you" => set_live_status(&conn, &owner, &run_id, "working"),
+            _ => Ok(None),
+        }
+    })
+    .await;
+    if let Ok(Ok(Some(run))) = done {
         publish_upserted(&run);
     }
 }
