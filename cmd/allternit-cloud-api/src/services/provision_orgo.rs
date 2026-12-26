@@ -141,6 +141,22 @@ pub const ORGO_WAKE_WAIT_SECONDS: u64 = 90;
 const FIRST_BOOT_BACKOFF_MINUTES: i64 = 15;
 const FIRST_BOOT_FAILED_PREFIX: &str = "first boot failed";
 
+/// The claim of a running erase, kept in `error_message` (status
+/// `provisioning`): the old computer is being deleted.
+pub(super) const ERASE_DELETING: &str = "This computer is being erased.";
+/// Same claim, next phase: the old computer is confirmed gone.
+pub(super) const ERASE_STARTING: &str = "This computer was erased. Its new one is starting.";
+/// Status `error` with this message: the old computer is gone and the new one
+/// did not start. An erase of such a row only creates.
+const ERASE_UNFINISHED: &str = "This computer was erased, but its new one didn't start.";
+/// A claim untouched this long belongs to a process that died (one provider
+/// call gives up after 330 s).
+const ERASE_STALE_MINUTES: i64 = 15;
+/// How many times, this far apart, the provider is asked whether a deleted
+/// computer is gone before a new one takes its name.
+const ERASE_CONFIRM_TRIES: usize = 10;
+const ERASE_CONFIRM_WAIT: StdDuration = StdDuration::from_secs(3);
+
 /// True for an `orgo://` host endpoint.
 pub fn is_orgo_endpoint(endpoint: &str) -> bool {
     provider_for_endpoint(endpoint) == ORGO_SCHEME
@@ -1688,6 +1704,36 @@ pub(crate) fn moved_computer_name(current: &str, city: &str) -> String {
     format!("{base}-{city}")
 }
 
+/// The phase of the erase holding this row ([`ERASE_DELETING`] or
+/// [`ERASE_STARTING`]), if one does.
+pub(super) fn erase_claim(row: &InstanceRow) -> Option<&str> {
+    if matches!(row.status.as_str(), "deleted" | "suspended" | "error") {
+        return None;
+    }
+    row.error_message
+        .as_deref()
+        .filter(|message| [ERASE_DELETING, ERASE_STARTING].contains(message))
+}
+
+/// A row that passed every erase check.
+struct EraseReady {
+    host_id: String,
+    backend: Arc<dyn ProvisionBackend>,
+    last_backup_at: Option<DateTime<Utc>>,
+    /// An earlier erase already deleted the old computer: only create.
+    unfinished: bool,
+}
+
+/// The answer of `GET /api/v1/computers/:id/rebuild`.
+#[derive(Debug)]
+pub struct RebuildCheck {
+    /// The newest finished backup, when it was read.
+    pub last_backup_at: Option<DateTime<Utc>>,
+    pub unfinished: bool,
+    /// Why it can't be erased now; `None` = it can.
+    pub refusal: Option<CloudActionError>,
+}
+
 impl ProvisioningService {
     /// The caller's live cloud computer for a console route. The console row
     /// id of a cloud computer is `provisioned_instances.id`; a paired or
@@ -1820,54 +1866,242 @@ impl ProvisioningService {
         Ok(self.get_for_user(&row.id, user_id).await?)
     }
 
-    /// `POST /api/v1/computers/:id/rebuild`: delete the Orgo computer and
-    /// create + first-boot a new one in the same city, size and template.
-    ///
-    /// Held until a backup check passes: without an Orgo daily backup newer
-    /// than [`REBUILD_BACKUP_MAX_AGE_HOURS`] it is 409 `no_recent_backup` and
-    /// nothing destructive runs. The row id stays the same (Orgo computers
-    /// are found by their name, `incus_name`, which is kept), so console row
-    /// ids, metrics and approvals keep pointing at it. The old runtime
-    /// device is revoked and the row takes a new pairing code; the new
-    /// computer pairs on first boot like a new one.
-    pub async fn rebuild_cloud(&self, instance_id: &str, user_id: &str) -> Result<InstanceView, CloudActionError> {
-        let row = self.console_cloud_row(instance_id, user_id).await?;
+    /// Whether this row may be erased now. Read only; `GET` and `POST
+    /// /rebuild` share it, so they never disagree.
+    async fn erase_ready(&self, row: &InstanceRow) -> Result<EraseReady, CloudActionError> {
         if row.is_free() {
             return Err(CloudActionError::NotSupported("rebuild"));
         }
-        if !matches!(row.status.as_str(), "running" | "stopped" | "sleeping") {
-            return Err(CloudActionError::Busy { status: row.status });
+        if erase_claim(row).is_some() {
+            return Err(CloudActionError::EraseRunning);
+        }
+        let unfinished = row.status == "error" && row.error_message.as_deref() == Some(ERASE_UNFINISHED);
+        if !unfinished && !matches!(row.status.as_str(), "running" | "stopped" | "sleeping") {
+            return Err(CloudActionError::Busy { status: row.status.clone() });
         }
         let Some(host_id) = row.host_id.clone() else {
-            return Err(CloudActionError::Busy { status: row.status });
+            return Err(CloudActionError::Busy { status: row.status.clone() });
         };
-        let backend = self.backend_for_row(&row).await?;
+        let backend = self
+            .backend_for_row(row)
+            .await
+            .map_err(|error| CloudActionError::BackupCheckFailed(error.to_string()))?;
         if backend.provider() != ORGO_SCHEME {
             return Err(CloudActionError::NotSupported("rebuild"));
         }
-        let latest = backend
-            .latest_backup_at(&row.incus_name)
-            .await
-            .map_err(|error| {
-                tracing::warn!(id = %row.id, %error, "rebuild: backup list unreadable; held");
-                CloudActionError::BackupCheckFailed(error.to_string())
-            })?;
-        let fresh = latest.is_some_and(|at| Utc::now() - at <= Duration::hours(REBUILD_BACKUP_MAX_AGE_HOURS));
-        if !fresh {
+        // The old disk is already gone: there is no backup left to ask for.
+        if unfinished {
+            return Ok(EraseReady { host_id, backend, last_backup_at: None, unfinished });
+        }
+        let latest = backend.latest_backup_at(&row.incus_name).await.map_err(|error| {
+            tracing::warn!(id = %row.id, %error, "rebuild: backup list unreadable; held");
+            CloudActionError::BackupCheckFailed(error.to_string())
+        })?;
+        if !latest.is_some_and(|at| Utc::now() - at <= Duration::hours(REBUILD_BACKUP_MAX_AGE_HOURS)) {
             return Err(CloudActionError::NoRecentBackup { latest });
         }
+        Ok(EraseReady { host_id, backend, last_backup_at: latest, unfinished })
+    }
+
+    /// `GET /api/v1/computers/:id/rebuild`: may the owner erase this computer
+    /// now, and if not, why. Changes nothing and never wakes it.
+    pub async fn rebuild_check(&self, instance_id: &str, user_id: &str) -> Result<RebuildCheck, CloudActionError> {
+        let row = self.console_cloud_row(instance_id, user_id).await?;
+        match self.erase_ready(&row).await {
+            Ok(ready) => Ok(RebuildCheck {
+                last_backup_at: ready.last_backup_at,
+                unfinished: ready.unfinished,
+                refusal: None,
+            }),
+            Err(refusal) => Ok(RebuildCheck {
+                last_backup_at: match &refusal {
+                    CloudActionError::NoRecentBackup { latest } => *latest,
+                    _ => None,
+                },
+                unfinished: false,
+                refusal: Some(refusal),
+            }),
+        }
+    }
+
+    /// `POST /api/v1/computers/:id/rebuild`: delete the Orgo computer and
+    /// create + first-boot a new one in the same city, size and template. The
+    /// route checks the person and the typed name first, and runs this in its
+    /// own task so a closed connection can't stop it halfway.
+    ///
+    /// Held until a backup check passes: without an Orgo daily backup newer
+    /// than [`REBUILD_BACKUP_MAX_AGE_HOURS`] it is 409 `no_recent_backup` and
+    /// nothing destructive runs. Then the row is claimed ([`ERASE_DELETING`])
+    /// in one guarded update, so of two calls only one deletes. When the new
+    /// computer can't be created the row is [`ERASE_UNFINISHED`]; erasing it
+    /// again creates and deletes nothing. A claim whose process died is
+    /// settled by reconcile ([`Self::settle_stale_erase`]).
+    ///
+    /// The row id stays the same (Orgo computers are found by their name,
+    /// `incus_name`, which is kept), so console row ids, metrics and approvals
+    /// keep pointing at it. The old runtime device is revoked and the row
+    /// takes a new pairing code; the new computer pairs on first boot.
+    pub async fn rebuild_cloud(&self, instance_id: &str, user_id: &str) -> Result<InstanceView, CloudActionError> {
+        let row = self.console_cloud_row(instance_id, user_id).await?;
+        let ready = self.erase_ready(&row).await?;
         let (location, template): (Option<String>, Option<String>) =
             sqlx::query_as("SELECT location, template FROM provisioned_instances WHERE id = $1")
                 .bind(&row.id)
                 .fetch_one(&self.db)
                 .await
                 .map_err(ApiError::from)?;
-
-        // Destructive from here on.
-        match backend.delete(&row.incus_name).await {
-            Ok(()) | Err(ProvisionError::NotFound(_)) => {}
-            Err(error) => return Err(CloudActionError::Api(error.to_api_error())),
+        if ready.unfinished {
+            self.claim_unfinished_erase(&row, &ready.host_id).await?;
+        } else {
+            self.claim_erase(&row).await?;
+            self.delete_for_erase(&row, &*ready.backend).await?;
         }
+        // The old disk is gone from here on.
+        let placement = CloudPlacement {
+            location: location.clone(),
+            template,
+            idempotency_key: Some(Uuid::new_v4().to_string()),
+        };
+        if let Err(error) = self.start_after_erase(&row, &ready.host_id, &placement).await {
+            tracing::warn!(id = %row.id, %error, "rebuild: old computer deleted, new one not created");
+            if let Err(error) = self.mark_erase_unfinished(&row).await {
+                tracing::error!(id = %row.id, %error, "rebuild: row not marked; reconcile settles it");
+            }
+            let reason = if is_region_unavailable(&error) { "region_unavailable" } else { "create_failed" };
+            return Err(CloudActionError::EraseUnfinished { reason, location });
+        }
+        tracing::info!(id = %row.id, "cloud computer rebuilt; first boot running");
+        Ok(self.get_for_user(&row.id, user_id).await?)
+    }
+
+    /// Take the row for one erase. Only the call whose update lands may
+    /// delete. The name is checked because a move finishing meanwhile puts
+    /// another computer on the row.
+    async fn claim_erase(&self, row: &InstanceRow) -> Result<(), CloudActionError> {
+        let claimed = sqlx::query(
+            "UPDATE provisioned_instances SET status = 'provisioning', error_message = $3, updated_at = CURRENT_TIMESTAMP \
+             WHERE id = $1 AND incus_name = $2 AND status IN ('running', 'stopped', 'sleeping') \
+               AND COALESCE(error_message, '') NOT IN ($3, $4)",
+        )
+        .bind(&row.id)
+        .bind(&row.incus_name)
+        .bind(ERASE_DELETING)
+        .bind(ERASE_STARTING)
+        .execute(&self.db)
+        .await
+        .map_err(ApiError::from)?;
+        if claimed.rows_affected() == 1 {
+            Ok(())
+        } else {
+            Err(self.claim_lost(row).await?)
+        }
+    }
+
+    /// Why a claim did not land: another erase has the row, or it changed.
+    async fn claim_lost(&self, row: &InstanceRow) -> Result<CloudActionError, ApiError> {
+        let now = self.fetch_row(&row.id, None).await?;
+        Ok(if erase_claim(&now).is_some() {
+            CloudActionError::EraseRunning
+        } else {
+            CloudActionError::Busy { status: now.status }
+        })
+    }
+
+    /// The same claim for an erase that already deleted: the row goes back to
+    /// `provisioning` and takes its host allocation again (released when the
+    /// create failed), both or neither.
+    async fn claim_unfinished_erase(&self, row: &InstanceRow, host_id: &str) -> Result<(), CloudActionError> {
+        let size = row.allocation();
+        let mut transaction = self.db.begin().await.map_err(ApiError::from)?;
+        let claimed = sqlx::query(
+            "UPDATE provisioned_instances SET status = 'provisioning', error_message = $2, updated_at = CURRENT_TIMESTAMP \
+             WHERE id = $1 AND status = 'error' AND error_message = $3",
+        )
+        .bind(&row.id)
+        .bind(ERASE_STARTING)
+        .bind(ERASE_UNFINISHED)
+        .execute(&mut *transaction)
+        .await
+        .map_err(ApiError::from)?;
+        if claimed.rows_affected() == 0 {
+            transaction.rollback().await.map_err(ApiError::from)?;
+            return Err(self.claim_lost(row).await?);
+        }
+        let reserved = sqlx::query(
+            r#"
+            UPDATE provisioned_hosts
+            SET cpu_cores_allocated = cpu_cores_allocated + $1,
+                memory_mb_allocated = memory_mb_allocated + $2,
+                disk_gb_allocated = disk_gb_allocated + $3,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = $4
+              AND cpu_cores_allocated + $1 <= cpu_cores_total
+              AND memory_mb_allocated + $2 <= memory_mb_total
+              AND disk_gb_allocated + $3 <= disk_gb_total
+            "#,
+        )
+        .bind(size.cpu_cores as i32)
+        .bind(size.memory_mb)
+        .bind(size.disk_gb)
+        .bind(host_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(ApiError::from)?;
+        if reserved.rows_affected() == 0 {
+            // The row stays as it was: unfinished.
+            transaction.rollback().await.map_err(ApiError::from)?;
+            return Err(CloudActionError::EraseUnfinished { reason: "no_capacity", location: None });
+        }
+        transaction.commit().await.map_err(ApiError::from)?;
+        Ok(())
+    }
+
+    /// Delete the claimed computer and wait until the provider no longer has
+    /// it: a create under a name still in use would adopt the old computer,
+    /// files and all.
+    async fn delete_for_erase(&self, row: &InstanceRow, backend: &dyn ProvisionBackend) -> Result<(), CloudActionError> {
+        let accepted = match backend.delete(&row.incus_name).await {
+            Ok(()) | Err(ProvisionError::NotFound(_)) => true,
+            Err(error) => {
+                tracing::warn!(id = %row.id, %error, "rebuild: delete refused or unanswered");
+                false
+            }
+        };
+        for attempt in 1..=ERASE_CONFIRM_TRIES {
+            match backend.status(&row.incus_name).await {
+                Ok(BackendStatus::NotFound) | Err(ProvisionError::NotFound(_)) => return Ok(()),
+                Ok(BackendStatus::Running | BackendStatus::Stopped) if !accepted => {
+                    sqlx::query(
+                        "UPDATE provisioned_instances SET status = $2, error_message = NULL, updated_at = CURRENT_TIMESTAMP \
+                         WHERE id = $1 AND status NOT IN ('deleted', 'suspended') AND error_message = $3",
+                    )
+                    .bind(&row.id)
+                    .bind(&row.status)
+                    .bind(ERASE_DELETING)
+                    .execute(&self.db)
+                    .await
+                    .map_err(ApiError::from)?;
+                    return Err(CloudActionError::EraseFailed);
+                }
+                _ => {}
+            }
+            if attempt < ERASE_CONFIRM_TRIES {
+                tokio::time::sleep(ERASE_CONFIRM_WAIT).await;
+            }
+        }
+        // The claim stays on the row; reconcile settles it once it is stale.
+        tracing::error!(id = %row.id, name = %row.incus_name, accepted, "rebuild: can't confirm the old computer is gone");
+        Err(CloudActionError::EraseUnknown)
+    }
+
+    /// The half of an erase after the delete: retire the old runtime, put a
+    /// new pairing code on the row and create the new computer.
+    async fn start_after_erase(
+        &self,
+        row: &InstanceRow,
+        host_id: &str,
+        placement: &CloudPlacement,
+    ) -> Result<(), ApiError> {
         // Revoke first: revoke_device finds the paired link through the
         // row's device_id, which the update below clears.
         if let Some(device_id) = &row.device_id {
@@ -1876,24 +2110,31 @@ impl ProvisioningService {
         let pairing_code = crate::routes::runtime_pairing::random_secret(24);
         let pairing_code_hash = crate::routes::runtime_pairing::sha256_hex(pairing_code.as_bytes());
         let pairing_expires_at = Utc::now() + self.defaults.pairing_ttl;
-        sqlx::query(
+        let held = sqlx::query(
             r#"
             UPDATE provisioned_instances
             SET status = 'provisioning', device_id = NULL,
                 pairing_code_hash = $2, pairing_expires_at = $3,
-                error_message = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE id = $1
+                error_message = $4, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $1 AND status NOT IN ('deleted', 'suspended') AND error_message IN ($4, $5)
             "#,
         )
         .bind(&row.id)
         .bind(&pairing_code_hash)
         .bind(pairing_expires_at)
+        .bind(ERASE_STARTING)
+        .bind(ERASE_DELETING)
         .execute(&self.db)
-        .await
-        .map_err(ApiError::from)?;
+        .await?;
+        if held.rows_affected() == 0 {
+            // Deleted or suspended meanwhile: don't buy it a new computer.
+            return Err(ApiError::Conflict("the computer was retired during its erase".to_string()));
+        }
         if row.status == "running" {
             record_instance_stopped(&self.db, &row.id, "rebuild").await?;
         }
+        // The fresh disk has no SSH keys; the console list says so.
+        super::ssh_keys::forget_ssh_keys(&self.db, &row.id).await;
         let bootstrap = BootstrapContract {
             api: self.defaults.api_base.clone(),
             token: pairing_code,
@@ -1901,46 +2142,114 @@ impl ProvisioningService {
             user_id: row.user_id.clone(),
             expires_at: pairing_expires_at.to_rfc3339(),
         };
-        let placement = CloudPlacement {
-            location: location.clone(),
-            template,
-            idempotency_key: Some(Uuid::new_v4().to_string()),
-        };
-        let result = self
-            .drive_create(
-                &row.id,
-                &host_id,
-                &row.incus_name,
-                &self.defaults.image,
-                row.size(),
-                row.allocation(),
-                ComputeClass::for_owner(&row.user_id, &row.tier),
-                CpuShare::default(),
-                &bootstrap,
-                &placement,
-            )
-            .await;
-        if let Err(error) = result {
-            tracing::warn!(id = %row.id, %error, "rebuild: create failed after delete; marking error");
-            sqlx::query(
-                "UPDATE provisioned_instances SET status = 'error', error_message = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
-            )
-            .bind(format!("rebuild: {error}"))
+        self.drive_create(
+            &row.id,
+            host_id,
+            &row.incus_name,
+            &self.defaults.image,
+            row.size(),
+            row.allocation(),
+            ComputeClass::for_owner(&row.user_id, &row.tier),
+            CpuShare::default(),
+            &bootstrap,
+            placement,
+        )
+        .await?;
+        // Created: end the claim. A failure here is not a failed create, so it
+        // only logs; reconcile clears it once the new computer has paired.
+        if let Err(error) = sqlx::query("UPDATE provisioned_instances SET error_message = NULL WHERE id = $1 AND error_message = $2")
             .bind(&row.id)
+            .bind(ERASE_STARTING)
             .execute(&self.db)
             .await
-            .map_err(ApiError::from)?;
-            self.release_allocation(&host_id, row.allocation()).await;
-            return Err(if is_region_unavailable(&error) {
-                CloudActionError::RegionUnavailable { location }
-            } else {
-                CloudActionError::Api(error)
-            });
+        {
+            tracing::error!(id = %row.id, %error, "rebuild: claim not cleared");
         }
-        // The fresh disk has no SSH keys; the console list says so.
-        super::ssh_keys::forget_ssh_keys(&self.db, &row.id).await;
-        tracing::info!(id = %row.id, "cloud computer rebuilt; first boot running");
-        Ok(self.get_for_user(&row.id, user_id).await?)
+        Ok(())
+    }
+
+    /// The old computer is gone and there is no new one: the row becomes
+    /// `error` + [`ERASE_UNFINISHED`], which the owner's next erase picks up.
+    async fn mark_erase_unfinished(&self, row: &InstanceRow) -> Result<(), ApiError> {
+        if let Some(device_id) = &row.device_id {
+            revoke_device(&self.db, device_id).await?;
+        }
+        let marked = sqlx::query(
+            "UPDATE provisioned_instances SET status = 'error', device_id = NULL, error_message = $2, updated_at = CURRENT_TIMESTAMP \
+             WHERE id = $1 AND status NOT IN ('deleted', 'suspended') AND error_message IN ($3, $4)",
+        )
+        .bind(&row.id)
+        .bind(ERASE_UNFINISHED)
+        .bind(ERASE_DELETING)
+        .bind(ERASE_STARTING)
+        .execute(&self.db)
+        .await?;
+        if marked.rows_affected() == 0 {
+            return Ok(());
+        }
+        record_instance_stopped(&self.db, &row.id, "rebuild").await?;
+        if let Some(host_id) = &row.host_id {
+            self.release_allocation(host_id, row.allocation()).await;
+        }
+        crate::services::ops_alert::send_once(
+            &format!("rebuild:{}", row.id),
+            "An erased cloud computer did not get its new computer".to_string(),
+            format!(
+                "Instance: {}\nOrgo computer: {}\n\nThe old computer was deleted at its owner's request and the new one was not \
+                 created. Erasing again retries. Check Orgo for a half-made computer with this name, which would keep billing.",
+                row.id, row.incus_name
+            ),
+        );
+        Ok(())
+    }
+
+    /// Reconcile for a row an erase holds: nothing while the claim is fresh.
+    /// A stale one (its process died) is settled from the phase it reached
+    /// and what the provider has.
+    pub(super) async fn settle_stale_erase(&self, row: &InstanceRow) -> Result<(), ApiError> {
+        if Utc::now() - row.updated_at <= Duration::minutes(ERASE_STALE_MINUTES) {
+            return Ok(());
+        }
+        if erase_claim(row) == Some(ERASE_STARTING) {
+            // A device here is the new computer's (the old one's was cleared):
+            // it paired, only the claim was left behind.
+            if row.device_id.is_some() {
+                sqlx::query("UPDATE provisioned_instances SET error_message = NULL WHERE id = $1 AND error_message = $2")
+                    .bind(&row.id)
+                    .bind(ERASE_STARTING)
+                    .execute(&self.db)
+                    .await?;
+                return Ok(());
+            }
+            // The old computer is confirmed gone. One found now is the new
+            // one, half made: the retry adopts it by name and boots it.
+            return self.mark_erase_unfinished(row).await;
+        }
+        let backend = self.backend_for_row(row).await?;
+        let kept = match backend.status(&row.incus_name).await {
+            Ok(BackendStatus::NotFound) | Err(ProvisionError::NotFound(_)) => {
+                return self.mark_erase_unfinished(row).await;
+            }
+            Ok(BackendStatus::Running) => "running",
+            Ok(BackendStatus::Stopped) => "sleeping",
+            // Busy or unreachable: the next pass asks again.
+            Ok(BackendStatus::Busy) | Err(_) => return Ok(()),
+        };
+        tracing::warn!(id = %row.id, kept, "rebuild: interrupted before the delete; computer kept");
+        sqlx::query(
+            "UPDATE provisioned_instances SET status = $2, error_message = NULL, updated_at = CURRENT_TIMESTAMP \
+             WHERE id = $1 AND status NOT IN ('deleted', 'suspended') AND error_message = $3",
+        )
+        .bind(&row.id)
+        .bind(kept)
+        .bind(ERASE_DELETING)
+        .execute(&self.db)
+        .await?;
+        if kept == "running" {
+            record_instance_started(&self.db, &row.id).await
+        } else {
+            record_instance_stopped(&self.db, &row.id, "provider_stopped").await
+        }
     }
 
     /// `POST /api/v1/computers/:id/move` `{ location, confirm: true }`: put
@@ -2429,6 +2738,8 @@ pub(crate) mod tests {
         ssh_keys: Option<String>,
         /// Answer `POST /computers/{id}/ssh` with `requires_restart: true`.
         ssh_requires_restart: bool,
+        /// Answer `DELETE /computers/{id}` with HTTP 500 and keep the computer.
+        refuse_delete: bool,
     }
 
     type FakeState = Arc<Mutex<Fake>>;
@@ -2544,6 +2855,10 @@ pub(crate) mod tests {
                             serde_json::json!({ "id": id, "status": status }),
                         )
                     }
+                    ("DELETE", []) if fake.refuse_delete => reply(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        serde_json::json!({ "error": "try later" }),
+                    ),
                     ("DELETE", []) => {
                         fake.computers.remove(index);
                         reply(StatusCode::OK, serde_json::json!({ "deleted": true }))
@@ -2850,6 +3165,31 @@ pub(crate) mod tests {
         fake: Fake,
     ) -> (Arc<dyn ProvisionBackend>, impl Fn() -> SeenLog, impl Fn(serde_json::Value)) {
         let (base, fake) = serve(fake).await;
+        console_handles(&base, fake)
+    }
+
+    /// Like [`console_orgo`], plus a setter `(refuse_create, refuse_delete)`
+    /// for an Orgo that starts or stops refusing midway.
+    pub(crate) async fn console_orgo_refusing() -> (
+        Arc<dyn ProvisionBackend>,
+        impl Fn() -> SeenLog,
+        impl Fn(serde_json::Value),
+        impl Fn(bool, bool),
+    ) {
+        let (base, fake) = serve(Fake { setup_result: "done".to_string(), ..Fake::default() }).await;
+        let (backend, seen, set_backups) = console_handles(&base, fake.clone());
+        let refuse = move |create: bool, delete: bool| {
+            let mut fake = fake.lock().unwrap();
+            fake.create_refusal = create.then(|| serde_json::json!({ "error": "try later" }));
+            fake.refuse_delete = delete;
+        };
+        (backend, seen, set_backups, refuse)
+    }
+
+    fn console_handles(
+        base: &str,
+        fake: FakeState,
+    ) -> (Arc<dyn ProvisionBackend>, impl Fn() -> SeenLog, impl Fn(serde_json::Value)) {
         let reader = fake.clone();
         let seen = move || {
             reader
@@ -2861,7 +3201,7 @@ pub(crate) mod tests {
                 .collect()
         };
         let set_backups = move |value: serde_json::Value| fake.lock().unwrap().backups = value;
-        (Arc::new(backend(&base)) as Arc<dyn ProvisionBackend>, seen, set_backups)
+        (Arc::new(backend(base)) as Arc<dyn ProvisionBackend>, seen, set_backups)
     }
 
     #[tokio::test]
