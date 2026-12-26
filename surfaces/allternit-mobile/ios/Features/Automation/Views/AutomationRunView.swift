@@ -51,6 +51,7 @@ private struct FlowFootButton: View {
             }
             .font(.system(.callout, weight: .semibold))
             .foregroundColor(Color(strong ? "BgPrimary" : "TextPrimary"))
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(Capsule().fill(Color(strong ? "TextPrimary" : "FillNeutral")))
             .contentShape(Capsule())

@@ -145,10 +145,15 @@ struct AutomationEntryRow: View {
                             .font(.system(.footnote))
                             .foregroundColor(Color("TextSecondary"))
                             .lineLimit(large ? nil : 2)
-                        Text(details)
-                            .font(.system(.caption))
-                            .foregroundColor(Color("TextTertiary"))
-                            .lineLimit(large ? nil : 2)
+                        // Two groups on one line when they fit, else one under the other, so no line ends on a dot.
+                        ViewThatFits(in: .horizontal) {
+                            Text(details).lineLimit(1).fixedSize()
+                            VStack(alignment: .leading, spacing: 1) {
+                                ForEach(detailGroups, id: \.self) { Text($0).lineLimit(large ? nil : 1) }
+                            }
+                        }
+                        .font(.system(.caption))
+                        .foregroundColor(Color("TextTertiary"))
                         if large, entry.needsYou { AutomationNeedsTag(text: entry.statusWords).padding(.top, 4) }
                     }
                     .multilineTextAlignment(.leading)
@@ -170,17 +175,19 @@ struct AutomationEntryRow: View {
         .padding(.vertical, 10)
     }
 
-    /// State, steps, computer and brain.
-    private var details: String {
-        var parts: [String] = []
-        if !entry.needsYou { parts.append(entry.statusWords) }
-        guard !entry.isGoal else { return parts.joined(separator: " · ") }
-        parts.append(entry.stepCount == 1 ? "1 step" : "\(entry.stepCount) steps")
-        if let computer { parts.append(computer) }
-        // The task's own page names the default brain; a row names only a picked one.
-        if entry.brain?.isEmpty == false { parts.append(AutomationWords.brain(entry.brain)) }
-        // A long line breaks between parts, not inside a name.
-        return parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "\u{00A0}· ")
+    private var details: String { detailGroups.joined(separator: " · ") }
+
+    /// State and steps, then computer and brain.
+    private var detailGroups: [String] {
+        var state: [String] = [], place: [String] = []
+        if !entry.needsYou { state.append(entry.statusWords) }
+        if !entry.isGoal {
+            state.append(entry.stepCount == 1 ? "1 step" : "\(entry.stepCount) steps")
+            if let computer { place.append(computer) }
+            // The task's own page names the default brain; a row names only a picked one.
+            if entry.brain?.isEmpty == false { place.append(AutomationWords.brain(entry.brain)) }
+        }
+        return [state, place].filter { !$0.isEmpty }.map { $0.joined(separator: " · ") }
     }
 }
 
