@@ -100,19 +100,40 @@ async fn facts(
     }
 }
 
-/// The job for one item of an opened review. Sending makes it later if this can't.
+/// The job for one item of an opened review. Sending makes it later if this can't. Also what the
+/// phone calls the chat, so the person reads who gets the text; a typed number has no such name.
 pub(super) async fn prepare(
     state: &Arc<AppState>,
     owner: &str,
     automation_id: &str,
     effect_id: &str,
     action: &Value,
-) -> std::result::Result<(), ToolError> {
+) -> std::result::Result<Option<String>, ToolError> {
     let who = principal(automation_id);
     let text = wanted(owner, &who, effect_id, action);
     let phone = app(owner, action);
     let thread = facts(&phone, &text).await?;
-    phone_messages::flow_job(&state.db, &text, &thread, Utc::now()).map(|_| ())
+    if let Err(e) = phone_messages::flow_job(&state.db, &text, &thread, Utc::now()) {
+        no_job(effect_id, &e);
+    }
+    let name = thread
+        .title
+        .filter(|t| text.chat_id.is_some() && !t.trim().is_empty());
+    Ok(name.map(|t| {
+        if thread.is_group {
+            format!("{t} (group chat)")
+        } else {
+            t
+        }
+    }))
+}
+
+pub(super) fn no_job(effect: &str, e: &ToolError) {
+    tracing::info!(
+        effect,
+        code = e.code,
+        "no job for an own-phone text yet; sending makes it"
+    );
 }
 
 fn app(owner: &str, action: &Value) -> AppPhone {

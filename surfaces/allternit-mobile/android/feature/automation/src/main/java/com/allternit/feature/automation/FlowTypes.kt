@@ -195,7 +195,11 @@ data class Approval(
             val a = i.action
             val out = ArrayList<Pair<String, String>>()
             if (i.fromLabel.isNotBlank()) out += "From" to i.fromLabel
-            if (a.str("type") != "app") addresses(i).forEach { (name, address) -> out += "To" to listOfNotNull(name?.takeIf { it.isNotBlank() }, address).joinToString("\n") }
+            // A chat is only an id until the phone it is on says who it is.
+            if (a.str("type") == "text" && !a.str("chatId").isNullOrBlank()) {
+                val names = i.recipients.mapNotNull { (name, _) -> name?.takeIf { it.isNotBlank() } }
+                out += "To" to names.joinToString("\n").ifEmpty { "A chat on your phone. To see who it is, open Allternit there, then open this again." }
+            } else if (a.str("type") != "app") addresses(i).forEach { (name, address) -> out += "To" to listOfNotNull(name?.takeIf { it.isNotBlank() }, address).joinToString("\n") }
             when (a.str("type")) {
                 "text" -> out += "Text" to a.str("body").orEmpty()
                 "call" -> {
@@ -219,7 +223,7 @@ data class Approval(
         }
 
         /** Ids the labels above already say in words. */
-        private val KNOWN = setOf("type", "from", "numberId", "phoneId", "botId", "to", "body", "purpose", "maxMinutes", "tries", "account", "connectorId", "tool", "args")
+        private val KNOWN = setOf("type", "from", "numberId", "phoneId", "botId", "to", "chatId", "body", "purpose", "maxMinutes", "tries", "account", "connectorId", "tool", "args")
     }
 }
 

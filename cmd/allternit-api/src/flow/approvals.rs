@@ -213,7 +213,7 @@ pub fn full(db: &DbHandle, owner: &str, id: &str) -> Result<Value> {
 
 /// The review screen was opened: make the own-phone jobs. Returns the full approval.
 pub async fn prepare(state: &Arc<AppState>, owner: &str, id: &str) -> Result<Value> {
-    let approval = full(&state.db, owner, id)?;
+    let mut approval = full(&state.db, owner, id)?;
     let on_a_phone = approval["items"].as_array().is_some_and(|items| {
         items.iter().any(|item| {
             matches!(
@@ -223,7 +223,7 @@ pub async fn prepare(state: &Arc<AppState>, owner: &str, id: &str) -> Result<Val
         })
     });
     if on_a_phone && approval["state"] == "pending" && approval["test"] != json!(true) {
-        phone::prepare(state, owner, &approval).await?;
+        phone::prepare(state, owner, &mut approval).await?;
     }
     Ok(approval)
 }

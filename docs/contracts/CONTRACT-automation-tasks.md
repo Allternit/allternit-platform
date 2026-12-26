@@ -261,7 +261,7 @@ Returned in full by the detail route only; nothing on a review screen is ever cu
 
 `action` is exactly what will be done:
 
-- text: `{type:"text", from, numberId|phoneId, to|chatId, body}`
+- text: `{type:"text", from, numberId|phoneId, to|chatId, body}`. For a `chatId`, `prepare` asks the phone and answers with the chat's name in `display.recipients[].name`; it is not stored or synced. Without a name (phone away, computer off) a review says so in words and never shows the id as the person.
 - call: `{type:"call", botId, numberId, to, purpose, maxMinutes, tries}`
 - Mail and calendar accounts keep the owner's agent access level (`connector_account_access`, off/read/draft/ask) for every read and write of a task: checked before the person is asked and again before the call. A reply (`reply_email`, `reply_to_thread`, `reply_to_message`) and `send_draft` are refused: their recipients and contents are not in the arguments, so the review could not show them.
 - app (email, post, other writes, iPhone, replay): `{type:"app", connectorId, tool, args, account?}`. `account` is `{id, name}` of the connected account it works for, left out when the app has none. Another default account after the yes means `approval_changed`: nothing goes out. An iPhone action or shortcut also holds `phone: {id, name}`: the iPhone paired last, connected or not. It is hashed. Another iPhone never acts instead: one that is away is waited for (`phone_offline`), and pairing another after the question gives `approval_changed`.

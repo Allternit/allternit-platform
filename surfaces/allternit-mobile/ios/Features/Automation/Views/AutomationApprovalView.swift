@@ -219,7 +219,9 @@ private struct AutomationApprovalItemCard: View {
             return item.recipients.map { [$0.name ?? "", $0.address].filter { !$0.isEmpty }.joined(separator: ", ") }
         }
         let names = item.recipients.filter { item.isChat || $0.address == target }.compactMap(\.name).filter { !$0.isEmpty }
-        return item.isChat && !names.isEmpty ? names : [(names + [target]).joined(separator: ", ")]
+        // A chat is only an id until the phone it is on says who it is.
+        if item.isChat { return names.isEmpty ? ["A chat on your phone. To see who it is, open Allternit there, then open this again."] : names }
+        return [(names + [target]).joined(separator: ", ")]
     }
 
     private var from: String? {

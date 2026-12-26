@@ -8,6 +8,7 @@ use crate::flow::effects_tests::states;
 use crate::flow::outside_tests::{ONE_PHONE, PHONE};
 use crate::flow::routes_tests::{bench, Bench};
 use crate::phone_app::{self, AppPlatform, TestControl};
+use crate::phone_messages::{mirror_phone_grants, Grant, GrantSource};
 use crate::thread_routes::ThreadRuntime;
 use chrono::{Duration, Utc};
 use rusqlite::params;
@@ -190,8 +191,12 @@ fn text_step(to: Value) -> Value {
 
 async fn begin(b: &Bench, steps: Value) -> String {
     let id = b.save(asks_first(steps)).await;
+    start(b, &id).await
+}
+
+async fn start(b: &Bench, id: &str) -> String {
     let path = format!("/automation/flows/{id}/run");
-    let key = [("idempotency-key", id.as_str())];
+    let key = [("idempotency-key", id)];
     let body = json!({ "source": "hand" });
     let (status, run) = b.call("me", "POST", &path, body, &key).await;
     assert_eq!(status, 201, "{run}");
@@ -722,6 +727,44 @@ async fn my_iphone_texts_a_typed_number_once_after_one_yes() {
     let count = "SELECT count(*) FROM gateway_approvals";
     let asked: i64 = conn.query_row(count, [], |r| r.get(0)).unwrap();
     assert_eq!(asked, 0, "one yes is enough");
+    control.release().await;
+}
+
+#[tokio::test]
+async fn the_review_of_a_text_to_a_chat_names_the_person() {
+    let _one = ONE_PHONE.lock().await;
+    let o = own_phone().await;
+    let chat = json!({ "conversation": { "id": "c1", "title": "Maria Lopez", "is_group": false,
+                                         "message_count": 4, "service": "imessage" },
+                       "messages": [] });
+    let control = o.open(Value::Null, chat).await;
+    let steps = json!([{ "id": "do", "kind": "text", "title": "Text Maria", "after": ["ask"],
+                         "from": "my_iphone", "chatId": "c1", "body": "Running late" }]);
+    let id = o.b.save(asks_first(steps)).await;
+    // The person shared this chat with this task, on the phone.
+    let shared = Grant::from_phone(&json!({
+        "principal": format!("workflow:{id}"), "can_read": true, "can_send": true,
+        "conversation_ids": ["c1"], "updated_at": "2026-12-01T10:00:00Z",
+    }));
+    let (db, from) = (&o.b.state.db, GrantSource::Iphone);
+    mirror_phone_grants(db, "me", PHONE, from, &[shared.unwrap()], None, Utc::now()).unwrap();
+    let run = start(&o.b, &id).await;
+    o.b.until(&run, "needs_you").await;
+    let approval = o.b.pending(&run).await;
+    let id = approval["id"].as_str().unwrap();
+    let open = format!("/automation/approvals/{id}/prepare");
+    let (status, seen) = o.b.as_me("POST", &open, json!({})).await;
+    assert_eq!(status, 200);
+    let to = &seen["approval"]["items"][0]["display"]["recipients"];
+    assert_eq!(
+        *to,
+        json!([{ "name": "Maria Lopez", "address": "c1" }]),
+        "{seen}"
+    );
+    // Same yes, and the name stays out of what is stored and synced.
+    assert_eq!(seen["approval"]["hash"], approval["hash"]);
+    let kept = o.b.pending(&run).await;
+    assert!(!kept.to_string().contains("Maria Lopez"), "{kept}");
     control.release().await;
 }
 

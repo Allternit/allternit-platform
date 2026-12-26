@@ -132,20 +132,28 @@ pub async fn allowed(state: &Arc<AppState>, job: &Job, action: &Value) -> Result
 /// The review screen of an approval with own-phone texts was opened: make their 30-minute jobs.
 /// Called again each time it is opened. `approval` is the full one of contract 6.1. A phone that is
 /// away doesn't keep the screen shut: `text` makes the job that is missing.
-pub async fn prepare(state: &Arc<AppState>, owner: &str, approval: &Value) -> Result<()> {
-    let automation = approval["automationId"].as_str().unwrap_or_default();
-    for item in approval["items"].as_array().into_iter().flatten() {
+///
+/// A chat is only an id until its phone says who it is. That name goes on the answer for this screen
+/// and is not stored, so it isn't in the copy the cloud keeps.
+pub async fn prepare(state: &Arc<AppState>, owner: &str, approval: &mut Value) -> Result<()> {
+    let automation = approval["automationId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    for item in approval["items"].as_array_mut().into_iter().flatten() {
         let action = &item["action"];
         if action["type"] != "text" || action["from"] == BOT_NUMBER {
             continue;
         }
         let effect = item["effectId"].as_str().unwrap_or_default();
-        if let Err(e) = own::prepare(state, owner, automation, effect, action).await {
-            tracing::info!(
-                effect,
-                code = e.code,
-                "no job for an own-phone text yet; sending makes it"
-            );
+        let found = own::prepare(state, owner, &automation, effect, action).await;
+        match found {
+            Ok(Some(name)) => {
+                let address = action["chatId"].clone();
+                item["display"]["recipients"] = json!([{ "name": name, "address": address }]);
+            }
+            Ok(None) => {}
+            Err(e) => own::no_job(effect, &e),
         }
     }
     Ok(())

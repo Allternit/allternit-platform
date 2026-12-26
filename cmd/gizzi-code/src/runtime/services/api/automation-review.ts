@@ -22,7 +22,7 @@ export const oneLine = (text: unknown) => visible(String(text ?? "")).replace(/\
 
 /** What each kind of action says in words of its own. Anything else it holds is listed as it is. */
 const SAID: Record<string, string[]> = {
-  text: ["type", "from", "to", "body"],
+  text: ["type", "from", "to", "chatId", "body"],
   call: ["type", "to", "purpose", "maxMinutes", "tries"],
   app: ["type", "tool", "account", "args"],
 }
@@ -43,6 +43,11 @@ export function reviewBlocked(approval: Approval): string | null {
 
 /** Everybody an item reaches. The address in the action counts, also when the label leaves it out. */
 function reached(item: ApprovalItem): string[] {
+  // A chat is only an id until the phone it is on says who it is.
+  if (item.kind === "text" && item.action.chatId) {
+    const names = (item.display?.recipients ?? []).flatMap((p) => (p.name ? [oneLine(p.name)] : []))
+    return names.length ? names : ["A chat on your phone. To see who it is, open Allternit there, then open this again."]
+  }
   const people = (item.display?.recipients ?? []).map((p) => (p.name ? `${oneLine(p.name)} <${oneLine(p.address)}>` : oneLine(p.address)))
   const to = item.action.to
   const named = (item.display?.recipients ?? []).some((p) => p.address === to)

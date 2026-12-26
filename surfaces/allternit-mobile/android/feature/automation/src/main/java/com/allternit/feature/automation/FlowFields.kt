@@ -143,6 +143,7 @@ private fun KindFields(e: StepEdit, kind: String) {
             }
             if (s.str("from") == "bot_number") BotField("Which bot", e, "botId")
             if (s.str("from") == "my_android") Text("On that phone, turn on Messages in Settings, Device Access.", color = c.textSecondary, fontSize = 13.sp)
+            if (s.str("from") == "my_iphone") Text("Messages access must be on in Allternit on your iPhone, under Settings, Device Access. Without the Allternit Send Texts shortcut, each text opens on your iPhone and you tap Send there too.", color = c.textSecondary, fontSize = 13.sp)
             if (!s.str("chatId").isNullOrBlank()) {
                 Text("Goes to one chat on your phone.", color = c.textPrimary, fontSize = 15.sp)
                 ActionLink("Use a phone number", "automationStepUseNumber") { e.state.step(e.id) { it.without("chatId").with("to" to js("")) } }

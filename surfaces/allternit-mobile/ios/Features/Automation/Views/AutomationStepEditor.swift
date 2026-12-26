@@ -644,6 +644,10 @@ private struct AutomationTextFields: View {
             note("You read every text and say yes each time before it goes. " + (from == "bot_number"
                 ? "It reaches people who have texted or called that number."
                 : "Your \(from == "my_iphone" ? "iPhone" : "Android phone") sends it, so Allternit has to be open there."))
+            if from == "my_iphone" {
+                note("Messages access must be on in Settings > Device Access. Without the \(SendExecutor.sendShortcutName) shortcut, each text opens on this iPhone and you tap Send there too.")
+                NavigationLink("Set up the shortcut") { MessagesShortcutSetupView() }
+            }
         }
     }
 
