@@ -61,8 +61,8 @@
 # (default 180) and takes a QMP screendump every 5 s; it stops early when the screen has more
 # than 128 colours, or 30 s after the console shows the first xdg toplevel (wlroots
 # debug log). The last screendump is OUT/d2-screendump.png (the CI job judges its colours);
-# the log is OUT/serial-desktop.log. "desktop: window shown" is reported, not required (it comes
-# with plan step 124's Desktop build). Fails when READY is missing or no screendump was taken.
+# the log is OUT/serial-desktop.log. "desktop: window shown" is reported here; the os-image workflow
+# gates on it (step 127). Fails when READY is missing or no screendump was taken.
 #
 # Network gates (step 128b; QEMU user net gives the guest 10.0.2.15): after READY the script waits
 # up to NET_WAIT seconds (default 60) for `net: up iface=<i> addr=10.0.2.15` (gates: a missing line
@@ -1122,7 +1122,7 @@ if [ "$DESKTOP_RUN" -eq 1 ]; then
     echo "- Network: $NET_UP; time sync: $TIME_SYNCED"
     echo "- suspend/wakeup (\`power: resumed\`): $SUSPEND_GATE"; echo "- hw lines (audio, drm outputs, input, tpm): $HW_GATE"; echo "- power key (\`init: power key\`): $POWER_GATE"; echo "- shell open (step 157): $OPEN_GATE; \`d2: shell open view=\` $(grep -cF 'd2: shell open view=' "$LOG") (reported)";
     echo "- battery, backlight, real Bluetooth, speakers: not checked (no PC)"; echo "- first xdg toplevel: ${D_SEEN:-not seen}";
-    echo "- \`desktop: window shown\`: $SHOWN (reported, not gated until the step 124 Desktop build)";
+    echo "- \`desktop: window shown\`: $SHOWN (gated by the workflow, step 127)";
     grep -E 'secureboot:|manifest:|slot:|verity:|state:|coldplug:|net:|time:|started |exited|failed to start|^hw: |^power: |^init: power' "$LOG" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
 fi
 [ "$IMG_TARGET" != pc ] || rm -f "$DISK"

@@ -208,10 +208,12 @@ if [ "$DESKTOP" -eq 1 ]; then
   [ -f "$DESKTOP_TOML" ] || die "no $DESKTOP_TOML"
   # The service table and this script must agree on the binary, the uid and the groups.
   grep -qF "\"/$DESK_INSTALL/$DESK_BIN\"" "$DESKTOP_TOML" || die "init.desktop.toml does not start /$DESK_INSTALL/$DESK_BIN"
-  grep -qx "uid = 904" "$DESKTOP_TOML" && grep -qx 'groups = \["903"\]' "$DESKTOP_TOML" \
-    || die "init.desktop.toml has no loops service (uid 904, groups 903)"
-  grep -qx 'name = "recovery-tui"' "$DESKTOP_TOML" && grep -qx 'manual = true' "$DESKTOP_TOML" \
-    || die "init.desktop.toml has no manual recovery-tui service"
+  if ! grep -qx "uid = 904" "$DESKTOP_TOML" || ! grep -qx 'groups = \["903"\]' "$DESKTOP_TOML"; then
+    die "init.desktop.toml has no loops service (uid 904, groups 903)"
+  fi
+  if ! grep -qx 'name = "recovery-tui"' "$DESKTOP_TOML" || ! grep -qx 'manual = true' "$DESKTOP_TOML"; then
+    die "init.desktop.toml has no manual recovery-tui service"
+  fi
   grep -qx "uid = $DESKTOP_UID" "$DESKTOP_TOML" || die "init.desktop.toml has no uid = $DESKTOP_UID"
   grep -qxF "groups = [\"$GID_VIDEO\", \"$GID_INPUT\", \"$GID_AUDIO\", \"$GID_SEAT\"]" "$DESKTOP_TOML" \
     || die "init.desktop.toml groups are not video/input/audio/seat = $GID_VIDEO/$GID_INPUT/$GID_AUDIO/$GID_SEAT"
