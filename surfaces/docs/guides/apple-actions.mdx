@@ -1,0 +1,147 @@
+---
+title: 'Apple actions'
+description: 'The actions Allternit gives to Apple Shortcuts, and the iPhone actions a task step can use.'
+---
+
+There are two lists. The first is what Shortcuts and Siri can ask Allternit to do. The second is what a [task or workflow](/guides/automation-tasks) can do on your iPhone.
+
+## Actions Allternit gives to Shortcuts
+
+Search for "Allternit" when you add an action in Apple's Shortcuts app.
+
+| Action | What it returns |
+| --- | --- |
+| Ask a Bot | The bot's answer as text, or "still working" with the conversation |
+| Call Main Bot | Opens the call |
+| New Chat with a Bot | Opens the chat |
+| Hand Off a Task to the Team | The project it created |
+| Run a Task or Workflow | The run it started. Takes the task and optional text |
+| Run a Routine | The routine, started |
+| Start a Code Task on My Computer | The conversation |
+| Send to a Bot | The conversation (text, link, file or image) |
+| Show What Needs Me | A list of items |
+| Approve an Item | The result: approved, sent, changed, already handled or offline |
+| Deny an Item | The result |
+| Reply to a Bot | The conversation |
+| Snooze an Item | The time it is snoozed until |
+| Bot status | A list of bots with status, step and time. Filter: all, working or needs me |
+| Get last routine result | The routine, its status and time |
+| Find a conversation | A list of conversations whose title contains your text |
+| Get latest artifact from a bot | The file |
+| Watch a bot | Starts a Live Activity |
+| Pause all bots | The paused state |
+| Resume all bots | The paused state |
+| Pause or resume all bots | The paused state (you choose with a switch) |
+| Stop a run | Stopped |
+| Turn quiet hours on or off | The quiet hours state |
+| Switch active computer | The computer |
+| Set a bot's brain | The bot and its model |
+| Remember this | Saved |
+| Create a routine | The routine |
+
+**Run a Task or Workflow** is the action for an iPhone start. Put it in a personal automation in Shortcuts, such as when an alarm stops or when you arrive somewhere. **Run a Routine** keeps working in shortcuts you already made. See [iPhone system surfaces](/guides/iphone-system-surfaces) for Siri phrases.
+
+None of these can approve a text or a call. Those are approved on the review screen in the app.
+
+## iPhone actions a step can use
+
+An **iPhone action** step needs your iPhone unlocked with Allternit open, and the matching shortcut added from **Settings, Device Access, iPhone actions**. See [iPhone shortcuts for your assistant](/guides/iphone-bridge-shortcuts).
+
+Actions that only read or open something do not ask. Actions that send ask every time, and so does any shortcut of your own. Other actions follow your phone's safety rules and ask when those would hold them.
+
+### Allternit Actions
+
+| Action | What it does |
+| --- | --- |
+| `notes.create` | Create a note |
+| `reminders.create` | Add a reminder |
+| `calendar.create` | Add a calendar event |
+| `maps.directions` | Get directions |
+| `music.play` | Play music |
+| `music.pause` | Pause music |
+| `photos.latest` | Get latest photos |
+| `files.save` | Save a file |
+| `safari.open` | Open a web page |
+| `translate.text` | Translate text |
+| `clipboard.get` | Get the clipboard |
+| `clipboard.set` | Set the clipboard |
+| `focus.set` | Set a Focus |
+| `wifi.set` | Turn Wi-Fi on or off |
+| `bluetooth.set` | Turn Bluetooth on or off |
+| `low_power.set` | Turn Low Power Mode on or off |
+| `brightness.set` | Set screen brightness |
+| `volume.set` | Set volume |
+| `flashlight.set` | Turn the flashlight on or off |
+| `dnd.set` | Turn Do Not Disturb on or off |
+| `alarm.create` | Set an alarm |
+| `timer.start` | Start a timer |
+| `health.log` | Log a health sample |
+| `weather.get` | Get the weather |
+| `wallet.open` | Open Wallet |
+
+Sending a message or an email and placing a phone or FaceTime call are not step actions. Use a text, call or email step.
+
+### Apps
+
+Each app has its own shortcut. You need the app on your iPhone and signed in.
+
+| App | Actions |
+| --- | --- |
+| Airtable | Open application, Open page bundle |
+| Asana | Create a task, Open my tasks, Open the inbox, Open Asana |
+| BambooHR | Ask BambooHR |
+| Bitwarden | Generate passphrase, Lock all accounts, Log out all accounts, Open generator |
+| ChatGPT | Ask ChatGPT about an image, Ask ChatGPT about an image with a prompt, Ask ChatGPT, Open Codex, Start conversation with ChatGPT, Start chat in project, Voice |
+| Claude | Ask Claude, Analyze photo, Start dictation, Open Claude, Open project |
+| ClickUp | Open ClickUp |
+| Copilot | Open agent in Copilot, Open Copilot |
+| Datadog | Open dashboards, Open monitors, Open incidents, Open on-call, Open Datadog |
+| Dialpad | Set do not disturb, Set Dialpad status |
+| Discord | Open Discord |
+| Egnyte | Geotagged photos, Launch AI assistant, Recent files, Open search, Scan document, Take photo or video, Upload file, Upload photo or video |
+| Excel | Create workbook, New workbook, Open workbook, Search in app |
+| Facebook | Mute/Unmute the microphone, Open Facebook |
+| Gemini | Start a conversation with Gemini, Open camera with Gemini, Share file with Gemini, Share image with Gemini, Talk to Gemini, Type to Gemini |
+| Gmail | Open an email draft, Open Gmail |
+| Google Drive | Search in Drive, Open recent files, Open files shared with me, Open starred files, Open Google Drive |
+| Google Maps | Directions, Restaurants, Search |
+| Google Photos | Open album, Open create, Search |
+| Grok | Ask Grok, Stop build, Talk to Grok, Open Grok, Dictate to Grok, Close voice mode, Deafen voice mode, Mute voice mode |
+| Gusto | Clock out, End break, Open app, Take break |
+| Harvest | Open Harvest |
+| HubSpot | Mark task as done, Open HubSpot, Open task, Start Breeze voice chat |
+| Instagram | Open direct, Open Instagram, Instagram camera, Mute/Unmute the microphone |
+| Jira | Create an issue, Get an issue, Open an issue, Post a comment (asks every time), Log work, Get an issue field, Search with JQL, Open Jira |
+| Kimi | Open app |
+| Linear | Create draft, Create issue, Ask Linear agent, Open Linear |
+| LinkedIn | Find LinkedIn company, Find LinkedIn profile, Get LinkedIn feed updates, Search LinkedIn jobs |
+| Microsoft Teams | Ask Copilot |
+| monday.com | I was mentioned, Unread notifications |
+| NetSuite | Add note, Add time log |
+| Notion | Ask Notion AI, Add text box, Continue AI conversation, Create meeting note, Create note for meeting, Create note, Create page, Follow up AI conversation, Import page content, Join meeting, Launch Notion AI, Launch Notion, Open meeting, Open meeting note, Open next meeting, Open page, Open search, Resume meeting note, Start an agent conversation, Stop meeting note |
+| OneDrive | Open OneDrive |
+| Outlook | Next meeting, Running late, Search Outlook, Voice catch up, Voice chat |
+| PagerDuty | Acknowledge incidents, Acknowledge most recent incident, Check on-call status, Open incident summary |
+| Perplexity | Ask Perplexity, Start computer, New image search, New search, Open discover, Open project, Open teammate |
+| Pipedrive | Add new contact, Create new deal, Open lead, Open leads inbox, Schedule activity, Search Pipedrive, Show activities |
+| QuickBooks | Open business feed, Create estimate, Create invoice, Expense reminder, Ask Intuit AI, Open QuickBooks action, QuickBooks global search, Open omni |
+| Ramp | Get funds, Get transactions with missing items, Upload receipt, Open screen, Update transaction |
+| Salesforce | Add voice note, Open Agentforce, Talk to Agentforce, Pause transcription, Pause voice memo, Resume transcription, Resume voice memo, Today's meetings, Transcribe specific meeting |
+| ServiceNow | Open requests, Open Service catalog, Open tasks, Open virtual agent, Search |
+| Shopify | Open Sidekick |
+| Slack | New huddle, New message, Launch Slack, Talk to Slackbot |
+| Snapchat | Snapchat capture, Open camera, Open games, Open lenses, Open map, Open memories, Open spotlight, Open stories |
+| Spotify | Add to library, Add to playlist, Create playlist, Create station, Open album, Open artist, Open audiobook, Open episode, Open playlist, Open show, Open track, Play audio |
+| Strava | Open the record screen, Open the feed, Open Strava |
+| Stripe | Open Stripe |
+| TickTick | Voice recording, Add tasks, Check in a habit, Complete task, End focusing, Open calendar, Open matrix, Continue/Pause focusing, Plan my day, Filter list, View upcoming task |
+| TikTok | Open creator, Open inbox, Open search control, Open tako, Open visual search, Open watch live, Visual image search |
+| Todoist | Complete items, Create project, Create section, Create task, Delete items, Duplicate items, Duplicate project, Duplicate section, Edit items date, Edit items labels, Edit items priority, Move items, Move section, Open item, Open ramble, Open section, Open view |
+| Trello | Open a board, Open a card, Open Trello |
+| Webex | Join next meeting, Open app, Pause notetaker, Resume notetaker, Set do not disturb, Set status, Start personal meeting room, View my meetings |
+| WhatsApp | New chat, Meta AI, Add status, QR code |
+| Wrike | Open my to-do list, Open the inbox, Open dashboards, Open browse, Open requests, Open the timesheet, Open reports, Open starred items, Open highlights, Open Wrike |
+| YNAB | Add new transaction, Open plan, Open category details, Show category balance, Show specific category balance |
+| Zoho CRM | Next approval, Previous approval, Task complete |
+| Zoho Mail | Add event, Open calendar, Open compose, Open unread mails, Search mails |
+| Zoom | My notes done, My notes pause, Allow webinar attendee to talk, Ask to start video, Ask to unmute, Clear annotations, Cloud recording, Demote panelist to attendee, Get meeting url, Is meeting active, Is meeting host, Join meeting, Join the next meeting, Leave meeting, Lower hands, Mute my audio, Mute participants, Open contacts, Open my notes, Open new SMS, Open SIP dial pad, Open SIP fax, Open SIP history, Open SIP lines, Open SIP voicemail, Promote attendee to panelist, Raise my hand, Remove participants, Rename participant, Revoke co host, Set attendee chat privilege, Set co host, Set focus mode, Set host, Set meeting setting, Set meeting topic, Set my video, Set security setting, Spotlight, Start my personal meeting, Stop participant video, Stop sharing, View todays meetings |
