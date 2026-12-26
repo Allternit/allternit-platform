@@ -193,7 +193,7 @@ fn old_ones(
     for row in rows {
         let enabled = row.status == "active";
         let running = live_run(&row.id).map(|(run, _)| run);
-        let last = last_old_run(conn, runs, &row.id, running.as_deref())?;
+        let last = last_old_run(conn, runs, &row, running.as_deref())?;
         let finished = row.status == "completed" || !row.metadata["expiredAt"].is_null();
         let status = if running.is_some() || last.as_ref().is_some_and(|l| l["state"] == "running")
         {
@@ -265,7 +265,7 @@ fn old_start(row: &OldRow) -> Value {
 fn last_old_run(
     conn: &Connection,
     runs: &str,
-    id: &str,
+    row: &OldRow,
     running: Option<&str>,
 ) -> Result<Option<Value>> {
     let last: Option<(String, String, String)> = conn
@@ -276,14 +276,14 @@ fn last_old_run(
                    AND (status != 'skipped' OR COALESCE(outcome_reason, '') = 'quiet')
                  ORDER BY scheduled_at DESC, rowid DESC LIMIT 1"
             ),
-            [id],
+            [&row.id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     Ok(last.map(|(run, status, at)| {
         let state = match status.as_str() {
             // Left behind by a computer that went off in the middle: it is not running now.
-            "running" if running != Some(run.as_str()) => "failed",
+            "running" if row.domain == "local" && running != Some(run.as_str()) => "failed",
             "running" => "running",
             "cancelled" => "stopped",
             "failed" | "error" => "failed",

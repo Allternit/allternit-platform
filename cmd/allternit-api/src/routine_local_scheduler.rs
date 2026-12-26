@@ -2481,6 +2481,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_routine_that_became_a_task_is_never_due() {
+        let state = setup("moved").await;
+        insert(&state, "r-moved", "interval", "1h", json!({ "prompt": "x" }), Some("bot-1"));
+        insert(&state, "r-stays", "interval", "1h", json!({ "prompt": "x" }), Some("bot-1"));
+        force_due(&state, "r-moved");
+        force_due(&state, "r-stays");
+        // Still active, as after a project was reopened or a row restored.
+        state.db.connect().unwrap().execute("UPDATE routines SET metadata = '{\"movedTo\":\"atm_1\"}' WHERE id = 'r-moved'", []).unwrap();
+        let due: Vec<String> = claim_due(&state.db, Utc::now()).unwrap().into_iter().map(|r| r.id).collect();
+        assert_eq!(due, ["r-stays"]);
+    }
+
+    #[tokio::test]
     async fn a_due_routine_is_skipped_while_paused_and_runs_at_its_next_slot() {
         let state = setup("paused").await;
         insert(&state, "r-p", "interval", "1h", json!({}), Some("bot-1"));

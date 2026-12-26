@@ -22,4 +22,6 @@ pub mod types;
 pub mod validate;
 
 #[cfg(test)]
+mod routes_tests;
+#[cfg(test)]
 mod tests;
