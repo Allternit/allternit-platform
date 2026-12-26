@@ -548,6 +548,7 @@
               "cli/authentication",
               "cli/connect",
               "cli/runtime",
+              "cli/runtime-performance",
               "cli/bot",
               "cli/headless-execution",
               "cli/background-runs",
