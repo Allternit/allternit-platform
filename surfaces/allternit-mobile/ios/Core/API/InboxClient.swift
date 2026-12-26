@@ -165,8 +165,9 @@ struct InboxItem: Decodable, Identifiable, Equatable, Sendable {
     /// Answered on a review screen, never from a row, a notification, a widget or Siri.
     /// A ready draft is answered on its own card, which shows all of it.
     var needsReviewScreen: Bool {
-        isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess || isMailSend || review != nil || isDenyOnly
+        isPhoneAction || isTextSend || isDeviceWrite || isMessagesAccess || review != nil || isDenyOnly
             || (kind != "ready_action" && primary.action == "approve" && canApprove && !approvesInline)
+            || isMailSend
     }
     /// The hold id behind an `approval:<id>` item.
     var holdId: String { id.hasPrefix("approval:") ? String(id.dropFirst("approval:".count)) : id }

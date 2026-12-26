@@ -155,10 +155,10 @@ struct PhoneHoldReviewView: View {
             outcome("checkmark.circle.fill", .green, "Approved. Your bot taps \"\(actionLabel)\" now.")
         case .denied:
             outcome("xmark.circle.fill", .red, "Denied. The task stopped and nothing was done on your phone.")
-        case .expired:
-            outcome("clock.badge.xmark", Color("TextSecondary"), "Expired. Nobody answered in 5 minutes, so the task ended and nothing was done.")
         case .closed(let message):
             outcome("exclamationmark.triangle", .orange, message)
+        case .expired:
+            outcome("clock.badge.xmark", Color("TextSecondary"), "Expired. Nobody answered in 5 minutes, so the task ended and nothing was done.")
         case .changed:
             VStack(alignment: .leading, spacing: 10) {
                 outcome("arrow.triangle.2.circlepath", .orange, "Changed. The screen moved since your bot asked. Check the new screen, then decide.")
