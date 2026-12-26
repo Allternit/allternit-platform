@@ -61,6 +61,8 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::routes::artifacts_v2::artifact_data_access::{shared_data_open, DataAction, OWNER_ONLY};
+
 pub const APP_URI_PREFIX: &str = "ui://allternit/apps/";
 pub const MCP_APP_MIME: &str = "text/html;profile=mcp-app";
 pub const OPEN_TOOL_PREFIX: &str = "open_";
@@ -653,6 +655,21 @@ fn ai_rate_ok(user_id: &str, artifact_id: &str) -> bool {
     true
 }
 
+/// The owner's rule on shared storage, as in the page runtime.
+async fn require_shared_audience<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    app: &ExportedApp,
+    scope: crate::artifacts::runtime::Scope,
+    action: DataAction,
+) -> Result<(), MirrorError> {
+    if scope == crate::artifacts::runtime::Scope::Personal
+        || shared_data_open(db, &app.artifact_id, app.relation == Relation::Owner, action).await.map_err(db_error)?
+    {
+        return Ok(());
+    }
+    Err(MirrorError::new(OWNER_ONLY, action.refusal()).with("action", json!(action.as_str())))
+}
+
 fn db_error(e: sqlx::Error) -> MirrorError {
     tracing::warn!("mcp edge apps: storage failed: {e}");
     MirrorError::new("unavailable", "Storage isn't available right now")
@@ -726,6 +743,7 @@ impl AppsStore for PgAppsStore<'_> {
                 if !rules::valid_key(&key) {
                     return Err(bad_key());
                 }
+                require_shared_audience(db, app, scope, DataAction::Read).await?;
                 let value = sqlx::query_scalar::<_, String>("SELECT value FROM artifact_storage WHERE artifact_id = $1 AND scope = $2 AND user_id = $3 AND key = $4")
                     .bind(&app.artifact_id)
                     .bind(scope.as_str())
@@ -741,6 +759,7 @@ impl AppsStore for PgAppsStore<'_> {
                 if !rules::valid_prefix(&prefix) {
                     return Err(MirrorError::new("invalid_prefix", "invalid prefix"));
                 }
+                require_shared_audience(db, app, scope, DataAction::Read).await?;
                 let keys = sqlx::query_scalar::<_, String>(
                     "SELECT key FROM artifact_storage WHERE artifact_id = $1 AND scope = $2 AND user_id = $3 AND key LIKE $4 ESCAPE '\\' ORDER BY key LIMIT $5",
                 )
@@ -760,14 +779,18 @@ impl AppsStore for PgAppsStore<'_> {
                 if !rules::valid_key(&key) {
                     return Err(bad_key());
                 }
+                let mut tx = db.begin().await.map_err(db_error)?;
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))").bind(&app.artifact_id).execute(&mut *tx).await.map_err(db_error)?;
+                require_shared_audience(&mut *tx, app, scope, DataAction::Write).await?;
                 sqlx::query("DELETE FROM artifact_storage WHERE artifact_id = $1 AND scope = $2 AND user_id = $3 AND key = $4")
                     .bind(&app.artifact_id)
                     .bind(scope.as_str())
                     .bind(scope.owner_column(user_id))
                     .bind(&key)
-                    .execute(db)
+                    .execute(&mut *tx)
                     .await
                     .map_err(db_error)?;
+                tx.commit().await.map_err(db_error)?;
                 Ok(json!({ "key": key, "scope": scope.as_str(), "deleted": true }))
             }
             StorageOp::Set { scope, key, value } => {
@@ -783,6 +806,7 @@ impl AppsStore for PgAppsStore<'_> {
                 // One writer per artifact at a time (same 20 MB cap as the page runtime).
                 let mut tx = db.begin().await.map_err(db_error)?;
                 sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))").bind(&app.artifact_id).execute(&mut *tx).await.map_err(db_error)?;
+                require_shared_audience(&mut *tx, app, scope, DataAction::Write).await?;
                 let others: i64 = sqlx::query_scalar::<_, Option<i64>>(
                     "SELECT SUM(bytes)::BIGINT FROM artifact_storage WHERE artifact_id = $1 AND NOT (scope = $2 AND user_id = $3 AND key = $4)",
                 )
