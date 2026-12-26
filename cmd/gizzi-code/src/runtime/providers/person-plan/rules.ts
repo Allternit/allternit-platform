@@ -13,7 +13,7 @@
  * missions, sub-agents, bots, title/summary helpers) refuses them with the
  * plain messages below. Only a composer send marks a turn as the person's:
  * the TUI main thread, or a chat bridge that puts `metadata.turn: "person"`
- * on the user message (Desktop's composer).
+ * on the user message (Desktop's composer). One exception, `isConsentedTask`.
  */
 import fs from "fs"
 import os from "os"
@@ -54,6 +54,22 @@ export function wireModelID(providerID: string, modelID: string): string {
 /** True when a user message's metadata marks it as the person's own composer send. */
 export function isPersonTurn(metadata: Record<string, unknown> | undefined | null): boolean {
   return metadata?.[PERSON_TURN_METADATA] === "person"
+}
+
+/**
+ * A task or routine whose brain was picked for it (allternit-api `flow/consents.rs` `pin`): the turn
+ * runs on that brain or fails, never on a fallback.
+ */
+export function isPinnedTurn(metadata: Record<string, unknown> | undefined | null): boolean {
+  return metadata?.brain_pinned === true
+}
+
+/**
+ * ChatGPT's own sign-in also answers a task's turn once the person accepted how tasks use that plan.
+ * allternit-api checks the account's answer and marks the turn; every other plan stays the person's.
+ */
+export function isConsentedTask(providerID: string, metadata: Record<string, unknown> | undefined | null): boolean {
+  return providerID === CHATGPT_PROVIDER && metadata?.plan_consent === CHATGPT_PROVIDER && !!metadata?.automation_run
 }
 
 export type RunKind = "headless" | "routine" | "mission" | "subagent" | "bot" | "helper"

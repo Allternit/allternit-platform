@@ -47,6 +47,11 @@ export interface AgentTask {
    */
   blockedTools?: string[]
   /**
+   * The turn is a step of an Automation Task: the program gets these tools and
+   * no others, whatever else is set (drivers/step-limits.ts).
+   */
+  stepLimits?: import("@/runtime/drivers/step-limits").StepLimits
+  /**
    * Set when the session turn runs the plan agent: the session's plan file.
    * CLI adapters run the vendor's own read-only mode where there is one and
    * hand the plan over through the bridge's plan_exit (see CliBridge).

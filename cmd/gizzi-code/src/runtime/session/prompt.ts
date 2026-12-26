@@ -70,6 +70,7 @@ import { NamedError } from "@allternit/gizzi-util/error.js"
 import { fn } from "@/shared/util/fn"
 import { PastChats } from "@/runtime/memory/past-chats"
 import { AnswerTurnGuard } from "@/runtime/session/answer-policy"
+import { isPinnedTurn } from "@/runtime/providers/person-plan/rules"
 import { SessionProcessor } from "@/runtime/session/processor"
 import { Guardrails } from "@/runtime/session/guardrails"
 import { TaskTool } from "@/runtime/tools/builtins/task"
@@ -1041,7 +1042,7 @@ const message = await createUserMessage(input)
 
       const model = await Provider.getModel(resolvedModelRef.providerID, resolvedModelRef.modelID).catch(async (e) => {
         // Try fallback model if configured
-        if (Flag.GIZZI_FALLBACK_MODEL) {
+        if (Flag.GIZZI_FALLBACK_MODEL && !isPinnedTurn(lastUser?.metadata)) {
           const parsed = Provider.parseModel(Flag.GIZZI_FALLBACK_MODEL)
           if (parsed) {
             log.info("primary model failed, trying fallback", { fallback: Flag.GIZZI_FALLBACK_MODEL })
@@ -1350,7 +1351,9 @@ const message = await createUserMessage(input)
         sessionID: sessionID,
         model,
         abort,
-        fallbackModels: input.fallbackModels,
+        // A brain picked for a task has no stand-in.
+        fallbackModels: isPinnedTurn(lastUser.metadata) ? [] : input.fallbackModels,
+        pinned: isPinnedTurn(lastUser.metadata),
         guard,
         ...(answerGuard.required ? {
           holdText: (part: MessageV2.TextPart) => answerGuard!.hold(part),
@@ -1753,6 +1756,7 @@ const message = await createUserMessage(input)
       if (
         modelFinished &&
         !refusalHandoff &&
+        !isPinnedTurn(lastUser.metadata) &&
         !answerGuard.needsRepair &&
         !processor.message.error &&
         !abort.aborted &&

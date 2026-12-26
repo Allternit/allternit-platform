@@ -4,7 +4,7 @@ import { AsyncHold } from "./async/hold"
 import { Guidance } from "./guidance"
 import PROMPT_SAFETY from "./prompt/safety.txt"
 import { Installation } from "@/shared/installation"
-import { isPersonOnlyProvider, isPersonTurn, PERSON_TURN_HEADER } from "@/runtime/providers/person-plan/rules"
+import { isConsentedTask, isPersonOnlyProvider, isPersonTurn, PERSON_TURN_HEADER } from "@/runtime/providers/person-plan/rules"
 import * as TurnRouter from "@/runtime/routing/turn-router"
 import { Provider } from "@/runtime/providers/provider"
 import { Log } from "@/shared/util/log"
@@ -522,7 +522,7 @@ export namespace LLM {
           : {}),
         // A plan answers only the person's own composer send: the chat bridge
         // marks that user message `metadata.turn: "person"` (person-plan/rules.ts).
-        ...(!input.user.async && personOnly && !input.small && (input.callType ?? "answer") === "answer" && isPersonTurn(input.user.metadata as Record<string, unknown> | undefined)
+        ...(!input.user.async && personOnly && !input.small && (input.callType ?? "answer") === "answer" && (isPersonTurn(input.user.metadata as Record<string, unknown> | undefined) || isConsentedTask(input.model.providerID, input.user.metadata as Record<string, unknown> | undefined))
           ? { [PERSON_TURN_HEADER]: "person" }
           : {}),
         ...(input.model.providerID.startsWith("gizzi")

@@ -26,6 +26,9 @@ import path from "path"
  *     `gizzi inbox approve --trust-host` and a curl/wget/http write to
  *     `/api/v1/kernel/trusted-hosts` (CONTRACT 4.2a D7, D2-15d-scope): the model
  *     never changes trusted hosts; a person does
+ *   - `gizzi automations <run|stop|review|...>` (anything but list, show, runs, watch, help) and
+ *     a curl/wget/http write to `/api/v1/automation` or `/api/v1/account-automations`: the model
+ *     never answers a review, and starts a task only with its tool
  *   - `security find-generic-password` / `find-internet-password` /
  *     `dump-keychain` (macOS keychain reads)
  *
@@ -57,7 +60,7 @@ export namespace Catastrophic {
 
   /** Programs whose presence in an unparseable command means deny. */
   const GUARDED =
-    /(^|[^\w.-])(rm|mkfs(\.\w+)?|newfs\w*|dd|diskutil|shutdown|reboot|halt|poweroff|systemctl|security)([^\w.-]|$)|(^|[^\w.-])git([^\w.-]).*\bpush\b|(^|[^\w.-])init\s+[06]\b|(^|[^\w.-])gizzi([^\w.-]).*\b(inbox|kernel)\b|\/api\/v1\/(inbox\/|kernel\/(autonomy|trusted-hosts))/
+    /(^|[^\w.-])(rm|mkfs(\.\w+)?|newfs\w*|dd|diskutil|shutdown|reboot|halt|poweroff|systemctl|security)([^\w.-]|$)|(^|[^\w.-])git([^\w.-]).*\bpush\b|(^|[^\w.-])init\s+[06]\b|(^|[^\w.-])gizzi([^\w.-]).*\b(inbox|kernel|automations)\b|\/api\/v1\/(inbox\/|automation\/|account-automations|kernel\/(autonomy|trusted-hosts))/
   const FORK_BOMB = /([\w:.-]+)\s*\(\s*\)\s*\{[^}]*?\1\s*\|\s*&?\s*\1\s*&/
 
   export function check(command: string, options: CheckOptions = {}): Verdict | undefined {
@@ -441,6 +444,8 @@ export namespace Catastrophic {
     if (hosts) return hosts
     const inbox = inboxVerdict(name, args)
     if (inbox) return inbox
+    const automations = automationsVerdict(name, args)
+    if (automations) return automations
     const autonomy = autonomyVerdict(name, args)
     if (autonomy) return autonomy
     if (name === "security") {
@@ -467,6 +472,24 @@ export namespace Catastrophic {
     if (["curl", "wget", "http", "https", "xh", "xhs"].includes(name) || name === "fetch") {
       if (args.some((a) => INBOX_URL.test(a))) return { reason: `an inbox approve, deny or resolve request: ${INBOX_REFUSAL}` }
     }
+    return
+  }
+
+  const AUTOMATIONS_REFUSAL =
+    "the model never answers a review or starts a task from its shell; a person does that in the Allternit app, and the automation tool starts a task"
+  const AUTOMATIONS_READS = /^(list|show|runs|watch|help)$/i
+  const AUTOMATIONS_URL = /\/api\/v1\/(automation|account-automations)\b/i
+
+  /** `gizzi automations` other than its reads, and HTTP writes to the task routes. */
+  function automationsVerdict(name: string, args: string[]): Verdict | undefined {
+    if (name === "gizzi" || name === "gizzi-code") {
+      const rest = args.filter((a) => !a.startsWith("-"))
+      const verb = rest[0] === "automations" ? rest[1] : undefined
+      if (verb !== undefined && !AUTOMATIONS_READS.test(verb)) return { reason: `gizzi automations ${verb}: ${AUTOMATIONS_REFUSAL}` }
+      return
+    }
+    if (!HTTP_CLIENTS.includes(name) || !args.some((a) => AUTOMATIONS_URL.test(a))) return
+    if (httpWrites(name, args)) return { reason: `a change to a task: ${AUTOMATIONS_REFUSAL}` }
     return
   }
 
