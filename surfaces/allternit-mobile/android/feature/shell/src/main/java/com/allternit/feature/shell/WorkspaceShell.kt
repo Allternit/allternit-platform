@@ -166,6 +166,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
     var voiceOnOpen by remember { mutableStateOf(false) }
     /** A Settings page to open on top of the root ("subscriptions" = Connections); cleared when Settings closes. */
     var settingsStart by remember { mutableStateOf<String?>(null) }
+    /** The last launch that named a Settings page: Settings starts over on that page, also when it is already open. */
+    var settingsLaunch by remember { mutableStateOf(0L) }
     // A first-run checklist fix opens Settings once the workspace is up (iOS DeepLinkRouter);
     // a debug `open-tab` extra opens a section (iOS AppModeStore `-open-tab`).
     var page by remember {
@@ -248,7 +250,10 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         if (launch.nonce == 0L) return@LaunchedEffect
         if (launch.botsRail || launch.mode == ShellMode.Bots) shell.openBotsRail(over = ShellMode.Home)
         else launch.mode?.let { shell.pick(it) }
-        if (launch.tab == "settings") page = ShellPage.Settings
+        if (launch.tab == "settings") {
+            if (launch.settingsPage != null) { settingsStart = launch.settingsPage; settingsLaunch = launch.nonce }
+            page = ShellPage.Settings
+        }
         if (launch.sheet == "inbox") inboxOpen = true
     }
 
@@ -1496,7 +1501,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                         )
                         // Wave G1: Settings part 1 (iOS SettingsView): the root, Advanced and the Account, Privacy, Notifications,
                         // Connections, Memory, Devices, Models, Subagents, MCP and Webhooks pages.
-                        ShellPage.Settings -> com.allternit.feature.settings.SettingsRoot(
+                        ShellPage.Settings -> androidx.compose.runtime.key(settingsLaunch) { com.allternit.feature.settings.SettingsRoot(
                             com.allternit.feature.settings.SettingsHost(
                                 account = account,
                                 backend = chatBackend,
@@ -1521,7 +1526,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
                                 // Memory / Reflect "Add a computer": Computers, the same place the no-computer card, ChatRuntime.onPair and Meetings go.
                                 openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
                             ),
-                        )
+                        ) }
                         ShellPage.AllChats -> SessionOverviewScreen(
                             mode = mode,
                             store = store,
@@ -1895,6 +1900,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
 internal data class ShellLaunch(
     /** A section or page: a rail id (`projects`, `artifacts-library`, …), `settings`, `search`, `chats`. */
     val tab: String? = null,
+    /** With [tab] `settings`: the Settings page to open on top of the root (`billing`). */
+    val settingsPage: String? = null,
     /** Start with the drawer open (iOS `-sidebar`). */
     val sidebar: Boolean = false,
     /** Start in this mode (iOS `-shell-mode`). A legacy [ShellMode.Bots] is read as Home with the Bots rail. */

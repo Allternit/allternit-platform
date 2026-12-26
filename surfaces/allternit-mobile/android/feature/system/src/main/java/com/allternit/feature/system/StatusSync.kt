@@ -68,6 +68,7 @@ object StatusSync {
      */
     suspend fun refresh(context: Context): StatusSnapshot? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
+        RenewalsSync.refreshAsync(app)
         AllternitAuth.start(app)
         // A cold process (widget update, push): wait briefly for the stored session.
         withTimeoutOrNull(6_000) { AllternitAuth.state.first { it !is AuthState.Starting } }
@@ -101,6 +102,7 @@ object StatusSync {
 
     /** Sign-out: the next widget draw shows "Sign in to Allternit" and the stored snapshot is dropped. */
     fun verifyWidgetAccount(context: Context, user: String, organization: String?) {
+        RenewalsSync.verifyAccount(context, user)
         val raw = com.allternit.core.files.AppWidgetSecret.read(context) ?: return
         val grant = runCatching { org.json.JSONObject(raw) }.getOrNull()
         if (grant?.optString("user") != user || grant?.optString("organization") != organization.orEmpty()) {
@@ -110,6 +112,7 @@ object StatusSync {
     }
 
     fun clear(context: Context) {
+        RenewalsSync.clear(context)
         com.allternit.core.files.AppWidgetSecret.write(context, null)
         scope.launch { AccountWidget().updateAll(context.applicationContext) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().putBoolean(KEY_SIGNED_OUT, true).apply()
@@ -163,6 +166,7 @@ object SystemLinks {
     const val INBOX = "allternit://inbox"
     const val ROUTINES = "allternit://routines"
     const val INTERPRET = "allternit://interpret"
+    const val BILLING = "allternit://billing"
 
     fun botChat(botId: String) = "allternit://bot/${Uri.encode(botId)}/chat"
 

@@ -283,7 +283,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * An `allternit://` link from the widget, a Quick Settings tile or a shortcut (iOS DeepLinkRouter): `inbox`,
-     * `inbox/<id>`, `bot/<id>/chat`, `bot/main/chat`, `call/main`, `handoff`, `routines`. The workspace applies it
+     * `inbox/<id>`, `bot/<id>/chat`, `bot/main/chat`, `call/main`, `handoff`, `routines`, `billing`. The workspace applies it
      * through [ShellLaunch.nonce] like a notification tap.
      */
     private fun readSystemLink(intent: Intent) {
@@ -316,6 +316,8 @@ class MainActivity : ComponentActivity() {
             "call" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, openMain = true, nonce = nonce)
             "handoff" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, nonce = nonce)
             "routines", "routine" -> ShellLaunch(tab = "automation-tasks", nonce = nonce)
+            // The renewals widget: Settings > Billing.
+            "billing" -> ShellLaunch(tab = "settings", settingsPage = "billing", nonce = nonce)
             // iOS DeepLink.computerConsole: allternit://computers/<id> opens that computer's console detail.
             "computers" -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = segments.getOrNull(1), nonce = nonce)
             else -> ShellLaunch(mode = ShellMode.Home, nonce = nonce)
