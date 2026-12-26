@@ -2,6 +2,7 @@
 
 pub mod canon;
 pub mod draft_words;
+pub mod driver;
 pub mod effects;
 pub mod engine;
 pub mod errors;
