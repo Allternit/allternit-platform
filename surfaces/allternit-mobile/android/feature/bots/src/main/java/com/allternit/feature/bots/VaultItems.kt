@@ -67,6 +67,7 @@ import com.allternit.core.design.R as DesignR
 
 /** Whether a key (not a login) may be set looser than Ask. The person confirms [VAULT_KEY_WARNING] first. */
 const val VAULT_KEYS_MAY_LOOSEN = true
+const val VAULT_LOGIN_WARNING = "Text the bot reads, like a web page or an email, could trick it into misusing this login. If it can run commands on its computer, it could also read the password."
 const val VAULT_KEY_WARNING = "Text the bot reads, like a web page or an email, could trick it into giving this key away. A key it already has can't be taken back in that session."
 
 /** What a rule covers, on every Vault screen. */
@@ -257,8 +258,8 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
     asking?.let { rule ->
         AlertDialog(
             onDismissRequest = { asking = null },
-            title = { Text("Give ${bot.name} this key without asking?", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text(VAULT_KEY_WARNING, color = c.textSecondary, fontSize = 14.sp) },
+            title = { Text("Give ${bot.name} this ${if (item.isKey) "key" else "login"} without asking?", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text(if (item.isKey) VAULT_KEY_WARNING else VAULT_LOGIN_WARNING, color = c.textSecondary, fontSize = 14.sp) },
             containerColor = c.bgPrimary,
             confirmButton = {
                 TextButton(onClick = { asking = null; save(rule) }, modifier = Modifier.heightIn(min = 48.dp).testTag("vaultKeyWarningAllow")) {
@@ -291,7 +292,7 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
                         open = false
                         if (rule == current) return@DropdownMenuItem
                         // Always to a day is tighter, so only a looser rule warns.
-                        if (item.isKey && rule != VaultRule.Ask && current != VaultRule.Always) asking = rule else save(rule)
+                        if (rule != VaultRule.Ask && current != VaultRule.Always) asking = rule else save(rule)
                     },
                 )
             }
