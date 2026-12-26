@@ -226,6 +226,7 @@ private struct AccountWorkspaceSettings: View {
     @State private var pendingMessage: String?
     @State private var widgetMessage: String?
     @State private var widgetChoices: [ArtifactsV2Client.WidgetChoice] = []
+    @State private var showingReach = false
 
     private func picker(_ name: String, _ selection: Binding<String>, _ choices: [String]) -> some View {
         Picker(name, selection: selection) {
@@ -246,6 +247,13 @@ private struct AccountWorkspaceSettings: View {
                     Button("Reload settings") { Task { await load() } }
                 } else if let current {
                     Section {
+                        if current.owner {
+                            Button { showingReach = true } label: {
+                                Label("Who can reach this", systemImage: "checkmark.shield")
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }
+                            .accessibilityIdentifier("artifactAppWhoCanReach")
+                        }
                         Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
                         if current.owner {
                             Picker("Settings", selection: $ownerMode) {
@@ -320,6 +328,7 @@ private struct AccountWorkspaceSettings: View {
             .toolbar { Button("Close") { dismiss() }.disabled(busy) }
         }
         .interactiveDismissDisabled(busy)
+        .sheet(isPresented: $showingReach) { WhoCanReachSheet(artifactId: row.ref, name: row.name) }
         .task { await load() }
     }
 
