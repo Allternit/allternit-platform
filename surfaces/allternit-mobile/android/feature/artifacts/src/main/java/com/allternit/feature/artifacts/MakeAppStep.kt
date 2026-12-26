@@ -159,7 +159,7 @@ fun MakeAppSheet(artifact: ArtifactSummary, onDismiss: () -> Unit, onChanged: ()
 }
 
 @Composable
-private fun SheetPill(title: String, primary: Boolean, modifier: Modifier, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun SheetPill(title: String, primary: Boolean, modifier: Modifier, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
     val c = AllternitTheme.colors
     Box(
         modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (primary) c.accentPrimary else c.fillNeutral)

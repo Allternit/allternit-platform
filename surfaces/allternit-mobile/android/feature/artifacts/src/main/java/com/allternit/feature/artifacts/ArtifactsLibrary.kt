@@ -345,6 +345,7 @@ fun ArtifactsLibraryScreen(
     var appsReload by remember { mutableStateOf(0) }
     var installFor by remember { mutableStateOf<InstallRequest?>(null) }
     var makeAppFor by remember { mutableStateOf<ArtifactSummary?>(null) }
+    var reachFor by remember { mutableStateOf<ArtifactSummary?>(null) }
     var makeAppPage by remember { mutableStateOf(false) }
     var appPage by remember { mutableStateOf<Pair<String, String>?>(null) }
     val appIds = remember(appRows) { appRows.mapNotNull { it.artifactId }.toSet() }
@@ -708,6 +709,7 @@ fun ArtifactsLibraryScreen(
                     } else {
                         LibraryRowButton("Make it an app", DesignR.drawable.ph_plus_circle, "artifactActionMakeApp") { actionsFor = null; makeAppFor = a }
                     }
+                    LibraryRowButton("Who can reach this", DesignR.drawable.ph_shield_check, "artifactActionWhoCanReach") { actionsFor = null; reachFor = a }
                 }
                 LibraryRowButton(if (pinned) "Unpin" else "Pin", if (pinned) DesignR.drawable.ph_push_pin_slash else DesignR.drawable.ph_push_pin, "artifactActionPin") {
                     actionsFor = null
@@ -730,6 +732,8 @@ fun ArtifactsLibraryScreen(
     makeAppFor?.let { a ->
         MakeAppSheet(a, onDismiss = { makeAppFor = null }, onChanged = { appsReload++ }, onNotice = { store.notice = it })
     }
+
+    reachFor?.let { a -> WhoCanReachSheet(a.id, a.title) { reachFor = null } }
 
     // An app opens inside Allternit, never in Chrome (Artifacts redesign 6.8).
     appPage?.let { (link, name) ->

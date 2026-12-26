@@ -207,6 +207,20 @@ object ArtifactsV2Client {
             put("name", name); put("icon", kotlinx.serialization.json.JsonNull); put("tier", tier); put("install_scope", installScope)
         })
 
+    /** `GET api/v2/artifacts/:id/data-access`, owner only: what the app keeps and who can reach it. Counts and names, never a value. */
+    internal suspend fun dataAccess(id: String): ApiResult<DataAccess> = dataAccessFrom(call("GET", "artifacts/${LibraryNet.escape(id)}/data-access"))
+
+    /** Changes one rule of the shared data and returns the new state. The owner's own sign-in only (403 `person_required`). */
+    internal suspend fun setDataAccess(id: String, action: String, audience: String): ApiResult<DataAccess> =
+        dataAccessFrom(call("PUT", "artifacts/${LibraryNet.escape(id)}/data-access/shared_data", buildJsonObject { put("action", action); put("audience", audience) }))
+
+    private fun dataAccessFrom(r: ApiResult<JsonElement>): ApiResult<DataAccess> = when (r) {
+        is ApiResult.Ok -> DataAccess.parse(r.value)?.let { ApiResult.Ok(it) } ?: ApiResult.HttpError(200, "unreadable", null)
+        is ApiResult.HttpError -> r
+        is ApiResult.Network -> r
+        is ApiResult.Decode -> r
+    }
+
     /** `GET api/v2/org/artifact-settings` → which creation tiles the org allows (iOS allows(kind:)). */
     suspend fun allowedKinds(): (String) -> Boolean {
         val r = call("GET", "org/artifact-settings")

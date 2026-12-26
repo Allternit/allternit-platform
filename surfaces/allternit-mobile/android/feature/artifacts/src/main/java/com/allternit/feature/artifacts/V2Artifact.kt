@@ -203,6 +203,7 @@ fun V2ArtifactScreen(
     var shareOpen by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var makeAppOpen by remember { mutableStateOf(false) }
+    var reachOpen by remember { mutableStateOf(false) }
     var installReq by remember { mutableStateOf<InstallRequest?>(null) }
     var appLink by remember(artifactId) { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -353,9 +354,11 @@ fun V2ArtifactScreen(
                 } else {
                     LibraryRowButton("Make it an app", DesignR.drawable.ph_plus_circle, "v2ArtifactMakeApp") { shareOpen = false; makeAppOpen = true }
                 }
+                LibraryRowButton("Who can reach this", DesignR.drawable.ph_shield_check, "v2ArtifactWhoCanReach") { shareOpen = false; reachOpen = true }
             }
         }
     }
+    if (reachOpen && ready != null) WhoCanReachSheet(ready.id, ready.title) { reachOpen = false }
     if (makeAppOpen && ready != null) {
         MakeAppSheet(ready.summary, onDismiss = { makeAppOpen = false }, onChanged = { }, onNotice = { notice = it })
     }
