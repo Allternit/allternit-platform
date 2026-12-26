@@ -81,7 +81,7 @@ A send that reaches `team/send` but cannot be delivered or kept stays **200** wi
 
 | Endpoint | Who | Request | Response | Errors |
 |---|---|---|---|---|
-| `POST /api/v1/team/send` | user | `TeamSendRequest` (adds `idempotencyKey`, `fromAddress`, `fromRuntimeId`) | `TeamSendResponse` | 400 (bad address, empty, over 64 KiB), 401, 403 `not_your_address` |
+| `POST /api/v1/team/send` | user | `TeamSendRequest` (adds `idempotencyKey`, `fromAddress`, `fromRuntimeId`, `toRuntimeId`) | `TeamSendResponse` | 400 (bad address, empty, over 64 KiB), 401, 403 `not_your_address` |
 | `GET /api/v1/team/messages?state=` | user (own sent only) | `state` optional | `TeamMessagesResponse` (no bodies) | 400 unknown state |
 | `DELETE /api/v1/team/messages/:id` | user (sender) | | `TeamMessage`, `cancelled` | 404 not yours, 409 claimed, unconfirmed or final |
 
@@ -96,6 +96,10 @@ A send that reaches `team/send` but cannot be delivered or kept stays **200** wi
   (gone: `refused`, `not_permitted`), returned on `TeamMessage`, and reaches the runtime as the item's
   `author.address` next to `author.userId` (`kind` stays `person`; a runtime without `batch_v1` gets
   `from.address`). The envelope shows "from <address> (<person>)". It never changes trust. Absent: as before.
+- `toRuntimeId` **(PROPOSED 21)**: the computer to send to, when `to` exists on two. Only a session or remembered
+  address on that computer matches, inside the same owner/org check. No match: the same answer as an unknown
+  address (200, `failed`, `not_found`); it never falls back to another computer. A replayed `idempotencyKey`
+  returns its first result, whatever `toRuntimeId` says. Absent: the computer that reported the address last, as before.
 - Keep only on 503 `runtime_offline`/`runtime_warming` produced by the relay, on 504 / a broken reply, or on any
   other 5xx from the computer or its relay client (all but the first: unconfirmed, same id on retry, waits per
   `RETRY_BACKOFF`). Revoked, forbidden and no capacity fail. No cipher: do not keep.

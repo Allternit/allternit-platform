@@ -164,6 +164,12 @@
      "minLength": 1,
      "maxLength": 200,
      "description": "Picks the computer when fromAddress exists on two. Needs fromAddress."
+    },
+    "toRuntimeId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "Picks the computer when `to` exists on two. Only that computer matches; no match answers like an unknown address. Absent: the one that reported it last."
     }
    },
    "dependentRequired": {

@@ -6,7 +6,7 @@
 //! * `GET /api/v1/team/roster`: people → machines → sessions/bots of the
 //!   caller's Clerk org (just the caller's own machines with no org).
 //! * `POST /api/v1/team/send {to, message, replyTo?, idempotencyKey?,
-//!   fromAddress?, fromRuntimeId?}`: resolves the address to the owner's
+//!   fromAddress?, fromRuntimeId?, toRuntimeId?}`: resolves the address to the owner's
 //!   runtime and relays it signed to allternit-api. A message to a computer
 //!   that is off is kept ([`crate::services::kept_messages`]). Returns C1
 //!   `{hopId, state, tier, note}` plus `kept`, `messageId`, `expiresAt`,
@@ -254,6 +254,9 @@ struct SendBody {
     /// Picks the computer when `fromAddress` exists on two.
     #[serde(default)]
     from_runtime_id: Option<String>,
+    /// Picks the computer when `to` exists on two.
+    #[serde(default)]
+    to_runtime_id: Option<String>,
 }
 
 /// 403 with its own code: the address is not one of the caller's sessions.
@@ -276,19 +279,21 @@ struct Destination {
 
 /// Same org (or my own machine); an address outside the org does not resolve.
 /// A session that still reports wins over one that is only remembered.
-async fn destination(db: &PgPool, user_id: &str, org: &str, to: &str) -> Result<Option<Destination>, sqlx::Error> {
+/// `runtime_id` narrows it to one computer; it never widens who can be reached.
+async fn destination(db: &PgPool, user_id: &str, org: &str, to: &str, runtime_id: Option<&str>) -> Result<Option<Destination>, sqlx::Error> {
     sqlx::query_as(
         "SELECT t.runtime_id, t.user_id AS owner, t.address, t.session_id, t.reporting, d.last_heartbeat_at FROM ( \
              SELECT runtime_id, user_id, org_id, address, COALESCE(payload->>'sessionId', '') AS session_id, TRUE AS reporting, updated_at AS seen \
                FROM team_sessions WHERE lower(address) = lower($1) \
              UNION ALL SELECT runtime_id, user_id, org_id, address, session_id, FALSE, last_seen FROM team_addresses WHERE address_key = lower($1)) t \
          JOIN runtime_devices d ON d.id = t.runtime_id AND d.user_id = t.user_id AND d.revoked_at IS NULL \
-         WHERE t.user_id = $2 OR (t.org_id <> '' AND t.org_id = $3) \
+         WHERE (t.user_id = $2 OR (t.org_id <> '' AND t.org_id = $3)) AND ($4::text IS NULL OR t.runtime_id = $4) \
          ORDER BY t.reporting DESC, t.seen DESC LIMIT 1",
     )
     .bind(to)
     .bind(user_id)
     .bind(org)
+    .bind(runtime_id)
     .fetch_optional(db)
     .await
 }
@@ -322,7 +327,7 @@ async fn send(State(state): State<Arc<ApiState>>, headers: HeaderMap, Json(body)
         }
     }
     let org = user.organization_id.clone().unwrap_or_default();
-    let Some(dest) = destination(&state.db, &user.id, &org, &to).await? else {
+    let Some(dest) = destination(&state.db, &user.id, &org, &to, body.to_runtime_id.as_deref()).await? else {
         return Ok(Json(kept_messages::send_failed("not_found", "No teammate session with that address is reporting right now.")).into_response());
     };
     if !dest.reporting {
@@ -455,5 +460,38 @@ mod tests {
         assert_eq!((status, v["code"].as_str()), (StatusCode::OK, Some("session_ended")));
         let (_, v) = call(&app, "eoj", json!({ "to": "sam/a-claude", "message": "hi" })).await;
         assert_eq!(v["code"], "not_found", "someone outside the org does not resolve");
+    }
+
+    #[tokio::test]
+    async fn to_runtime_id_picks_one_of_two_computers_with_the_same_address() {
+        let (app, db) = setup().await;
+        super::super::test_support::seed_runtime_device(&db, "rt_eoj2", "eoj").await;
+        let beat = json!({ "sessions": [{ "address": "eoj/a-claude", "harness": "claude", "sessionId": "s2" }] });
+        store_sessions(&db, "eoj", "rt_eoj2", &beat).await.unwrap();
+        sqlx::query("UPDATE team_sessions SET updated_at = now() - interval '1 minute' WHERE runtime_id = 'rt_eoj'").execute(&db).await.unwrap();
+        let at = |rt: Option<&'static str>| {
+            let db = db.clone();
+            async move { destination(&db, "eoj", "", "EOJ/a-claude", rt).await.unwrap().map(|d| (d.runtime_id, d.session_id)) }
+        };
+        let is = |rt: &str, s: &str| Some((rt.to_string(), s.to_string()));
+        assert_eq!(at(None).await, is("rt_eoj2", "s2"), "absent: the one that reported last");
+        assert_eq!(at(Some("rt_eoj")).await, is("rt_eoj", "s"));
+        assert_eq!(at(Some("rt_eoj2")).await, is("rt_eoj2", "s2"));
+
+        // Naming a computer never reaches one outside the org, and says no more than an unknown address does.
+        let (_, unknown) = call(&app, "eoj", json!({ "to": "eoj/nobody", "message": "hi" })).await;
+        for (to, rt) in [("sam/a-claude", "rt_sam"), ("eoj/a-claude", "rt_sam"), ("eoj/a-claude", "rt_none")] {
+            let (status, v) = call(&app, "eoj", json!({ "to": to, "toRuntimeId": rt, "message": "hi" })).await;
+            assert_eq!((status, &v), (StatusCode::OK, &unknown), "{to} on {rt}");
+        }
+        assert_eq!(unknown["code"], "not_found");
+
+        // The same key gives the first result, whatever the second call names.
+        sqlx::query("INSERT INTO team_messages (id, sender_user_id, idempotency_key, owner_user_id, runtime_id, address, state, stage, note, pending, expires_at) VALUES ('msg_1', 'eoj', 'k', 'eoj', 'rt_eoj', 'eoj/a-claude', 'delivered', 'session', 'Delivered.', FALSE, now() + interval '7 days')")
+            .execute(&db)
+            .await
+            .unwrap();
+        let (_, v) = call(&app, "eoj", json!({ "to": "eoj/a-claude", "toRuntimeId": "rt_none", "message": "hi", "idempotencyKey": "k" })).await;
+        assert_eq!((v["messageId"].as_str(), v["state"].as_str()), (Some("msg_1"), Some("delivered")));
     }
 }
