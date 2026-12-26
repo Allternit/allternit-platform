@@ -9,6 +9,7 @@
  * them (guard/permission/catastrophic.ts).
  */
 import { apiFetch, getAllternitApiConfigWithDeviceToken } from "@/runtime/services/api/allternitApi"
+import { isTaskApproval, REVIEW_FIRST } from "@/runtime/services/api/automation-review"
 
 /**
  * InboxItemV1, copied from spec/Contracts/os/v1/schemas/inbox.schema.json (1.0.0).
@@ -68,6 +69,8 @@ async function call(method: "GET" | "POST", path: string, body?: unknown): Promi
     if (response.status === 401 || response.status === 403)
       throw new InboxError(response.status, "Allternit would not accept this request. Sign in with `gizzi login`; approving needs a person's own session.")
     if (response.status === 404) throw new InboxError(404, "Not found: that inbox item is gone or was handled elsewhere.")
+    if (response.status === 409 && json?.error === "review_required")
+      throw new InboxError(409, typeof json.message === "string" ? json.message : "Open the full review to approve this.")
     if (response.status === 409) throw new InboxError(409, "That item changed since you looked. List it again.")
     throw new InboxError(response.status, typeof json?.error === "string" ? json.error : `HTTP ${response.status}`)
   }
@@ -118,6 +121,9 @@ export function kernelRequestId(id: string): string | undefined {
  * A person's decision. Same wire shape as the app's inbox: deny is approve with decision "deny".
  * A kernel row answers 409 `USE_KERNEL_ROUTE` on the inbox verb, so it goes to
  * `POST /api/v1/kernel/approvals/resolve` (CONTRACT 6.2), the route the app's card uses.
+ *
+ * A task's approval (`flow_step`) never gets its yes here, whoever calls: only its whole review
+ * takes one, with the hash that review showed. The server refuses it too.
  */
 export async function resolveInbox(id: string, decision: "approve" | "deny"): Promise<void> {
   const requestId = kernelRequestId(id)
@@ -125,6 +131,7 @@ export async function resolveInbox(id: string, decision: "approve" | "deny"): Pr
     await call("POST", "/api/v1/kernel/approvals/resolve", { request_id: requestId, decision })
     return
   }
+  if (decision === "approve" && (await getInboxItems([id])).found.some(isTaskApproval)) throw new InboxError(409, REVIEW_FIRST)
   await call("POST", `/api/v1/inbox/${enc(id)}/approve`, decision === "deny" ? { decision: "deny" } : {})
 }
 

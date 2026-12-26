@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useInput } from '../../ink'
 import type { LocalJSXCommandCall } from '../../types/command.js'
 import { useTerminalSize } from '../../hooks/useTerminalSize'
+import { getLiveSession } from '../../services/liveSession.js'
 import { wrapAnsi } from '../../ink/wrapAnsi'
 import { Pane } from '../../components/design-system/Pane'
 import {
@@ -14,6 +15,9 @@ import {
   CANT_PROVE, needsYouLine, oneLine, reviewBlocked, reviewLines, runLine, stateWord, stepLines, taskLine,
 } from '@/runtime/services/api/automation-review'
 import { useLoaded, WorkPane } from '../work/WorkPane'
+
+/** This session, when the engine knows it: a run's session can't start or stop anything. */
+const caller = () => ({ sessionID: getLiveSession().sessionID })
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -107,7 +111,7 @@ function RunView({ id, onReview, onClose }: { id: string; onReview: (approval: s
   const approval = run && !over ? run.needsYou?.approvalId : undefined
   useInput((input, key) => {
     if (key.escape || input === 'q') onClose()
-    else if (input === 's' && run && !over) stopRun(run.id).then(reload, e => setFailure(said(e)))
+    else if (input === 's' && run && !over) stopRun(run.id, caller()).then(reload, e => setFailure(said(e)))
     else if (key.return && approval) onReview(approval)
   })
   const waits = run ? needsYouLine(run) : null
@@ -149,7 +153,7 @@ function AutomationsPane({ onDone }: { onDone: () => void }): React.ReactNode {
 
   const start = (task: TaskItem, test: boolean) => {
     if (task.source !== 'flow') return setFailure('This one was made another way. Open it in the Allternit app.')
-    startTask(shortId(task), { key: randomUUID(), test }).then(run => setOpen({ run: run.id }), e => setFailure(said(e)))
+    startTask(shortId(task), { key: randomUUID(), test }, caller()).then(run => setOpen({ run: run.id }), e => setFailure(said(e)))
   }
   const latest = async (task: TaskItem) => {
     const id = task.source === 'flow' ? (task.lastRun?.id ?? (await runsOf(shortId(task)))[0]?.id) : undefined

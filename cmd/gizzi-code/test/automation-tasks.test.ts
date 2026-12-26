@@ -3,6 +3,7 @@ import path from "node:path"
 import { COMMANDS } from "../src/cli/commands/registry"
 import { AutomationTasks } from "../src/runtime/primitives/automation-tasks"
 import { reviewBlocked, reviewLines, taskApprovalOf } from "../src/runtime/services/api/automation-review"
+import { answerReadyApprove } from "../src/runtime/services/api/inbox-ready"
 import type { Approval } from "../src/runtime/services/api/automations"
 
 const fixture = async (name: string) =>
@@ -45,6 +46,20 @@ describe("a review in the terminal", () => {
     expect(taskApprovalOf({ subkind: "flow_step", detail })).toBe("apv_1")
     expect(taskApprovalOf({ subkind: "text_send", detail })).toBeUndefined()
   })
+
+  test("a card or a row never takes a task's yes, also without its approval id", async () => {
+    const real = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async () => (calls++, new Response("{}"))) as unknown as typeof fetch
+    try {
+      for (const detail of [{ flow: { approvalId: "apv_1" } }, undefined]) {
+        await expect(answerReadyApprove({ id: "approval:apv_1", subkind: "flow_step", contentHash: "h", detail }, "approve")).rejects.toThrow("Read all of it first")
+      }
+      expect(calls).toBe(0)
+    } finally {
+      globalThis.fetch = real
+    }
+  })
 })
 
 describe("the automation tool on tasks", () => {
@@ -70,6 +85,9 @@ describe("the automation tool on tasks", () => {
     await AutomationTasks.send({ action: "start_task", task: "atm_chaseinv01" }, { sessionID: "ses_1", callID: "c1", fromAutomation: false })
     expect(seen[0]!.get("x-allternit-session-id")).toBe("ses_1")
     expect(seen[0]!.get("idempotency-key")).toMatch(/^tool-[0-9a-f]{64}$/)
+    // A terminal the engine doesn't know: its own id would be refused.
+    await AutomationTasks.send({ action: "start_task", task: "atm_chaseinv01" }, { sessionID: "0b8f8a52-6a7e-4a2e-9a55-0d6f3a7c1b11", callID: "c1", fromAutomation: false })
+    expect(seen[1]!.get("x-allternit-session-id")).toBeNull()
   })
 })
 

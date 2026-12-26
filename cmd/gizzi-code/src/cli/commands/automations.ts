@@ -20,7 +20,7 @@ import {
   approvalLine, CANT_PROVE, needsYouLine, oneLine, reviewBlocked, reviewLines, runLine, stateWord, stepLines, taskLine,
 } from "@/runtime/services/api/automation-review"
 
-/** Set in the shells of an agent's session: the server then looks up whether it works for a run. */
+/** The session this shell belongs to, when it says so: the server looks up whether it works for a run. */
 const caller = () => ({ sessionID: process.env.GIZZI_SESSION_ID?.trim() || undefined })
 const print = (lines: string[]) => lines.forEach((l) => console.log(l))
 const WATCH_MS = 2_000
@@ -53,6 +53,11 @@ async function watch(id: string): Promise<number> {
 
 /** The whole review, then a person's answer. Also what `gizzi inbox approve` opens for a task. */
 export async function reviewTask(id: string): Promise<number> {
+  // The guard and the server refuse this too; a person has their own terminal.
+  if (process.env.GIZZI_CODE || process.env.GIZZI_SESSION_ID) {
+    console.error("Gizzi can't answer a review. Open it in the Allternit app, or in a terminal of your own.")
+    return 1
+  }
   let approval: Tasks.Approval
   try {
     approval = await Tasks.reviewApproval(id)

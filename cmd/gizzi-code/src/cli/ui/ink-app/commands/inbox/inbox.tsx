@@ -8,7 +8,7 @@ import {
 } from '@/runtime/services/api/inbox-ready'
 import { AnswerCardBox } from '../../components/AnswerCardBox'
 import { TaskReview } from '../automations/automations'
-import { taskApprovalOf } from '@/runtime/services/api/automation-review'
+import { isTaskApproval, taskApprovalOf } from '@/runtime/services/api/automation-review'
 import { shouldShowReady } from '../../components/answerCardModel'
 import { openBrowser } from '../../utils/browser'
 import type { AnswerAction } from '@/runtime/integrations/artifacts/answer-contract'
@@ -24,7 +24,8 @@ type DoneFn = (text: string, next?: { nextInput: string }) => void
 function PlainReady({ item, notice, draft, typing }: { item: ReadyItem; notice?: string; draft: string; typing: boolean }) {
   const answer = readyAnswerOf(item)
   const hints =
-    answer === 'approve' || answer === 'resolve' ? 'y approve · n deny · s skip all · Esc close'
+    isTaskApproval(item) ? 'y read all of it, then answer · n deny · s skip all · Esc close'
+    : answer === 'approve' || answer === 'resolve' ? 'y approve · n deny · s skip all · Esc close'
     : answer === 'reply' ? 'r reply · s skip all · Esc close'
     : 'o open · s skip all · Esc close'
   return (
@@ -46,6 +47,7 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
   const [notice, setNotice] = React.useState<string | undefined>()
   const [typing, setTyping] = React.useState(false)
   const [draft, setDraft] = React.useState('')
+  const [task, setTask] = React.useState<string>()
   const busy = React.useRef(false)
   const item = cards[index]
   const finish = React.useCallback(() => {
@@ -89,6 +91,9 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
     const answer = readyAnswerOf(item)
     if ((answer === 'approve' || answer === 'resolve') && (input === 'y' || input === 'n')) {
       const decision = input === 'y' ? 'approve' : 'deny'
+      // A task's yes is given on its whole review, never on the card.
+      const review = decision === 'approve' ? taskApprovalOf(item) : undefined
+      if (review) { setTask(review); return }
       run(async () => {
         await (answer === 'approve' ? answerReadyApprove(item, decision) : answerReadyResolve(item, decision))
         return decision === 'approve' ? 'Approved.' : 'Denied.'
@@ -99,8 +104,9 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
       if (/^https?:/.test(url)) void openBrowser(url)
       setNotice(`Open: ${url}`)
     }
-  })
+  }, { isActive: !task })
   if (!item) return null
+  if (task) return <TaskReview id={task} onClose={text => { setTask(undefined); setNotice(text); if (text) setTimeout(next, 600) }} />
   return (
     <Box flexDirection="column">
       <Text bold>Ready for you ({index + 1}/{cards.length})</Text>

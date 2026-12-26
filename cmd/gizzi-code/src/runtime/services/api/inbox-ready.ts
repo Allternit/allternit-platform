@@ -5,6 +5,7 @@
  */
 import type { AnswerEnvelope } from '@/runtime/integrations/artifacts/answer-contract'
 import { apiFetch, getAllternitApiConfigWithDeviceToken } from '@/runtime/services/api/allternitApi'
+import { isTaskApproval, REVIEW_FIRST } from '@/runtime/services/api/automation-review'
 
 export interface ReadyItem {
   id: string
@@ -18,6 +19,9 @@ export interface ReadyItem {
   threadId?: string
   readyAnswer?: ReadyAnswer
   url?: string
+  /** `flow_step`: a task's approval, answered on its own review (`detail.flow.approvalId`). */
+  subkind?: string
+  detail?: unknown
 }
 export type ReadyAnswer = 'approve' | 'reply' | 'resolve' | 'open'
 export interface ReadyInbox {
@@ -84,8 +88,9 @@ export class ReadyChangedError extends Error {
   }
 }
 
-/** approve/deny through the existing inbox route, with the item's contentHash. */
+/** approve/deny through the existing inbox route, with the item's contentHash. A task's approval takes no yes here. */
 export async function answerReadyApprove(item: ReadyItem, decision: 'approve' | 'deny'): Promise<void> {
+  if (decision === 'approve' && isTaskApproval(item)) throw new Error(REVIEW_FIRST)
   const body: Record<string, unknown> = decision === 'deny' ? { decision: 'deny' } : {}
   if (item.contentHash) body.contentHash = item.contentHash
   await post(`/api/v1/inbox/${encodeURIComponent(item.id)}/approve`, body, decision)

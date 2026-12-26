@@ -140,7 +140,7 @@ export function approvalLine(a: ApprovalSummary): string {
 /** A run's steps, one line each. */
 export function stepLines(run: TaskRun): string[] {
   const titles = new Map(run.definition.steps.map((s) => [s.id, s.title]))
-  return run.steps.map((s) => `${stateWord(s.state).padEnd(12)}${oneLine(titles.get(s.stepId) || s.stepId)}${s.error?.message ? `: ${oneLine(s.error.message)}` : ""}`)
+  return run.steps.map((s) => `${stateWord(s.state).padEnd(11)} ${oneLine(titles.get(s.stepId) || s.stepId)}${s.error?.message ? `: ${oneLine(s.error.message)}` : ""}`)
 }
 
 /** What a person can do about a run that waits for them. */
@@ -151,9 +151,14 @@ export function needsYouLine(run: RunSummary): string | null {
     : `${oneLine(run.needsYou.message)} Answer it in the Allternit app.`
 }
 
-/** The approval an inbox row stands for (contract section 11), when it is one of a task. */
+export const REVIEW_FIRST = "This is a task's approval. Read all of it first: gizzi automations review"
+
+/** An inbox row that stands for a task's approval (contract section 11). It never takes a yes itself. */
+export const isTaskApproval = (row: { subkind?: unknown }): boolean => row.subkind === "flow_step"
+
+/** The approval such a row opens. */
 export function taskApprovalOf(row: { subkind?: unknown; detail?: unknown }): string | undefined {
-  if (row.subkind !== "flow_step") return undefined
+  if (!isTaskApproval(row)) return undefined
   const id = (row.detail as { flow?: { approvalId?: unknown } } | undefined)?.flow?.approvalId
   return typeof id === "string" && id ? id : undefined
 }

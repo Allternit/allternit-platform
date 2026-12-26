@@ -108,7 +108,11 @@ const BASE = "/api/v1/automation"
 const enc = encodeURIComponent
 
 interface Options {
-  /** The session that asks: the server looks up whether it works for a run. */
+  /**
+   * The session that asks: the server looks up whether it works for a run. Only an engine session
+   * (`ses…`) is named. A terminal that isn't attached to the engine has an id of its own, which the
+   * lookup can't read and would refuse; no run ever works in one.
+   */
   sessionID?: string
   headers?: Record<string, string>
   signal?: AbortSignal
@@ -119,7 +123,7 @@ async function call<T>(method: "GET" | "POST", path: string, body?: unknown, opt
   const response = await platformFetch(method, `${BASE}${path}`, body, {
     signal: options.signal,
     timeoutMs: options.timeoutMs ?? 20_000,
-    headers: { ...options.headers, ...(options.sessionID ? { "x-allternit-session-id": options.sessionID } : {}) },
+    headers: { ...options.headers, ...(options.sessionID?.startsWith("ses") ? { "x-allternit-session-id": options.sessionID } : {}) },
   })
   const text = await response.text()
   let json: any
