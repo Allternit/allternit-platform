@@ -716,9 +716,16 @@ private fun CanUsePage(bot: BotRecord, host: BotsHost?, signedIn: Boolean) {
     var load by remember(bot.id) { mutableStateOf<VaultLoad<List<VaultItem>>>(VaultLoad.Loading) }
     var tick by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The item whose rule was just sent; read back on the next load.
+    var sentRule by remember(bot.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(bot.id, tick, signedIn) {
         val next = if (!signedIn || host == null) VaultLoad.SignedOut else VaultApi.items(host.backend)
-        if (load is VaultLoad.Ready && next is VaultLoad.Failed) error = next.message else load = next
+        val shown = load
+        if (shown is VaultLoad.Ready && next is VaultLoad.Failed) {
+            error = error ?: next.message
+            sentRule?.let { load = VaultLoad.Ready(shown.value.withUnknownRule(it, bot.id)) }
+        } else load = next
+        sentRule = null
     }
     val state: BotLoad<List<VaultItem>> = when (val l = load) {
         VaultLoad.Loading -> BotLoad.Loading
@@ -741,7 +748,7 @@ private fun CanUsePage(bot: BotRecord, host: BotsHost?, signedIn: Boolean) {
                 val mine = item.bots.first { it.id == bot.id }
                 if (item.isApp) SubRow(item.title, "Set in Connections", DesignR.drawable.ph_plug, testTag = "botCanUse_${item.id}") { host?.openConnections?.invoke() }
                 else SubRow(item.title, mine.note(context) ?: item.username ?: item.hint, if (item.isKey) DesignR.drawable.ph_key else DesignR.drawable.ph_globe, testTag = "botCanUse_${item.id}", subLines = 3, trailing = {
-                    if (host != null) VaultRuleControl(item, mine, host.backend, onError = { error = it }, onSaved = { tick++ })
+                    if (host != null) VaultRuleControl(item, mine, host.backend, onError = { error = it }, onSaved = { sentRule = item.id; tick++ })
                 })
             }
         }

@@ -42,6 +42,7 @@ import com.allternit.feature.bots.VaultItem
 import com.allternit.feature.bots.VaultLoad
 import com.allternit.feature.bots.VaultRule
 import com.allternit.feature.bots.VaultRuleControl
+import com.allternit.feature.bots.withUnknownRule
 import kotlinx.coroutines.launch
 import com.allternit.core.design.R as DesignR
 
@@ -56,10 +57,17 @@ internal fun VaultPage(host: SettingsHost, back: () -> Unit, push: (String) -> U
     var stale by remember { mutableStateOf<String?>(null) }
     var openId by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
+    // The item and bot whose rule was just sent; read back on the next load.
+    var sentRule by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(tick) {
         val next = if (host.account == null) VaultLoad.SignedOut else VaultApi.items(host.backend)
+        val shown = load
         // A failed refresh keeps the list on screen and says so.
-        if (load is VaultLoad.Ready && next is VaultLoad.Failed) stale = next.message else { load = next; stale = null }
+        if (shown is VaultLoad.Ready && next is VaultLoad.Failed) {
+            stale = next.message
+            sentRule?.let { (item, bot) -> load = VaultLoad.Ready(shown.value.withUnknownRule(item, bot)) }
+        } else { load = next; stale = null }
+        sentRule = null
     }
     val items = (load as? VaultLoad.Ready)?.value
     val kind = VAULT_KINDS[tab]
@@ -97,9 +105,9 @@ internal fun VaultPage(host: SettingsHost, back: () -> Unit, push: (String) -> U
     }
 
     val open = items?.firstOrNull { it.id == openId }
-    if (open != null) VaultItemSheet(host, open, onDismiss = { openId = null }, onChanged = { tick++ })
+    if (open != null) VaultItemSheet(host, open, onDismiss = { openId = null }, onRule = { bot -> sentRule = open.id to bot; tick++ }, onChanged = { tick++ })
     if (adding && items != null) {
-        if (kind == "key") AddKeySheet(host, onDismiss = { adding = false }) { tick++ }
+        if (kind == "key") AddKeySheet(host, items, onDismiss = { adding = false }) { tick++ }
         else AddLoginSheet(host, items, onDismiss = { adding = false }) { tick++ }
     }
 }
@@ -127,7 +135,7 @@ private fun SheetColumn(content: @Composable androidx.compose.foundation.layout.
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 @Composable
-private fun VaultItemSheet(host: SettingsHost, item: VaultItem, onDismiss: () -> Unit, onChanged: () -> Unit) {
+private fun VaultItemSheet(host: SettingsHost, item: VaultItem, onDismiss: () -> Unit, onRule: (String) -> Unit, onChanged: () -> Unit) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,7 +168,7 @@ private fun VaultItemSheet(host: SettingsHost, item: VaultItem, onDismiss: () ->
                         com.allternit.core.design.BotNameText(bot.name, color = c.textPrimary, fontSize = 16.sp)
                         bot.note(context)?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, lineHeight = 18.sp) }
                     }
-                    VaultRuleControl(item, bot, host.backend, onError = { error = it; done = null }, onSaved = onChanged)
+                    VaultRuleControl(item, bot, host.backend, onError = { error = it; done = null }, onSaved = { onRule(bot.id) })
                 }
             }
             SError(error)
@@ -285,7 +293,7 @@ private fun AddLoginSheet(host: SettingsHost, items: List<VaultItem>, onDismiss:
 }
 
 @Composable
-private fun AddKeySheet(host: SettingsHost, onDismiss: () -> Unit, onSaved: () -> Unit) {
+private fun AddKeySheet(host: SettingsHost, items: List<VaultItem>, onDismiss: () -> Unit, onSaved: () -> Unit) {
     val scope = rememberCoroutineScope()
     var bots by remember { mutableStateOf<List<BotRecord>?>(null) }
     var botsFailed by remember { mutableStateOf(false) }
@@ -297,6 +305,8 @@ private fun AddKeySheet(host: SettingsHost, onDismiss: () -> Unit, onSaved: () -
     var busy by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Saving under a name the bot already has would replace that key's value.
+    val duplicate = !saved && !busy && items.any { i -> i.isKey && i.savedName == null && i.name == key && i.bots.any { it.id == botId } }
     LaunchedEffect(tick) {
         botsFailed = false
         val r = VaultApi.bots(host.backend)
@@ -323,7 +333,7 @@ private fun AddKeySheet(host: SettingsHost, onDismiss: () -> Unit, onSaved: () -
 
     LibrarySheet(
         title = "New key", testTag = "vaultAddKey", onDismiss = onDismiss, leading = LibrarySheetAction("Cancel", onClick = onDismiss),
-        trailing = LibrarySheetAction(if (busy) "Saving…" else if (saved) "Set to Ask" else "Save", enabled = !busy && botId != null && key.isNotEmpty() && (value.isNotEmpty() || saved), bold = true, testTag = "vaultSaveKey") { save() },
+        trailing = LibrarySheetAction(if (busy) "Saving…" else if (saved) "Set to Ask" else "Save", enabled = !busy && !duplicate && botId != null && key.isNotEmpty() && (value.isNotEmpty() || saved), bold = true, testTag = "vaultSaveKey") { save() },
     ) {
         SheetColumn {
             SField("Name, like OPENAI_API_KEY", key, "vaultNewKey", { t -> key = t.uppercase().replace(Regex("[^A-Z0-9_]"), "_").take(64) }, enabled = !busy && !saved)
@@ -345,6 +355,7 @@ private fun AddKeySheet(host: SettingsHost, onDismiss: () -> Unit, onSaved: () -
                     }
                 }
             }
+            if (duplicate) SError("This bot already has a key with that name. Open it in the list to replace it.")
             SError(error)
             SNote("The bot asks you before it is given the key.")
         }

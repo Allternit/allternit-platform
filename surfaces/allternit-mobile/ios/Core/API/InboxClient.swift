@@ -519,6 +519,8 @@ final class InboxClient: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        // The person's session when Clerk has loaded; a device token isn't one and the runtime ignores it.
+        if verb == "approve", body["decision"] == nil { request.setValue(bearer, forHTTPHeaderField: URLRequest.personProofHeader) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data
         let response: URLResponse
@@ -535,6 +537,7 @@ final class InboxClient: @unchecked Sendable {
     private func act(_ id: String, _ verb: String, body: [String: Any] = [:]) async throws -> Data? {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
         var request = try await client.authorizedRequest(path: "inbox/\(escaped)/\(verb)", method: "POST")
+        if verb == "approve", body["decision"] == nil { try await request.addPersonProof() }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
             let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)

@@ -193,7 +193,7 @@ final class ACIAgentClient: @unchecked Sendable {
     /// as every other `/api/aci/*` call.
     private func send(path: String, runtimeId: String?, bearer: String?,
                       body: Data? = nil, method: String = "POST",
-                      query: [URLQueryItem] = []) async throws -> (Data, URLResponse) {
+                      query: [URLQueryItem] = [], personProof: Bool = false) async throws -> (Data, URLResponse) {
         let apiRoot = baseURL.deletingLastPathComponent() // .../api
         var request: URLRequest
         if let runtimeId, !runtimeId.isEmpty {
@@ -218,6 +218,10 @@ final class ACIAgentClient: @unchecked Sendable {
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if personProof {
+            if let bearer { request.setValue(bearer, forHTTPHeaderField: URLRequest.personProofHeader) }
+            else { try await request.addPersonProof() }
         }
         let data: Data
         let response: URLResponse
@@ -259,7 +263,7 @@ final class ACIAgentClient: @unchecked Sendable {
         if let scope { body = try JSONSerialization.data(withJSONObject: ["scope": scope]) }
         do {
             let (data, _) = try await send(path: "aci/handoff/\(Self.escape(approvalId))/approve",
-                                           runtimeId: runtimeId, bearer: bearer, body: body)
+                                           runtimeId: runtimeId, bearer: bearer, body: body, personProof: true)
             let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             return ACIApproveResult(scope: o?["scope"] as? String, note: (o?["note"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         } catch {

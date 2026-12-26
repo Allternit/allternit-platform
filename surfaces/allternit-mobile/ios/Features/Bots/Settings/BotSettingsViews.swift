@@ -730,12 +730,13 @@ struct BotCanUsePage: View {
             HStack(spacing: 8) {
                 BotSettingsRowLabel(title: item.title, icon: item.isKey ? "key" : "globe",
                                     sub: mine.note ?? item.username ?? item.hint, subLines: 3, chevron: false)
-                VaultRuleMenu(item: item, bot: mine, onError: { error = $0 }, onSaved: { Task { await reload() } })
+                VaultRuleMenu(item: item, bot: mine, onError: { error = $0 }, onSaved: { await reload(after: item.id) })
             }
         }
     }
 
-    private func reload() async {
+    /// `ruleOf` is the item whose rule for this bot was just sent.
+    private func reload(after ruleOf: String? = nil) async {
         switch await VaultClient.load() {
         case .ready(let items): load = .ready(items.filter { item in item.botList.contains { $0.botId == bot.id } })
         case .signedOut: load = .signedOut
@@ -743,7 +744,12 @@ struct BotCanUsePage: View {
         case .noComputer: load = .failed("Connect a computer first. Logins and keys are saved on it.")
         case .failed(let message):
             // A failed refresh keeps the rows and says so.
-            if load.value != nil { error = message } else { load = .failed(message) }
+            if let items = load.value {
+                error = message
+                if let ruleOf { load = .ready(items.map { $0.id == ruleOf ? $0.withUnknownRule(for: bot.id) : $0 }) }
+            } else {
+                load = .failed(message)
+            }
         case .loading: break
         }
     }

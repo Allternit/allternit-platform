@@ -606,7 +606,7 @@ class AciAgentClient(private val backend: ChatBackend) {
      */
     suspend fun approveHandoffResult(approvalId: String, scope: String? = null, target: String? = null): AciApproveResult {
         val body = if (scope != null) buildJsonObject { put("scope", scope) }.toString() else null
-        return when (val r = backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target)) {
+        return when (val r = backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target, headers = com.allternit.feature.chat.personProof())) {
             is RuntimeCall.Ok -> {
                 val o = r.body as? JsonObject
                 AciApproveResult(true, o?.str("scope"), o?.str("note")?.takeIf { it.isNotEmpty() })

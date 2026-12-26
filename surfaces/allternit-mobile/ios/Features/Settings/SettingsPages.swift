@@ -1207,10 +1207,10 @@ enum VaultRule: String, CaseIterable, Decodable, Sendable {
 struct VaultBot: Decodable, Identifiable, Equatable, Sendable {
     let botId: String
     let name: String
-    let rule: String?
-    let ruleSource: String?
-    let until: String?
-    let enforced: Bool?
+    var rule: String?
+    var ruleSource: String?
+    var until: String?
+    var enforced: Bool?
 
     enum CodingKeys: String, CodingKey {
         case botId = "bot_id", name, rule, ruleSource = "rule_source", until, enforced
@@ -1219,14 +1219,17 @@ struct VaultBot: Decodable, Identifiable, Equatable, Sendable {
     var id: String { botId }
     /// A key nobody chose a rule for: the bot doesn't get it until someone does.
     var isBeforeRules: Bool { ruleSource == "before_rules" }
+    /// A save whose outcome couldn't be read back (`VaultItem.withUnknownRule`).
+    var isUnknown: Bool { ruleSource == "unknown" }
     /// nil while the bot has no rule of its own to show as picked.
-    var current: VaultRule? { isBeforeRules ? nil : (rule.flatMap(VaultRule.init(rawValue:)) ?? .ask) }
+    var current: VaultRule? { isBeforeRules || isUnknown ? nil : (rule.flatMap(VaultRule.init(rawValue:)) ?? .ask) }
     /// A looser rule the computer can't apply yet: every use still asks.
     var isStillAsking: Bool { current != nil && current != .ask && enforced == false }
-    var label: String { isStillAsking ? "Still asks" : current?.label ?? "No rule yet" }
+    var label: String { isUnknown ? "Unknown" : isStillAsking ? "Still asks" : current?.label ?? "No rule yet" }
 
     /// The second line under the bot's name.
     var note: String? {
+        if isUnknown { return "Couldn't check this rule. Pick one to set it." }
         if isBeforeRules { return "No rule yet. The bot doesn't get this key until you choose." }
         if isStillAsking { return "Still asks each time. This computer can't confirm the page yet." }
         if current == .day, let end = VaultItem.date(until) {
@@ -1270,6 +1273,18 @@ struct VaultItem: Decodable, Identifiable, Equatable, Sendable {
     var ruleLine: String? {
         let labels = Set(botList.map(\.label))
         return labels.count > 1 ? "By bot" : labels.first
+    }
+
+    /// This item with one bot's rule marked unknown: it may or may not have changed.
+    func withUnknownRule(for botId: String) -> VaultItem {
+        var copy = self
+        copy.bots = botList.map { bot in
+            guard bot.botId == botId else { return bot }
+            var bot = bot
+            (bot.rule, bot.ruleSource, bot.until, bot.enforced) = (nil, "unknown", nil, nil)
+            return bot
+        }
+        return copy
     }
 
     /// The rules this bot can move to. Tightening is always there; loosening
@@ -1405,9 +1420,8 @@ enum VaultClient {
         }
         do {
             _ = try await reach("DELETE", url, doing: "remove it")
-        } catch APIError.httpError(404, .some) {
-            // A missing route answers with no message; a missing item says so.
-            throw VaultError(message: "It is no longer saved on this computer.")
+        } catch APIError.httpError(404, _) {
+            // Already removed, here or on another device.
         } catch APIError.httpError(let status, _) {
             throw refusal(status, Data(), doing: "remove it")
         }
@@ -1472,7 +1486,10 @@ struct VaultRuleMenu: View {
     let item: VaultItem
     let bot: VaultBot
     let onError: (String?) -> Void
-    let onSaved: () -> Void
+    /// Reads the list again after a save, also a failed one: the computer may
+    /// have saved the rule before its answer was lost. A page that can't read
+    /// it back shows this bot's rule as unknown.
+    let onSaved: () async -> Void
     @State private var busy = false
     /// A looser rule, waiting for the person to read the warning.
     @State private var asking: VaultRule? = nil
@@ -1490,7 +1507,7 @@ struct VaultRuleMenu: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(busy ? "Saving…" : bot.isBeforeRules ? "Choose" : bot.label).font(.system(size: 14)).lineLimit(1)
+                    Text(busy ? "Saving…" : bot.isBeforeRules || bot.isUnknown ? "Choose" : bot.label).font(.system(size: 14)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 11)).foregroundColor(Color("TextSecondary"))
                 }
                 .foregroundColor(Color("TextPrimary"))
@@ -1523,8 +1540,9 @@ struct VaultRuleMenu: View {
             do {
                 try await VaultClient.setRule(item, botId: bot.botId, rule: rule)
                 onError(nil)
-                onSaved()
+                await onSaved()
             } catch {
+                await onSaved()
                 onError(FriendlyErrorMessage.from(error))
             }
             busy = false
@@ -1590,13 +1608,13 @@ struct VaultSettingsPage: View {
         .task { await reload() }
         .sheet(item: $opened) { target in
             if let item = items?.first(where: { $0.id == target.id }) {
-                VaultItemSheet(item: item) { Task { await reload() } }
+                VaultItemSheet(item: item, onRule: { await reload(after: (item.id, $0)) }) { Task { await reload() } }
             }
         }
         .sheet(isPresented: $isAddingLogin) {
             VaultAddLoginSheet(taken: Set((items ?? []).compactMap(\.savedName))) { Task { await reload() } }
         }
-        .sheet(isPresented: $isAddingKey) { VaultAddKeySheet { Task { await reload() } } }
+        .sheet(isPresented: $isAddingKey) { VaultAddKeySheet(items: items ?? []) { Task { await reload() } } }
         .sheet(isPresented: $isConnectionsPresented, onDismiss: { Task { await reload() } }) { ConnectorsListView() }
     }
 
@@ -1695,14 +1713,17 @@ struct VaultSettingsPage: View {
         Task { await reload() }
     }
 
-    private func reload() async {
+    /// `rule` is the item and bot whose rule was just sent.
+    private func reload(after rule: (item: String, bot: String)? = nil) async {
         let next = await VaultClient.load()
         // A failed refresh keeps the list on screen and says so.
-        if case .failed(let message) = next, items != nil {
+        if case .failed(let message) = next, let items {
             stale = message
+            if let rule { load = .ready(items.map { $0.id == rule.item ? $0.withUnknownRule(for: rule.bot) : $0 }) }
         } else {
             load = next
             stale = nil
+            if items == nil { opened = nil }
         }
     }
 }
@@ -1727,6 +1748,7 @@ private struct VaultNote: View {
 
 private struct VaultItemSheet: View {
     let item: VaultItem
+    let onRule: (String) async -> Void
     let onChanged: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var site: String
@@ -1738,8 +1760,9 @@ private struct VaultItemSheet: View {
     @State private var done: String? = nil
     @State private var isRemoveAsked = false
 
-    init(item: VaultItem, onChanged: @escaping () -> Void) {
+    init(item: VaultItem, onRule: @escaping (String) async -> Void, onChanged: @escaping () -> Void) {
         self.item = item
+        self.onRule = onRule
         self.onChanged = onChanged
         _site = State(initialValue: item.site ?? "")
         _username = State(initialValue: item.username ?? "")
@@ -1762,7 +1785,7 @@ private struct VaultItemSheet: View {
                                 if let note = bot.note { VaultNote(text: note) }
                             }
                             Spacer(minLength: 8)
-                            VaultRuleMenu(item: item, bot: bot, onError: { error = $0; done = nil }, onSaved: onChanged)
+                            VaultRuleMenu(item: item, bot: bot, onError: { error = $0; done = nil }, onSaved: { await onRule(bot.botId) })
                         }
                     }
                     if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
@@ -1949,6 +1972,7 @@ private struct VaultAddLoginSheet: View {
 }
 
 private struct VaultAddKeySheet: View {
+    let items: [VaultItem]
     let onSaved: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var bots: [AgentRecord]? = nil
@@ -1960,6 +1984,13 @@ private struct VaultAddKeySheet: View {
     @State private var busy = false
     @State private var isKeySaved = false
     @State private var error: String? = nil
+
+    /// Saving under a name the bot already has would replace that key's value.
+    private var isDuplicate: Bool {
+        !isKeySaved && !busy && items.contains { item in
+            item.isKey && item.savedName == nil && item.name == key && item.botList.contains { $0.botId == botId }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -2001,6 +2032,9 @@ private struct VaultAddKeySheet: View {
                 } footer: {
                     Text("The bot asks you before it is given the key.")
                 }
+                if isDuplicate {
+                    Text("This bot already has a key with that name. Open it in the list to replace it.").font(.footnote).foregroundColor(Theme.statusError)
+                }
                 if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
             }
             .disabled(busy)
@@ -2012,7 +2046,7 @@ private struct VaultAddKeySheet: View {
                 ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(busy ? "Saving…" : isKeySaved ? "Set to Ask" : "Save") { save() }
-                        .disabled(busy || botId.isEmpty || key.isEmpty || (value.isEmpty && !isKeySaved))
+                        .disabled(busy || isDuplicate || botId.isEmpty || key.isEmpty || (value.isEmpty && !isKeySaved))
                 }
             }
             .task { await loadBots() }

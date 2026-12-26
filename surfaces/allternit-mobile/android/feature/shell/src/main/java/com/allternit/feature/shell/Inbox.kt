@@ -90,6 +90,7 @@ import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.personProof
 import java.net.URLEncoder
 import java.time.OffsetDateTime
 import com.allternit.core.api.launchDeleteBound as launch
@@ -365,7 +366,7 @@ internal class ReadyApi(private val backend: ChatBackend) {
             contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
         }
         val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())
+        val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (deny) emptyMap() else personProof())
         val line = ((r as? RuntimeCall.Ok)?.body as? JsonObject)?.let { it["result"] as? JsonObject }
             ?.let { (it["answerLine"] as? JsonPrimitive)?.contentOrNull }?.trim()?.takeIf { it.isNotEmpty() }
         return ApproveOutcome(failureOf(r, "That changed since it was drafted. Skip it for now."), line, conflict = (r as? RuntimeCall.Http)?.status == 409)
@@ -586,7 +587,7 @@ internal class InboxStore(internal val backend: ChatBackend) {
     /** `POST /api/v1/inbox/:id/:verb`. A 404 means it was already handled elsewhere: not a failure. */
     private suspend fun post(id: String, verb: String, body: JsonObject): String? {
         val escaped = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString())) {
+        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/$verb", body.toString(), headers = if (verb == "approve" && "decision" !in body) personProof() else emptyMap())) {
             is RuntimeCall.Ok -> null
             is RuntimeCall.Http -> if (r.status == 404) null else statusSentence(r.status) ?: FriendlyErrorMessage.from(r.message ?: "", "update that item")
             RuntimeCall.NoComputer -> NoComputerCopy.DETAIL
@@ -654,7 +655,7 @@ internal class InboxStore(internal val backend: ChatBackend) {
             put("surface", "app")
             item.contentHash?.takeIf { it.isNotEmpty() }?.let { put("contentHash", it) }
         } else buildJsonObject { put("decision", "deny") }
-        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())) {
+        return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (approve) personProof() else emptyMap())) {
             is RuntimeCall.Ok -> Decision.Done.also { removeLocally(item.id) }
             is RuntimeCall.Http -> when (r.status) {
                 409 -> Decision.Conflict

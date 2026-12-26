@@ -35,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.allternit.core.auth.AllternitAuth
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.bool
@@ -46,9 +45,8 @@ import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RuntimeCall
-import kotlinx.coroutines.Dispatchers
+import com.allternit.feature.chat.personProof
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -87,12 +85,16 @@ data class VaultBot(val id: String, val name: String, val rule: VaultRule?, val 
     /** A key nobody chose a rule for: the bot doesn't get it until someone does. */
     val beforeRules: Boolean get() = source == "before_rules"
 
+    /** A save whose outcome couldn't be read back ([withUnknownRule]). */
+    val unknown: Boolean get() = source == "unknown"
+
     /** A looser rule the computer can't apply yet: every use still asks. */
     val stillAsks: Boolean get() = !beforeRules && rule != null && rule != VaultRule.Ask && !enforced
-    val label: String get() = if (beforeRules) "No rule yet" else if (stillAsks) "Still asks" else (rule ?: VaultRule.Ask).label
+    val label: String get() = if (unknown) "Unknown" else if (beforeRules) "No rule yet" else if (stillAsks) "Still asks" else (rule ?: VaultRule.Ask).label
 
     /** The second line under the bot's name, or null. */
     fun note(context: Context): String? = when {
+        unknown -> "Couldn't check this rule. Pick one to set it."
         beforeRules -> "No rule yet. The bot doesn't get this key until you choose."
         stillAsks -> "Still asks each time. This computer can't confirm the page yet."
         rule == VaultRule.Day && until > 0 -> "Until " + DateUtils.formatDateTime(context, until, DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_ALL)
@@ -130,6 +132,12 @@ data class VaultItem(
             },
         )
     }
+}
+
+/** The list with one bot's rule on one item marked unknown: it may or may not have changed. */
+fun List<VaultItem>.withUnknownRule(itemId: String, botId: String): List<VaultItem> = map { item ->
+    if (item.id != itemId) item
+    else item.copy(bots = item.bots.map { if (it.id == botId) it.copy(rule = null, source = "unknown", until = 0, enforced = true) else it })
 }
 
 /** Where a Vault read stands. [OldComputer] is a 404: the selected computer's Allternit has no Vault yet. */
@@ -203,12 +211,13 @@ object VaultApi {
             bot != null -> "/api/v1/agents/${LibraryNet.escape(bot.id)}/secrets/${LibraryNet.escape(item.name)}"
             else -> return "Couldn't find the bot this key belongs to. Go back and try again."
         }
-        return fail(backend.runtimeJson("DELETE", path), "remove it")
+        val r = backend.runtimeJson("DELETE", path)
+        // Already removed, here or on another device.
+        return if (r is RuntimeCall.Http && r.status == 404) null else fail(r, "remove it")
     }
 
     private suspend fun write(backend: ChatBackend, method: String, path: String, body: JsonElement, proof: Boolean = false): RuntimeCall {
-        val token = if (proof) withContext(Dispatchers.IO) { AllternitAuth.tokenProvider.bearerToken() } else null
-        return backend.runtimeJson(method, path, body.toString(), headers = if (token.isNullOrEmpty()) emptyMap() else mapOf("x-allternit-human-proof" to token))
+        return backend.runtimeJson(method, path, body.toString(), headers = if (proof) personProof() else emptyMap())
     }
 
     private fun fail(r: RuntimeCall, doing: String): String? = when (r) {
@@ -231,7 +240,11 @@ object VaultApi {
     }
 }
 
-/** The bot's rule: a button that opens the choices, or plain text when there is nothing to change. */
+/**
+ * The bot's rule: a button that opens the choices, or plain text when there is nothing to change. [onSaved] reads the
+ * list again after a save, also a failed one: the computer may have saved the rule before its answer was lost. A page
+ * that can't read it back shows this bot's rule as unknown.
+ */
 @Composable
 fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onError: (String?) -> Unit, onSaved: () -> Unit) {
     val c = AllternitTheme.colors
@@ -240,7 +253,7 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
     var busy by remember { mutableStateOf(false) }
     // A looser rule, waiting for the person to read the warning.
     var asking by remember { mutableStateOf<VaultRule?>(null) }
-    val current = if (bot.beforeRules) null else bot.rule ?: VaultRule.Ask
+    val current = if (bot.beforeRules || bot.unknown) null else bot.rule ?: VaultRule.Ask
     val choices = item.choices(bot)
     if (choices.all { it == current }) {
         Text(bot.label, color = c.textSecondary, fontSize = 14.sp)
@@ -252,7 +265,7 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
             val error = VaultApi.setRule(backend, item, bot.id, rule)
             busy = false
             onError(error)
-            if (error == null) onSaved()
+            onSaved()
         }
     }
     asking?.let { rule ->
@@ -279,7 +292,7 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
                 .padding(horizontal = 12.dp).testTag("vaultRule_${bot.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(if (busy) "Saving…" else if (bot.beforeRules) "Choose" else bot.label, color = c.textPrimary, fontSize = 14.sp, maxLines = 1)
+            Text(if (busy) "Saving…" else if (bot.beforeRules || bot.unknown) "Choose" else bot.label, color = c.textPrimary, fontSize = 14.sp, maxLines = 1)
             Icon(painterResource(DesignR.drawable.ph_caret_down), null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary) {

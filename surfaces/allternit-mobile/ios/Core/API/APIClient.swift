@@ -725,3 +725,16 @@ final class APIClient: @unchecked Sendable {
         return relay
     }
 }
+
+extension URLRequest {
+    static let personProofHeader = "X-Allternit-Human-Proof"
+
+    /// Marks this request as the person's own tap: their Clerk session, for an
+    /// answer only a person may give. The computer sees its own token as the
+    /// bearer, so the session travels in this header (web personProofHeaders).
+    mutating func addPersonProof() async throws {
+        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            setValue(token, forHTTPHeaderField: Self.personProofHeader)
+        }
+    }
+}

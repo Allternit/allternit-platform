@@ -91,6 +91,7 @@ struct TeamMapClient {
         if method != "GET" {
             request.httpBody = try JSONEncoder().encode(body)
         }
+        if approve { try await request.addPersonProof() }
         _ = try await send(request)
     }
 
