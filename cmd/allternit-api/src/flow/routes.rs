@@ -265,7 +265,7 @@ fn missing(fields: &Map<String, Value>, key: &str) -> bool {
 }
 
 /// Fill in what the server decides, so a definition that was never saved can be checked too.
-fn complete(mut fields: Map<String, Value>) -> Value {
+pub(super) fn complete(mut fields: Map<String, Value>) -> Value {
     if missing(&fields, "id") {
         fields.insert("id".into(), json!("atm_new"));
     }
@@ -281,7 +281,12 @@ fn complete(mut fields: Map<String, Value>) -> Value {
 
 /// What the validator can't see from the definition alone: whose bots these are, and which brains
 /// may work with nobody there.
-fn owned_parts(db: &DbHandle, conn: &Connection, owner: &str, def: &Definition) -> Vec<Problem> {
+pub(super) fn owned_parts(
+    db: &DbHandle,
+    conn: &Connection,
+    owner: &str,
+    def: &Definition,
+) -> Vec<Problem> {
     let mut found = Vec::new();
     let mut brains = vec![(None, def.brain.as_deref())];
     for step in &def.steps {
