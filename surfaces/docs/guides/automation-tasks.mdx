@@ -83,7 +83,9 @@ A bot, a plan or a code step can read from your apps but cannot send. Sending be
 
 From your bot's number, a person must have texted or called that number first, a reply of STOP is final, and the number must be registered for US texts. Consent and STOP are checked before you are asked, and again when the text goes.
 
-**From your iPhone** works with chats you shared and with any number you type. It asks for a yes every time, and each approved text goes out once. It needs Messages turned on on the iPhone: **Settings, Device Access, Messages**. See [Messages on your iPhone for your agents](/guides/iphone-native-bridge). Each text can be 4,000 characters, with at most 5 texts per conversation per hour. Texting from your own Android phone does not work yet. A text step reaches at most 50 items from a list, or 25 numbers you type.
+**From your iPhone** works with chats you shared and with any number you type. It asks for a yes every time, and each approved text goes out once. It needs Messages turned on on the iPhone: **Settings, Device Access, Messages**. See [Messages on your iPhone for your agents](/guides/iphone-native-bridge). Each text can be 4,000 characters, with at most 5 texts per conversation per hour. A text step reaches at most 50 items from a list, or 25 numbers you type.
+
+**From your Android phone** works with numbers you type, not with chats. It needs two apps on the phone: the native Allternit app, with Messages turned on, and the helper app from allternit.com/android, [linked to your computer](/guides/phone-link). The app from Google Play cannot do it alone. If the helper is not connected, the step waits and shows your phone as offline. Later steps can use replies only from people the task texted, and only replies that came in after its text.
 
 ### Calls
 
@@ -177,7 +179,7 @@ With **no computer connected** you can create and edit tasks, turn them on or of
 | ai.allternit.com | The same, except recordings replay on your computer |
 | Phone web and m.allternit.com | List, calendar, edit, run and approve |
 | iPhone | List, calendar, edit, run and approve on the Automation Tasks screen, plus Siri, Shortcuts and iPhone starts |
-| Android | List, calendar, edit, run and approve. No Siri or Shortcuts actions |
+| Android | List, calendar, edit, run and approve. Texts from your own number need the paired helper app too. No Siri or Shortcuts actions |
 | Gizzi Code | [`gizzi automations`](/cli/automations) to list, show, run and stop tasks and see runs, and `/automations` in a session. It tells you when a task waits for your yes; approve it in the Allternit app |
 
 If your computer runs an older Allternit, the apps say **Update Allternit on your computer** and keep showing your routines, loops and goals.
