@@ -42,6 +42,8 @@ struct AutomationTasksPhoneView: View {
     /// A switch just tapped on an older kind of task, until the list is read again.
     @State private var tapped: [String: Bool] = [:]
     @State private var newTask: NewTask? = nil
+    /// The step by step editor on a new task.
+    @State private var building = false
     /// The agent whose heartbeats are open on the Agent Heartbeats tab.
     @State private var selectedHeartbeatAgent: String? = nil
     /// MCP event rules, watches and webhooks: the Events tab (and the end of All).
@@ -451,11 +453,15 @@ struct AutomationTasksPhoneView: View {
             VStack(spacing: 4) {
                 newOption("Create with Assistant", icon: "cpu") { afterNewSheet = startWithAssistant }
                 newOption("Set up manually", icon: "plus") { afterNewSheet = { newTask = NewTask(kind: activeKind ?? .routine) } }
+                // An older computer has no steps, and signed out there is nowhere to keep them.
+                if items.place != .oldComputer, items.phase == .ready {
+                    newOption("Build it step by step", icon: "point.topleft.down.to.point.bottomright.curvepath") { afterNewSheet = { building = true } }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 24)
             .frame(maxHeight: .infinity, alignment: .top)
-            .presentationDetents([.height(190)])
+            .presentationDetents([.height(items.place != .oldComputer && items.phase == .ready ? 240 : 190)])
             .presentationDragIndicator(.visible)
             .presentationBackground(Color("BgPanel"))
         }
@@ -466,6 +472,7 @@ struct AutomationTasksPhoneView: View {
                     ?? AutomationTaskDraft(kind: new.kind, slotCron: new.cron, targetDate: new.targetDate)
             )
         }
+        .sheet(isPresented: $building) { AutomationEditSheet(store: items, definition: .blank(runsOn: nil)) }
         .sheet(item: $selectedTask) { task in
             AutomationTaskDetailSheet(
                 task: task,
