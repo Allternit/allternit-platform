@@ -1,0 +1,24 @@
+{
+  "name": "rooms-list",
+  "endpoint": "GET /api/v1/agent-rooms",
+  "caller": "user or runtime",
+  "response": {
+    "status": 200,
+    "schema": "RoomList",
+    "body": {
+      "rooms": [
+        {
+          "roomId": "room_1",
+          "name": "Release",
+          "ownerId": "user_eoj",
+          "status": "joined",
+          "paused": null,
+          "unread": 2,
+          "peopleCount": 2,
+          "memberCount": 2,
+          "updatedAt": "2026-12-25T12:00:00Z"
+        }
+      ]
+    }
+  }
+}

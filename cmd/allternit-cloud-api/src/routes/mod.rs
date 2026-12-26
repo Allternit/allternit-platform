@@ -188,6 +188,8 @@ pub mod schedules;
 pub mod slack_app;
 pub mod tasks;
 pub mod team;
+/// Agent rooms (contracts/agent-rooms): rooms, people, agents and posts.
+pub mod agent_rooms;
 #[cfg(test)]
 pub mod test_support;
 pub mod files;

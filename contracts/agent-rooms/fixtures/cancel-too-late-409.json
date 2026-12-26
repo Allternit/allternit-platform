@@ -1,0 +1,14 @@
+{
+  "name": "cancel-too-late-409",
+  "endpoint": "DELETE /api/v1/team/messages/:id",
+  "caller": "user",
+  "response": {
+    "status": 409,
+    "schema": "ApiError",
+    "body": {
+      "error": "CONFLICT",
+      "message": "It is already being delivered, so it can't be cancelled.",
+      "code": "CONFLICT"
+    }
+  }
+}

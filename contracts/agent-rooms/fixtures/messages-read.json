@@ -1,0 +1,24 @@
+{
+  "name": "messages-read",
+  "endpoint": "GET /api/v1/team/messages?state=read",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "TeamMessagesResponse",
+    "body": {
+      "messages": [
+        {
+          "messageId": "msg_read",
+          "to": "sam/api-codex",
+          "state": "read",
+          "stage": "session",
+          "tier": "push",
+          "note": "The session read it.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "expiresAt": "2027-01-01T12:00:00Z",
+          "updatedAt": "2026-12-25T12:01:05Z"
+        }
+      ]
+    }
+  }
+}

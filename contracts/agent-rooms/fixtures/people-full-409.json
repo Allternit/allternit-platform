@@ -1,0 +1,20 @@
+{
+  "name": "people-full-409",
+  "endpoint": "POST /api/v1/agent-rooms/:id/people",
+  "caller": "user",
+  "request": {
+    "schema": "AddPersonRequest",
+    "body": {
+      "userId": "user_21"
+    }
+  },
+  "response": {
+    "status": 409,
+    "schema": "ApiError",
+    "body": {
+      "error": "CONFLICT",
+      "message": "A room holds 20 people.",
+      "code": "CONFLICT"
+    }
+  }
+}

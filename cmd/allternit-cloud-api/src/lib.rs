@@ -494,6 +494,8 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::start_options::routes())
         // Team roster + send (agent network phase 2, WP13).
         .merge(routes::team::routes())
+        // Agent rooms (contracts/agent-rooms): a user token or a runtime signature, checked per request.
+        .merge(routes::agent_rooms::routes())
         // MCP Events client (P6): public Standard Webhooks receiver for events from a user's
         // connected MCP servers + the runtime's signed subscription registration.
         .merge(routes::mcp_event_callbacks::routes())

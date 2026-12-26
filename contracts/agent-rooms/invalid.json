@@ -1,0 +1,78 @@
+{
+  "invalid": [
+    {
+      "name": "kept without messageId",
+      "schema": "TeamSendResponse",
+      "body": {
+        "hopId": null,
+        "state": "queued",
+        "tier": "pull",
+        "note": "x",
+        "kept": true
+      }
+    },
+    {
+      "name": "pushed is not a team/send state",
+      "schema": "TeamSendResponse",
+      "body": {
+        "hopId": null,
+        "state": "pushed",
+        "tier": "push",
+        "note": "x"
+      }
+    },
+    {
+      "name": "unknown request field",
+      "schema": "CreatePostRequest",
+      "body": {
+        "text": "a",
+        "mentions": [],
+        "idempotencyKey": "k",
+        "trust": "owner"
+      }
+    },
+    {
+      "name": "agent author without memberId",
+      "schema": "Author",
+      "body": {
+        "kind": "agent",
+        "userId": "u",
+        "display": "d",
+        "address": "a/b"
+      }
+    },
+    {
+      "name": "empty batch",
+      "schema": "DeliverBatchRequest",
+      "body": {
+        "idempotencyKey": "k",
+        "target": "a/b",
+        "items": []
+      }
+    },
+    {
+      "name": "batch trust above team",
+      "schema": "BatchItem",
+      "body": {
+        "id": "i",
+        "kind": "post",
+        "author": {
+          "kind": "person",
+          "userId": "u",
+          "display": "d"
+        },
+        "trust": "stranger",
+        "text": "t",
+        "createdAt": "2026-12-25T12:00:00Z"
+      }
+    },
+    {
+      "name": "trace step without a time",
+      "schema": "TraceStep",
+      "body": {
+        "state": "read",
+        "stage": "session"
+      }
+    }
+  ]
+}
