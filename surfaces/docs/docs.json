@@ -541,6 +541,7 @@
             "pages": [
               "cli/overview",
               "cli/installation",
+              "cli/first-lesson",
               "cli/update",
               "cli/configuration",
               "cli/models",

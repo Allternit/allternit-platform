@@ -1,13 +1,13 @@
 package com.allternit.feature.artifacts
 
 /** Which small animated drawing a template card shows (MakeAnApp.kt `TemplatePreview`). */
-enum class TemplatePreviewKind { Flip, Bars, Heat, Meal, Quiz, Phrases, Tutor, Chart, Faq, Quote, Story, Art }
+enum class TemplatePreviewKind { Flip, Bars, Heat, Meal, Quiz, Phrases, Tutor, Chart, Faq, Quote, Story, Art, Booking, Menu, Board, Map }
 
 enum class TemplateCategory(val label: String) { Everyday("Everyday"), Learning("Learning"), Business("Business"), Fun("Fun") }
 
 /**
- * One "Start from a template" card. Copy is the 12-template shortlist from desktop-ui-feedback-2026-11-29/TEMPLATES-research.md
- * (web `app-templates.ts`): [prompt] is the starter prompt word for word and doubles as the card's one-line description.
+ * One "Start from a template" card. The first 12 come from desktop-ui-feedback-2026-11-29/TEMPLATES-research.md; Booking page,
+ * Café orders, Task board and Map search from Eoj's saved clip 22. Same table as web `app-templates.ts`: [prompt] is the starter prompt word for word and doubles as the card's one-line description.
  * [usesGizzi] = the app calls the model while it runs (the table's "Uses Gizzi" column; "optional" is not shown as a tag).
  */
 data class AppTemplate(
@@ -29,6 +29,10 @@ val AppTemplates: List<AppTemplate> = listOf(
     AppTemplate("Data explorer", TemplateCategory.Business, "Paste a CSV, see stats and charts, ask questions in plain English", true, TemplatePreviewKind.Chart),
     AppTemplate("Customer FAQ assistant", TemplateCategory.Business, "Answer customer questions only from my pasted FAQ and hours", true, TemplatePreviewKind.Faq),
     AppTemplate("Quote builder", TemplateCategory.Business, "Line items, tax, discount, printable quote (a draft for review)", false, TemplatePreviewKind.Quote),
+    AppTemplate("Booking page", TemplateCategory.Business, "Pick a service, a day and an open time; no double bookings; a list of bookings I can cancel", false, TemplatePreviewKind.Booking),
+    AppTemplate("Café orders", TemplateCategory.Business, "A menu with sizes and extras, a cart with the total, and an order list to mark ready; no card payments", false, TemplatePreviewKind.Menu),
+    AppTemplate("Task board", TemplateCategory.Business, "To do, Doing and Done columns; cards with an owner and a due date; move cards between columns", false, TemplatePreviewKind.Board),
+    AppTemplate("Map search", TemplateCategory.Everyday, "My places as pins on a simple drawn map beside a list; filter by price and type; tap a pin to see the place", false, TemplatePreviewKind.Map),
     AppTemplate("Story game", TemplateCategory.Fun, "Text adventure, 3 choices a turn, inventory, characters remember you", true, TemplatePreviewKind.Story),
     AppTemplate("Generative art studio", TemplateCategory.Fun, "Sliders for color, density and seed; Randomize; Save as PNG", false, TemplatePreviewKind.Art),
 )

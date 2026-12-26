@@ -2019,6 +2019,10 @@
           "note": "Account apps resolve the private page identity before install checks and load through the isolated sandbox. Navigation pins follow published versions unless the installation is version locked. Paired compute is for execution, independent of page hosting."
         },
         {
+          "on": "2026-12-26",
+          "note": "Make an app has 16 templates: Booking page, Cafe orders, Task board and Map search added from saved clip 22. Web, iOS and Android carry the same table. The templates take no card payments and the map is drawn, not a map service."
+        },
+        {
           "on": "2026-12-15",
           "note": "Artifacts combines the user’s app shelf with installed server apps from GET /api/v1/apps. See all stays in the Artifacts Apps view. The catalog remains available for discovery. A single active delivery workspace supplies its own display name. Account navigation pins sort the shelf and add Home and ACI shortcuts independently of install version locks."
         },
@@ -5559,6 +5563,10 @@
         {
           "on": "2026-11-15",
           "note": "Eoj approved the plan (PLAN-on-device-models-2026-11-15.md). One fit spec with three ports and shared vectors; the Android app streams to the PWA over the Custom Tabs postMessage channel (spike passed on a Moto in airplane mode, 500 of 500 messages); the iPhone budget is 0.75 x os_proc_available_memory() measured at cold start (3,063 MB without and 4,088 MB with increased-memory-limit on an iPhone 15), and the build must work without the entitlement; engine packs are Developer-ID signed and notarized, with a Swift MLX server on Mac. Docs: guides/run-models-on-device.mdx, api/on-device-models.mdx, cli/models.mdx."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Settings, then Models, lists models as a table with a tab per maker (saved MSC Lab design). The iPhone and Android model lists get the same maker filter."
         }
       ],
       "evidence": [

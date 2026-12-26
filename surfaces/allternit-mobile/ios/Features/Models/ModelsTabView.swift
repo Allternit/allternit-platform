@@ -141,9 +141,14 @@ struct FreeweightsCatalogView: View {
     @Binding var face: String
     /// The Catalog / On this iPhone picker, drawn under the title.
     var top: AnyView = AnyView(EmptyView())
+    @State private var maker: String?
 
     var body: some View {
-        let ids = store.filter == .everything ? store.results.map(\.id) : store.localIds
+        let all = store.filter == .everything ? store.results.map(\.id) : store.localIds
+        let makers = Self.makers(all)
+        // A filter can take the picked maker's last model away; then every maker shows.
+        let shownMaker = makers.contains { $0.id == maker } ? maker : nil
+        let ids = shownMaker.map { m in all.filter { Self.maker(of: $0) == m } } ?? all
         PolishedTabPage(
             title: "Freeweights",
             description: "Open-weights models with checked licenses. Download one to this iPhone, or send a pull to your computer.",
@@ -153,6 +158,7 @@ struct FreeweightsCatalogView: View {
         ) {
             top
             chips
+            if makers.count > 1 { makerTabs(makers, total: all.count, picked: shownMaker) }
             content(ids)
         }
         .refreshable { await store.reload() }
@@ -165,6 +171,67 @@ struct FreeweightsCatalogView: View {
             if let id = UserDefaults.standard.string(forKey: "fw-detail"), store.selected == nil { store.selected = store.summary(for: id) }
             #endif
         }
+    }
+
+    private static func maker(of id: String) -> String {
+        id.split(separator: "/").first.map(String.init) ?? ""
+    }
+
+    /// Who publishes the models in a list, most models first (web `makersOf`).
+    private static func makers(_ ids: [String]) -> [(id: String, count: Int)] {
+        Dictionary(grouping: ids, by: maker(of:))
+            .filter { !$0.key.isEmpty }
+            .map { (id: $0.key, count: $0.value.count) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.id < $1.id }
+    }
+
+    /// One tab per maker with its logo, the picked one underlined (web `MakerTabs`).
+    private func makerTabs(_ makers: [(id: String, count: Int)], total: Int, picked: String?) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 4) {
+                makerTab(nil, name: "All", count: total, picked: picked)
+                ForEach(makers, id: \.id) { makerTab($0.id, name: $0.id, count: $0.count, picked: picked) }
+            }
+        }
+        .frame(height: 48)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color("BorderSubtle")).frame(height: 1) }
+        .accessibilityLabel("Made by")
+    }
+
+    private func makerTab(_ id: String?, name: String, count: Int, picked: String?) -> some View {
+        let on = id == picked
+        return Button { maker = id } label: {
+            HStack(spacing: 8) {
+                if let id {
+                    AsyncImage(url: URL(string: "https://freeweights.allternit.com/assets/orgs/\(id).png")) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().scaledToFit()
+                        } else {
+                            Text(String(id.prefix(1)).uppercased())
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(Color("TextSecondary"))
+                                .frame(width: 20, height: 20)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(Color("FillNeutral")))
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color(on ? "TextPrimary" : "TextSecondary"))
+                    Text(count == 1 ? "1 model" : "\(count) models").font(.system(size: 11))
+                        .foregroundColor(Color("TextSecondary"))
+                }
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 48)
+            .overlay(alignment: .bottom) { Rectangle().fill(on ? Color("TextPrimary") : .clear).frame(height: 2) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     /// One wrapping row: never cut off at the edge.
