@@ -84,6 +84,7 @@ import { WorkspaceCommand } from "@/cli/commands/factory/workspace"
 import { BoardCommand, SwarmCommand } from "@/cli/commands/factory/swarm"
 import { MissionCommand } from "@/cli/commands/mission"
 import { InboxCommand } from "@/cli/commands/inbox"
+import { MailCommand } from "@/cli/commands/mail-access"
 import { ChannelCardCommand } from "@/cli/commands/channel-card"
 import { AppCommand } from "@/cli/commands/app"
 import { SaveCommand } from "@/cli/commands/save"
@@ -113,7 +114,8 @@ export interface RegisteredCommand {
 export const COMMANDS: RegisteredCommand[] = [
   // The four Allternit Factory parts (SPEC §7). Gizzi's older agent-control
   // commands (agent, agent-hub, runtime, bot, thread, mail, ac, cron,
-  // cowork, cowork-team) are folded in under these.
+  // cowork, cowork-team) are folded in under these. `gizzi mail` is now only
+  // the account access command below.
   AgentsCommand,
   TeamCommand,
   OrchestrationCommand,
@@ -126,6 +128,8 @@ export const COMMANDS: RegisteredCommand[] = [
   MissionCommand,
   // Inbox: what needs you; a person approves or denies here, never the model.
   InboxCommand,
+  // Mail and calendar accounts: what agents may do with each; a terminal only lowers it.
+  MailCommand,
   ChannelCardCommand,
   // Apps from artifacts and share links (Apps + MCP 2026).
   AppCommand,

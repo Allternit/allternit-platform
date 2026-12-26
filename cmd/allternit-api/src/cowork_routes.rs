@@ -2511,6 +2511,8 @@ pub(crate) fn prepare_approvals_list_stmt(
 async fn list_approvals(
     State(state): State<Arc<AppState>>,
     Extension(_user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<Extension<crate::auth::OAuthAccessToken>>,
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> impl IntoResponse {
@@ -2521,6 +2523,8 @@ async fn list_approvals(
     let db = state.db.clone();
     let user_id = _user.user_id;
     let (limit, offset) = clamp_list_window(&q);
+    // Agents hold this user's token too: what a mail ask contains is for the person only.
+    let person = crate::mail_connector_bridge::person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user_id).await;
 
     let rows = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -2528,11 +2532,12 @@ async fn list_approvals(
         let mut stmt = prepare_approvals_list_stmt(&conn)?;
         let rows = stmt
             .query_map(params![user_id, limit, offset], |row| {
+                let (content, source): (String, String) = (row.get(2)?, row.get(3)?);
                 Ok(SuggestionRow {
                     id: row.get(0)?,
                     user_id: row.get(1)?,
-                    content: row.get(2)?,
-                    source: row.get(3)?,
+                    content: if person { content } else { crate::mail_connector_bridge::without_contents(&source, content) },
+                    source,
                     dismissed: row.get(4)?,
                     created_at: row.get(5)?,
                 })
@@ -3090,6 +3095,14 @@ async fn decide_approval(
             let updated = apply_approval_decision(&conn, &approval_id, &outcome, &user_id)?;
             if updated == 0 {
                 return Ok(DecideOutcome::NotFound);
+            }
+            if routed {
+                // The new decision is this person's. Left as it was, an org admin's later yes would
+                // count as the first decider's own (`mail_connector_bridge` checks who approved).
+                conn.execute(
+                    "UPDATE cowork_approvals SET content = json_set(content, '$.decidedBy', ?2) WHERE id = ?1",
+                    params![approval_id, decider],
+                )?;
             }
             return Ok(DecideOutcome::Decided { relay: None, prepared: false });
         }
