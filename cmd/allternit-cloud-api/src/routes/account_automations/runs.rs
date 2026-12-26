@@ -1,4 +1,5 @@
-//! Run summaries a computer reports, so the list reads when it is off.
+//! Run summaries a computer reports (or a start answers with), so the list
+//! reads when it is off.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -11,12 +12,13 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use sqlx::{Postgres, Transaction};
 
 use super::{answer, bytes, device, parse, path_id, person, time, valid_id, Answer, Body, Refusal};
 use crate::ApiState;
 
 const MAX_REPORT: usize = 100;
-const KEEP: i64 = 50;
+pub(crate) const KEEP: i64 = 50;
 const STATES: [&str; 8] = [
     "queued",
     "running",
@@ -63,11 +65,11 @@ struct Report {
     runs: Vec<Value>,
 }
 
-struct Summary {
-    run_id: String,
-    automation_id: String,
+pub(crate) struct Summary {
+    pub(crate) run_id: String,
+    pub(crate) automation_id: String,
     created_at: DateTime<Utc>,
-    json: Value,
+    pub(crate) json: Value,
 }
 
 fn clip(value: &Value, max: usize) -> Value {
@@ -93,7 +95,7 @@ fn pick(value: &Value, fields: &[&str]) -> Value {
 
 /// Rebuilt from an allow-list: inputs, step results and message texts never
 /// reach the account, even if a computer sends them.
-fn summary(raw: &Value) -> Option<Summary> {
+pub(crate) fn summary(raw: &Value) -> Option<Summary> {
     let run_id = raw["id"].as_str().filter(|id| valid_id(id, "run_"))?;
     let automation_id = raw["automationId"]
         .as_str()
@@ -138,6 +140,66 @@ fn summary(raw: &Value) -> Option<Summary> {
     })
 }
 
+async fn store(
+    tx: &mut Transaction<'_, Postgres>,
+    user: &str,
+    runtime: &str,
+    run: &Summary,
+) -> Result<(), sqlx::Error> {
+    // A run of a task this person doesn't have on the account is skipped,
+    // and a run id another computer reported is left alone.
+    sqlx::query(
+        "INSERT INTO account_automation_runs (run_id, automation_id, user_id, runtime_id, summary, created_at) \
+         SELECT $1::text, $2::text, $3::text, $4::text, $5::jsonb, $6::timestamptz \
+         WHERE EXISTS (SELECT 1 FROM account_automations WHERE id = $2::text AND user_id = $3::text) \
+         ON CONFLICT (run_id) DO UPDATE SET summary = EXCLUDED.summary \
+         WHERE account_automation_runs.user_id = EXCLUDED.user_id \
+           AND account_automation_runs.runtime_id = EXCLUDED.runtime_id \
+           AND account_automation_runs.automation_id = EXCLUDED.automation_id",
+    )
+    .bind(&run.run_id)
+    .bind(&run.automation_id)
+    .bind(user)
+    .bind(runtime)
+    .bind(&run.json)
+    .bind(run.created_at)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Keep the newest [`KEEP`] runs of a task.
+async fn trim(
+    tx: &mut Transaction<'_, Postgres>,
+    user: &str,
+    automation_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM account_automation_runs WHERE automation_id = $1 AND user_id = $2 AND run_id NOT IN (\
+           SELECT run_id FROM account_automation_runs WHERE automation_id = $1 AND user_id = $2 \
+           ORDER BY created_at DESC, run_id DESC LIMIT $3)",
+    )
+    .bind(automation_id)
+    .bind(user)
+    .bind(KEEP)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Store one run that a computer just answered with.
+pub(crate) async fn remember(
+    db: &sqlx::PgPool,
+    user: &str,
+    runtime: &str,
+    run: &Summary,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    store(&mut tx, user, runtime, run).await?;
+    trim(&mut tx, user, &run.automation_id).await?;
+    tx.commit().await
+}
+
 pub(super) async fn report(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
@@ -161,38 +223,11 @@ pub(super) async fn report(
     let mut tx = state.db.begin().await?;
     let mut touched = BTreeSet::new();
     for run in &runs {
-        // A run of a task this person doesn't have on the account is skipped,
-        // and a run id another computer reported is left alone.
-        sqlx::query(
-            "INSERT INTO account_automation_runs (run_id, automation_id, user_id, runtime_id, summary, created_at) \
-             SELECT $1::text, $2::text, $3::text, $4::text, $5::jsonb, $6::timestamptz \
-             WHERE EXISTS (SELECT 1 FROM account_automations WHERE id = $2::text AND user_id = $3::text) \
-             ON CONFLICT (run_id) DO UPDATE SET summary = EXCLUDED.summary \
-             WHERE account_automation_runs.user_id = EXCLUDED.user_id \
-               AND account_automation_runs.runtime_id = EXCLUDED.runtime_id \
-               AND account_automation_runs.automation_id = EXCLUDED.automation_id",
-        )
-        .bind(&run.run_id)
-        .bind(&run.automation_id)
-        .bind(&from.user)
-        .bind(&from.runtime)
-        .bind(&run.json)
-        .bind(run.created_at)
-        .execute(&mut *tx)
-        .await?;
+        store(&mut tx, &from.user, &from.runtime, run).await?;
         touched.insert(run.automation_id.as_str());
     }
     for automation_id in touched {
-        sqlx::query(
-            "DELETE FROM account_automation_runs WHERE automation_id = $1 AND user_id = $2 AND run_id NOT IN (\
-               SELECT run_id FROM account_automation_runs WHERE automation_id = $1 AND user_id = $2 \
-               ORDER BY created_at DESC, run_id DESC LIMIT $3)",
-        )
-        .bind(automation_id)
-        .bind(&from.user)
-        .bind(KEEP)
-        .execute(&mut *tx)
-        .await?;
+        trim(&mut tx, &from.user, automation_id).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT.into_response())

@@ -3,7 +3,8 @@
 //!
 //! The account copy of every task and workflow, the run summaries and
 //! approvals a person's computer reports, and the signed yes that waits up to
-//! 24 hours for a computer that is off. Nothing runs here.
+//! 24 hours for a computer that is off. Nothing runs here: a start is
+//! relayed to the task's computer ([`relay`]).
 //!
 //! Three callers, never mixed:
 //! - **person**: a Clerk session and no machine header. API keys, playground
@@ -16,7 +17,8 @@
 mod approvals;
 mod consents;
 mod definitions;
-mod runs;
+pub(crate) mod relay;
+pub(crate) mod runs;
 #[cfg(test)]
 mod tests;
 
@@ -60,6 +62,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
                 .delete(definitions::remove),
         )
         .route("/api/v1/account-automations/:id/runs", get(runs::list))
+        .route("/api/v1/account-automations/:id/run", post(relay::run))
         .route(
             "/api/v1/account-automations/runs/report",
             post(runs::report),
@@ -97,10 +100,10 @@ pub fn routes() -> Router<Arc<ApiState>> {
 
 /// A refusal in the contract's envelope: `{"error":{"code","message","details"?}}`.
 #[derive(Debug)]
-struct Refusal {
-    status: StatusCode,
-    code: &'static str,
-    message: &'static str,
+pub(crate) struct Refusal {
+    pub(crate) status: StatusCode,
+    pub(crate) code: &'static str,
+    pub(crate) message: &'static str,
     details: Option<Value>,
 }
 
@@ -138,6 +141,47 @@ impl Refusal {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "A text or call needs a \"You say yes\" step before it.",
             ),
+            // Passed on from the computer, or about reaching it.
+            "computer_offline" => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Your computer is off. Turn it on and try again.",
+            ),
+            "computer_timeout" => (
+                StatusCode::GATEWAY_TIMEOUT,
+                "Your computer didn't answer. Check the run before trying again.",
+            ),
+            "not_available" => (
+                StatusCode::NOT_IMPLEMENTED,
+                "Allternit on this computer can't do this yet. Update it and try again.",
+            ),
+            "daily_limit" => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "This has run as often as it can today.",
+            ),
+            "no_brain" => (
+                StatusCode::CONFLICT,
+                "Connect a brain to do this.",
+            ),
+            "brain_chat_only" => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This plan works in chat only. Pick another brain for tasks.",
+            ),
+            "bad_reference" => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "A step is asking for something an earlier step didn't give.",
+            ),
+            "too_many_items" => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "That's more than 50 items. Nothing was sent.",
+            ),
+            "plan_consent_required" => (
+                StatusCode::FORBIDDEN,
+                "Read and accept how your plan is used first.",
+            ),
+            "not_from_a_run" => (
+                StatusCode::FORBIDDEN,
+                "A running task can't create or change tasks.",
+            ),
             _ => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Something went wrong. Try again.",
@@ -149,6 +193,28 @@ impl Refusal {
             message,
             details: None,
         }
+    }
+
+    /// The code if it is one a run request can be refused with, else `internal`.
+    fn known(code: &str) -> &'static str {
+        [
+            "usage",
+            "forbidden_caller",
+            "not_found",
+            "invalid_definition",
+            "approval_step_missing",
+            "not_available",
+            "daily_limit",
+            "no_brain",
+            "brain_chat_only",
+            "bad_reference",
+            "too_many_items",
+            "plan_consent_required",
+            "not_from_a_run",
+        ]
+        .into_iter()
+        .find(|known| *known == code)
+        .unwrap_or("internal")
     }
 
     fn details(mut self, details: Value) -> Self {
