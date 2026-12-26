@@ -794,7 +794,9 @@ fn ended(step: &ReplayStep, unsafe_ones: &[(u32, String)], report: &Value) -> (S
         .collect();
     let status = report["status"].as_str().unwrap_or_default();
     if status != "succeeded" {
-        if status == "phone_locked" && log.len() <= 1 {
+        // Waiting starts it over under the same yes, so nothing unsafe may be done yet.
+        let acted = log.iter().any(|e| e["unsafe"] == true && e["ok"] == true);
+        if status == "phone_locked" && log.len() <= 1 && !acted {
             let reason = "phone_offline";
             return (Sent::NotStarted { reason }, log);
         }
@@ -877,6 +879,24 @@ mod tests {
         assert_eq!(message(end), "It got stuck");
         let (end, _) = phone("denied", &[(1, true), (2, false)]);
         assert_eq!(message(end), "It got stuck");
+    }
+
+    #[test]
+    fn a_phone_that_locks_after_its_first_unsafe_step_does_not_start_over() {
+        let steps = vec![json!({ "index": 0, "label": "Order", "ok": true })];
+        let report = json!({ "status": "phone_locked", "steps": steps, "error": "Locked" });
+        let skill = ReplayStep {
+            source: "phone_skill".into(),
+            skill_id: "pay".into(),
+            inputs: None,
+        };
+        let (end, _) = ended(&skill, &[(1, "submit".to_string())], &report);
+        assert!(message(end).contains("Already done: step 1 (Order)."));
+        // Locked before it was touched: that can wait.
+        let report = json!({ "status": "phone_locked",
+                             "steps": [{ "index": 0, "label": "Order", "ok": false }] });
+        let (end, _) = ended(&skill, &[(1, "submit".to_string())], &report);
+        assert!(matches!(end, Sent::NotStarted { .. }));
     }
 
     #[test]
