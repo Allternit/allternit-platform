@@ -684,6 +684,8 @@ async fn resolve_agent_harness(
             )
             .ok()?;
         serde_json::from_str::<serde_json::Value>(&harness).ok()
+            // gizzi reads only the mode; the keys stay in the secret store.
+            .map(crate::agent_routes::shareable_harness)
     })
     .await
     .ok()

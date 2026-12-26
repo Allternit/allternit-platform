@@ -1,17 +1,118 @@
 ---
 title: Vault
-description: Encrypted credential storage for OAuth tokens, provider keys, and organization secrets
+description: Saved logins and bot keys, which bot can use them, and encrypted storage for organization secrets
 ---
 
 The Allternit Vault provides encrypted, organization-scoped storage for credentials. It supports both a legacy agent/session credential store and a first-class vault resource model for managing collections of secrets.
 
+## Which bot can use what
+
+The Vault lists three kinds of items: saved logins, the keys your bots hold, and connected apps. Each login and key has a rule for each bot.
+
+| Rule | Meaning |
+|------|---------|
+| Ask | The bot waits for your yes each time. This is the default. |
+| For a day | The bot can use it for 24 hours. After that it asks again. |
+| Always | The bot can use it until you change the rule. |
+
+You can choose Ask from anywhere. **For a day** and **Always** need you, signed in to an Allternit app. A bot, an API key or a tool can't give itself more access.
+
+A rule covers only filling in the login or handing over the key. Texts, calls, emails and posts still ask every time.
+
+### Keys
+
+- A key you add in the Vault starts as Ask.
+- When a bot starts a turn, the keys its rules allow go to the commands it runs.
+- For a key that asks, you hear about it only when the bot needs the key. The command that needs it does not run, and you get one approval in Needs you. After a yes, the bot gets the key on its next turn in the same chat, if that turn starts within 15 minutes. The yes covers that one turn, used or not.
+- After a no, the bot can't ask for that key again for 24 hours.
+- The bot sees the names of its keys and whether each one is ready. It never sees a value.
+- A key saved before rules existed, or saved while editing a bot, shows no rule. The bot does not get it until you pick one.
+- **A key a bot already received can't be taken back within that session.** Changing the rule or removing the key stops the next turn. To be safe, also make a new key at the service that issued it.
+
+<Warning>
+  With **For a day** or **Always**, anything the bot reads during that time, such as a web page or an email, could trick it into sending the key somewhere. Use Ask for keys that can spend money or change important data.
+</Warning>
+
+### Saved logins
+
+- **Expect every login to ask for now, whatever the rule.** Using a login without asking is built, but it has not been checked on a live cloud computer yet.
+- **For a day** and **Always** need a website on the login. They are for the bot's own Linux cloud computer, when the browser there shows that exact website over https with the cursor in its password field. `www.` counts as the same website. Any other subdomain asks.
+- Everything else asks: this Mac, Windows and Mac cloud computers, a login form inside a frame, and any page the server can't read.
+- With **For a day** or **Always**, anything the bot reads could trick it into misusing the login. A bot that can run commands on its computer could also read the password. Use Ask for logins that can spend money.
+- Changing the login's website, or saving the login again, resets its rules to Ask.
+- [Watch mode and the safety monitor](/tools/computer-safety) can still ask when a rule allows the fill.
+- A bot or tool that starts a sandbox run with a saved login asks first. A run you start yourself does not.
+
+Rules live on the computer that holds the item. If you go back to an older version of the server, logins ask again.
+
+### Vault items API
+
+These routes return names and details, never a value.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/vault/items` | List logins, keys and apps with each bot's rule |
+| PUT | `/api/v1/vault/items/{kind}/{id}/rules/{botId}` | Set one bot's rule: `{ "rule": "ask" }`, `day` or `always` |
+| PATCH | `/api/v1/vault/items/{kind}/{id}` | Change `username`, `hint` or `site`. Left out or `null` keeps a field, `""` clears it |
+
+```json
+{
+  "items": [
+    {
+      "id": "saved:github-login",
+      "kind": "login",
+      "name": "github-login",
+      "username": "ada@example.com",
+      "site": "github.com",
+      "hint": null,
+      "last_used_at": "2026-12-25T18:04:11Z",
+      "created_at": "2026-12-01T09:30:00Z",
+      "can_loosen": true,
+      "bots": [
+        {
+          "bot_id": "bot_01J",
+          "name": "Ada",
+          "rule": "ask",
+          "rule_source": "default",
+          "until": null,
+          "enforced": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id` | `saved:` and the login's name, `bot:` and the key's row id, or `app:` and the connection's id |
+| `kind` | `login`, `key` or `app` |
+| `can_loosen` | Whether `day` and `always` can be set. Always true for a key, true for a login with a website, false for an app |
+| `bots` | A login lists all your bots. A key lists the one bot that holds it. An app lists the bots an MCP server is added to, and is empty for other connectors, which keep no record per bot |
+| `rule` | `ask`, `day`, `always`, or `null` when no rule applies |
+| `rule_source` | `set` (someone chose it), `default`, or `before_rules` (a key nobody chose a rule for) |
+| `until` | When a `day` rule ends |
+| `enforced` | Whether the server can apply the rule when the item is used. `false` on a login's `day` or `always` means that bot has no Linux cloud computer, so every fill asks. With `true`, a fill still asks when the server can't confirm the page |
+
+`PUT` and `PATCH` answer `{ "item": … }` with the item as it is now. A key has a `hint` and no `username` or `site`.
+
+| HTTP | Code | Meaning |
+|------|------|---------|
+| 400 | `invalid_rule` / `invalid_value` | The rule or the detail is not allowed |
+| 400 | `read_only` | Apps are managed in Connections |
+| 403 | `person_required` | `day`, `always` and every `PATCH` need a signed-in person |
+| 404 | `not_found` | No such item, or this bot can't use it |
+| 409 | `site_required` | Add a website to the login first |
+
+Add a login with [`POST /api/aci/credentials`](/tools/computer-credentials), and add or remove a key with the [bot secret routes](/api/allternit-bus#secrets).
+
 ## Authentication and authorization
 
-All vault endpoints require a Clerk JWT or a scoped API credential. The caller must belong to an active organization. Write operations additionally require organization owner or admin role, or a credential context that grants the relevant vault scope.
+All organization vault endpoints require a Clerk JWT or a scoped API credential. The caller must belong to an active organization. Write operations additionally require organization owner or admin role, or a credential context that grants the relevant vault scope.
 
 ## Encryption
 
-Values are sealed at rest using the same `token_crypto::seal` primitive used for connector tokens. The encryption key is configurable in self-hosted deployments; in headless mode a runtime key is generated on first use. Decrypted values are never returned by the read/list endpoints.
+Values are sealed at rest with the same `token_crypto` encryption used for connector tokens. The encryption key is configurable in self-hosted deployments; in headless mode a runtime key is generated on first use. Saved logins and bot keys are never stored unencrypted: when no key can be made, the save fails with `503 encryption_unavailable`. Bot keys an older version stored without encryption stay readable, and are encrypted the next time you replace them. Decrypted values are never returned by the read/list endpoints.
 
 ## Legacy credentials
 

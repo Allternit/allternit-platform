@@ -45,8 +45,9 @@ All authenticated routes require a valid bearer token in the `Authorization` hea
 | `POST` | `/api/v1/photon/outbound/:id/approve` | Owner approves a held Photon text; it is sent once. |
 | `POST` | `/api/v1/photon/outbound/:id/reject` | Owner rejects a held Photon text; nothing is sent. |
 | `PUT` | `/api/v1/agents/:agent_id/secrets/:key` | Set or update an encrypted agent secret. |
-| `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Resolve one or more agent secrets by reference. |
-| `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Resolve connector credentials for an agent. |
+| `DELETE` | `/api/v1/agents/:agent_id/secrets/:key` | Remove an agent secret and its rules. |
+| `POST` | `/api/v1/agents/:agent_id/secrets/resolve` | Check which agent secrets are ready. Returns names, never values. |
+| `POST` | `/api/v1/agents/:agent_id/connectors/resolve` | Check which connectors an agent can use. Returns names, never tokens. |
 | `GET` | `/api/v1/agents/:agent_id/identity` | Get an agent's identity channels. |
 | `POST` | `/api/v1/agents/:agent_id/identity/email` | Provision an email address for an agent. |
 | `DELETE` | `/api/v1/agents/:agent_id/identity/email` | Give up the agent's address so a new one can be provisioned. |
@@ -177,7 +178,7 @@ The body is Photon's public event JSON. A `message.received` event is routed to 
 PUT /api/v1/agents/:agent_id/secrets/:key
 ```
 
-Stores an encrypted secret value for the agent. Values are sealed at rest via `token_crypto`. If a secret with the same key already exists, it is overwritten.
+Stores an encrypted secret value for the agent. A new key and its `ask` [rule](/security/vault#which-bot-can-use-what) are saved together, so a new key always asks first. A value is never stored unencrypted: a computer with no encryption key makes one, and if it can't, the answer is `503 encryption_unavailable` and nothing is saved. If a secret with the same key already exists, its value is replaced and its rule stays; `name`, `description` and `required` keep their stored values when left out. `POST` to the same path does the same, for older clients.
 
 #### Request body
 
@@ -208,19 +209,64 @@ curl -X PUT http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/PHOTON
 204 No Content
 ```
 
+### Remove a secret
+
+```http
+DELETE /api/v1/agents/:agent_id/secrets/:key
+```
+
+Removes the key, its rules and any open approval for it. The answer is `204 No Content`, or `404 not_found` when the bot has no key with this name. A turn that is already running keeps the copy it got.
+
 ### Resolve secrets
 
 ```http
 POST /api/v1/agents/:agent_id/secrets/resolve
 ```
 
-Decrypts and returns values for the requested secret references. Required secrets that are missing or cannot be decrypted are reported in `missing` and `errors`.
+Reports which of the requested secrets are stored and usable. The response has key names only and never a value.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `secrets` | array | Always empty. Kept so older clients still parse the response. |
+| `ready` | array of string | Keys that are stored and usable. A key with no rule yet is listed here too, and the bot still does not get it. |
+| `held` | array | Keys the owner has to allow: `{ key, approval_id, state }`. `approval_id` is `null` until someone asked. |
+| `needs_rule` | array of string | Keys in `ready` that have no rule yet. The bot does not get them until the owner picks one in the Vault. |
+| `missing` | array of string | Required keys that are not stored or cannot be decrypted. |
+| `errors` | array of string | Problems by key name. |
+
+Without `ask`, this is a status check and the owner is not asked. With `"ask": true` it opens the approval of each held key, one per key at a time. The approval is `approval:` plus `approval_id` in Needs you.
+
+| `state` | Meaning |
+|---------|---------|
+| `ask` | Nobody has asked the owner yet. |
+| `waiting` | The approval is open. |
+| `refused` | The owner said no in the last 24 hours. `ask` does not open a new approval. |
+| `other_chat` | The owner said yes to another chat with this bot, which has not used it yet. |
+
+#### When a bot gets its keys
+
+The server checks the [Vault rule](/security/vault#which-bot-can-use-what) of every key at the start of each turn the bot's owner sends. Allowed keys go to the commands the bot runs with the `bash` tool, as environment variables. The values are not given to the model, and nothing a client sends can add or change them.
+
+| Rule | What the turn gets |
+|------|--------------------|
+| `ask` | The key's name only. The owner is asked when a command needs the key. A yes covers one turn: the next one in the chat that asked, if it starts within 15 minutes. A no keeps the key held, with no new approval for 24 hours. |
+| `day` | The key, for 24 hours after the owner set the rule. |
+| `always` | The key. |
+| None yet | The key's name only, and no approval. This is a key saved before rules existed, or saved while editing the bot. The owner picks a rule in the Vault. |
+
+The bot is told the names of its keys and the state of each one, never a value. When a `bash` command reads a key the turn does not have (`$KEY`, `printenv KEY`, `process.env.KEY`, `os.environ["KEY"]`), the whole command does not run, because half of it could run with an empty key. The bot gets a plain answer that says whether the owner was asked. A script that reads the key by itself is not noticed, so the bot is told to name the key in the command.
+
+A yes is used up by the turn that receives the key, even when that turn never reads it. The server can't tell in advance.
+
+A tightened or expired rule stops the next turn. **A key a bot already received can't be taken back within that session.** A command may have kept a copy in a file or sent it somewhere. If that worries you, make a new key at the service that issued it.
 
 #### Request body
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `refs` | array | Yes | List of secret references to resolve. |
+| `ask` | boolean | No | Ask the owner now for each key that needs a yes. Default `false`. |
+| `session_id` | string | No | The chat that needs the keys. The approval shows there, and the yes is for its next turn. |
 
 Each reference:
 
@@ -247,13 +293,10 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
 
 ```json
 {
-  "secrets": [
-    {
-      "key": "PHOTON_API_KEY",
-      "value": "sk_live_...",
-      "source": "vault"
-    }
-  ],
+  "secrets": [],
+  "ready": ["PHOTON_API_KEY"],
+  "held": [],
+  "needs_rule": [],
   "missing": [],
   "errors": []
 }
@@ -267,7 +310,7 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
 POST /api/v1/agents/:agent_id/connectors/resolve
 ```
 
-Resolves live credentials for the requested connector bindings. The route first looks up a connected `connector_connections` row for the caller, then falls back to legacy `allternit_vault_credentials` that belong to the agent and user.
+Reports which of the requested connector bindings have a stored, usable credential. The response names each credential and never carries a token: connector calls run on the server, so no client needs one. The route first looks up a connected `connector_connections` row for the caller, then falls back to legacy `allternit_vault_credentials` that belong to the agent and user.
 
 #### Request body
 
@@ -313,10 +356,10 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../connectors/re
       "connector_id": "conn_4d5e...",
       "provider": "photon",
       "key": "PHOTON_ACCESS_TOKEN",
-      "value": "sk_live_...",
       "source": "connector_connections"
     }
   ],
+  "connections": [],
   "missing": [],
   "errors": []
 }
@@ -463,7 +506,7 @@ POST /api/v1/agent-email/send
 | `text` | string | One of text/html | Plain-text body. |
 | `html` | string | One of text/html | HTML body. |
 
-The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A human approves or rejects via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true|false }`; approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
+The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A person approves or rejects it in [Needs you](/api/inbox#review-before-a-send), or via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true, "surface": "web_inbox", "contentHash": "<from the inbox item>" }`. An approve without a full review surface and the matching hash answers `409` and sends nothing; `{ "thread", "approve": false }` always rejects. Approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
 
 ```json
 {

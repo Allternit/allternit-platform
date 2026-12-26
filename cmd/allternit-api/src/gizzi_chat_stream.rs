@@ -704,7 +704,6 @@ pub async fn stream_chat_through_gizzi(
     agent_model: Option<&str>,
     _agent_name: Option<&str>,
     harness: Option<&serde_json::Value>,
-    runtime_env: Option<&HashMap<String, String>>,
     attachments: Option<&serde_json::Value>,
 ) -> Response {
     let base = gizzi_base.trim_end_matches('/');
@@ -792,18 +791,9 @@ pub async fn stream_chat_through_gizzi(
         "parts": parts,
         "model": model,
     });
-    // Forward the agent harness and frontend runtime env so the Gizzi
-    // provider/session env includes variables such as ALLTERNIT_VM_*.
+    // Only the harness is forwarded; a client's `runtimeEnv` never is.
     if let Some(harness) = harness {
         message_payload["harness"] = harness.clone();
-    }
-    if let Some(runtime_env) = runtime_env {
-        message_payload["runtimeEnv"] = serde_json::Value::Object(
-            runtime_env
-                .iter()
-                .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
-                .collect(),
-        );
     }
     // "+" prefix: APPEND to gizzi's default assembled system prompt rather
     // than replace it.

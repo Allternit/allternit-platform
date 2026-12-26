@@ -1247,7 +1247,18 @@ pub async fn assess(
     let required_tier = if toolset == Toolset::Computer { crate::computer_access::required_tier(member, scaled) } else { None };
     let tier_gate = !exempt && required_tier.is_some_and(|t| t > crate::computer_access::Tier::Read);
     let needs_context = mutating || tier_gate || settings.lists_set() || matches!(target, Target::Browser { .. });
-    let ctx = if needs_context && !matches!(member, "wait" | "cursor_position" | "request_human") {
+    // A login on a bot's own computer: its Chrome names the page, so the lists, the binding, watch
+    // mode and the Vault rule all see where the login would go.
+    let login_page = match run_id {
+        Some(run_id) if member == "use_credential" => {
+            let fill = crate::computer_login_page::Fill { target, computer_id: &computer.id, run_id, input: scaled };
+            crate::computer_login_page::host(fill).await
+        }
+        _ => None,
+    };
+    let ctx = if login_page.is_some() {
+        Context { app: Some("Google Chrome".into()), host: login_page, known: true, ..Default::default() }
+    } else if needs_context && !matches!(member, "wait" | "cursor_position" | "request_human") {
         observe(target, toolset, member, scaled).await
     } else {
         Context::default()
