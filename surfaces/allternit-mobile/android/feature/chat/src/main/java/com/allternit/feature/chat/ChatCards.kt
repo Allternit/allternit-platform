@@ -247,7 +247,11 @@ fun PermissionAskCard(ask: PermissionAsk, onReply: (String, (String) -> Unit) ->
             Text("Waiting for approval", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Text(ask.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        ask.patterns.firstOrNull { it.isNotEmpty() && it != "*" }?.let {
+        val project = ask.permission.equals("project_send", ignoreCase = true)
+        if (project) {
+            Text("Only this message goes to the project. It can start work in its own threads.", color = c.textSecondary, fontSize = 12.sp)
+            Text(ask.projectMessage ?: "The destination or message is missing. Decline and request a new message.", color = c.textPrimary, fontSize = 14.sp)
+        } else ask.patterns.firstOrNull { it.isNotEmpty() && it != "*" }?.let {
             Text(it, color = c.textSecondary, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -260,8 +264,8 @@ fun PermissionAskCard(ask: PermissionAsk, onReply: (String, (String) -> Unit) ->
                 }
             }
             CapsuleButton("Deny", enabled = !sending, label = "Deny: ${ask.title}") { reply("reject") }
-            if (PermissionAsks.allowsAlways(ask.id)) CapsuleButton("Always", enabled = !sending, label = "Always: ${ask.title}") { reply("always") }
-            CapsuleButton("Allow", primary = true, enabled = !sending, label = "Allow: ${ask.title}") { reply("once") }
+            if (!project && PermissionAsks.allowsAlways(ask.id)) CapsuleButton("Always", enabled = !sending, label = "Always: ${ask.title}") { reply("always") }
+            CapsuleButton(if (project) "Send" else "Allow", primary = true, enabled = !sending && (!project || ask.projectMessage != null), label = ask.title) { reply("once") }
         }
         problem?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp) }
     }

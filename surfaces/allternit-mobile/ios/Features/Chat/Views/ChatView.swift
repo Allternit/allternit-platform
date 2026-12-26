@@ -373,6 +373,7 @@ struct ChatContentView: View {
     /// composer; non-nil routes the next send through
     /// `ChatViewModel.resendEditedMessage` (truncate + re-send).
     @State private var editingMessageId: String? = nil
+    @State private var verifiedResult: AgentChatEvent.VerifiedResult?
     @State private var isCodePlusSheetPresented = false
     @State private var activeArtifact: ArtifactRecord? = nil
     @State private var isModelPickerPresented = false
@@ -478,6 +479,15 @@ struct ChatContentView: View {
                 voiceHost.start(chat: viewModel, runtimeModelId: modelStore.selectedModelId,
                                 effort: modelStore.effortForSend, bot: chatBot, presentation: .full)
             }
+        }
+        .onReceive(viewModel.verifiedResults) { result in
+            guard isCodeThread, UIApplication.shared.applicationState == .active,
+                  verifiedResult == nil, startedStudio == nil else { return }
+            verifiedResult = result
+        }
+        .onChange(of: viewModel.currentSessionId) { _ in verifiedResult = nil }
+        .fullScreenCover(item: $verifiedResult) { result in
+            V2ArtifactView(artifactId: result.library.id, verification: result.library)
         }
         .fullScreenCover(item: $startedStudio) { session in
             ArtifactStudioView(studio: session)

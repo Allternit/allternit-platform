@@ -34,6 +34,14 @@ You can add a note before you pick. Files travel the same way as [composer attac
 
 Channel threads, vendor look-pack threads and chats embedded in a project panel show the conversation only. On phones (the `ai.allternit.com` phone layout and the `m.allternit.com` PWA) and in narrow windows, the conversation runs under the bot, and the bot docks the same way. If your system is set to reduce motion, the bot moves to the thread top without flying and its cards stay still.
 
+## Choose bots for a group
+
+Open **Group chats** and choose **New group chat**. Select two members, or drag one bot’s avatar onto a second bot. On iPhone and Android, touch and hold the avatar before dragging. Both bots join your draft. Dropping on a selected member keeps that member selected.
+
+On desktop and in the web bot picker, you can also drag two eligible bots together to open the group draft. Search includes pinned bots and group names. You can always use **New group chat** and select members individually.
+
+Review the members before you start or save. If a pair would put the group over the picker’s limit, remove a member and try again. Cancel to leave without creating a group.
+
 ## Rows in a group chat
 
 - **@names** appear as chips. An email address is not treated as a mention.
@@ -92,6 +100,9 @@ The computer and the thread panel stay in the thread top's icons, not in the dec
 On phones (the `ai.allternit.com` phone layout and the `m.allternit.com` PWA) the tabs drop their icons and a long thread name is shortened. Threads of bots that work through another app (channel and vendor-pack threads) use the same composer and deck as every bot.
 
 ### For developers
+
+- Group selection stays inside the active picker. On web, `useGroupPairDrag` checks that source and destination belong to the same visible list. `BotPickerSheet` opens the draft. `BotGroupChatModal` and `GroupChatChannelDialog` retain their existing eligibility and submission paths.
+- In the native `NewGroupChatSheet`, SwiftUI uses a per-drag ticket and Compose checks visible row bounds. Neither gesture creates a room or authorizes a vendor. Verify that a self-drop, cancellation, a stale target or a pair over capacity leaves selection unchanged.
 
 - Bottom deck: `ThreadComposer`'s `bottomDeck` slot takes `<ComposerDeck surface="bot" variant="compact">`, and voice mode hides it.
   - In `BotChatSessionView` a mode pick sets the thread's `deckMode` and `setSelectedMode('bot', …)`. The send adds `[Execute in X mode]` (`decorateThreadMessage`).

@@ -328,7 +328,14 @@ export function SignApp({ file: initialFile }: SignAppProps): React.ReactNode {
     setCaptureMode(null);
   };
 
+  const [review, setReview] = useState(false);
+  useEffect(() => {
+    setReview(false);
+    setSignedOutput(null);
+  }, [pdfFile, fields, signers, pdfBytes]);
+
   const finalize = async () => {
+    if (!review || busy || fields.length===0) return;
     if (!pdfBytes || !pdfFile) return;
     const unsigned = fields.filter((f) => {
       const s = signers.find((x) => x.id === f.signerId);
@@ -347,11 +354,13 @@ export function SignApp({ file: initialFile }: SignAppProps): React.ReactNode {
         signed.byteOffset + signed.byteLength,
       ) as ArrayBuffer;
       const blob = new Blob([signedBuffer], { type: 'application/pdf' });
-      setSignedOutput({ bytes: signed, blob });
+
 
       const baseName = pdfFile.name.replace(/\.pdf$/i, '');
       const name = `${baseName}-signed.pdf`;
       await host.saveFile(signed, name, { suggestedName: name });
+      setReview(false);
+      setSignedOutput({bytes:signed,blob});
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to build signed PDF');
     } finally {
@@ -566,13 +575,21 @@ export function SignApp({ file: initialFile }: SignAppProps): React.ReactNode {
 
               {error ? <div className="aos-sign-alert error">{error}</div> : null}
 
+              {review && <section aria-label="Review signed copy" className="aos-sign-section">
+                <strong>{pdfFile?.name}</strong>
+                <p>Check each signature on the page before saving the signed copy. This action does not email recipients.</p>
+                {fields.map(field=><button key={field.id} type="button" className="aos-sign-btn" disabled={busy} onClick={()=>setPage(field.page)}>
+                  {signers.find(s=>s.id===field.signerId)?.name || 'Signer'} · Page {field.page}
+                </button>)}
+                <button type="button" disabled={busy} className="aos-sign-btn" onClick={()=>setReview(false)}>Back to editing</button>
+              </section>}
               <button
                 type="button"
-                onClick={() => void finalize()}
+                onClick={() => review ? void finalize() : setReview(true)}
                 disabled={busy || fields.length === 0}
                 className="aos-sign-btn primary block"
               >
-                {busy ? 'Building PDF…' : 'Save signed PDF'}
+                {busy ? 'Building PDF…' : review ? 'Save signed PDF' : 'Review signed copy'}
               </button>
 
               {signedOutput ? (

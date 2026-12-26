@@ -264,6 +264,7 @@ internal fun UsageHybridCard(reply: UsageReply, onAddCredits: (() -> Unit)?) {
     val balance = credits?.balanceUsd ?: AccountPlan.usage?.credits
     val mtd = credits?.monthToDateUsageUsd
     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp).testTag("usageHybrid"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        RecordedYearButton()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Your usage", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             AccountPlan.planName?.let { Text(it, color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp)) }
@@ -398,6 +399,84 @@ fun UsageHybridSheet(onDismiss: () -> Unit) {
                 r != null -> Text("Usage shows here once your account uses Allternit Cloud.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
                 else -> Text("Loading usage…", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
             }
+        }
+    }
+}
+
+private data class RecordedDay(val day: String, val calls: Long, val tokens: Long)
+
+@Composable
+private fun RecordedYearButton() {
+    var show by remember { mutableStateOf(false) }
+    androidx.compose.material3.TextButton(onClick = { show = true }) { Text("Year in review") }
+    if (show) androidx.compose.ui.window.Dialog(onDismissRequest = { show = false }) {
+        val current = remember { java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).get(java.util.Calendar.YEAR) }
+        var year by remember { mutableStateOf(current) }
+        var attempt by remember { mutableStateOf(0) }
+        var days by remember(year, attempt) { mutableStateOf<List<RecordedDay>?>(null) }
+        var error by remember(year, attempt) { mutableStateOf<String?>(null) }
+        LaunchedEffect(year, attempt) {
+            val me = ((Net.get("me") as? ApiResult.Ok)?.value as? JsonObject)?.get("user") as? JsonObject
+            val org = me.str("organization_id")
+            val user = me.str("id")
+            if (org.isNullOrBlank() || user.isNullOrBlank()) {
+                error = "Check your sign-in, workspace and connection."
+                return@LaunchedEffect
+            }
+            val response = (Net.get("usage/year?year=$year") as? ApiResult.Ok)?.value as? JsonObject
+            if (response == null || response.str("organization_id") != org ||
+                response.str("user_id") != user || response.str("year") != year.toString() ||
+                response["days"] !is kotlinx.serialization.json.JsonArray) {
+                error = "Activity unavailable. Check your workspace and connection."
+                return@LaunchedEffect
+            }
+            val rows = response.listUnder("days")
+            val result = rows.mapNotNull { row ->
+                RecordedDay(row.str("day") ?: return@mapNotNull null,
+                    row.str("calls")?.toLongOrNull() ?: return@mapNotNull null,
+                    row.str("tokens")?.toLongOrNull() ?: return@mapNotNull null)
+            }
+            if (result.size != rows.size) error = "Activity unavailable."
+            else if (result.isEmpty()) error = "No recorded activity for this year."
+            else days = result
+        }
+        val paper = Color(0xFFF0EEE6)
+        Column(Modifier.fillMaxWidth().background(Color(0xFF141413), RoundedCornerShape(24.dp))
+            .verticalScroll(rememberScrollState()).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("A://TERNIT", color = paper, fontWeight = FontWeight.Bold)
+            Text("Your year in this workspace · UTC", color = paper)
+            Row {
+                for (n in listOf(current, current - 1)) {
+                    androidx.compose.material3.TextButton(onClick = { year = n }) {
+                        Text(n.toString(), color = if (n == year) Color(0xFFD97757) else paper)
+                    }
+                }
+            }
+            val records = days
+            if (records != null) {
+                val slides = listOf(
+                    Triple(R.drawable.recap_goldie, "Year in review", year.toString()),
+                    Triple(R.drawable.recap_modem, "Active days", records.size.toString()),
+                    Triple(R.drawable.recap_rimraf, "Input + output tokens", records.sumOf { it.tokens }.toString()),
+                    Triple(R.drawable.recap_spicy, "Busiest day", records.maxBy { it.calls }.day),
+                    Triple(R.drawable.recap_yessir, "Recorded calls", records.sumOf { it.calls }.toString())
+                )
+                var index by remember(year) { mutableStateOf(0) }
+                val slide = slides[index]
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(slide.first), null, Modifier.size(168.dp))
+                Text(slide.second, color = paper)
+                Text(slide.third, color = paper, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (index > 0) androidx.compose.material3.TextButton(onClick = { index-- }) { Text("Back", color = paper) }
+                    Text("${index + 1} / 5", color = paper)
+                    if (index < 4) androidx.compose.material3.TextButton(onClick = { index++ }) { Text("Next", color = paper) }
+                }
+            } else {
+                Text(error ?: "Loading activity…", color = paper)
+                if (error != null) androidx.compose.material3.TextButton(onClick = { attempt++ }) { Text("Retry", color = paper) }
+            }
+            androidx.compose.material3.TextButton(onClick = { show = false }) { Text("Done", color = paper) }
         }
     }
 }

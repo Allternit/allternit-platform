@@ -400,6 +400,9 @@
       "status": "live",
       "description": "Each bot keeps its own threads, starts from a template, and shows where a message came from.",
       "touches": [
+        "allternit-ai/src/views/agent-hub/main/BotGroupChatModal.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/GroupChatViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots",
         "allternit-ai/src/views/bots",
         "allternit-ai/src/components/bots",
         "allternit-ai/src/components/threads",
@@ -421,6 +424,10 @@
         "allternit/cmd/gizzi-code/src/runtime/drivers"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "In development. Drag one eligible bot avatar onto another to select a pair in the group draft. Keep individual selection and the existing confirmation step. No group creation on drop."
+        },
         {
           "on": "2026-11-03",
           "note": "The main bot reaches out first: POST /bots/:id/reach-out posts a hello + 2-3 offers (bot_suggestions, no model call) once per bot, pushes bot.message.posted (quiet hours apply), and adds a 9:00 Morning check-in routine (metadata.checkIn pushes after a good run). Web main-bot.ts and iOS MeetMainBot/BotFormModel call it."
@@ -1354,6 +1361,12 @@
       "status": "live",
       "description": "What each account has used, what it has left, and the limits that stop runaway spend. Gizzi Code: /usage and Settings › Usage show the Allternit plan (Free/Plus/Max/Ultra), credits, Cloud balance and monthly meter from GET /api/v1/me/usage, plus each signed-in CLI brain's plan limits; the TUI footer shows a 'credits $X' chip.",
       "touches": [
+        "allternit/cmd/allternit-api/src/usage_year.rs",
+        "allternit-ai/src/components/usage/YearReview.tsx",
+        "allternit-ai/src/components/usage/YearStory.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/UsageHybridViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/settings/src/main/java/com/allternit/feature/settings/UsageHybrid.kt",
+        "allternit/surfaces/docs/guides/workspace-interactions.mdx",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/services/allternitAccount.ts",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/usage/usage.ts",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/Settings/Usage.tsx",
@@ -1375,6 +1388,10 @@
         "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Personal UTC activity recap in Usage and Gizzi Code. Only recorded calls for the active member and organization."
+        },
         {
           "on": "2026-10-01",
           "note": "Usage dashboard added to the phone layout (ai #355)."
@@ -1999,6 +2016,11 @@
       "status": "building",
       "description": "Artifacts v2: one account-level store of typed artifacts (doc, sheet, slides, design, dashboard, ops, motion, page, card, diagram, image, code, pdf) in cloud-api Postgres with immutable versions, view/comment/edit sharing, org admin settings and a public link route. Phase 1 server side is in; gizzi's artifact_* tools are feature:artifact-model-tools; the app (one ArtifactWindow, Artifacts tab, Share dialog, Output picker, public page /a/<id>) is in allternit-ai.",
       "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/V2ArtifactView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/V2Artifact.kt",
+        "allternit-ai/src/components/artifacts/ArtifactTabs.tsx",
+        "allternit-ai/src/lib/agents/verified-report.ts",
+        "allternit/cmd/gizzi-code/src/runtime/loop/verification/live-report.ts",
         "allternit/cmd/allternit-cloud-api/src/artifacts",
         "allternit/cmd/allternit-cloud-api/src/routes/artifacts_*",
         "allternit-ai/src/app-host",
@@ -2014,6 +2036,10 @@
         "allternit/cmd/allternit-api/src/answer_pages.rs"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Web and native artifact tabs and image revision comparison. Code opens the owned, matching Library revision on a certified Gizzi pass and shows a local report for an unbound certificate."
+        },
         {
           "on": "2026-12-15",
           "note": "Account apps resolve the private page identity before install checks and load through the isolated sandbox. Navigation pins follow published versions unless the installation is version locked. Paired compute is for execution, independent of page hosting."
@@ -2577,6 +2603,10 @@
         "allternit/cmd/allternit-cloud-api"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Review repository and host changes before saving an environment."
+        },
         {
           "on": "2026-10-20",
           "note": "Eoj asked for Code mode parity with the Claude Code Desktop session UI. Contract B backend: /api/v1/code-environments CRUD, archive, secrets sealed with the platform credential cipher (ALLTERNIT_CREDENTIALS_KEY), default env auto-created, and a runtime-device-only /resolve that is the one place secret values leave the server."
@@ -5382,6 +5412,10 @@
         "allternit-ai/src/vendor/fw-cards"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "FreeWeights Playground preview uses shared inference details for desktop and device replies. Session rates stay local to the current playground and model. No new backend contract."
+        },
         {
           "on": "2026-11-15",
           "note": "Freeweights Studio catalog and model page match freeweights.allternit.com (on-device W2, shipped ahead of the rest of the on-device lane): vendored site card faces (src/vendor/fw-cards, pinned, drift check in CI), per-device fit from the device index (C1 rule, src/lib/on-device), and the model page = the site model page head + the site action bar (actionsFor) + a build table with fit here."

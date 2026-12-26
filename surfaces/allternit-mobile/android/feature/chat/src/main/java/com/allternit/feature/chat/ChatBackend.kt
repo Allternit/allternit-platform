@@ -468,12 +468,22 @@ internal object PermissionAsks {
         val permission = o.str("permission") ?: o.str("type") ?: "tool"
         val patterns = (o.arr("patterns").ifEmpty { o.arr("pattern") }).mapNotNull { (it as? JsonPrimitive)?.content }
         val review = o.obj("metadata")?.obj("review")
-        allowsAlwaysById[id] = review?.str("class") != "confirm_now"
+        val sending = permission.equals("project_send", ignoreCase = true)
+        val project = o.obj("metadata")?.obj("projectSend")
+        val target = project?.str("projectTitle")
+        val projectId = project?.str("projectId")
+        val message = project?.str("message")?.takeIf {
+            sending && !target.isNullOrBlank() && !projectId.isNullOrBlank() && projectId in patterns && it.isNotBlank()
+        }
+        allowsAlwaysById[id] = !sending && review?.str("class") != "confirm_now"
         return PermissionAsk(
             id = id,
             sessionId = session,
             permission = permission,
-            title = actionLabel(permission, o.obj("metadata")?.str("folderAction") ?: o.str("folderAction")),
+            projectMessage = message,
+            title = if (sending) {
+                if (message != null) "Send to $target?" else "Incomplete project message"
+            } else actionLabel(permission, o.obj("metadata")?.str("folderAction") ?: o.str("folderAction")),
             patterns = patterns,
         )
     }

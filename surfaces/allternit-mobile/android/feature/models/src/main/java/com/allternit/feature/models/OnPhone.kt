@@ -175,6 +175,7 @@ internal fun OnThisPhoneScreen(host: ModelsHost, onBrowse: () -> Unit) {
     var used by remember { mutableStateOf(0L) }
     var free by remember { mutableStateOf(0L) }
     var runningKey by remember { mutableStateOf<String?>(null) }
+    var inference by remember { mutableStateOf<Pair<Double, String>?>(null) }
     var runningDetail by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf<ModelStore.Installed?>(null) }
 
@@ -190,8 +191,19 @@ internal fun OnThisPhoneScreen(host: ModelsHost, onBrowse: () -> Unit) {
                 val r = PhoneModels.running()
                 runningKey = r?.optString("key")
                 runningDetail = r?.let { j ->
-                    listOfNotNull("llama.cpp", if (j.optString("backend") == "opencl") "GPU" else "CPU",
-                        j.optDouble("tokPerSec", 0.0).takeIf { it > 0 }?.let { "%.0f tok/s".format(it) }).joinToString(" · ")
+                    "llama.cpp · " + if (j.optString("backend") == "opencl") "GPU" else "CPU"
+                }
+                inference = r?.let { j ->
+                    val rate = j.optDouble("tokPerSec")
+                    if (!rate.isFinite() || rate <= 0) null else {
+                        val used = j.optInt("ctxUsed", -1)
+                        val limit = j.optInt("ctxMax", -1)
+                        val mem = j.optLong("memBytes", -1)
+                        rate to listOfNotNull(
+                            if (used >= 0 && limit > 0) "Context · $used / $limit" else null,
+                            if (mem > 0) "Memory · ${gbText(mem)}" else null
+                        ).joinToString("\n")
+                    }
                 }
             }
             delay(700)
@@ -209,6 +221,14 @@ internal fun OnThisPhoneScreen(host: ModelsHost, onBrowse: () -> Unit) {
                         runningDetail?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
                     }
                     SmallButton("Stop", "modelsDeviceStop") { PhoneModels.unload() }
+                }
+            }
+            inference?.let { (speed, detail) ->
+                Column(Modifier.fillMaxWidth().background(c.fillNeutral, RoundedCornerShape(16.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("%.1f tok/s".format(speed), color = c.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("On-device inference", color = c.textSecondary, fontSize = 12.sp)
+                    if (detail.isNotEmpty()) Text(detail, color = c.textPrimary, fontSize = 13.sp)
                 }
             }
             val held = installed.firstOrNull { it.key == runningKey }?.size ?: 0L

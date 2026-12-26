@@ -815,6 +815,13 @@ struct BotChatSessionView: View {
                 Label(desktop.entry(for: bot.id)?.status?.status == .running ? "Computer · running" : "Computer",
                       systemImage: "desktopcomputer")
             }
+            if store.bots.contains(where: { $0.id != bot.id }) {
+                Menu("Switch bot") {
+                    ForEach(store.bots.filter { $0.id != bot.id }, id: \.id) { other in
+                        Button(other.botDisplayName) { navigator.open(.chat(botId: other.id, sessionId: nil)) }
+                    }
+                }
+            }
             Button { deckTab = .threads } label: {
                 Label("Switch thread", systemImage: "list.bullet")
             }

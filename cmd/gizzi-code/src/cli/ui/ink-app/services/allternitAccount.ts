@@ -212,3 +212,46 @@ export function accountLines(result: AccountResult, bar: (ratio: number) => stri
   if (!paid) lines.push('  Plans: Plus, Max, Ultra · https://ai.allternit.com/settings/billing')
   return lines
 }
+
+/** Explicit /usage year request. Never fall through to a second identity. */
+export async function yearInReview(args: string): Promise<string> {
+  const current = new Date().getUTCFullYear()
+  const year = Number(args.trim().split(/\s+/)[1] ?? current)
+  if (!/^year(?:\s+\d{4})?$/.test(args.trim()) || ![current, current - 1].includes(year)) {
+    return `Use /usage year ${current} or /usage year ${current - 1}.`
+  }
+  const [token] = await credentials()
+  if (!token) return 'Run gizzi login to see your year.'
+  const origin = cloudOrigin()
+  const read = async (path: string) => {
+    const res = await fetch(`${origin}/api/v1/${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000), cache: 'no-store',
+    })
+    if (!res.ok) throw new Error('usage unavailable')
+    return res.json()
+  }
+  try {
+    const { user } = await read('me') as { user: { id: string; organization_id: string } }
+    if (!user.id || !user.organization_id) return 'Select an active organization to review your year.'
+    type Day = { day: string; calls: number; tokens: number }
+    const data = await read(`usage/year?year=${year}`) as {
+      year: number; user_id: string; organization_id: string; days: Day[]
+    }
+    if (data.year !== year || data.user_id !== user.id || data.organization_id !== user.organization_id ||
+        !Array.isArray(data.days) || data.days.some(d => !/^\d{4}-\d{2}-\d{2}$/.test(d.day) ||
+          !d.day.startsWith(year + '-') || !Number.isSafeInteger(d.calls) || !Number.isSafeInteger(d.tokens))) {
+      return 'Unable to confirm recorded activity for this workspace.'
+    }
+    if (!data.days.length) return `No recorded activity in this workspace in ${year}.`
+    const peak = data.days.reduce((a, b) => b.calls > a.calls ? b : a)
+    return [
+      `A://TERNIT · ${year} in review · your recorded activity in this workspace (UTC)`,
+      `${data.days.length} active days · ${data.days.reduce((n, d) => n + d.calls, 0)} calls`,
+      `${data.days.reduce((n, d) => n + d.tokens, 0)} input + output tokens`,
+      `Busiest day · ${peak.day} (${peak.calls} calls)`,
+    ].join('\n')
+  } catch {
+    return 'Year unavailable. Check your sign-in and connection, then retry /usage year.'
+  }
+}

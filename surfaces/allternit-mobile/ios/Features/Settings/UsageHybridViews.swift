@@ -341,6 +341,7 @@ struct UsageHybridCard: View {
             if !auth.isSignedIn {
                 UsageCard { UsageNote(text: "Sign in to see your plan usage.") }
             } else {
+                RecordedYearButton()
                 HStack {
                     Spacer()
                     Button { open() } label: {
@@ -630,5 +631,105 @@ struct UsageHybridSheetContent: View {
     var body: some View {
         UsageHybridCard(model: model)
             .task { await model.load() }
+    }
+}
+
+private struct RecordedYear: Decodable {
+    struct Day: Decodable {
+        let day: String
+        let calls: Int
+        let tokens: Int
+    }
+    let year: Int
+    let user_id: String
+    let organization_id: String
+    let days: [Day]
+}
+
+private struct RecordedYearButton: View {
+    @State private var presented = false
+    var body: some View {
+        Button("Year in review") { presented = true }
+            .sheet(isPresented: $presented) { RecordedYearSheet() }
+    }
+}
+
+private struct RecordedYearSheet: View {
+    private static var current: Int {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        return utc.component(.year, from: Date())
+    }
+    @Environment(\.dismiss) private var dismiss
+    @State private var year = Self.current
+    @State private var attempt = 0
+    @State private var recorded: RecordedYear?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack {
+                Picker("Review year", selection: $year) {
+                    ForEach([Self.current, Self.current - 1], id: \.self) { n in Text(String(n)).tag(n) }
+                }.pickerStyle(.segmented)
+                Text("Your recorded activity in this workspace · UTC").font(.caption)
+                if let recorded, recorded.year == year, let peak = recorded.days.max(by: { $0.calls < $1.calls }) {
+                    let days = recorded.days
+                    let slides = [
+                        ("Goldie", "Year in review", String(year)),
+                        ("Modem", "Active days", String(days.count)),
+                        ("Rimraf", "Input + output tokens", days.reduce(0) { $0 + $1.tokens }.formatted()),
+                        ("Spicy", "Busiest day", peak.day),
+                        ("Yessir", "Recorded calls", days.reduce(0) { $0 + $1.calls }.formatted())
+                    ]
+                    TabView {
+                        ForEach(slides.indices, id: \.self) { i in
+                            let slide = slides[i]
+                            ScrollView {
+                                VStack(spacing: 24) {
+                                    Text("A://TERNIT").font(.headline.monospaced())
+                                    Image("recap_" + slide.0.lowercased()).resizable().scaledToFit()
+                                        .frame(maxWidth: 220).accessibilityLabel(Text(slide.0))
+                                    Text(slide.1).font(.headline)
+                                    Text(slide.2).font(.system(size: 58, weight: .bold, design: .serif))
+                                        .lineLimit(1).minimumScaleFactor(0.35)
+                                }.padding(24)
+                            }
+                            .foregroundStyle(Color(red: 0.94, green: 0.93, blue: 0.90))
+                            .background(Color(red: 0.08, green: 0.08, blue: 0.075), in: RoundedRectangle(cornerRadius: 24))
+                        }
+                    }.tabViewStyle(.page).id(year)
+                } else if let error {
+                    Text(error)
+                    Button("Retry") { attempt += 1 }
+                } else { ProgressView("Loading activity") }
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Year in review").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+            .task(id: "\(year)-\(attempt)") {
+                recorded = nil
+                error = nil
+                let requested = year
+                do {
+                    let profile = try await BYOCClient().fetchCurrentUserProfile()
+                    guard let org = profile.organizationId, !org.isEmpty else {
+                        if !Task.isCancelled { error = "Select a workspace to review your year." }
+                        return
+                    }
+                    let result: RecordedYear = try await APIClient.shared.get(path: "usage/year?year=\(requested)")
+                    guard !Task.isCancelled, year == requested else { return }
+                    guard result.year == requested, profile.id == result.user_id, org == result.organization_id else {
+                        error = "Workspace changed. Reload your activity."
+                        return
+                    }
+                    if result.days.isEmpty { error = "No recorded activity for this year." }
+                    else { recorded = result }
+                } catch {
+                    if !Task.isCancelled { self.error = "Activity unavailable. Check your sign-in and connection." }
+                }
+            }
+        }
     }
 }

@@ -321,7 +321,9 @@ fun ArtifactsLibraryScreen(
     var layout by remember { mutableStateOf(LibraryLayout.load(context, LAYOUT_KEY)) }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
-    var openId by remember { mutableStateOf(initialArtifactId) }
+    var openId by remember(WorkspaceRuntime.accountKey) { mutableStateOf(initialArtifactId) }
+    var tabs by remember(WorkspaceRuntime.accountKey) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(openId) { openId?.let { if (it !in tabs) tabs = tabs + it } }
     var officeOpen by remember { mutableStateOf(false) }
     var trashOpen by remember { mutableStateOf(false) }
     if (trashOpen) { RecentlyDeletedScreen(onBack = { trashOpen = false }); return }
@@ -469,6 +471,23 @@ fun ArtifactsLibraryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+            val visibleTabs = tabs.mapNotNull { id -> store.items.firstOrNull { it.id == id } }
+            if (signedIn && visibleTabs.isNotEmpty()) item(key = "open-artifacts", span = full) {
+                LazyRow {
+                    items(visibleTabs.size, key = { visibleTabs[it].id }) { index ->
+                        val tab = visibleTabs[index]
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { openId = tab.id }) {
+                                Text(tab.title, maxLines = 1, modifier = Modifier.width(144.dp), color = c.textPrimary)
+                            }
+                            LibraryIconButton(DesignR.drawable.ph_x, "Close ${tab.title}", iconSize = 14) {
+                                tabs = tabs - tab.id
+                            }
+                        }
+                    }
+                }
+            }
+
             if (signedIn) item(key = "workspace-data", span = full) {
                 Column { TextButton(onClick = { trashOpen = true }) { Text("Recently deleted") }; DriveMountEntry() }
             }

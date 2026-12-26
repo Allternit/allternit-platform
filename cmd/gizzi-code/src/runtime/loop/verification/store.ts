@@ -44,6 +44,7 @@ export interface StoredVerification {
   
   /** Associated files/patches */
   artifacts?: {
+    library?: { id: string; version: number; sessionId: string };
     patches?: Array<{ path: string; hash: string }>;
     testFiles?: string[];
   };

@@ -89,12 +89,24 @@ struct MessageRow: View {
                         calls: message.toolCalls,
                         isStreaming: message.isStreaming,
                         sessionId: sessionId,
-                        permissions: rowPermissions,
+                        permissions: rowPermissions.filter { !$0.isProjectSend },
                         onOpenRunTree: { showsRunTree = true },
                         onRetry: isLastAssistant && !message.isStreaming ? onRegenerate : nil
                     )
                 } else if let toolStatus = message.toolStatus {
                     toolStatusLine(toolStatus)
+                }
+
+                if message.isStreaming && message.role == "assistant" {
+                    DisclosureGroup("What’s running?") {
+                        let calls = message.toolCalls
+                        let done = calls.filter { $0.state == .done }.count
+                        let failed = calls.filter { $0.state == .failed }.count
+                        Text(calls.isEmpty ? "No tool activity reported yet." : "\(done) completed · \(failed) failed")
+                        ForEach(calls.filter { $0.state == .running }) { call in
+                            Text("Running · \(call.toolName)")
+                        }
+                    }.font(.caption).padding(.horizontal, 8)
                 }
 
                 // load_skill: the skill's steps as a checklist under the turn.
@@ -464,7 +476,7 @@ struct MessageRow: View {
     /// Permissions whose tool call isn't on this reply's rail get a card.
     private var unplacedPermissions: [AgentPermissionAsk] {
         rowPermissions.filter { ask in
-            !(message.isStreaming && message.toolCalls.contains { $0.id == ask.toolCallId })
+            ask.isProjectSend || !(message.isStreaming && message.toolCalls.contains { $0.id == ask.toolCallId })
         }
     }
 
@@ -618,10 +630,23 @@ struct MessageRow: View {
     /// is wall-clock timing over the network, not real inference-engine
     /// telemetry (see MessageRecord.PerfStats).
     private func perfStatsLine(_ stats: MessageRecord.PerfStats) -> some View {
-        Text("\(formattedElapsed(stats.timeToFirstToken)) to first token · ~\(Int(stats.approxTokensPerSecond)) tok/s")
-            .font(.caption2)
-            .foregroundColor(Color("TextSecondary").opacity(0.7))
-            .padding(.leading, 8)
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                LabeledContent("First token", value: formattedElapsed(stats.timeToFirstToken))
+                LabeledContent("Generation", value: formattedElapsed(stats.generationDuration))
+                LabeledContent("Estimated output", value: "~\(stats.approxTokenCount) tokens")
+                Text("Client timing includes the network. Token counts use an estimate of four characters per token.")
+                    .foregroundStyle(.secondary)
+            }.font(.caption)
+        } label: {
+            Text(stats.generationDuration > 0
+                ? "Reply timing · ~\(Int(stats.approxTokensPerSecond)) tok/s"
+                : "Reply timing")
+                .font(.caption.bold()).monospacedDigit()
+        }
+        .padding(12)
+        .background(Color("TextPrimary").opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+
     }
 
     @ViewBuilder

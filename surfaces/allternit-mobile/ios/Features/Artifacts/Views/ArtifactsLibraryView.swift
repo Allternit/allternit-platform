@@ -27,6 +27,7 @@ struct ArtifactsLibraryView: View {
     @State private var barHidden = false
     @StateObject private var launcher = ArtifactStudioLauncher.shared
     @AppStorage("allternit-overview-layout:phone:artifacts") private var layoutRaw = LibraryLayout.grid.rawValue
+    @State private var openTabs: [String] = []
     @State private var openArtifact: ArtifactV2Summary?
     @State private var openOnShare = false
     @State private var show: ArtifactShowChip = .all
@@ -105,6 +106,22 @@ struct ArtifactsLibraryView: View {
                         Spacer()
                         NavigationLink("Drive") { NativeDriveView(targetKind: "library", targetId: "library") }
                     }.font(.footnote).padding(.horizontal, 16).frame(minHeight: 44)
+                    let tabs = openTabs.compactMap { key in allItems.first { $0.id == key } }
+                    if !tabs.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(tabs, id: \.id) { tab in
+                                    HStack(spacing: 0) {
+                                        Button(tab.title) { openOnShare = false; openArtifact = tab }
+                                            .lineLimit(1).frame(maxWidth: 170).padding(.leading, 12)
+                                        Button { openTabs.removeAll { $0 == tab.id } } label: {
+                                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                                        }.accessibilityLabel("Close \(tab.title)")
+                                    }.background(.quaternary, in: Capsule())
+                                }
+                            }.padding(.horizontal)
+                        }.accessibilityLabel("Open artifacts")
+                    }
                     yourArtifacts
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -161,6 +178,9 @@ struct ArtifactsLibraryView: View {
         .onPreferenceChange(IntroShowingKey.self) { introShowing = $0 }
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)
+        .onChange(of: openArtifact?.id) { id in
+            if let id, !openOnShare, !openTabs.contains(id) { openTabs.append(id) }
+        }
         .fullScreenCover(item: $openArtifact) { summary in
             ArtifactWorkspaceHost(id: summary.id, enabled: appIds.contains(summary.id) && !openOnShare) {
                 V2ArtifactView(artifactId: summary.id, initialTitle: summary.title, startOnShare: openOnShare)

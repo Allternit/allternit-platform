@@ -577,7 +577,15 @@ internal fun AnswerCardTail(extras: AnswerExtras, cardKey: String, backend: Chat
     val localFoot = remember(cardKey) { CardFootState() }
     val foot = session?.foot ?: localFoot
     val scope = rememberCoroutineScope()
-    if (app != null) AnswerAppRegionView(app, session, host, cardKey)
+    var folded by remember(cardKey) { mutableStateOf(false) }
+    val canFold = host?.expandedKey != cardKey && foot.ask == null
+    if (app != null && canFold) {
+        androidx.compose.material3.TextButton(onClick = { folded = !folded }) {
+            Text(if (folded) "Show inline app" else "Collapse inline app")
+        }
+    }
+    if (app != null && (!canFold || !folded)) AnswerAppRegionView(app, session, host, cardKey)
+    else if (folded && session != null) SideEffect { session.unplace() }
     // While the app is in the sheet the ask shows there (the card sits behind the dim).
     if (host?.expandedKey != cardKey) foot.ask?.let { AppAllowAsk(it, foot) }
     AnswerCardFoot(extras, foot, host, cardKey, backend, scope)

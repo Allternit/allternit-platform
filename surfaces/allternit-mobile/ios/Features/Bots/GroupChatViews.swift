@@ -252,6 +252,10 @@ struct NewGroupChatSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var query = ""
+    // The system drag carries a random ticket, never an account or bot ID.
+    @State private var pairTicket: (token: String, source: String)?
+    @State private var pairTarget: String?
+    @State private var pairLimit = false
     @State private var selected: Set<String> = []
     @State private var responderId = ""
     @State private var topic = ""
@@ -362,6 +366,9 @@ struct NewGroupChatSheet: View {
             }
             .padding(.horizontal, 12).frame(height: 40)
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            Text(pairLimit ? "Choose up to six bots. Remove a member to add this pair." :
+                    "Tap members or hold one avatar and drag it onto another.")
+                .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(visibleBots) { bot in memberRow(bot) }
@@ -381,6 +388,7 @@ struct NewGroupChatSheet: View {
     private func memberRow(_ bot: AgentRecord) -> some View {
         let on = selected.contains(bot.id)
         return Button {
+            pairLimit = false
             Haptics.light()
             if on {
                 selected.remove(bot.id)
@@ -389,6 +397,11 @@ struct NewGroupChatSheet: View {
         } label: {
             HStack(spacing: 12) {
                 BotAvatarView(bot: bot, size: 32)
+                    .onDrag {
+                        let token = UUID().uuidString
+                        pairTicket = (token, bot.id)
+                        return NSItemProvider(object: token as NSString)
+                    }
                 VStack(alignment: .leading, spacing: 0) {
                     BotNameText(bot.botDisplayName, size: 14).font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color("TextPrimary")).lineLimit(1)
@@ -415,7 +428,29 @@ struct NewGroupChatSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(isSaving)
         .accessibilityAddTraits(on ? .isSelected : [])
+        .background(RoundedRectangle(cornerRadius: 12)
+            .fill(pairTarget == bot.id ? Color("FillNeutral") : Color.clear))
+        .dropDestination(for: String.self) { items, _ in
+            defer { pairTicket = nil; pairTarget = nil }
+            guard !isSaving, let ticket = pairTicket, items == [ticket.token],
+                  ticket.source != bot.id,
+                  visibleBots.contains(where: { $0.id == ticket.source }),
+                  visibleBots.contains(where: { $0.id == bot.id }) else { return false }
+            let next = selected.union([ticket.source, bot.id])
+            pairLimit = next.count > 6
+            guard !pairLimit else { return false }
+            selected = next
+            Haptics.selection()
+            return true
+        } isTargeted: { targeted in
+            if targeted, let ticket = pairTicket, ticket.source != bot.id {
+                pairTarget = bot.id
+            } else if pairTarget == bot.id {
+                pairTarget = nil
+            }
+        }
     }
 
     private func field<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
