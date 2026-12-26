@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +32,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.auth.AllternitAuth
@@ -59,14 +62,12 @@ import com.allternit.core.design.R as DesignR
  *   PUT   /api/v1/vault/items/:kind/:id/rules/:botId       {rule}
  *   PATCH /api/v1/vault/items/:kind/:id                    {username?, hint?, site?}
  *   POST|PUT|DELETE /api/aci/credentials[/:name]           a login's value (write only)
- *   PUT   /api/v1/agents/:id/secrets/:key                  a bot key's value (write only)
+ *   PUT|DELETE /api/v1/agents/:id/secrets/:key             a bot key's value (write only)
  */
 
-/**
- * Whether a key (not a login) may be set looser than Ask. Off: an open owner decision. A bot that has been handed a
- * key keeps it for the session, so a looser rule on a key gives away more than one on a login.
- */
-const val VAULT_KEYS_MAY_LOOSEN = false
+/** Whether a key (not a login) may be set looser than Ask. The person confirms [VAULT_KEY_WARNING] first. */
+const val VAULT_KEYS_MAY_LOOSEN = true
+const val VAULT_KEY_WARNING = "Text the bot reads, like a web page or an email, could trick it into giving this key away. A key it already has can't be taken back in that session."
 
 /** What a rule covers, on every Vault screen. */
 const val VAULT_RULE_SCOPE = "A rule covers only using the login or key. Sending a text, call, email or post always asks you, whatever the rule."
@@ -82,15 +83,18 @@ enum class VaultRule(val wire: String, val label: String) {
 }
 
 data class VaultBot(val id: String, val name: String, val rule: VaultRule?, val source: String?, val until: Long, val enforced: Boolean) {
-    /** A key the bot had before rules existed: it is used as before until someone picks a rule. */
+    /** A key nobody chose a rule for: the bot doesn't get it until someone does. */
     val beforeRules: Boolean get() = source == "before_rules"
-    val label: String get() = if (beforeRules) "No rule yet" else (rule ?: VaultRule.Ask).label
+
+    /** A looser rule the computer can't apply yet: every use still asks. */
+    val stillAsks: Boolean get() = !beforeRules && rule != null && rule != VaultRule.Ask && !enforced
+    val label: String get() = if (beforeRules) "No rule yet" else if (stillAsks) "Still asks" else (rule ?: VaultRule.Ask).label
 
     /** The second line under the bot's name, or null. */
     fun note(context: Context): String? = when {
-        beforeRules -> "Used without asking, as before. Pick Ask to change that."
+        beforeRules -> "No rule yet. The bot doesn't get this key until you choose."
+        stillAsks -> "Still asks each time. This computer can't confirm the page yet."
         rule == VaultRule.Day && until > 0 -> "Until " + DateUtils.formatDateTime(context, until, DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_ALL)
-        rule != null && rule != VaultRule.Ask && !enforced -> "May still ask, when your computer can't tell which bot is acting."
         else -> null
     }
 }
@@ -111,7 +115,7 @@ data class VaultItem(
         if (isApp) return emptyList()
         if (isKey && !VAULT_KEYS_MAY_LOOSEN) return listOf(VaultRule.Ask)
         if (canLoosen) return VaultRule.entries
-        val now = if (bot.beforeRules) VaultRule.Always else bot.rule ?: VaultRule.Ask
+        val now = bot.rule ?: VaultRule.Ask
         return VaultRule.entries.filter { it <= now }
     }
 
@@ -191,8 +195,14 @@ object VaultApi {
     }
 
     suspend fun remove(backend: ChatBackend, item: VaultItem): String? {
-        val saved = item.savedName ?: return "This key can't be removed here."
-        return fail(backend.runtimeJson("DELETE", "/api/aci/credentials/${LibraryNet.escape(saved)}"), "remove it")
+        val saved = item.savedName
+        val bot = item.bots.firstOrNull()
+        val path = when {
+            saved != null -> "/api/aci/credentials/${LibraryNet.escape(saved)}"
+            bot != null -> "/api/v1/agents/${LibraryNet.escape(bot.id)}/secrets/${LibraryNet.escape(item.name)}"
+            else -> return "Couldn't find the bot this key belongs to. Go back and try again."
+        }
+        return fail(backend.runtimeJson("DELETE", path), "remove it")
     }
 
     private suspend fun write(backend: ChatBackend, method: String, path: String, body: JsonElement, proof: Boolean = false): RuntimeCall {
@@ -205,13 +215,16 @@ object VaultApi {
         RuntimeCall.NoComputer -> "Connect a computer to $doing."
         is RuntimeCall.Failed -> r.message
         is RuntimeCall.Http -> when {
-            r.status == 403 && r.code == "person_required" -> "Only you can allow more. Sign out, sign in again, then retry."
+            r.status == 403 && r.code == "person_required" -> "Only you can change this. Sign out, sign in again, then retry."
             r.status == 409 && r.code == "site_required" -> "Add its website first. A looser rule only works on that site."
             r.status == 409 && r.code == "duplicate_name" -> "That name is already saved. Open it to replace the password."
             r.status == 401 -> "Sign in to $doing."
             r.status == 404 && r.code == "not_found" -> "It is no longer saved on this computer."
-            r.status == 404 -> "Update Allternit on this computer to $doing."
-            r.status == 503 && r.code == "encryption_unavailable" -> "This computer can't encrypt what you save yet. Update Allternit on it, then try again."
+            r.status == 400 && r.code == "invalid_rule" -> "This computer doesn't know that rule. Update Allternit on it, then try again."
+            r.status == 400 && r.code == "invalid_value" -> "That can't be saved. Check for extra lines, odd characters or very long text, then try again."
+            r.status == 400 && r.code == "read_only" -> "Apps are managed in Connections."
+            r.status == 404 || r.status == 405 -> "Update Allternit on this computer to $doing."
+            r.status == 503 && r.code == "encryption_unavailable" -> "This computer can't encrypt it, so nothing was saved. Update Allternit on it, then try again."
             else -> "Couldn't $doing. Try again."
         }
     }
@@ -224,11 +237,38 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // A looser rule for a key, waiting for the person to read the warning.
+    var asking by remember { mutableStateOf<VaultRule?>(null) }
     val current = if (bot.beforeRules) null else bot.rule ?: VaultRule.Ask
     val choices = item.choices(bot)
     if (choices.all { it == current }) {
         Text(bot.label, color = c.textSecondary, fontSize = 14.sp)
         return
+    }
+    fun save(rule: VaultRule) {
+        busy = true
+        scope.launch {
+            val error = VaultApi.setRule(backend, item, bot.id, rule)
+            busy = false
+            onError(error)
+            if (error == null) onSaved()
+        }
+    }
+    asking?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text("Give ${bot.name} this key without asking?", color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text(VAULT_KEY_WARNING, color = c.textSecondary, fontSize = 14.sp) },
+            containerColor = c.bgPrimary,
+            confirmButton = {
+                TextButton(onClick = { asking = null; save(rule) }, modifier = Modifier.heightIn(min = 48.dp).testTag("vaultKeyWarningAllow")) {
+                    Text(if (rule == VaultRule.Day) "Allow for a day" else "Always allow", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { asking = null }, modifier = Modifier.heightIn(min = 48.dp).testTag("vaultKeyWarningCancel")) { Text("Cancel", color = c.textPrimary, fontSize = 15.sp) }
+            },
+        )
     }
     Box {
         Row(
@@ -238,7 +278,7 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
                 .padding(horizontal = 12.dp).testTag("vaultRule_${bot.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(if (busy) "Saving…" else bot.label, color = c.textPrimary, fontSize = 14.sp, maxLines = 1)
+            Text(if (busy) "Saving…" else if (bot.beforeRules) "Choose" else bot.label, color = c.textPrimary, fontSize = 14.sp, maxLines = 1)
             Icon(painterResource(DesignR.drawable.ph_caret_down), null, tint = c.textSecondary, modifier = Modifier.size(12.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.bgPrimary) {
@@ -250,13 +290,8 @@ fun VaultRuleControl(item: VaultItem, bot: VaultBot, backend: ChatBackend, onErr
                     onClick = {
                         open = false
                         if (rule == current) return@DropdownMenuItem
-                        busy = true
-                        scope.launch {
-                            val error = VaultApi.setRule(backend, item, bot.id, rule)
-                            busy = false
-                            onError(error)
-                            if (error == null) onSaved()
-                        }
+                        // Always to a day is tighter, so only a looser rule warns.
+                        if (item.isKey && rule != VaultRule.Ask && current != VaultRule.Always) asking = rule else save(rule)
                     },
                 )
             }

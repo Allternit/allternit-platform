@@ -138,6 +138,7 @@ private fun VaultItemSheet(host: SettingsHost, item: VaultItem, onDismiss: () ->
     var username by remember(item.id, item.username) { mutableStateOf(item.username.orEmpty()) }
     var hint by remember(item.id, item.hint) { mutableStateOf(item.hint.orEmpty()) }
     var value by remember(item.id) { mutableStateOf("") }
+    var removeAsked by remember(item.id) { mutableStateOf(false) }
     val word = if (item.isKey) "key" else "password"
 
     fun run(said: String, call: suspend () -> String?, after: () -> Unit = {}) {
@@ -201,10 +202,28 @@ private fun VaultItemSheet(host: SettingsHost, item: VaultItem, onDismiss: () ->
                 HoldButton("Hold to remove · can't undo", "vaultRemove", danger = true, enabled = !busy, deferDelete = false) {
                     run("Removed.", { VaultApi.remove(host.backend, item) }, onDismiss)
                 }
+            } else if (item.isKey) {
+                SLabel("Remove")
+                SButton("Remove key", "vaultRemoveKey", enabled = !busy) { removeAsked = true }
             }
             Spacer(Modifier.padding(bottom = 16.dp))
         }
     }
+    if (removeAsked) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { removeAsked = false },
+        title = { Text("Remove ${item.name}?", color = c.textPrimary, fontSize = 17.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+        text = { Text("The bot won't get it again. A bot that already has it keeps it until its session ends. To be safe, also make a new key at the service that issued it.", color = c.textSecondary, fontSize = 14.sp) },
+        containerColor = c.bgPrimary,
+        confirmButton = {
+            HoldButton("Hold to remove · can't undo", "vaultRemoveKeyConfirm", danger = true, deferDelete = false) {
+                removeAsked = false
+                run("Removed.", { VaultApi.remove(host.backend, item) }, onDismiss)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { removeAsked = false }, modifier = Modifier.heightIn(min = 48.dp).testTag("vaultRemoveKeyCancel")) { Text("Cancel", color = c.textPrimary, fontSize = 15.sp) }
+        },
+    )
 }
 
 /** "https://www.Figma.com/login" → "www.figma.com"; null when it isn't a website. */
@@ -293,7 +312,7 @@ private fun AddKeySheet(host: SettingsHost, onDismiss: () -> Unit, onSaved: () -
                 if (e != null) { busy = false; error = e; return@launch }
                 value = ""; saved = true
             }
-            // A key added here starts at Ask: without its own rule it would count as one set before rules.
+            // A new key starts at Ask on the computer. A name that was already there keeps its old rule, so set Ask here too.
             val item = (VaultApi.items(host.backend) as? VaultLoad.Ready)?.value?.firstOrNull { i -> i.isKey && i.savedName == null && i.name == key && i.bots.any { it.id == bot } }
             val e = if (item == null) "Try again." else VaultApi.setRule(host.backend, item, bot, VaultRule.Ask)
             busy = false
