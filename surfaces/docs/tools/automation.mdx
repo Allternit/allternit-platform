@@ -19,6 +19,17 @@ Older file-based tasks from the retired tools still fire, list and delete as bef
 | `delete` | Removes one |
 | `run_now` | Runs one now |
 
+It also works with your [Automation Tasks](/guides/automation-tasks), the tasks and workflows you make in the Allternit apps:
+
+| Action | What it does |
+|---|---|
+| `list_tasks` | Shows them |
+| `read_task`, `read_run` | Opens one task, or one run with its steps |
+| `draft_task` | Checks a task the agent wrote. It saves nothing; you save it in the app |
+| `start_task` | Starts one. The agent asks you first |
+
+The agent can never give the yes that a text, call, email or post waits for. A task that is running can't make, change or start tasks.
+
 ## Kinds
 
 **message** (the default) runs a prompt at the scheduled time and posts the result into the conversation, or into a new session each time.

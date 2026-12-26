@@ -514,7 +514,7 @@ A runtime without this feature answers `GET /api/v1/automation/items` with 404 o
 
 ## 15. Surfaces
 
-- Gizzi Code: `gizzi tasks` (`list`, `show`, `run`, `stop`, `runs`) and `/automations`; `gizzi workflows` keeps its Factory meaning. gizzi's HTTP server already mounts `/automations`; no clash with the slash command. The approval view prints every recipient and full text. TO CONFIRM (owner step G1): whether the terminal session passes the person proof; if not, it shows the full review and says "Approve it in the Allternit app".
+- Gizzi Code: `gizzi automations` (`list`, `show`, `run`, `stop`, `runs`, `watch`, `review`) and `/automations`; not `gizzi tasks`, which people would mix up with the local task queue in the docs and with `gizzi workspace tasks`. `gizzi workflows` keeps its Factory meaning. gizzi's HTTP server already mounts `/automations`; no clash with the slash command. The review prints every recipient and full text before it takes an answer. Person proof: `gizzi login` gives a device token, which is not a person's session, so `GET /approvals/:id` and the decision both answer `forbidden_caller`. The terminal then shows what the approvals list holds (task, title, state) and says "Approve it in the Allternit app". The full review and an answer work there only when the request carries a person's own session.
 - iOS: action "Run a Task or Workflow" (parameters: task, optional text) takes the Run a Routine phrase slot; the old action keeps working.
 - Actions list: one JSON file feeds iOS, web, Gizzi and docs, with two lists (actions Allternit gives Shortcuts; iPhone actions a step can use). No status field is rendered anywhere.
 

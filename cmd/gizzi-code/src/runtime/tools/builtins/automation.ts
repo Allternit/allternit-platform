@@ -19,13 +19,14 @@
  */
 import { Tool } from "@/runtime/tools/builtins/tool"
 import { Automation } from "@/runtime/primitives/automation"
+import { AutomationTasks } from "@/runtime/primitives/automation-tasks"
 import { Clock } from "@/runtime/primitives/clock"
 import { Instance } from "@/runtime/context/project/instance"
 import type { AutomationInfo, AutomationRunResult } from "@/runtime/bots/app-bot-routing"
 import DESCRIPTION from "@/runtime/tools/builtins/automation.txt"
 
 export type AutomationMetadata = {
-  action: Automation.Action
+  action: Automation.Action | AutomationTasks.Action
   status: Automation.Outcome["status"]
   /** create, update */
   automation?: AutomationInfo
@@ -67,15 +68,22 @@ function directoryOf(): string | undefined {
 
 export const AutomationTool = Tool.define("automation", {
   description: DESCRIPTION,
-  parameters: Automation.parameters,
-  async execute(params, ctx) {
+  parameters: AutomationTasks.toolParameters,
+  async execute(input, ctx) {
     const lastUser = ctx.messages.findLast((message) => message.info.role === "user")
     const userMetadata = lastUser?.info.role === "user" ? lastUser.info.metadata : undefined
     const userText = lastUser?.parts.find((part) => part.type === "text")
-    const built = await Automation.build(params, {
-      turnZone: Clock.turnZoneOf(userMetadata),
-      fromAutomation: Automation.isAutomationRun(userMetadata, userText?.type === "text" ? userText.text : undefined),
-    })
+    const fromAutomation = Automation.isAutomationRun(userMetadata, userText?.type === "text" ? userText.text : undefined)
+    if (AutomationTasks.handles(input.action)) {
+      const action = input.action
+      AutomationTasks.check(input, fromAutomation)
+      await ctx.ask({ permission: "automation", patterns: [action], always: [action], metadata: { action, task: input.task, test: input.test } })
+      const done = await AutomationTasks.send(input, { sessionID: ctx.sessionID, callID: ctx.callID, fromAutomation, signal: ctx.abort })
+      const metadata: AutomationMetadata = { action, status: "ok", ...(done.run ? { id: done.run } : {}) }
+      return { title: done.title, output: done.text, metadata }
+    }
+    const params = input as Automation.Params
+    const built = await Automation.build(params, { turnZone: Clock.turnZoneOf(userMetadata), fromAutomation })
     await ctx.ask({
       permission: "automation",
       patterns: [params.action],

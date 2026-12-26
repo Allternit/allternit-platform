@@ -17,6 +17,7 @@ import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { getInboxItems, inboxLine, kernelRequestId, listInbox, resolveInbox } from "@/runtime/services/api/inbox"
 import { hostsProblem, trustHostFrom } from "@/cli/commands/kernel"
+import { taskApprovalOf } from "@/runtime/services/api/automation-review"
 
 async function list(json: boolean): Promise<number> {
   try {
@@ -33,6 +34,12 @@ async function list(json: boolean): Promise<number> {
 
 async function decide(id: string, decision: "approve" | "deny"): Promise<number> {
   try {
+    if (decision === "approve") {
+      // A task's yes is given on its whole review, never on the row.
+      const row = kernelRequestId(id) ? undefined : (await getInboxItems([id])).found[0]
+      const task = row && taskApprovalOf(row)
+      if (task) return (await import("@/cli/commands/automations")).reviewTask(task)
+    }
     await resolveInbox(id, decision)
     console.log(`${decision === "approve" ? "Approved" : "Denied"} ${id}.`)
     return 0

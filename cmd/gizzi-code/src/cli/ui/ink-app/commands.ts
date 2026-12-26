@@ -70,6 +70,7 @@ import swarm from './commands/swarm/index.js'
 import mission from './commands/mission/index.js'
 import delivery from './commands/delivery/index.js'
 import inbox from './commands/inbox/index.js'
+import automations from './commands/automations/index.js'
 
 function safeRequire(path: string) {
   try {
@@ -240,6 +241,7 @@ const COMMANDS = memoize((): Command[] => [
   mission,
   delivery,
   inbox,
+  automations,
   diff,
   doctor,
   editPrompt,

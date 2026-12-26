@@ -7,6 +7,8 @@ import {
   readyAnswerOf, reviewItems, ReadyChangedError, type ReadyInbox, type ReadyItem,
 } from '@/runtime/services/api/inbox-ready'
 import { AnswerCardBox } from '../../components/AnswerCardBox'
+import { TaskReview } from '../automations/automations'
+import { taskApprovalOf } from '@/runtime/services/api/automation-review'
 import { shouldShowReady } from '../../components/answerCardModel'
 import { openBrowser } from '../../utils/browser'
 import type { AnswerAction } from '@/runtime/integrations/artifacts/answer-contract'
@@ -131,6 +133,7 @@ function ReadyReview({ ready: initial, onFinished, onDone }: { ready: ReadyInbox
 
 function InboxList({ onDone }: { onDone: (text: string) => void }) {
   const [state, setState] = React.useState<State>({ kind: 'loading' })
+  const [task, setTask] = React.useState<string>()
   const busy = React.useRef(false)
 
   const load = React.useCallback(async (notice?: string) => {
@@ -160,14 +163,18 @@ function InboxList({ onDone }: { onDone: (text: string) => void }) {
       const item = state.items[state.cursor]
       if (!item) return
       const decision = input === 'a' ? 'approve' : 'deny'
+      // A task's yes is given on its whole review, never on the row.
+      const review = decision === 'approve' ? taskApprovalOf(item) : undefined
+      if (review) { setTask(review); return }
       busy.current = true
       void resolveInbox(item.id, decision)
         .then(() => load(`${decision === 'approve' ? 'Approved' : 'Denied'}: ${item.action_summary}`))
         .catch(e => setState({ ...state, notice: e instanceof Error ? e.message : String(e) }))
         .finally(() => { busy.current = false })
     }
-  })
+  }, { isActive: !task })
 
+  if (task) return <TaskReview id={task} onClose={notice => { setTask(undefined); void load(notice) }} />
   if (state.kind === 'loading') return <Text dimColor>Loading your inbox…</Text>
   if (state.kind === 'error') {
     return (

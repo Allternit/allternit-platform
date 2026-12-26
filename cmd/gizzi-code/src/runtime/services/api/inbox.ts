@@ -33,6 +33,9 @@ export interface InboxItem {
    * trust its host (CONTRACT 4.2a D9).
    */
   kernel?: { requestId?: string; actionClass?: string; trustHost?: string }
+  /** `flow_step`: a task's approval. Its review opens from `detail.flow.approvalId` (CONTRACT-automation-tasks 11). */
+  subkind?: string
+  detail?: unknown
 }
 
 export type InboxScope = "needs_you" | "snoozed" | "all"

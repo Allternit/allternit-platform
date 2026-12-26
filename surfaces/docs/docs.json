@@ -576,6 +576,7 @@
               "cli/device",
               "cli/team",
               "cli/tasks",
+              "cli/automations",
               "cli/doctor",
               "cli/status",
               "cli/kernel",
