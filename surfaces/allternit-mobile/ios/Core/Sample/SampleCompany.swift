@@ -10,8 +10,11 @@ final class SampleCompany: @unchecked Sendable {
 
     func answer(method: String, parts: [String], query: [String: String], body: Data?) -> SampleWorkspaceAPI.Answer? {
         if parts.starts(with: ["office", "seat-caps"]) { return seatCaps(method: method, bot: parts.dropFirst(2).first, body: body) }
+        if parts == ["floor", "autopilot"] { return autopilotRules(method: method, body: body) }
         guard parts.first == "account-projects" else { return nil }
         lock.lock(); defer { lock.unlock() }
+        // `-sample-company-new YES`: an account that never set up a company.
+        if UserDefaults.standard.bool(forKey: "sample-company-new"), method == "GET" { return SampleWorkspaceAPI.json(["projects": [Any]()]) }
         let kept = metadata ?? Self.seed()
         metadata = kept
         switch (method, parts.count) {
@@ -27,6 +30,13 @@ final class SampleCompany: @unchecked Sendable {
         default:
             return nil
         }
+    }
+
+    private var autopilot: [String: Any] = ["enabled": false, "rules": [Any]()]
+    private func autopilotRules(method: String, body: Data?) -> SampleWorkspaceAPI.Answer {
+        lock.lock(); defer { lock.unlock() }
+        if method == "PUT", let sent = body.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) { autopilot = sent }
+        return SampleWorkspaceAPI.json(autopilot)
     }
 
     private var caps: [String: [String: Any]]?

@@ -539,7 +539,7 @@ private struct CompanyHomeNews: View {
         guard let now = autopilot.autopilot else {
             switch autopilot.state {
             case .offline: return "You're offline"
-            case .failed(let why): return why
+            case .failed: return "Unavailable right now"
             default: return "Checking"
             }
         }
