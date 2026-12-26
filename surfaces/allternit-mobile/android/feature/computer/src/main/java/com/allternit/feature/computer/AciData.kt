@@ -341,8 +341,8 @@ object AciApi {
         return error == null || error == "asleep"
     }
 
-    private suspend fun rawCall(request: okhttp3.Request): Pair<Int, String>? = suspendCancellableCoroutine { cont ->
-        val call = okHttp.newCall(request)
+    private suspend fun rawCall(request: okhttp3.Request, client: okhttp3.OkHttpClient = okHttp): Pair<Int, String>? = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resume(null) }
@@ -388,6 +388,27 @@ object AciApi {
             status == 409 || error == "cloud_computer" -> ConsoleWrite.Failed("This is an Allternit cloud computer. It can't be unpaired. Remove it from your cloud settings.")
             else -> ConsoleWrite.Failed("Couldn't remove this computer. Nothing was changed.")
         }
+    }
+
+    /** `GET api/v1/computers/:id/rebuild`: read only, never wakes the computer. An older server has no GET here (405). */
+    internal suspend fun eraseCheck(id: String): EraseCall<EraseCheck> {
+        val client = okHttp.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+        val (status, body) = rawCall(ApiCall.request("GET", consoleUrl(id, "rebuild", emptyMap()), null), client) ?: return EraseCall.Failed(null, null, null)
+        if (status !in 200..299) return ApiCall.httpError(status, body).let { EraseCall.Failed(it.status, it.code, it.message) }
+        val json = runCatching { ApiJson.default.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            ?: return EraseCall.Failed(status, null, "Couldn’t read this. Check again.")
+        return EraseCall.Ok(EraseCheck.parse(json))
+    }
+
+    /**
+     * `POST api/v1/computers/:id/rebuild {confirm, name}`: erases the computer. No way back. Only [CloudErase] calls this,
+     * after the person typed the name and held the button. Sent once: OkHttp's own resend is off. It can take a minute.
+     */
+    internal suspend fun eraseComputer(id: String, name: String): EraseCall<Unit> {
+        val client = okHttp.newBuilder().retryOnConnectionFailure(false).callTimeout(5, TimeUnit.MINUTES).build()
+        val request = ApiCall.request("POST", consoleUrl(id, "rebuild", emptyMap()), JsonObject(mapOf("confirm" to JsonPrimitive(true), "name" to JsonPrimitive(name))).toString())
+        val (status, body) = rawCall(request, client) ?: return EraseCall.Failed(null, null, null)
+        return if (status in 200..299) EraseCall.Ok(Unit) else ApiCall.httpError(status, body).let { EraseCall.Failed(it.status, it.code, it.message) }
     }
 
     private fun writeBody(method: String, body: JsonObject?): String? = body?.toString() ?: if (method == "DELETE" || method == "GET") null else "{}"

@@ -467,7 +467,7 @@ pub fn is_region_unavailable(error: &ApiError) -> bool {
     matches!(error, ApiError::ServiceUnavailable(message) if message.contains(REGION_UNAVAILABLE_CODE))
 }
 
-/// Errors of the console cloud-settings routes (restart, rebuild), each a
+/// Errors of the console cloud-settings routes (restart, erase, ...), each a
 /// plain `{ "error": <code> }` body clients branch on.
 #[derive(Debug)]
 pub enum CloudActionError {
@@ -483,6 +483,14 @@ pub enum CloudActionError {
     NoRecentBackup { latest: Option<DateTime<Utc>> },
     /// The backup list could not be read; nothing destructive ran.
     BackupCheckFailed(String),
+    /// Another erase holds this computer; this call did nothing.
+    EraseRunning,
+    /// The provider refused the delete and still has the old computer.
+    EraseFailed,
+    /// The delete was sent, but the provider can't say if the old computer is gone.
+    EraseUnknown,
+    /// The old computer is gone and its new one did not start; erase again to retry.
+    EraseUnfinished { reason: &'static str, location: Option<String> },
     /// The stored city has no room for the new computer.
     RegionUnavailable { location: Option<String> },
     /// A move target that is not one of [`CLOUD_LOCATIONS`].
@@ -529,7 +537,11 @@ impl CloudActionError {
                 json!({
                     "error": "busy",
                     "status": status,
-                    "message": "This computer is in the middle of another change. Try again in a few minutes. Nothing was changed.",
+                    "message": match status.as_str() {
+                        "error" => "This computer has a problem and isn't running, so this can't be done. Nothing was changed.",
+                        "suspended" => "This computer is suspended, so this can't be done. Nothing was changed.",
+                        _ => "This computer is in the middle of another change. Try again in a few minutes. Nothing was changed.",
+                    },
                 }),
             ),
             Self::NotSupported(what) => (
@@ -546,7 +558,7 @@ impl CloudActionError {
                     "error": "no_recent_backup",
                     "latestBackupAt": latest.map(|at| at.to_rfc3339()),
                     "maxAgeHours": REBUILD_BACKUP_MAX_AGE_HOURS,
-                    "message": "Rebuild is held: there is no backup from the last 48 hours, and a rebuild erases the only copy of the disk. Nothing was changed.",
+                    "message": "Can't erase this computer yet: it has no backup from the last 48 hours. Nothing was erased.",
                 }),
             ),
             Self::BackupCheckFailed(_) => (
@@ -554,6 +566,42 @@ impl CloudActionError {
                 json!({
                     "error": "backup_check_failed",
                     "message": "Couldn't read this computer's backups, so nothing was changed. Try again in a few minutes.",
+                }),
+            ),
+            Self::EraseRunning => (
+                409,
+                json!({
+                    "error": "erase_running",
+                    "message": "This computer is already being erased. Its new one takes a few minutes to start.",
+                }),
+            ),
+            Self::EraseFailed => (
+                503,
+                json!({
+                    "error": "erase_failed",
+                    "message": "Couldn't erase this computer. It is still there with its files. Try again in a few minutes.",
+                }),
+            ),
+            Self::EraseUnknown => (
+                503,
+                json!({
+                    "error": "erase_unknown",
+                    "message": "The erase started, but we couldn't confirm it finished. This computer's files may already be gone. Check again in about 20 minutes.",
+                }),
+            ),
+            Self::EraseUnfinished { reason, location } => (
+                503,
+                json!({
+                    "error": "erase_unfinished",
+                    "reason": reason,
+                    "location": location,
+                    "message": format!(
+                        "This computer was erased and its files are gone, but its new one didn't start{}. Erase it again to finish.",
+                        match (*reason, location.as_deref()) {
+                            ("region_unavailable", Some(city)) => format!(" because {} has no room right now", city_name(city)),
+                            _ => String::new(),
+                        }
+                    ),
                 }),
             ),
             Self::RegionUnavailable { location } => (
@@ -3578,8 +3626,12 @@ impl ProvisioningService {
             .execute(&self.db)
             .await?;
         } else {
-            sqlx::query(
-                "UPDATE provisioned_instances SET status = 'error', error_message = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND status <> 'deleted'",
+            // An erase deletes the computer on purpose: its claimed row is not
+            // missing, whatever `row` (read earlier) says.
+            let marked = sqlx::query(
+                "UPDATE provisioned_instances SET status = 'error', error_message = $1, updated_at = CURRENT_TIMESTAMP \
+                 WHERE id = $2 AND status <> 'deleted' \
+                   AND (status = 'suspended' OR COALESCE(error_message, '') NOT IN ($3, $4))",
             )
             .bind(format!(
                 "missing: computer {} not found on host {}",
@@ -3587,8 +3639,13 @@ impl ProvisioningService {
                 row.host_id.as_deref().unwrap_or("?")
             ))
             .bind(&row.id)
+            .bind(orgo::ERASE_DELETING)
+            .bind(orgo::ERASE_STARTING)
             .execute(&self.db)
             .await?;
+            if marked.rows_affected() == 0 {
+                return Ok(());
+            }
         }
         record_instance_stopped(&self.db, &row.id, "backend_removed").await?;
         if let Some(host_id) = &row.host_id {
@@ -4325,6 +4382,9 @@ impl ProvisioningService {
 
     /// Converge one row from the backend's status (see [`Self::reconcile_all`]).
     async fn reconcile_row(&self, row: &InstanceRow) -> Result<(), ApiError> {
+        if orgo::erase_claim(row).is_some() {
+            return self.settle_stale_erase(row).await;
+        }
         {
             // A wake whose start task died with the process (restart while
             // `waking`): converge from the backend once it is clearly stale.
@@ -7254,9 +7314,17 @@ pub(crate) mod pg_tests {
         assert_eq!(asleep.parts().1["error"], "asleep");
         set_status(&pool, &id, "running").await;
 
+        // The check has the same owner rule and says 404 like a missing computer.
+        for (computer, user) in [("pc_box", "user_1"), (id.as_str(), "user_2")] {
+            assert_eq!(service.rebuild_check(computer, user).await.unwrap_err().parts().0, 404);
+        }
+
         // Rebuild with only an old backup: 409 no_recent_backup, nothing deleted.
         let old = (Utc::now() - Duration::hours(72)).to_rfc3339();
         set_backups(serde_json::json!({ "backups": [{ "id": "b1", "created_at": old }] }));
+        let check = service.rebuild_check(&id, "user_1").await.unwrap();
+        assert!(check.last_backup_at.is_some(), "the old backup's time is still told");
+        assert_eq!(check.refusal.unwrap().parts().1["error"], "no_recent_backup");
         let held = service.rebuild_cloud(&id, "user_1").await.unwrap_err();
         assert_eq!(held.parts().0, 409);
         assert_eq!(held.parts().1["error"], "no_recent_backup");
@@ -7277,14 +7345,23 @@ pub(crate) mod pg_tests {
         assert_eq!(pending.parts().1["error"], "no_recent_backup");
         assert!(!seen().iter().any(|(m, _, _, _)| m == "DELETE"));
 
+        // A free computer is never erased here, however fresh its backup.
+        let recent = (Utc::now() - Duration::hours(2)).to_rfc3339();
+        set_backups(serde_json::json!({ "backups": [{ "id": "b2", "created_at": recent }] }));
+        sqlx::query("UPDATE provisioned_instances SET tier = 'free' WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
+        let free = service.rebuild_cloud(&id, "user_1").await.unwrap_err();
+        assert_eq!((free.parts().0, free.parts().1["error"].clone()), (501, serde_json::json!("not_supported")));
+        assert!(!seen().iter().any(|(m, _, _, _)| m == "DELETE"));
+        sqlx::query("UPDATE provisioned_instances SET tier = 'paid' WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
+
         // A backup from 2 hours ago: delete + create in the same city, same row id.
         sqlx::query("UPDATE provisioned_instances SET device_id = 'rt_old' WHERE id = $1")
             .bind(&id)
             .execute(&pool)
             .await
             .unwrap();
-        let recent = (Utc::now() - Duration::hours(2)).to_rfc3339();
-        set_backups(serde_json::json!({ "backups": [{ "id": "b2", "created_at": recent }] }));
+        let check = service.rebuild_check(&id, "user_1").await.unwrap();
+        assert!(check.refusal.is_none() && !check.unfinished && check.last_backup_at.is_some());
         let rebuilt = service.rebuild_cloud(&id, "user_1").await.unwrap();
         assert_eq!(rebuilt.id, id, "the console row id is kept");
         assert_eq!(rebuilt.status, "provisioning");
@@ -7305,6 +7382,149 @@ pub(crate) mod pg_tests {
         .unwrap();
         assert_eq!(device, None, "the new computer pairs again");
         assert_eq!(live, 1, "still one computer");
+    }
+
+    /// A running computer of user_1, first boot finished, with a fresh backup
+    /// on a fake Orgo.
+    async fn erasable(
+        pool: &PgPool,
+        service: &ProvisioningService,
+        seen: &impl Fn() -> orgo::tests::SeenLog,
+        set_backups: &impl Fn(serde_json::Value),
+    ) -> String {
+        insert_orgo_host(pool, "host_o", 64, 262_144, 2000).await;
+        let placement = CloudPlacement { location: Some("chi".to_string()), ..Default::default() };
+        let id = service.create_placed("user_1", Some("sub_1"), &placement).await.unwrap().id;
+        for _ in 0..200 {
+            if seen().iter().any(|(_, _, _, body)| {
+                body["command"].as_str().is_some_and(|c| c.contains("allternit-orgo-ensure"))
+            }) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        set_status(pool, &id, "running").await;
+        let recent = (Utc::now() - Duration::hours(2)).to_rfc3339();
+        set_backups(serde_json::json!({ "backups": [{ "id": "b1", "created_at": recent }] }));
+        id
+    }
+
+    async fn status_and_message(pool: &PgPool, id: &str) -> (String, Option<String>) {
+        sqlx::query_as("SELECT status, error_message FROM provisioned_instances WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn allocated_cpu(pool: &PgPool) -> i32 {
+        sqlx::query_scalar("SELECT cpu_cores_allocated FROM provisioned_hosts WHERE id = 'host_o'")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// (computers deleted, computers created) at the fake Orgo.
+    fn deletes_and_creates(log: &orgo::tests::SeenLog) -> (usize, usize) {
+        (
+            log.iter().filter(|(m, _, _, _)| m == "DELETE").count(),
+            log.iter().filter(|(m, p, _, _)| m == "POST" && p == "/computers").count(),
+        )
+    }
+
+    #[tokio::test]
+    async fn two_erases_at_once_delete_one_computer() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, _) = orgo::tests::console_orgo_refusing().await;
+        let service = console_service(&pool, orgo);
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        let (a, b) = tokio::join!(service.rebuild_cloud(&id, "user_1"), service.rebuild_cloud(&id, "user_1"));
+        let lost = match (a, b) {
+            (Ok(_), Err(lost)) | (Err(lost), Ok(_)) => lost,
+            other => panic!("exactly one erase runs: {other:?}"),
+        };
+        // Usually the claim; a slow loser can find the backups already gone.
+        let code = lost.parts().1["error"].as_str().unwrap().to_string();
+        assert!(["erase_running", "busy", "backup_check_failed"].contains(&code.as_str()), "{code}");
+        assert_eq!(deletes_and_creates(&seen()), (1, 2), "one delete, and one create after the first");
+    }
+
+    #[tokio::test]
+    async fn an_erase_whose_create_fails_is_finished_by_a_retry_that_deletes_nothing() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, refuse) = orgo::tests::console_orgo_refusing().await;
+        let service = console_service(&pool, orgo);
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        let held = allocated_cpu(&pool).await;
+
+        // Deleted, then no new computer: the answer and the row both say so.
+        refuse(true, false);
+        let failed = service.rebuild_cloud(&id, "user_1").await.unwrap_err();
+        assert_eq!((failed.parts().0, failed.parts().1["error"].clone()), (503, serde_json::json!("erase_unfinished")));
+        assert_eq!(failed.parts().1["reason"], "create_failed");
+        assert_eq!(deletes_and_creates(&seen()).0, 1);
+        assert_eq!(status_and_message(&pool, &id).await.0, "error");
+        assert_eq!(allocated_cpu(&pool).await, 0, "no computer holds no capacity");
+
+        // Allowed again with no backup to show: that disk is already gone.
+        set_backups(serde_json::Value::Null);
+        let check = service.rebuild_check(&id, "user_1").await.unwrap();
+        assert!(check.refusal.is_none() && check.unfinished);
+
+        // Still refusing: still unfinished. Then it works. Never a second delete.
+        assert_eq!(service.rebuild_cloud(&id, "user_1").await.unwrap_err().parts().1["error"], "erase_unfinished");
+        assert_eq!(allocated_cpu(&pool).await, 0);
+        refuse(false, false);
+        let done = service.rebuild_cloud(&id, "user_1").await.unwrap();
+        assert_eq!((done.id.as_str(), done.status.as_str()), (id.as_str(), "provisioning"));
+        assert_eq!(deletes_and_creates(&seen()).0, 1);
+        assert_eq!(allocated_cpu(&pool).await, held);
+
+        // Any other computer in error stays refused.
+        sqlx::query("UPDATE provisioned_instances SET status = 'error', error_message = 'missing' WHERE id = $1")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(service.rebuild_cloud(&id, "user_1").await.unwrap_err().parts().1["error"], "busy");
+    }
+
+    #[tokio::test]
+    async fn a_refused_delete_keeps_the_computer_and_says_so() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, refuse) = orgo::tests::console_orgo_refusing().await;
+        let service = console_service(&pool, orgo);
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        refuse(false, true);
+        let failed = service.rebuild_cloud(&id, "user_1").await.unwrap_err();
+        assert_eq!((failed.parts().0, failed.parts().1["error"].clone()), (503, serde_json::json!("erase_failed")));
+        assert_eq!(status_and_message(&pool, &id).await, ("running".to_string(), None));
+        assert_eq!(deletes_and_creates(&seen()).1, 1, "no second computer");
+    }
+
+    #[tokio::test]
+    async fn reconcile_leaves_a_running_erase_alone_and_settles_a_dead_one() {
+        let pool = migrated_pool().await;
+        let (orgo, seen, set_backups, _) = orgo::tests::console_orgo_refusing().await;
+        let service = console_service(&pool, orgo.clone());
+        let id = erasable(&pool, &service, &seen, &set_backups).await;
+        let before = service.console_cloud_row(&id, "user_1").await.unwrap();
+        // An erase that deleted the computer and has not created the new one.
+        orgo.delete(&before.incus_name).await.unwrap();
+        let claim = "UPDATE provisioned_instances SET status = 'provisioning', error_message = $2, updated_at = $3 WHERE id = $1";
+        let set_claim = |at: DateTime<Utc>| sqlx::query(claim).bind(&id).bind(orgo::ERASE_DELETING).bind(at).execute(&pool);
+        set_claim(Utc::now()).await.unwrap();
+        service.reconcile_all().await.unwrap();
+        // A pass that read the row before the claim doesn't call it missing either.
+        service.mark_missing(&before).await.unwrap();
+        assert_eq!(status_and_message(&pool, &id).await, ("provisioning".to_string(), Some(orgo::ERASE_DELETING.to_string())));
+        assert_eq!(service.rebuild_cloud(&id, "user_1").await.unwrap_err().parts().1["error"], "erase_running");
+
+        // The process died: once stale, the row says so and a retry finishes it.
+        set_claim(Utc::now() - Duration::hours(1)).await.unwrap();
+        service.reconcile_all().await.unwrap();
+        assert!(service.rebuild_check(&id, "user_1").await.unwrap().unfinished);
+        assert_eq!(service.rebuild_cloud(&id, "user_1").await.unwrap().status, "provisioning");
     }
 
     #[tokio::test]
