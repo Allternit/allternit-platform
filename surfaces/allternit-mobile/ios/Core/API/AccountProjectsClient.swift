@@ -91,6 +91,8 @@ struct AccountProject: Decodable, Identifiable, Hashable, Sendable {
 
     var mode: LibraryProject.Mode { LibraryProject.Mode(rawValue: kind) ?? .chat }
     var isDeleted: Bool { deletedAt != nil }
+    /// The company Office keeps in the account. It is not a project, so lists leave it out.
+    var isOfficeCompany: Bool { metadata?["officeCompany"] != nil }
 
     /// A bot's brief: its `instructions`. A string `metadata.brief` is read
     /// only for rows written before that (never written by this app).
@@ -118,10 +120,18 @@ struct AccountProjectsClient: Sendable {
         if let kind { path += "?kind=\(kind.rawValue)" }
         do {
             let envelope: Envelope = try await send("GET", path, Optional<String>.none)
-            return envelope.projects.filter { !$0.isDeleted }
+            return envelope.projects.filter { !$0.isDeleted && !$0.isOfficeCompany }
         } catch let error as APIError where error.httpStatus == 404 {
             return []
         }
+    }
+
+    /// The rows `list` leaves out: the companies Office keeps (Features/Office/Company).
+    /// Any failure throws, a 404 too: "could not be reached" must never read as "there is none".
+    func officeCompanies() async throws -> [AccountProject] {
+        struct Envelope: Decodable { let projects: [AccountProject] }
+        let envelope: Envelope = try await send("GET", "\(Self.route)?kind=bot", Optional<String>.none)
+        return envelope.projects.filter { !$0.isDeleted && $0.isOfficeCompany }
     }
 
     struct CreateBody: Encodable {

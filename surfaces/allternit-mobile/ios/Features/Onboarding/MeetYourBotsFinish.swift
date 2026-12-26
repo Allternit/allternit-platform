@@ -175,7 +175,10 @@ enum MeetAgentsAPI {
             }
             var config: [String: JSONValue] = ["isBot": .bool(true)]
             if let profile = body["bot_profile"] { config["botProfile"] = profile }
-            if case .object(let full)? = body["config"], let avatar = full["avatar"] { config["avatar"] = avatar }
+            if case .object(let full)? = body["config"] {
+                // Office finds the bots it already made by these two marks; without them a retry makes doubles.
+                for key in ["avatar", "officeTeam", "officeRole"] { if let value = full[key] { config[key] = value } }
+            }
             minimal["config"] = .object(config)
             let response: CreateResponse = try await APIClient.shared.postAsPerson(path: "agents", body: minimal)
             return response.agent.id

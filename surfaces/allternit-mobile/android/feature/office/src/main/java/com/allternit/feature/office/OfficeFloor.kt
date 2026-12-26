@@ -11,7 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +37,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.onSizeChanged
@@ -503,11 +508,27 @@ fun OfficeFloorScreen(store: BotModeStore, backend: ChatBackend, openBot: (Strin
                     onRelease = { webRef[0] = null; it.removeAllViews(); it.destroy() },
                 )
             }
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(20.dp)).background(c.bgSecondary)
-                    .clickable { full = !full; ready = false; link.anchors = emptyList(); link.selectedPodId = null; sheetBot = null }
-                    .padding(horizontal = 14.dp, vertical = 8.dp).testTag("officeViewSwitch"),
-            ) { Text(if (full) "Back to Workspace" else "Open the full facility", color = c.textPrimary) }
+            Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                var menuOpen by remember { mutableStateOf(false) }
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(c.bgSecondary)
+                        .clickable(onClickLabel = "Open menu", role = Role.Button) { menuOpen = true }.testTag("officeMenu"),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(painterResource(DesignR.drawable.ph_dots_three), "Office menu", tint = c.textPrimary, modifier = Modifier.size(22.dp)) }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = c.bgPrimary) {
+                    if (userId != null && kit?.hasCompany == true) DropdownMenuItem(
+                        text = { Text("Your company", color = c.textPrimary) },
+                        leadingIcon = { Icon(painterResource(DesignR.drawable.ph_buildings), null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) },
+                        onClick = { menuOpen = false; kit.openCompany() }, modifier = Modifier.testTag("officeMenuCompany"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (full) "Back to Workspace" else "Open the full facility", color = c.textPrimary) },
+                        leadingIcon = { Icon(painterResource(if (full) DesignR.drawable.ph_house else DesignR.drawable.ph_corners_out), null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) },
+                        onClick = { menuOpen = false; full = !full; ready = false; link.anchors = emptyList(); link.selectedPodId = null; sheetBot = null },
+                        modifier = Modifier.testTag("officeViewSwitch"),
+                    )
+                }
+            }
             if (!ready) {
                 Box(Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(c.bgSecondary).padding(16.dp)) { LibrarySpinner("Opening the office…") }
             }
