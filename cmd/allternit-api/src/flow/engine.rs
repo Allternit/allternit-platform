@@ -9,6 +9,7 @@
 
 use super::errors::{self, FlowError};
 use super::refs::{self, Ctx, Missing};
+use super::replay;
 use super::store::{self, NewRun, Result, RunState, StepRow, StepState, Work};
 use super::types::{
     AppStep, BotStep, CommandStep, Decide, Definition, DraftStep, FailAction, IfStep, IphoneStep,
@@ -456,9 +457,17 @@ impl Engine {
                 );
                 return Ok(());
             }
+            let message = match kind {
+                // Part of it may be done, and the person must know before saying yes again.
+                Kind::Replay(_) => {
+                    let so_far = replay::so_far(tx, run_id, step_id, w.steps[i].tries)?;
+                    format!("You said this didn't all go through. {so_far}")
+                }
+                _ => "You said this didn't go out.".into(),
+            };
             let outcome = Outcome::Failed {
                 code: "step_failed",
-                message: "You said this didn't go out.".into(),
+                message,
                 retryable: false,
             };
             self.apply(tx, w, i, outcome, m)
@@ -768,10 +777,12 @@ impl Engine {
                 keep_yes(row, &mut detail);
                 row.detail = has_yes(row).then_some(detail);
                 row.state = StepState::ResultUnknown;
-                row.error = Some(json!({
-                    "code": "result_unknown",
-                    "message": errors::message("result_unknown"),
-                }));
+                let mut message = errors::message("result_unknown").to_string();
+                if matches!(step.kind, Kind::Replay(_)) {
+                    let so_far = replay::so_far(tx, &w.run.id, &step.id, row.tries)?;
+                    message = format!("{message} {so_far}");
+                }
+                row.error = Some(json!({ "code": "result_unknown", "message": message }));
             }
         }
         Ok(())
@@ -1599,11 +1610,19 @@ fn show(w: &mut Work) {
             let mut needs = told(i);
             if w.steps[i].state == StepState::ResultUnknown {
                 needs["reason"] = json!("result_unknown");
-                needs["message"] = json!(match w.def.steps[i].kind {
-                    Kind::Call(_) => "Did the call go through?",
-                    Kind::Text(_) => "Did the text go out?",
-                    _ => "Did this go through?",
-                });
+                needs["message"] = match w.def.steps[i].kind {
+                    Kind::Call(_) => json!("Did the call go through?"),
+                    Kind::Text(_) => json!("Did the text go out?"),
+                    Kind::Replay(_) => {
+                        let error = w.steps[i].error.as_ref();
+                        let known = error.and_then(|e| e["message"].as_str());
+                        json!(format!(
+                            "{} Did all of it go through?",
+                            known.unwrap_or_default()
+                        ))
+                    }
+                    _ => json!("Did this go through?"),
+                };
             }
             (RunState::NeedsYou, Some(needs), None)
         } else if find(&[StepState::Running]).is_some() {

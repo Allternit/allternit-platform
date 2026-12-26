@@ -465,6 +465,73 @@ async fn a_window_that_goes_quiet_leaves_an_unknown_replay_that_never_starts_aga
     assert_eq!(done["steps"][0]["result"]["confirmed"], true);
 }
 
+/// An approved replay that a window has taken and logged `entries` of: `(index, ok, unsafe)`.
+async fn part_way(b: &Bench, entries: &[(i64, bool, bool)]) -> String {
+    b.teach(true);
+    let run = b.begin(replay()).await;
+    b.approve(&run).await;
+    b.until(&run, "waiting").await;
+    let job = b.jobs(&run).await.remove(0);
+    let (status, answer) = b.window(&job, "claim", json!({ "deviceId": "one" })).await;
+    assert_eq!(status, 200, "{answer}");
+    for (index, ok, is_unsafe) in entries {
+        let action = if *is_unsafe { "Press Order" } else { "Look" };
+        let entry = json!({ "index": index, "action": action, "ok": ok, "unsafe": is_unsafe });
+        let (status, answer) = b.window(&job, "steps", entry).await;
+        assert_eq!(status, 204, "{answer}");
+    }
+    let end = json!({ "ok": false, "receiptHash": "", "error": { "message": "No button" } });
+    let (status, answer) = b.window(&job, "result", end).await;
+    assert_eq!(status, 200, "{answer}");
+    b.engine.tick();
+    run
+}
+
+#[tokio::test]
+async fn a_replay_that_fails_after_an_unsafe_step_says_what_is_done_and_is_not_tried_again() {
+    let b = bench().await;
+    let run = part_way(&b, &[(0, true, false), (1, true, true), (2, false, false)]).await;
+    let failed = b.until(&run, "failed").await;
+    assert_eq!(states(&failed), ["failed"]);
+    assert_eq!(
+        failed["error"]["message"],
+        "No button. Already done: step 2 (Press Order). Another go does all of it again."
+    );
+    // `onFail` says 3 tries.
+    assert_eq!(failed["steps"][0]["tries"], 1);
+    assert!(b.jobs(&run).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_replay_that_broke_off_names_what_is_done_before_and_after_the_person_looked() {
+    let b = bench().await;
+    // The step that broke off isn't the last thing the window said.
+    let log = [
+        (1, true, true),
+        (1, true, true),
+        (2, false, true),
+        (3, false, false),
+    ];
+    let run = part_way(&b, &log).await;
+    let asks = b.until(&run, "needs_you").await;
+    assert_eq!(states(&asks), ["result_unknown"], "{asks}");
+    let known = "Already done: step 2 (Press Order), 2 times. May be done: step 3 (Press Order). \
+                 Another go does all of it again.";
+    for said in [
+        &asks["needsYou"]["message"],
+        &asks["steps"][0]["error"]["message"],
+    ] {
+        assert!(said.as_str().unwrap().contains(known), "{said}");
+    }
+    let path = format!("/automation/runs/{run}/steps/do/resolve-unknown");
+    let (status, answer) = b.as_me("POST", &path, json!({ "wentOut": false })).await;
+    assert_eq!(status, 200, "{answer}");
+    let failed = b.until(&run, "failed").await;
+    let said = failed["error"]["message"].as_str().unwrap();
+    assert!(said.contains(known), "{said}");
+    assert!(b.jobs(&run).await.is_empty());
+}
+
 #[tokio::test]
 async fn a_replay_that_ran_out_of_time_is_not_tried_again() {
     let b = bench().await;

@@ -11,6 +11,9 @@
 //! one time and with the exact inputs. Its effect row is what keeps it from happening twice:
 //! [`claim`] moves it to `sending` for a window, `effects::send` does for a phone. A skill's own
 //! "run unsafe steps without asking" is never looked at.
+//!
+//! A replay that stops part way names the unsafe steps that are done or may be ([`told`]), because
+//! another go begins at the first step. Its log is where that comes from, also for a phone skill.
 
 use super::effects;
 use super::engine::{Covered, Item, Job, Outcome};
@@ -39,6 +42,8 @@ const LOG_MAX: usize = 2000;
 const ENTRY_MAX: usize = 8 * 1024;
 const VARS_MAX: usize = 256 * 1024;
 const MESSAGE_MAX: usize = 500;
+const NAME_MAX: usize = 80;
+const NAMES_MAX: usize = 50;
 
 /// Done: `{vars, log, receiptHash}`.
 pub async fn run(state: &Arc<AppState>, job: &Job, step: &ReplayStep) -> Result<Outcome> {
@@ -386,8 +391,122 @@ fn result(found: &Row) -> Value {
 fn why(found: &Row) -> String {
     let error = found.error.as_ref();
     let said = error.and_then(|e| e["message"].as_str().or(e.as_str()));
+    stopped(said, &found.log)
+}
+
+// ─── What is done already ──────────────────────────────────────────────────
+
+/// Why a replay stopped, and what it had done by then.
+fn stopped(said: Option<&str>, log: &[Value]) -> String {
+    let said = said.map(str::trim).filter(|s| !s.is_empty());
     let said = said.unwrap_or("The replay stopped before its end.");
-    said.chars().take(MESSAGE_MAX).collect()
+    let mut message: String = said.chars().take(MESSAGE_MAX).collect();
+    if let Some(told) = told(log, false) {
+        if !message.ends_with(['.', '!', '?']) {
+            message.push('.');
+        }
+        message = format!("{message} {told}");
+    }
+    message
+}
+
+/// An unsafe step that began and wasn't seen to end well.
+fn half_done(entry: &Value) -> bool {
+    entry["unsafe"] == true && entry["ok"] != true
+}
+
+/// The unsafe steps that are done or may be. `cut_off`: nobody can say what came after the last
+/// entry. `None`: there is nothing that another go would do twice.
+fn told(log: &[Value], cut_off: bool) -> Option<String> {
+    let done = names(log.iter().filter(|e| e["unsafe"] == true && !half_done(e)));
+    let maybe = names(log.iter().filter(|e| half_done(e)));
+    let mut told = Vec::new();
+    if let Some(done) = &done {
+        told.push(format!("Already done: {done}."));
+    }
+    match &maybe {
+        Some(maybe) => told.push(format!("May be done: {maybe}.")),
+        None if cut_off && done.is_some() => told.push("What came next may be done too.".into()),
+        None if cut_off => told.push("Part of it may be done.".into()),
+        None => {}
+    }
+    if told.is_empty() {
+        return None;
+    }
+    told.push("Another go does all of it again.".into());
+    Some(told.join(" "))
+}
+
+/// "step 2 (Press Order), 3 times; step 5 (Pay)".
+fn names<'a>(entries: impl Iterator<Item = &'a Value>) -> Option<String> {
+    let mut all: Vec<(String, usize)> = Vec::new();
+    for entry in entries {
+        let what = entry["action"].as_str().unwrap_or_default();
+        let what = what.split_whitespace().collect::<Vec<_>>().join(" ");
+        let what: String = what.chars().take(NAME_MAX).collect();
+        let name = match entry["index"].as_i64() {
+            Some(at) => format!("step {} ({what})", at + 1),
+            None => what,
+        };
+        match all.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, times)) => *times += 1,
+            None => all.push((name, 1)),
+        }
+    }
+    let more = all.len().saturating_sub(NAMES_MAX);
+    let mut list: Vec<String> = all
+        .into_iter()
+        .take(NAMES_MAX)
+        .map(|(name, times)| match times {
+            1 => name,
+            n => format!("{name}, {n} times"),
+        })
+        .collect();
+    if more > 0 {
+        list.push(format!("and {more} more"));
+    }
+    (!list.is_empty()).then(|| list.join("; "))
+}
+
+/// The same for a try that nobody knows the end of.
+pub(super) fn so_far(
+    conn: &Connection,
+    run_id: &str,
+    step_id: &str,
+    attempt: i64,
+) -> Result<String> {
+    let log: Option<String> = conn
+        .query_row(
+            "SELECT log FROM flow_replay_jobs WHERE id = ?1",
+            [job_id(run_id, step_id, attempt)],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let log: Vec<Value> = log
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    Ok(told(&log, true).unwrap_or_default())
+}
+
+/// Keep what a phone skill did before it stopped, where a window's log is kept too.
+fn keep(db: &DbHandle, job: &Job, action: &Value, state: &str, log: &[Value]) -> Result<()> {
+    db.connect()?.execute(
+        "INSERT OR REPLACE INTO flow_replay_jobs
+             (id, owner, run_id, step_id, skill_id, inputs, state, log, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![
+            job_id(&job.run_id, &job.step_id, job.attempt),
+            job.owner,
+            job.run_id,
+            job.step_id,
+            action["tool"].as_str(),
+            action["args"]["inputs"].to_string(),
+            state,
+            json!(log).to_string(),
+            store::stamp(Utc::now())
+        ],
+    )?;
+    Ok(())
 }
 
 /// Carry a job's end over to the effect it was approved as. Fine to do twice.
@@ -510,8 +629,7 @@ pub async fn report(
                 return Err(FlowError::new("usage"));
             }
             // It broke off in a step that must not happen twice: it may have happened.
-            let last = found.log.last();
-            let open = last.is_some_and(|e| e["unsafe"] == true && e["ok"] != true);
+            let open = found.log.iter().any(half_done);
             found.state = match (result["ok"] == true, open) {
                 (true, _) => "done",
                 (false, true) => "lost",
@@ -630,7 +748,18 @@ pub async fn act(state: &Arc<AppState>, job: &Job, approved: &Value) -> Sent {
     match report {
         Ok(report) => {
             phone_runs::record_run_completed(&state.db, &report, "skill");
-            ended(&step, &steps, &report)
+            let (end, log) = ended(&step, &steps, &report);
+            let state_now = match &end {
+                Sent::Unknown => Some("lost"),
+                Sent::Failed { .. } => Some("failed"),
+                _ => None,
+            };
+            if let Some(state_now) = state_now.filter(|_| !steps.is_empty()) {
+                if let Err(e) = keep(&state.db, job, approved, state_now, &log) {
+                    tracing::warn!(code = e.code, "could not keep what a phone skill had done");
+                }
+            }
+            end
         }
         // It could not begin.
         Err(why) => broke(&why),
@@ -644,38 +773,116 @@ fn broke(why: &str) -> Sent {
     }
 }
 
-fn ended(step: &ReplayStep, unsafe_ones: &[(u32, String)], report: &Value) -> Sent {
-    let done = report["steps"].as_array().cloned().unwrap_or_default();
+/// How the phone's part ended, with its log. An entry that is not `ok` was begun.
+fn ended(step: &ReplayStep, unsafe_ones: &[(u32, String)], report: &Value) -> (Sent, Vec<Value>) {
     let is_unsafe = |s: &Value| {
         let at = s["index"].as_u64().map(|i| i + 1);
         unsafe_ones.iter().any(|(n, _)| Some(u64::from(*n)) == at)
     };
-    let status = report["status"].as_str().unwrap_or_default();
-    if status != "succeeded" {
-        if status == "phone_locked" && done.len() <= 1 {
-            return Sent::NotStarted {
-                reason: "phone_offline",
-            };
-        }
-        // Stopped before it touched anything in its last step, or in the middle of it.
-        let before = matches!(status, "denied" | "approval_timeout" | "phone_locked");
-        if !before && done.last().is_some_and(is_unsafe) {
-            return Sent::Unknown;
-        }
-        return broke(report["error"].as_str().unwrap_or("The replay stopped."));
-    }
-    let log: Vec<Value> = done
-        .iter()
+    let mut log: Vec<Value> = report["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .map(|s| {
             json!({ "index": s["index"], "action": s["label"], "ok": s["ok"],
                     "unsafe": is_unsafe(s) })
         })
         .collect();
+    let status = report["status"].as_str().unwrap_or_default();
+    if status != "succeeded" {
+        if status == "phone_locked" && log.len() <= 1 {
+            let reason = "phone_offline";
+            return (Sent::NotStarted { reason }, log);
+        }
+        // Stopped before it touched anything in its last step, or in the middle of it.
+        let before = matches!(status, "denied" | "approval_timeout" | "phone_locked");
+        if before && log.last().is_some_and(|e| e["ok"] != true) {
+            log.pop();
+        }
+        if log.iter().any(half_done) {
+            return (Sent::Unknown, log);
+        }
+        let end = Sent::Failed {
+            code: "step_failed",
+            message: stopped(report["error"].as_str(), &log),
+        };
+        return (end, log);
+    }
     let receipt = json!({ "skillId": step.skill_id, "inputs": step.inputs, "log": log });
-    Sent::Sent {
+    let end = Sent::Sent {
         external_ref: report["run_id"].as_str().map(str::to_string),
         result: json!({
             "vars": {}, "log": log, "receiptHash": canon::sha256(&canon::canonical(&receipt)),
         }),
+    };
+    (end, log)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A phone skill of which steps 2 and 4 must not happen twice, stopped with `status` after
+    /// `steps`: each one its number and whether it ended well.
+    fn phone(status: &str, steps: &[(u32, bool)]) -> (Sent, String) {
+        let skill = ReplayStep {
+            source: "phone_skill".into(),
+            skill_id: "pay".into(),
+            inputs: None,
+        };
+        let labels = ["Open", "Order", "Look", "Send"];
+        let steps: Vec<Value> = steps
+            .iter()
+            .map(|(n, ok)| json!({ "index": n - 1, "label": labels[*n as usize - 1], "ok": ok }))
+            .collect();
+        let report = json!({ "status": status, "steps": steps, "error": "It got stuck" });
+        let guarded = [(2u32, "submit".to_string()), (4, "send".to_string())];
+        let (end, log) = ended(&skill, &guarded, &report);
+        (end, told(&log, true).unwrap())
+    }
+
+    fn message(end: Sent) -> String {
+        match end {
+            Sent::Failed { message, .. } => message,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failure_after_an_unsafe_step_says_that_it_is_done() {
+        let (end, _) = phone("failed", &[(1, true), (2, true), (3, false)]);
+        assert_eq!(
+            message(end),
+            "It got stuck. Already done: step 2 (Order). Another go does all of it again."
+        );
+        // Stopped between two steps, or before the next unsafe one was touched.
+        for (status, last) in [("cancelled", (3, true)), ("denied", (4, false))] {
+            let (end, _) = phone(status, &[(1, true), (2, true), last]);
+            let message = message(end);
+            assert!(
+                message.contains("Already done: step 2 (Order)."),
+                "{message}"
+            );
+            assert!(!message.contains("step 4"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_failure_before_any_unsafe_step_is_only_a_failure() {
+        let (end, _) = phone("failed", &[(1, false)]);
+        assert_eq!(message(end), "It got stuck");
+        let (end, _) = phone("denied", &[(1, true), (2, false)]);
+        assert_eq!(message(end), "It got stuck");
+    }
+
+    #[test]
+    fn an_unsafe_step_that_broke_off_is_unknown_and_named() {
+        let (end, so_far) = phone("failed", &[(1, true), (2, true), (3, true), (4, false)]);
+        assert_eq!(end, Sent::Unknown);
+        assert_eq!(
+            so_far,
+            "Already done: step 2 (Order). May be done: step 4 (Send). \
+             Another go does all of it again."
+        );
     }
 }
