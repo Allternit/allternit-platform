@@ -206,6 +206,17 @@ describe("tool.artifact_*", () => {
     expect(result.output).toContain("base_version 3")
   })
 
+  test("author_bot comes from the running bot, never from the model", async () => {
+    process.env.GIZZI_ARTIFACTS_OFFLINE = "1"
+    const create = await ArtifactCreateTool.init()
+    const input = { kind: "doc" as const, title: "Brief", body: "{}", meta: { author_bot: { id: "x", name: "Someone else" } } }
+    const plain = await create.execute(input, ctxWith())
+    expect((plain.metadata.artifact as Artifacts.Payload).meta).toEqual({})
+    const asBot = await create.execute(input, ctxWith([{ info: { role: "user", bot: { id: "bot-mia", name: "Mia" } } }]))
+    expect((asBot.metadata.artifact as Artifacts.Payload).meta).toEqual({ author_bot: { id: "bot-mia", name: "Mia" } })
+    BotTurn.reset()
+  })
+
   test("update: 409 stale_version tells the model to read, merge and retry", async () => {
     process.env.ALLTERNIT_API_KEY = "alt_key"
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () =>

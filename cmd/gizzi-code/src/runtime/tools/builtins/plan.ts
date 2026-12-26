@@ -9,6 +9,7 @@ import { Identifier } from "@/shared/id/id"
 import { Provider } from "@/runtime/providers/provider"
 import { Instance } from "@/runtime/context/project/instance"
 import { Artifacts } from "@/runtime/integrations/artifacts"
+import { authorBot } from "@/runtime/tools/builtins/artifact"
 import { Todo } from "@/runtime/session/todo"
 import { Pairing } from "@/runtime/services/pairing/pairing"
 import { Log } from "@/shared/util/log"
@@ -161,6 +162,7 @@ export const PlanExitTool = Tool.define("plan_exit", {
             sessionID: ctx.sessionID,
             title,
             body,
+            authorBot: await authorBot(ctx),
             origin: {
               session_title: session.title,
               ...(Instance.project.name ? { project_title: Instance.project.name } : {}),
