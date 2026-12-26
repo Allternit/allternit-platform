@@ -1095,7 +1095,8 @@ async fn main() {
 
     let v1_routes = provider_router()
         .merge(allternit_api::connections_routes::connections_router())
-        .merge(inbox_router())
+        // Don't send, in Needs you, stops an automation run through its engine.
+        .merge(inbox_router().layer(axum::Extension(flow_engine.clone())))
         .merge(allternit_api::bots_pause::router())
         .merge(allternit_api::messages_mac::router())
         // Mac device write holds (`/api/v1/device-mac/holds*`, CONTRACT-device-mac §8).

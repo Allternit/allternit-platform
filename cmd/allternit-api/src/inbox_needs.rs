@@ -420,6 +420,9 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         out.push(it);
     }
 
+    // Automation tasks: a no is given here, a yes only on their own review screen.
+    out.extend(crate::flow::needs::collect(conn, user_id)?);
+
     // Held outbound email.
     let mut st = conn.prepare(
         "SELECT o.id, o.agent_id, o.thread_id, o.to_address, o.subject, o.snippet, o.created_at, COALESCE(a.name, ''), o.idempotency_key
@@ -946,6 +949,7 @@ async fn approve(
     credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     Path(id): Path<String>,
     headers: axum::http::HeaderMap,
+    found: axum::http::Extensions,
     b: Option<Json<ActBody>>,
 ) -> Response {
     if id.starts_with(KERNEL_ID_PREFIX) {
@@ -969,6 +973,9 @@ async fn approve(
         if it["contentHash"].as_str() != Some(h) {
             return (StatusCode::CONFLICT, Json(json!({ "error": "changed", "code": "CHANGED", "id": id, "contentHash": it["contentHash"] }))).into_response();
         }
+    }
+    if it["subkind"] == crate::flow::needs::SUBKIND {
+        return crate::flow::needs::answer(&state, &found, &headers, &user, &it, approve).await;
     }
     // "Grant messages access": widened only on the iPhone (D4). Deny closes it from anywhere.
     if it["kind"] == MESSAGES_ACCESS_KIND {
