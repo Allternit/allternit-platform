@@ -3778,8 +3778,8 @@
         "allternit-ai/src/views/office/OfficeView.tsx",
         "allternit-ai/src/lib/account-projects.ts",
         "allternit-ai/src/lib/bots/startBotGroupChat.ts",
-    "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
-    "allternit/cmd/allternit-api/src/account_sync.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
+        "allternit/cmd/allternit-api/src/account_sync.rs",
         "allternit/surfaces/docs/guides/office-company.mdx"
       ],
       "decisions": [
