@@ -3,7 +3,7 @@
  * CLI commands and the tests share them. `--json` never goes through here:
  * that path prints the engine's document unchanged.
  */
-import type { Board, Delivery, FactoryAgent, NodeCard } from "@/cli/factory/types"
+import type { Board, Delivery, FactoryAgent, NodeCard, OrderedBy, PrRef } from "@/cli/factory/types"
 
 const ESC = "\x1b["
 export const C = {
@@ -122,10 +122,39 @@ export function renderAgents(agents: FactoryAgent[], opts: RenderOptions = {}): 
   return table(["BOT", "BINDING", "STATE", "NODE", "PROOF"], rows, color)
 }
 
+const VIA_NAMES: Record<string, string> = {
+  chat: "from chat",
+  routine: "by a routine",
+  mention: "from a mention",
+  coordinator: "through the Coordinator",
+  phone: "by phone",
+  outside_app: "from an outside app",
+  terminal: "from a terminal",
+}
+
+/** A person or bot by name, never by id. Anything unproven reads "Not recorded". */
+export function orderText(order: OrderedBy | null | undefined): string {
+  if (order?.kind !== "person" && order?.kind !== "bot") return "Not recorded"
+  const who = order.name || (order.kind === "bot" ? "a bot" : "a person")
+  const via = order.via ? VIA_NAMES[order.via] : undefined
+  return via ? `${who}, ${via}` : who
+}
+
+/** The newest pull request, with its link; nothing when none is on record. */
+export function prText(prs: PrRef[] | undefined): string {
+  const pr = prs?.[prs.length - 1]
+  if (!pr) return ""
+  const checks = pr.checks && pr.checks !== "none" ? `, checks ${pr.checks}` : ""
+  const more = prs!.length > 1 ? ` (+${prs!.length - 1} more)` : ""
+  return `PR #${pr.number} ${pr.state}${checks}${more}  ${pr.url}`
+}
+
 function nodeLine(n: NodeCard, color: boolean) {
   const status = paint(color, C[stateColor(n.status)], n.status)
   const who = n.assignee ? `  ${n.assignee}` : ""
-  return `  ${n.nodeId}  ${n.title}  ${status}  ${proofText(n.proof)}${paint(color, C.dim, who)}`
+  const pr = prText(n.prs)
+  const facts = `      Order: ${orderText(n.orderedBy)}${pr ? `\n      ${pr}` : ""}`
+  return `  ${n.nodeId}  ${n.title}  ${status}  ${proofText(n.proof)}${paint(color, C.dim, who)}\n${paint(color, C.dim, facts)}`
 }
 
 export function renderBoard(board: Board, opts: RenderOptions = {}): string {
@@ -162,6 +191,20 @@ function isDelivery(v: any): v is Delivery {
 
 function isBoard(v: any): v is Board {
   return v && typeof v === "object" && v.campaign && v.summary && Array.isArray(v.waves)
+}
+
+function isNodeCard(v: any): v is NodeCard {
+  return !!v && typeof v === "object" && !!v.dagId && !!v.nodeId && typeof v.title === "string" && typeof v.status === "string"
+}
+
+/** A run or its flow: `{ dagId, title?, orderedBy?, nodes: NodeCard[] }`. */
+function renderJob(job: { dagId: string; title?: string; orderedBy?: OrderedBy; nodes: NodeCard[] }, color: boolean): string {
+  const order = job.orderedBy ?? job.nodes[0]!.orderedBy
+  return [
+    paint(color, C.bold, job.title ? `${job.title}  ${job.dagId}` : job.dagId),
+    paint(color, C.dim, `Order: ${orderText(order)}`),
+    ...job.nodes.map((n) => nodeLine(n, color)),
+  ].join("\n")
 }
 
 function scalar(v: unknown): string {
@@ -205,6 +248,8 @@ export function renderDocument(doc: unknown, opts: RenderOptions = {}): string {
   const obj = doc as Record<string, unknown>
   if (Array.isArray(obj.agents) && Object.keys(obj).length <= 2) return renderAgents(obj.agents as FactoryAgent[], opts)
   if (isBoard(obj)) return renderBoard(obj, opts)
+  if (typeof obj.dagId === "string" && Array.isArray(obj.nodes) && obj.nodes.length && obj.nodes.every(isNodeCard))
+    return renderJob(obj as any, color)
   if (isDelivery(obj)) return renderDelivery(obj, opts)
   if (Array.isArray(obj.deliveries)) return (obj.deliveries as Delivery[]).map((d) => renderDelivery(d, opts)).join("\n") || "(none)"
   const keys = Object.keys(obj)
