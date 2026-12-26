@@ -92,17 +92,29 @@ struct BotStatusIntent: AppIntent {
 }
 
 struct LastRoutineResultIntent: AppIntent {
-    static let title: LocalizedStringResource = "Get last routine result"
+    static let title: LocalizedStringResource = "Get last task or routine result"
     static let description = IntentDescription(
-        "Tells you how the most recent routine run ended. Works while your computer is asleep.",
+        "Tells you how a task, workflow or routine last ended. Pick none for your most recent routine. Workflows and that routine answer while your computer is asleep.",
         categoryName: "Status")
+
+    @Parameter(title: "Task or workflow")
+    var task: TaskEntity?
 
     @Parameter(title: "Routine")
     var routine: RoutineEntity?
 
-    static var parameterSummary: some ParameterSummary { Summary("Get the last result of \(\.$routine)") }
+    static var parameterSummary: some ParameterSummary {
+        Summary("Get the last result of \(\.$task)") {
+            \.$routine
+        }
+    }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        if let taskId = task?.id, let name = task?.name {
+            let run = try await TaskIntentRun.run(needsComputer: false) { svc in try await svc.lastTaskRun(id: taskId, name: name) }
+            let said = TaskWording.last(run, name: name)
+            return .result(value: said, dialog: IntentSpeech.dialog(said))
+        }
         let id = routine?.id
         let r = try await IntentGate.run(needsComputer: false) { svc in try await svc.lastRoutineResult(routineId: id) }
         let text = "\(r.title): \(r.status), \(StatusFormat.age(of: r.at))."
