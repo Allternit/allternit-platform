@@ -192,7 +192,7 @@ object PushNotifications {
         return when (category) {
             // Deny and Stop are safe to run from the lock screen (no auth); Continue follows the phone's lock rule.
             ACI_APPROVAL -> listOfNotNull(confirmApprove(), background(ACTION_DENY, "Deny", authRequired = false), foreground(ACTION_OPEN, "Open"))
-            ACI_HUMAN -> listOfNotNull(background(ACTION_CONTINUE, "Continue"), background(ACTION_STOP, "Stop", authRequired = false), foreground(ACTION_OPEN, "Open"))
+            ACI_HUMAN -> listOfNotNull(background(ACTION_CONTINUE, if (data["ask_id"].isNullOrBlank()) "Continue" else "Click when done"), background(ACTION_STOP, "Stop", authRequired = false), foreground(ACTION_OPEN, "Open"))
             ACI_BLOCKED -> listOfNotNull(foreground(ACTION_OPEN, "Open"))
             KERNEL_APPROVAL -> KERNEL_APPROVAL_ACTION_IDS.mapNotNull { foreground(it, "Open") }
             // Control (phone.jsx "Ask and allow"): Decline works locked, Allow needs the phone unlocked.
@@ -230,7 +230,9 @@ object PushNotifications {
         // MCP event approvals: the run call needs the category, connector and subscription; runtime_id is the push's own computer.
         "category", "connector", "subscription_id", "runtime_id",
         // Control requests: Allow / Decline name the handoff on its computer.
-        "handoff_id")
+        "handoff_id",
+        // One-app "needs you": "Click when done" answers this ask.
+        "ask_id")
 
     internal fun openIntent(context: Context, key: String, data: Map<String, String>): PendingIntent? {
         val intent = AllternitPush.tapIntent(context, data) ?: return null

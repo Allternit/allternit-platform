@@ -52,25 +52,32 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private enum class Result { Done, AlreadyHandled, Changed, Offline, SignedOut, Failed, Invalid }
+    private enum class Result { Done, AlreadyHandled, Changed, Offline, SignedOut, Failed, Invalid, NeedsApp }
 
     /** Agent browser buttons (Deny, Continue, Stop) act on the run through the computer's ACI routes. */
     private suspend fun resolveAci(context: Context, action: String, data: Map<String, String>): Result {
         val approvalId = data["approval_id"].orEmpty()
         val runId = data["run_id"].orEmpty()
         val computerId = data["computer_id"] ?: data["computerId"]
+        // "Click when done" on a one-app ask: only a person may answer it, so it carries the person's session.
+        val askId = data["ask_id"]?.takeIf { it.isNotBlank() && action == PushNotifications.ACTION_CONTINUE }
         val (path, body) = when (action) {
             PushNotifications.ACTION_DENY -> if (approvalId.isEmpty()) return Result.Invalid else "/api/aci/handoff/${esc(approvalId)}/deny" to null
-            PushNotifications.ACTION_CONTINUE -> if (computerId.isNullOrEmpty()) return Result.Invalid else "/api/v1/computers/${esc(computerId)}/human-done" to "{}"
+            PushNotifications.ACTION_CONTINUE -> when {
+                computerId.isNullOrEmpty() -> return if (askId != null) Result.NeedsApp else Result.Invalid
+                askId != null -> "/api/v1/computers/${esc(computerId)}/human-window" to buildJsonObject { put("ask_id", askId); put("action", "done") }.toString()
+                else -> "/api/v1/computers/${esc(computerId)}/human-done" to "{}"
+            }
             PushNotifications.ACTION_STOP -> if (runId.isEmpty()) return Result.Invalid else "/api/aci/stop/${esc(runId)}" to "{}"
             else -> return Result.Invalid
         }
-        return AciPushCalls.post(context, path, body, data["runtimeId"] ?: computerId).let {
+        return AciPushCalls.post(context, path, body, data["runtimeId"] ?: computerId, asPerson = askId != null).let {
             when (it) {
                 is RuntimeCall.Ok -> Result.Done
                 is RuntimeCall.Http -> when (it.status) {
                     404, 409 -> Result.AlreadyHandled
-                    401, 403 -> Result.SignedOut
+                    403 -> if (askId != null) Result.NeedsApp else Result.SignedOut
+                    401 -> Result.SignedOut
                     502, 503, 504 -> Result.Offline
                     else -> Result.Failed
                 }
@@ -203,6 +210,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             Result.SignedOut -> PushNotifications.followUp(context, "Open Allternit to sign in, then try again.", title, data)
             Result.Failed -> PushNotifications.followUp(context, "That didn't go through. Open Allternit to try again.", title, data)
             Result.Invalid -> Unit
+            Result.NeedsApp -> PushNotifications.followUp(context, "Open Allternit and click when done there.", title, data)
         }
     }
 

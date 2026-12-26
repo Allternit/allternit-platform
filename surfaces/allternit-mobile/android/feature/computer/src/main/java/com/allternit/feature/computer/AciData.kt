@@ -36,7 +36,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -526,7 +525,7 @@ enum class AciRunStatus {
  * The ACI run protocol on the user's own allternit-api, through the relay (iOS ACIAgentClient):
  * `POST /api/aci/run`, `GET /api/aci/stream/:id` (SSE), `POST /api/aci/stop/:id`, `POST /api/aci/approve/:id`.
  */
-class AciAgentClient(private val backend: ChatBackend) {
+class AciAgentClient(internal val backend: ChatBackend) {
     data class Run(val sessionId: String, val adapterId: String?)
 
     /** 404 `computer_unavailable` from the runs route: the target Mac is offline. */
@@ -766,8 +765,13 @@ sealed interface AciComputerEvent {
         val isCredential: Boolean get() = kind == "credential" && credentialName != null
     }
 
-    data class HumanRequested(override val runId: String?, val reason: String, val secret: Boolean, val kind: String? = null, val steps: List<String> = emptyList()) : AciComputerEvent
-    data class HumanResumed(override val runId: String?) : AciComputerEvent
+    data class HumanRequested(
+        override val runId: String?, val reason: String, val secret: Boolean, val kind: String? = null, val steps: List<String> = emptyList(),
+        /** Set on a one-app ask; without it the card is the plain "needs you". */
+        val askId: String? = null, val app: String? = null, val picture: Boolean = false,
+    ) : AciComputerEvent
+    data class HumanResumed(override val runId: String?, val askId: String? = null) : AciComputerEvent
+    data class HumanWindowChanged(override val runId: String?, val askId: String, val app: String?) : AciComputerEvent
     data class BlockDetected(
         override val runId: String?, val computerId: String?, val domain: String, val kind: String, val rerunTargets: List<AciRerunTarget>,
     ) : AciComputerEvent
@@ -802,10 +806,9 @@ sealed interface AciComputerEvent {
                         actionClass = d.str("action_class"), taskGrantOffered = (d["task_grant_offered"] as? JsonPrimitive)?.booleanOrNull ?: false)
                 }
                 "computer.human_requested" -> HumanRequested(runId, d.str("reason") ?: d.str("message") ?: "", d.str("secret").let { !it.isNullOrEmpty() && it != "false" },
-                    d.str("kind"), (d["steps"] as? JsonArray).orEmpty().mapNotNull { st ->
-                        (st as? JsonPrimitive)?.contentOrNull ?: (st as? JsonObject)?.let { it.str("text") ?: it.str("title") ?: it.str("label") }
-                    })
-                "computer.human_resumed" -> HumanResumed(runId)
+                    d.str("kind"), humanSteps(d), d.str("ask_id")?.takeIf { it.isNotEmpty() }, humanAppName(d), humanPictureFlag(d))
+                "computer.human_resumed" -> HumanResumed(runId, d.str("ask_id"))
+                "computer.human_window_changed" -> HumanWindowChanged(runId, d.str("ask_id") ?: return null, humanAppName(d))
                 "computer.block_detected" -> BlockDetected(runId, d.str("computer_id"), d.str("domain") ?: return null, d.str("kind") ?: "block_page",
                     (d["rerun_targets"] as? JsonArray).orEmpty().mapNotNull { t ->
                         val o = t as? JsonObject ?: return@mapNotNull null
