@@ -8026,6 +8026,36 @@
         "allternit/surfaces/docs/architecture/allternit-os-image.mdx",
         "allternit/surfaces/docs/guides/allternit-os.mdx"
       ]
+    },
+    {
+      "id": "feature:needs-you-one-app",
+      "label": "Needs you, one app",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "When an agent asks a person to do a step, the card names the app. On that Mac it can bring only that app's window to the screen and send it back; phones and other machines see a picture of it and can tap and type. Asks queue per computer.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/computer_*",
+        "allternit/cmd/allternit-api/src/live_run.rs",
+        "allternit/domains/computer-use/driver",
+        "allternit/domains/computer-use/core",
+        "allternit/cmd/allternit-cloud-api",
+        "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset",
+        "allternit-ai/src/components/computers",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-26",
+          "note": "Eoj picked option B: the card asks first, then Bring moves only that app here; Click when done sends it back and resumes the agent. Only the Mac itself can bring. Unanswered asks send the app back."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/tools/computer-toolset.mdx",
+        "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset/needs-you.ts",
+        "allternit/domains/computer-use/driver/allternit_driver/human_window.py"
+      ]
     }
   ],
   "journeys": [

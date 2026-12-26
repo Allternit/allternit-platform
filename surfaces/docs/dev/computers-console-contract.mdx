@@ -273,7 +273,7 @@ When a browser run needs the person, allternit-api forwards one of three pushes 
 | Kind | Data | Title and body | APNs category and actions |
 |---|---|---|---|
 | `aci_approval` | `run_id`, `computer_id`, `approval_id`, `approval_kind` (`action` or `credential`), `credential?` (`name`, `domain`), `message` | `BOT needs your OK`; `Fill your NAME login on DOMAIN?` or the action message | `ACI_APPROVAL`: `APPROVE` (needs device auth), `DENY` (destructive, no auth) |
-| `aci_human` | `run_id`, `computer_id`, `reason`, `secret` | `BOT needs you`; the reason | `ACI_HUMAN`: `CONTINUE`, `STOP` |
+| `aci_human` | `run_id`, `computer_id`, `reason`, `secret`, `ask_id?`, `app_name?` | `BOT needs you`; the reason | `ACI_HUMAN`: `CONTINUE`, `STOP` |
 | `aci_blocked` | `run_id`, `computer_id`, `domain`, `block_kind` (`login`, `two_factor`, `captcha`, `block_page`, `rate_limited`), `rerun_targets` (computer ids) | `DOMAIN blocked BOT`; `Open to continue, stop or run it on your Mac` | `ACI_BLOCKED`: `OPEN` |
 
 Every push also carries `kind`, `category`, `actions` (`[{id, auth, destructive}]`), `event: "aci.attention"` and `level: "needs_you"`. Web Push and FCM read the action ids from `actions`. The contract is in `cmd/allternit-cloud-api/openapi/device-tokens.yaml`.

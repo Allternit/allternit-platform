@@ -102,6 +102,8 @@ By default the runner boots a private stack on this Mac: allternit-api from a lo
 The suite drives the real screen, keyboard and mouse. Don't use the Mac during a run, and don't run two suites, or a suite and another computer-use agent, on one Mac at the same time. They take the same input and the same Cua daemon.
 </Warning>
 
+The suite has no person to answer, so it does not measure the [human hand-off](/tools/computer-toolset#human-hand-off) card. Runs that read pages through the browser gateway get its [quiet wait before a read](/tools/computer-toolset#reading-a-page-right-after-an-action); set `ACU_SETTLE=off` on the gateway to compare without it.
+
 ## Read the report
 
 Each run writes `results/<run-id>/` (gitignored):
