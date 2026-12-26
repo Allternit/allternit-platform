@@ -47,11 +47,24 @@ final class CompanyStore: ObservableObject {
     /// Teams whose bots are being made now.
     @Published private(set) var making: Set<String> = []
     @Published private(set) var reading = false
+    /// What the computer holds the bots to, as it last said. Nil until it answered.
+    @Published private(set) var caps: CompanyCapsAPI.Book?
+    /// Why the computer could not be asked.
+    @Published private(set) var capsTrouble: CompanyCapsAPI.Trouble?
+    /// Why one bot's rule was not saved there.
+    @Published private(set) var capTroubles: [String: CompanyCapsAPI.Trouble] = [:]
+    /// Bots whose rule is on its way to the computer.
+    @Published private(set) var capSaving: Set<String> = []
 
     let catalog = CompanyCatalog.shared
     private let account: CompanyAccount
     private let cache: CompanyCache
     private let model: CompanyModel
+    private let capsAPI: CompanyCapsAPI
+    private var capsPlace: String?
+    /// What the person changed on each bot's seats, not yet on the computer.
+    private var capEdits: [String: (edits: CompanyCap.Edits, seat: String?)] = [:]
+    private var capTasks: [String: Task<Void, Never>] = [:]
     private let jobs = CompanyJobs()
     private let crewMaker = CompanyCrewMaker()
     private var scope: CompanyScope?
@@ -63,10 +76,12 @@ final class CompanyStore: ObservableObject {
     private var epoch = 0
     private var opened = false
 
-    init(account: CompanyAccount = CompanyAccount(), cache: CompanyCache = CompanyCache(), model: CompanyModel = CompanyModel()) {
+    init(account: CompanyAccount = CompanyAccount(), cache: CompanyCache = CompanyCache(), model: CompanyModel = CompanyModel(),
+         capsAPI: CompanyCapsAPI = CompanyCapsAPI()) {
         self.account = account
         self.cache = cache
         self.model = model
+        self.capsAPI = capsAPI
     }
 
     // MARK: Open
@@ -81,6 +96,7 @@ final class CompanyStore: ObservableObject {
         guard let scope = Self.currentScope() else { return }
         opened = true
         await open(scope, you: AuthManager.shared.displayName)
+        await checkCaps()
     }
 
     /// After an account switch: opens the new account's company when its pages were in use.
@@ -119,7 +135,7 @@ final class CompanyStore: ObservableObject {
             if let mine = kept, mine.dirty, mine.rev == theirs.rev { await push(); return }
             guard kept?.rev != theirs.rev || kept?.id != theirs.id else { return }
             if kept?.dirty == true { trouble = .account(.changed) }
-            show(theirs)
+            showTheirs(theirs)
         } catch is CancellationError {
         } catch {
             guard started == epoch else { return }
@@ -161,6 +177,9 @@ final class CompanyStore: ObservableObject {
         (scope, kept, trouble, problem) = (nil, nil, nil, nil)
         (building, making, reading) = ([], [], false)
         jobs.stopWatching()
+        for task in capTasks.values { task.cancel() }
+        (caps, capsTrouble, capsPlace) = (nil, nil, nil)
+        (capTroubles, capSaving, capEdits, capTasks) = ([:], [], [:], [:])
         if clearDisk { cache.clear() }
     }
 
@@ -189,6 +208,13 @@ final class CompanyStore: ObservableObject {
     private func show(_ next: CompanyKept) {
         kept = next
         if let scope { cache.write(next, scope: scope) }
+    }
+
+    /// Another device's version. Its rules may tighten a bot here, but only this
+    /// person's own change may loosen one, so what was on its way loses that.
+    private func showTheirs(_ theirs: CompanyKept) {
+        for bot in capEdits.keys { capEdits[bot]?.edits = [] }
+        show(theirs)
     }
 
     /// One change to the record: kept here now, saved to the account a moment later.
@@ -242,7 +268,7 @@ final class CompanyStore: ObservableObject {
         } catch CompanyAccount.Trouble.changed {
             let theirs = try? await account.load(scope)
             guard started == epoch else { return }
-            if let theirs { show(theirs) }
+            if let theirs { showTheirs(theirs) }
             trouble = .account(theirs == nil ? .failed : .changed)
         } catch {
             guard started == epoch else { return }
@@ -337,19 +363,173 @@ final class CompanyStore: ObservableObject {
     }
     func fill(_ seat: String, bot: AgentRecord) {
         editSeat(seat) {
-            $0["holder"] = .make([("kind", .string("bot")), ("look", .string("host")), ("name", .string(bot.botDisplayName)), ("job", .string(bot.botTagline))])
+            $0["holder"] = .make([("kind", .string("bot")), ("look", .string("host")), ("name", .string(bot.botDisplayName)), ("job", .string(bot.botTagline)), ("botId", .string(bot.id))])
         }
+        syncCap(bot.id, seat: seat, edits: [])
+    }
+    /// Ties a seat from before seats kept their bot to the real one.
+    func link(_ seat: String, to bot: AgentRecord) {
+        editSeat(seat) { $0["holder"]?["botId"] = .string(bot.id) }
+        syncCap(bot.id, seat: seat, edits: [])
+    }
+    /// The one bot in the account with this seat's name, when the seat has no bot of its own yet.
+    func bot(named holder: CompanySeat.Holder?) -> AgentRecord? {
+        guard let holder, holder.isBot, holder.botId == nil else { return nil }
+        let found = BotModeStore.shared.bots.filter { $0.botDisplayName == holder.name }
+        return found.count == 1 ? found[0] : nil
     }
     func empty(_ seat: String) { editSeat(seat) { $0["holder"] = .null } }
     func setTitle(_ seat: String, _ title: String) { editSeat(seat) { $0["title"] = .string(CompanyChart.findTitle(title)?.n ?? title) } }
     func setBoss(_ seat: String, _ boss: String?) { editSeat(seat) { $0["boss"] = boss.map(CompanyJSON.string) ?? .null } }
     func setRule(_ seat: String, _ rule: CompanySeat.Rule) {
-        editSeat(seat) {
-            $0["yes"] = .string(rule.rawValue)
-            if $0["limit"]?.double == nil { $0["limit"] = .int(200) }
+        editSeat(seat) { $0["yes"] = .string(rule.rawValue) }
+        syncCap(ofSeat: seat, edits: .mode)
+    }
+    func setLimit(_ seat: String, _ limit: Double) {
+        editSeat(seat) { $0["limit"] = .double(max(0, limit)) }
+        syncCap(ofSeat: seat, edits: .item)
+    }
+    /// Nil: no daily amount.
+    func setLimitDay(_ seat: String, _ limit: Double?) {
+        editSeat(seat) { $0["limitDay"] = limit.map { .double(max(0, $0)) } }
+        syncCap(ofSeat: seat, edits: .day)
+    }
+
+    // MARK: Caps on the computer
+
+    enum CapState: Equatable {
+        /// The seat has no real bot, so there is nobody to hold to the rule.
+        case unlinked
+        case checking, saving
+        /// The computer confirmed exactly this.
+        case applied(CompanyCapsAPI.Row?)
+        /// The computer has a tighter one, and keeps it until the person loosens it.
+        case tighter(CompanyCap)
+        /// The computer does not hold the bot to this yet.
+        case missing
+        case trouble(CompanyCapsAPI.Trouble)
+    }
+
+    /// A bot in several seats is held to the tightest of them.
+    func wantedCap(_ bot: String) -> CompanyCap {
+        seats.filter { $0.holder?.isBot == true && $0.holder?.botId == bot }.map(CompanyCap.init).reduce(.open, CompanyCap.tighter)
+    }
+
+    func capState(_ bot: String?) -> CapState {
+        guard let bot else { return .unlinked }
+        if capSaving.contains(bot) { return .saving }
+        let row = caps?.rows[bot], known = row?.cap ?? .open, wanted = wantedCap(bot)
+        if caps != nil, known == wanted { return .applied(row) }
+        if let trouble = capTroubles[bot] ?? capsTrouble { return .trouble(trouble) }
+        guard caps != nil else { return .checking }
+        return wanted.isLooser(than: known) && !known.isLooser(than: wanted) ? .tighter(known) : .missing
+    }
+
+    /// Caps for bots without a seat here: they left it, or another bot made them. They stay until a person lifts them.
+    var leftoverCaps: [(bot: String, cap: CompanyCap)] {
+        let seated = Set(seats.compactMap { $0.holder?.botId })
+        return (caps?.rows ?? [:]).filter { !seated.contains($0.key) && ($0.value.org.isEmpty || $0.value.org == scope?.org) && $0.value.cap != .open }
+            .map { ($0.key, $0.value.cap) }.sorted { $0.bot < $1.bot }
+    }
+
+    /// Asks the computer what it has. Opening the pages only reads: a rule the
+    /// person lifted elsewhere stays lifted until they turn it on again.
+    func checkCaps() async {
+        guard scope != nil, kept != nil, capSaving.isEmpty else { return }
+        await loadCaps()
+        guard caps != nil, capSaving.isEmpty else { return }
+        (capTroubles, capEdits) = ([:], [:])
+    }
+
+    private func loadCaps() async {
+        let started = epoch, place = await capsAPI.place()
+        do {
+            let book = try await capsAPI.load()
+            guard started == epoch else { return }
+            (caps, capsPlace, capsTrouble) = (book, place, nil)
+        } catch is CancellationError {
+        } catch {
+            guard started == epoch else { return }
+            // What it said before is not confirmed any more.
+            (caps, capsTrouble) = (nil, error as? CompanyCapsAPI.Trouble ?? .failed)
         }
     }
-    func setLimit(_ seat: String, _ limit: Int) { editSeat(seat) { $0["limit"] = .int(max(0, limit)) } }
+
+    private func syncCap(ofSeat id: String, edits: CompanyCap.Edits) {
+        guard let holder = seats.first(where: { $0.id == id })?.holder, holder.isBot else { return }
+        if let bot = holder.botId { syncCap(bot, seat: id, edits: edits) } else if let bot = bot(named: holder) { link(id, to: bot) }
+    }
+
+    /// The person's own press: the computer gets the seats' rule, also when that is looser.
+    func useSeatRule(_ bot: String) {
+        capTroubles[bot] = nil
+        syncCap(bot, seat: nil, edits: .all)
+    }
+
+    /// Tries what did not go through again.
+    func retryCap(_ bot: String) {
+        guard caps == nil, capEdits[bot] == nil else { return syncCap(bot, seat: nil, edits: []) }
+        capsTrouble = nil
+        Task { await checkCaps() }
+    }
+
+    /// Sends one bot's rule a moment after the last change.
+    private func syncCap(_ bot: String, seat: String?, edits: CompanyCap.Edits) {
+        let before = capEdits[bot]
+        // Someone who could not see the computer's rule can't have meant to loosen it.
+        capEdits[bot] = ((before?.edits ?? []).union(caps == nil ? [] : edits), seat ?? before?.seat)
+        capTroubles[bot] = nil
+        capSaving.insert(bot)
+        let last = capTasks[bot], started = epoch
+        last?.cancel()
+        capTasks[bot] = Task { [weak self] in
+            await last?.value
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let self, started == self.epoch else { return }
+            // Its own task: a new change stops the wait, never a write on its way.
+            let write = Task { await self.writeCap(bot) }
+            await write.value
+            guard !Task.isCancelled, started == self.epoch else { return }
+            self.capTasks[bot] = nil
+            self.capSaving.remove(bot)
+        }
+    }
+
+    private func writeCap(_ bot: String) async {
+        let started = epoch
+        let place = await capsAPI.place()
+        guard started == epoch else { return }
+        capTroubles[bot] = nil
+        if caps == nil || place != capsPlace {
+            // Another computer: its own rule was not on screen when this was changed.
+            capEdits[bot]?.edits = []
+            await loadCaps()
+        }
+        // Read after the waits: another device's version may have come in.
+        guard started == epoch, let change = capEdits.removeValue(forKey: bot), let org = scope?.org, let book = caps else { return }
+        let row = book.rows[bot], known = row?.cap ?? .open
+        let next = CompanyCap.next(seat: wantedCap(bot), known: known, edits: change.edits)
+        guard next != known else { return }
+        let held = seats.filter { $0.holder?.botId == bot }
+        // Nil for a bot that left its seat.
+        let seat = (held.first { $0.id == change.seat } ?? held.first)?.id
+        do {
+            try await capsAPI.save(bot, CompanyCapsAPI.body(next, seat: seat, org: org, version: row?.version), !change.edits.isEmpty)
+            guard started == epoch else { return }
+            // Read back: only what the computer says it has counts as enforced.
+            await loadCaps()
+        } catch {
+            guard started == epoch else { return }
+            let why = error as? CompanyCapsAPI.Trouble ?? .failed
+            if why == .changed {
+                await loadCaps()
+                guard started == epoch else { return }
+            } else {
+                capEdits[bot] = (change.edits.union(capEdits[bot]?.edits ?? []), change.seat)
+            }
+            capTroubles[bot] = why
+        }
+    }
 
     /// Its team moves up to the seat above.
     func removeSeat(_ id: String) {
@@ -440,6 +620,12 @@ final class CompanyStore: ObservableObject {
                 var crew = c["crew"]?[team.id] ?? .empty
                 crew[key] = .string(id)
                 Self.set(&c, "crew", team.id, crew)
+            }
+            // A seat already held by this name now has its real bot.
+            let name = roles.first { $0.key == key }?.name
+            for seat in self.seats where seat.holder?.isBot == true && seat.holder?.botId == nil && seat.holder?.name == name {
+                self.editSeat(seat.id) { $0["holder"]?["botId"] = .string(id) }
+                self.syncCap(id, seat: seat.id, edits: [])
             }
         }
         AgentHubStore.shared.fetchAgentsIfNeeded(force: true)

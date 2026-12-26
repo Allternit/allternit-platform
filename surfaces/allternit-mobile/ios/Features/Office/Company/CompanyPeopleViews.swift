@@ -131,7 +131,7 @@ struct CompanySeatView: View {
             }
         }
         if seat.holder?.isBot == true {
-            Section { CompanyRuleFields(seat: seat) } header: { Text("What it decides") } footer: { Text("\(seat.rule.text) This is your plan. It is not enforced yet: each bot follows its own settings.") }
+            Section { CompanyRuleFields(seat: seat) } header: { Text("What it decides") } footer: { Text(CompanyCapWords.cover(seat.rule, store.caps?.moneyApps)) }
         }
         let teams = store.joined.compactMap(store.catalog.team).filter { store.overseer($0)?.id == seat.id }
         if !teams.isEmpty {
@@ -161,7 +161,7 @@ struct CompanySeatView: View {
     }
 }
 
-/// On its own, up to a limit, or ask first. A plan, and the page around it says so.
+/// On its own, up to a limit, or ask first, with what the computer says about it.
 struct CompanyRuleFields: View {
     let seat: CompanySeat
     @ObservedObject private var store = CompanyStore.shared
@@ -172,10 +172,150 @@ struct CompanyRuleFields: View {
         }
         .companyRow()
         if seat.rule == .limit {
-            Stepper(value: Binding(get: { Int(seat.limit ?? 200) }, set: { store.setLimit(seat.id, $0) }), in: 0...1_000_000, step: 50) {
-                LabeledContent("Limit", value: CompanyRenewal.money(seat.limit ?? 200))
-            }
+            amount("Each time, in dollars", seat.limit ?? 0) { store.setLimit(seat.id, $0) }
+            Toggle("Daily limit", isOn: Binding(get: { seat.limitDay != nil }, set: { on in
+                Haptics.selection()
+                store.setLimitDay(seat.id, on ? seat.limit ?? 0 : nil)
+            }))
             .companyRow()
+            if let day = seat.limitDay { amount("Each day, in dollars", day) { store.setLimitDay(seat.id, $0) } }
+        }
+        CompanyCapRow(seat: seat)
+    }
+
+    /// Anything that is not an amount counts as nothing allowed.
+    private func amount(_ label: String, _ value: Double, _ save: @escaping (Double) -> Void) -> some View {
+        CompanyField(label: label, value: value.formatted(.number.precision(.fractionLength(0...2))), placeholder: "0", allowsEmpty: true) { typed in
+            save((try? Double(typed.filter { $0 != "$" && $0 != " " }, format: .number)) ?? 0)
+            return true
+        }
+        .keyboardType(.numbersAndPunctuation)
+    }
+}
+
+/// What the rules cover, said the same way everywhere. "Enforced" is only said by `CompanyCapRow`, once the computer confirmed it.
+enum CompanyCapWords {
+    static let ask = "Asking first covers messages, calls, email, connected apps, and commands and file edits in bot chats."
+    static let notCovered = "Browser payments and workflow steps are not covered."
+
+    static func limit(_ apps: [String]?) -> String {
+        guard let apps else { return "A limit works only in apps whose amounts your computer can read. Everything else asks you first." }
+        if apps.isEmpty { return "Your computer can’t read the amounts of any app yet, so with a limit everything asks you first." }
+        let names = apps.map { $0.prefix(1).uppercased() + $0.dropFirst() }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        return "A limit works only in \(names). Everything else asks you first."
+    }
+
+    static func cover(_ rule: CompanySeat.Rule, _ apps: [String]?) -> String {
+        switch rule {
+        case .same: return rule.text
+        case .person: return "\(rule.text) \(ask) \(notCovered)"
+        case .limit: return "\(limit(apps)) \(ask) \(notCovered)"
+        }
+    }
+}
+
+/// Whether the computer holds the bot to this seat's rule, and what to do when it doesn't.
+struct CompanyCapRow: View {
+    let seat: CompanySeat
+    @ObservedObject private var store = CompanyStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+
+    var body: some View {
+        let bot = seat.holder?.botId, name = seat.holder?.name ?? "This bot"
+        VStack(alignment: .leading, spacing: 4) {
+            switch store.capState(bot) {
+            case .unlinked:
+                line("exclamationmark.circle", "\(name) is not tied to a bot in your account here, so nothing enforces this.")
+                if let real = store.bot(named: seat.holder) {
+                    button("Use the bot \(real.botDisplayName)") { store.link(seat.id, to: real) }
+                } else {
+                    CompanyNote("Choose the bot under Held by in its seat.")
+                }
+            case .checking:
+                progress("Asking your computer")
+            case .saving:
+                progress("Saving to your computer")
+            case .applied(let row):
+                applied(row, name)
+            case .tighter(let cap):
+                line("lock", "Your computer has a tighter rule for \(name) and keeps it: \(cap.words).")
+                button("Loosen it to this seat’s rule") { store.useSeatRule(bot ?? "") }
+            case .missing:
+                line("exclamationmark.circle", "Your computer does not enforce this yet.")
+                button("Turn it on") { store.retryCap(bot ?? "") }
+            case .trouble(let trouble):
+                line("exclamationmark.circle", trouble == .changed ? "\(trouble.text) It is now: \(store.caps?.rows[bot ?? ""]?.cap.words ?? CompanyCap.open.words)." : trouble.text)
+                switch trouble {
+                case .changed: button("Use this seat’s rule instead") { store.useSeatRule(bot ?? "") }
+                case .signin:
+                    HStack(spacing: 20) {
+                        button("Sign in") { AuthManager.shared.isPresentingAuth = true }
+                        button("Try again") { store.retryCap(bot ?? "") }
+                    }
+                default: button("Try again") { store.retryCap(bot ?? "") }
+                }
+            }
+            if seat.rule == .limit, CompanyCap(seat).item == 0 {
+                CompanyNote("The limit is $0, so it asks for everything. Write an amount to let it spend.")
+            }
+            if let bot, store.wantedCap(bot) != CompanyCap(seat) {
+                CompanyNote("\(name) holds more than one seat. The tightest rule counts.")
+            }
+        }
+        .companyRow()
+    }
+
+    @ViewBuilder private func applied(_ row: CompanyCapsAPI.Row?, _ name: String) -> some View {
+        if let row, row.cap != .open {
+            line("checkmark.circle", "Enforced by your computer: \(row.cap.words).")
+            if row.cap.mode == .limit { CompanyNote("Spent today: \(CompanyRenewal.money(Double(row.spentToday) / 100))") }
+        } else {
+            line("circle", "No limit from this seat. \(name) follows its own settings.")
+        }
+    }
+
+    private func line(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote)
+        .foregroundStyle(Color("TextPrimary"))
+    }
+
+    private func progress(_ text: String) -> some View {
+        HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text) }.font(.footnote).foregroundStyle(Color("TextSecondary"))
+    }
+
+    private func button(_ title: String, _ run: @escaping () -> Void) -> some View {
+        Button(title) { Haptics.light(); run() }.buttonStyle(.borderless).font(.footnote.weight(.semibold)).frame(minHeight: 44)
+    }
+}
+
+/// Rules on the computer for bots without a seat. Only the person lifts them.
+private struct CompanyLeftoverCaps: View {
+    @ObservedObject private var store = CompanyStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+
+    var body: some View {
+        let left = store.leftoverCaps
+        if !left.isEmpty {
+            Section {
+                ForEach(left, id: \.bot) { item in
+                    HStack {
+                        CompanyText(title: bots.bot(item.bot)?.botDisplayName ?? "A bot that is not here any more",
+                                    detail: store.capTroubles[item.bot]?.text ?? "Enforced by your computer: \(item.cap.words)")
+                        Spacer(minLength: 8)
+                        if store.capSaving.contains(item.bot) {
+                            ProgressView()
+                        } else {
+                            Button("Remove") { Haptics.light(); store.useSeatRule(item.bot) }.buttonStyle(.borderless)
+                                .accessibilityLabel("Remove the rule for \(bots.bot(item.bot)?.botDisplayName ?? "this bot")")
+                        }
+                    }
+                    .companyRow()
+                }
+            } header: { Text("Bots with a rule but no seat") } footer: { Text("A bot that leaves its seat keeps its rule. A bot made by another bot starts with that bot’s rule. Both stay until you remove them.") }
         }
     }
 }
@@ -185,7 +325,7 @@ struct CompanyWhoSaysYesView: View {
     var body: some View {
         let seats = store.seats
         List {
-            Section { CompanyNote("Who answers what, by your plan. It is not enforced yet: each bot follows its own settings.").companyRow() }
+            Section { CompanyNote("This is your plan for who answers what. When a bot’s rule holds something back, it comes to you. \(CompanyCapWords.notCovered)").companyRow() }
             ForEach(CompanyChart.questions) { question in
                 let steps = CompanyChart.answers(seats, question)
                 Section(question.label) {
@@ -195,6 +335,7 @@ struct CompanyWhoSaysYesView: View {
                     }
                 }
             }
+            CompanyLeftoverCaps()
         }
         .companyList("Who says yes")
     }

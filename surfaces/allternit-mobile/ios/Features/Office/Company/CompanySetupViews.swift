@@ -424,7 +424,7 @@ private struct SetupDecides: View {
         let seats = store.seats.filter { $0.holder?.isBot == true }
         Section {
             CompanyNote(seats.isEmpty ? "No bot holds a seat yet. Give one a seat in Your people, or carry on."
-                : "This is your plan for each seat. It is not enforced yet: each bot follows its own settings.").companyRow()
+                : "Your computer holds each bot to its rule. The line under a rule says when your computer has confirmed it. \(CompanyCapWords.ask) \(CompanyCapWords.limit(store.caps?.moneyApps)) \(CompanyCapWords.notCovered)").companyRow()
         }
         ForEach(seats) { seat in Section("\(seat.who), \(seat.title)") { CompanyRuleFields(seat: seat) } }
     }

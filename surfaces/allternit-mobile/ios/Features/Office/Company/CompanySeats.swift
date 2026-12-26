@@ -174,9 +174,11 @@ struct CompanySeat: Identifiable, Hashable, Sendable {
         let name: String
         let isYou: Bool
         let art: String?
+        /// The real bot in the seat. Nil in a record from before seats kept it.
+        var botId: String?
         var line: String { isYou ? "You" : name }
     }
-    /// How a bot in the seat answers. A plan: nothing enforces it.
+    /// How a bot in the seat answers. The person's computer holds the bot to it (`CompanyCap`).
     enum Rule: String, CaseIterable, Identifiable, Sendable {
         case same, limit, person
         var id: String { rawValue }
@@ -189,9 +191,9 @@ struct CompanySeat: Identifiable, Hashable, Sendable {
         }
         var text: String {
             switch self {
-            case .same: return "It decides everything this title can decide, like a person in the seat."
-            case .limit: return "It decides money questions up to the amount you set. The rest goes up the chart."
-            case .person: return "It prepares the answer and the person above decides."
+            case .same: return "This seat adds no limit. The bot follows its own settings."
+            case .limit: return "It can spend up to the amount you set. Everything else asks you first."
+            case .person: return "It prepares the answer and asks you first."
             }
         }
     }
@@ -201,7 +203,9 @@ struct CompanySeat: Identifiable, Hashable, Sendable {
     let boss: String?
     let holder: Holder?
     let rule: Rule
+    /// Dollars each time, and dollars a day (nil: no daily amount).
     let limit: Double?
+    let limitDay: Double?
 
     init?(_ json: CompanyJSON) {
         guard let id = json["id"]?.text else { return nil }
@@ -209,16 +213,88 @@ struct CompanySeat: Identifiable, Hashable, Sendable {
         title = json["title"]?.text ?? ""
         boss = json["boss"]?.text
         if let h = json["holder"], let name = h["name"]?.text {
-            holder = Holder(isBot: h["kind"]?.text == "bot", name: name, isYou: h["you"]?.flag == true, art: h["art"]?.text)
+            holder = Holder(isBot: h["kind"]?.text == "bot", name: name, isYou: h["you"]?.flag == true, art: h["art"]?.text,
+                            botId: h["botId"]?.text.flatMap { $0.isEmpty ? nil : $0 })
         } else {
             holder = nil
         }
         rule = json["yes"]?.text.flatMap(Rule.init) ?? .person
         limit = json["limit"]?.double
+        // One that can't be read counts as nothing allowed, never as no daily amount.
+        limitDay = json["limitDay"].flatMap { $0 == .null ? nil : $0.double ?? 0 }
     }
 
     var isYou: Bool { holder.map { !$0.isBot && $0.isYou } ?? false }
     var who: String { holder?.line ?? "Nobody yet" }
+}
+
+/// What a computer holds one bot to (allternit-api `/office/seat-caps`). Amounts are whole US cents.
+struct CompanyCap: Equatable, Sendable {
+    /// Loosest first.
+    enum Mode: String, Sendable, CaseIterable, Comparable {
+        case none, limit, ask
+        static func < (a: Mode, b: Mode) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
+    }
+    /// What the person changed themselves. Only that may get looser on the computer.
+    struct Edits: OptionSet, Sendable {
+        let rawValue: Int
+        static let mode = Edits(rawValue: 1), item = Edits(rawValue: 2), day = Edits(rawValue: 4)
+        static let all: Edits = [.mode, .item, .day]
+    }
+
+    let mode: Mode
+    /// Amounts only for a limit. `day` nil: no daily amount.
+    let item: Int
+    let day: Int?
+
+    static let open = CompanyCap(.none)
+
+    init(_ mode: Mode, item: Int = 0, day: Int? = nil) {
+        self.mode = mode
+        self.item = mode == .limit ? item : 0
+        self.day = mode == .limit ? day : nil
+    }
+
+    /// The seat's rule as a cap: no rule yet asks, and a limit without an amount allows none.
+    init(_ seat: CompanySeat) {
+        switch seat.rule {
+        case .same: self.init(.none)
+        case .person: self.init(.ask)
+        case .limit: self.init(.limit, item: Self.cents(seat.limit ?? 0), day: seat.limitDay.map(Self.cents))
+        }
+    }
+
+    private static func cents(_ dollars: Double) -> Int {
+        dollars.isFinite ? Int((min(max(dollars, 0), 1e10) * 100).rounded()) : 0
+    }
+
+    /// The tighter of two, amount by amount.
+    static func tighter(_ a: CompanyCap, _ b: CompanyCap) -> CompanyCap {
+        guard a.mode == b.mode else { return a.mode > b.mode ? a : b }
+        return CompanyCap(a.mode, item: min(a.item, b.item), day: [a.day, b.day].compactMap { $0 }.min())
+    }
+
+    func isLooser(than other: CompanyCap) -> Bool { Self.tighter(self, other) != self }
+
+    /// What to write for a seat's rule over what the computer has. A part the
+    /// person did not change is never written looser than it is there.
+    static func next(seat: CompanyCap, known: CompanyCap, edits: Edits) -> CompanyCap {
+        let mode = edits.contains(.mode) ? seat.mode : max(seat.mode, known.mode)
+        guard mode == .limit, seat.mode == .limit else { return mode == known.mode ? known : CompanyCap(mode) }
+        guard known.mode == .limit else { return seat }
+        return CompanyCap(.limit, item: edits.contains(.item) ? seat.item : min(seat.item, known.item),
+                          day: edits.contains(.day) ? seat.day : [seat.day, known.day].compactMap { $0 }.min())
+    }
+
+    var words: String {
+        switch mode {
+        case .none: return "no limit from a seat"
+        case .ask: return "asks you first"
+        case .limit:
+            let each = "up to \(CompanyRenewal.money(Double(item) / 100)) each time"
+            return day.map { "\(each) and \(CompanyRenewal.money(Double($0) / 100)) a day" } ?? "\(each), with no daily amount"
+        }
+    }
 }
 
 /// The chart's rules, the same as web seats.ts so both surfaces place people alike.
@@ -351,7 +427,7 @@ enum CompanyChart {
             guard let s = seat else { break }
             if s.holder?.isBot == false || s.boss == nil { return (s, limit) }
             if s.holder != nil, s.rule == .same { return (s, limit) }
-            if s.holder != nil, s.rule == .limit, let limit { return (s, min(limit, s.limit ?? limit)) }
+            if s.holder != nil, s.rule == .limit, let limit { return (s, min(limit, s.limit ?? 0)) }
             seat = seats.first { $0.id == s.boss }
         }
         return (seat ?? yourSeat(seats)).map { ($0, limit) }

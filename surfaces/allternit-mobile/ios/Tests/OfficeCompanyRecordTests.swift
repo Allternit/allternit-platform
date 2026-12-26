@@ -146,4 +146,61 @@ final class OfficeCompanyRecordTests: XCTestCase {
         XCTAssertEqual(crew, ["lead": "b1", "Refunds": "new"])
         XCTAssertEqual(made, ["refunds"])
     }
+
+    private func seat(_ rest: String) throws -> CompanySeat {
+        try XCTUnwrap(CompanySeat(CompanyJSON(parsing: #"{"id":"s1","title":"CFO","holder":{"kind":"bot","name":"Nova","botId":"b1"}\#(rest)}"#)))
+    }
+
+    /// The seat's words as the computer's cap: whole cents, and anything unclear is the tighter reading.
+    func testSeatBecomesItsCap() throws {
+        XCTAssertEqual(try seat("").holder?.botId, "b1")
+        XCTAssertEqual(CompanyCap(try seat("")), CompanyCap(.ask))
+        XCTAssertEqual(CompanyCap(try seat(#","yes":"person","limit":200"#)), CompanyCap(.ask))
+        XCTAssertEqual(CompanyCap(try seat(#","yes":"later""#)), CompanyCap(.ask))
+        XCTAssertEqual(CompanyCap(try seat(#","yes":"same","limit":200"#)), .open)
+        XCTAssertEqual(CompanyCap(try seat(#","yes":"limit","limit":19.99"#)), CompanyCap(.limit, item: 1999, day: nil))
+        XCTAssertEqual(CompanyCap(try seat(#","yes":"limit","limit":200,"limitDay":500"#)), CompanyCap(.limit, item: 20_000, day: 50_000))
+        XCTAssertEqual(CompanyCap(try seat(#","yes":"limit","limitDay":"lots""#)), CompanyCap(.limit, item: 0, day: 0))
+        XCTAssertEqual(CompanyCapsAPI.body(CompanyCap(.limit, item: 1999), seat: "s1", org: "personal", version: .int(3)).serialized,
+                       #"{"mode":"limit","perItemCents":1999,"perDayCents":null,"seatId":"s1","org":"personal","version":3}"#)
+        XCTAssertEqual(CompanyCapsAPI.Row(try CompanyJSON(parsing: #"{"botId":"b1","mode":"new"}"#)).cap, CompanyCap(.ask))
+    }
+
+    /// Only the part the person changed may get looser on the computer.
+    func testACapIsNeverLoosenedByItself() {
+        let seat = CompanyCap(.limit, item: 20_000, day: nil), tight = CompanyCap(.limit, item: 10_000, day: 30_000)
+        XCTAssertEqual(CompanyCap.next(seat: seat, known: tight, edits: []), tight)
+        XCTAssertEqual(CompanyCap.next(seat: seat, known: tight, edits: .item), CompanyCap(.limit, item: 20_000, day: 30_000))
+        XCTAssertEqual(CompanyCap.next(seat: seat, known: tight, edits: .mode), tight)
+        XCTAssertEqual(CompanyCap.next(seat: seat, known: CompanyCap(.ask), edits: .mode), seat)
+        XCTAssertEqual(CompanyCap.next(seat: seat, known: tight, edits: .all), seat)
+        XCTAssertEqual(CompanyCap.next(seat: seat, known: CompanyCap(.ask), edits: .item), CompanyCap(.ask))
+        XCTAssertEqual(CompanyCap.next(seat: .open, known: tight, edits: []), tight)
+        XCTAssertEqual(CompanyCap.next(seat: .open, known: tight, edits: .all), .open)
+        XCTAssertEqual(CompanyCap.next(seat: tight, known: .open, edits: []), tight)
+    }
+
+    /// Opening the company shows a tighter rule on the computer and writes nothing; the person's own press writes it.
+    @MainActor
+    func testOpeningShowsATighterCapAndWritesNothing() async throws {
+        AccountProjectsStubProtocol.handler = { _ in (200, #"{"projects":[]}"#) }
+        let cache = CompanyCache(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { cache.clear() }
+        let company = #"{"seats":[{"id":"s1","title":"CFO","holder":{"kind":"bot","name":"Nova","botId":"b1"},"yes":"limit","limit":200}]}"#
+        cache.write(CompanyKept(id: nil, rev: nil, company: try CompanyJSON(parsing: company)), scope: scope)
+        nonisolated(unsafe) var saved: [(body: String, byPerson: Bool)] = []
+        let row = CompanyCapsAPI.Row(try CompanyJSON(parsing: #"{"botId":"b1","mode":"ask","org":"personal","version":7}"#))
+        let api = CompanyCapsAPI(place: { "mac" }, load: { .init(rows: ["b1": row], moneyApps: []) }, save: { saved.append(($1.serialized, $2)) })
+        let store = CompanyStore(account: account(), cache: cache, capsAPI: api)
+        await store.open(scope, you: "Sam Rivera")
+        await store.checkCaps()
+        XCTAssertEqual(store.capState("b1"), .tighter(CompanyCap(.ask)))
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(saved.isEmpty)
+
+        store.useSeatRule("b1")
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(saved.map(\.body), [#"{"mode":"limit","perItemCents":20000,"perDayCents":null,"seatId":"s1","org":"personal","version":7}"#])
+        XCTAssertEqual(saved.map(\.byPerson), [true])
+    }
 }

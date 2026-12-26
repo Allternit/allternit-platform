@@ -9,6 +9,7 @@ final class SampleCompany: @unchecked Sendable {
     private var metadata: [String: Any]?
 
     func answer(method: String, parts: [String], query: [String: String], body: Data?) -> SampleWorkspaceAPI.Answer? {
+        if parts.starts(with: ["office", "seat-caps"]) { return seatCaps(method: method, bot: parts.dropFirst(2).first, body: body) }
         guard parts.first == "account-projects" else { return nil }
         lock.lock(); defer { lock.unlock() }
         let kept = metadata ?? Self.seed()
@@ -28,6 +29,31 @@ final class SampleCompany: @unchecked Sendable {
         }
     }
 
+    private var caps: [String: [String: Any]]?
+
+    /// The sample computer's bot rules. `-sample-seat-caps tighter|zero|changed|person|old|offline` shows the other answers.
+    private func seatCaps(method: String, bot: String?, body: Data?) -> SampleWorkspaceAPI.Answer {
+        lock.lock(); defer { lock.unlock() }
+        let how = UserDefaults.standard.string(forKey: "sample-seat-caps") ?? ""
+        if how == "old" { return SampleWorkspaceAPI.json(["error": "not_found"], status: 404) }
+        if how == "offline" { return SampleWorkspaceAPI.json(["error": "runtime_offline"], status: 503) }
+        var now = caps ?? (how == "zero" ? [:] : [Self.goldie: [
+            "botId": Self.goldie, "mode": how.isEmpty ? "limit" : "ask", "perItemCents": 15_000, "perDayCents": 60_000, "spentTodayCents": 4_250,
+            "seatId": "s3", "org": "personal", "version": 1, "updatedAt": "2026-12-26T12:00:00Z",
+        ]])
+        if method == "PUT", let bot {
+            if how == "changed" { return SampleWorkspaceAPI.json(["error": "stale_version"], status: 409) }
+            if how == "person" { return SampleWorkspaceAPI.json(["error": "person_required"], status: 403) }
+            var cap = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            (cap["botId"], cap["spentTodayCents"], cap["version"]) = (bot, now[bot]?["spentTodayCents"] ?? 0, (now[bot]?["version"] as? Int ?? 0) + 1)
+            now[bot] = cap["mode"] as? String == "none" ? nil : cap
+            caps = now
+            return SampleWorkspaceAPI.json(cap)
+        }
+        return SampleWorkspaceAPI.json(["caps": Array(now.values), "moneyTools": [["app": "stripe", "tool": "create_refund"]]])
+    }
+    private static let goldie = "preview-bot-researcher"
+
     private func row(_ metadata: [String: Any]) -> [String: Any] {
         ["id": "sample-company", "kind": "bot", "title": title, "metadata": metadata]
     }
@@ -36,7 +62,8 @@ final class SampleCompany: @unchecked Sendable {
         // `-sample-company-step 4`: Set up opens on that step (0 to 7).
         let step = UserDefaults.standard.integer(forKey: "sample-company-step")
         var out: [String: Any] = ["officeCompany": "personal", "officeRev": "sample-\(step)", "archived": true]
-        guard var tree = try? CompanyJSON(parsing: company) else { return out }
+        let noAmount = UserDefaults.standard.string(forKey: "sample-seat-caps") == "zero"
+        guard var tree = try? CompanyJSON(parsing: noAmount ? company.replacingOccurrences(of: #","limit":150,"limitDay":600"#, with: "") : company) else { return out }
         tree["setup"]?["step"] = .int(step)
         out["officeData"] = try? CompanyPack.pack(tree)
         return out
@@ -47,7 +74,7 @@ final class SampleCompany: @unchecked Sendable {
      "seats":[
       {"id":"you","title":"Owner","boss":null,"holder":{"kind":"person","name":"Maya Chen","you":true}},
       {"id":"s2","title":"Operations manager","boss":"you","holder":{"kind":"person","name":"Luis Ortega"}},
-      {"id":"s3","title":"Support manager","boss":"s2","holder":{"kind":"bot","name":"Goldie","look":"host","job":"Researcher"},"yes":"limit","limit":150},
+      {"id":"s3","title":"Support manager","boss":"s2","holder":{"kind":"bot","name":"Goldie","look":"host","job":"Researcher","botId":"preview-bot-researcher"},"yes":"limit","limit":150,"limitDay":600},
       {"id":"s4","title":"Marketing manager","boss":"you","holder":null}],
      "names":{},"joined":["support","marketing"],"over":{},"rules":{},
      "renewals":[

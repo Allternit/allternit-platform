@@ -138,6 +138,117 @@ struct CompanyAccount: Sendable {
     }
 }
 
+/// The rules the person's computer holds its bots to (allternit-api
+/// `/office/seat-caps`). Tests stub it.
+struct CompanyCapsAPI: Sendable {
+    /// One bot's cap as the computer has it.
+    struct Row: Equatable, Sendable {
+        let cap: CompanyCap
+        let spentToday: Int
+        let org: String
+        /// Sent back as it came, so a change made elsewhere is noticed.
+        let version: CompanyJSON
+
+        init(_ json: CompanyJSON) {
+            // A cap that can't be read counts as ask.
+            let mode = json["mode"]?.text.flatMap(CompanyCap.Mode.init) ?? .ask
+            let day = json["perDayCents"].flatMap { $0 == .null ? nil : $0.int ?? 0 }
+            cap = CompanyCap(mode, item: json["perItemCents"]?.int ?? 0, day: day)
+            spentToday = json["spentTodayCents"]?.int ?? 0
+            org = json["org"]?.text ?? ""
+            version = json["version"] ?? .null
+        }
+    }
+    /// Every cap by bot, and the apps whose amounts the computer can read.
+    struct Book: Equatable, Sendable {
+        var rows: [String: Row]
+        var moneyApps: [String]
+    }
+
+    enum Trouble: Error, Equatable {
+        case noComputer, needsUpdate, noBot, signin, changed, failed
+
+        var text: String {
+            switch self {
+            case .noComputer: return "No computer is connected, so this can’t be confirmed or changed there."
+            case .needsUpdate: return "Your computer needs an update before it can enforce this."
+            case .noBot: return "This computer doesn’t have that bot, so it can’t hold it to a rule."
+            case .signin: return "Sign in again, so your computer knows this is you."
+            case .changed: return "This was changed somewhere else, so your change was not made."
+            case .failed: return "Your computer did not save or confirm this."
+            }
+        }
+    }
+
+    /// Which computer answers now. A version read from one is never sent to another.
+    var place: @Sendable () async -> String = {
+        await MainActor.run { "\(EnvironmentStore.shared.environment) \(EnvironmentStore.shared.pairedRuntimeId ?? "")" }
+    }
+    var load: @Sendable () async throws -> Book = {
+        let tree = try await CompanyCapsAPI.send("GET", "office/seat-caps")
+        guard case .array(let caps)? = tree["caps"] else { throw Trouble.failed }
+        var apps: [String] = []
+        for app in (tree["moneyTools"]?.items ?? []).compactMap({ $0["app"]?.text }) where !apps.contains(app) { apps.append(app) }
+        return Book(rows: Dictionary(caps.compactMap { row in row["botId"]?.text.map { ($0, Row(row)) } }, uniquingKeysWith: { a, _ in a }), moneyApps: apps)
+    }
+    /// Writes one bot's cap. `byPerson` only for the person's own change: without it the computer refuses a looser one.
+    var save: @Sendable (_ bot: String, _ body: CompanyJSON, _ byPerson: Bool) async throws -> Void = { bot, body, byPerson in
+        let id = bot.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_~"))) ?? bot
+        _ = try await CompanyCapsAPI.send("PUT", "office/seat-caps/\(id)", body: body, byPerson: byPerson)
+    }
+
+    static func body(_ cap: CompanyCap, seat: String?, org: String, version: CompanyJSON?) -> CompanyJSON {
+        .make([
+            ("mode", .string(cap.mode.rawValue)), ("perItemCents", cap.mode == .limit ? .int(cap.item) : .null),
+            ("perDayCents", cap.day.map(CompanyJSON.int) ?? .null), ("seatId", seat.map(CompanyJSON.string) ?? .null),
+            ("org", .string(org)), ("version", version ?? .null),
+        ])
+    }
+
+    private static func send(_ method: String, _ path: String, body: CompanyJSON? = nil, byPerson: Bool = false) async throws -> CompanyJSON {
+        let data: Data, response: URLResponse
+        do {
+            var request = try await APIClient.shared.authorizedRequest(path: path, method: method)
+            if byPerson { try await provePerson(&request) }
+            request.httpBody = body.map { Data($0.serialized.utf8) }
+            (data, response) = try await APIClient.shared.send(request)
+        } catch let error as APIError {
+            // The client answers this when there is no session token to send.
+            if case .invalidResponse = error { throw Trouble.signin }
+            throw trouble(status: error.httpStatus ?? 0, code: nil)
+        } catch is URLError { throw Trouble.noComputer }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw Trouble.failed }
+        guard (200..<300).contains(status) else { throw trouble(status: status, code: APIErrorBody.parse(data).code) }
+        if method != "GET" { return .empty }
+        guard let tree = try? CompanyJSON(parsing: data) else { throw Trouble.failed }
+        return tree
+    }
+
+    /// The person's own Clerk session (D16). Once #4033 is merged this is
+    /// `APIClient.shared.addPersonProof(to: &request)`; delete this copy then.
+    private static func provePerson(_ request: inout URLRequest) async throws {
+        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+        }
+    }
+
+    static func trouble(status: Int, code: String?) -> Trouble {
+        switch code?.lowercased() {
+        case "person_required": return .signin
+        case "bot_not_found": return .noBot
+        case "compute_required", "free_computers_retired", "no_runtime", "runtime_unavailable", "runtime_offline", "runtime_warming": return .noComputer
+        default: break
+        }
+        switch status {
+        case 401: return .signin
+        case 404: return .needsUpdate
+        case 409: return .changed
+        case 0, 410, 428, 502, 503, 504: return .noComputer
+        default: return .failed
+        }
+    }
+}
+
 /// The copy on this phone, one file per account and organization, so the company opens offline.
 struct CompanyCache: Sendable {
     var folder = URL.applicationSupportDirectory.appending(path: "OfficeCompany", directoryHint: .isDirectory)

@@ -285,7 +285,7 @@ internal class CompanyStore private constructor(private val app: Context, val us
 
     /** Bots that left their seat here and are still held to its rule: only the person can lift it. */
     fun capsLeftBehind(): List<Pair<String, SeatCap>> =
-        caps?.rows.orEmpty().filter { (bot, row) -> row.org == org && row.cap != SeatCap.NONE && company?.capFor(bot) == null }.map { (bot, row) -> bot to row.cap }
+        caps?.rows.orEmpty().filter { (bot, row) -> (row.org.isNullOrEmpty() || row.org == org) && row.cap != SeatCap.NONE && company?.capFor(bot) == null }.map { (bot, row) -> bot to row.cap }
 
     /** Compares only. Nothing is written until the person changes a rule, an amount or who holds a seat. */
     private suspend fun checkCaps() = capLock.withLock {
