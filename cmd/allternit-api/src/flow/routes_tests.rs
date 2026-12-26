@@ -15,20 +15,28 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-const PROOF: &str = "x-allternit-human-proof";
+pub(super) const PROOF: &str = "x-allternit-human-proof";
 
-struct Bench {
-    state: Arc<AppState>,
-    app: Router,
-    _dir: tempfile::TempDir,
+pub(super) struct Bench {
+    pub state: Arc<AppState>,
+    pub engine: Engine,
+    pub app: Router,
+    pub dir: Arc<tempfile::TempDir>,
 }
 
-async fn bench() -> Bench {
+pub(super) async fn bench() -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let state = crate::test_helpers::app_state(dir.path()).await;
+    started(state, Arc::new(dir))
+}
+
+/// This computer's API as it is after a start, over whatever is in the store.
+pub(super) fn started(state: Arc<AppState>, dir: Arc<tempfile::TempDir>) -> Bench {
     let engine = Engine::new(state.db.clone(), Arc::new(RealDriver::new(state.clone())));
     // A path that clashes panics here, as it would at boot.
-    let routes = crate::automation_routes::automation_router().merge(routes::router(engine));
+    let routes = crate::automation_routes::automation_router()
+        .merge(crate::inbox_routes::inbox_router().layer(Extension(engine.clone())))
+        .merge(routes::router(engine.clone()));
     let app = Router::new()
         .nest("/api/v1", routes)
         .layer(axum::middleware::from_fn_with_state(
@@ -38,13 +46,14 @@ async fn bench() -> Bench {
         .with_state(state.clone());
     Bench {
         state,
+        engine,
         app,
-        _dir: dir,
+        dir,
     }
 }
 
 impl Bench {
-    async fn call(
+    pub async fn call(
         &self,
         user: &str,
         method: &str,
@@ -86,11 +95,11 @@ impl Bench {
         )
     }
 
-    async fn get(&self, user: &str, path: &str) -> (u16, Value) {
+    pub async fn get(&self, user: &str, path: &str) -> (u16, Value) {
         self.call(user, "GET", path, Value::Null, &[]).await
     }
 
-    async fn save(&self, definition: Value) -> String {
+    pub async fn save(&self, definition: Value) -> String {
         let body = json!({ "definition": definition });
         let (status, saved) = self
             .call("me", "POST", "/automation/flows", body, &[])
@@ -106,7 +115,7 @@ impl Bench {
             .await
     }
 
-    fn sql(&self, sql: &str, values: impl rusqlite::Params) {
+    pub fn sql(&self, sql: &str, values: impl rusqlite::Params) {
         self.state
             .db
             .connect()
@@ -129,7 +138,7 @@ fn asks() -> Value {
     waits(json!({ "kind": "ask" }))
 }
 
-fn code(answer: &Value) -> &str {
+pub(super) fn code(answer: &Value) -> &str {
     answer["error"]["code"].as_str().unwrap_or_default()
 }
 
