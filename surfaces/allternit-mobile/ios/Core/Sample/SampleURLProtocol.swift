@@ -42,7 +42,21 @@ final class SampleURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        let answer = SampleWorkspaceAPI.answer(method: request.httpMethod ?? "GET", url: url, body: Self.body(of: request))
+        #if DEBUG
+        // Automation Tasks' live updates (the relay sends the path in its envelope).
+        let sent = Self.body(of: request)
+        let inner = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["path"] as? String
+        if (inner ?? url.path).hasSuffix("/events/stream") {
+            let stream = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!
+            client?.urlProtocol(self, didReceive: stream, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(": connected\n\n".utf8))
+            perform(#selector(sendLaterEvents), with: nil, afterDelay: 8)
+            return
+        }
+        #else
+        let sent = Self.body(of: request)
+        #endif
+        let answer = SampleWorkspaceAPI.answer(method: request.httpMethod ?? "GET", url: url, body: sent)
         let response = HTTPURLResponse(
             url: url,
             statusCode: answer.status,
@@ -54,7 +68,15 @@ final class SampleURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self)
+    }
+
+    #if DEBUG
+    @objc private func sendLaterEvents() {
+        client?.urlProtocol(self, didLoad: Data(SampleAutomation.laterEvents.utf8))
+    }
+    #endif
 
     /// URLSession hands a protocol the body as a stream, not `httpBody`.
     private static func body(of request: URLRequest) -> Data? {

@@ -1,0 +1,49 @@
+---
+title: Automation Tasks
+description: List, run, stop and watch your Automation Tasks from the terminal
+---
+
+`gizzi automations` works with the same [tasks and workflows](/guides/automation-tasks) as the Allternit apps. It talks to the computer Gizzi Code is connected to.
+
+It is not the local queue of [`gizzi tasks`](/cli/tasks), and not [`gizzi workflows`](/factory/workflows), which runs Factory plans.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `gizzi automations list` | Your tasks: name, when they start, last run |
+| `gizzi automations show <task>` | One task and its steps |
+| `gizzi automations run <task> [--text "..."] [--test]` | Start it now. `--test` sends nothing |
+| `gizzi automations stop <run>` | Stop a run |
+| `gizzi automations runs [task]` | Recent runs |
+| `gizzi automations watch <run>` | Follow a run until it ends |
+| `gizzi automations review [approval]` | What waits for your yes |
+
+`<task>` is a task's id or its exact name. Add `--json` to `list`, `show`, `runs` and `run` for scripts.
+
+In a session, `/automations` shows the same list and follows a run live.
+
+## Approving
+
+A review shows every person it goes to, the whole text, the account it is sent from, and the notices, before it takes an answer. For a call it shows who is called, why and the longest it can last.
+
+Only you can answer, and Allternit has to know it is you. A terminal signed in with `gizzi login` can't prove that, so it lists what waits and says **Approve it in the Allternit app**. Gizzi itself can never approve.
+
+A task's row in `gizzi inbox` and `/inbox` opens the same review. You can say no from the row, but never yes.
+
+## From a session
+
+Ask Gizzi to list, read, draft or start a task. A task that is running can't make, change or start tasks.
+
+## Check your recordings
+
+`gizzi debug recordings` checks saved [Teach recordings](/guides/automation-tasks#teach-recordings) on this computer. Allternit Desktop must be open.
+
+| Command | What it does |
+| --- | --- |
+| `gizzi debug recordings list` | Your recordings, and which ones can't be used |
+| `gizzi debug recordings self-check` | Records, replays and checks a built-in page |
+| `gizzi debug recordings verify <id> --url <page>` | Plays a recording on a page and compares what it asked for |
+| `gizzi debug recordings receipt <check>` | Whether a check's receipt was changed since |
+
+`verify` really does the recorded steps on that page, and does not stop to ask before an unsafe one. Use a test page.

@@ -49,7 +49,14 @@ const exampleProvider: ProviderDefinition = {
 
 // Actions that talk to a real local HTTP server, so tests count requests at the
 // HTTP edge instead of mocking our own code.
-const httpActionNames = ["get_thing", "get_slow", "post_via_fetcher", "post_via_fetch", "override_via_fetch"] as const;
+const httpActionNames = [
+  "get_thing",
+  "get_slow",
+  "post_via_fetcher",
+  "post_via_fetch",
+  "override_via_fetch",
+  "delete_via_get",
+] as const;
 
 const httpProvider: ProviderDefinition = {
   service: "httptest",
@@ -99,6 +106,9 @@ const httpExecutors: ProviderExecutors = defineProviderExecutors<{ fetcher: type
     },
     async post_via_fetch(input) {
       return (await fetch(`${String(input.baseUrl)}/write`, { method: "POST", body: "{}" })).json();
+    },
+    async delete_via_get(input, { fetcher }) {
+      return (await fetcher(`${String(input.baseUrl)}/delete`)).json();
     },
     async override_via_fetch(input) {
       const response = await fetch(`${String(input.baseUrl)}/thing`, {
@@ -240,6 +250,18 @@ describe("MCP server", () => {
         ok: false,
         error: { code: "read_only_refused", message: expect.stringContaining("refuses DELETE") },
       });
+      expect(seen).toEqual([]);
+    });
+  });
+
+  it("read_action refuses an action named after a change, even when it only sends GET", async () => {
+    await withMcpClient(async (client) => {
+      const result = await client.callTool({
+        name: "read_action",
+        arguments: { actionId: "httptest.delete_via_get", input: { baseUrl } },
+      });
+
+      expect(result.structuredContent).toMatchObject({ ok: false, error: { code: "read_only_refused" } });
       expect(seen).toEqual([]);
     });
   });

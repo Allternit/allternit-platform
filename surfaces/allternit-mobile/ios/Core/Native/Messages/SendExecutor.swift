@@ -12,7 +12,8 @@ import UIKit
 //   1. claims `idempotency_key` once (a replay returns the first outcome),
 //   2. refuses after `expires_at`,
 //   3. recomputes `payload_hash` and refuses a mismatch,
-//   4. refuses a chat with no history,
+//   4. refuses a chat with no history (a number the owner typed into a task
+//      has none: the owner says yes to that exact number and text),
 //   5. sends through the "Allternit Send Texts" shortcut when it is set up
 //      (the I3 queue), otherwise opens a prefilled compose sheet (D10) that
 //      the person taps Send on,
@@ -102,6 +103,10 @@ struct QueuedText: Sendable, Equatable {
     let recipient: String
     let body: String
     let idempotencyKey: String
+    let expiresAt: Date
+    /// Set as the text is handed out. A text is handed out once, so running the
+    /// shortcut twice cannot send it twice.
+    var handedOut = false
 }
 
 /// What the send shortcut said it did.
@@ -154,6 +159,32 @@ final class SendExecutor: MessagesSendHandling {
     // MARK: - MessagesSendHandling
 
     func execute(params p: [String: Any], caller: NativeCaller, conversation: StoredConversation) async throws -> Any {
+        try await execute(p, caller, conversationId: conversation.id) {
+            // 4. Only to a chat that already has history.
+            guard conversation.messageCount > 0 else {
+                throw AppPhoneRPCError(code: "no_prior_thread", message: "Texts go only to a chat that already has messages.")
+            }
+            guard !conversation.isGroup,
+                  let recipient = try? self.store.recipientHandle(conversationId: conversation.id), !recipient.isEmpty else {
+                throw AppPhoneRPCError(code: "unsupported_os",
+                                       message: "This chat cannot be texted from Allternit yet (group chats, or a chat to import again).")
+            }
+            return recipient
+        }
+    }
+
+    func executeTyped(params p: [String: Any], caller: NativeCaller, number: String) async throws -> Any {
+        try await execute(p, caller, conversationId: TypedNumber.conversationId(number)) { number }
+    }
+
+    func firstText(by principal: String, to number: String) -> Date? {
+        let id = TypedNumber.conversationId(number)
+        return jobs().filter { $0.principal == principal && $0.conversationId == id && $0.outcome != .cancelled && $0.outcome != .failed }
+            .map(\.createdAt).min()
+    }
+
+    private func execute(_ p: [String: Any], _ caller: NativeCaller, conversationId: String,
+                         recipient find: () throws -> String) async throws -> Any {
         guard let jobId = Self.string(p["job_id"]), jobId.count <= 200 else { throw Self.bad("job_id is required.") }
         guard let body = p["body"] as? String, !body.isEmpty, body.count <= 4000 else {
             throw Self.bad("body must be 1-4000 characters.")
@@ -163,11 +194,11 @@ final class SendExecutor: MessagesSendHandling {
         }
         guard let key = Self.string(p["idempotency_key"]), key.count <= 200 else { throw Self.bad("idempotency_key is required.") }
         guard let expiresAt = MessageTime.parse(p["expires_at"]) else { throw Self.bad("expires_at must be an ISO 8601 time.") }
-        let recomputed = MessagePayloadHash.compute(conversationId: conversation.id, body: body)
+        let recomputed = MessagePayloadHash.compute(conversationId: conversationId, body: body)
 
         // 1. A replay returns the first outcome and never sends again.
         if let earlier = jobs().first(where: { $0.idempotencyKey == key && $0.principal == caller.principal }) {
-            guard earlier.payloadHash == recomputed, earlier.conversationId == conversation.id else {
+            guard earlier.payloadHash == recomputed, earlier.conversationId == conversationId else {
                 throw AppPhoneRPCError(code: "changed", message: "That key was already used for a different text.")
             }
             return refreshed(earlier).wire
@@ -184,18 +215,10 @@ final class SendExecutor: MessagesSendHandling {
         guard recomputed == hash else {
             throw AppPhoneRPCError(code: "changed", message: "The text is not the one that was approved. Nothing was sent.")
         }
-        // 4. Only to a chat that already has history.
-        guard conversation.messageCount > 0 else {
-            throw AppPhoneRPCError(code: "no_prior_thread", message: "Texts go only to a chat that already has messages.")
-        }
-        guard !conversation.isGroup,
-              let recipient = try? store.recipientHandle(conversationId: conversation.id), !recipient.isEmpty else {
-            throw AppPhoneRPCError(code: "unsupported_os",
-                                   message: "This chat cannot be texted from Allternit yet (group chats, or a chat to import again).")
-        }
+        let recipient = try find()
 
         // Claim before sending, so a second call while this one runs is a replay.
-        var job = SendJobRecord(jobId: jobId, principal: caller.principal, conversationId: conversation.id,
+        var job = SendJobRecord(jobId: jobId, principal: caller.principal, conversationId: conversationId,
                                 payloadHash: hash, idempotencyKey: key, outcome: .executing, route: nil,
                                 createdAt: now(), submittedAt: nil, finishedAt: nil, foundOutgoing: false, failure: nil)
         save(job)
@@ -203,7 +226,11 @@ final class SendExecutor: MessagesSendHandling {
         // 5. Shortcut first when it is set up; the compose sheet otherwise (D10).
         var handled = false
         if shortcutQueueInstalled, isShortcutKnown() {
-            handled = await sendViaShortcut(&job, recipient: recipient, body: body)
+            handled = await sendViaShortcut(&job, recipient: recipient, body: body, expiresAt: expiresAt)
+            if !handled, now() >= expiresAt {
+                removeJob(job.jobId)
+                throw AppPhoneRPCError(code: "expired", message: "This text's approval ran out of time. Nothing was sent.")
+            }
         }
         if !handled {
             await sendViaComposeSheet(&job, recipient: recipient, body: body)
@@ -216,7 +243,7 @@ final class SendExecutor: MessagesSendHandling {
                                    message: "Open the Allternit app on the iPhone to send this text.")
         }
         save(job)
-        MessagesActivityLog.shared.record(principal: caller.principal, kind: .send(job.outcome), conversationId: conversation.id)
+        MessagesActivityLog.shared.record(principal: caller.principal, kind: .send(job.outcome), conversationId: conversationId)
         return job.wire
     }
 
@@ -250,12 +277,15 @@ final class SendExecutor: MessagesSendHandling {
     // MARK: - Routes
 
     /// True when the shortcut route settled the job (sent, failed, cancelled
-    /// or unknown); false when it never ran, so the compose sheet goes next.
-    private func sendViaShortcut(_ job: inout SendJobRecord, recipient: String, body: String) async -> Bool {
-        let text = QueuedText(id: job.jobId, recipient: recipient, body: body, idempotencyKey: job.idempotencyKey)
+    /// or unknown); false when it never picked the text up, so the compose
+    /// sheet goes next.
+    private func sendViaShortcut(_ job: inout SendJobRecord, recipient: String, body: String, expiresAt: Date) async -> Bool {
+        let text = QueuedText(id: job.jobId, recipient: recipient, body: body, idempotencyKey: job.idempotencyKey,
+                              expiresAt: expiresAt)
         queued.append(text)
         job.route = .shortcut
-        let envelope = await runShortcut(Self.sendShortcutName, 90)
+        _ = await runShortcut(Self.sendShortcutName, 90)
+        let handedOut = queued.contains { $0.id == text.id && $0.handedOut }
         queued.removeAll { $0.id == text.id }
         let reported = queueResults.removeValue(forKey: text.id)
         switch reported {
@@ -270,14 +300,14 @@ final class SendExecutor: MessagesSendHandling {
             job.outcome = .cancelled
             job.finishedAt = now()
         case nil:
-            let code = (envelope["error"] as? [String: Any])?["code"] as? String ?? (envelope["error"] as? String)
-            if envelope["ok"] as? Bool != true, code == "shortcut_not_installed" || code == "shortcuts_unavailable"
-                || code == "busy" || code == "timeout" {
-                // It never ran (or never picked the text up): nothing went out.
+            // Never handed out, and no longer in the queue: nothing went out and
+            // nothing can, whatever the run answered.
+            guard handedOut else {
                 job.route = nil
                 return false
             }
-            // It ran and said nothing about this text: it may or may not have gone.
+            // Handed out with no report, a timeout included: it may have gone, so
+            // the compose sheet must not offer it a second time.
             job.outcome = .unknown
             job.failure = "shortcut_no_report"
         }
@@ -307,8 +337,17 @@ final class SendExecutor: MessagesSendHandling {
 
     // MARK: - I3 queue (the send shortcut drains it)
 
-    /// Approved texts waiting for the send shortcut, oldest first.
-    func pendingTexts() -> [QueuedText] { queued }
+    /// Approved texts for the send shortcut, oldest first. Each is marked as it
+    /// is handed out and never handed out again; an expired one stays here.
+    func takeTexts() -> [QueuedText] {
+        let time = now()
+        var out: [QueuedText] = []
+        for i in queued.indices where !queued[i].handedOut && time < queued[i].expiresAt {
+            queued[i].handedOut = true
+            out.append(queued[i])
+        }
+        return out
+    }
 
     /// What the send shortcut did for one text. `detail` is never kept or logged.
     func completeText(id: String, result: QueuedTextResult) {
@@ -324,7 +363,14 @@ final class SendExecutor: MessagesSendHandling {
     func refreshed(_ job: SendJobRecord) -> SendJobRecord {
         guard job.outcome == .submittedToOS || job.outcome == .unknown else { return job }
         let since = job.submittedAt ?? job.createdAt
-        guard let recent = try? store.messages(conversationId: job.conversationId, before: nil, limit: 50) else { return job }
+        let chats: [String]
+        if let number = TypedNumber.number(in: job.conversationId) {
+            guard store.exists else { return job }
+            chats = ((try? store.conversations(withNumber: number)) ?? []).map(\.id)
+        } else {
+            chats = [job.conversationId]
+        }
+        let recent = chats.flatMap { (try? store.messages(conversationId: $0, before: nil, limit: 50)) ?? [] }
         let found = recent.contains { m in
             m.fromMe && m.date >= since.addingTimeInterval(-Self.evidenceSlack)
                 && MessagePayloadHash.compute(conversationId: job.conversationId, body: m.body) == job.payloadHash
@@ -531,7 +577,7 @@ final class MessagesActivityLog: ObservableObject {
 
 extension SendExecutor: MessagesSendQueue {
     func pendingSends() async throws -> [PendingSend] {
-        pendingTexts().map {
+        takeTexts().map {
             PendingSend(id: $0.id, recipient: $0.recipient, body: $0.body, idempotencyKey: $0.idempotencyKey)
         }
     }

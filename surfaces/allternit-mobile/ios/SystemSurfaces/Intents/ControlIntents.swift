@@ -60,18 +60,36 @@ struct ResumeAllBotsIntent: AppIntent {
 struct StopRunIntent: AppIntent {
     static let title: LocalizedStringResource = "Stop a run"
     static let description = IntentDescription(
-        "Stops the bot's current run in a conversation.",
+        "Stops a task or workflow that is running, or the bot's current run in a conversation.",
         categoryName: "Control")
 
-    @Parameter(title: "Conversation")
-    var conversation: ConversationEntity
+    @Parameter(title: "Task or workflow")
+    var task: TaskEntity?
 
-    static var parameterSummary: some ParameterSummary { Summary("Stop the run in \(\.$conversation)") }
+    @Parameter(title: "Conversation")
+    var conversation: ConversationEntity?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Stop \(\.$task)") {
+            \.$conversation
+        }
+    }
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
-        let info = conversation.info
-        _ = try await IntentGate.run { svc in try await svc.stopRun(conversation: info) }
-        return .result(value: true, dialog: IntentDialog(stringLiteral: "Stopped the run in \(info.title)."))
+        var said: [String] = []
+        var stopped = false
+        if let info = conversation?.info {
+            _ = try await IntentGate.run { svc in try await svc.stopRun(conversation: info) }
+            stopped = true
+            said.append("Stopped the run in \(info.title).")
+        }
+        if let id = task?.id, let name = task?.name {
+            let ended = try await TaskIntentRun.run { svc in try await svc.stopTask(id: id) }
+            stopped = stopped || ended
+            said.append(ended ? "Stopped \(name)." : "\(name) is not running.")
+        }
+        guard !said.isEmpty else { throw $task.needsValueError("Which task should stop?") }
+        return .result(value: stopped, dialog: IntentSpeech.dialog(said.joined(separator: " ")))
     }
 }
 

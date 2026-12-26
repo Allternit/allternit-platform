@@ -70,7 +70,6 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.Haptics
-import com.allternit.core.design.SlidingSegmented
 import com.allternit.feature.artifacts.parseTime
 import com.allternit.feature.bots.RoutineRule
 import kotlinx.coroutines.launch
@@ -96,7 +95,10 @@ import com.allternit.core.design.R as DesignR
  * as iOS SchedulerChip); the same move is on the chip's accessibility actions.
  */
 
-private enum class CalMode(val label: String) { Day("Day"), Week("Week"), Month("Month") }
+/** One button goes round them: Month, Week, Day. */
+private enum class CalMode(val label: String, val icon: Int) {
+    Month("Month", DesignR.drawable.ph_calendar_blank), Week("Week", DesignR.drawable.ph_columns), Day("Day", DesignR.drawable.ph_list_dashes)
+}
 
 /** One run on the calendar: a coming run of a schedule ("scheduled") or a past run with its result. */
 private data class Occurrence(val at: LocalDateTime, val task: AutoTask, val status: String) {
@@ -112,6 +114,7 @@ private val WEEKDAY_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
 private fun statusLabel(s: String): String = when (s) {
     "scheduled" -> "Scheduled"
     "running", "working" -> "Running"
+    "needs_you", "waiting", "queued", "out_of_tries", "stopped", "result_unknown" -> runStateWords(s)
     "done", "completed", "success", "succeeded", "ok" -> "Succeeded"
     "failed", "error" -> "Failed"
     "cancelled" -> "Cancelled"
@@ -128,6 +131,7 @@ internal fun markColor(type: TaskType): Color {
         TaskType.Routine -> c.accentCode
         TaskType.Loop -> c.accentBrowser
         TaskType.Heartbeat -> c.accentChat
+        TaskType.Flow -> c.textPrimary
     }
 }
 
@@ -163,6 +167,14 @@ internal fun AutomationCalendar(store: AutomationStore, tasks: List<AutoTask>, o
         (past + coming).sortedBy { it.at }
     }
     val byDay = remember(occ) { occ.groupBy { it.at.toLocalDate() } }
+    // A goal shows on its due date.
+    val due = remember(tasks) {
+        tasks.filter { it.type == TaskType.Goal && !it.targetDate.isNullOrBlank() }
+            .mapNotNull { t -> runCatching { LocalDate.parse(t.targetDate.orEmpty().take(10)) }.getOrNull()?.let { it to t } }
+            .groupBy({ it.first }, { it.second })
+    }
+    // What has no time to show: it starts on an event, or when asked.
+    val untimed = remember(tasks) { tasks.filter { it.item != null && it.type != TaskType.Goal && it.scheduleType == "manual" } }
     val openDay: (LocalDate) -> Unit = { d -> anchor = d; mode = CalMode.Day }
 
     Column(Modifier.fillMaxSize().testTag("automationCalendar")) {
@@ -190,20 +202,29 @@ internal fun AutomationCalendar(store: AutomationStore, tasks: List<AutoTask>, o
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SlidingSegmented(CalMode.entries.map { it.label }, mode.ordinal, { mode = CalMode.entries[it] }, Modifier.fillMaxWidth(), itemTag = { "automationCalMode" + CalMode.entries[it].name })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (mode == CalMode.Day) SmallChip("‹ Month", "automationBackToMonth") { mode = CalMode.Month }
                 Text(title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 2.dp).testTag("automationCalTitle"))
                 if (!showsToday) SmallChip("Today", "automationCalToday") { anchor = today }
                 StepButton(DesignR.drawable.ph_caret_left, "Previous ${mode.label.lowercase()}", "automationCalPrev") { step(-1) }
                 StepButton(DesignR.drawable.ph_caret_right, "Next ${mode.label.lowercase()}", "automationCalNext") { step(1) }
+                val next = CalMode.entries[(mode.ordinal + 1) % CalMode.entries.size]
+                StepButton(mode.icon, "Calendar: ${mode.label}. Show ${next.label.lowercase()}", "automationCalModeCycle") { mode = next }
+            }
+            if (mode != CalMode.Month) {
+                val days = if (mode == CalMode.Day) listOf(anchor) else (0L until 7L).map { weekStart.plusDays(it) }
+                days.flatMap { due[it].orEmpty() }.forEach { g -> DueRow(g) { onOpen(g) } }
             }
         }
 
         when (mode) {
             CalMode.Month -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                MonthGrid(anchor, today, byDay, openDay)
+                MonthGrid(anchor, today, byDay, due, openDay)
                 UpcomingCards(store, occ.filter { it.upcoming }.take(5), today, onOpen)
+                if (untimed.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp).testTag("automationUntimed"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("NOT ON THE CALENDAR", color = c.textTertiary, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp)
+                    untimed.forEach { t -> TaskRow(t, onOpen = { onOpen(t) }) }
+                }
             }
             CalMode.Week -> Column(Modifier.weight(1f)) {
                 val days = (0L until 7L).map { weekStart.plusDays(it) }
@@ -238,6 +259,20 @@ internal fun AutomationCalendar(store: AutomationStore, tasks: List<AutoTask>, o
     }
 }
 
+/** A goal on the day it is due. */
+@Composable
+private fun DueRow(g: AutoTask, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).background(c.fillNeutral).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(painterResource(DesignR.drawable.ph_target), null, tint = c.textPrimary, modifier = Modifier.size(16.dp))
+        Text(g.name, color = c.textPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text("Due", color = c.textSecondary, fontSize = 12.sp)
+    }
+}
+
 @Composable
 private fun SmallChip(label: String, tag: String, onClick: () -> Unit) {
     val c = AllternitTheme.colors
@@ -257,7 +292,7 @@ private fun StepButton(icon: Int, label: String, tag: String, onClick: () -> Uni
 }
 
 @Composable
-private fun MonthGrid(anchor: LocalDate, today: LocalDate, byDay: Map<LocalDate, List<Occurrence>>, openDay: (LocalDate) -> Unit) {
+private fun MonthGrid(anchor: LocalDate, today: LocalDate, byDay: Map<LocalDate, List<Occurrence>>, due: Map<LocalDate, List<AutoTask>>, openDay: (LocalDate) -> Unit) {
     val c = AllternitTheme.colors
     val first = anchor.withDayOfMonth(1)
     val from = startOfWeek(first)
@@ -271,7 +306,7 @@ private fun MonthGrid(anchor: LocalDate, today: LocalDate, byDay: Map<LocalDate,
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (i in 0 until 7) {
                     val d = from.plusDays((w * 7 + i).toLong())
-                    MonthCell(d, d.month == first.month, d == today, byDay[d].orEmpty(), openDay, Modifier.weight(1f))
+                    MonthCell(d, d.month == first.month, d == today, byDay[d].orEmpty(), due[d].orEmpty(), openDay, Modifier.weight(1f))
                 }
             }
         }
@@ -288,7 +323,7 @@ private class PeekPosition(private val gap: Int) : PopupPositionProvider {
 }
 
 @Composable
-private fun MonthCell(day: LocalDate, inMonth: Boolean, isToday: Boolean, items: List<Occurrence>, openDay: (LocalDate) -> Unit, modifier: Modifier) {
+private fun MonthCell(day: LocalDate, inMonth: Boolean, isToday: Boolean, items: List<Occurrence>, goals: List<AutoTask>, openDay: (LocalDate) -> Unit, modifier: Modifier) {
     val c = AllternitTheme.colors
     val view = LocalView.current
     val density = LocalDensity.current
@@ -298,7 +333,8 @@ private fun MonthCell(day: LocalDate, inMonth: Boolean, isToday: Boolean, items:
     val shadow by animateDpAsState(if (held) 12.dp else 0.dp, spring(dampingRatio = 0.82f, stiffness = 700f), label = "cellShadow")
     val shape = RoundedCornerShape(8.dp)
     val marks = items.distinctBy { it.task.key }
-    val label = fmt(day, "EEEE, MMMM d") + if (items.isEmpty()) ", nothing scheduled" else ", ${items.size} run${if (items.size == 1) "" else "s"}"
+    val label = fmt(day, "EEEE, MMMM d") + if (items.isEmpty()) ", nothing scheduled" else ", ${items.size} run${if (items.size == 1) "" else "s"}" +
+        goals.joinToString("") { ", ${it.name} is due" }
     Box(modifier.zIndex(if (held) 1f else 0f)) {
         Column(
             Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -328,6 +364,7 @@ private fun MonthCell(day: LocalDate, inMonth: Boolean, isToday: Boolean, items:
                 "${day.dayOfMonth}", color = if (isToday) c.accentPrimary else c.textSecondary, fontSize = 12.sp,
                 fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(start = 2.dp),
             )
+            if (goals.isNotEmpty()) Icon(painterResource(DesignR.drawable.ph_target), null, tint = c.textPrimary, modifier = Modifier.padding(start = 2.dp).size(12.dp))
             if (marks.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 2.dp)) {
                     marks.take(3).forEach { o -> Box(Modifier.size(7.dp).clip(CircleShape).background(chipColor(o))) }

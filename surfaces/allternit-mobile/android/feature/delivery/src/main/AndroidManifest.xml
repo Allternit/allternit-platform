@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Delivery crew location (contract section 16). While-in-use only: a foreground service of type location, started
          by a tap inside the app when a stop goes en_route. No ACCESS_BACKGROUND_LOCATION: the service is a foreground
@@ -19,6 +20,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application>
+        <!-- Texts of a task from this phone (OwnTexts). The Allternit helper holds the link to the computer and passes the
+             call on. The service answers only an app signed with the same key (checked in code on every call). -->
+        <service android:name="com.allternit.feature.delivery.OwnTextService"
+            android:exported="true" tools:ignore="ExportedService" />
+        <receiver android:name="com.allternit.feature.delivery.OwnTextSentReceiver" android:exported="false" />
+        <receiver android:name="com.allternit.feature.delivery.OwnTextReplyReceiver"
+            android:exported="true" android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED" /></intent-filter>
+        </receiver>
         <service android:name="com.allternit.feature.delivery.DeliveryBusinessSenderService"
             android:exported="false" android:foregroundServiceType="remoteMessaging" />
         <service

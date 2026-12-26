@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{auth::AuthUser, error::ApiError, AppState};
 use crate::rails::RailsState;
@@ -152,6 +152,9 @@ struct CreateTriggerBody {
     prompt_template: Option<String>,
     #[serde(default = "default_execution_mode")]
     execution_mode: String,
+    /// The automation task this webhook starts, instead of a bot. Its id goes into the task's start.
+    #[serde(default)]
+    automation_id: Option<String>,
     /// Signing secret. Made here when absent, except for Stripe, Linear and Shopify,
     /// whose secret the vendor gives (paste it in with PATCH).
     #[serde(default)]
@@ -271,6 +274,7 @@ struct NewTrigger {
     verify: String,
     route_id: Option<String>,
     public_url: Option<String>,
+    automation_id: Option<String>,
 }
 
 /// Execution mode of a trigger that runs the bot's routines instead of a task thread.
@@ -314,12 +318,19 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
     if name.is_empty() {
         return Err(ApiError::BadRequest("name is required".into()));
     }
+    let automation_id = body.automation_id.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let target = body
         .target_agent_id
         .or(body.target_bot_id)
         .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| ApiError::BadRequest("choose the bot this webhook starts (target_bot_id)".into()))?;
+        .filter(|t| !t.is_empty());
+    let target = match (&automation_id, target) {
+        // A task has its own steps; no bot is started beside it.
+        (Some(_), None) => String::new(),
+        (None, Some(bot)) => bot,
+        (Some(_), Some(_)) => return Err(ApiError::BadRequest("choose a bot or a task, not both".into())),
+        (None, None) => return Err(ApiError::BadRequest("choose the bot this webhook starts (target_bot_id)".into())),
+    };
     let source = body
         .source
         .map(|s| s.trim().to_lowercase())
@@ -333,6 +344,9 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
     validate_mode(&body.execution_mode)?;
     let verify = body.verify.unwrap_or_else(|| verify_for_source(&source).to_string());
     validate_verify(&verify)?;
+    if automation_id.is_some() && (source == "phone-link-sms" || body.execution_mode == ROUTINE_MODE) {
+        return Err(ApiError::BadRequest("A task can't be started by a text rule or as a routine.".into()));
+    }
     if source == "phone-link-sms" && (verify != "allternit" || event_type != "sms.received"
         || !matches!(body.execution_mode.as_str(), "PLAN_ONLY" | "REQUIRE_APPROVAL" | ROUTINE_MODE)) {
         return Err(ApiError::BadRequest("SMS rules require signed sms.received events and a reviewed target.".into()));
@@ -353,6 +367,7 @@ fn normalize_trigger_body(body: CreateTriggerBody) -> Result<NewTrigger, ApiErro
         verify,
         route_id: body.route_id.filter(|r| !r.is_empty()),
         public_url: body.public_url.filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+        automation_id,
     })
 }
 
@@ -396,6 +411,12 @@ async fn create_trigger(
     Json(body): Json<CreateTriggerBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let body = normalize_trigger_body(body)?;
+    let task = body.automation_id.clone().map(|task| (user.user_id.clone(), task));
+    if let Some((owner, task)) = &task {
+        if !crate::flow::starts::takes_webhook(&state.db, owner, task).map_err(|e| ApiError::BadRequest(e.message))? {
+            return Err(ApiError::BadRequest("That task doesn't start on a webhook.".into()));
+        }
+    }
 
     let id = uuid::Uuid::new_v4().to_string();
     // The hash column predates stored secrets; it stays filled for older readers.
@@ -409,8 +430,8 @@ async fn create_trigger(
         let (execution_mode, dispatch) = stored_mode(&body.execution_mode);
         conn.execute(
             "INSERT INTO webhook_triggers
-             (id, user_id, org_id, name, source, event_type, target_agent_id, prompt_template, execution_mode, secret_hash, secret, verify, route_id, public_url, active, dispatch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1, ?15)",
+             (id, user_id, org_id, name, source, event_type, target_agent_id, prompt_template, execution_mode, secret_hash, secret, verify, route_id, public_url, active, dispatch, automation_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1, ?15, ?16)",
             params![
                 id,
                 user.user_id,
@@ -427,6 +448,7 @@ async fn create_trigger(
                 body.route_id,
                 body.public_url,
                 dispatch,
+                body.automation_id,
             ],
         )?;
         conn.query_row(
@@ -438,6 +460,13 @@ async fn create_trigger(
     .await
     .map_err(|e| ApiError::Internal(e.to_string()))?
     .map_err(|e: rusqlite::Error| ApiError::DbError(e.to_string()))?;
+
+    if let Some((owner, task)) = &task {
+        // Deliveries find the task without this too; it is what the task shows.
+        if let Err(e) = crate::flow::starts::link_webhook(&state.db, owner, task, &trigger.id) {
+            warn!(trigger = %trigger.id, code = e.code, "the task does not show its webhook yet");
+        }
+    }
 
     info!("Created webhook trigger {} for agent {}", trigger.id, trigger.target_agent_id);
     // The secret is returned here once, so the person can paste it into the sender.
@@ -763,6 +792,8 @@ struct LoadedTrigger {
     trigger: WebhookTrigger,
     secret: Option<String>,
     secret_hash: Option<String>,
+    /// The automation task it was made for.
+    automation_id: Option<String>,
 }
 
 async fn load_trigger(state: &Arc<AppState>, column: &'static str, value: &str) -> Result<Option<LoadedTrigger>, ApiError> {
@@ -771,9 +802,9 @@ async fn load_trigger(state: &Arc<AppState>, column: &'static str, value: &str) 
     let row = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         conn.query_row(
-            &format!("SELECT {TRIGGER_COLUMNS}, secret_hash FROM webhook_triggers WHERE {column} = ?1"),
+            &format!("SELECT {TRIGGER_COLUMNS}, secret_hash, automation_id FROM webhook_triggers WHERE {column} = ?1"),
             params![value],
-            |row| Ok(LoadedTrigger { trigger: read_trigger(row)?, secret: row.get(15)?, secret_hash: row.get(16)? }),
+            |row| Ok(LoadedTrigger { trigger: read_trigger(row)?, secret: row.get(15)?, secret_hash: row.get(16)?, automation_id: row.get(17)? }),
         )
     })
     .await
@@ -804,13 +835,55 @@ enum SigCheck {
     NoSecret,
 }
 
+fn hex_eq(given: &str, expected: &[u8]) -> bool {
+    constant_time_eq(given.trim().to_ascii_lowercase().as_bytes(), hex::encode(expected).as_bytes())
+}
+
+/// How far a signed time may be from the delivery's, either way. Stripe's own tolerance.
+const STAMP_TOLERANCE_SECS: u64 = 300;
+
+/// `t=<unix seconds>,v1=<hex>`: the signed time and its signatures. `None`: another scheme.
+fn stamped(sig: &str) -> Option<(i64, Vec<&str>)> {
+    let mut ts = None;
+    let mut v1 = Vec::new();
+    for part in sig.split(',') {
+        match part.trim().split_once('=') {
+            Some(("t", v)) => ts = v.parse::<i64>().ok(),
+            Some(("v1", v)) => v1.push(v),
+            _ => {}
+        }
+    }
+    Some((ts?, v1))
+}
+
+/// What a stamped signature covers: `<t>.<body>`.
+fn stamped_message(ts: i64, body: &[u8]) -> Vec<u8> {
+    let mut message = format!("{ts}.").into_bytes();
+    message.extend_from_slice(body);
+    message
+}
+
+fn check_stamp(secret: &str, (ts, v1): (i64, Vec<&str>), body: &[u8], now: i64) -> SigCheck {
+    if now.abs_diff(ts) > STAMP_TOLERANCE_SECS {
+        return SigCheck::Invalid;
+    }
+    let expected = hmac_bytes(secret, &stamped_message(ts, body));
+    if v1.iter().any(|v| hex_eq(v, &expected)) { SigCheck::Ok } else { SigCheck::Invalid }
+}
+
+/// A body that is itself `<t>.<JSON object>`. Its plain signature is one that was made for a
+/// stamped delivery, copied without its time, so it doesn't count.
+fn is_stamped_message(body: &[u8]) -> bool {
+    let Some(dot) = body.iter().position(|b| *b == b'.') else { return false };
+    dot > 0 && body[..dot].iter().all(u8::is_ascii_digit) && matches!(serde_json::from_slice::<Value>(&body[dot + 1..]), Ok(Value::Object(_)))
+}
+
 /// Checks the sender's signature the way that sender makes it.
 fn check_signature(verify: &str, secret: Option<&str>, headers: &HeaderMap, body: &[u8], now: i64) -> SigCheck {
     if verify == "address" {
         return SigCheck::Ok;
     }
     let Some(secret) = secret.filter(|s| !s.is_empty()) else { return SigCheck::NoSecret };
-    let hex_eq = |given: &str, expected: &[u8]| constant_time_eq(given.trim().to_ascii_lowercase().as_bytes(), hex::encode(expected).as_bytes());
     match verify {
         "github" => match header(headers, "x-hub-signature-256") {
             None => SigCheck::Missing("X-Hub-Signature-256"),
@@ -830,30 +903,29 @@ fn check_signature(verify: &str, secret: Option<&str>, headers: &HeaderMap, body
         },
         "stripe" => {
             let Some(sig) = header(headers, "stripe-signature") else { return SigCheck::Missing("Stripe-Signature") };
-            let mut ts = None;
-            let mut v1 = Vec::new();
-            for part in sig.split(',') {
-                match part.trim().split_once('=') {
-                    Some(("t", v)) => ts = v.parse::<i64>().ok(),
-                    Some(("v1", v)) => v1.push(v.to_string()),
-                    _ => {}
-                }
-            }
-            let Some(ts) = ts else { return SigCheck::Invalid };
-            // Stripe's own tolerance: five minutes either way.
-            if (now - ts).abs() > 300 {
-                return SigCheck::Invalid;
-            }
-            let mut signed = format!("{ts}.").into_bytes();
-            signed.extend_from_slice(body);
-            let expected = hmac_bytes(secret, &signed);
-            if v1.iter().any(|v| hex_eq(v, &expected)) { SigCheck::Ok } else { SigCheck::Invalid }
+            stamped(sig).map_or(SigCheck::Invalid, |stamp| check_stamp(secret, stamp, body, now))
         }
         _ => match header(headers, "x-allternit-signature") {
             None => SigCheck::Missing("X-Allternit-Signature"),
-            Some(sig) => if hex_eq(sig.trim_start_matches("sha256="), &hmac_bytes(secret, body)) { SigCheck::Ok } else { SigCheck::Invalid },
+            Some(sig) => match stamped(sig) {
+                Some(stamp) => check_stamp(secret, stamp, body, now),
+                None if is_stamped_message(body) => SigCheck::Invalid,
+                None => if hex_eq(sig.trim_start_matches("sha256="), &hmac_bytes(secret, body)) { SigCheck::Ok } else { SigCheck::Invalid },
+            },
         },
     }
+}
+
+/// When the sender's request arrived. cloud-api holds deliveries for a computer that is off, for up
+/// to 24 hours, and says when it got them; a caller's own copy of that header never gets past it.
+fn arrived_at(headers: &HeaderMap, arrival: Arrival, now: i64) -> i64 {
+    if arrival != Arrival::Relayed {
+        return now;
+    }
+    header(headers, crate::channel_relay::QUEUED_AT_HEADER)
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|at| (now - 24 * 3600..=now + 60).contains(at))
+        .unwrap_or(now)
 }
 
 /// The event name in the sender's own words: `pull_request.opened`,
@@ -945,7 +1017,11 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     } else if trigger.verify == "address" && arrival != Arrival::Relayed {
         SigCheck::Missing("relay signature (use the trigger's public address)")
     } else {
-        check_signature(&trigger.verify, loaded.secret.as_deref(), headers, body, chrono::Utc::now().timestamp())
+        let mut now = chrono::Utc::now().timestamp();
+        if trigger.verify == "allternit" {
+            now = arrived_at(headers, arrival, now);
+        }
+        check_signature(&trigger.verify, loaded.secret.as_deref(), headers, body, now)
     };
     // Triggers made before secrets were stored: the old secret header still works.
     if check == SigCheck::NoSecret && trigger.verify == "allternit" {
@@ -1010,6 +1086,17 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
     } else {
         (status, reason)
     };
+    // Automation tasks that listen for this delivery, whether or not a bot does too.
+    let (status, reason) = if status == "pending" && !sms {
+        match start_tasks(state, &trigger, loaded.automation_id.as_deref(), headers, &names, &payload, body, arrival).await {
+            Ok(None) => (status, reason),
+            Ok(Some((status, why))) => (status, Some(why.to_string())),
+            // Not certain what started: the sender delivers it again, and nothing starts twice.
+            Err(()) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else {
+        (status, reason)
+    };
     // ROUTINE mode: no task thread. Decided before the delivery is recorded,
     // so a refusal is logged with its reason and the sender gets the answer now.
     let mut routine_run: Option<(Vec<(crate::routine_local_scheduler::LocalRoutine, crate::routine_local_scheduler::FlightGuard)>, Value)> = None;
@@ -1062,6 +1149,127 @@ async fn handle_delivery(state: &Arc<AppState>, loaded: LoadedTrigger, headers: 
         let _ = update_delivery_status(&st.db, &id, status, None, error).await;
     });
     (StatusCode::ACCEPTED, Json(json!({ "status": "accepted", "delivery_id": delivery_id }))).into_response()
+}
+
+/// Deliveries without a signature or an id: the same content within this many seconds is the same
+/// event.
+const SAME_EVENT_SECS: i64 = 300;
+
+/// What makes two deliveries the same event.
+#[derive(Debug, PartialEq)]
+struct EventId {
+    id: String,
+    /// The id it had in the minutes before, when it is known by its content for a while only.
+    before: Option<String>,
+    /// Nothing the sender signed tells this delivery from a copy of it.
+    no_mark: bool,
+}
+
+/// The id of this event. For a signed delivery it comes only from what the signature covers. The
+/// headers beside it, ids and event names included, are anyone's: a copied delivery could carry new
+/// ones and start its task again.
+fn event_id(verify: &str, headers: &HeaderMap, names: &[String], payload: &Value, body: &[u8], now: i64) -> EventId {
+    let hash = |signed: &[u8]| hex::encode(Sha256::digest(signed));
+    let named = |keys: &[&str]| keys.iter().find_map(|k| payload[*k].as_str()).filter(|id| !id.is_empty()).map(str::to_string);
+    const IDS: &[&str] = &["eventId", "event_id", "deliveryId", "delivery_id"];
+    let known = |id: String| EventId { id, before: None, no_mark: false };
+    match verify {
+        // These bodies hold their own ids and times.
+        "github" | "shopify" => known(hash(body)),
+        "stripe" => known(named(&["id"]).unwrap_or_else(|| hash(body))),
+        "linear" => {
+            // The time of sending is new at every retry; `createdAt` is the event's own.
+            let mut event = payload.clone();
+            if payload["createdAt"].is_string() {
+                if let Some(fields) = event.as_object_mut() {
+                    fields.remove("webhookTimestamp");
+                }
+            }
+            known(hash(event.to_string().as_bytes()))
+        }
+        // Nothing is signed: whoever has the address can send anything.
+        "address" => {
+            let sent = || ["x-allternit-delivery", "webhook-id", "idempotency-key"].iter().find_map(|h| header(headers, h)).map(str::to_string);
+            if let Some(id) = named(IDS).or_else(sent) {
+                return known(id);
+            }
+            let part = |n: i64| format!("{}:{}:{n}", hash(body), names[0]);
+            let n = now.div_euclid(SAME_EVENT_SECS);
+            EventId { id: part(n), before: Some(part(n - 1)), no_mark: false }
+        }
+        _ => {
+            if let Some(id) = named(IDS) {
+                return known(id);
+            }
+            match header(headers, "x-allternit-signature").and_then(stamped) {
+                Some((ts, _)) => known(hash(&stamped_message(ts, body))),
+                None => EventId { no_mark: true, ..known(hash(body)) },
+            }
+        }
+    }
+}
+
+/// Start the automation tasks this delivery is for. `Some`: it was made for a task, so no bot runs
+/// and this is its status. The payload goes in as data for `{{start.*}}`, never as instructions.
+#[allow(clippy::too_many_arguments)]
+async fn start_tasks(
+    state: &Arc<AppState>,
+    trigger: &WebhookTrigger,
+    task: Option<&str>,
+    headers: &HeaderMap,
+    names: &[String],
+    payload: &Value,
+    body: &[u8],
+    arrival: Arrival,
+) -> Result<Option<(&'static str, &'static str)>, ()> {
+    use crate::flow::starts;
+    if arrival == Arrival::Test {
+        return Ok(task.map(|_| ("accepted", "Test event received. The task runs on real events only.")));
+    }
+    let EventId { id, before, no_mark } = event_id(&trigger.verify, headers, names, payload, body, chrono::Utc::now().timestamp());
+    let mut data = match payload {
+        Value::Object(fields) => fields.clone(),
+        other => serde_json::Map::from_iter([("value".to_string(), other.clone())]),
+    };
+    data.entry("event").or_insert_with(|| json!(names[0]));
+    let mut events = vec![starts::Happened {
+        owner: trigger.user_id.clone(),
+        source: "webhook",
+        from: trigger.id.clone(),
+        names: names.to_vec(),
+        event_id: id.clone(),
+        event_id_before: before,
+        data: Value::Object(data),
+        task: task.map(str::to_string),
+        ..Default::default()
+    }];
+    if trigger.verify == "github" {
+        events.extend(starts::github(&trigger.user_id, names, payload, id));
+    }
+    let db = state.db.clone();
+    let fired = tokio::task::spawn_blocking(move || {
+        let here = starts::here();
+        let mut all = starts::Fired::default();
+        for event in &events {
+            let one = starts::fire_event(&db, here.as_deref(), event)?;
+            all.started.extend(one.started);
+            all.before += one.before;
+            all.refused += one.refused;
+            all.paused |= one.paused;
+        }
+        Ok::<_, crate::flow::errors::FlowError>(all)
+    })
+    .await
+    .map_err(|e| warn!(error = %e, "could not start tasks for a webhook"))?
+    .map_err(|e| warn!(code = e.code, "could not start tasks for a webhook"))?;
+    Ok(task.map(|_| match fired {
+        starts::Fired { paused: true, .. } => ("accepted", "Skipped: all bots are paused."),
+        starts::Fired { started, .. } if !started.is_empty() => ("accepted", "The task started."),
+        starts::Fired { before: 1.., .. } if no_mark => ("accepted", "The same message started this task before. For a new start, put a new eventId in it or sign the time."),
+        starts::Fired { before: 1.., .. } => ("accepted", "Delivered before. The task ran once."),
+        starts::Fired { refused: 1.., .. } => ("rejected", "The task couldn't start. Open it to see why."),
+        _ => ("rejected", "Skipped: the task is off or deleted, waits for something else, or runs on another computer."),
+    }))
 }
 
 async fn recent_runs(state: &Arc<AppState>, trigger_id: &str) -> i64 {
@@ -1141,7 +1349,9 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
     check_trigger_bot(state, trigger).await?;
     let instructions = trigger.prompt_template.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string());
     let rt = crate::thread_routes::GizziRuntime { db: state.db.clone() };
-    let thread = crate::thread_routes::create(
+    // Set up by the owner and set off by an outside app, like a routine by the clock.
+    let order = crate::order_source::person(&state.db, &trigger.user_id, Some("outside_app"));
+    let thread = crate::order_source::scope(order, crate::thread_routes::create(
         &state.db,
         &rt,
         &trigger.user_id,
@@ -1162,7 +1372,7 @@ async fn run_trigger_bot(state: &Arc<AppState>, trigger: &WebhookTrigger, delive
             depends_on: vec![],
             dependency_conditions: Default::default(),
         },
-    )
+    ))
     .await?;
     let session = thread.current_session_id.clone().ok_or("The bot's thread has no session")?;
     {
@@ -1886,6 +2096,76 @@ mod tests {
         assert_eq!(event_name("stripe", &h, &json!({"type":"invoice.paid"})), "invoice.paid");
         assert!(event_matches("invoice.paid, customer", &["customer.created".to_string()]));
         assert!(!event_matches("invoice.paid", &["invoice.payment_failed".to_string()]));
+    }
+
+    /// `t=…,v1=…` over "<t>.<body>" in X-Allternit-Signature, beside the plain body signature.
+    #[test]
+    fn allternit_signature_with_a_time() {
+        let body = br#"{"event":"ping"}"#;
+        let now = 1_800_000_000;
+        let mac = hex::encode(hmac_bytes("s", &stamped_message(now, body)));
+        let with = |sig: String| {
+            let mut h = HeaderMap::new();
+            h.insert("x-allternit-signature", sig.parse().unwrap());
+            h
+        };
+        let check = |h: &HeaderMap, body: &[u8], at: i64| check_signature("allternit", Some("s"), h, body, at);
+        let stamp = with(format!("t={now},v1={mac}"));
+        assert_eq!(check(&stamp, body, now + 300), SigCheck::Ok);
+        assert_eq!(check(&stamp, body, now + 301), SigCheck::Invalid);
+        // Another time, or none, is not what was signed.
+        assert_eq!(check(&with(format!("t={},v1={mac}", now + 900)), body, now + 900), SigCheck::Invalid);
+        assert_eq!(check(&with(format!("t={},v1={mac}", i64::MIN)), body, now), SigCheck::Invalid);
+        assert_eq!(check(&with(mac.clone()), body, now), SigCheck::Invalid);
+        // The signed message itself passed off as a plain body.
+        assert_eq!(check(&with(mac), &stamped_message(now, body), now), SigCheck::Invalid);
+        for plain in [&body[..], b"12.5", b"no JSON. at all"] {
+            assert_eq!(check(&with(sign_hex("s", plain)), plain, now), SigCheck::Ok);
+        }
+
+        // Held in the cloud for a computer that was off: judged by when it arrived there.
+        let mut held = stamp;
+        held.insert(crate::channel_relay::QUEUED_AT_HEADER, now.to_string().parse().unwrap());
+        assert_eq!(arrived_at(&held, Arrival::Relayed, now + 7200), now);
+        assert_eq!(arrived_at(&held, Arrival::Direct, now + 7200), now + 7200);
+        assert_eq!(arrived_at(&held, Arrival::Relayed, now + 90_000), now + 90_000);
+    }
+
+    #[test]
+    fn a_signed_event_is_known_only_by_what_was_signed() {
+        let now = 1_800_000_000;
+        let id = |verify: &str, pairs: &[(&'static str, &str)], body: &Value, at: i64| {
+            let mut h = HeaderMap::new();
+            for (name, value) in pairs {
+                h.insert(*name, value.parse().unwrap());
+            }
+            let names = event_names(verify, &h, body);
+            event_id(verify, &h, &names, body, body.to_string().as_bytes(), at)
+        };
+        let bare = json!({ "order": 12 });
+        let first = id("allternit", &[], &bare, now);
+        assert!(first.no_mark);
+        let changed = [("x-allternit-delivery", "new"), ("webhook-id", "new"), ("idempotency-key", "new"), ("x-allternit-event", "new")];
+        for header in changed {
+            assert_eq!(id("allternit", &[header], &bare, now + 86_400), first, "{header:?}");
+        }
+        // Two honest deliveries of the same content differ by their signed time or id.
+        let stamp = |t: &str| id("allternit", &[("x-allternit-signature", t)], &bare, now);
+        assert_ne!(stamp("t=1800000000,v1=aa"), stamp("t=1800000001,v1=bb"));
+        assert!(!stamp("t=1800000000,v1=aa").no_mark);
+        assert_eq!(id("allternit", &[("webhook-id", "new")], &json!({ "eventId": "e1" }), now).id, "e1");
+
+        // Linear sends again with a new time of sending.
+        let linear = |sent: i64, title: &str| json!({ "type": "Issue", "action": "update", "createdAt": "2026-12-01T00:00:00Z",
+                                                      "webhookTimestamp": sent, "data": { "title": title } });
+        let one = id("linear", &[("linear-delivery", "a")], &linear(1, "Fix"), now);
+        assert_eq!(id("linear", &[("linear-delivery", "b")], &linear(2, "Fix"), now + 86_400), one);
+        assert_ne!(id("linear", &[("linear-delivery", "a")], &linear(1, "Ship"), now), one);
+
+        // An address without a signature works as before: the same content for a few minutes.
+        let one = id("address", &[], &bare, now);
+        assert_eq!(id("address", &[], &bare, now + 300).before, Some(one.id));
+        assert_eq!(id("address", &[("webhook-id", "w1")], &bare, now).id, "w1");
     }
 
     fn gh_names(payload: Value) -> Vec<String> {

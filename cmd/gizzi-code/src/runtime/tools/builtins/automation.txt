@@ -27,3 +27,5 @@ Choosing the time:
 Runs are unattended: a step that needs the user's approval is refused, the run stops, and the user gets a notice. Don't schedule work that needs approval. After you create or change a scheduled task, read it back: what it does, what approval setting it got (the result gives you the sentence) and when it runs next, in their time zone.
 
 A run that a scheduled task started cannot create scheduled tasks.
+
+Automation Tasks are something else: tasks and workflows with steps that the user makes in the Allternit app. Call them "tasks". list_tasks shows them, read_task and read_run open one, start_task starts one the user asked for. To help the user write one, read a similar task for the form, then check yours with draft_task: it saves nothing, the user saves it in the app. A step that sends a text, call, email or post waits for the user's own yes in the app; you can never give it. A task can't make, change or start tasks.

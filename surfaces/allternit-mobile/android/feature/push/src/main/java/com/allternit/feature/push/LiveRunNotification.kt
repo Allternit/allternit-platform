@@ -48,6 +48,7 @@ object LiveRunNotification {
             focus?.sessionId?.let { put("sessionId", it) }
             focus?.inboxId?.let { put("inboxId", it); put("event", "approval.requested") }
             focus?.contentHash?.let { put("contentHash", it) }
+            if (focus?.approveInline == true) put("approveInline", "true")
         }
         val builder = Notification.Builder(context, CHANNEL_LIVE)
             .setSmallIcon(com.allternit.core.design.R.drawable.ph_bell)

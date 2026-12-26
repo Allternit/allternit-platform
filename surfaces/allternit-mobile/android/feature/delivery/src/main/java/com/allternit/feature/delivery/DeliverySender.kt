@@ -102,7 +102,7 @@ object DeliverySender {
             finally { if (generation == run) { DeliveryOutboxPoll.stop(); unlisten(); recipients.clear(); config = null } }
         }
     }
-    fun signOut(context: Context) { DeliveryBusinessSenderService.disable(context); stop(); DeliverySenderStore(context).clear() }
+    fun signOut(context: Context) { DeliveryBusinessSenderService.disable(context); stop(); DeliverySenderStore(context).clear(); OwnTexts.turnOff(context) }
     fun stop() { generation++; enabled = false; DeliveryOutboxPoll.stop(); loop?.cancel(); loop = null; unlisten(); recipients.clear(); config = null; workspaceId = null }
     private fun unlisten() { receiver?.let { runCatching { app?.unregisterReceiver(it) } }; receiver = null }
     private fun clearLocal() { DeliveryOutboxPoll.stop(); unlisten(); recipients.clear(); config = null; workspaceId = null; store?.clear() }
@@ -222,7 +222,7 @@ object DeliverySender {
     }
     /** Normalize on-device using the selected SIM country; unknown sources never leave the phone. */
     @SuppressLint("MissingPermission")
-    private fun inboundNumber(context: Context, raw: String, sim: Int): String? {
+    internal fun inboundNumber(context: Context, raw: String, sim: Int): String? {
         if (raw.matches(Regex("\\+[1-9][0-9]{7,14}"))) return raw
         return runCatching {
             val phone = context.getSystemService(android.telephony.TelephonyManager::class.java)?.createForSubscriptionId(sim) ?: return@runCatching null

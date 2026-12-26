@@ -468,7 +468,9 @@ pub struct ToolsetRequest {
     pub project_id: Option<String>,
     /// The chat session the run belongs to, for the Agents wall's "this
     /// chat" filter (`computer_agents`). Display only: stored on the run row
-    /// only when it is one of the caller's own sessions; never an authority.
+    /// only when it is one of the caller's own sessions. It never lets a call
+    /// through alone: a Vault rule needs it to be a chat of the bot that owns
+    /// the computer (`vault_rule_bot`).
     #[serde(default)]
     pub session_id: Option<String>,
     /// The run this run re-runs (a blocked cloud run started again on the
@@ -2404,6 +2406,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             let (name, domain) = credential_ask(user, &req.input);
             crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.allowed(&user.user_id, run, &name, domain.as_deref())
         });
+    // A Vault rule ("For a day", "Always") for the bot at work on its own computer, on the page the
+    // server saw. Watch mode, the safety monitor and every irreversible class but the login itself
+    // still ask, and so does a login from outside the Vault.
+    let rule_allowed = !run_allowed && vault_rule_covers(state, user, &computer, &target, &req, &safety);
+    let login_covered = run_allowed || rule_allowed;
     // "For this task" (plan D9), checked before the confirmation: a live
     // grant for this run, this computer and this call's class (member + op +
     // app or domain, computed here from the screen) lets the call go on
@@ -2412,7 +2419,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     // already presents a grant, or a delete / payment / sign class.
     let action_class = crate::task_grants::computer_class(&req.member, &scaled, &safety.context, safety.irreversible, &safety.step);
     let grant_may_cover = crate::task_grants::computer_grant_may_cover(&req.member, &safety, action_class.as_ref());
-    let task_grant = if !run_allowed && grant_may_cover && req.approval_grant.is_none() {
+    let task_grant = if !login_covered && grant_may_cover && req.approval_grant.is_none() {
         req.run_id
             .as_deref()
             .zip(action_class.as_ref())
@@ -2423,7 +2430,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     if let Some(grant) = &task_grant {
         tracing::info!(grant = %grant, member = %req.member, run_id = ?req.run_id, "toolset call runs under a \"For this task\" grant");
     }
-    if !run_allowed && task_grant.is_none() && (safety_confirm
+    if !login_covered && task_grant.is_none() && (safety_confirm
         || (req.within_subtask.is_none()
             && !access_exempt
             && (needs_approval(spec, target.sandboxed())
@@ -2556,7 +2563,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         let outcome = match req.member.as_str() {
             "run_subtask" => crate::computer_subtask::run(state, user, &computer, &target, &req.input, &run_id).await,
             "run_skill" => crate::computer_subtask::run_skill(state, user, &computer, &target, &req.input, &run_id).await,
-            _ => crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id).await,
+            _ => {
+                // Nobody approves a fill a Vault rule covers, so it may land only on the page the rule matched.
+                let only_on = safety.context.host.as_deref().filter(|_| rule_allowed);
+                crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id, only_on).await
+            }
         };
         emit_action(&computer, req.toolset, &req.member, None, None, req.run_id.as_deref(), &actor, outcome.is_ok());
         let frame = crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
@@ -2565,6 +2576,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         return match outcome {
             Ok(mut result) => {
                 settle(!result.is_error);
+                if req.member == "use_credential" && !result.is_error {
+                    if let Some(name) = vault_login(user, &req.input) {
+                        crate::allternit_vault::vault_items::mark_login_used(&state.db, &user.user_id, &name);
+                    }
+                }
                 if crate::computer_safety::observation_member(&req.member) {
                     crate::computer_safety::mark_untrusted(&req.member, &mut result.content, &secrets);
                 }
@@ -2630,6 +2646,47 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             respond(StatusCode::OK, r)
         }
     }
+}
+
+/// The Vault login a `use_credential` call fills, or `None` when the value comes from the
+/// keychain, Bitwarden or 1Password, which have no Vault rules.
+fn vault_login(user: &AuthUser, input: &Value) -> Option<String> {
+    let source = input.get("source").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let (name, _) = credential_ask(user, input);
+    (matches!(source, None | Some("vault")) && crate::aci_credentials::CREDENTIALS.get_metadata(&user.user_id, &name).is_some()).then_some(name)
+}
+
+/// The bot whose Vault rules answer for this call: the bot of the owner's chat the run belongs to,
+/// when that bot also owns the computer. Without a chat the server knows, or when either bot or the
+/// call's own `agent_id` differs, nobody's rules apply and the fill asks: a bot at work on another
+/// bot's computer must not use that bot's logins.
+fn vault_rule_bot<'a>(db: &crate::db::DbHandle, user_id: &str, computer_bot: Option<&'a str>, session_id: Option<&str>, agent_id: Option<&str>) -> Option<&'a str> {
+    let owner = computer_bot.map(str::trim).filter(|b| !b.is_empty())?;
+    let (_, acting) = crate::task_grants::thread_for_session(db, user_id, session_id.map(str::trim)?)?;
+    let named = agent_id.map(str::trim).filter(|a| !a.is_empty());
+    (acting == owner && named.map_or(true, |a| a == owner)).then_some(owner)
+}
+
+/// Whether a Vault rule lets this `use_credential` call run without asking. The bot is
+/// [`vault_rule_bot`], and the page is the one the server observed, never the declared `domain`. A call that names an element asks: the element can be in another
+/// window than that page. Only a run's own Chrome on a Linux guest can be filled this way
+/// (`computer_login_page`), so every other target asks, even one that reports its page.
+fn vault_rule_covers(state: &Arc<AppState>, user: &AuthUser, computer: &ComputerResponse, target: &Target, req: &ToolsetRequest, safety: &crate::computer_safety::Assessment) -> bool {
+    let own_chrome = matches!(target, Target::Guest { os, agent_display: Some(_), .. } if os != "windows");
+    if req.member != "use_credential"
+        || !own_chrome
+        || safety.watch.is_some()
+        || !matches!(safety.irreversible, None | Some(crate::computer_safety::Irreversible::Credentials))
+        || safety.monitor.as_ref().is_some_and(|m| matches!(m.verdict.as_str(), "confirm" | "pause" | "unsure" | "failed"))
+        || !safety.context.known
+        || req.input.get("element_id").and_then(Value::as_str).is_some_and(|e| !e.trim().is_empty())
+    {
+        return false;
+    }
+    vault_login(user, &req.input).is_some_and(|name| {
+        let bot = vault_rule_bot(&state.db, &user.user_id, computer.bot_id.as_deref(), req.session_id.as_deref(), req.agent_id.as_deref());
+        crate::allternit_vault::vault_items::login_fill_allowed(&state.db, &user.user_id, bot, &name, safety.context.host.as_deref())
+    })
 }
 
 /// The person's approval for one call: `Err((status, body))` with the
@@ -3987,6 +4044,25 @@ mod computer_batch_approval {
                 rusqlite::params![run, owner, at],
             )
             .unwrap();
+    }
+
+    /// Bot A at work on bot B's computer must not use bot B's Vault rules.
+    #[tokio::test]
+    async fn a_vault_rule_follows_the_bot_at_work() {
+        let st = app("rule-bot").await;
+        let conn = st.db.connect().unwrap();
+        for (thread, bot, session) in [("th-a", "bot-a", "ses_a"), ("th-b", "bot-b", "ses_b")] {
+            conn.execute("INSERT INTO bot_threads (id, user_id, bot_id, title, status, last_activity_at, created_at, updated_at) VALUES (?1, 'owner-a', ?2, 'Plans', 'idle', 't', 't', 't')", [thread, bot]).unwrap();
+            conn.execute("INSERT INTO bot_thread_sessions (thread_id, generation, session_id, started_at) VALUES (?1, 1, ?2, 't')", [thread, session]).unwrap();
+        }
+        let bot = |owner: &str, session: Option<&str>, agent: Option<&str>| super::vault_rule_bot(&st.db, owner, Some("bot-b"), session, agent);
+        assert_eq!(bot("owner-a", Some("ses_b"), None), Some("bot-b"));
+        assert_eq!(bot("owner-a", Some("ses_b"), Some("bot-b")), Some("bot-b"));
+        assert_eq!(bot("owner-a", Some("ses_a"), None), None, "another bot's chat");
+        assert_eq!(bot("owner-a", Some("ses_b"), Some("bot-a")), None, "the call names another bot");
+        assert_eq!(bot("owner-a", None, Some("bot-b")), None, "the caller's word alone");
+        assert_eq!(bot("owner-z", Some("ses_b"), None), None, "not this owner's chat");
+        assert_eq!(super::vault_rule_bot(&st.db, "owner-a", None, Some("ses_b"), None), None, "the computer has no bot");
     }
 
     #[tokio::test]

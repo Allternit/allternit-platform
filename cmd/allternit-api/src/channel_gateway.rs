@@ -656,6 +656,11 @@ pub struct SendReq {
     /// to that turn's Platform API response. Never from the HTTP body.
     #[serde(skip)]
     pub calling_session: Option<String>,
+    /// The automation effect a person approved on its review screen (`flow::effects` claimed it).
+    /// It stands in for the hold below and for nothing else: a deny rule, a block, a draft-only
+    /// bot and the platform's own refusals still count. Never from the HTTP body.
+    #[serde(skip)]
+    pub approved_effect: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -786,7 +791,7 @@ pub async fn send(db: &DbHandle, tx: &dyn ChannelTransport, owner: &str, thread_
         crate::autonomy::Verdict::Hold { reason } => Some(reason.clone()),
         _ => None,
     });
-    let needs_approval = policy.as_deref() == Some("ask") || req.consequential.unwrap_or(false) || aut_hold.is_some();
+    let needs_approval = req.approved_effect.is_none() && (policy.as_deref() == Some("ask") || req.consequential.unwrap_or(false) || aut_hold.is_some());
     let mut consume: Option<String> = None;
     if needs_approval {
         let ok = match &req.allternit_approval_id {
@@ -1448,7 +1453,7 @@ async fn channel_send_h(State(state): State<Arc<AppState>>, Extension(user): Ext
         Ok(f) => f,
         Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.sentence(&binding.provider), "code": e.code().to_uppercase() }))).into_response(),
     };
-    let req = SendReq { text: b.text, posting_identity_id: b.posting_identity_id, correlation_id: b.correlation_id, consequential: b.consequential, allternit_approval_id: b.allternit_approval_id, files, calling_session: None };
+    let req = SendReq { text: b.text, posting_identity_id: b.posting_identity_id, correlation_id: b.correlation_id, consequential: b.consequential, allternit_approval_id: b.allternit_approval_id, files, calling_session: None, approved_effect: None };
     outcome_response(send(&state.db, tx.as_ref(), &user.user_id, &thread_id, &req).await)
 }
 

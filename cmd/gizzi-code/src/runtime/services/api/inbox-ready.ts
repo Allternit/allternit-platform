@@ -5,6 +5,8 @@
  */
 import type { AnswerEnvelope } from '@/runtime/integrations/artifacts/answer-contract'
 import { apiFetch, getAllternitApiConfigWithDeviceToken } from '@/runtime/services/api/allternitApi'
+import { isTaskApproval, REVIEW_FIRST } from '@/runtime/services/api/automation-review'
+import { InboxError, sendDecision } from '@/runtime/services/api/inbox'
 
 export interface ReadyItem {
   id: string
@@ -18,6 +20,9 @@ export interface ReadyItem {
   threadId?: string
   readyAnswer?: ReadyAnswer
   url?: string
+  /** `flow_step`: a task's approval, answered on its own review (`detail.flow.approvalId`). */
+  subkind?: string
+  detail?: unknown
 }
 export type ReadyAnswer = 'approve' | 'reply' | 'resolve' | 'open'
 export interface ReadyInbox {
@@ -76,6 +81,18 @@ async function post(path: string, body: unknown, what: string): Promise<void> {
   if (!res.ok) throw new Error(`Could not ${what} (HTTP ${res.status}).`)
 }
 
+/** One decision, with what became of it. A changed item is a `ReadyChangedError`. */
+async function decide(path: string, body: unknown, decision: 'approve' | 'deny'): Promise<void> {
+  try {
+    await sendDecision(path, body, decision)
+  } catch (e) {
+    if (!(e instanceof InboxError) || e.status !== 409) throw e
+    if (e.code === undefined || e.code === 'changed') throw new ReadyChangedError()
+    // A review happens in the app, like any other send.
+    throw e.code === 'review_required' ? new InboxError(403, e.message, 'person_required') : e
+  }
+}
+
 /** The item changed under the person (HTTP 409). Reload it and review again. */
 export class ReadyChangedError extends Error {
   constructor() {
@@ -84,17 +101,18 @@ export class ReadyChangedError extends Error {
   }
 }
 
-/** approve/deny through the existing inbox route, with the item's contentHash. */
+/** approve/deny through the existing inbox route, with the item's contentHash. A task's approval takes no yes here. */
 export async function answerReadyApprove(item: ReadyItem, decision: 'approve' | 'deny'): Promise<void> {
+  if (decision === 'approve' && isTaskApproval(item)) throw new Error(REVIEW_FIRST)
   const body: Record<string, unknown> = decision === 'deny' ? { decision: 'deny' } : {}
   if (item.contentHash) body.contentHash = item.contentHash
-  await post(`/api/v1/inbox/${encodeURIComponent(item.id)}/approve`, body, decision)
+  await decide(`/api/v1/inbox/${encodeURIComponent(item.id)}/approve`, body, decision)
 }
 
 /** resolve through the kernel route (id is `kernel:<request_id>`). */
 export async function answerReadyResolve(item: ReadyItem, decision: 'approve' | 'deny'): Promise<void> {
   const requestId = item.id.startsWith('kernel:') ? item.id.slice('kernel:'.length) : item.id
-  await post('/api/v1/kernel/approvals/resolve', { request_id: requestId, decision }, 'resolve')
+  await decide('/api/v1/kernel/approvals/resolve', { request_id: requestId, decision }, decision)
 }
 
 /** Reply into the bot thread. */

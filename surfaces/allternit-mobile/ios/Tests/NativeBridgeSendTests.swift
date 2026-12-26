@@ -12,6 +12,8 @@ final class NativeBridgeSendTests: XCTestCase {
     private var defaults: UserDefaults!
     private var composer: FakeComposer!
     private var executor: SendExecutor!
+    /// What the send shortcut got, one entry per time it asked.
+    private var handed: [[QueuedText]] = []
     private let bot = NativeCaller(principal: "bot:helper")!
 
     /// Stands in for `MFMessageComposeViewController` (needs a device and a person).
@@ -148,6 +150,48 @@ final class NativeBridgeSendTests: XCTestCase {
         XCTAssertNil(executor.jobs().first { $0.idempotencyKey == "k-away" }, "nothing went out, so the key stays free")
     }
 
+    // MARK: - Send shortcut queue
+
+    func testTheSendShortcutGetsATextOnceEvenWhenItRunsTwice() async throws {
+        let c = try chat()
+        executor.shortcutQueueInstalled = true
+        executor.isShortcutKnown = { true }
+        // Two runs take the texts and neither reports back; then the run times out.
+        executor.runShortcut = { [unowned self] _, _ in
+            self.handed = [self.executor.takeTexts(), self.executor.takeTexts()]
+            return ["ok": false, "detail": ["error": "timeout"]]
+        }
+        let result = try await executor.execute(params: params(c), caller: bot, conversation: c) as? [String: Any]
+        XCTAssertEqual(handed.map { $0.map(\.body) }, [["Yes, see you at 7"], []])
+        XCTAssertEqual(result?["outcome"] as? String, "unknown", "it may have gone")
+        XCTAssertTrue(composer.opened.isEmpty, "a text that may have gone is not offered again")
+    }
+
+    func testATextTheShortcutNeverTookGoesToTheComposeSheet() async throws {
+        let c = try chat()
+        executor.shortcutQueueInstalled = true
+        executor.isShortcutKnown = { true }
+        executor.runShortcut = { _, _ in ["ok": false, "detail": ["error": "shortcut_not_installed"]] }
+        _ = try await executor.execute(params: params(c), caller: bot, conversation: c)
+        XCTAssertEqual(composer.opened.count, 1)
+        XCTAssertTrue(executor.takeTexts().isEmpty)
+    }
+
+    func testAnApprovalThatRunsOutWhileQueuedIsNotHandedOut() async throws {
+        let c = try chat()
+        executor.shortcutQueueInstalled = true
+        executor.isShortcutKnown = { true }
+        executor.runShortcut = { [unowned self] _, _ in
+            self.executor.now = { Date().addingTimeInterval(700) }
+            self.handed = [self.executor.takeTexts()]
+            return ["ok": true]
+        }
+        let refused = await code { try await self.executor.execute(params: self.params(c), caller: self.bot, conversation: c) }
+        XCTAssertEqual(refused, "expired")
+        XCTAssertEqual(handed.map(\.count), [0])
+        XCTAssertTrue(composer.opened.isEmpty)
+    }
+
     func testCancelBeforeExecuteMeansTheTextNeverOpens() async throws {
         let c = try chat()
         let cancel = try await executor.cancel(params: ["job_id": "pmj_idem-1"], caller: bot) as? [String: Any]
@@ -207,7 +251,8 @@ final class NativeBridgeSendTests: XCTestCase {
         XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["subkind": "messages_access"]))
         XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["approveInline": false]))
         XCTAssertFalse(NotificationActions.approveAllowed(category: NotificationCategoryID.textHold, data: [:]))
-        XCTAssertTrue(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["subkind": "email_draft"]))
+        XCTAssertFalse(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["kind": "approval"]))
+        XCTAssertTrue(NotificationActions.approveAllowed(category: "APPROVAL_INLINE", data: ["kind": "approval", "approveInline": true]))
         let textHold = NotificationCategories.all().first { $0.identifier == NotificationCategoryID.textHold }
         XCTAssertEqual(textHold?.actions.map(\.identifier), [NotificationActionID.review.rawValue, NotificationActionID.deny.rawValue])
     }

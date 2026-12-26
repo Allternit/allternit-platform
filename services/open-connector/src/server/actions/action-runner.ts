@@ -10,6 +10,7 @@ import { executeAction as executeProviderAction } from "../../core/execution.ts"
 import {
   createReadGuardedFetcher,
   isReadGuardRefusedService,
+  isWriteNamedAction,
   outsideReadScope,
   runReadGuarded,
 } from "../../core/read-guard.ts";
@@ -87,7 +88,7 @@ export class ActionRunner {
       : undefined;
     const context = this.createExecutionContext(input.connectionName);
     const result = input.readOnly
-      ? await this.runReadOnly(action.service, () =>
+      ? await this.runReadOnly(action.service, action.id, () =>
           executeProviderAction(
             action,
             executor,
@@ -135,7 +136,20 @@ export class ActionRunner {
     return { executionId, result };
   }
 
-  private async runReadOnly(service: string, run: () => Promise<ExecutionResult>): Promise<ExecutionResult> {
+  private async runReadOnly(
+    service: string,
+    actionId: string,
+    run: () => Promise<ExecutionResult>,
+  ): Promise<ExecutionResult> {
+    if (isWriteNamedAction(actionId)) {
+      return {
+        ok: false,
+        error: {
+          code: "read_only_refused",
+          message: `read_action refuses ${actionId}: this action writes; use execute_action through an approval`,
+        },
+      };
+    }
     if (isReadGuardRefusedService(service)) {
       return {
         ok: false,

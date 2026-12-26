@@ -374,6 +374,25 @@ pub fn enqueue(
     enqueue_triaged(st, owner, sid, event_id, payload, crate::mcp_wake::Triage::Act)
 }
 
+/// Automation tasks that start on this app event. Before the receipt is written: when this fails
+/// the event is delivered again, and a task that did start then has seen its key.
+fn start_tasks(st: &AppState, c: &rusqlite::Connection, owner: &str, sid: &str, event_id: &str, payload: &Value) -> Result<(), String> {
+    let connector: Option<String> = c
+        .query_row(
+            "SELECT connector_id FROM mcp_event_subscriptions WHERE id=?1 AND user_id=?2",
+            params![sid, owner],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match connector {
+        Some(connector) => crate::flow::starts::app(&st.db, owner, &connector, event_id, payload)
+            .map(|_| ())
+            .map_err(|e| e.message),
+        None => Ok(()),
+    }
+}
+
 /// [`enqueue`] after C5 triage: `Drop` records the receipt and starts no
 /// run; `Batch` collects into at least the 60 s window
 /// ([`crate::mcp_wake::BATCH_WINDOW_MS`]); `Act` keeps the rule's own batch
@@ -389,6 +408,7 @@ pub fn enqueue_triaged(
     triage: crate::mcp_wake::Triage,
 ) -> Result<(), String> {
     let mut c = conn(st)?;
+    start_tasks(st, &c, owner, sid, event_id, payload)?;
     let tx = c
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -534,7 +554,9 @@ impl Executor for BotExecutor {
         }
         // Use the product's real thread/session/turn runtime, never an arbitrary shell.
         let rt = crate::thread_routes::GizziRuntime { db: st.db.clone() };
-        let t = crate::thread_routes::create(
+        // Set up by the owner and set off by an outside app, like a routine by the clock.
+        let order = crate::order_source::person(&st.db, owner, Some("outside_app"));
+        let t = crate::order_source::scope(order, crate::thread_routes::create(
             &st.db,
             &rt,
             owner,
@@ -558,7 +580,7 @@ impl Executor for BotExecutor {
                 depends_on: vec![],
                 dependency_conditions: Default::default(),
             },
-        )
+        ))
         .await?;
         let session = t.current_session_id.ok_or("Thread has no session")?;
         conn(st)?

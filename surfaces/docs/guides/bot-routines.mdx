@@ -3,6 +3,10 @@ title: Bot routines
 description: Schedule work for a bot, see every run, and find out when a routine fails.
 ---
 
+<Note>
+Automation Tasks now calls this a **task**, and several steps a **workflow**. Older routines still work and keep their schedule. See [Automation tasks](/guides/automation-tasks).
+</Note>
+
 A **routine** is work a bot does on a schedule: a morning briefing, a weekly report, a disk check. Each run is a turn in the bot's chat, so the output lands where you already read that bot. Routines run on the Allternit API on your computer, so they keep running with every window closed while the desktop app is running.
 
 ## Every routine has a bot
@@ -56,7 +60,7 @@ Select a routine's name to open it:
 
 If Allternit quits during a run, that run is marked failed with the reason "Allternit restarted mid-run" the next time it starts.
 
-Choose **New routine** to open the same scheduled-task form used by Automation Tasks, with this bot already selected. Saving refreshes the bot's routine list. Automation Tasks and the bot's Routines tab manage the same routines; the form includes advanced options such as cron expressions and goals.
+Choose **New routine** to make a scheduled task with this bot already selected. Saving refreshes the bot's routine list. Automation Tasks and the bot's Routines tab show the same routines.
 
 The tab is the same on Desktop, on ai.allternit.com (including the phone layout) and in the m.allternit.com app.
 
@@ -95,29 +99,22 @@ Changes save to the routine itself. The scheduler recalculates its next run from
 
 On a phone the graph is shown as stacked cards (trigger, then result). The calendar uses single-letter weekdays, and the routine editor opens as a sheet from the bottom of the screen.
 
-**Automation Tasks** has the standard view frame. **Filter** (the sliders icon) holds **Type** and **Sort by** only. **Layout** is one plain button that cycles five layouts: List, Grid, Deck, Graph and Calendar. The tabs are **All**, **Goals**, **Routines**, **Loops**, **Agent Heartbeats** and **Templates**. **Templates** lists the ready-made task templates, and with no tasks yet they show under the empty state. Pick one and the new-task form opens pre-filled as a routine. It is the same on Desktop, on the web and in the phone layout, and a short page still docks its title fully.
+**Automation Tasks** lists routines together with workflows and goals. Its tabs, views and task panel are described in [Automation tasks](/guides/automation-tasks#the-page).
 
-The same rows, and the same **List / Graph / Calendar** switch, are on every other screen that lists routines, and they share one remembered choice:
-
-- **Automation Tasks** (the rail, the **Routines** page and the phone's Automation Tasks screen), on every tab: **All**, **Goals**, **Routines**, **Loops** and **Agent Heartbeats**. The search box also filters the graph and the calendar. See [Goals, loops and heartbeats](#goals-loops-and-heartbeats).
-- A bot chat's **Routines** panel, which starts on that bot's routines and offers **This bot / All bots**.
-
-In **List**, each routine is the same row as on a bot's Routines tab, with live steps, **Stop** and the run strip. Automation Tasks and a bot chat's **Routines** panel add **Edit** in the open row, for the full form. Routines with no bot keep their card until you assign one. Selecting a run in **Graph** or **Calendar** opens the same details panel. The thread links in its run history open that bot's thread. The calendar is editable on all of them, the same way as on a bot's Routines tab. On screens that show every bot's routines, a new routine starts with your first bot selected; pick another under **Who runs it**.
+A bot chat's **Routines** panel shows the same rows with the **List / Graph / Calendar** switch, starting on that bot's routines, with **This bot / All bots**. In **List**, each routine is the same row as on a bot's Routines tab, with live steps, **Stop** and the run strip. **Edit** in the open row opens the full form. Routines with no bot keep their card until you assign one. The calendar is editable, the same way as on a bot's Routines tab.
 
 ### Goals, loops and heartbeats
 
-On Automation Tasks, the **Goals**, **Loops** and **Agent Heartbeats** tabs have the same **List / Graph / Calendar** switch as Routines. **All** shows every kind together.
+Goals, loops and heartbeats you already have are still listed in Automation Tasks.
 
-- **Calendar:** loops and heartbeats sit at their run times, and a loop that runs every few minutes or hours is one striped band. Goals sit in an **All day** row on their target date. **Coming up** lists the next runs and due dates. Click an empty time to add a task of that tab's kind at that time (on **Goals**, a goal due that day; on **All**, a routine). Click an entry to open its card (see [Reading the calendar](#reading-the-calendar)). Drag a loop or heartbeat to move it; the new time saves at once. Goals can't be dragged; change the target date in the goal. Tasks with no time (manual, or a schedule the calendar can't draw) and goals with no target date are listed under the calendar.
-- **Graph:** each task runs from its trigger (kind, next run, **Run now**) to the bot that runs it to the goal it serves, with the goal's progress. On **Goals**, each goal shows the routines, loops and heartbeats that serve it, even though they are on other tabs.
+- **Calendar:** loops and heartbeats sit at their run times, and a loop that runs every few minutes or hours is one striped band. Goals sit in an **All day** row on their target date. **Coming up** lists the next runs and due dates. Click an empty time to add a task at that time. Click an entry to open its card (see [Reading the calendar](#reading-the-calendar)). Drag a loop or heartbeat to move it; the new time saves at once. Goals can't be dragged; change the target date in the goal. Tasks with no time (manual, or a schedule the calendar can't draw) and goals with no target date are listed under the calendar.
+- **Graph:** each task runs from its trigger (kind, next run, **Run now**) to the bot that runs it to the goal it serves, with the goal's progress. Each goal shows the routines, loops and heartbeats that serve it.
 
 Routines and loops run in the timezone they were saved with, not the timezone of the machine running them.
 
 Loops run on your computer on their schedule, as the bot you assigned or your main bot, on the model you picked or the bot's own. A loop's details show its next run, last run and history, with **Stop** on a run in progress. **Run now** starts one unless one is already running. Each loop keeps its own session, so it doesn't fill the bot's main chat. If the computer was asleep, the loop runs again when it wakes and doesn't make up missed runs.
 
 Heartbeats need a connected computer; without one the tab says so. Saving updates each heartbeat's own job, deletes a removed task's job and keeps full task names in `HEARTBEAT.md`.
-
-On a bot's own page, the Automation Tasks list under its Routines keeps its routines in **List**, because the bot's Routines tab above already has the switch. Its other tabs have the switch.
 
 ### Code
 
@@ -180,6 +177,7 @@ For each one, choose **Assign to *main bot*** or pick another bot from **Another
 - [Bots](/surfaces/bots)
 - [Bot threads](/guides/bot-threads)
 - [Bot and team templates](/guides/bot-templates)
+- [Automation tasks](/guides/automation-tasks)
 - [Automation API](/api/automation)
 
 ## Tasks an agent makes

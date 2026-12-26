@@ -522,6 +522,7 @@ pub(crate) async fn dispatch_rpc_with(
                 RpcCaller::Turn { .. } => CallOptions {
                     tasks: era.client_capabilities(&params).is_some_and(tasks_ext::client_declares_tasks),
                     elicit,
+                    handed_over: None,
                 },
                 RpcCaller::Edge => CallOptions::default(),
             };
@@ -665,6 +666,11 @@ pub(crate) fn requires_confirmation(mode: PermissionMode, tool: &Value) -> bool 
 enum Gate {
     Turn { approved: bool },
     Edge,
+    /// An automation step with nobody there: only a tool that says it changes nothing.
+    ReadOnly,
+    /// An automation step whose exact call a person approved on its review screen. Never opens an
+    /// ask of its own: `flow::app_write` checked the team map and the person's blocks before.
+    Approved,
 }
 
 /// Why a call was held, in plain words, naming the connector setting that would
@@ -808,6 +814,7 @@ async fn call_tool(
         // Declared per caller, not per connection: a task only comes back when gizzi asked for
         // one, and the upstream is asked on gizzi's behalf (with its own stored credentials).
         let tasks = opts.tasks;
+        let handed_over = opts.handed_over;
         let client = if tasks { client.with_tasks() } else { client };
         let client = match opts.elicit {
             Some(bridge) => client.with_server_request_handler(Arc::new(GizziElicitation { bridge })),
@@ -831,25 +838,37 @@ async fn call_tool(
                 )
                 .into());
             }
-            let approved = matches!(gate, Gate::Turn { approved: true });
+            if matches!(gate, Gate::ReadOnly) && !changes_nothing(tool) {
+                return Err(AppsError::new(
+                    StatusCode::FORBIDDEN,
+                    "not_read_only",
+                    format!("tool '{tool_name}' can change something"),
+                )
+                .into());
+            }
+            let approved = matches!(gate, Gate::Turn { approved: true } | Gate::Approved);
             let needs_confirmation = !approved && requires_confirmation(mode, tool);
             // Team map (levels, then rules) before the install mode. Rules only add asks.
             let read_only = tool["annotations"]["readOnlyHint"] == json!(true);
-            let decision =
-                team_gate(
-                    state,
-                    &team,
-                    &connector_id,
-                    &connector_name,
-                    &tool_name,
-                    read_only,
-                    tool.get("inputSchema"),
-                    &arguments,
-                    approved,
-                    needs_confirmation,
-                )
-                .await?;
-            let claimed = team_refusal(decision, gate, &connector_name, &tool_name, &team)?;
+            let claimed = if matches!(gate, Gate::Approved) {
+                Vec::new()
+            } else {
+                let decision =
+                    team_gate(
+                        state,
+                        &team,
+                        &connector_id,
+                        &connector_name,
+                        &tool_name,
+                        read_only,
+                        tool.get("inputSchema"),
+                        &arguments,
+                        approved,
+                        needs_confirmation,
+                    )
+                    .await?;
+                team_refusal(decision, gate, &connector_name, &tool_name, &team)?
+            };
             if needs_confirmation {
                 // The gate claims nothing for a call held here; release anything anyway.
                 settle_team_claims(state, claimed, false).await;
@@ -865,6 +884,9 @@ async fn call_tool(
                 .into());
             }
             let params = json!({ "name": tool_name, "arguments": arguments });
+            if let Some(flag) = &handed_over {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             let outcome: Result<Value, CallError> = async {
                 if !tasks {
                     return client.request("tools/call", Some(params)).await.map_err(|e| upstream_error(e).into());
@@ -892,6 +914,73 @@ async fn call_tool(
         Ok(result) => result,
         Err(e) => Err(e.into()),
     }
+}
+
+fn changes_nothing(tool: &Value) -> bool {
+    let a = &tool["annotations"];
+    a["readOnlyHint"] == json!(true) && a["destructiveHint"] != json!(true)
+}
+
+/// Whether an automation step may run this listed tool with nobody there: it changes nothing and
+/// the person did not set the app to ask every time.
+pub(crate) fn runs_unattended(listed: &Value) -> bool {
+    changes_nothing(listed) && listed["_meta"][REQUIRES_CONFIRMATION_META_KEY] == json!(false)
+}
+
+/// The namespaced name of one connector's tool when [`runs_unattended`]; `None` for every other
+/// tool and whenever that can't be found out.
+pub(crate) async fn unattended_tool(state: &Arc<AppState>, user_id: &str, connector: &Connector, tool: &str, allow_private: bool) -> Option<String> {
+    let one = std::slice::from_ref(connector);
+    let modes = load_install_modes(state, user_id).await;
+    let listed = list_tools(state, user_id, one, &modes, PER_CONNECTOR_TIMEOUT, allow_private).await;
+    let name = namespaced(connector_prefixes(one).first()?, tool);
+    listed["tools"]
+        .as_array()?
+        .iter()
+        .any(|t| t["name"].as_str() == Some(name.as_str()) && runs_unattended(t))
+        .then_some(name)
+}
+
+/// Run one connector's tool for an automation step. The connector is asked again in the same
+/// session as the call, so a tool that is not read-only at that moment is refused.
+pub(crate) async fn call_unattended(
+    state: &Arc<AppState>,
+    user_id: &str,
+    connector: &Connector,
+    tool: &str,
+    arguments: Value,
+    allow_private: bool,
+) -> Result<Value, AppsError> {
+    let name = unattended_tool(state, user_id, connector, tool, allow_private).await.ok_or_else(|| {
+        AppsError::new(StatusCode::FORBIDDEN, "not_read_only", format!("tool '{tool}' is not known to change nothing"))
+    })?;
+    let one = std::slice::from_ref(connector);
+    let modes = load_install_modes(state, user_id).await;
+    let team = TeamCall { user_id: user_id.to_string(), ..Default::default() };
+    call_tool(state, one, &modes, &name, arguments, Gate::ReadOnly, allow_private, CallOptions::default(), team)
+        .await
+        .map_err(|e| e.err)
+}
+
+/// Run exactly one call a person approved. The second value says whether the call left this
+/// computer: with `false`, an error means that nothing can have happened.
+pub(crate) async fn call_approved(
+    state: &Arc<AppState>,
+    user_id: &str,
+    connector: &Connector,
+    tool: &str,
+    arguments: Value,
+    allow_private: bool,
+) -> (Result<Value, AppsError>, bool) {
+    let one = std::slice::from_ref(connector);
+    let prefix = connector_prefixes(one).into_iter().next().unwrap_or_default();
+    let name = namespaced(&prefix, tool);
+    let modes = load_install_modes(state, user_id).await;
+    let handed_over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opts = CallOptions { handed_over: Some(handed_over.clone()), ..Default::default() };
+    let team = TeamCall { user_id: user_id.to_string(), ..Default::default() };
+    let result = call_tool(state, one, &modes, &name, arguments, Gate::Approved, allow_private, opts, team).await;
+    (result.map_err(|e| e.err), handed_over.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 /// A refused `tools/call`. `data` replaces the JSON-RPC error's default
@@ -1092,6 +1181,8 @@ struct CallOptions {
     tasks: bool,
     /// Where upstream elicitations go. `None` = decline them.
     elicit: Option<ElicitBridge>,
+    /// Set right before the call itself leaves this computer. Until then nothing can have happened.
+    handed_over: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Task ids handed to gizzi are `<connector_id>:<upstream_task_id>`, so a later `tasks/get`,

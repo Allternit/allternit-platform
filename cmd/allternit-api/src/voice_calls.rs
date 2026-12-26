@@ -492,6 +492,70 @@ fn call_row(db: &DbHandle, call_id: &str) -> Result<Option<CallRow>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// What the ledger says about a call this computer placed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Progress {
+    pub call_id: String,
+    /// The first thing that can only happen after someone picked up.
+    pub picked_up: Option<chrono::DateTime<chrono::Utc>>,
+    pub ended: Option<Ended>,
+    pub voicemail: bool,
+    /// Somebody spoke, so a summary will follow.
+    pub spoke: bool,
+    /// Its text and follow-ups.
+    pub summary: Option<(String, Value)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ended {
+    /// The call's own time, else when this computer heard of it.
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub answered: bool,
+    pub reason: String,
+    pub duration_sec: u64,
+}
+
+/// A call is dialed into a `room`; the cloud gives it its own id once the line is up. `None`: not
+/// heard of yet.
+pub fn progress(db: &DbHandle, owner: &str, room: &str) -> rusqlite::Result<Option<Progress>> {
+    let conn = db.connect()?;
+    let found: Option<(String, String)> = conn
+        .query_row("SELECT call_id, bot_id FROM voice_calls WHERE owner_id = ?1 AND room = ?2 AND direction = 'outbound'", params![owner, room], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((call_id, bot_id)) = found else { return Ok(None) };
+    let mut out = Progress { call_id, ..Default::default() };
+    let mut query = conn.prepare("SELECT event_type, payload, occurred_at FROM bot_events WHERE bot_id = ?1 AND event_type LIKE 'call.%' AND json_extract(payload, '$.callId') = ?2 ORDER BY seq")?;
+    let rows = query
+        .query_map(params![bot_id, out.call_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let time = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(|t| t.with_timezone(&chrono::Utc));
+    for (kind, payload, heard) in rows {
+        let p: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+        match kind.as_str() {
+            "call.started" => {}
+            "call.summary" => out.summary = Some((p["text"].as_str().unwrap_or_default().to_string(), p["followUps"].clone())),
+            "call.ended" => {
+                let reason = p["reason"].as_str().unwrap_or_default().to_string();
+                out.ended.get_or_insert(Ended {
+                    at: p["occurredAt"].as_str().and_then(time).or_else(|| time(&heard)).unwrap_or_else(chrono::Utc::now),
+                    answered: p["answered"].as_bool().unwrap_or(reason != "no_answer"),
+                    duration_sec: p["durationSec"].as_u64().unwrap_or(0),
+                    reason,
+                });
+            }
+            other => {
+                out.voicemail |= other == "call.voicemail.detected";
+                out.spoke |= other == "call.transcript.delta" && !p["text"].as_str().unwrap_or_default().trim().is_empty();
+                let talk = matches!(other, "call.transcript.delta" | "call.voicemail.detected" | "call.takeover");
+                if talk && out.picked_up.is_none() {
+                    out.picked_up = p["occurredAt"].as_str().and_then(time).or_else(|| time(&heard));
+                }
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
 /// The call, only if it belongs to `owner`. Someone else's call is a 404, not a 403.
 fn owned_call(db: &DbHandle, call_id: &str, owner: &str) -> Result<CallRow, Response> {
     match call_row(db, call_id) {

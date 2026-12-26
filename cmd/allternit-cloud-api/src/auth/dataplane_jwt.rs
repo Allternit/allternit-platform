@@ -62,7 +62,7 @@ pub struct DataPlaneKeyPair {
 }
 
 impl DataPlaneKeyPair {
-    fn from_seed_bytes(seed: &[u8; 32]) -> Self {
+    pub(crate) fn from_seed_bytes(seed: &[u8; 32]) -> Self {
         let signing = SigningKey::from_bytes(seed);
         let verifying = signing.verifying_key();
         // kid = base64url(SHA-256(verifying key)): rotation-safe, self-
@@ -86,6 +86,22 @@ impl DataPlaneKeyPair {
     /// The JWK `x` member: base64url of the raw 32-byte public key.
     fn jwk_x(&self) -> String {
         URL_SAFE_NO_PAD.encode(self.verifying.to_bytes())
+    }
+
+    /// Sign `claims` as a compact EdDSA JWT whose header carries `typ` and
+    /// this key's `kid`. Also signs the decision tokens of `auth::decision_jwt`.
+    pub(crate) fn sign_jwt<T: Serialize>(&self, typ: &str, claims: &T) -> String {
+        let header = URL_SAFE_NO_PAD.encode(
+            serde_json::to_string(&serde_json::json!({
+                "alg": "EdDSA",
+                "typ": typ,
+                "kid": self.kid(),
+            }))
+            .expect("JWT header serializes"),
+        );
+        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_string(claims).expect("claims serialize"));
+        let signature: Signature = self.signing.sign(format!("{header}.{payload}").as_bytes());
+        format!("{header}.{payload}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
     }
 }
 
@@ -119,7 +135,7 @@ pub fn ttl_secs_from_env() -> u64 {
         .clamp(MIN_TTL_SECS, MAX_TTL_SECS)
 }
 
-fn issuer_from_env() -> String {
+pub(crate) fn issuer_from_env() -> String {
     std::env::var(ISSUER_ENV).unwrap_or_else(|_| DEFAULT_ISSUER.to_string())
 }
 
@@ -168,17 +184,7 @@ pub fn mint(user_id: &str, audience: &str, scope: &str) -> Result<String, ApiErr
 /// tests mint expired/wrong-audience tokens without touching the env or the
 /// clock).
 fn mint_with_key(key: &DataPlaneKeyPair, claims: &DataPlaneClaims) -> String {
-    let header = URL_SAFE_NO_PAD.encode(
-        serde_json::to_string(&serde_json::json!({
-            "alg": "EdDSA",
-            "typ": "JWT",
-            "kid": key.kid(),
-        }))
-        .expect("JWT header serializes"),
-    );
-    let payload = URL_SAFE_NO_PAD.encode(serde_json::to_string(claims).expect("claims serialize"));
-    let signature: Signature = key.signing.sign(format!("{header}.{payload}").as_bytes());
-    format!("{header}.{payload}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+    key.sign_jwt("JWT", claims)
 }
 
 /// Verify a data-plane JWT against the given Ed25519 public key (cloud-api's

@@ -148,6 +148,15 @@ pub fn names(files: &[ChannelFile]) -> Vec<String> {
     files.iter().map(|f| f.filename.clone()).collect()
 }
 
+/// What a review shows of each file: name, type, size and hash, never the bytes.
+pub fn describe(files: &[ChannelFile]) -> serde_json::Value {
+    use sha2::{Digest, Sha256};
+    files
+        .iter()
+        .map(|f| serde_json::json!({ "filename": f.filename, "contentType": f.mime, "size": f.data.len(), "sha256": hex::encode(Sha256::digest(&f.data)) }))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

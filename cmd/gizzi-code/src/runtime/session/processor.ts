@@ -45,6 +45,8 @@ export namespace SessionProcessor {
     model: Provider.Model
     abort: AbortSignal
     fallbackModels?: { providerID: string; modelID: string }[]
+    /** The brain was picked for this turn: the gateway's hint of another model is not taken. */
+    pinned?: boolean
     /** O12: the turn's guard. Tool calls and observations feed it; a trip ends the turn after this step. */
     guard?: Guardrails.TurnGuard
     /** Routed answers stay private until the turn boundary validates them. */
@@ -1018,7 +1020,7 @@ export namespace SessionProcessor {
             const retryHint = consumeRetryHint(input.sessionID)
             if (retryHint?.retryable && !retryHintConsumed && !input.abort.aborted) {
               retryHintConsumed = true
-              if (retryHint.next_fallback) {
+              if (retryHint.next_fallback && !input.pinned) {
                 streamInput.model = {
                   ...input.model,
                   id: `${input.model.id}#retry-hint`,

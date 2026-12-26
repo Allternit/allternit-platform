@@ -2794,6 +2794,76 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Approval" }
         default: { $ref: "#/components/responses/Error" }
+  /v1/automations:
+    get:
+      operationId: listAutomations
+      summary: List tasks and workflows
+      description: The project owner's saved tasks and workflows. Not paginated (at most 200). Requires the `automations` scope and a key that is not bound to an account.
+      tags: [Automations]
+      responses:
+        "200":
+          description: The automations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationList" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/automations/{id}/run:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: runAutomation
+      summary: Start a task or workflow
+      description: "Relayed to the computer the automation runs on. Anything that sends still asks the owner for a yes; a key cannot give one. `Idempotency-Key` is required, at most 128 characters; the same key again does not start a second run. 503 `computer_offline`, 504 `computer_timeout` (check the runs before retrying). Requires the `automations` scope and a key that is not bound to an account."
+      tags: [Automations]
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                inputs: { type: object, additionalProperties: true, description: "A value for each of the automation's inputs." }
+                text: { type: string, maxLength: 2000, description: "Passed as the `text` input." }
+      responses:
+        "202":
+          description: Started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationRunStarted" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/automations/{id}/runs:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listAutomationRuns
+      summary: Recent runs
+      description: The last 50 runs as the account knows them, newest first, without steps. Requires the `automations` scope and a key that is not bound to an account.
+      tags: [Automations]
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationRunList" }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/automations/runs/{runId}:
+    parameters:
+      - { name: runId, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getAutomationRun
+      summary: One run
+      description: The run with its step states. Never approval detail, step results or message text. `steps` is null when the computer cannot be asked. Requires the `automations` scope and a key that is not bound to an account.
+      tags: [Automations]
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationRun" }
+        default: { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
@@ -2824,6 +2894,60 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    AutomationList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              enabled: { type: boolean }
+        has_more: { type: boolean }
+        next_cursor: { type: [string, "null"] }
+    AutomationRunStarted:
+      type: object
+      properties:
+        id: { type: string }
+        state: { type: string }
+    AutomationRun:
+      type: object
+      properties:
+        id: { type: string }
+        automationId: { type: string }
+        automationName: { type: string }
+        definitionVersion: { type: integer }
+        state: { type: string, enum: [queued, running, waiting, needs_you, done, failed, out_of_tries, stopped] }
+        test: { type: boolean }
+        start: { type: [object, "null"] }
+        runsOn: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, "null"], format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        needsYou: { type: object, properties: { reason: { type: string }, stepId: { type: string } } }
+        waiting: { type: object, properties: { reason: { type: string }, stepId: { type: string }, until: { type: string } } }
+        error: { type: object, properties: { code: { type: string } } }
+        steps:
+          type: [array, "null"]
+          items:
+            type: object
+            properties:
+              stepId: { type: string }
+              state: { type: string }
+              tries: { type: integer }
+              startedAt: { type: string }
+              endedAt: { type: string }
+              error: { type: object, properties: { code: { type: string } } }
+    AutomationRunList:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AutomationRun" }
+        has_more: { type: boolean }
+        next_cursor: { type: [string, "null"] }
     Call:
       type: object
       properties:

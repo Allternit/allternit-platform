@@ -26,6 +26,7 @@ import { UI } from "@/cli/ui"
 import chalk from "@/shared/util/chalk"
 import { shouldAnimateDots } from "@/shared/util/dot-progress"
 import { platformFetch, PlatformSignedOutError } from "@/runtime/bots/platform-api"
+import { openInApp } from "@/runtime/services/api/inbox"
 
 // ── transport ─────────────────────────────────────────────────────────────
 
@@ -920,42 +921,26 @@ export interface TextIO {
   ask(question: string): Promise<string | undefined>
   /** POST the decision; returns the HTTP status and error code. */
   post(id: string, body: Record<string, unknown>): Promise<{ status: number; error?: string; message?: string }>
+  /** Opens the item in the Allternit app; returns the line to show. */
+  open(id: string): Promise<string>
 }
 
-export type TextOutcome = "approved" | "denied" | "left" | "failed"
+export type TextOutcome = "opened" | "denied" | "left" | "failed"
 
-const decideFailure = (r: { status: number; error?: string; message?: string }): string => {
-  switch (r.error) {
-    case "changed":
-      return "The text changed after you reviewed it, or it was already answered. Nothing was approved. Run `gizzi phone messages pending` and review it again."
-    case "expired":
-      return "This text expired (a hold lasts 30 minutes). Nothing was sent. Ask the agent to send it again."
-    case "review_required":
-      return "This approval needs a full review screen. Review it in the Allternit app on your iPhone or Desktop."
-    default:
-      return `Couldn't answer it: ${r.message || r.error || `HTTP ${r.status}`}`
-  }
-}
-
-/** Show the whole text, ask y/N, then approve with the hash that was shown. No answer means no approval. */
+/** Show the whole text, then open it in the app: only the person's own sign-in approves a text. */
 export async function approveText(h: TextHold, io: TextIO, now = Date.now()): Promise<TextOutcome> {
   for (const l of describeTextHold(h, now)) io.say(l)
-  const a = await io.ask("Send this text? [y/N] ")
+  const a = await io.ask("Open it in the Allternit app to approve? [Y/n] ")
   if (a === undefined) {
     io.say("No terminal to ask on, so I left it. Review it in the Allternit app.")
     return "left"
   }
-  if (!/^y(es)?$/i.test(a.trim())) {
+  if (/^n(o)?$/i.test(a.trim())) {
     io.say("Not approved. The text is still waiting. Deny it with: gizzi phone messages deny <id>")
     return "left"
   }
-  const r = await io.post(h.id, { decision: "approve", surface: "gizzi", payloadHash: h.payloadHash })
-  if (r.status === 200) {
-    io.say("Approved. It goes out from your iPhone when the Allternit app is open.")
-    return "approved"
-  }
-  io.say(decideFailure(r))
-  return "failed"
+  io.say(await io.open(h.id))
+  return "opened"
 }
 
 /** Deny needs no prompt and no review. */
@@ -983,6 +968,7 @@ function terminalTextIO(): TextIO {
       const r = await call("POST", `/api/v1/inbox/${encodeURIComponent(id)}/approve`, body)
       return { status: r.status, error: r.body?.error, message: r.body?.message }
     },
+    open: openInApp,
   }
 }
 
@@ -1073,14 +1059,13 @@ async function holdFor(id: string): Promise<TextHold | undefined> {
 
 const MsgApprove = cmd({
   command: "approve <id>",
-  describe: "review a held text in full, then send it or not",
+  describe: "read a held text in full, then open it in the app to approve it",
   builder: (y: Argv) => y.positional("id", { type: "string", demandOption: true }),
   handler: (args) =>
     guard(async () => {
       const h = await holdFor(args.id as string)
       if (!h) throw new PhoneLineError("No waiting text has that id. It may have expired or been answered. Run `gizzi phone messages pending`.")
-      const o = await approveText(h, terminalTextIO())
-      if (o === "failed") process.exitCode = 1
+      await approveText(h, terminalTextIO())
     }),
 })
 

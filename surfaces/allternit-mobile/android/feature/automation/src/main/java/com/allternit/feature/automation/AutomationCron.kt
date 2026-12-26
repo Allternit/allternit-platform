@@ -54,7 +54,15 @@ object CronWords {
     }
 
     /** Next runs of a cron routine within [days] days, soonest first; a non-cron task gives just its next-run time. */
-    fun upcoming(t: AutoTask, days: Int, now: LocalDateTime = LocalDateTime.now()): List<LocalDateTime> {
+    fun upcoming(t: AutoTask, days: Int, now: LocalDateTime = LocalDateTime.now(), here: ZoneId = ZoneId.systemDefault()): List<LocalDateTime> {
+        val there = t.zone?.let { z -> runCatching { ZoneId.of(z) }.getOrNull() }
+        if (there == null || there == here || !t.isCron) return upcomingIn(t, days, now, here)
+        // The schedule's hours are in its own zone; the calendar shows them at this phone's time.
+        return upcomingIn(t, days, now.atZone(here).withZoneSameInstant(there).toLocalDateTime(), there)
+            .map { it.atZone(there).withZoneSameInstant(here).toLocalDateTime() }
+    }
+
+    private fun upcomingIn(t: AutoTask, days: Int, now: LocalDateTime, zone: ZoneId): List<LocalDateTime> {
         val f = t.scheduleExpression.trim().split(Regex("\\s+"))
         val minutes = if (f.size == 5 && t.isCron) field(f[0], 0, 59) else null
         val hours = if (minutes != null) field(f[1], 0, 23) else null
@@ -63,7 +71,7 @@ object CronWords {
         val dows = if (months != null) field(f[4], 0, 7) else null
         if (minutes == null || hours == null || doms == null || months == null || dows == null) {
             val ms = parseTime(t.nextRunAt)
-            return if (ms > 0) listOf(LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())) else emptyList()
+            return if (ms > 0) listOf(LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)) else emptyList()
         }
         val out = ArrayList<LocalDateTime>()
         var day = now.toLocalDate()

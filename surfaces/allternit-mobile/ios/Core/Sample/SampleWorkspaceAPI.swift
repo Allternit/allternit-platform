@@ -52,6 +52,13 @@ enum SampleWorkspaceAPI {
             return meetings
         }
 
+        #if DEBUG
+        // Automation Tasks, contract format 1.
+        if namespace == .v1, let automation = SampleAutomation.shared.answer(method: method, parts: parts, body: body) {
+            return automation
+        }
+        #endif
+
         // Bot settings hub (triggers, abilities, Behavior), quiet hours, a Catalog page.
         if namespace == .v1, let settings = SampleBotSettings.shared.answer(method: method, parts: parts, body: body) {
             return settings

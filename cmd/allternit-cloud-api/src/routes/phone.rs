@@ -77,6 +77,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
         .route("/api/v1/phone/numbers/:id/registration/otp", post(registration_otp_route))
         .route("/api/v1/phone/numbers/:id/port", get(port_status_route))
         .route("/api/v1/phone/numbers/:id/consent", post(consent_route))
+        .route("/api/v1/phone/numbers/:id/check", post(check_route))
         .route("/api/v1/phone/calls/outbound", post(call_outbound_route))
         .route("/api/v1/channels/sms/send", post(sms_send_route))
         .route("/api/v1/phone/webhooks/:carrier", post(carrier_webhook_route))
@@ -1411,6 +1412,41 @@ async fn consent_route(State(state): State<Arc<ApiState>>, headers: HeaderMap, P
     run.await.unwrap_or_else(IntoResponse::into_response)
 }
 
+#[derive(Deserialize)]
+struct CheckBody {
+    to: String,
+    /// `sms` or `call`.
+    channel: String,
+}
+
+/// Would a text or call from this number to this person be refused now? Sends nothing and lifts
+/// nothing: the send itself checks again.
+async fn check_route(State(state): State<Arc<ApiState>>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<CheckBody>) -> Response {
+    let run = async {
+        let number = caller(&state.db, &headers).await?.own(&state.db, &id).await?;
+        check_reach(&state.db, &number, &body.to, &body.channel).await?;
+        Ok::<_, PhoneError>(Json(json!({ "ok": true })).into_response())
+    };
+    run.await.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn check_reach(db: &PgPool, number: &NumberRow, to: &str, channel: &str) -> PResult<()> {
+    if !carriers::is_e164(to) || !matches!(channel, "sms" | "call") {
+        return Err(PhoneError::BadRequest("to and channel (sms or call) are required".into()));
+    }
+    if channel == "sms" && number.sms_state != "active" {
+        return Err(PhoneError::Forbidden("sms_not_active"));
+    }
+    if is_opted_out(db, &number.id, to).await? {
+        return Err(PhoneError::Forbidden("recipient_opted_out"));
+    }
+    let agreed = match channel {
+        "sms" => has_text_consent(db, &number.id, to).await?,
+        _ => consent_basis(db, &number.id, to).await?.is_some(),
+    };
+    agreed.then_some(()).ok_or(PhoneError::Forbidden("no_consent"))
+}
+
 // ---------------------------------------------------------------------------
 // SMS out
 // ---------------------------------------------------------------------------
@@ -2075,6 +2111,8 @@ mod tests {
         activate(&db, &n.id).await;
         assert!(matches!(send("hi").await, Err(PhoneError::Forbidden("no_consent"))), "no cold outreach");
         assert!(matches!(deliver(&db, &c, &n, "i1", to, "hello").await, Edge::Deliver { .. }));
+        assert!(check_reach(&db, &n, to, "sms").await.is_ok());
+        assert!(matches!(check_reach(&db, &n, "+15550009999", "call").await, Err(PhoneError::Forbidden("no_consent"))));
         let ok = send("hi back").await.unwrap();
         assert_eq!((ok["ok"].as_bool(), ok["parts"].as_u64()), (Some(true), Some(1)));
         assert_eq!(c.sent.lock().unwrap().last().unwrap(), &(n.e164.clone(), to.to_string(), "hi back".to_string()));
@@ -2082,6 +2120,7 @@ mod tests {
         assert!(matches!(send_sms(&db, &c, "someone_else", &n.id, to, "hi").await, Err(PhoneError::NotFound("number_not_found"))));
         deliver(&db, &c, &n, "i2", to, "STOP").await;
         assert!(matches!(send("hello?").await, Err(PhoneError::Forbidden("recipient_opted_out"))));
+        assert!(matches!(check_reach(&db, &n, to, "call").await, Err(PhoneError::Forbidden("recipient_opted_out"))));
         std::env::set_var("ALLTERNIT_SMS_DAILY_CAP", "1");
         deliver(&db, &c, &n, "i3", to, "START").await;
         let capped = send("one more").await;

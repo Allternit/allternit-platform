@@ -143,7 +143,9 @@ final class ReadySequenceModel: ObservableObject {
     func answer() async {
         guard !busy, let item, item.approveInline != false, trustedAnswerItemId != item.id else { return }
         switch item.answerKind {
-        case .approve: await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
+        case .approve:
+            guard item.approvesInline else { return }
+            await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
         case .resolve:
             guard let kernel = item.kernel else { return }
             // D2-16i: Face ID / passcode first; only a passed check sends the approval.
@@ -349,6 +351,8 @@ final class ReadySequenceModel: ObservableObject {
             sendPrompt: nil,
             runMutation: { [weak self] action in
                 guard let self else { return nil }
+                // Only a ready draft's own card shows all it approves; the rest open to be read.
+                guard item.kind == "ready_action" || item.approvesInline else { self.openCurrent(); return nil }
                 let line = try await self.approve(item.id, action.contentHash ?? item.contentHash)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 self.cardAnswered(from: from)
@@ -623,7 +627,7 @@ struct ReadyKindCard: View {
                 if item.kernel != nil { quiet("Deny") { Task { await model.denyCurrent() } } }
             }
         case .approve:
-            if item.canApprove && item.approveInline != false {
+            if item.approvesInline {
                 primary(item.primary.label.isEmpty ? "Approve" : item.primary.label) { Task { await model.answer() } }
                 quiet(denyLabel) { Task { await model.denyCurrent() } }
             } else {

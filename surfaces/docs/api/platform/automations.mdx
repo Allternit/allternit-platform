@@ -1,0 +1,63 @@
+---
+title: 'Automations'
+description: 'Start your tasks and workflows from your own code and read their runs.'
+---
+
+A project key with the `automations` scope can list the project owner's [tasks and workflows](/guides/automation-tasks), start one and read its runs. It can never create, edit or approve one. A text or call inside a run still waits for the owner's yes in the Allternit app.
+
+Use an unbound key. A key bound to one account answers `403 account_bound_key`.
+
+The tasks must be saved to the account, which happens when the owner's computer is signed in.
+
+## Routes
+
+| Method | Path | Returns |
+| --- | --- | --- |
+| `GET` | `/v1/automations` | `{data: [{id, name, enabled}], has_more}`, up to 200 |
+| `POST` | `/v1/automations/:id/run` | `202 {id, state}`. `id` is the run |
+| `GET` | `/v1/automations/:id/runs` | The last 50 runs |
+| `GET` | `/v1/automations/runs/:runId` | One run with its step states |
+
+A run has ids, states, times and codes. It never has message text, step results or approval detail. `steps` is `null` when the computer cannot be asked.
+
+Run states are `queued`, `running`, `waiting`, `needs_you`, `done`, `failed`, `out_of_tries` and `stopped`.
+
+## Start a run
+
+```bash
+curl -X POST https://api.allternit.com/v1/automations/atm_1234abcd/run \
+  -H "Authorization: Bearer $ALLTERNIT_API_KEY" \
+  -H "Idempotency-Key: invoice-import-2026-12-25" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "March invoices are in"}'
+```
+
+The body is optional: `inputs` (an object of the task's inputs) and `text` (up to 2,000 characters, which the task reads as its `text` input). Other fields are refused.
+
+## Idempotency
+
+`Idempotency-Key` is required, 1 to 128 characters. The same key for the same task returns the first run and starts nothing new. If a request times out, send it again with the same key.
+
+## When the computer is off
+
+A run starts on the task's computer, through Allternit's relay. It is not queued.
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `computer_offline` | 503 | The computer is off, or the task has no computer yet |
+| `computer_timeout` | 504 | The computer did not answer. The run may have started. Check the runs, or retry with the same key |
+| `not_available` | 501 | That computer runs an older Allternit. Update it |
+
+If nobody is waiting for the answer, use a [webhook start](/guides/automation-tasks#on-an-event) in place of this route. Webhook deliveries wait while the computer is off and arrive when it is back.
+
+## Other errors
+
+Errors use the [Platform API envelope](/api/platform/errors): `{"error": {"type", "code", "message", "param"}}`.
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `usage` | 400 | A missing or wrong field, such as no `Idempotency-Key` |
+| `permission_error` | 403 | The key lacks the `automations` scope |
+| `not_found` | 404 | No such task or run |
+| `task_off` | 409 | The task is turned off. Only a person can start a task that is off |
+| `daily_limit` | 429 | The task has run as often as it can today |

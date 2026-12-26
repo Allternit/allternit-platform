@@ -84,6 +84,7 @@ import { WorkspaceCommand } from "@/cli/commands/factory/workspace"
 import { BoardCommand, SwarmCommand } from "@/cli/commands/factory/swarm"
 import { MissionCommand } from "@/cli/commands/mission"
 import { InboxCommand } from "@/cli/commands/inbox"
+import { AutomationsCommand } from "@/cli/commands/automations"
 import { ChannelCardCommand } from "@/cli/commands/channel-card"
 import { AppCommand } from "@/cli/commands/app"
 import { SaveCommand } from "@/cli/commands/save"
@@ -126,6 +127,8 @@ export const COMMANDS: RegisteredCommand[] = [
   MissionCommand,
   // Inbox: what needs you; a person approves or denies here, never the model.
   InboxCommand,
+  // Automation Tasks. Not `workspace tasks` (the Factory queue), not `workflows` (Factory plans).
+  AutomationsCommand,
   ChannelCardCommand,
   // Apps from artifacts and share links (Apps + MCP 2026).
   AppCommand,

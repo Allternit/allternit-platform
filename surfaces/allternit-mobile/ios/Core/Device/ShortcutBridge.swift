@@ -8,12 +8,17 @@ import UIKit
 /// Each run gets a random request id and waits in `pending` until one of two
 /// answers comes back, or the timeout:
 /// - `ReturnShortcutResultIntent`, an App Intent the shortcut calls as its
-///   last step (it runs without opening the app). Allternit's own shortcuts
-///   get the id in their JSON input as `request_id`.
+///   last step (it runs without opening the app).
 /// - the x-success / x-error / x-cancel callback
 ///   (`allternit://shortcut-result?request=<id>&status=…`), which Shortcuts
 ///   opens when the shortcut ends. Only a pending id is accepted, so a link
 ///   from anywhere else can't fake a result.
+///
+/// Allternit's own shortcuts never get their input in the URL: any web page or
+/// app can open the same URL with an input of its own. The URL holds only
+/// `request_id`; the input waits here until the shortcut asks for it with
+/// `GetShortcutRequestIntent`, once. A shortcut the person made still gets its
+/// input in the URL, as Apple's scheme works. The input is never logged.
 ///
 /// Whatever comes first wins; the other is ignored. Approval is not decided
 /// here: sends are approved on the person's computer before the request
@@ -33,13 +38,22 @@ final class ShortcutBridge {
         /// x-error, with Shortcuts' `errorMessage`.
         case failed(String)
         case cancelled
-        case timedOut
+        /// `fetched`: the shortcut took its request, so it may have done
+        /// something. Only an Allternit shortcut that never came for its
+        /// request is known to have done nothing; the person's own shortcuts
+        /// get their input in the URL, so those always count as fetched.
+        case timedOut(fetched: Bool)
         /// `shortcuts://` would not open (Shortcuts deleted, or restricted).
         case couldNotOpen
     }
 
     private struct Pending {
         let name: String
+        /// What an Allternit shortcut may still fetch; nil once it did.
+        var input: String?
+        /// The app is suspended while Shortcuts is in front, so the timer can
+        /// fire late. The clock decides whether the input may still go out.
+        let deadline: Date
         let continuation: CheckedContinuation<Outcome, Never>
         var timer: Task<Void, Never>?
     }
@@ -56,12 +70,16 @@ final class ShortcutBridge {
     /// One run at a time is normal; a few may overlap. More is a stuck bot.
     nonisolated static let maxPending = 4
     /// Allternit-authored shortcuts ("Allternit Actions", "Allternit Slack" …)
-    /// read `request_id` from their JSON input.
+    /// get only `request_id` and fetch the rest. The prefix is reserved: a
+    /// shortcut the person names this way gets no input in the URL either.
     nonisolated static let ownPrefix = "Allternit "
+    /// These two take no input at all, so they get none.
+    nonisolated static let ownWithoutInput: Set<String> = ["Allternit Messages Import", "Allternit Send Texts"]
 
     private let open: @MainActor (URL) async -> Bool
     private let defaults: UserDefaults
     private var pending: [String: Pending] = [:]
+    var now: () -> Date = Date.init
 
     private static let knownKey = "phoneUse.shortcuts.known"
 
@@ -94,23 +112,30 @@ final class ShortcutBridge {
             return PhoneUseEnvelope.failure("busy", "Other shortcuts are still running on the iPhone. Try again when they finish.")
         }
         let requestId = UUID().uuidString.lowercased()
-        let text: String?
-        switch Self.inputText(input, name: name, requestId: requestId) {
+        var text: String?
+        switch Self.inputText(input) {
         case .none: text = nil
         case .text(let t): text = t
         case .tooLarge:
             return PhoneUseEnvelope.failure("bad_params", "input is too large for a shortcut (over 32 KB).")
+        }
+        var held: String?
+        if name.hasPrefix(Self.ownPrefix), !Self.ownWithoutInput.contains(name) {
+            // No input still gets an answer: the shortcut says "no such action".
+            held = text ?? "{}"
+            text = "{\"request_id\":\"\(requestId)\"}"
         }
         guard let url = Self.runURL(name: name, text: text, requestId: requestId) else {
             return PhoneUseEnvelope.failure("bad_params", "That shortcut name can't be sent to Shortcuts.")
         }
         let wait = max(1, TimeInterval(timeoutSeconds) - Self.runtimeMargin)
         let outcome: Outcome = await withCheckedContinuation { continuation in
-            self.pending[requestId] = Pending(name: name, continuation: continuation, timer: nil)
+            self.pending[requestId] = Pending(name: name, input: held, deadline: self.now().addingTimeInterval(wait),
+                                              continuation: continuation, timer: nil)
             self.pending[requestId]?.timer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(wait))
                 guard !Task.isCancelled else { return }
-                self?.finish(requestId, .timedOut)
+                self?.timeOut(requestId)
             }
             Task { [weak self] in
                 guard let self else { return }
@@ -118,6 +143,19 @@ final class ShortcutBridge {
             }
         }
         return Self.envelope(outcome, name: name, timeoutSeconds: timeoutSeconds)
+    }
+
+    /// `GetShortcutRequestIntent`: the input of one pending run, once. Empty for
+    /// anything else. A wrong name does not use the input up.
+    func takeInput(requestId: String?, shortcut: String?) -> String {
+        guard let id = requestId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              let entry = pending[id], entry.name == shortcut, let input = entry.input else { return "" }
+        guard now() < entry.deadline else {
+            timeOut(id)
+            return ""
+        }
+        pending[id]?.input = nil
+        return input
     }
 
     // MARK: - Answers
@@ -142,6 +180,10 @@ final class ShortcutBridge {
         return finish(only, .output(result, .appIntent))
     }
 
+    private func timeOut(_ id: String) {
+        finish(id, .timedOut(fetched: pending[id]?.input == nil))
+    }
+
     @discardableResult
     private func finish(_ id: String, _ outcome: Outcome) -> Bool {
         guard let entry = pending.removeValue(forKey: id) else { return false }
@@ -150,6 +192,12 @@ final class ShortcutBridge {
         case .output: remember(entry.name, known: true)
         case .failed(let message) where Self.isNotInstalled(message): remember(entry.name, known: false)
         default: break
+        }
+        // An Allternit shortcut that ended with no result and never fetched its
+        // input did nothing: do not report that as done.
+        if entry.input != nil, case .output(let text, .xCallback) = outcome, (text ?? "").isEmpty {
+            entry.continuation.resume(returning: .failed("it did not get the request from Allternit."))
+            return true
         }
         entry.continuation.resume(returning: outcome)
         return true
@@ -170,20 +218,14 @@ final class ShortcutBridge {
     }
 
     /// Strings go as they are; objects, arrays, numbers and booleans as JSON
-    /// text (contract §3.1). Allternit's own shortcuts get `request_id` added
-    /// to an object input so their last step can return to this exact run.
-    nonisolated static func inputText(_ input: Any?, name: String, requestId: String) -> InputText {
+    /// text (contract §3.1).
+    nonisolated static func inputText(_ input: Any?) -> InputText {
         let text: String
         switch input {
         case nil, is NSNull:
             return .none
         case let s as String:
             text = s
-        case let object as [String: Any]:
-            var object = object
-            if name.hasPrefix(ownPrefix) { object["request_id"] = requestId }
-            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return .tooLarge }
-            text = String(decoding: data, as: UTF8.self)
         default:
             guard let value = input,
                   let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys]) else {
@@ -273,11 +315,12 @@ final class ShortcutBridge {
             return PhoneUseEnvelope.failure("shortcut_failed", why)
         case .cancelled:
             return PhoneUseEnvelope.failure("cancelled", "The \"\(name)\" shortcut was cancelled on the iPhone.")
-        case .timedOut:
+        case .timedOut(let fetched):
             // No answer at all: most often the shortcut isn't there or doesn't
             // end with Return Result to Allternit.
             return PhoneUseEnvelope.needsYou(.shortcutNotInstalled, name: name, error: "timeout", extra: [
                 "timeout_s": timeoutSeconds,
+                "fetched": fetched,
                 "hint": "If \"\(name)\" is installed, make its last step Return Result to Allternit.",
             ])
         case .couldNotOpen:

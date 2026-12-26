@@ -1,0 +1,421 @@
+{
+  "errors": [
+    {
+      "status": 400,
+      "body": {
+        "error": {
+          "code": "usage",
+          "message": "That request is missing something."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "invalid_definition",
+          "message": "Some steps need fixing before this can be saved.",
+          "details": {
+            "problems": [
+              {
+                "stepId": "send",
+                "field": "covers",
+                "message": "Some steps need fixing before this can be saved."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "approval_step_missing",
+          "message": "A text or call needs a \"You say yes\" step before it.",
+          "details": {
+            "problems": [
+              {
+                "stepId": "send",
+                "field": "covers",
+                "message": "A text or call needs a \"You say yes\" step before it."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "send_type_not_allowed",
+          "message": "Use a text, call or email step to send."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "draft_failed",
+          "message": "I couldn't turn that into steps. Say it another way, or add the steps by hand."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "brain_chat_only",
+          "message": "This plan works in chat only. Pick another brain for tasks."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "bad_reference",
+          "message": "A step is asking for something an earlier step didn't give."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "too_many_items",
+          "message": "That's more than 50 items. Nothing was sent."
+        }
+      }
+    },
+    {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "plan_consent_required",
+          "message": "Read and accept how your plan is used first."
+        }
+      }
+    },
+    {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "forbidden_caller",
+          "message": "Approve it yourself in the Allternit app."
+        }
+      }
+    },
+    {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "not_from_a_run",
+          "message": "A running task can't create or change tasks."
+        }
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "not_found",
+          "message": "That task or run isn't there."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "stale_version",
+          "message": "This changed somewhere else. Reload and try again.",
+          "details": {
+            "current": {
+              "format": 1,
+              "id": "atm_chaseinv01",
+              "name": "Chase unpaid invoices",
+              "version": 3,
+              "enabled": true,
+              "runsOn": "computer_studio01",
+              "brain": null,
+              "start": {
+                "kind": "time",
+                "schedule": {
+                  "type": "cron",
+                  "expression": "0 8 * * 4",
+                  "timezone": "America/Chicago"
+                }
+              },
+              "inputs": [],
+              "limits": {
+                "maxRunsPerDay": 20,
+                "maxStepsPerRun": 100
+              },
+              "steps": [
+                {
+                  "id": "find",
+                  "kind": "app",
+                  "title": "Find unpaid invoices",
+                  "after": [],
+                  "connectorId": "stripe",
+                  "tool": "invoices.list",
+                  "args": {
+                    "status": "open"
+                  }
+                },
+                {
+                  "id": "drafts",
+                  "kind": "draft",
+                  "title": "Write the reminders",
+                  "after": [
+                    "find"
+                  ],
+                  "for": "text",
+                  "to": "{{item.phone}}",
+                  "body": "Hi {{item.name}}, invoice {{item.number}} for {{item.amount}} is due. Can you pay it this week?",
+                  "forEach": "{{steps.find.output.invoices}}"
+                },
+                {
+                  "id": "say_yes",
+                  "kind": "ask",
+                  "title": "You say yes",
+                  "after": [
+                    "drafts"
+                  ],
+                  "covers": [
+                    "send"
+                  ],
+                  "sendBackTo": "drafts",
+                  "ifNoAnswer": "wait",
+                  "stopAfterHours": 72
+                },
+                {
+                  "id": "send",
+                  "kind": "text",
+                  "title": "Text each customer",
+                  "after": [
+                    "say_yes"
+                  ],
+                  "from": "bot_number",
+                  "botId": "bot_writer01",
+                  "to": "{{item.to}}",
+                  "body": "{{item.text}}",
+                  "forEach": "{{steps.drafts.items}}"
+                },
+                {
+                  "id": "replies",
+                  "kind": "wait",
+                  "title": "Wait for a reply",
+                  "after": [
+                    "send"
+                  ],
+                  "event": {
+                    "type": "reply",
+                    "ofStep": "send"
+                  },
+                  "timeoutMinutes": 1440
+                },
+                {
+                  "id": "say_call",
+                  "kind": "ask",
+                  "title": "You say yes",
+                  "after": [
+                    "replies"
+                  ],
+                  "covers": [
+                    "call"
+                  ],
+                  "ifNoAnswer": "stop",
+                  "stopAfterHours": 24
+                },
+                {
+                  "id": "call",
+                  "kind": "call",
+                  "title": "Call who did not reply",
+                  "after": [
+                    "say_call"
+                  ],
+                  "fromBot": "bot_scout01",
+                  "to": "{{item.to}}",
+                  "purpose": "Ask when the open invoice will be paid.",
+                  "maxMinutes": 5,
+                  "tries": 2,
+                  "forEach": "{{steps.replies.unreplied}}"
+                },
+                {
+                  "id": "note",
+                  "kind": "bot",
+                  "title": "Write up what happened",
+                  "after": [
+                    "call"
+                  ],
+                  "botId": "bot_writer01",
+                  "instructions": "Write a short note from these calls: {{steps.call.items}}"
+                }
+              ],
+              "migratedFrom": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "approval_changed",
+          "message": "This changed since you saw it. Review it again."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "already_resolved",
+          "message": "This was already answered."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "already_claimed",
+          "message": "Another computer is already doing this."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "not_retryable",
+          "message": "This may already have gone out, so it can't be sent again."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "no_brain",
+          "message": "Connect a brain to do this."
+        }
+      }
+    },
+    {
+      "status": 410,
+      "body": {
+        "error": {
+          "code": "approval_expired",
+          "message": "That yes is more than 24 hours old. Review it again."
+        }
+      }
+    },
+    {
+      "status": 429,
+      "body": {
+        "error": {
+          "code": "daily_limit",
+          "message": "This has run as often as it can today."
+        }
+      }
+    },
+    {
+      "status": 503,
+      "body": {
+        "error": {
+          "code": "computer_offline",
+          "message": "Your computer is off. Turn it on and try again."
+        }
+      }
+    },
+    {
+      "status": 504,
+      "body": {
+        "error": {
+          "code": "computer_timeout",
+          "message": "Your computer didn't answer. Check the run before trying again."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "no_consent",
+          "message": "This person hasn't texted or called that number yet."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "opted_out",
+          "message": "This person replied STOP. Nothing was sent."
+        }
+      }
+    },
+    {
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "sms_not_active",
+          "message": "This number isn't registered for US texts yet."
+        }
+      }
+    },
+    {
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "draft_only",
+          "message": "This bot can only draft. The draft is saved."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "phone_offline",
+          "message": "Open Allternit on your iPhone."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "shortcut_missing",
+          "message": "Add this shortcut to your iPhone first."
+        }
+      }
+    },
+    {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "result_unknown",
+          "message": "We lost contact, so we can't tell if it happened. Check before doing it again."
+        }
+      }
+    }
+  ],
+  "platformExample": {
+    "status": 503,
+    "body": {
+      "error": {
+        "type": "api_error",
+        "code": "computer_offline",
+        "message": "Your computer is off. Turn it on and try again.",
+        "param": null
+      }
+    }
+  }
+}

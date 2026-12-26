@@ -83,6 +83,7 @@ internal fun DeviceAccessPage(back: () -> Unit) {
                 )
             }
         }
+        MessagesAccess()
         MacAccessSection()
         SNote("Bots reach your phone only while the Allternit app is open on it. If the app is in the background, a bot is told to ask you to open it.")
     }

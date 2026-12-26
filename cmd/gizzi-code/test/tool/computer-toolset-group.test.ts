@@ -191,4 +191,38 @@ describe("computer toolset G2", () => {
       },
     })
   })
+
+  test("a yes typed in the terminal fills a login only after the person approves it in the app", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        for (const [answer, filled] of [["approved", true], ["denied", false], ["expired", false]] as const) {
+          const fake = executor({
+            async run(_id: string, req: any) {
+              if (req.approval_grant) {
+                fake.runs.push(req)
+                return ok("filled")
+              }
+              return {
+                status: 409,
+                body: { is_error: true, error: "approval_required", approval_id: "ap_login", kind: "credential", credential: { name: "bank", domain: "bank.example" }, content: [], screen },
+              }
+            },
+            // The server refuses this runtime's own approve: it carries no person.
+            approve: async () => false,
+            approvalStatus: async () => answer,
+          })
+          const { ctx, asks } = makeCtx(session.id)
+          const deps = { executor: fake.client, computerId: "this-device", grid: false }
+          const call = runToolsetCall("computer", { action: "use_credential", name: "bank" }, ctx as any, deps)
+          if (filled) expect((await call).output).toContain("filled")
+          else await expect(call).rejects.toThrow("not approved")
+          expect(asks).toHaveLength(1)
+          expect(fake.runs).toHaveLength(filled ? 1 : 0)
+        }
+      },
+    })
+  })
 })

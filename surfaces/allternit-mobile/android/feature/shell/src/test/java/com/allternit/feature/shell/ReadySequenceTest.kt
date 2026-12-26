@@ -20,7 +20,7 @@ class ReadySequenceTest {
     @After fun stop() = scope.cancel()
 
     private fun item(
-        id: String, ready: Boolean = true, kind: String = "ready_action", approveInline: Boolean? = null, hash: String? = "h-$id",
+        id: String, ready: Boolean = true, kind: String = "ready_action", approveInline: Boolean? = true, hash: String? = "h-$id",
         answer: String? = null, threadId: String? = null, kernel: InboxItem.ReadyKernel? = null, text: String? = null,
     ) = InboxItem(
         id = id, kind = kind, botId = "b", botName = "Bot", person = null, summary = "s", at = "", primaryAction = "approve", primaryLabel = "Send",
@@ -164,7 +164,7 @@ class ReadySequenceTest {
 
     @Test fun approveAndDenySendTheContentHash() = runBlocking {
         val calls = Calls()
-        val m = model(calls, ReadyInbox(listOf(item("a", kind = "email_draft", answer = "approve"), item("b", kind = "email_draft", answer = "approve")), ReadyCounts(2, 3, 0)))
+        val m = model(calls, ReadyInbox(listOf(item("a", kind = "held_send", answer = "approve"), item("b", kind = "email_draft", answer = "approve")), ReadyCounts(2, 3, 0)))
         m.load()
         m.answer()
         m.denyCurrent()
@@ -194,11 +194,11 @@ class ReadySequenceTest {
 
     @Test fun aConflictReloadsTheCardInsteadOfFailing() = runBlocking {
         val calls = Calls().also { it.approveConflict = true; it.approveFailure = "That changed since it was drafted. Skip it for now." }
-        var fresh = item("a", kind = "email_draft", answer = "approve")
+        var fresh = item("a", kind = "held_send", answer = "approve")
         var fetches = 0
         val m = model(calls, null) { fetches += 1; ReadyInbox(listOf(fresh), ReadyCounts(1, 4, 0)) }
         m.load()
-        fresh = item("a", kind = "email_draft", answer = "approve", text = "New text")
+        fresh = item("a", kind = "held_send", answer = "approve", text = "New text")
         m.answer()
         assertEquals(ReadyPhase.Feed, m.phase)
         assertEquals("New text", m.item?.text)

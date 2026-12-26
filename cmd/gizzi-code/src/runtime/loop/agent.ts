@@ -146,6 +146,11 @@ export namespace Agent {
       automation: {
         "*": "ask",
         list: "allow",
+        // Automation Tasks: reading and checking a draft change nothing; start_task asks.
+        list_tasks: "allow",
+        read_task: "allow",
+        read_run: "allow",
+        draft_task: "allow",
       },
       // A question that doesn't block: it waits in the thread; the turn goes on.
       // Allowed for every agent, unlike the blocking `question` (denied by default).

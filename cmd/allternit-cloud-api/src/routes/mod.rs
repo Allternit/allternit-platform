@@ -69,6 +69,8 @@ pub mod connections;
 pub mod plan_threads;
 /// Account projects and bots made with no computer (migration 149).
 pub mod account_projects;
+/// Automation tasks on the account and queued decisions (CONTRACT-automation-tasks.md 10.2).
+pub mod account_automations;
 pub mod spaces;
 pub mod jobs;
 pub mod live_activity;

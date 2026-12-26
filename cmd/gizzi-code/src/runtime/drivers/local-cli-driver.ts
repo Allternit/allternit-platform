@@ -26,6 +26,7 @@ import type {
   TaskHandle,
 } from "@/runtime/runtime-driver"
 import { claudeToolDecision, deniedMessage } from "@/runtime/bots/bot-turn"
+import { stepVerdict } from "@/runtime/drivers/step-limits"
 import { codexDeveloperInstructions, cliTurnMessage, channelSystemPrompt, systemLayerPath, toolCallsBrokered, effectiveToolGovernance, codexApprovalParams, acpCanLoadSession, acpMcpServers, claudePermissionFlags, claudeDisallowedTools, claudeSessionFlags, codexPlanParams, codexThreadRequest, opencodeResumeFlags, qwenResumeFlags, vendorSessionIdFromEvent, codexMcpConfig, withInstructions, claudeContextArgv } from "@/runtime/drivers/cli-session-flags"
 import { ContextBreakdown } from "@/runtime/session/context-breakdown"
 import { ContextBreakdownStore } from "@/runtime/session/context-breakdown-store"
@@ -157,6 +158,9 @@ export class LocalCliDriver implements RuntimeDriver {
     yield { type: "status", status: "running" }
     await this.logEvent(handle.taskId, { type: "status", status: "running" })
 
+    if (task?.stepLimits && this.cliName !== "claude-cli") {
+      throw new Error(`${this.cliName} can't be limited to what a step of a task may use. Pick another brain for it.`)
+    }
     // The launcher can disappear mid-session (a CLI auto-update); find it again.
     const cliPath = await currentCliPath(this.cliName, cli.path)
     if (cliPath !== cli.path) {
@@ -190,6 +194,7 @@ export class LocalCliDriver implements RuntimeDriver {
       vendorSessionId: task?.vendorSessionId,
       bot: task?.bot,
       blockedTools: task?.blockedTools,
+      stepLimits: task?.stepLimits,
       plan: task?.plan,
       toolsOff: task?.toolsOff,
       subagents: task?.subagents,
@@ -223,6 +228,7 @@ export class LocalCliDriver implements RuntimeDriver {
           cwd: task?.cwd,
           env: env,
           bot: task?.bot,
+          stepLimits: task?.stepLimits,
           sessionID: task?.sessionID,
           bridgeName: task?.mcp?.name,
           approveTool: task?.approveTool,
@@ -517,6 +523,8 @@ export class LocalCliDriver implements RuntimeDriver {
       env?: Record<string, string>
       /** A bot turn: tool permission requests follow the bot's policy. */
       bot?: AgentTask["bot"]
+      /** A step of a task: its rules answer, not a person. */
+      stepLimits?: AgentTask["stepLimits"]
       sessionID?: string
       bridgeName?: string
       /** The caller asks its own user (AgentTask.approveTool). */
@@ -611,6 +619,19 @@ export class LocalCliDriver implements RuntimeDriver {
       if (evt.type === "control_request") {
         const requestId = String(evt.request_id ?? "")
         const input = evt.request?.input as Record<string, unknown> | undefined
+        if (requestId && options.stepLimits) {
+          const toolName = String(evt.request?.tool_name ?? "")
+          const where = { cwd: options.cwd, bridge: options.bridgeName }
+          const verdict =
+            evt.request?.subtype === "can_use_tool"
+              ? stepVerdict(options.stepLimits, toolName, input, where)
+              : { allow: false as const, message: "A step of a task can't do that." }
+          // The bot's own block list and tool list still hold.
+          const blocked = verdict.allow && options.bot && claudeToolDecision(options.bot, toolName, options.bridgeName, input) === "deny"
+          if (verdict.allow && !blocked) writeControlResponse(stdin, requestId, input)
+          else writeControlDeny(stdin, requestId, verdict.allow === false ? verdict.message : deniedMessage(options.bot!, toolName, input))
+          return
+        }
         if (requestId && options.bot && evt.request?.subtype === "can_use_tool") {
           // A restricted bot's CLI asks before any tool outside its
           // allowlist (--permission-prompt-tool stdio): refuse it, or
@@ -2071,6 +2092,8 @@ interface CliAdapter {
       bot?: AgentTask["bot"]
       /** The account's blocked tools for a non-bot session (see AgentTask.blockedTools). */
       blockedTools?: AgentTask["blockedTools"]
+      /** A step of a task (see AgentTask.stepLimits). */
+      stepLimits?: AgentTask["stepLimits"]
       plan?: AgentTask["plan"]
       /** No tools this turn (see AgentTask.toolsOff). */
       toolsOff?: boolean
@@ -2208,7 +2231,7 @@ const CLI_ADAPTERS: Record<string, CliAdapter> = {
         // The picker's effort level (low, medium, high, xhigh, max).
         ...(ctx.effort ? ["--effort", ctx.effort] : []),
         // An internal completion: answer from the text alone, no tools at all.
-        ...(ctx.toolsOff ? ["--tools", ""] : []),
+        ...(ctx.toolsOff && !ctx.stepLimits ? ["--tools", ""] : []),
         ...claudeSessionFlags(ctx),
         // The Allternit subagent catalog as Claude Code subagents, so its own
         // delegation runs on haiku/sonnet/opus by class. Bots keep their own

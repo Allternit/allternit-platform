@@ -167,6 +167,8 @@ fn decision_needs_token(refusal: &Value) -> bool {
 /// Run one v2 member. Called from `computer_toolset::execute` after the
 /// lease, policy, approval and audit steps, so every member keeps the same
 /// gate. Returns the toolset result (text content; no screenshots).
+/// `only_on` is set when a Vault rule, not a person, allowed a `use_credential`: the page's host.
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_v2(
     state: &Arc<AppState>,
     user: &AuthUser,
@@ -175,6 +177,7 @@ pub async fn execute_v2(
     member: &str,
     input: &Value,
     run_id: &str,
+    only_on: Option<&str>,
 ) -> Result<ToolsetResult, Fail> {
     // Authority kernel check (plan step 9) before the member runs. The token rides in the input
     // as `kernel_approval_token` and is taken out before hashing and before the driver sees it.
@@ -253,7 +256,10 @@ pub async fn execute_v2(
             request_secret(user, computer, target, input, run_id).await
         }
         "request_human" => request_human(state, user, computer, target, input, run_id).await,
-        "use_credential" => use_credential(user, target, input).await,
+        "use_credential" => {
+            let page = only_on.map(|host| (crate::computer_login_page::Fill { target, computer_id: &computer.id, run_id, input }, host));
+            use_credential(user, target, input, page).await
+        }
         "skills" => crate::computer_subtask::skills(state, user, input),
         // Access tiers: resolve_access looks apps up; request_access records
         // session grants after the person's approval (computer_access).
@@ -1039,7 +1045,13 @@ async fn type_secret_guest(target: &Target, value: &str, element_id: Option<&str
     }
 }
 
-async fn use_credential(user: &AuthUser, target: &Target, input: &Value) -> Result<ToolsetResult, Fail> {
+/// `page`: write only into this page (a fill a Vault rule allowed). `None`: a person approved it.
+async fn use_credential(
+    user: &AuthUser,
+    target: &Target,
+    input: &Value,
+    page: Option<(crate::computer_login_page::Fill<'_>, &str)>,
+) -> Result<ToolsetResult, Fail> {
     let name = input.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
     let kind = input.get("kind").and_then(Value::as_str).unwrap_or("secret");
     let element_id = input.get("element_id").and_then(Value::as_str).map(str::trim).filter(|e| !e.is_empty()).map(str::to_string);
@@ -1072,7 +1084,16 @@ async fn use_credential(user: &AuthUser, target: &Target, input: &Value) -> Resu
         (other, _) => return Err(Fail::from(format!("unknown use_credential kind '{other}' (secret or totp)"))),
     };
 
-    type_secret(target, &value, element_id.as_deref()).await?;
+    if let Some((fill, host)) = page {
+        // Never typed some other way: the rule covers this page and no other place.
+        if !crate::computer_login_page::fill(fill, host, &value).await {
+            return Err(Fail::from(format!(
+                "Credential '{name}' was not written: the page in front is no longer the login field on {host}. Look at the page and call use_credential again."
+            )));
+        }
+    } else {
+        type_secret(target, &value, element_id.as_deref()).await?;
+    }
     // The result names the credential, never the value.
     let into = element_id.as_deref().map_or_else(|| "the focused field".to_string(), |e| format!("element {e}"));
     Ok(ToolsetResult {

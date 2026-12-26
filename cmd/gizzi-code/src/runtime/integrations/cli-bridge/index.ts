@@ -38,6 +38,7 @@ import { BUNDLED_SKILLS } from "@/runtime/skills/bundledSkills"
 import { Log } from "@/shared/util/log"
 import { Bus } from "@/shared/bus"
 import { CLI_PERMISSION_TOOL } from "@/runtime/drivers/cli-session-flags"
+import { isStep, stepOffersTool, type StepRule } from "@/runtime/drivers/step-limits"
 import { CliBridgeResults } from "./results"
 
 /**
@@ -185,7 +186,7 @@ export namespace CliBridge {
   async function listTools(sessionID: string) {
     const available = await toolsForSession(sessionID)
     const tools = await Promise.all(
-      [...available, QuestionTool].map(async (t) => {
+      [...available, ...((await stepRules(sessionID)) ? [] : [QuestionTool])].map(async (t) => {
         const info = await t.init()
         const schema = z.toJSONSchema(info.parameters) as Record<string, unknown>
         delete schema.$schema
@@ -204,6 +205,19 @@ export namespace CliBridge {
   /** Only expose composition over the session's already-authorized snapshot.
    * This does not turn the CLI's native shell or file tools into brokered tools. */
   async function toolsForSession(sessionID: string): Promise<Tool.Info[]> {
+    const all = await everyTool(sessionID)
+    const rules = await stepRules(sessionID)
+    return rules ? all.filter((t) => stepOffersTool(rules, t.id)) : all
+  }
+
+  /** The session's rules when it is a step of an Automation Task: then they alone decide what is offered and run. */
+  async function stepRules(sessionID: string): Promise<StepRule[] | undefined> {
+    const { sessionRules } = await import("@/runtime/session/session-rules")
+    const rules = await sessionRules(sessionID)
+    return isStep(rules) ? rules : undefined
+  }
+
+  async function everyTool(sessionID: string): Promise<Tool.Info[]> {
     const { McpScript, McpScriptTool } = await import("@/runtime/tools/builtins/mcp-script")
     return McpScript.enabled() && McpScript.entries(sessionID).length >= 2
       ? [...TOOLS, McpScriptTool]
@@ -348,7 +362,10 @@ export namespace CliBridge {
       // The session left plan mode: nothing to gate any more.
       if (params?.name === CLI_PERMISSION_TOOL) return { content: [{ type: "text", text: JSON.stringify({ behavior: "allow", updatedInput: params?.arguments?.input ?? {} }) }], isError: false }
     }
-    if (params?.name === QuestionTool.id) return askQuestion(sessionID, params?.arguments)
+    if (params?.name === QuestionTool.id) {
+      if (await stepRules(sessionID)) throw new Error("Nobody is there to answer: this is a step of a task.")
+      return askQuestion(sessionID, params?.arguments)
+    }
     const tool = (await toolsForSession(sessionID)).find((t) => t.id === params?.name)
     if (!tool) throw new Error(`Unknown tool: ${params?.name}`)
     // Loaded on use: the session store pulls in most of the runtime.

@@ -1,11 +1,11 @@
 ---
 title: Messages on your iPhone for your agents
-description: Let your agents read the chats you pick on your iPhone and ask to send a text for you. Every text waits for your approval on a full review screen. This is the Native Bridge feature, shipping behind a flag.
+description: Let your agents read the chats you pick on your iPhone and ask to send a text for you. Every text waits for your approval on a full review screen. This is the Native Bridge feature.
 ---
 
 Native Bridge lets your agents work with the Messages on your iPhone. They can read the chats you choose, search them, and write a draft. When an agent wants to send a text, it asks you first, every time.
 
-This ships behind a flag that is off by default. The steps below describe how it works when the flag is on for your account.
+Phone Messages is on by default on the server. A server operator can turn it off by setting `ALLTERNIT_NATIVE_BRIDGE_ENABLED` to anything but true (`1`, `true`, `on` or `yes`). Nothing is read until you turn Messages on on the phone and pick chats. The Messages screens on Desktop and the web are on by default too. None of this has been checked on a real iPhone yet.
 
 When a text is ready, you get a notification that says only that something is ready to send. It opens the review screen. It has no names or text, and it cannot send.
 
@@ -30,6 +30,17 @@ They cannot see a chat you did not share. They cannot text a number with no chat
 If your iPhone's iOS version cannot do part of this, the screen says so in plain words. For example, attachments may be unavailable.
 
 The Allternit app has to be open for agents to reach your Messages. If it is closed, they get "phone offline" and you can open the app and ask again.
+
+## Text from a task
+
+A step in [Automation Tasks](/guides/automation-tasks#texts) can send a text from **My iPhone**. Set up two things on the iPhone:
+
+1. In Allternit, go to **Settings → Device Access** and turn on **Messages**. It starts off, and no text goes out until it is on.
+2. On the Messages page, open **Shortcuts and automation** and choose **Add** next to **Allternit Send Texts**. In the share sheet choose Shortcuts, then **Add Shortcut**.
+
+The shortcut is optional. Without it, each text you approved opens on your iPhone, already filled in, and you tap Send there too. With three texts, that is three taps.
+
+A task can text a number you type. To text a chat, share that chat with the task on your iPhone. You read every text and say yes before it goes, with or without the shortcut. Allternit has to be open on the iPhone.
 
 ## Add or remove chats
 

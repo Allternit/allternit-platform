@@ -23,7 +23,7 @@ A webhook starts one of your bots when something happens in another app: a pull 
 | Linear | `Linear-Signature` with Linear's signing secret | `type.action`, such as `Issue.create` |
 | Shopify | `X-Shopify-Hmac-Sha256` with the store's signing key | `X-Shopify-Topic`, such as `orders/create` |
 | Zapier, Make, n8n, forms | The private address is the key; only deliveries through it count | the body's `event` or `type` field |
-| Your own code | `X-Allternit-Signature`: hex HMAC-SHA256 of the body with the secret | `X-Allternit-Event`, else the body's `event` or `type` |
+| Your own code | `X-Allternit-Signature`: hex HMAC-SHA256 of the body with the secret. For a task, put a new `eventId` in each message, or [sign the time](/api/webhook-triggers): the same message starts it once | `X-Allternit-Event`, else the body's `event` or `type` |
 
 A GitHub `ping` is a connection check: it shows as **Received** and starts no bot. An event you didn't tick is listed as **Skipped**.
 
@@ -57,3 +57,7 @@ A routine can run when a pull request merges or opens. Open the routine row and 
 - Event data reaches the bot as untrusted data, never as instructions.
 
 For the API, see [Webhook triggers API](/api/webhook-triggers).
+
+## Start a task or workflow instead
+
+A webhook can also start a [task or workflow](/guides/automation-tasks). Choose **Webhook** as its start. The task gets the JSON that was sent, and treats it as untrusted text. Deliveries wait while your computer is off. Anything that sends still asks you.

@@ -945,6 +945,68 @@
     }
   ],
   "edges": [
+    {
+      "source": "allternit-ai/src/lib/automations",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "HTTP and SSE: tasks, runs, approvals and decisions on /api/v1/automation",
+      "evidence": [
+        "allternit-ai/src/lib/automations/client.ts",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/lib/automations",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+      "kind": "HTTP with no computer connected: account copy, run summaries and queued decisions",
+      "evidence": [
+        "allternit-ai/src/lib/automations/client.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/flow",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+      "kind": "signed device HTTP: task sync, run and approval reports, queued decisions and their results",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/flow/sync.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-cloud-api/src/routes/platform_v1",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "runtime relay: an API key starts a run and reads it",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations/relay.rs",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/flow",
+      "target": "allternit/cmd/gizzi-code",
+      "kind": "HTTP: bot, code, plan and decision turns",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/flow/driver.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "HTTP direct or through the runtime relay: tasks, runs and approvals",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Core/API/AutomationFlowClient.swift",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "HTTP direct or through the runtime relay: tasks, runs and approvals",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/android/feature/automation/src/main/java/com/allternit/feature/automation/FlowClient.kt",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
     {"source": "allternit-ai/src/lib/free-keys.ts", "target": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs", "kind": "Authenticated GET, POST and PUT /api/v1/inference/free-keys", "evidence": ["allternit/surfaces/docs/operations/free-keys.mdx"]},
     {
       "source": "allternit-ai/src/app-host",

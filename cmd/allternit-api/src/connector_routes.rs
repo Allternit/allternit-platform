@@ -21,7 +21,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse},
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use rusqlite::params;
@@ -93,6 +93,11 @@ fn find_catalog(id: &str) -> Option<Value> {
         .find(|c| c.get("id").and_then(|i| i.as_str()) == Some(id))
 }
 
+/// A catalog app's own name (`gmail` is Gmail).
+pub(crate) fn connector_name(id: &str) -> Option<String> {
+    find_catalog(id)?["name"].as_str().map(str::to_string)
+}
+
 pub fn connector_router() -> Router<Arc<AppState>> {
     // NOTE: `/connectors/oauth/callback` is intentionally NOT mounted here.
     // An OAuth provider's browser redirect cannot carry a Clerk JWT, so the
@@ -103,6 +108,8 @@ pub fn connector_router() -> Router<Arc<AppState>> {
         .route("/connectors", get(list_connectors))
         .route("/connectors/setup-status", get(connectors_setup_status))
         .route("/connectors/mcp", post(mcp_proxy))
+        .route("/connectors/mail-asks", get(crate::mail_connector_bridge::list_asks_route))
+        .route("/connectors/mail-asks/:ask_id/close", post(crate::mail_connector_bridge::close_ask_route))
         .route("/connectors/:id", get(get_connector))
         .route("/connectors/:id/connect", post(connect_connector))
         .route("/connectors/:id/refresh", post(refresh_connector))
@@ -115,6 +122,10 @@ pub fn connector_router() -> Router<Arc<AppState>> {
         .route(
             "/connectors/:id/accounts/:conn_id",
             patch(update_account_route).delete(delete_account_route),
+        )
+        .route(
+            "/connectors/:id/accounts/:conn_id/access",
+            put(crate::mail_connector_bridge::set_access_route),
         )
 }
 
@@ -138,12 +149,13 @@ async fn mcp_proxy(
 ) -> impl IntoResponse {
     let user_id = caller(&headers);
     let bot_conn = bot_connection_header(&headers);
+    let bot_id = crate::mail_connector_bridge::bot_header(&headers);
     serve_connectors_mcp(&headers, body, |body| async move {
         if let Some(resp) = handle_meetings_mcp(&state, &body).await {
             return Ok(resp);
         }
         let is_list = body.get("method").and_then(|m| m.as_str()) == Some("tools/list");
-        let mut resp = proxy_mcp_value(&state.db, user_id, body, bot_conn).await?;
+        let mut resp = proxy_mcp_value(&state.db, user_id, body, bot_conn, bot_id).await?;
         if is_list {
             crate::meetings_mcp::extend_list(&mut resp);
         }
@@ -553,6 +565,7 @@ pub async fn mcp_proxy_internal(
     // tools here (ownership is enforced against the authenticated user_id
     // inside the tool handlers, same as the REST surface).
     let bot_conn = bot_connection_header(&headers);
+    let bot_id = crate::mail_connector_bridge::bot_header(&headers);
     serve_connectors_mcp(&headers, body, |body| async move {
         if let Some(resp) = handle_meetings_mcp(&state, &body).await {
             return Ok(resp);
@@ -560,7 +573,7 @@ pub async fn mcp_proxy_internal(
         if let Some(resp) = handle_allternit_mail_mcp(&state, &user_id, &body).await {
             return Ok(resp);
         }
-        proxy_mcp_value(&state.db, user_id, body, bot_conn).await
+        proxy_mcp_value(&state.db, user_id, body, bot_conn, bot_id).await
     })
     .await
 }
@@ -722,6 +735,11 @@ async fn mcp_call_alias(
     if body.get("method").and_then(|m| m.as_str()) != Some("tools/call") {
         return Ok(user_id.to_string());
     }
+    // `execute_action` / `read_action` name the connector in `actionId`, other
+    // sidecar tools in their own name (`<service>.<action>`).
+    let service = crate::mail_connector_bridge::mcp_action_id(body)
+        .and_then(|id| id.split_once('.'))
+        .map(|(service, _)| service.to_string());
     let Some(args) = body
         .get_mut("params")
         .and_then(|p| p.get_mut("arguments"))
@@ -733,36 +751,77 @@ async fn mcp_call_alias(
         .remove("account")
         .and_then(|v| v.as_str().map(str::to_string))
         .filter(|s| !s.trim().is_empty());
-    let name = body
-        .get("params")
-        .and_then(|p| p.get("name"))
-        .and_then(|n| n.as_str())
-        .unwrap_or("");
-    // Sidecar tools are named `<service>.<action>`.
-    let Some((service, _)) = name.split_once('.') else {
+    let Some(service) = service else {
         return Ok(user_id.to_string());
     };
-    let connector_id =
-        crate::open_connector_proxy::allternit_id(service).unwrap_or_else(|| service.to_string());
-    // An explicit `account` wins over the bot's binding.
-    let conn_id = if account.is_some() { None } else { bot_conn };
+    let connector_id = crate::open_connector_proxy::allternit_id(&service).unwrap_or(service);
+    // An explicit `account` wins over the bot's binding, and a binding to another
+    // connector's account says nothing about this one.
+    let conn_id = match bot_conn {
+        Some(bound) if account.is_none() && is_account_of(db, user_id, &connector_id, bound).await => Some(bound),
+        _ => None,
+    };
     sidecar_alias(db, user_id, &connector_id, conn_id, account.as_deref()).await
+}
+
+async fn is_account_of(db: &crate::db::DbHandle, user_id: &str, connector_id: &str, connection_id: &str) -> bool {
+    let (db, uid, cid, id) = (db.clone(), user_id.to_string(), connector_id.to_string(), connection_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let conn = db.connect().ok()?;
+        Some(load_accounts(&conn, &cid, &uid).ok()?.iter().any(|r| r.id == id))
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false)
 }
 
 /// Shared core of both MCP proxy entry points: forward the JSON-RPC body to
 /// the sidecar with the per-user `x-oo-connector-alias` header (the user id,
-/// or the connection name of the account the call selected).
+/// or the connection name of the account the call selected). Mail and calendar
+/// actions pass `mail_connector_bridge`'s gate first; the caller here is always
+/// an agent host, whatever credential it holds.
 async fn proxy_mcp_value(
     db: &crate::db::DbHandle,
     user_id: String,
     mut body: Value,
     bot_conn: Option<String>,
+    bot_id: Option<String>,
 ) -> Result<Value, axum::response::Response> {
-    let alias = mcp_call_alias(db, &user_id, &mut body, bot_conn.as_deref())
-        .await
-        .map_err(|r| r.into_response())?;
+    use crate::mail_connector_bridge as mail;
+    let rpc_id = body.get("id").cloned().unwrap_or(Value::Null);
+    let mut permit = None;
+    let alias = match mail::mcp_call(&body) {
+        Some(call) => {
+            let account = body
+                .pointer_mut("/params/arguments")
+                .and_then(|a| a.as_object_mut())
+                .and_then(|args| args.remove("account"))
+                .and_then(|v| v.as_str().map(str::to_string))
+                .filter(|s| !s.trim().is_empty());
+            let actor = mail::Actor { user_id: user_id.clone(), surface: mail::Surface::Agent, person: false, bot_id };
+            let pick = mail::Pick { connection_id: None, account, bound: bot_conn };
+            match mail::authorize(db, actor, call.service, &call.action, &call.args, pick, Vec::new(), call.read_only).await {
+                Ok(allowed) => {
+                    allowed.pin_mcp(&mut body);
+                    permit.insert(allowed).alias.clone()
+                }
+                Err(refusal) => return Ok(mcp_protocol::rpc_ok(&rpc_id, refusal.to_tool_result())),
+            }
+        }
+        None => mcp_call_alias(db, &user_id, &mut body, bot_conn.as_deref())
+            .await
+            .map_err(|r| r.into_response())?,
+    };
     let is_list = body.get("method").and_then(|m| m.as_str()) == Some("tools/list");
-    match crate::open_connector_proxy::proxy_mcp(&alias, body).await {
+    let timeout = permit.as_ref().map_or(crate::open_connector_proxy::CALL_TIMEOUT, |p| p.timeout);
+    let answer = crate::open_connector_proxy::proxy_mcp_within(&alias, body, timeout).await;
+    if let Some(permit) = permit {
+        if permit.settle(db, mail::Ended::of_mcp(&answer)).await {
+            return Ok(mcp_protocol::rpc_ok(&rpc_id, mail::unconfirmed().to_tool_result()));
+        }
+    }
+    match answer {
         Ok(mut resp) => {
             if is_list {
                 if let Some(tools) = resp
@@ -778,13 +837,13 @@ async fn proxy_mcp_value(
         Err(e) if e.unreachable => Err((
             StatusCode::BAD_GATEWAY,
             Json(
-                json!({ "error": "sidecar_unavailable", "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
+                json!({ "error": "sidecar_unavailable", "code": "sidecar_unavailable", "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
             ),
         )
             .into_response()),
         Err(e) => Err((
             StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_GATEWAY),
-            Json(json!({ "error": "mcp_proxy_failed", "message": e.message })),
+            Json(json!({ "error": "mcp_proxy_failed", "code": "mcp_proxy_failed", "message": e.message })),
         )
             .into_response()),
     }
@@ -864,7 +923,7 @@ fn plain_text(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
 }
 
-fn caller(headers: &axum::http::HeaderMap) -> String {
+pub(crate) fn caller(headers: &axum::http::HeaderMap) -> String {
     get_user(headers)
         .map(|u| u.user_id)
         .unwrap_or_else(|| "local-dev".to_string())
@@ -873,7 +932,7 @@ fn caller(headers: &axum::http::HeaderMap) -> String {
 /// True for the curated 3 (github/notion/slack) — ids with an explicit entry
 /// in `assets/connectors.meta.json`. Those keep the rust-native path; every
 /// other catalog id is served by the open-connector sidecar.
-fn is_curated(id: &str) -> bool {
+pub(crate) fn is_curated(id: &str) -> bool {
     meta().get(id).is_some()
 }
 
@@ -1291,7 +1350,7 @@ async fn sync_added_accounts(
 /// The sidecar `connectionName` a call for `connector_id` should run under
 /// (see `pick_account` for the selection rule). 404 `account_not_found` when
 /// an explicit connection/account matches none of the user's accounts.
-async fn sidecar_alias(
+pub(crate) async fn sidecar_alias(
     db: &crate::db::DbHandle,
     user_id: &str,
     connector_id: &str,
@@ -3019,17 +3078,20 @@ async fn connect_api_key(
 }
 
 #[derive(Deserialize)]
-struct ExecuteBody {
-    tool: Option<String>,
-    input: Option<Value>,
-    path: Option<String>,
-    method: Option<String>,
+pub(crate) struct ExecuteBody {
+    pub(crate) tool: Option<String>,
+    pub(crate) input: Option<Value>,
+    pub(crate) path: Option<String>,
+    pub(crate) method: Option<String>,
     /// Which connected account to use: an account row id ...
     #[serde(default, alias = "connectionId")]
-    connection_id: Option<String>,
+    pub(crate) connection_id: Option<String>,
     /// ... or its email / name (case-insensitive). Neither: the default.
     #[serde(default)]
-    account: Option<String>,
+    pub(crate) account: Option<String>,
+    /// The approval a held mail send is retried with (`mail_connector_bridge`).
+    #[serde(default, alias = "approvalId")]
+    pub(crate) approval_id: Option<String>,
 }
 
 /// Synthesized connector-MCP: execute any tool declared in `meta.tools[]` against
@@ -3149,8 +3211,10 @@ fn generic_dispatch(
     Some((method, url, req_body))
 }
 
-async fn execute_connector(
+pub(crate) async fn execute_connector(
     State(state): State<Arc<AppState>>,
+    credential: Option<axum::extract::Extension<crate::enterprise_auth::CredentialContext>>,
+    oauth: Option<axum::extract::Extension<crate::auth::OAuthAccessToken>>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<ExecuteBody>,
@@ -3178,7 +3242,11 @@ async fn execute_connector(
                 })),
             );
         }
-        return execute_sidecar(&state, &user_id, &id, &c, body).await;
+        use crate::mail_connector_bridge as mail;
+        let person = mail::service(&id).is_some()
+            && mail::person_at(&state, &headers, credential.is_some(), oauth.is_some(), &user_id).await;
+        let actor = mail::Actor { user_id, surface: mail::Surface::Api, person, bot_id: mail::bot_header(&headers) };
+        return execute_sidecar(&state, actor, &id, &c, body).await;
     }
 
     // Load active connection + token.
@@ -3346,18 +3414,32 @@ async fn execute_connector(
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": "provider_request_failed", "id": id, "message": e.to_string() })),
+            // `not_sent`: no connection was made, so the provider can't have done anything.
+            Json(json!({ "error": "provider_request_failed", "id": id, "message": e.to_string(), "not_sent": e.is_connect() })),
         ),
     }
+}
+
+/// Whether a curated connector's tool only reads: our own GET calls above, and the catalog's tools
+/// that say `GET`. Anything not listed is not known to.
+pub(crate) fn curated_read(id: &str, tool: &str) -> bool {
+    (id == "github" && matches!(tool, "github_search_repositories" | "github_get_issue"))
+        || meta_for(id)["tools"].as_array().is_some_and(|tools| {
+            tools.iter().any(|t| {
+                t["name"].as_str() == Some(tool)
+                    && t["method"].as_str().is_some_and(|m| m.eq_ignore_ascii_case("GET"))
+            })
+        })
 }
 
 /// Execute a non-curated connector through the sidecar: resolve the tool name
 /// to a sidecar action id (`{service}.{name}`), then proxy `POST
 /// /v1/actions/:actionId` with the per-user alias. Response is normalized to
-/// the same `{status:"ok", result:...}` shape the curated path returns.
+/// the same `{status:"ok", result:...}` shape the curated path returns. Mail and
+/// calendar actions pass `mail_connector_bridge`'s gate first.
 async fn execute_sidecar(
     state: &Arc<AppState>,
-    user_id: &str,
+    actor: crate::mail_connector_bridge::Actor,
     id: &str,
     c: &Value,
     body: ExecuteBody,
@@ -3378,7 +3460,7 @@ async fn execute_sidecar(
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(
-                    json!({ "error": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
+                    json!({ "error": "sidecar_unavailable", "code": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
                 ),
             );
         }
@@ -3396,22 +3478,46 @@ async fn execute_sidecar(
         Ok(a) => a,
         Err(resp) => return resp,
     };
-    let input = body.input.clone().unwrap_or_else(|| json!({}));
+    let mut input = body.input.clone().unwrap_or_else(|| json!({}));
     // Which of the user's accounts runs this: explicit, else default, else
     // most recent. No account row at all keeps the legacy connection name.
-    let alias = match sidecar_alias(
-        &state.db,
-        user_id,
-        id,
-        body.connection_id.as_deref(),
-        body.account.as_deref(),
-    )
-    .await
-    {
-        Ok(a) => a,
-        Err(resp) => return resp,
+    let gated = action_id
+        .split_once('.')
+        .and_then(|(service, action)| Some((crate::mail_connector_bridge::service(service)?, action)));
+    let outcome = if let Some((service, action)) = gated {
+        let pick = crate::mail_connector_bridge::Pick {
+            connection_id: body.connection_id.clone(),
+            account: body.account.clone(),
+            bound: None,
+        };
+        let approvals = body.approval_id.clone().into_iter().collect();
+        let permit = match crate::mail_connector_bridge::authorize(&state.db, actor, service, action, &input, pick, approvals, false).await {
+            Ok(permit) => permit,
+            Err(refusal) => return (refusal.status, Json(refusal.to_json())),
+        };
+        permit.pin(&mut input);
+        let outcome = sidecar::execute_within(&action_id, &permit.alias, input, permit.timeout).await;
+        if permit.settle(&state.db, crate::mail_connector_bridge::Ended::of(&outcome)).await {
+            let refusal = crate::mail_connector_bridge::unconfirmed();
+            return (refusal.status, Json(refusal.to_json()));
+        }
+        outcome
+    } else {
+        let alias = match sidecar_alias(
+            &state.db,
+            &actor.user_id,
+            id,
+            body.connection_id.as_deref(),
+            body.account.as_deref(),
+        )
+        .await
+        {
+            Ok(a) => a,
+            Err(resp) => return resp,
+        };
+        sidecar::execute(&action_id, &alias, input).await
     };
-    match sidecar::execute(&action_id, &alias, input).await {
+    match outcome {
         Ok(env) => {
             let data = env.get("data").cloned().unwrap_or_else(|| json!({}));
             let result = data.get("result").cloned().unwrap_or(data);
@@ -3425,13 +3531,13 @@ async fn execute_sidecar(
         Err(e) if e.unreachable => (
             StatusCode::BAD_GATEWAY,
             Json(
-                json!({ "error": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
+                json!({ "error": "sidecar_unavailable", "code": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
             ),
         ),
         Err(e) => (
             StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_GATEWAY),
             Json(
-                json!({ "error": "sidecar_action_failed", "id": id, "tool": tool, "message": e.message }),
+                json!({ "error": "sidecar_action_failed", "code": "sidecar_action_failed", "id": id, "tool": tool, "message": e.message }),
             ),
         ),
     }
@@ -3442,7 +3548,7 @@ async fn execute_sidecar(
 /// `{service}.{name}` string using either the Allternit catalog id or the
 /// sidecar provider id as prefix (rewriting to the sidecar id before calling
 /// /v1/actions).
-fn resolve_action_id(
+pub(crate) fn resolve_action_id(
     allternit_id: &str,
     sidecar_id: &str,
     tool: &str,
@@ -3562,6 +3668,9 @@ async fn disconnect_connector(
         // A managed account also signed in the vendor's MCP server: remove that too.
         crate::managed_auth::forget(&conn, &user_id, &id_s)?;
         // Every account of this connector for this user.
+        for row in load_accounts(&conn, &id_s, &user_id)? {
+            crate::mail_connector_bridge::forget_access(&conn, &user_id, &id_s, &row.id)?;
+        }
         let n = conn.execute(
             "DELETE FROM connector_connections WHERE connector_id=?1 AND user_id=?2",
             params![id_s, user_id],
@@ -3661,16 +3770,16 @@ async fn accounts_response(
     let (uid, cid) = (user_id.to_string(), connector_id.to_string());
     let rows = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        load_accounts(&conn, &cid, &uid)
+        let mut rows = load_accounts(&conn, &cid, &uid)?;
+        rows.sort_by_key(|r| !r.is_default);
+        let mut body = extra;
+        body["accounts"] = json!(rows.iter().map(AccountRow::to_json).collect::<Vec<_>>());
+        crate::mail_connector_bridge::add_access(&conn, &uid, &cid, &mut body)?;
+        Ok::<_, rusqlite::Error>(body)
     })
     .await;
     match rows {
-        Ok(Ok(mut rows)) => {
-            rows.sort_by_key(|r| !r.is_default);
-            let mut body = extra;
-            body["accounts"] = json!(rows.iter().map(AccountRow::to_json).collect::<Vec<_>>());
-            (status, Json(body))
-        }
+        Ok(Ok(body)) => (status, Json(body)),
         Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),
@@ -3806,6 +3915,7 @@ async fn delete_account_route(
             "DELETE FROM connector_connections WHERE id=?1 AND connector_id=?2 AND user_id=?3",
             params![rid, cid, uid],
         )?;
+        crate::mail_connector_bridge::forget_access(&conn, &uid, &cid, &rid)?;
         ensure_default(&conn, &cid, &uid)
     })
     .await;
