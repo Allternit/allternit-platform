@@ -1461,6 +1461,7 @@ mod tests {
         let st = setup("task-yes").await;
         assert_ne!(clean_source(Some(TASK_SOURCE)), TASK_SOURCE);
         let mut req = pay_tap("task-yes", "Send");
+        req.el = Some(el("Button", "Send", "btn_send"));
         req.ctx.source = TASK_SOURCE.into();
         req.step = Some(3);
         let refused = |effect: &str| Decision::Refused { effect: effect.into(), reason: TASK_DENIES.into() };
