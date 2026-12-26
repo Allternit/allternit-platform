@@ -100,9 +100,15 @@ pub fn action(state: &AppState, owner: &str, step: &ReplayStep) -> Result<Value>
     if step.source == TEACH {
         return Ok(taught(&state.db.connect()?, owner, &step.skill_id, &inputs)?.0);
     }
-    let Some(mut skill) = phone_replay::load(&state.data_dir, &step.skill_id) else {
+    let Some(skill) = phone_replay::load(&state.data_dir, &step.skill_id) else {
         return Err(failure("This phone skill isn't on this computer any more."));
     };
+    on_a_phone(skill, step)
+}
+
+/// The same for a phone skill that was read already.
+fn on_a_phone(mut skill: phone_replay::Skill, step: &ReplayStep) -> Result<Value> {
+    let inputs = step.inputs.clone().unwrap_or_default();
     phone_replay::mark_sensitive(&mut skill);
     let mut steps = Vec::new();
     for (at, one) in skill.steps.iter().enumerate().filter(|(_, s)| s.sensitive) {
@@ -724,13 +730,16 @@ pub async fn act(state: &Arc<AppState>, job: &Job, approved: &Value) -> Sent {
         skill_id: approved["tool"].as_str().unwrap_or_default().into(),
         inputs: args["inputs"].as_object().cloned(),
     };
-    let now = action(state, &job.owner, &step);
-    if step.source == TEACH || now.ok().as_ref() != Some(approved) {
+    // Read once: the copy that is compared with the yes is the copy that runs.
+    let skill = phone_replay::load(&state.data_dir, &step.skill_id)
+        .filter(|_| step.source != TEACH)
+        .filter(|s| on_a_phone(s.clone(), &step).ok().as_ref() == Some(approved));
+    let Some(skill) = skill else {
         return Sent::Failed {
             code: "approval_changed",
             message: super::errors::message("approval_changed").into(),
         };
-    }
+    };
     if !phone_replay::gateway_available() {
         return Sent::NotStarted {
             reason: "desktop_closed",
@@ -755,10 +764,10 @@ pub async fn act(state: &Arc<AppState>, job: &Job, approved: &Value) -> Sent {
     };
     let inputs = phone_replay::inputs_of(&step.inputs.clone().unwrap_or_default());
     let model = phone_replay::brain(&state.db, None, job.brain.as_deref());
-    let report = phone_replay::run_skill(
+    let report = phone_replay::run_loaded(
         &state.db,
         &state.data_dir,
-        &step.skill_id,
+        skill,
         args["phone"].as_str(),
         &inputs,
         model,
