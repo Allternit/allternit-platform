@@ -111,9 +111,13 @@ impl FromRequestParts<Arc<AppState>> for Call {
         state: &Arc<AppState>,
     ) -> std::result::Result<Self, FlowError> {
         let found = &parts.extensions;
-        let (Some(user), Some(engine)) = (found.get::<AuthUser>(), found.get::<Engine>()) else {
-            return Err(FlowError::new("internal"));
-        };
+        // A worker's token gets this far without an account: it owns nothing here.
+        let user = found
+            .get::<AuthUser>()
+            .ok_or_else(|| FlowError::new("forbidden_caller"))?;
+        let engine = found
+            .get::<Engine>()
+            .ok_or_else(|| FlowError::new("internal"))?;
         Ok(Self {
             state: state.clone(),
             engine: engine.clone(),
