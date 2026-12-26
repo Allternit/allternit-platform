@@ -1329,10 +1329,17 @@ struct LedgerRestoreBody {
 }
 
 /// Preview or restore a ledger into this account on this computer.
-async fn ledger_restore(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<LedgerRestoreBody>) -> Response {
+async fn ledger_restore(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Json(b): Json<LedgerRestoreBody>,
+) -> Response {
+    let by_person = b.apply && crate::autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await;
     run(state, user, move |ctx| {
         open(ctx, None, b.apply)?;
-        let plan = crate::ledger_restore::restore_for(&ctx.0.db, &ctx.1.user_id, &b.files, b.apply)?;
+        let plan = crate::ledger_restore::restore_for(&ctx.0.db, &ctx.1.user_id, &b.files, b.apply, by_person)?;
         if b.apply {
             // The ledger shows what's here now.
             let _ = crate::ledger::snapshot(&ctx.0.db, &ctx.1.user_id, "Restore from a ledger");

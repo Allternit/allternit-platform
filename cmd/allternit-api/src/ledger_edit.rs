@@ -10,7 +10,8 @@
 //!   the bot or skill reads it.
 //! - An edit that would loosen a bot's envelope or spend limit needs the
 //!   person's own session (`autonomy::by_person`); [`edit`] never has one, so
-//!   a change synced in from a copy can't loosen them.
+//!   a change synced in from a copy can't loosen them. A new bot file that no
+//!   person saved makes a bot that starts limited (`new_bot_limits`).
 //! - `README.md` and `connected-apps.json` are written by Allternit and
 //!   can't be edited.
 //!
@@ -154,7 +155,7 @@ fn insert_error(e: rusqlite::Error) -> ServiceError {
 
 /// A new record file creates the thing. Scheduled kinds start paused.
 /// Returns (summary, the file's path in the ledger from now on).
-fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, content: &str) -> Result<(String, String)> {
+fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, content: &str, by_person: bool) -> Result<(String, String)> {
     let mut row: Value = serde_json::from_str(content).map_err(|e| say(format!("That isn't valid JSON: {e}.")))?;
     if let Some(key) = typed_credential(&row) {
         return Err(say(format!("Keep keys and passwords out of the ledger ({key}). Set them in Allternit after creating it.")));
@@ -187,7 +188,7 @@ fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, conten
     if kind.table == "agents" {
         row.insert("is_bot".into(), Value::from(i64::from(kind.dir == "bots")));
     }
-    crate::ledger_restore::insert_new(conn, owner, kind.table, &row).map_err(insert_error)?;
+    crate::ledger_restore::insert_new(conn, owner, kind.table, &row, by_person).map_err(insert_error)?;
     let name = ["name", "title"].iter().find_map(|k| row.get(*k).and_then(|v| v.as_str())).unwrap_or("untitled").to_string();
     let stem = crate::ledger::file_name(&name, &id);
     let new_path = match kind.dir {
@@ -326,7 +327,7 @@ pub fn edit_as(
         return if exists {
             edit_record(conn, owner, repo, kind, path, content, by_person)
         } else {
-            create_record(conn, owner, kind, path, content).map(|(summary, _)| summary)
+            create_record(conn, owner, kind, path, content, by_person).map(|(summary, _)| summary)
         };
     }
     let parts: Vec<&str> = path.splitn(4, '/').collect();

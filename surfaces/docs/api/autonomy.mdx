@@ -13,6 +13,16 @@ All routes are under `/api/v1` and need the owner's session.
 
 A bot authenticates as its owner, so a change that loosens a policy, the envelope or a spend limit also needs a person's session proof (the `X-Allternit-Human-Proof` header or a Clerk session token). Without it the answer is `403 person_required` and nothing is written. Tightening, and saving the same values again, needs no proof.
 
+### Bots added without a person
+
+Adding a bot is never refused for a missing proof, but the new bot starts limited:
+
+- **Envelope:** `act_after_approval` at most. A bot added with the `bot_create` tool gets at most the envelope of the bot that added it.
+- **Spend limit:** no higher than the adding bot's. When the server can't tell which bot added it, no higher than the lowest limit on any of your bots, recently deleted ones included.
+- **Apps and rules:** apps the adding bot was removed from or held to a lower level on, and the approval rules set on it, carry over. When the adding bot isn't known, those of all your bots do.
+
+A setting that was already tighter stays. This covers `POST /agents`, prototypes, subagents, templates, marketplace installs, bot packages, `POST /gateway/connect`, and creating or restoring a bot through the ledger. It does not cover a project's own workers, Factory bots, the Companion or inline cloud agents.
+
 ## Levels
 
 | `level` | Effect |

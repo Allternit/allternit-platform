@@ -88,6 +88,11 @@ fn raises(new: Option<f64>, old: Option<f64>) -> bool {
     }
 }
 
+/// The monthly limit a parsed `agents.config` sets, if it is one that is enforced.
+pub(crate) fn limit_in(config: &Value) -> Option<f64> {
+    config["spendLimit"]["monthlyUsd"].as_f64().filter(|n| *n >= 0.0)
+}
+
 /// Is the monthly limit in the config `new` higher than in `old`, or gone? Anything that isn't a
 /// number from 0 up is enforced as no limit, so writing one over a limit removes it.
 pub(crate) fn config_limit_raised(old: &Value, new: &Value) -> bool {

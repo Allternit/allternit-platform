@@ -31,6 +31,7 @@
 //! is not enough: a change to a policy, an envelope, a spend limit (`spend_limits`), app
 //! access or a team rule (`team_routes`) that is not provably tighter needs the person's own
 //! session ([`by_person`]), else 403 `person_required`. Tightening needs only the owner.
+//! A bot that no signed-in person added starts limited (`new_bot_limits`).
 //!
 //! Most specific policy wins: person > bot > channel-exact > channel-class > everything.
 //! Defaults when nothing is set: email = Ask first, SMS and calls = Send and tell me,
@@ -740,7 +741,12 @@ fn policy_loosens(conn: &Connection, owner: &str, new: &Policy) -> rusqlite::Res
     }))
 }
 
-fn envelope_rank(envelope: &str) -> usize {
+/// The envelope a parsed `agents.config` sets.
+pub(crate) fn envelope_in(config: &Value) -> &str {
+    known_envelope(config["envelope"].as_str())
+}
+
+pub(crate) fn envelope_rank(envelope: &str) -> usize {
     ENVELOPES.iter().position(|e| *e == envelope).unwrap_or(ENVELOPES.len())
 }
 
@@ -749,7 +755,7 @@ fn envelope_rank(envelope: &str) -> usize {
 /// be stored, so a key that is gone counts as removed and an unchanged one as unchanged. Pass
 /// parsed JSON, never text: SQLite reads the first of two equal keys and serde the last.
 pub(crate) fn config_loosens(old: &Value, new: &Value) -> bool {
-    envelope_rank(known_envelope(new["envelope"].as_str())) > envelope_rank(known_envelope(old["envelope"].as_str()))
+    envelope_rank(envelope_in(new)) > envelope_rank(envelope_in(old))
         || crate::spend_limits::config_limit_raised(old, new)
 }
 

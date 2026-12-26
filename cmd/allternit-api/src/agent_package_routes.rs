@@ -11,7 +11,8 @@
 //!
 //! A package replaces the whole config of a bot that is already here, so one
 //! that would loosen that bot's envelope or spend limit needs the person's own
-//! session (`autonomy::by_person`), else 403 `person_required`.
+//! session (`autonomy::by_person`), else 403 `person_required`. A bot that is new here
+//! starts limited when no person sent it (`new_bot_limits`).
 
 use axum::{
     extract::{Extension, Path, State},
@@ -30,6 +31,7 @@ use crate::agent_workspace_routes::{unify_legacy_files, ROOT_FILES};
 use crate::auth::AuthUser;
 use crate::autonomy;
 use crate::enterprise_auth::CredentialContext;
+use crate::new_bot_limits::{add_limited, AddedBy};
 use crate::AppState;
 
 pub fn agent_package_router() -> Router<Arc<AppState>> {
@@ -274,7 +276,9 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
         values.push(rusqlite::types::Value::Integer(is_bot as i64));
         values.push(id.to_string().into());
         values.push(user_id.to_string().into());
-        conn.execute(&sql, rusqlite::params_from_iter(values))?;
+        add_limited(conn, user_id, &AddedBy::person_or_unknown(by_person), || {
+            conn.execute(&sql, rusqlite::params_from_iter(values)).map(|_| id.to_string())
+        })?;
     }
     Ok(Upsert::Saved)
 }

@@ -644,14 +644,34 @@ final class APIClient: @unchecked Sendable {
         try validate(response, data: data)
     }
 
+    /// POST as the person's own act (see `writeAsPerson`). A bot added without
+    /// the proof starts limited, so every "create a bot" press uses this.
+    func postAsPerson<T: Decodable, B: Encodable>(path: String, body: B) async throws -> T {
+        var request = try await authorizedRequest(path: path, method: "POST")
+        try await addPersonProof(to: &request)
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await send(request)
+        try validate(response, data: data)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding(error)
+        }
+    }
+
+    /// Adds the person's Clerk session as the D16 person proof.
+    func addPersonProof(to request: inout URLRequest) async throws {
+        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+        }
+    }
+
     /// PUT or PATCH as the person's own act: carries their Clerk session as
     /// the D16 person proof (web fetch-interceptor personProofHeaders). The
     /// runtime asks for it when a save gives a bot more (`person_required`).
     func writeAsPerson<B: Encodable>(path: String, method: String, body: B) async throws {
         var request = try await authorizedRequest(path: path, method: method)
-        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
-            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
-        }
+        try await addPersonProof(to: &request)
         request.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await send(request)
         try validate(response, data: data)

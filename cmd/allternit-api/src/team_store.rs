@@ -126,7 +126,7 @@ fn new_id(prefix: &str) -> String {
 
 /// Run `f` inside a SAVEPOINT so it is atomic whether or not the caller already
 /// holds a transaction (`unchecked_transaction` cannot nest).
-fn atomically<T>(conn: &Connection, name: &str, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+pub(crate) fn atomically<T>(conn: &Connection, name: &str, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
     conn.execute_batch(&format!("SAVEPOINT {name}"))?;
     match f() {
         Ok(v) => {

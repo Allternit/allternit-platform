@@ -39,7 +39,7 @@ final class AgentClient: @unchecked Sendable {
     func createAgent(name: String, description: String, type: String = "worker",
                      model: String, provider: String, systemPrompt: String? = nil,
                      avatar: String? = nil, enabledModes: [String]? = nil) async throws -> String {
-        let response: CreateAgentResponse = try await client.post(
+        let response: CreateAgentResponse = try await client.postAsPerson(
             path: "agents",
             body: CreateAgentBody(
                 name: name, description: description, type: type, model: model,
@@ -90,7 +90,7 @@ final class AgentClient: @unchecked Sendable {
     /// the agent the hub navigates to (201 `{pattern, orchestrator,
     /// subagents}`, agent_routes.rs:974-978).
     func createFromTemplate(templateId: String, nameOverride: String? = nil) async throws -> InstantiateTemplateResponse {
-        try await client.post(
+        try await client.postAsPerson(
             path: "agents/from-template",
             body: InstantiateTemplateBody(templateId: templateId, nameOverride: nameOverride)
         )

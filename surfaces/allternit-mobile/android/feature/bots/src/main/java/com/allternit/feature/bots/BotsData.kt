@@ -327,13 +327,13 @@ object BotsApi {
         createAgentRaw(body).also { if (it is BotsResult.Ok) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom")) }
 
     private suspend fun createAgentRaw(body: JsonObject): BotsResult<String> {
-        when (val r = send("POST", "agents", body, "create the bot")) {
+        when (val r = send("POST", "agents", body, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { return BotsResult.Ok(it) }
             is BotsResult.Failed -> if (r.status != 400 && r.status != 422) return r
         }
         val keys = listOf("name", "description", "type", "model", "provider", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile", "config", "system_prompt")
         val minimal = JsonObject(body.filterKeys { it in keys })
-        return when (val r = send("POST", "agents", minimal, "create the bot")) {
+        return when (val r = send("POST", "agents", minimal, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { BotsResult.Ok(it) } ?: BotsResult.Failed("The bot wasn't created.")
             is BotsResult.Failed -> r
         }
@@ -372,7 +372,7 @@ object BotsApi {
     private suspend fun createFromTemplateRaw(templateId: String): BotsResult<String> =
         if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
             BundledTemplates.createBody(templateId)?.let { createAgent(it, templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
-        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
+        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
@@ -682,7 +682,7 @@ object BotsApi {
         }
 
     suspend fun install(id: String): BotsResult<String> =
-        when (val r = send("POST", "agent-marketplace/listings/${esc(id)}/install", null, "install the agent")) {
+        when (val r = send("POST", "agent-marketplace/listings/${esc(id)}/install", null, "install the agent", byPerson = true)) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.str("agent_id") ?: r.value.obj?.child("agent")?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }

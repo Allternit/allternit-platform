@@ -160,6 +160,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ### Create an agent
 
+Without a person's proof the new agent [starts limited](/api/autonomy#bots-added-without-a-person).
+
 ```http
 POST /api/agents
 ```
@@ -358,7 +360,7 @@ PUT /api/v1/agents/:id/package
 
 Never in a package: credentials, the identity key, inbound email addresses, phone numbers, channel and connector bindings, and sign-ins. Config keys that name any of these (`secret`, `token`, `password`, `credential`, `api_key`, `phone`, `email`, `channel`, `binding`, `messaging`, `webhook`, `vmOperator`, `session`) are removed. They stay on the home computer.
 
-`PUT` takes the same body and creates or updates the bot with the same `id` for the signed-in user, then writes the files. On update, the receiving computer keeps its own private config keys. Returns `{ok, id, files}`; `409 agent_id_taken` when another account owns that id on this computer.
+`PUT` takes the same body and creates or updates the bot with the same `id` for the signed-in user, then writes the files. On update, the receiving computer keeps its own private config keys. A bot that is new here and sent without a [person's proof](/api/autonomy#bots-added-without-a-person) starts limited. Returns `{ok, id, files}`; `409 agent_id_taken` when another account owns that id on this computer.
 
 ## Subagents
 
