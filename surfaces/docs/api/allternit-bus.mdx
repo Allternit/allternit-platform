@@ -229,11 +229,19 @@ Reports which of the requested secrets are stored and usable. The response has k
 |-------|------|-------------|
 | `secrets` | array | Always empty. Kept so older clients still parse the response. |
 | `ready` | array of string | Keys that are stored and usable. A key with no rule yet is listed here too, and the bot still does not get it. |
-| `held` | array | Keys waiting for the owner's approval: `{ key, approval_id }`. |
+| `held` | array | Keys the owner has to allow: `{ key, approval_id, state }`. `approval_id` is `null` until someone asked. |
+| `needs_rule` | array of string | Keys in `ready` that have no rule yet. The bot does not get them until the owner picks one in the Vault. |
 | `missing` | array of string | Required keys that are not stored or cannot be decrypted. |
 | `errors` | array of string | Problems by key name. |
 
-Asking about a held key opens its approval when none is open. The approval is `approval:` plus `approval_id` in Needs you.
+Without `ask`, this is a status check and the owner is not asked. With `"ask": true` it opens the approval of each held key, one per key at a time. The approval is `approval:` plus `approval_id` in Needs you.
+
+| `state` | Meaning |
+|---------|---------|
+| `ask` | Nobody has asked the owner yet. |
+| `waiting` | The approval is open. |
+| `refused` | The owner said no in the last 24 hours. `ask` does not open a new approval. |
+| `other_chat` | The owner said yes to another chat with this bot, which has not used it yet. |
 
 #### When a bot gets its keys
 
@@ -241,10 +249,14 @@ The server checks the [Vault rule](/security/vault#which-bot-can-use-what) of ev
 
 | Rule | What the turn gets |
 |------|--------------------|
-| `ask` | No key. The owner gets one approval in Needs you, however many turns run. A yes covers one turn, the next one, if it starts within 15 minutes. A no keeps the key held, with no new approval for 24 hours. |
+| `ask` | The key's name only. The owner is asked when a command needs the key. A yes covers one turn: the next one in the chat that asked, if it starts within 15 minutes. A no keeps the key held, with no new approval for 24 hours. |
 | `day` | The key, for 24 hours after the owner set the rule. |
 | `always` | The key. |
-| None yet | No key, and no approval. This is a key saved before rules existed, or saved while editing the bot. The owner picks a rule in the Vault. |
+| None yet | The key's name only, and no approval. This is a key saved before rules existed, or saved while editing the bot. The owner picks a rule in the Vault. |
+
+The bot is told the names of its keys and the state of each one, never a value. When a `bash` command reads a key the turn does not have (`$KEY`, `printenv KEY`, `process.env.KEY`, `os.environ["KEY"]`), the whole command does not run, because half of it could run with an empty key. The bot gets a plain answer that says whether the owner was asked. A script that reads the key by itself is not noticed, so the bot is told to name the key in the command.
+
+A yes is used up by the turn that receives the key, even when that turn never reads it. The server can't tell in advance.
 
 A tightened or expired rule stops the next turn. **A key a bot already received can't be taken back within that session.** A command may have kept a copy in a file or sent it somewhere. If that worries you, make a new key at the service that issued it.
 
@@ -253,6 +265,8 @@ A tightened or expired rule stops the next turn. **A key a bot already received 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `refs` | array | Yes | List of secret references to resolve. |
+| `ask` | boolean | No | Ask the owner now for each key that needs a yes. Default `false`. |
+| `session_id` | string | No | The chat that needs the keys. The approval shows there, and the yes is for its next turn. |
 
 Each reference:
 
@@ -282,6 +296,7 @@ curl -X POST http://127.0.0.1:8013/api/v1/agents/agent_018f3a7c.../secrets/resol
   "secrets": [],
   "ready": ["PHOTON_API_KEY"],
   "held": [],
+  "needs_rule": [],
   "missing": [],
   "errors": []
 }
