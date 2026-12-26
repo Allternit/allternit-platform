@@ -34,6 +34,22 @@ impl Bench {
         run["run"]["id"].as_str().unwrap().to_string()
     }
 
+    /// Pair an iPhone with this computer. `when` tells which pairing is the newest.
+    pub(super) fn pair(&self, phone: &str, name: &str, when: &str) {
+        let people = "INSERT OR IGNORE INTO users (id, email) VALUES ('me', 'me@example.test')";
+        self.sql(people, []);
+        let org = "INSERT OR IGNORE INTO organizations (id, name) VALUES ('org-1', 'Test')";
+        self.sql(org, []);
+        let stored = json!({ "key": "", "name": name, "model": null, "platform": "ios" });
+        let stored = crate::token_crypto::seal(&stored.to_string());
+        self.sql(
+            "INSERT INTO allternit_vault_credentials
+               (id, user_id, organization_id, provider, session_id, encrypted_value, created_at)
+             VALUES ('v-' || ?1, 'me', 'org-1', 'app_phone:' || ?1, 'app-phone', ?2, ?3)",
+            [phone, stored.as_str(), when],
+        );
+    }
+
     /// The step's time to look again has come.
     fn look_again(&self, run: &str) {
         self.sql(
@@ -57,6 +73,10 @@ impl Bench {
 /// Only one test at a time holds this account's phone.
 pub(super) static ONE_PHONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(super) const PHONE: &str = "7d0f4c1e-0b5a-4f57-9a3e-2f1b8c6d5e40";
+/// Another iPhone of the same person. Its id comes first in any order.
+const OTHER: &str = "1d0f4c1e-0b5a-4f57-9a3e-2f1b8c6d5e41";
+const EARLIER: &str = "2026-12-01 10:00:00";
+const LATER: &str = "2026-12-02 10:00:00";
 
 struct Phone {
     /// Every shortcut it was told to run.
@@ -70,11 +90,15 @@ impl Phone {
     }
 }
 
-/// The iPhone's app: it says what it can do, and `says` answers a shortcut.
 async fn phone(says: impl Fn(&Value) -> Value + Send + 'static) -> Phone {
+    open(PHONE, says).await
+}
+
+/// The app of iPhone `id`: it says what it can do, and `says` answers a shortcut.
+async fn open(id: &str, says: impl Fn(&Value) -> Value + Send + 'static) -> Phone {
     let ran: Arc<Mutex<Vec<Value>>> = Arc::default();
     let seen = ran.clone();
-    let control = phone_app::test_iphone("me", PHONE, move |method, params| {
+    let control = phone_app::test_iphone("me", id, move |method, params| {
         if method == "device.describe" {
             return json!({ "ok": true, "detail": { "foreground": true, "catalog": {
                 "actions_shortcut": { "name": "Allternit Actions", "action_list": [
@@ -108,6 +132,7 @@ fn remind() -> Value {
 async fn an_iphone_write_waits_for_a_yes_and_happens_once() {
     let _one = ONE_PHONE.lock().await;
     let (b, phone) = (bench().await, phone(|_| did("Added")).await);
+    b.pair(PHONE, "Mia's iPhone", EARLIER);
     let run = b.begin(remind()).await;
     b.until(&run, "needs_you").await;
     assert_eq!(phone.times(), 0);
@@ -117,6 +142,10 @@ async fn an_iphone_write_waits_for_a_yes_and_happens_once() {
         (&action["tool"], &action["args"]["params"]["title"]),
         (&json!("reminders.create"), &json!("Milk"))
     );
+    let mias = json!({ "id": PHONE, "name": "Mia's iPhone" });
+    assert_eq!(action["phone"], mias);
+    let label = &approval["items"][0]["display"]["fromLabel"];
+    assert_eq!(label, "Your iPhone (Mia's iPhone)");
     b.approve(&run).await;
     let done = b.until(&run, "done").await;
     assert_eq!(
@@ -134,9 +163,58 @@ async fn an_iphone_write_waits_for_a_yes_and_happens_once() {
 }
 
 #[tokio::test]
+async fn another_iphone_never_does_what_was_approved_for_this_one() {
+    let _one = ONE_PHONE.lock().await;
+    let (b, mine) = (bench().await, phone(|_| did("Added")).await);
+    b.pair(OTHER, "Old iPhone", EARLIER);
+    b.pair(PHONE, "Mia's iPhone", LATER);
+    let other = open(OTHER, |_| did("Added")).await;
+    let run = b.begin(remind()).await;
+    b.until(&run, "needs_you").await;
+    // The iPhone on the review screen goes away, and only the other one is left.
+    mine.control.release().await;
+    let approval = b.approve(&run).await;
+    assert_eq!(approval["items"][0]["action"]["phone"]["id"], PHONE);
+    for _ in 0..3 {
+        let waits = b.until(&run, "waiting").await;
+        assert_eq!(waits["waiting"]["reason"], "phone_offline", "{waits}");
+        assert_eq!(states(&waits), ["approved"]);
+        b.look_again(&run);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!((mine.ran.lock().unwrap().len(), other.times()), (0, 0));
+    // It is back, under the same yes.
+    let mine = phone(|_| did("Added")).await;
+    b.until(&run, "waiting").await;
+    b.look_again(&run);
+    b.until(&run, "done").await;
+    assert_eq!((mine.times(), other.times()), (1, 0));
+    mine.control.release().await;
+    other.control.release().await;
+}
+
+#[tokio::test]
+async fn an_iphone_paired_after_the_question_does_nothing() {
+    let _one = ONE_PHONE.lock().await;
+    let (b, mine) = (bench().await, phone(|_| did("Added")).await);
+    b.pair(PHONE, "Mia's iPhone", EARLIER);
+    let run = b.begin(remind()).await;
+    b.until(&run, "needs_you").await;
+    b.pair(OTHER, "New iPhone", LATER);
+    let other = open(OTHER, |_| did("Added")).await;
+    b.approve(&run).await;
+    let failed = b.until(&run, "failed").await;
+    assert_eq!(failed["error"]["code"], "approval_changed", "{failed}");
+    assert_eq!((mine.times(), other.times()), (0, 0));
+    mine.control.release().await;
+    other.control.release().await;
+}
+
+#[tokio::test]
 async fn a_phone_that_is_away_is_waited_for_and_a_read_needs_no_yes() {
     let _one = ONE_PHONE.lock().await;
     let b = bench().await;
+    b.pair(PHONE, "Mia's iPhone", EARLIER);
     let mut step = remind();
     step["action"] = json!("reminders.list");
     let run = b.begin(step).await;
@@ -154,6 +232,7 @@ async fn a_phone_that_is_away_is_waited_for_and_a_read_needs_no_yes() {
 async fn a_missing_shortcut_can_be_added_under_the_same_yes() {
     let _one = ONE_PHONE.lock().await;
     let b = bench().await;
+    b.pair(PHONE, "Mia's iPhone", EARLIER);
     let added = Arc::new(Mutex::new(false));
     let there = added.clone();
     let phone = phone(move |_| match *there.lock().unwrap() {
@@ -189,6 +268,7 @@ async fn a_missing_shortcut_can_be_added_under_the_same_yes() {
 async fn an_iphone_write_without_an_answer_is_unknown_and_never_repeated() {
     let _one = ONE_PHONE.lock().await;
     let (b, phone) = (bench().await, phone(|_| did_not("timeout")).await);
+    b.pair(PHONE, "Mia's iPhone", EARLIER);
     let run = b.begin(remind()).await;
     b.approve(&run).await;
     for _ in 0..100 {
@@ -213,6 +293,7 @@ async fn an_iphone_write_without_an_answer_is_unknown_and_never_repeated() {
 async fn an_iphone_step_never_sends_a_message() {
     let _one = ONE_PHONE.lock().await;
     let (b, phone) = (bench().await, phone(|_| did("Sent")).await);
+    b.pair(PHONE, "Mia's iPhone", EARLIER);
     let mut mail = remind();
     mail["action"] = json!("mail.send");
     let body = json!({ "definition": task(mail) });

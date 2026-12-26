@@ -650,17 +650,7 @@ struct Own {
 
 async fn own_phone() -> Own {
     let b = bench().await;
-    let people = "INSERT OR IGNORE INTO users (id, email) VALUES ('me', 'me@example.test')";
-    b.sql(people, []);
-    let org = "INSERT OR IGNORE INTO organizations (id, name) VALUES ('org-1', 'Test')";
-    b.sql(org, []);
-    let stored = json!({ "key": "", "name": "Mia's phone", "model": null, "platform": "ios" });
-    b.sql(
-        "INSERT INTO allternit_vault_credentials
-           (id, user_id, organization_id, provider, session_id, encrypted_value)
-         VALUES ('v1', 'me', 'org-1', 'app_phone:' || ?1, 'app-phone', ?2)",
-        params![PHONE, crate::token_crypto::seal(&stored.to_string())],
-    );
+    b.pair(PHONE, "Mia's phone", "2026-12-01 10:00:00");
     Own {
         b,
         sent: Arc::default(),

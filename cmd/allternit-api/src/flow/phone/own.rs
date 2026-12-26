@@ -5,10 +5,11 @@
 //! made again: what became of it is asked for until the job's time is over.
 
 use super::{bad, failed, Sent};
+use crate::db::DbHandle;
 use crate::flow::engine::Job;
 use crate::flow::errors::FlowError;
 use crate::flow::store::{self, Result};
-use crate::phone_app;
+use crate::phone_app::{self, PairedPhone};
 use crate::phone_messages::{
     self, AppPhone, FlowText, JobState, PhoneRpc, Principal, SendJob, ThreadFacts, ToolError,
     WentOut,
@@ -25,14 +26,14 @@ const OFFLINE: Sent = Sent::NotStarted {
     reason: "phone_offline",
 };
 
-/// The phone paired last, whether or not it can be reached now. A yes was given for this one: if
-/// another one is paired meanwhile, the action is not the same any more.
-pub(super) fn sender(state: &Arc<AppState>, owner: &str, from: &str) -> Result<super::Sender> {
+/// The phone paired last, whether or not it can be reached now, and how the screen names it. A yes
+/// was given for this one: if another one is paired meanwhile, the action is not the same any more.
+pub(super) fn paired(db: &DbHandle, owner: &str, from: &str) -> Result<(PairedPhone, String)> {
     let (platform, name) = match from {
         "my_android" => ("android", "Your Android phone"),
         _ => ("ios", "Your iPhone"),
     };
-    let paired = phone_app::paired_phones(&state.db, owner)?;
+    let paired = phone_app::paired_phones(db, owner)?;
     let phone = paired
         .into_iter()
         .find(|p| p.platform.as_str() == platform)
@@ -40,10 +41,15 @@ pub(super) fn sender(state: &Arc<AppState>, owner: &str, from: &str) -> Result<s
             let message = format!("{name} isn't connected to this computer. Connect it first.");
             bad("step_failed", message)
         })?;
-    let label = match phone.name.filter(|n| !n.trim().is_empty()) {
+    let label = match phone.name.as_deref().filter(|n| !n.trim().is_empty()) {
         Some(given) => format!("{name} ({given})"),
         None => name.to_string(),
     };
+    Ok((phone, label))
+}
+
+pub(super) fn sender(state: &Arc<AppState>, owner: &str, from: &str) -> Result<super::Sender> {
+    let (phone, label) = paired(&state.db, owner, from)?;
     Ok(super::Sender {
         id: phone.id,
         label,

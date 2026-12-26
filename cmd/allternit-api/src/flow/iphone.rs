@@ -10,14 +10,17 @@
 //!   runs without a yes. It may be tried again.
 //! - Everything else asks, and goes out through `effects::send` alone: [`act`] is called with a
 //!   claimed effect and says how it ended. No answer from the phone is `Unknown`.
+//! - The phone is part of what is approved ([`sender`]). One that is away is waited for: another
+//!   iPhone never does it instead.
 
 use super::effects;
 use super::engine::{Covered, Item, Job, Outcome};
 use super::errors::{self, FlowError};
-use super::phone::Sent;
+use super::phone::{self, Sent};
 use super::store::Result;
 use super::types::{IphoneStep, Kind};
 use super::{approvals, validate};
+use crate::db::DbHandle;
 use crate::phone_app::{self, AppCallError};
 use crate::phone_guard;
 use crate::AppState;
@@ -40,6 +43,15 @@ pub const SWITCHED_OFF: &str = "shortcuts_off";
 const OFFLINE: &str = "phone_offline";
 const MISSING: &str = "shortcut_missing";
 
+/// The iPhone as the screen names it, and as the action holds it: `{id, name}`. It is the one paired
+/// last, connected or not, so a yes stays with the phone the person saw.
+pub fn sender(db: &DbHandle, owner: &str) -> Result<(String, Value)> {
+    let (phone, label) = phone::own_phone(db, owner, "my_iphone")?;
+    let name = phone.name.filter(|n| !n.trim().is_empty());
+    let name = name.unwrap_or_else(|| "iPhone".into());
+    Ok((label, json!({ "id": phone.id, "name": name })))
+}
+
 /// Done: `{output}`.
 pub async fn run(state: &Arc<AppState>, job: &Job, step: &IphoneStep) -> Result<Outcome> {
     refuse(
@@ -56,7 +68,8 @@ pub async fn run(state: &Arc<AppState>, job: &Job, step: &IphoneStep) -> Result<
         return Ok(once(sent));
     }
     if let Some(action) = &step.action {
-        let phone = match ready(&job.owner).await {
+        let (_, bound) = sender(&state.db, &job.owner)?;
+        let phone = match ready(&job.owner, &bound).await {
             Ok(phone) => phone,
             Err(reason) => return Ok(effects::held_up(reason)),
         };
@@ -95,7 +108,7 @@ pub async fn act(owner: &str, action: &Value) -> Sent {
             message: e.message,
         };
     }
-    let phone = match ready(owner).await {
+    let phone = match ready(owner, &action["phone"]).await {
         Ok(phone) => phone,
         Err(reason) => return Sent::NotStarted { reason },
     };
@@ -163,19 +176,21 @@ struct Phone {
     can: Value,
 }
 
-/// The connected iPhone with Allternit open, or why there is none to work with.
-async fn ready(owner: &str) -> std::result::Result<Phone, &'static str> {
-    let ids = phone_app::connected_iphones(owner).await;
-    let id = ids.into_iter().next().ok_or(OFFLINE)?;
-    let answer = phone_app::call_app(owner, &id, DESCRIBE, json!({}))
+/// Exactly this iPhone (`{id, name}`) if Allternit is open on it, or why it can't be used now.
+async fn ready(owner: &str, bound: &Value) -> std::result::Result<Phone, &'static str> {
+    let id = bound["id"].as_str().ok_or(OFFLINE)?;
+    let answer = phone_app::call_app(owner, id, DESCRIBE, json!({}))
         .await
         .map_err(|_| OFFLINE)?;
     let can = answer["result"]["detail"].clone();
     if can["foreground"] != true {
         return Err(OFFLINE);
     }
-    match phone_app::call_ready(owner, &id, RUN).await {
-        Ok(()) => Ok(Phone { id, can }),
+    match phone_app::call_ready(owner, id, RUN).await {
+        Ok(()) => Ok(Phone {
+            id: id.to_string(),
+            can,
+        }),
         Err(AppCallError::AccessOff) => Err(SWITCHED_OFF),
         Err(_) => Err(OFFLINE),
     }

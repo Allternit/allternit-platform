@@ -566,18 +566,6 @@ pub async fn messages_phone_ids(account: &str) -> Vec<String> {
     ids
 }
 
-/// The account's iPhones whose app holds its control socket now (sorted).
-pub(crate) async fn connected_iphones(account: &str) -> Vec<String> {
-    let controls = hub().controls.read().await;
-    let mut ids: Vec<String> = controls
-        .iter()
-        .filter(|((owner, _), conn)| owner == account && matches!(conn.platform, AppPlatform::Ios))
-        .map(|((_, phone), _)| phone.clone())
-        .collect();
-    ids.sort();
-    ids
-}
-
 /// Test edge: `account`'s open iPhone with Shortcuts on. Its app answers each
 /// request with `answer(method, params)`.
 #[cfg(test)]

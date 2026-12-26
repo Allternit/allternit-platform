@@ -95,6 +95,16 @@ pub async fn sender(state: &Arc<AppState>, owner: &str, kind: &Kind) -> Result<S
     })
 }
 
+/// The person's own phone (`my_iphone` or `my_android`) and how the screen names it. Actions on an
+/// iPhone go to the same one as texts from it.
+pub(super) fn own_phone(
+    db: &DbHandle,
+    owner: &str,
+    from: &str,
+) -> Result<(crate::phone_app::PairedPhone, String)> {
+    own::paired(db, owner, from)
+}
+
 /// Everything that can refuse a text or call before the person is asked: consent, STOP, carrier
 /// registration, a draft-only bot, blocked autonomy. It only refuses: it never asks and never
 /// lets one go out without the approval that follows. `text` and `call` check again.

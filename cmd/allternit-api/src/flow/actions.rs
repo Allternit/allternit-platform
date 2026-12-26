@@ -100,8 +100,10 @@ async fn call(state: &Arc<AppState>, job: &Job, item: &Item, step: &CallStep) ->
     Ok(go("call", item, action, &from.label, person(item, to)))
 }
 
-/// An iPhone action or shortcut has no app of its own to name, so `connectorId` is `iphone`.
-fn on_iphone(item: &Item, step: &IphoneStep) -> Go {
+/// An iPhone action or shortcut has no app of its own to name, so `connectorId` is `iphone`. `phone`
+/// is the one iPhone it is for.
+fn on_iphone(state: &AppState, job: &Job, item: &Item, step: &IphoneStep) -> Result<Go> {
+    let (label, phone) = iphone::sender(&state.db, &job.owner)?;
     let mut args = json!({ "app": step.app });
     if let Some(params) = &step.params {
         args["params"] = json!(params);
@@ -113,9 +115,11 @@ fn on_iphone(item: &Item, step: &IphoneStep) -> Go {
             "shortcut"
         }
     };
-    let action =
-        json!({ "type": "app", "connectorId": iphone::CONNECTOR, "tool": tool, "args": args });
-    go("app", item, action, "Your iPhone", json!([]))
+    let action = json!({
+        "type": "app", "connectorId": iphone::CONNECTOR, "tool": tool, "args": args,
+        "phone": phone,
+    });
+    Ok(go("app", item, action, &label, json!([])))
 }
 
 /// Every outside action of these items, in order. A text to a list is one action per person.
@@ -138,7 +142,7 @@ pub async fn of(state: &Arc<AppState>, job: &Job, items: &[Item]) -> Result<Vec<
                 let to = recipients(&action["args"]);
                 all.push(go("app", item, action, &label, to));
             }
-            Kind::Iphone(step) => all.push(on_iphone(item, step)),
+            Kind::Iphone(step) => all.push(on_iphone(state, job, item, step)?),
             Kind::Replay(step) => {
                 let action = replay::action(state, &job.owner, step)?;
                 let label = replay::label(&action);
