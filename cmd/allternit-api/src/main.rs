@@ -1087,6 +1087,12 @@ async fn main() {
     }
 
     // ── Build V1 API routes (all merged, then nested under /api/v1) ───────────
+    // Automation tasks: the routes and the scheduler below share this one engine.
+    let flow_engine = allternit_api::flow::engine::Engine::new(
+        state.db.clone(),
+        Arc::new(allternit_api::flow::driver::RealDriver::new(state.clone())),
+    );
+
     let v1_routes = provider_router()
         .merge(allternit_api::connections_routes::connections_router())
         .merge(inbox_router())
@@ -1351,6 +1357,7 @@ async fn main() {
         .merge(office_cli_router())
         .merge(office_engine_v1_router())
         .merge(automation_router())
+        .merge(allternit_api::flow::routes::router(flow_engine.clone()))
         .merge(brain_router())
         .merge(memory_drive_router())
         .merge(hud_router())
@@ -1967,6 +1974,10 @@ async fn main() {
 
     match listener {
         Some(listener) => {
+            // Automation runs a restart cut off are picked up here: after the
+            // port is ours (a second process that can't bind must not take
+            // runs from the live one) and before the first request.
+            flow_engine.start();
             // Peer addresses let the rate limiter tell the desktop's own
             // loopback UI apart from LAN/public callers (when bound to 0.0.0.0),
             // and auth_middleware's self-hosted/local-dev fallback requires a

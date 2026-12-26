@@ -321,7 +321,9 @@ Only allternit-api computes hashes. cloud-api signs and clients echo them unchan
 
 Stays a routine: exactly one bot step, start `time` (or by hand only), and a computer reachable at save. Created, edited and run through the existing `/api/v1/automation/routines`. All existing routines stay as they are.
 
-Everything else is an automation record: two or more steps, any `event` start, any other step kind, or no computer connected. Adding a step to a routine calls `flows/from-routine/:id`: it creates the record with `migratedFrom`, pauses the routine with `metadata.movedTo: <atm id>` in one transaction, and the items list shows only the new record. A moved routine MUST NOT run again while `movedTo` is set.
+Everything else is an automation record: two or more steps, any `event` start, any other step kind, or no computer connected. Adding a step to a routine calls `flows/from-routine/:id`: it creates the record with `migratedFrom`, pauses the routine with `metadata.movedTo: <atm id>` in one transaction, and the items list shows only the new record. A moved routine MUST NOT run again while `movedTo` is set: changing, resuming or running it is `409 routine_moved` on the routine routes.
+
+A routine that can't become a task stays as it is, and `from-routine` says why in `details.problems`: it runs on the always-on scheduler, it is a heartbeat, monitor, replay, metric or event routine, it reports into a chat or project, it has no bot, it stops after a number of runs or a date, or it runs more than 500 times a day.
 
 ## 9. Items list
 
@@ -344,6 +346,8 @@ Everything else is an automation record: two or more steps, any `event` start, a
 | `lastRun` | `{id, state, at}` or null |
 | `runsOn`, `brain`, `stepCount` | `stepCount` counts non-`ask` steps |
 
+The order is by source (flows, routines, loops, goals), then id; `cursor` is the `nextCursor` of the page before. Clients sort for display. A routine that needs a bot is `needs_you`. `lastRun.state` uses the run states of 4.1 for old runs too, and a missed or passed-over time is no run.
+
 Goals are read-only here (made with `/goal` in Gizzi Code). Loops are edited through the existing loop routes.
 
 ## 10. Routes
@@ -357,10 +361,10 @@ Auth words: **person** = proven person session; **user** = the signed-in owner, 
 | `GET /items` | user | → `{items[], nextCursor}` |
 | `GET /flows` | user | → `{automations:[{definition, updatedAt}]}` |
 | `POST /flows` | user | `{definition}` (no id/version) → 201 `{definition}` |
-| `GET /flows/:id` | user | → `{definition, updatedAt, lastRun}` |
+| `GET /flows/:id` | user | → `{definition, updatedAt, lastRun, pausedReason}`; `lastRun` = `{id, state, at}` or null; `pausedReason` = `failures` or null |
 | `PUT /flows/:id` | user | `{definition}` with `version` → `{definition}` |
 | `DELETE /flows/:id?version=` | user | → 204 |
-| `POST /flows/from-routine/:routineId` | user | `{}` → 201 `{definition}` |
+| `POST /flows/from-routine/:routineId` | user | `{}` → 201 `{definition}`; 200 with the same task when the routine already moved. `422 invalid_definition` when a task can't do what the routine does (section 8) |
 | `POST /flows/validate` | user | `{definition}` → `{ok, problems[]}` |
 | `POST /flows/draft` | person | `{words, current?: definition, brain?}` → `{definition, changes[] (plain lines), problems[]}`; never saves. One repair attempt, then `422 draft_failed` |
 | `POST /flows/:id/run` | user | header `Idempotency-Key` (required, max 128); `{inputs?, text? (max 2000, → inputs.text), source: "hand"|"shortcuts"|"api", test?}` → 201 `{run}` (200 on replay) |
@@ -413,7 +417,9 @@ Notes on the cloud-api account routes:
 
 A key can start and read runs. It can never create, edit or approve. `automations` is added to `PLATFORM_SCOPES` and `RESOURCE_SCOPES` (platform.allternit.com shows it). Clients on a computer call 10.1; phones and web call 10.1 through the existing relay when the computer is connected and 10.2 when not.
 
-A run cannot create or edit tasks: create/update/run calls from an automation turn get `403 not_from_a_run`.
+A run cannot create or edit tasks: create, update, delete, run, from-routine and retry calls from an automation turn get `403 not_from_a_run`. A tool that calls these routes for a session sends `x-allternit-session-id`; the server looks that session and the sessions that started it up among the turns of routines and task steps. A call with `x-allternit-agent-id` and no session is refused the same way. Outside clients with an OAuth token get `403 forbidden_caller`; they use the `/mcp/*` servers.
+
+Only the `runsOn` computer runs a task: a run asked of another computer is `503 computer_offline` with `details.runsOn`.
 
 ## 11. Events
 

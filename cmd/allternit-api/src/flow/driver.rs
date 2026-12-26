@@ -90,14 +90,26 @@ fn tail(text: &str, max: usize) -> &str {
 
 // ─── Brains ────────────────────────────────────────────────────────────────
 
-/// Contract section 7: may this brain (`provider/model`) work here with nobody there?
-fn brain_allowed(db: &DbHandle, owner: &str, brain: &str) -> std::result::Result<(), Outcome> {
+/// What contract section 7 says about a brain (`provider/model`) working with nobody there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BrainRule {
+    Fine,
+    ChatOnly,
+    /// A program the person added themselves: it runs its own tools, whatever a session's rules say.
+    OwnProgram,
+    /// It runs on a plan whose disclosure the person has not accepted yet.
+    NeedsConsent,
+}
+
+pub(super) const OWN_PROGRAM: &str =
+    "This step's brain can't be limited to reading apps. Pick another brain.";
+
+pub(super) fn brain_rule(db: &DbHandle, owner: &str, brain: &str) -> BrainRule {
     let vendor = brain.split('/').next().unwrap_or_default();
     // A `subs-` brain needs a person's own act for every message.
     if validate::chat_only(Some(brain)) || vendor.starts_with("subs-") {
-        return Err(Outcome::failed("brain_chat_only", false));
+        return BrainRule::ChatOnly;
     }
-    // A program the person added themselves runs its own tools, whatever a session's rules say.
     let own_program = db
         .connect()
         .and_then(|conn| {
@@ -109,19 +121,26 @@ fn brain_allowed(db: &DbHandle, owner: &str, brain: &str) -> std::result::Result
         })
         .unwrap_or(true);
     if own_program {
-        return Err(failed(
-            "This step's brain can't be limited to reading apps. Pick another brain.",
-            false,
-        ));
+        return BrainRule::OwnProgram;
     }
     let on_a_plan = vendor == "chatgpt" || crate::cli_catalog::find(vendor).is_some();
     if on_a_plan && !plan_consented(owner, vendor) {
-        return Err(needs_you(
+        return BrainRule::NeedsConsent;
+    }
+    BrainRule::Fine
+}
+
+/// May this brain take a step now?
+fn brain_allowed(db: &DbHandle, owner: &str, brain: &str) -> std::result::Result<(), Outcome> {
+    match brain_rule(db, owner, brain) {
+        BrainRule::Fine => Ok(()),
+        BrainRule::ChatOnly => Err(Outcome::failed("brain_chat_only", false)),
+        BrainRule::OwnProgram => Err(failed(OWN_PROGRAM, false)),
+        BrainRule::NeedsConsent => Err(needs_you(
             "plan_consent",
             errors::message("plan_consent_required"),
-        ));
+        )),
     }
-    Ok(())
 }
 
 /// The one place that says whether `owner` accepted how `vendor`'s plan is used. B9 reads the
@@ -370,21 +389,24 @@ fn folder(workdir: &str) -> std::result::Result<PathBuf, Outcome> {
     }
 }
 
+/// A bot's name, when it is this owner's and not deleted.
+pub(super) fn bot_name(conn: &rusqlite::Connection, owner: &str, bot_id: &str) -> Option<String> {
+    if crate::trash::is_trashed(conn, &["bot"], bot_id) {
+        return None;
+    }
+    conn.query_row(
+        "SELECT name FROM agents WHERE id = ?1 AND user_id = ?2",
+        params![bot_id, owner],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
 impl RealDriver {
-    /// The bot's name, when it is this owner's and not deleted.
     fn bot_name(&self, owner: &str, bot_id: &str) -> Option<String> {
-        let conn = self.state.db.connect().ok()?;
-        if crate::trash::is_trashed(&conn, &["bot"], bot_id) {
-            return None;
-        }
-        conn.query_row(
-            "SELECT name FROM agents WHERE id = ?1 AND user_id = ?2",
-            params![bot_id, owner],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
+        bot_name(&self.state.db.connect().ok()?, owner, bot_id)
     }
 
     /// The bot's own project folder, where its turns work when the step names none.

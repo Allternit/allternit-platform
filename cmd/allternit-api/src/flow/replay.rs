@@ -10,6 +10,7 @@ use super::errors::FlowError;
 use super::store::Result;
 use super::types::ReplayStep;
 use crate::AppState;
+use rusqlite::params;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -26,13 +27,15 @@ pub async fn claim(
     job_id: &str,
     device_id: &str,
 ) -> Result<Value> {
-    let _ = (state, owner, job_id, device_id);
+    let _ = device_id;
+    known(state, owner, job_id)?;
     Err(FlowError::new("not_available"))
 }
 
 /// `entry` is `{index, action, ok, detail?, unsafe}`.
 pub async fn log(state: &Arc<AppState>, owner: &str, job_id: &str, entry: &Value) -> Result<()> {
-    let _ = (state, owner, job_id, entry);
+    let _ = entry;
+    known(state, owner, job_id)?;
     Err(FlowError::new("not_available"))
 }
 
@@ -43,6 +46,21 @@ pub async fn report(
     job_id: &str,
     result: &Value,
 ) -> Result<Value> {
-    let _ = (state, owner, job_id, result);
+    let _ = result;
+    known(state, owner, job_id)?;
     Err(FlowError::new("not_available"))
+}
+
+/// Someone else's job, or none at all, is `not_found`.
+fn known(state: &AppState, owner: &str, job_id: &str) -> Result<()> {
+    let found: bool = state.db.connect()?.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_replay_jobs WHERE id = ?1 AND owner = ?2)",
+        params![job_id, owner],
+        |r| r.get(0),
+    )?;
+    if found {
+        Ok(())
+    } else {
+        Err(FlowError::new("not_found"))
+    }
 }

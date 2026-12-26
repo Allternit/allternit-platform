@@ -5167,6 +5167,17 @@ pub(crate) async fn restrict_session(session_id: &str, rules: serde_json::Value)
         .map_err(|_| "gizzi refused the tool rules".to_string())
 }
 
+/// The session that started `session_id` as a helper; `None` for a top one or one gizzi doesn't have.
+pub(crate) async fn session_parent(session_id: &str) -> Result<Option<String>, String> {
+    let client = gizzi_client(&HeaderMap::new());
+    let path = format!("/v1/session/{}", urlencoding::encode(session_id));
+    match gizzi_json::<serde_json::Value>(&client, reqwest::Method::GET, &path, None).await {
+        Ok(info) => Ok(info["parentID"].as_str().filter(|p| !p.is_empty()).map(str::to_string)),
+        Err(refused) if refused.status() == StatusCode::NOT_FOUND => Ok(None),
+        Err(refused) => Err(format!("gizzi answered {}", refused.status())),
+    }
+}
+
 /// Whether a gizzi session still exists (a pinned thread can be deleted from
 /// another client; delivery then falls back instead of failing forever).
 pub(crate) async fn bot_session_exists(db: &DbHandle, session_id: &str) -> bool {

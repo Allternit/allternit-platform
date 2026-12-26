@@ -225,7 +225,7 @@ pub fn changed(owner: &str, definition: &Value, deleted: bool) {
     );
 }
 
-fn stale(current: &Stored) -> FlowError {
+pub fn stale(current: &Stored) -> FlowError {
     FlowError::new("stale_version").details(json!({ "current": current.definition }))
 }
 
