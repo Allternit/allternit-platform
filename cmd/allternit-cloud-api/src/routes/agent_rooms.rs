@@ -1,11 +1,15 @@
 //! Agent rooms (contracts/agent-rooms, "Rooms (cloud)"): people and their
 //! agents in one place, where one post reaches every agent.
 //!
-//! Callers are a signed-in person (user token, `compute` scope) or a computer
-//! (runtime signature, on the routes it may use). A room the caller is not in
-//! is 404, never 403. This file stores posts and decides who is woken (D11);
-//! [`crate::services::room_outbox`] delivers them. The older group chats are a
-//! separate feature and are not touched here.
+//! Callers are the person in their own signed-in app, a computer (runtime
+//! signature, on the routes it may use) or an API key (`compute` scope), which
+//! an agent can read. Only the first acts as the person: posting, inviting,
+//! resuming and the rest are 403 `person_required` for the others. A computer
+//! posts as one of its agents in the room; a key reads, adds the person's
+//! agents and leaves. A room the caller is not in is 404. This file stores
+//! posts and decides who is woken (D11); [`crate::services::room_outbox`]
+//! delivers them. The older group chats are a separate feature and are not
+//! touched here.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -15,6 +19,7 @@ use axum::{
     async_trait,
     body::Bytes,
     extract::{FromRequest, Path, Query, Request},
+    http::HeaderMap,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
@@ -26,6 +31,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::runtime_events::{authenticate_runtime, RUNTIME_ID_HEADER, SIG_HEADER};
+use super::sign_requests::{interactive_signer, Fail};
 use crate::services::kept_messages::{self, may_reach, own_address, ts, CloudEdge, Edge, Permit, BATCH_FEATURE, MESSAGE_MAX_BYTES, NOTE_KEPT};
 use crate::services::room_outbox::{end_receipts, Which};
 use crate::{ApiError, ApiState};
@@ -82,16 +88,41 @@ pub(crate) struct Actor {
     pub user: String,
     pub display: String,
     pub runtime: Option<String>,
+    /// The person's own interactive session, never a computer, an API key or an OAuth token.
+    pub session: bool,
 }
 
 impl Actor {
-    /// Some routes are for people only.
+    /// What only the person may do: an agent can read an API key, but holds no session.
     fn person(&self) -> Result<&str, ApiError> {
-        match self.runtime {
-            None => Ok(&self.user),
-            Some(_) => Err(ApiError::Forbidden("Only a signed-in person can do that.".into())),
+        if self.session {
+            return Ok(&self.user);
         }
+        Err(ApiError::PersonRequired("Only you can do this, signed in to an Allternit app. Open the room in the app. Agents and API keys can't act as you.".into()))
     }
+}
+
+/// The caller of a request without a runtime signature.
+async fn account_actor(db: &PgPool, headers: &HeaderMap) -> Result<Actor, Response> {
+    // An agent's own request, or one from an app's page, is not the person's, whatever token it carries.
+    let marked = super::kernel_relay::machine_marker(headers).is_some() || super::artifacts_v2::app_handoff::from_app_origin(headers);
+    // Tests stand in for a Clerk session with this header; compiled out of every non-test build
+    // (same pattern as connections::session_user).
+    #[cfg(test)]
+    if let Some(id) = headers.get("x-test-session-user").and_then(|v| v.to_str().ok()) {
+        return Ok(Actor { user: id.into(), display: id.into(), runtime: None, session: !marked });
+    }
+    let user = crate::auth::resolve_user_scoped(db, headers, "compute").await.map_err(IntoResponse::into_response)?;
+    let session = if marked || user.token_permissions.is_some() {
+        false
+    } else {
+        match interactive_signer(headers).await {
+            Ok(_) => true,
+            Err(Fail::Refused(_)) => false,
+            Err(Fail::Api(e)) => return Err(e.into_response()),
+        }
+    };
+    Ok(Actor { display: super::team::display_of(&user), user: user.id, runtime: None, session })
 }
 
 /// One authenticated request. The signature covers the raw body, so the body
@@ -113,10 +144,9 @@ impl FromRequest<Arc<ApiState>> for Call {
         let signed = parts.headers.contains_key(RUNTIME_ID_HEADER) || parts.headers.contains_key(SIG_HEADER);
         let actor = if signed {
             let (user, runtime) = authenticate_runtime(&state.db, &parts.headers, parts.method.as_str(), parts.uri.path(), &body, Utc::now().timestamp()).await?;
-            Actor { user, display: String::new(), runtime: Some(runtime) }
+            Actor { user, display: String::new(), runtime: Some(runtime), session: false }
         } else {
-            let user = crate::auth::resolve_user_scoped(&state.db, &parts.headers, "compute").await.map_err(IntoResponse::into_response)?;
-            Actor { display: super::team::display_of(&user), user: user.id, runtime: None }
+            account_actor(&state.db, &parts.headers).await?
         };
         Ok(Self { state: state.clone(), edge: CloudEdge(state.clone()), actor, body })
     }
@@ -571,8 +601,10 @@ impl Rooms<'_> {
     }
 
     /// The owner removes someone, or a person leaves or declines. Their agents go with them.
+    /// Leaving takes no session; removing someone else does.
     pub async fn remove_person(&self, actor: &Actor, id: &str, person: &str) -> Result<(), ApiError> {
-        let user = actor.person()?;
+        let leaving = actor.runtime.is_none() && person == actor.user;
+        let user = if leaving { actor.user.as_str() } else { actor.person()? };
         let mut tx = self.db.begin().await?;
         let room = lock_room(&mut tx, id).await?;
         let mine = seat(&mut *tx, id, user).await?.ok_or_else(no_room)?;
@@ -666,6 +698,10 @@ impl Rooms<'_> {
         };
         if !allowed {
             return Err(ApiError::Forbidden("Only the agent's owner or the room owner can remove it.".into()));
+        }
+        // The room owner takes out someone else's agent in person.
+        if actor.runtime.is_none() && owner != actor.user {
+            actor.person()?;
         }
         drop_members(&mut tx, &[member_id.to_string()]).await?;
         tx.commit().await?;
@@ -787,9 +823,13 @@ impl Rooms<'_> {
         Ok(out)
     }
 
-    /// Store a post with one receipt per member, and decide who it wakes.
+    /// Store a post with one receipt per member, and decide who it wakes. It is
+    /// a computer's named agent's, or the person's own.
     pub async fn post(&self, actor: &Actor, id: &str, body: &PostBody) -> Result<Posted, ApiError> {
         let bad = |why: &str| ApiError::BadRequest(why.into());
+        if actor.runtime.is_none() {
+            actor.person()?;
+        }
         self.enter(actor, id).await?;
         if body.text.trim().is_empty() || body.text.len() > MESSAGE_MAX_BYTES {
             return Err(bad("A post is 1 byte to 64 KiB of text"));

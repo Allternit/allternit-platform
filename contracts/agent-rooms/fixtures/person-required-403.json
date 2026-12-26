@@ -1,0 +1,18 @@
+{
+  "name": "person-required-403",
+  "endpoint": "POST /api/v1/agent-rooms/:id/resume",
+  "caller": "api key",
+  "request": {
+    "schema": "Empty",
+    "body": {}
+  },
+  "response": {
+    "status": 403,
+    "schema": "ApiError",
+    "body": {
+      "error": "person_required",
+      "message": "Only you can do this, signed in to an Allternit app. Open the room in the app. Agents and API keys can't act as you.",
+      "code": "person_required"
+    }
+  }
+}

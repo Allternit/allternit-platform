@@ -13,11 +13,16 @@ struct Test {
 }
 
 fn person(user: &str) -> Actor {
-    Actor { user: user.into(), display: user.into(), runtime: None }
+    Actor { user: user.into(), display: user.into(), runtime: None, session: true }
+}
+
+/// The same account through an API key, which an agent can read.
+fn key_of(user: &str) -> Actor {
+    Actor { session: false, ..person(user) }
 }
 
 fn computer(user: &str, runtime: &str) -> Actor {
-    Actor { user: user.into(), display: String::new(), runtime: Some(runtime.into()) }
+    Actor { user: user.into(), display: String::new(), runtime: Some(runtime.into()), session: false }
 }
 
 fn says(text: &str, key: &str) -> PostBody {
@@ -72,7 +77,7 @@ impl Test {
     }
 }
 
-/// The HTTP routes with a user token for `eoj` and `ana`, and Eoj's computer.
+/// The HTTP routes with a signed-in person, an API key for `eoj` and `ana`, and Eoj's computers.
 mod http {
     use super::*;
     use crate::routes::runtime_events::TS_HEADER;
@@ -114,6 +119,10 @@ mod http {
         send(app, axum::http::Request::builder().method(method).uri(path).header("authorization", format!("Bearer allternit_{user}")), &body).await
     }
 
+    async fn by_person(app: &Router, user: &str, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        send(app, axum::http::Request::builder().method(method).uri(path).header("x-test-session-user", user), &body).await
+    }
+
     async fn by_computer(app: &Router, runtime: &str, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
         let now = Utc::now().timestamp();
         let key = sha256_hex(format!("token-of-{runtime}").as_bytes());
@@ -126,13 +135,14 @@ mod http {
     #[tokio::test]
     async fn a_room_you_are_not_in_does_not_exist() {
         let (app, _db) = app().await;
-        let (status, room) = by_token(&app, "eoj", "POST", "/api/v1/agent-rooms", json!({ "name": "Release" })).await;
+        let (status, room) = by_person(&app, "eoj", "POST", "/api/v1/agent-rooms", json!({ "name": "Release" })).await;
         assert_eq!(status, StatusCode::OK, "{room}");
         let path = format!("/api/v1/agent-rooms/{}", room["roomId"].as_str().unwrap());
         for (method, path) in [("GET", path.clone()), ("DELETE", path.clone()), ("GET", format!("{path}/posts")), ("POST", format!("{path}/accept"))] {
-            let (status, v) = by_token(&app, "ana", method, &path, json!({})).await;
+            let (status, v) = by_person(&app, "ana", method, &path, json!({})).await;
             assert_eq!((status, v["message"].as_str()), (StatusCode::NOT_FOUND, Some("No such room.")), "{method} {path}");
         }
+        assert_eq!(by_token(&app, "ana", "GET", &path, json!({})).await.0, StatusCode::NOT_FOUND);
         assert_eq!(by_token(&app, "ana", "GET", "/api/v1/agent-rooms", json!({})).await.1, json!({ "rooms": [] }));
         let (status, _) = send(&app, axum::http::Request::get(&path), &json!({})).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -141,7 +151,7 @@ mod http {
     #[tokio::test]
     async fn a_computer_adds_and_speaks_for_its_own_sessions_only() {
         let (app, _db) = app().await;
-        let (_, room) = by_token(&app, "eoj", "POST", "/api/v1/agent-rooms", json!({ "name": "Release" })).await;
+        let (_, room) = by_person(&app, "eoj", "POST", "/api/v1/agent-rooms", json!({ "name": "Release" })).await;
         let path = format!("/api/v1/agent-rooms/{}", room["roomId"].as_str().unwrap());
         let members = format!("{path}/members");
         // Same owner, but the session runs on the other computer.
@@ -157,6 +167,63 @@ mod http {
         assert_eq!(by_computer(&app, "rt_mini", "GET", &posts, json!({})).await.0, StatusCode::FORBIDDEN);
         assert_eq!(by_computer(&app, "rt_mac", "DELETE", &path, json!({})).await.0, StatusCode::FORBIDDEN, "deleting a room is for people");
     }
+
+    #[tokio::test]
+    async fn only_the_signed_in_person_acts_as_the_person() {
+        let (app, db) = app().await;
+        let rooms = "/api/v1/agent-rooms";
+        let (_, room) = by_person(&app, "eoj", "POST", rooms, json!({ "name": "Release" })).await;
+        let path = format!("{rooms}/{}", room["roomId"].as_str().unwrap());
+        let post = json!({ "text": "hi", "mentions": [], "idempotencyKey": "k" });
+        let person_only = [
+            ("POST", rooms.to_string(), json!({ "name": "Mine" })),
+            ("PATCH", path.clone(), json!({ "name": "Mine" })),
+            ("DELETE", path.clone(), json!({})),
+            ("POST", format!("{path}/people"), json!({ "userId": "ana" })),
+            ("DELETE", format!("{path}/people/ana"), json!({})),
+            ("POST", format!("{path}/accept"), json!({})),
+            ("POST", format!("{path}/resume"), json!({})),
+            ("POST", format!("{path}/posts"), post.clone()),
+            ("DELETE", format!("{path}/posts/post_1"), json!({})),
+            ("DELETE", format!("{path}/posts/post_1/receipts/mem_1"), json!({})),
+        ];
+        let refused = (StatusCode::FORBIDDEN, Some("person_required"));
+        for (method, path, body) in person_only {
+            let (status, v) = by_token(&app, "eoj", method, &path, body.clone()).await;
+            assert_eq!((status, v["code"].as_str()), refused, "key: {method} {path}");
+            if !path.ends_with("/posts") {
+                let (status, v) = by_computer(&app, "rt_mac", method, &path, body.clone()).await;
+                assert_eq!((status, v["code"].as_str()), refused, "computer: {method} {path}");
+            }
+            // A session token does not help an agent's own request, or a page of an app.
+            for (header, value) in [("x-allternit-agent-id", "bot_1"), ("origin", "https://demo.allternitusercontent.com")] {
+                let request = axum::http::Request::builder().method(method).uri(&path).header("x-test-session-user", "eoj").header(header, value);
+                let (status, v) = send(&app, request, &body).await;
+                assert_eq!((status, v["code"].as_str()), refused, "{header}: {method} {path}");
+            }
+        }
+        // A computer posts only as a named agent.
+        assert_eq!(by_computer(&app, "rt_mac", "POST", &format!("{path}/posts"), post).await.0, StatusCode::BAD_REQUEST);
+        let posts: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_room_posts").fetch_one(&db).await.unwrap();
+        assert_eq!(posts, 0);
+
+        for path in [rooms.to_string(), path.clone(), format!("{path}/posts")] {
+            assert_eq!(by_token(&app, "eoj", "GET", &path, json!({})).await.0, StatusCode::OK, "a key still reads {path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_key_can_leave_and_take_out_its_own_agents_only() {
+    let t = Test::new().await;
+    let a = t.join(&computer("eoj", "rt_mac"), "eoj/web-claude").await;
+    let b = t.join(&computer("sam", "rt_studio"), "sam/api-codex").await;
+    let rooms = t.rooms();
+    assert!(matches!(rooms.remove_member(&key_of("eoj"), &t.room, &b).await, Err(ApiError::PersonRequired(_))), "the room owner, but not in person");
+    assert!(matches!(rooms.remove_person(&key_of("eoj"), &t.room, "sam").await, Err(ApiError::PersonRequired(_))));
+    rooms.remove_member(&key_of("eoj"), &t.room, &a).await.unwrap();
+    rooms.remove_person(&key_of("sam"), &t.room, "sam").await.unwrap();
+    assert!(matches!(rooms.get(&person("sam"), &t.room).await, Err(ApiError::NotFound(_))));
 }
 
 #[tokio::test]
