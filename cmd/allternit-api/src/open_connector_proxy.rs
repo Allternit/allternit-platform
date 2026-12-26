@@ -145,7 +145,7 @@ fn runtime_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn client() -> &'static Client {
     static C: OnceLock<Client> = OnceLock::new();
@@ -618,6 +618,11 @@ pub async fn execute_within(action_id: &str, user_id: &str, input: Value, timeou
 /// notifications themselves (`mcp_protocol::preflight`); `body` must be a
 /// request. Any protocol `_meta` the caller sent is replaced by the client's.
 pub async fn proxy_mcp(user_id: &str, body: Value) -> Result<Value, ProxyError> {
+    proxy_mcp_within(user_id, body, CALL_TIMEOUT).await
+}
+
+/// [`proxy_mcp`] with its own time limit, for calls that send or carry files.
+pub async fn proxy_mcp_within(user_id: &str, body: Value, timeout: Duration) -> Result<Value, ProxyError> {
     use mcp_client::{McpClient, McpError, StreamableHttpConfig, StreamableHttpTransport, TransportError};
 
     let id = body.get("id").cloned().unwrap_or(Value::Null);
@@ -632,7 +637,7 @@ pub async fn proxy_mcp(user_id: &str, body: Value) -> Result<Value, ProxyError> 
     }
 
     let mut config = StreamableHttpConfig::new(format!("{}/mcp", sidecar_url()));
-    config.timeout_secs = 30;
+    config.timeout_secs = timeout.as_secs();
     config.auth_token = runtime_token();
     config.headers.insert("x-oo-connector-alias".into(), user_id.to_string());
     config.headers.insert("user-agent".into(), "Allternit-Connector-Proxy/1.0".into());

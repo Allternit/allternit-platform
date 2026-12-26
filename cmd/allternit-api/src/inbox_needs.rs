@@ -19,6 +19,7 @@
 //! | `draft`       | `inbox_items` `autonomy.draft` cards (autonomy level kept a draft) | review (open) |
 //! | `factory_approval` | `factory_approvals` pending (a Factory node waiting on you) | approve / reject |
 //! | `gizzi_permission` | `cowork_approvals` from a coding session's permission ask (`source = gizzi-permission`) | approve / deny |
+//! | `approval` (`subkind = mail_send`, id `mail:`) | `cowork_approvals` from an agent's held mail (`source = mail-send`) | review (open) / deny; approve answers 409 |
 //! | `attention`   | `attention_items` unresolved (failed or missed routine, no bot, lost run record …) | retry / dismiss |
 //! | `kernel_approval` | `approval_requests` open + unexpired, assigned to the caller (AllternitOS kernel) | snooze only; decide via `POST /kernel/approvals/resolve` |
 //! | `memory_import` | active `memory_facts` not yet in the Memory Drive (no import yet) | open Settings → Memory |
@@ -115,6 +116,7 @@ pub const APPROVAL_KINDS: &[&str] = &["approval", "held_send", "email_draft", "f
 /// Ready for you drafts: the inbox kind and the `inbox_items.type` they are stored under.
 pub const READY_KIND: &str = "ready_action";
 const READY_ID_PREFIX: &str = "ready:";
+const MAIL_ID_PREFIX: &str = "mail:";
 
 /// Stable hash over exactly what the owner approves. `parts` are joined with
 /// NUL, so ("ab","c") and ("a","bc") differ. 32 hex characters.
@@ -766,6 +768,26 @@ pub fn collect(conn: &Connection, user_id: &str, unanswered_min: i64) -> rusqlit
         out.push(it);
     }
 
+    // Agents' mail sends waiting for the owner. Never the contents: the review reads those from
+    // `GET /connectors/mail-asks`, with the person's proof.
+    for ask in crate::mail_connector_bridge::list_asks(conn, user_id)? {
+        let (id, bot) = (ask["id"].as_str().unwrap_or(""), ask["botId"].as_str().unwrap_or(""));
+        let bot_name: String = conn
+            .query_row("SELECT COALESCE(json_extract(config, '$.botProfile.displayName'), name, '') FROM agents WHERE id = ?1", params![bot], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default();
+        let who = if bot_name.is_empty() { "An agent" } else { bot_name.as_str() };
+        let connector = ask["connector"].as_str().unwrap_or("");
+        let summary = format!("{who} needs your OK in {}. Open it to review.", crate::mail_connector_bridge::service_name(connector));
+        let mut it = item(format!("{MAIL_ID_PREFIX}{id}"), "approval", connector, bot, &bot_name, None, None, summary, ask["createdAt"].as_str().unwrap_or(""), ("open", "Review"), false);
+        it["subkind"] = json!("mail_send");
+        it["contentHash"] = json!(content_hash("mail_send", &[id]));
+        it["approveInline"] = json!(false);
+        it["private"] = json!(true);
+        it["senderKind"] = json!("bot");
+        out.push(it);
+    }
+
     // Attention items: something failed or needs fixing (`netops::alerts`). Dismiss resolves them.
     let mut st = conn.prepare(
         "SELECT i.id, i.kind, i.severity, COALESCE(i.bot_id, ''), COALESCE(a.name, ''), i.thread_id, i.summary, i.opened_at,
@@ -980,6 +1002,19 @@ async fn approve(
         }
         changed_from(&state, &it, "dismiss", b.surface.as_deref());
         return Json(json!({ "id": id, "result": { "state": "denied" } })).into_response();
+    }
+    // An agent's mail: this route can't show it, so it can't approve it. Deny works from anywhere.
+    if let Some(aid) = id.strip_prefix(MAIL_ID_PREFIX) {
+        if approve {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "message": "Open the mail in Allternit to read it before you approve it. You can deny it from here.", "id": id }))).into_response();
+        }
+        return match crate::cowork_routes::decide_from_inbox(&state, &user, credential.clone(), &headers, aid, false).await {
+            Ok(v) => {
+                changed_from(&state, &it, "approve", b.surface.as_deref());
+                Json(json!({ "id": id, "result": v })).into_response()
+            }
+            Err(r) => r,
+        };
     }
     // A held text: the gate first (surface, payload hash, deadline), then the shared decide.
     if it["subkind"] == "text_send" {

@@ -30,7 +30,13 @@
 //!
 //! The approval is spent *before* the provider is called. It is given back only
 //! when the provider clearly refused ([`Permit::settle`]); after a timeout it
-//! stays spent, because the message may have gone out.
+//! stays spent, because the message may have gone out. An agent that repeats a
+//! send that ran is refused for a day ([`already_ran`]): it cannot tell a lost
+//! answer from a failure.
+//!
+//! **An answer is final** ([`decide_again`]), except that a yes can be taken back
+//! until it is spent. Spending it and taking it back are each one conditional
+//! update of the same row, so exactly one wins.
 //!
 //! **Attachments** are approved by name, type, size and SHA-256 ([`shown_args`]);
 //! the approval covers the bytes, but they are never stored or shown.
@@ -75,7 +81,8 @@ pub(crate) const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 20;
 /// Body limit of `POST /api/mcp/apps`: the largest attachments as base64, plus the message.
 pub(crate) const MAX_APP_REQUEST_BYTES: usize = MAX_ATTACHMENT_BYTES / 3 * 4 + 2 * 1024 * 1024;
-/// A provider call that carries files needs longer than the proxy's usual 30 seconds.
+/// A provider call that carries files needs longer than the proxy's usual 30 seconds. So does every
+/// send: giving up early leaves nobody knowing whether it went out.
 const FILE_CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const EVENT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Contents larger than this cannot be shown in full, so they cannot be approved.
@@ -96,7 +103,7 @@ pub(crate) fn service(connector_id: &str) -> Option<&'static str> {
     SERVICES.iter().map(|(s, _)| *s).find(|s| *s == id)
 }
 
-fn service_name(service: &str) -> &'static str {
+pub(crate) fn service_name(service: &str) -> &'static str {
     SERVICES.iter().find(|(s, _)| *s == service).map_or("Mail", |(_, n)| n)
 }
 
@@ -411,11 +418,13 @@ pub(crate) struct Refusal {
     review: Option<Value>,
     /// With `account_not_found`: the names that would have matched.
     accounts: Option<Vec<String>>,
+    /// With `ask_closed`: how it was closed, and whether a send has used it.
+    closed: Option<(&'static str, bool)>,
 }
 
 impl Refusal {
     fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Refusal { status, code, message: message.into(), asks: Vec::new(), review: None, accounts: None }
+        Refusal { status, code, message: message.into(), asks: Vec::new(), review: None, accounts: None, closed: None }
     }
 
     fn store(e: impl std::fmt::Display) -> Self {
@@ -438,6 +447,10 @@ impl Refusal {
         }
         if let Some(review) = &self.review {
             v["review"] = review.clone();
+        }
+        if let Some((decision, used)) = self.closed {
+            v["decision"] = json!(decision);
+            v["used"] = json!(used);
         }
         v
     }
@@ -644,6 +657,19 @@ pub(crate) fn gate_mail_call(conn: &Connection, call: &MailCall<'_>) -> rusqlite
 /// Spend an approval for every need, or open the missing asks and spend nothing.
 fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &str) -> rusqlite::Result<Verdict> {
     drop_old_contents(conn, &call.actor.user_id)?;
+    if call.actor.surface != Surface::App {
+        // Before any approval is used: the person already sent this agent's message themself.
+        if recently_sent_by_person(conn, call)? {
+            return Ok(Verdict::Refuse(Refusal::new(
+                StatusCode::CONFLICT,
+                "sent_by_person",
+                "The person already sent this themself. Don't send it again.",
+            )));
+        }
+        if let Some(refusal) = already_ran(conn, call)? {
+            return Ok(Verdict::Refuse(refusal));
+        }
+    }
     let mut approved = Vec::with_capacity(needs.len());
     let mut missing = Vec::new();
     for need in needs {
@@ -654,22 +680,17 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
     }
     if missing.is_empty() {
         for id in &approved {
-            conn.execute(
-                &format!("UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), {CONTENTS}) WHERE id = ?1"),
+            let spent = conn.execute(
+                &format!("UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.usedAt', datetime('now')), {CONTENTS}) WHERE id = ?1 AND {UNSPENT}"),
                 params![id],
             )?;
+            if spent != 1 {
+                return Err(rusqlite::Error::StatementChangedRows(spent));
+            }
         }
         return Ok(Verdict::Allow(approved));
     }
 
-    // The person already sent this agent's message themself: a second one must not go out.
-    if call.actor.surface != Surface::App && recently_sent_by_person(conn, call)? {
-        return Ok(Verdict::Refuse(Refusal::new(
-            StatusCode::CONFLICT,
-            "sent_by_person",
-            "The person already sent this themself. Don't send it again.",
-        )));
-    }
     // An agent that was told no gets the same no, not a second card.
     if call.actor.surface != Surface::App && recently_rejected(conn, call, hash)? {
         return Ok(Verdict::Refuse(Refusal::new(StatusCode::FORBIDDEN, "approval_denied", "This was declined. Don't try it again unless the person asks.")));
@@ -726,6 +747,9 @@ fn settle_needs(conn: &Connection, call: &MailCall<'_>, needs: &[Need], hash: &s
 const SAME_CALL: &str = "source = ?1 AND user_id = ?2 AND approver_user_id = ?3 AND rule_id IS ?4 AND bot_id IS ?5
      AND json_extract(content, '$.argsHash') = ?6 AND json_extract(content, '$.origin') = ?7";
 
+/// A yes that no send has used and nobody took back.
+const UNSPENT: &str = "dismissed = 1 AND decision = 'approved' AND json_extract(content, '$.usedAt') IS NULL AND json_extract(content, '$.closedAs') IS NULL";
+
 /// An unspent approval for this need. An app must name it; an agent finds its own by making the
 /// same call again, because its tool calls have nowhere to put an id.
 fn find_approved(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str) -> rusqlite::Result<Option<String>> {
@@ -735,10 +759,21 @@ fn find_approved(conn: &Connection, call: &MailCall<'_>, need: &Need, hash: &str
     let mut window = format!("created_at >= datetime('now', '-{} hours')", crate::team_rules::ASK_TTL_HOURS);
     if need.rule.is_none() {
         window.push_str(&format!(" AND decided_at >= datetime('now', '-{APPROVAL_TTL_MINUTES} minutes') AND json_extract(content, '$.decidedBy') = ?3"));
+    } else {
+        // Written last: without it the decision can still be undone (`cowork_routes::reopen_approval`).
+        window.push_str(" AND json_extract(content, '$.decidedBy') IS NOT NULL");
+    }
+    if call.actor.surface != Surface::App {
+        // Two bots can ask for the same call. The person's last word counts for both.
+        window.push_str(
+            " AND NOT EXISTS (SELECT 1 FROM cowork_approvals declined
+                 WHERE declined.source = ?1 AND declined.user_id = ?2 AND declined.decision = 'rejected'
+                   AND json_extract(declined.content, '$.argsHash') = ?6 AND json_extract(declined.content, '$.origin') = ?7
+                   AND declined.decided_at >= cowork_approvals.decided_at)",
+        );
     }
     let mut stmt = conn.prepare(&format!(
-        "SELECT id FROM cowork_approvals WHERE {SAME_CALL}
-           AND decision = 'approved' AND json_extract(content, '$.usedAt') IS NULL AND {window}
+        "SELECT id FROM cowork_approvals WHERE {SAME_CALL} AND {UNSPENT} AND {window}
          ORDER BY decided_at DESC"
     ))?;
     let ids = stmt
@@ -771,6 +806,29 @@ fn recently_sent_by_person(conn: &Connection, call: &MailCall<'_>) -> rusqlite::
         params![ASK_SOURCE, call.actor.user_id, SENT_BY_PERSON, request_hash(call)],
         |r| r.get(0),
     )
+}
+
+/// Why an agent may not repeat this send: the same one ran within a day, from any app or bot, and
+/// went out or may have. Changes to an event are left alone, because repeating one sends no second
+/// message of its own.
+fn already_ran(conn: &Connection, call: &MailCall<'_>) -> rusqlite::Result<Option<Refusal>> {
+    if call.class != Class::Send || EVENT_EDITS.contains(&call.action) {
+        return Ok(None);
+    }
+    let sent: Option<bool> = conn.query_row(
+        "SELECT MAX(json_extract(content, '$.sentAt') IS NOT NULL) FROM cowork_approvals
+         WHERE source = ?1 AND user_id = ?2 AND json_extract(content, '$.requestHash') = ?3
+           AND json_extract(content, '$.usedAt') >= datetime('now', '-1 day')",
+        params![ASK_SOURCE, call.actor.user_id, request_hash(call)],
+        |r| r.get(0),
+    )?;
+    Ok(sent.map(|sent| {
+        if sent {
+            Refusal::new(StatusCode::CONFLICT, "already_sent", "This exact request already went through. Don't send it again.")
+        } else {
+            Refusal::new(StatusCode::CONFLICT, SEND_UNCONFIRMED, AGENT_UNCONFIRMED)
+        }
+    }))
 }
 
 /// Open the ask, or return the one already waiting for the same call. `None` = too many waiting.
@@ -869,8 +927,72 @@ fn drop_old_contents(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
 #[derive(Debug)]
 pub(crate) struct Permit {
     pub alias: String,
+    /// How long the provider call may take.
+    pub timeout: Duration,
+    send: bool,
     spent: Vec<String>,
     reply: Option<Value>,
+}
+
+/// How a call to the provider ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    Done,
+    /// Clearly refused, so nothing happened.
+    Refused,
+    /// No answer, or one that does not say. It may have run.
+    Unclear,
+}
+
+impl Ended {
+    /// A sidecar `POST /v1/actions/:id`. A failed action answers `{message, errorCode, data: details}`.
+    pub(crate) fn of<T>(outcome: &Result<T, sidecar::ProxyError>) -> Self {
+        match outcome {
+            Ok(_) => Ended::Done,
+            Err(e) if !e.unreachable && (400..500).contains(&e.status) && e.status != 408 => {
+                let body = error_body(e);
+                Ended::failed(body["errorCode"].as_str().unwrap_or_default(), &body["data"])
+            }
+            Err(_) => Ended::Unclear,
+        }
+    }
+
+    /// `details.status`: the provider's own status, when it answered. `invalid_input` without details
+    /// is a value the action could not read, which can be the provider's answer to a send.
+    fn failed(code: &str, details: &Value) -> Self {
+        let unread = code == "invalid_input" && details.is_null();
+        if matches!(code, "provider_error" | "execution_failed") || unread || details["status"] == 408 {
+            Ended::Unclear
+        } else {
+            Ended::Refused
+        }
+    }
+
+    /// The same for a `tools/call` on its MCP endpoint, which reports a failed action inside a
+    /// result: `{ok: false, error: {code, message, details}}`.
+    pub(crate) fn of_mcp(outcome: &Result<Value, sidecar::ProxyError>) -> Self {
+        let Ok(answer) = outcome else { return Ended::of(outcome) };
+        if !answer["error"].is_null() {
+            // Not a request the server could run.
+            let refused = matches!(answer["error"]["code"].as_i64(), Some(-32602..=-32600));
+            return if refused { Ended::Refused } else { Ended::Unclear };
+        }
+        if answer["result"]["isError"] != true {
+            return Ended::Done;
+        }
+        let error = &answer["result"]["structuredContent"]["error"];
+        error["code"].as_str().map_or(Ended::Unclear, |code| Ended::failed(code, &error["details"]))
+    }
+}
+
+/// The answer to a send when nobody knows whether it went out.
+const SEND_UNCONFIRMED: &str = "send_unconfirmed";
+const UNCONFIRMED: &str = "This may have gone out. Check Sent before you send it again.";
+const AGENT_UNCONFIRMED: &str = "This may already have been sent. Don't send it again. Tell the person to check Sent.";
+
+/// [`SEND_UNCONFIRMED`] as an agent gets it.
+pub(crate) fn unconfirmed() -> Refusal {
+    Refusal::new(StatusCode::BAD_GATEWAY, SEND_UNCONFIRMED, AGENT_UNCONFIRMED)
 }
 
 impl Permit {
@@ -891,24 +1013,35 @@ impl Permit {
         }
     }
 
-    /// Give the approvals back when the provider clearly refused the call (a 4xx answer), so the
-    /// person need not approve the same message twice. Anything unclear keeps them spent.
-    pub(crate) async fn settle<T>(self, db: &DbHandle, outcome: &Result<T, sidecar::ProxyError>) {
-        let refused = matches!(outcome, Err(e) if !e.unreachable && (400..500).contains(&e.status) && e.status != 408);
-        if !refused || self.spent.is_empty() {
-            return;
-        }
+    /// Record how the call ended. Approvals are given back when the provider clearly refused, so the
+    /// person need not approve the same message twice, unless they took it back meanwhile. Anything
+    /// unclear keeps them spent. `true`: this was a send that may have gone out, and the caller
+    /// must say so.
+    pub(crate) async fn settle(self, db: &DbHandle, ended: Ended) -> bool {
+        let unclear = self.send && ended == Ended::Unclear;
+        let update = match ended {
+            Ended::Done => "UPDATE cowork_approvals SET content = json_set(content, '$.sentAt', datetime('now')) WHERE id = ?1",
+            Ended::Refused => {
+                "UPDATE cowork_approvals SET content = json_remove(content, '$.usedAt'),
+                     decision = CASE WHEN json_extract(content, '$.takenBack') THEN 'rejected' ELSE decision END WHERE id = ?1"
+            }
+            Ended::Unclear => return unclear,
+        };
         let spent = self.spent;
-        let given_back = blocking(db, move |conn| {
+        if spent.is_empty() {
+            return unclear;
+        }
+        let recorded = blocking(db, move |conn| {
             for id in &spent {
-                conn.execute("UPDATE cowork_approvals SET content = json_remove(content, '$.usedAt') WHERE id = ?1", params![id])?;
+                conn.execute(update, params![id])?;
             }
             Ok(())
         })
         .await;
-        if let Err(e) = given_back {
-            warn!(code = e.code, "mail gate: an unused approval was not given back");
+        if let Err(e) = recorded {
+            warn!(code = e.code, "mail gate: how a call ended was not recorded");
         }
+        unclear
     }
 }
 
@@ -985,6 +1118,7 @@ pub(crate) async fn authorize(
         Some(Resolved::Reply(reply)) => Some(reply.clone()),
         _ => None,
     };
+    let has_files = action == "get_attachment" || !args["attachments"].is_null();
     let (action, args, alias) = (action.to_string(), args.clone(), account.alias.clone());
     let verdict = blocking(db, move |conn| {
         gate_mail_call(
@@ -994,7 +1128,10 @@ pub(crate) async fn authorize(
     })
     .await?;
     match verdict {
-        Verdict::Allow(spent) => Ok(Permit { alias, spent, reply }),
+        Verdict::Allow(spent) => {
+            let send = class == Class::Send;
+            Ok(Permit { alias, timeout: if send || has_files { FILE_CALL_TIMEOUT } else { sidecar::CALL_TIMEOUT }, send, spent, reply })
+        }
         Verdict::Refuse(refusal) => Err(refusal),
     }
 }
@@ -1234,12 +1371,10 @@ async fn call_tool(
     };
     permit.pin(&mut arguments);
     let action_id = format!("{service}.{action}");
-    let outcome = if action == "get_attachment" || !arguments["attachments"].is_null() {
-        sidecar::execute_within(&action_id, &permit.alias, arguments, FILE_CALL_TIMEOUT).await
-    } else {
-        sidecar::execute(&action_id, &permit.alias, arguments).await
-    };
-    permit.settle(&state.db, &outcome).await;
+    let outcome = sidecar::execute_within(&action_id, &permit.alias, arguments, permit.timeout).await;
+    if permit.settle(&state.db, Ended::of(&outcome)).await {
+        return Err(AppsError::new(StatusCode::BAD_GATEWAY, SEND_UNCONFIRMED, UNCONFIRMED));
+    }
     let data = outcome.map_err(|e| provider_error(service, &e))?.get("data").cloned().unwrap_or(Value::Null);
     let structured = if data.is_object() { data } else { json!({ "result": data }) };
     // A file is sent once, not again as text.
@@ -1262,12 +1397,18 @@ fn not_connected(service: &str) -> AppsError {
     AppsError::new(StatusCode::CONFLICT, "connector_not_connected", format!("{} isn't connected. Connect it in Connections.", service_name(service)))
 }
 
-/// A sidecar failure as the bridge reports it. The sidecar answers `{message, errorCode}`.
+/// The sidecar's own error answer, or null.
+fn error_body(e: &sidecar::ProxyError) -> Value {
+    e.message.find('{').and_then(|i| serde_json::from_str(&e.message[i..]).ok()).unwrap_or(Value::Null)
+}
+
+/// A sidecar failure as the bridge reports it. The sidecar answers `{message, errorCode}`. A send
+/// that may have gone out never gets here ([`Permit::settle`]).
 fn provider_error(service: &str, e: &sidecar::ProxyError) -> AppsError {
     if e.unreachable {
-        return AppsError::new(StatusCode::BAD_GATEWAY, "connector_unreachable", "The connector service did not answer. If you were sending, check Sent before you try again.");
+        return AppsError::new(StatusCode::BAD_GATEWAY, "connector_unreachable", "The connector service did not answer. Try again shortly.");
     }
-    let body: Value = e.message.find('{').and_then(|i| serde_json::from_str(&e.message[i..]).ok()).unwrap_or(Value::Null);
+    let body = error_body(e);
     match (body["errorCode"].as_str().unwrap_or_default(), e.status) {
         ("connection_not_found", _) => not_connected(service),
         ("authorization_failed" | "oauth_token_expired" | "oauth_refresh_unavailable", _) | (_, 401 | 403) => AppsError::new(
@@ -1306,7 +1447,7 @@ const SENT_BY_PERSON: &str = "sent_by_person";
 /// Asks by agents that this person decides. An app's own reviews are not among them.
 const MY_ASKS: &str = "source = ?1 AND user_id = ?2 AND approver_user_id = ?2 AND rule_id IS NULL AND json_extract(content, '$.origin') <> 'app'";
 
-fn person_only() -> Refusal {
+pub(crate) fn person_only() -> Refusal {
     Refusal::new(StatusCode::FORBIDDEN, "person_required", "Only you can do this, signed in to Allternit.")
 }
 
@@ -1343,7 +1484,13 @@ pub(crate) async fn list_asks_route(
     }
 }
 
-fn list_asks(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
+/// SQLite's `datetime('now')` as RFC 3339. Without a zone a browser reads it as local time.
+fn utc(stored: &str) -> String {
+    chrono::NaiveDateTime::parse_from_str(stored, "%Y-%m-%d %H:%M:%S")
+        .map_or_else(|_| stored.to_string(), |t| t.and_utc().to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
+pub(crate) fn list_asks(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT id, created_at, content FROM cowork_approvals
          WHERE {MY_ASKS} AND dismissed = 0 AND created_at >= datetime('now', '-{} hours')
@@ -1357,7 +1504,7 @@ fn list_asks(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
         let content: Value = serde_json::from_str(&content).unwrap_or(Value::Null);
         let mut ask = json!({
             "id": id,
-            "createdAt": created_at,
+            "createdAt": utc(&created_at),
             "connector": content["app"]["ref"],
             "action": content["tool"],
             "account": content["account"],
@@ -1395,6 +1542,7 @@ pub(crate) async fn close_ask_route(
     let closed = blocking(&state.db, move |conn| {
         let closed = close_ask(conn, &user_id, &id)?;
         for id in closed.iter().flatten() {
+            // A yes that was withdrawn has its kernel receipt already; this leaves it as it is.
             crate::authority::adapters::cowork::unlink(&db, id, "sent by the person");
         }
         Ok(closed)
@@ -1405,41 +1553,123 @@ pub(crate) async fn close_ask_route(
     }
 }
 
-/// Close the ask and every other open ask for the same call (a team rule's, another bot's).
-fn close_ask(conn: &Connection, user_id: &str, ask_id: &str) -> rusqlite::Result<Result<Vec<String>, Refusal>> {
-    let found: Option<(i64, String)> = conn
-        .query_row(
-            &format!("SELECT dismissed, json_extract(content, '$.requestHash') FROM cowork_approvals WHERE {MY_ASKS} AND id = ?3"),
-            params![ASK_SOURCE, user_id, ask_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((dismissed, hash)) = found else {
-        return Ok(Err(Refusal::new(StatusCode::NOT_FOUND, "ask_not_found", "No such request.")));
-    };
-    // The claim: of two answers at once, only one closes it.
-    if dismissed != 0 || !crate::cowork_routes::withdraw_routed_ask(conn, ask_id, user_id)? {
-        return Ok(Err(Refusal::new(StatusCode::CONFLICT, "ask_closed", "This request was already answered.")));
+/// Run `f` as one change: nobody decides, spends or gives back an ask halfway through it.
+fn at_once<T>(conn: &Connection, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let done = f().and_then(|v| conn.execute_batch("COMMIT").map(|()| v));
+    if done.is_err() {
+        let _ = conn.execute_batch("ROLLBACK");
     }
-    let mut stmt = conn.prepare(
-        "SELECT id FROM cowork_approvals
-         WHERE source = ?1 AND user_id = ?2 AND dismissed = 0 AND json_extract(content, '$.requestHash') = ?3
-           AND json_extract(content, '$.origin') <> 'app'",
-    )?;
-    let same = stmt.query_map(params![ASK_SOURCE, user_id, hash], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut closed = vec![ask_id.to_string()];
-    for id in same {
-        if crate::cowork_routes::withdraw_routed_ask(conn, &id, user_id)? {
+    done
+}
+
+/// How a closed ask stands: `approved`, `rejected`, `sent_by_person` or `closed` (nobody answered),
+/// and whether a send has used it.
+fn standing(conn: &Connection, id: &str) -> rusqlite::Result<(&'static str, bool)> {
+    conn.query_row(
+        "SELECT json_extract(content, '$.closedAs'), decision, json_extract(content, '$.usedAt') IS NOT NULL FROM cowork_approvals WHERE id = ?1",
+        params![id],
+        |r| {
+            let (closed_as, decision): (Option<String>, Option<String>) = (r.get(0)?, r.get(1)?);
+            let decision = match (closed_as.as_deref(), decision.as_deref()) {
+                (Some(_), _) => SENT_BY_PERSON,
+                (_, Some("approved")) => "approved",
+                (_, Some("rejected")) => "rejected",
+                _ => "closed",
+            };
+            Ok((decision, r.get(2)?))
+        },
+    )
+}
+
+fn ask_closed(decision: &'static str, used: bool) -> Refusal {
+    let message = if used { "This was already approved and used. It may have been sent." } else { "This request was already answered." };
+    let mut refusal = Refusal::new(StatusCode::CONFLICT, "ask_closed", message);
+    refusal.closed = Some((decision, used));
+    refusal
+}
+
+/// The person wants a send stopped that has started. If the provider turns out to refuse it, the
+/// approval is not given back ([`Permit::settle`]).
+const TAKE_BACK_USED: &str = "UPDATE cowork_approvals SET content = json_set(content, '$.takenBack', json('true'))
+     WHERE source = ?1 AND json_extract(content, '$.usedAt') IS NOT NULL AND json_extract(content, '$.sentAt') IS NULL";
+
+/// A decision on an ask that is already closed. A yes can be taken back until a send uses it, and
+/// saying the same thing twice is harmless: it changes nothing, so a yes never lasts longer for it.
+/// Everything else is refused. `decision`: `approved`, `rejected`, or `closed` for a dismissal.
+pub(crate) fn decide_again(conn: &Connection, id: &str, decider: &str, decision: &str) -> rusqlite::Result<Result<(), Refusal>> {
+    at_once(conn, || {
+        if decision == "rejected" {
+            let taken_back = conn.execute(
+                &format!(
+                    "UPDATE cowork_approvals SET decision = 'rejected', decided_at = CURRENT_TIMESTAMP,
+                         content = json_remove(json_set(content, '$.decidedBy', ?3), {CONTENTS})
+                     WHERE source = ?1 AND id = ?2 AND {UNSPENT}"
+                ),
+                params![ASK_SOURCE, id, decider],
+            )?;
+            if taken_back > 0 {
+                return Ok(Ok(()));
+            }
+            conn.execute(&format!("{TAKE_BACK_USED} AND id = ?2"), params![ASK_SOURCE, id])?;
+        }
+        let (stands, used) = standing(conn, id)?;
+        // Someone else's yes is not this person's: they are told, not left thinking theirs counts.
+        let theirs = || {
+            conn.query_row("SELECT json_extract(content, '$.decidedBy') IS ?2 FROM cowork_approvals WHERE id = ?1", params![id, decider], |r| r.get::<_, bool>(0))
+        };
+        let same = stands == decision && !used && (decision != "approved" || theirs()?);
+        Ok(if same { Ok(()) } else { Err(ask_closed(stands, used)) })
+    })
+}
+
+/// Close the ask and every other one for the same call (a team rule's, another bot's) that is open
+/// or holds an approval no send has used: the agent's copy would be a second message.
+fn close_ask(conn: &Connection, user_id: &str, ask_id: &str) -> rusqlite::Result<Result<Vec<String>, Refusal>> {
+    at_once(conn, || {
+        let hash: Option<String> = conn
+            .query_row(
+                &format!("SELECT json_extract(content, '$.requestHash') FROM cowork_approvals WHERE {MY_ASKS} AND id = ?3"),
+                params![ASK_SOURCE, user_id, ask_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(hash) = hash else {
+            return Ok(Err(Refusal::new(StatusCode::NOT_FOUND, "ask_not_found", "No such request.")));
+        };
+        const SAME_REQUEST: &str = "user_id = ?2 AND json_extract(content, '$.requestHash') = ?3 AND json_extract(content, '$.origin') <> 'app'";
+        // The person has sent it, whatever this ask turns out to be: no other copy may follow.
+        conn.execute(
+            &format!("{TAKE_BACK_USED} AND {SAME_REQUEST}"),
+            params![ASK_SOURCE, user_id, hash],
+        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, dismissed FROM cowork_approvals WHERE source = ?1 AND {SAME_REQUEST} AND (dismissed = 0 OR ({UNSPENT}))"
+        ))?;
+        let live = stmt
+            .query_map(params![ASK_SOURCE, user_id, hash], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? == 0)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let answered = !live.iter().any(|(id, _)| id == ask_id);
+        let mut closed = Vec::with_capacity(live.len());
+        for (id, open) in live {
+            if open {
+                crate::cowork_routes::withdraw_routed_ask(conn, &id, user_id)?;
+            }
+            conn.execute(
+                &format!(
+                    "UPDATE cowork_approvals SET decision = NULL, decided_at = CURRENT_TIMESTAMP,
+                         content = json_remove(json_set(content, '$.closedAs', ?2, '$.decidedBy', ?3), {CONTENTS}) WHERE id = ?1"
+                ),
+                params![id, SENT_BY_PERSON, user_id],
+            )?;
             closed.push(id);
         }
-    }
-    for id in &closed {
-        conn.execute(
-            &format!("UPDATE cowork_approvals SET content = json_remove(json_set(content, '$.closedAs', ?2, '$.decidedBy', ?3), {CONTENTS}) WHERE id = ?1"),
-            params![id, SENT_BY_PERSON, user_id],
-        )?;
-    }
-    Ok(Ok(closed))
+        if answered {
+            let (stands, used) = standing(conn, ask_id)?;
+            return Ok(Err(ask_closed(stands, used)));
+        }
+        Ok(Ok(closed))
+    })
 }
 
 // ── Access route ─────────────────────────────────────────────────────────────

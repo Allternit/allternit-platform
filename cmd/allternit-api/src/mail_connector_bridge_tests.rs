@@ -65,13 +65,20 @@ impl World {
 
     /// `POST /cowork/approvals`, the one place an ask is decided.
     async fn decide(&self, user: &str, header: Option<(&str, String)>, id: &str, decision: &str) -> StatusCode {
+        self.decide_body(user, header, id, decision).await.0
+    }
+
+    async fn decide_body(&self, user: &str, header: Option<(&str, String)>, id: &str, decision: &str) -> (StatusCode, Value) {
         let app = crate::cowork_routes::cowork_router().layer(Extension(auth(user))).with_state(self.state.clone());
         let mut req = Request::post("/cowork/approvals").header("content-type", "application/json").header("x-allternit-user-id", user);
         if let Some((name, value)) = header {
             req = req.header(name, value);
         }
         let body = json!({ "actionId": id, "decision": decision }).to_string();
-        app.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap().status()
+        let res = app.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
     }
 
     async fn proof(&self, user: &str) -> String {
@@ -295,7 +302,123 @@ async fn an_agent_cannot_approve_its_own_send() {
     // Ann approves: the agent makes the same call again, and it runs once.
     w.approve(&id).await;
     assert!(allowed(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[])));
-    assert_ne!(asked(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[])), id);
+    // Nobody recorded how it ended, so a repeat could be a second copy.
+    assert_eq!(refused(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[])), "send_unconfirmed");
+}
+
+fn permit(verdict: Verdict) -> Permit {
+    match verdict {
+        Verdict::Allow(spent) => Permit { alias: String::new(), timeout: FILE_CALL_TIMEOUT, send: true, spent, reply: None },
+        other => panic!("expected a permit, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_yes_can_be_taken_back_until_it_is_used() {
+    let w = World::new().await;
+    let send = || w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[]);
+    let proof = Some((crate::subscription_routes::HUMAN_PROOF_HEADER, w.proof(USER).await));
+    let id = asked(send());
+    let (status, body) = w.decide_body(USER, None, &id, "approved").await;
+    assert_eq!((status, &body["code"]), (StatusCode::FORBIDDEN, &json!("person_required")), "{body}");
+
+    // Unused: a second yes changes nothing, a no takes it back without the proof, and that is final.
+    w.approve(&id).await;
+    w.approve(&id).await;
+    assert_eq!(w.decide(USER, None, &id, "rejected").await, StatusCode::OK);
+    assert_eq!(w.decide(USER, None, &id, "rejected").await, StatusCode::OK);
+    assert_eq!(refused(send()), "approval_denied");
+    let before = w.content(&id);
+    let (status, body) = w.decide_body(USER, proof.clone(), &id, "approved").await;
+    assert_eq!((status, &body["code"]), (StatusCode::CONFLICT, &json!("ask_closed")), "{body}");
+    assert_eq!((&body["decision"], &body["used"]), (&json!("rejected"), &json!(false)));
+    assert_eq!(w.content(&id), before);
+}
+
+#[tokio::test]
+async fn a_no_after_the_send_started_is_told_it_was_used() {
+    let w = World::new().await;
+    let send = || w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[]);
+    let id = asked(send());
+    w.approve(&id).await;
+    // The provider clearly refused: the approval is given back.
+    assert!(!permit(send()).settle(&w.state.db, Ended::Refused).await);
+    let running = permit(send());
+    let (status, body) = w.decide_body(USER, None, &id, "rejected").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!((&body["code"], &body["decision"], &body["used"]), (&json!("ask_closed"), &json!("approved"), &json!(true)));
+    let (_, body) = w.close(USER, true, &id).await;
+    assert_eq!((&body["code"], &body["used"]), (&json!("ask_closed"), &json!(true)));
+    // Refused again, but the person has said no meanwhile.
+    assert!(!running.settle(&w.state.db, Ended::Refused).await);
+    assert_eq!(refused(send()), "approval_denied");
+}
+
+#[tokio::test]
+async fn a_send_that_ran_is_not_repeated() {
+    let w = World::new().await;
+    for (text, ended, unclear, code) in [("Hi", Ended::Done, false, "already_sent"), ("Bye", Ended::Unclear, true, "send_unconfirmed")] {
+        let send = || w.gate(&agent(), "c-work", "send_email", &mail(text), &[]);
+        w.approve(&asked(send())).await;
+        assert_eq!(permit(send()).settle(&w.state.db, ended).await, unclear);
+        assert_eq!(refused(send()), code);
+    }
+}
+
+#[test]
+fn only_a_clear_refusal_means_a_send_did_not_go_out() {
+    let failed = |status: u16, body: Value, unreachable: bool| {
+        Ended::of::<Value>(&Err(sidecar::ProxyError { status, message: format!("open-connector sidecar returned {status}: {body}"), unreachable }))
+    };
+    assert_eq!(failed(502, Value::Null, true), Ended::Unclear, "timeout or lost connection");
+    assert_eq!(failed(500, json!({ "errorCode": "provider_error" }), false), Ended::Unclear);
+    assert_eq!(failed(408, Value::Null, false), Ended::Unclear);
+    assert_eq!(failed(400, json!({ "errorCode": "invalid_input", "data": { "status": 408 } }), false), Ended::Unclear);
+    assert_eq!(failed(400, json!({ "errorCode": "invalid_input", "data": null }), false), Ended::Unclear, "an answer that can't be read");
+    assert_eq!(failed(400, json!({ "errorCode": "invalid_input", "data": { "status": 422 } }), false), Ended::Refused);
+    assert_eq!(failed(429, json!({ "errorCode": "rate_limited", "data": { "status": 429 } }), false), Ended::Refused);
+
+    let mcp = |answer: Value| Ended::of_mcp(&Ok(answer));
+    let tool = |error: Value| json!({ "result": { "isError": true, "structuredContent": { "ok": false, "error": error } } });
+    assert_eq!(mcp(json!({ "result": { "structuredContent": { "ok": true } } })), Ended::Done);
+    assert_eq!(mcp(tool(json!({ "code": "provider_error" }))), Ended::Unclear);
+    assert_eq!(mcp(tool(json!({ "code": "authorization_failed", "details": { "status": 401 } }))), Ended::Refused);
+    assert_eq!(mcp(json!({ "error": { "code": -32602 } })), Ended::Refused);
+    assert_eq!(mcp(json!({ "error": { "code": -32603 } })), Ended::Unclear);
+}
+
+/// Needs you lists the ask without the mail, and can stop it but not approve it.
+#[tokio::test]
+async fn needs_you_lists_an_agents_mail_for_review_only() {
+    let w = World::new().await;
+    let id = asked(w.gate(&agent(), "c-work", "send_email", &mail("Private"), &[]));
+    asked(w.gate(&app(true), "c-work", "send_email", &mail("Mine"), &[]));
+    let items = crate::inbox_needs::collect(&w.conn(), USER, 60).unwrap();
+    let mails: Vec<&Value> = items.iter().filter(|i| i["subkind"] == "mail_send").collect();
+    assert_eq!(mails.len(), 1, "{items:?}");
+    let item = mails[0];
+    assert_eq!((&item["id"], &item["kind"], &item["approveInline"]), (&json!(format!("mail:{id}")), &json!("approval"), &json!(false)));
+    assert!(!item.to_string().contains("Private") && !item.to_string().contains("cleo@"), "{item}");
+
+    // The team feed has no contents either, and says so.
+    let viewer = crate::team_routes::resolve_viewer(&w.conn(), &auth(USER)).unwrap();
+    let feed = crate::team_routes::approvals_json(&w.conn(), &viewer, "approver", &Ok(vec![])).unwrap();
+    let asks = feed["asks"].as_array().unwrap();
+    assert!(asks.len() == 2 && asks.iter().all(|a| a["contentsHidden"] == true), "{feed}");
+
+    let answer = |decision: &'static str, proof: String| {
+        let router = crate::inbox_needs::needs_router().layer(Extension(auth(USER))).with_state(w.state.clone());
+        let req = Request::post(format!("/inbox/mail:{id}/approve"))
+            .header("content-type", "application/json")
+            .header(crate::subscription_routes::HUMAN_PROOF_HEADER, proof)
+            .body(Body::from(json!({ "decision": decision }).to_string()))
+            .unwrap();
+        async move { router.oneshot(req).await.unwrap().status() }
+    };
+    assert_eq!(answer("approve", w.proof(USER).await).await, StatusCode::CONFLICT);
+    assert_eq!(asked(w.gate(&agent(), "c-work", "send_email", &mail("Private"), &[])), id, "still waiting");
+    assert_eq!(answer("deny", String::new()).await, StatusCode::OK);
+    assert_eq!(refused(w.gate(&agent(), "c-work", "send_email", &mail("Private"), &[])), "approval_denied");
 }
 
 #[tokio::test]
@@ -499,6 +622,7 @@ async fn a_send_by_the_person_closes_the_agents_ask() {
     let ask = &body["asks"][0];
     assert_eq!((&ask["id"], &ask["connector"], &ask["action"]), (&json!(id), &json!("gmail"), &json!("send_email")));
     assert_eq!(ask["arguments"], mail("Hi"));
+    assert!(ask["createdAt"].as_str().unwrap().ends_with('Z'), "{ask}");
     assert_eq!(w.asks_route("GET", "/connectors/mail-asks", "bob", true, json!({})).await.1["asks"], json!([]));
 
     // Not by an agent, not by someone else, not for an app's review.
@@ -514,7 +638,19 @@ async fn a_send_by_the_person_closes_the_agents_ask() {
     assert_eq!(refused(w.gate(&agent(), "c-work", "send_email", &mail("Hi"), &[])), "sent_by_person");
     assert!(w.content(&id)["arguments"].is_null(), "the message is not kept");
     // Another message still asks.
-    asked(w.gate(&agent(), "c-work", "send_email", &mail("Next week"), &[]));
+    let next = asked(w.gate(&agent(), "c-work", "send_email", &mail("Next week"), &[]));
+
+    // An unused yes is withdrawn with it: the agent's copy would be a second mail.
+    w.approve(&next).await;
+    assert_eq!(w.close(USER, true, &next).await.0, StatusCode::OK);
+    assert_eq!(refused(w.gate(&agent(), "c-work", "send_email", &mail("Next week"), &[])), "sent_by_person");
+
+    // One that closed unanswered stays as it was.
+    let old = asked(w.gate(&agent(), "c-work", "send_email", &mail("Old"), &[]));
+    w.conn().execute("UPDATE cowork_approvals SET dismissed = 1 WHERE id = ?1", [&old]).unwrap();
+    let (status, body) = w.close(USER, true, &old).await;
+    assert_eq!((status, &body["decision"], &body["used"]), (StatusCode::CONFLICT, &json!("closed"), &json!(false)), "{body}");
+    assert!(w.content(&old)["closedAs"].is_null());
 }
 
 #[tokio::test]
@@ -532,7 +668,7 @@ async fn an_agents_asks_do_not_block_the_persons_own_sends() {
     assert_ne!(asked(w.gate(&app(true), "c-work", "send_email", &mail("review"), &[])), first);
 }
 
-/// Ann declined. An admin of her organization saying yes later is not Ann's own approval.
+/// Ann declined. An admin of her organization can't turn that into a yes later.
 #[tokio::test]
 async fn an_admins_later_yes_is_not_the_persons_approval() {
     let w = World::new().await;
@@ -549,8 +685,8 @@ async fn an_admins_later_yes_is_not_the_persons_approval() {
     let ann = Some((crate::subscription_routes::HUMAN_PROOF_HEADER, w.proof(USER).await));
     assert_eq!(w.decide(USER, ann, &id, "rejected").await, StatusCode::OK);
     let admin = Some((crate::subscription_routes::HUMAN_PROOF_HEADER, w.proof("admin-1").await));
-    assert_eq!(w.decide("admin-1", admin, &id, "approved").await, StatusCode::OK);
-    assert_eq!(w.content(&id)["decidedBy"], "admin-1");
+    assert_eq!(w.decide("admin-1", admin, &id, "approved").await, StatusCode::CONFLICT);
+    assert_eq!(w.content(&id)["decidedBy"], USER);
     assert_ne!(asked(w.gate(&app(true), "c-work", "send_email", &args, &[id.clone()])), id);
 }
 

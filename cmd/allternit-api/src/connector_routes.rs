@@ -784,6 +784,8 @@ async fn proxy_mcp_value(
     bot_id: Option<String>,
 ) -> Result<Value, axum::response::Response> {
     use crate::mail_connector_bridge as mail;
+    let rpc_id = body.get("id").cloned().unwrap_or(Value::Null);
+    let mut permit = None;
     let alias = match mail::mcp_call(&body) {
         Some(call) => {
             let account = body
@@ -795,14 +797,11 @@ async fn proxy_mcp_value(
             let actor = mail::Actor { user_id: user_id.clone(), surface: mail::Surface::Agent, person: false, bot_id };
             let pick = mail::Pick { connection_id: None, account, bound: bot_conn };
             match mail::authorize(db, actor, call.service, &call.action, &call.args, pick, Vec::new(), call.read_only).await {
-                Ok(permit) => {
-                    permit.pin_mcp(&mut body);
-                    permit.alias
+                Ok(allowed) => {
+                    allowed.pin_mcp(&mut body);
+                    permit.insert(allowed).alias.clone()
                 }
-                Err(refusal) => {
-                    let id = body.get("id").cloned().unwrap_or(Value::Null);
-                    return Ok(mcp_protocol::rpc_ok(&id, refusal.to_tool_result()));
-                }
+                Err(refusal) => return Ok(mcp_protocol::rpc_ok(&rpc_id, refusal.to_tool_result())),
             }
         }
         None => mcp_call_alias(db, &user_id, &mut body, bot_conn.as_deref())
@@ -810,7 +809,14 @@ async fn proxy_mcp_value(
             .map_err(|r| r.into_response())?,
     };
     let is_list = body.get("method").and_then(|m| m.as_str()) == Some("tools/list");
-    match crate::open_connector_proxy::proxy_mcp(&alias, body).await {
+    let timeout = permit.as_ref().map_or(crate::open_connector_proxy::CALL_TIMEOUT, |p| p.timeout);
+    let answer = crate::open_connector_proxy::proxy_mcp_within(&alias, body, timeout).await;
+    if let Some(permit) = permit {
+        if permit.settle(db, mail::Ended::of_mcp(&answer)).await {
+            return Ok(mcp_protocol::rpc_ok(&rpc_id, mail::unconfirmed().to_tool_result()));
+        }
+    }
+    match answer {
         Ok(mut resp) => {
             if is_list {
                 if let Some(tools) = resp
@@ -826,13 +832,13 @@ async fn proxy_mcp_value(
         Err(e) if e.unreachable => Err((
             StatusCode::BAD_GATEWAY,
             Json(
-                json!({ "error": "sidecar_unavailable", "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
+                json!({ "error": "sidecar_unavailable", "code": "sidecar_unavailable", "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
             ),
         )
             .into_response()),
         Err(e) => Err((
             StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_GATEWAY),
-            Json(json!({ "error": "mcp_proxy_failed", "message": e.message })),
+            Json(json!({ "error": "mcp_proxy_failed", "code": "mcp_proxy_failed", "message": e.message })),
         )
             .into_response()),
     }
@@ -3436,7 +3442,7 @@ async fn execute_sidecar(
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(
-                    json!({ "error": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
+                    json!({ "error": "sidecar_unavailable", "code": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
                 ),
             );
         }
@@ -3472,8 +3478,11 @@ async fn execute_sidecar(
             Err(refusal) => return (refusal.status, Json(refusal.to_json())),
         };
         permit.pin(&mut input);
-        let outcome = sidecar::execute(&action_id, &permit.alias, input).await;
-        permit.settle(&state.db, &outcome).await;
+        let outcome = sidecar::execute_within(&action_id, &permit.alias, input, permit.timeout).await;
+        if permit.settle(&state.db, crate::mail_connector_bridge::Ended::of(&outcome)).await {
+            let refusal = crate::mail_connector_bridge::unconfirmed();
+            return (refusal.status, Json(refusal.to_json()));
+        }
         outcome
     } else {
         let alias = match sidecar_alias(
@@ -3504,13 +3513,13 @@ async fn execute_sidecar(
         Err(e) if e.unreachable => (
             StatusCode::BAD_GATEWAY,
             Json(
-                json!({ "error": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
+                json!({ "error": "sidecar_unavailable", "code": "sidecar_unavailable", "id": id, "message": "Connector sidecar unavailable — the open-connector process is down or still starting." }),
             ),
         ),
         Err(e) => (
             StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_GATEWAY),
             Json(
-                json!({ "error": "sidecar_action_failed", "id": id, "tool": tool, "message": e.message }),
+                json!({ "error": "sidecar_action_failed", "code": "sidecar_action_failed", "id": id, "tool": tool, "message": e.message }),
             ),
         ),
     }
