@@ -318,7 +318,7 @@ POST /api/v1/computers/:id/block-resolve
 ```
 
 - `continue`: they dealt with it. The call reads the page again and returns the fresh read; the same domain and kind won't hold this run again.
-- `stop`: the run ends here. The call returns an error result (`run_stopped`) telling the model to stop.
+- `stop`: the run ends here. The call returns an error result (`run_stopped`) telling the model to stop, and any later call with the same run id is refused with `run_stopped` too, even when the blocked page was the run's first call.
 - `rerun`: the run ends here (`rerun_elsewhere`), and **the client** starts a new run on `rerun_target` with `rerun_of` set to the old run id (the route answers it as `run_id`), through [`POST /api/v1/computers/:id/runs`](#start-a-run-on-a-computer) on that Mac's runtime (`runtime_id`). The server never moves a run between computers, and cloud sign-ins don't carry over to the Mac.
 
 The answer is `{ ok, action, run_id, domain, kind, rerun_target }`; `409 no_block_pending` when nothing is waiting, `400 invalid_rerun_target` for a computer not in `rerun_targets`. A hold nobody answers in 10 minutes lets the run go on with a note telling the model to call `request_human`: detection is a heuristic with false positives and misses, so it pauses and asks but never ends a run by itself. `computer.block_resolved` (`{ run_id, computer_id, domain, kind, action, rerun_target }`, `action` also `timed_out`) closes the hold.
