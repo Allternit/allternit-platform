@@ -1,0 +1,69 @@
+name: Gizzi compiler comparison
+
+# Build both arms from the same tree and frozen dependency graph. Never publish.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - cmd/gizzi-code/.bun-version
+      - .github/workflows/gizzi-compiler-comparison.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gizzi-compiler-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Linux x64 / ${{ matrix.arm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.arm == 'baseline'
+        with:
+          bun-version: 1.3.14
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.arm == 'candidate'
+        with:
+          bun-version-file: cmd/gizzi-code/.bun-version
+      - name: Install frozen workspace and build dependencies
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.28.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm --filter "@allternit/gizzi-code^..." run build
+          pnpm --filter "@allternit/gizzi-sdk" run build
+      - name: Compile and record artifact identity
+        working-directory: cmd/gizzi-code
+        run: |
+          bun run build --target=linux-x64
+          mkdir -p comparison
+          tar -C dist -czf comparison/engine.tar.gz gizzi-code-linux-x64 native-assets
+          cp .build/gizzi-code-bundle.js comparison/
+          {
+            echo "$GITHUB_SHA"
+            bun --revision
+            sha256sum ../../pnpm-lock.yaml dist/gizzi-code-linux-x64 comparison/*
+            wc -c dist/gizzi-code-linux-x64 comparison/*
+          } | tee compiler-manifest.txt
+          mv compiler-manifest.txt comparison/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gizzi-linux-x64-${{ matrix.arm }}
+          path: cmd/gizzi-code/comparison/
+          if-no-files-found: error
+          retention-days: 7

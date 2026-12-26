@@ -49,7 +49,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install dependencies
         # Full workspace install: gizzi-code imports packages it doesn't
@@ -148,7 +148,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Extract version
         id: version
@@ -362,7 +362,7 @@ jobs:
         with:
           # Must match package.json packageManager and the quality gate:
           # 1.2.x cannot resolve the `bun:bundle` builtin used in src/.
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Extract version
         id: version
@@ -643,7 +643,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Plan channels
         id: plan

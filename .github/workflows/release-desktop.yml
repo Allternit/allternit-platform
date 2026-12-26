@@ -176,6 +176,8 @@ jobs:
       # ── Step 2: Build gizzi-code (AI runtime — the brain) ───────────────────
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install gizzi-code dependencies
         # Root-level pnpm install (same pattern as publish-gizzi-code-npm.yml):
@@ -668,6 +670,8 @@ jobs:
       # ── Step 2: Build gizzi-code for Windows ─────────────────────────────────
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install gizzi-code dependencies
         # Root-level pnpm install (same pattern as publish-gizzi-code-npm.yml):
@@ -1037,6 +1041,8 @@ jobs:
       # ── Step 2: Build gizzi-code for Linux ─────────────────────────────────
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: cmd/gizzi-code/.bun-version
 
       - name: Install gizzi-code dependencies
         # Root-level pnpm install (same pattern as publish-gizzi-code-npm.yml):

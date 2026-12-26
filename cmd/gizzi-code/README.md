@@ -81,6 +81,15 @@ gizzi --help             # everything else
 
 ## Development
 
+Use Bun 1.5.0 for the release compiler. The package-local `.bun-version`
+drives GitHub Actions, including Desktop. Keep `packageManager` and both
+self-host builder defaults in sync. From the repository root run
+`node cmd/gizzi-code/script/check-bun-pins.mjs` to compare them with PATH.
+Keep pnpm 10.28.0 and the frozen root lockfile for release dependencies.
+The hosted relay and Nix shell have separate toolchains. Neither defines the
+compiler used for the npm binaries. Preserve the embedded Bun CLI for plugins
+and language servers. Do not enable AOT or trimming in the release path.
+
 ```bash
 pnpm install                 # from the repo root (pnpm monorepo)
 cd cmd/gizzi-code
