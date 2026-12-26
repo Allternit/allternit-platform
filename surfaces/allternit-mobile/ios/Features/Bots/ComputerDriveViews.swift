@@ -421,6 +421,13 @@ struct BotComputerView: View {
     @ObservedObject private var desktop = BotDesktopStore.shared
     @State private var computers: [ComputerRecord] = []
     @State private var viewing: BotDesktopStatus? = nil
+    /// Every computer, to find the one behind this desktop. One that several bots share has no bot on its row.
+    @State private var all: [ComputerRecord] = []
+    @State private var setupOpen = false
+
+    private var own: ComputerRecord? {
+        ComputerSetup.computer(behind: desktop.entry(for: bot.id)?.sandboxId, in: all)
+    }
 
     var body: some View {
         let entry = desktop.entry(for: bot.id)
@@ -463,6 +470,26 @@ struct BotComputerView: View {
             }
             .disabled(entry?.isControlActionInFlight == true)
 
+            if own != nil {
+                Section {
+                    Button {
+                        setupOpen = true
+                        // Its status or sleep time may have changed since the screen opened.
+                        Task { await readAll() }
+                    } label: {
+                        HStack(spacing: 12) {
+                            BotGlyphTile(systemImage: "gearshape", size: 28)
+                            Text("Setup").foregroundColor(Color("TextPrimary"))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Color("TextTertiary"))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("botComputerSetup")
+                }
+            }
             if !computers.isEmpty {
                 Section("Assigned computers") {
                     ForEach(computers) { computer in
@@ -479,8 +506,19 @@ struct BotComputerView: View {
                 }
             }
         }
-        .refreshable { await reload() }
+        .refreshable {
+            await reload()
+            await readAll()
+        }
         .task { await reload() }
+        .task(id: entry?.sandboxId) { await readAll() }
+        .sheet(isPresented: Binding(get: { setupOpen && own != nil }, set: { setupOpen = $0 })) {
+            if let own {
+                ComputerSetupSheet(computer: own, bot: bot, onChanged: { changed in
+                    all = all.map { $0.id == changed.id ? changed : $0 }
+                }, reload: readAll)
+            }
+        }
         .fullScreenCover(item: Binding(
             get: { viewing.map(IdentifiedDesktopStatus.init) },
             set: { viewing = $0?.status }
@@ -492,6 +530,13 @@ struct BotComputerView: View {
     private func reload() async {
         desktop.refresh(botId: bot.id)
         computers = (try? await BotModeClient.shared.listComputers(botId: bot.id)) ?? []
+    }
+
+    /// A failed read keeps the last list.
+    private func readAll() async {
+        guard desktop.entry(for: bot.id)?.sandboxId?.isEmpty == false,
+              let rows = try? await BotModeClient.shared.listComputers() else { return }
+        all = rows
     }
 }
 

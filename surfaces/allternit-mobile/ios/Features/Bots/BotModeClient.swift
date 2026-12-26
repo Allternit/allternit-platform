@@ -158,6 +158,13 @@ struct ComputerRecord: Decodable, Identifiable, Hashable, Sendable {
     let os: String?
     let botId: String?
     let host: String?
+    /// The provider's own id for it. A bot's desktop names the computer by this one.
+    let nativeId: String?
+    let cpuCores: Int?
+    let memoryMb: Int?
+    let diskMb: Int?
+    /// Seconds without use before it sleeps; nil = never.
+    var idleTimeoutSecs: Int?
 
     var isRunning: Bool { status == "running" }
 
@@ -182,12 +189,34 @@ struct ComputerRecord: Decodable, Identifiable, Hashable, Sendable {
         os = try c.decodeIfPresent(String.self, forKey: .os)
         botId = try c.decodeIfPresent(String.self, forKey: .botId)
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        nativeId = try c.decodeIfPresent(String.self, forKey: .nativeId)
+        cpuCores = try c.decodeIfPresent(Int.self, forKey: .cpuCores)
+        memoryMb = try c.decodeIfPresent(Int.self, forKey: .memoryMb)
+        diskMb = try c.decodeIfPresent(Int.self, forKey: .diskMb)
+        idleTimeoutSecs = try c.decodeIfPresent(Int.self, forKey: .idleTimeoutSecs)
     }
 
     enum CodingKeys: String, CodingKey {
         case id, kind, provider, status, name, os, host
-        case botId = "bot_id"
+        case botId = "bot_id", nativeId = "native_id"
+        case cpuCores = "cpu_cores", memoryMb = "memory_mb", diskMb = "disk_mb"
+        case idleTimeoutSecs = "idle_timeout_secs"
     }
+}
+
+/// A saved copy of a computer (`GET computers/:id/snapshots`).
+struct ComputerCopy: Decodable, Identifiable, Equatable, Sendable {
+    let id: String
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case createdAt = "created_at"
+    }
+}
+
+private struct ComputerCopiesResponse: Decodable {
+    let snapshots: [ComputerCopy]
 }
 
 private struct ComputerListResponse: Decodable {
@@ -448,12 +477,13 @@ final class BotModeClient: @unchecked Sendable {
     /// (web native-agent-api.ts `sessionApi.sendMessage(id, { text })`:
     /// `POST /api/v1/agent-sessions/:id/messages`). Returns once the
     /// message is accepted; the reply streams in the chat.
-    func sendUserMessage(sessionId: String, text: String, attachments: [AttachmentRef]? = nil) async throws {
+    /// `source` says where it was typed when that isn't the chat ("steer": while watching the bot's computer).
+    func sendUserMessage(sessionId: String, text: String, attachments: [AttachmentRef]? = nil, source: String? = nil) async throws {
         /// `time_zone` (IANA name): the runtime answers in the user's local time.
         struct Metadata: Encodable { let time_zone: String }
-        struct Body: Encodable { let text: String; let metadata: Metadata; let attachments: [AttachmentRef]? }
+        struct Body: Encodable { let text: String; let source: String?; let metadata: Metadata; let attachments: [AttachmentRef]? }
         try await client.post(path: "agent-sessions/\(Self.query(sessionId))/messages",
-                              body: Body(text: text, metadata: Metadata(time_zone: TimeZone.current.identifier),
+                              body: Body(text: text, source: source, metadata: Metadata(time_zone: TimeZone.current.identifier),
                                          attachments: attachments?.isEmpty == false ? attachments : nil))
     }
 
@@ -497,6 +527,42 @@ final class BotModeClient: @unchecked Sendable {
     func startComputer(id: String) async throws {
         try await client.post(path: "computers/\(Self.escape(id))/start", body: EmptyBody())
         ProductActivity.track("computer.started", ["kind": "cloud"])
+    }
+
+    /// Sleep after `secs` without use (60 to 86400), or never when nil.
+    func setIdleTimeout(computerId: String, secs: Int?) async throws {
+        var request = try await client.authorizedRequest(path: "computers/\(Self.escape(computerId))", method: "PATCH")
+        // "Never" is an explicit null.
+        request.httpBody = Data("{\"idle_timeout_secs\":\(secs.map(String.init) ?? "null")}".utf8)
+        let (data, response) = try await client.send(request)
+        try client.validate(response, data: data, method: "PATCH")
+    }
+
+    /// Newest first. An answer without a list throws, so it never reads as "no copies".
+    func copies(computerId: String) async throws -> [ComputerCopy] {
+        let response: ComputerCopiesResponse = try await client.get(path: "computers/\(Self.escape(computerId))/snapshots")
+        return response.snapshots.sorted {
+            (ComputerSetup.date($0.createdAt) ?? .distantPast) > (ComputerSetup.date($1.createdAt) ?? .distantPast)
+        }
+    }
+
+    func makeCopy(computerId: String) async -> ComputerCopyAnswer {
+        await sendCopyWork(path: "computers/\(Self.escape(computerId))/snapshots", body: #"{"stateful":false}"#)
+    }
+
+    /// The disk goes back to that copy and everything newer is lost.
+    func goBack(computerId: String, copyId: String) async -> ComputerCopyAnswer {
+        await sendCopyWork(path: "computers/\(Self.escape(computerId))/snapshots/\(Self.escape(copyId))/restore", body: "{}")
+    }
+
+    private func sendCopyWork(path: String, body: String) async -> ComputerCopyAnswer {
+        // Failing here means nothing was sent.
+        guard var request = try? await client.authorizedRequest(path: path, method: "POST") else { return .refused(nil) }
+        request.httpBody = Data(body.utf8)
+        // Copying a disk can take minutes.
+        request.timeoutInterval = 600
+        guard let (data, response) = try? await client.send(request, once: true) else { return .unknown }
+        return .read(status: (response as? HTTPURLResponse)?.statusCode, data: data)
     }
 
     func viewStatus(computerId: String) async throws -> ComputerViewStatus {

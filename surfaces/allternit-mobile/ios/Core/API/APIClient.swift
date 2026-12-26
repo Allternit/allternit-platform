@@ -444,11 +444,12 @@ final class APIClient: @unchecked Sendable {
         }, routeProvider: { route }, authIdentity: identity, identityProvider: identityProvider)
     }
 
-    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    /// `once`: never sent a second time, not even after a refreshed sign-in.
+    func send(_ request: URLRequest, once: Bool = false) async throws -> (Data, URLResponse) {
         try await NativeDeleteContext.checkBinding()
         let runtime = await pinned()
         try await NativeDeleteContext.checkBinding()
-        guard request.httpMethod == "DELETE" else { return try await runtime.sendAuthorized(request) }
+        guard request.httpMethod == "DELETE" else { return try await runtime.sendAuthorized(request, once: once) }
         let account = await MainActor.run { AuthManager.shared.currentUserId }
         let humanAction = NativeDeleteContext.isUserInitiated
         if humanAction { await MainActor.run { NativeDeleteCenter.shared.message = nil; NativeDeleteCenter.shared.deleting += 1 } }
@@ -480,7 +481,7 @@ final class APIClient: @unchecked Sendable {
         return result
     }
 
-    private func sendAuthorized(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    private func sendAuthorized(_ request: URLRequest, once: Bool = false) async throws -> (Data, URLResponse) {
         let currentIdentity = await identityProvider()
         let identity = authIdentity ?? currentIdentity
         guard await identityProvider() == identity else { throw CancellationError() }
@@ -490,7 +491,7 @@ final class APIClient: @unchecked Sendable {
         // 401 with a Bearer: one silent token refresh and one retry. If the
         // refresh fails the sign-in sheet opens (AuthManager); the 401 below
         // is then returned as is.
-        guard let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
+        guard !once, let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
               !SampleURLProtocol.handles(request.url),
               let header = request.value(forHTTPHeaderField: "Authorization"),
               header.hasPrefix("Bearer ") else { return result }
