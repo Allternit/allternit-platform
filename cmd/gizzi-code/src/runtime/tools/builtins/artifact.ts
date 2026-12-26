@@ -35,6 +35,8 @@ function summary(a: Artifacts.Payload): string {
     title: a.title,
     body_format: a.body_format,
     persisted: a.persisted,
+    // Set by the runtime, never by the model: an app that saves this version for us credits the bot.
+    ...(a.meta?.author_bot ? { author_bot: a.meta.author_bot } : {}),
   })
 }
 

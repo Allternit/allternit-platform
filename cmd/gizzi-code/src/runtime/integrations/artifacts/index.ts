@@ -397,7 +397,7 @@ export namespace Artifacts {
    * `persisted: false`, and the caller still carries the body.
    */
   export async function savePlan(
-    input: { sessionID: string; title: string; body: string; origin?: Record<string, unknown> },
+    input: { sessionID: string; title: string; body: string; origin?: Record<string, unknown>; authorBot?: AuthorBot },
     abort?: AbortSignal,
   ): Promise<Payload> {
     const id = planId(input.sessionID)
@@ -410,7 +410,7 @@ export namespace Artifacts {
       version: 1,
       body,
       body_format: "text/markdown",
-      meta: {},
+      meta: versionMeta(undefined, input.authorBot),
       persisted: false,
     }
     try {
@@ -421,7 +421,7 @@ export namespace Artifacts {
       if (existing && existing.persisted) {
         if (existing.body === body) return existing
         return await update(
-          { id, body, base_version: existing.version, known: { ...existing, kind: "plan", body_format: "text/markdown" } },
+          { id, body, base_version: existing.version, authorBot: input.authorBot, known: { ...existing, kind: "plan", body_format: "text/markdown" } },
           abort,
         )
       }
@@ -432,6 +432,7 @@ export namespace Artifacts {
           title,
           body,
           body_format: "text/markdown",
+          authorBot: input.authorBot,
           origin: { surface: "gizzi", session_id: input.sessionID, ...(input.origin ?? {}) },
         },
         abort,
