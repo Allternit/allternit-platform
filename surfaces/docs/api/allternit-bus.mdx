@@ -463,7 +463,7 @@ POST /api/v1/agent-email/send
 | `text` | string | One of text/html | Plain-text body. |
 | `html` | string | One of text/html | HTML body. |
 
-The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A human approves or rejects via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true|false }`; approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
+The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A human approves or rejects via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true|false }`; approving triggers the actual send and writes a receipt with the provider message id. Approving also needs a full review surface, its `contentHash` and the signed-in person's proof (see [Review before a send](/api/inbox#review-before-a-send)). The decide response includes an `email` object for email threads. It is `200` only when the email was sent or rejected: `502 SEND_FAILED` or `SEND_UNCONFIRMED` when it was not or may not have been, `409 ALREADY_DECIDED` when someone answered first.
 
 ```json
 {

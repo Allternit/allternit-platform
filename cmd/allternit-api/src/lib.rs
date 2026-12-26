@@ -336,6 +336,7 @@ pub mod gizzi_chat_stream;
 pub mod gizzi_completion;
 pub mod completion_cache;
 pub mod semantic_cache;
+pub mod send_review;
 pub mod internal_batch;
 pub mod structured_output;
 pub mod gizzi_provider_auth;
@@ -357,6 +358,8 @@ pub mod factory_approvals_push;
 pub mod session_blocked_push;
 /// `/api/factory/*` → the Factory engine (everything except approvals).
 pub mod factory_proxy;
+pub mod job_facts;
+pub mod order_source;
 pub mod inbox_needs;
 pub mod project_status;
 pub mod inbox_routes;

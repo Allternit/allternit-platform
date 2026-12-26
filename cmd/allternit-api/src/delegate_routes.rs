@@ -18,7 +18,7 @@
 //! one; a bot on a vendor subscription averages 0, which is what it costs.
 
 use axum::extract::{Extension, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -31,6 +31,8 @@ use tracing::warn;
 use crate::auth::AuthUser;
 use crate::coordinator_routes::{self, CoordinatorRuntime, GizziCoordinator, TeamBot};
 use crate::db::DbHandle;
+use crate::enterprise_auth::CredentialContext;
+use crate::order_source;
 use crate::thread_routes::{self, CreateThreadBody, ThreadView};
 use crate::AppState;
 
@@ -760,6 +762,8 @@ pub fn insert_task(db: &DbHandle, project_id: &str, user_id: &str, body: &AddTas
 async fn add_task(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(project_id): Path<String>,
     Json(body): Json<AddTaskBody>,
 ) -> Response {
@@ -774,7 +778,12 @@ async fn add_task(
             .ok()
             .and_then(|team| pick_bot(&state.db, &project_id, &team));
         match pick {
-            Some(bot) => match assign(&state.db, &rt, &user.user_id, &project_id, &id, &bot).await {
+            Some(bot) => match order_source::scope(
+                order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), None).await,
+                assign(&state.db, &rt, &user.user_id, &project_id, &id, &bot),
+            )
+            .await
+            {
                 Ok((_, start)) => spawn_start(&state, &user.user_id, &project_id, start),
                 Err(e) => warning = Some(e.message()),
             },
@@ -839,6 +848,8 @@ impl AssignBody {
 async fn assign_task(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path((project_id, task_id)): Path<(String, String)>,
     Json(body): Json<AssignBody>,
 ) -> Response {
@@ -847,7 +858,8 @@ async fn assign_task(
         Err(e) => return e.into_response(),
     };
     let rt = GizziCoordinator { state: state.clone() };
-    match assign_to(&state.db, &rt, &user.user_id, &project_id, &task_id, target).await {
+    let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), None).await;
+    match order_source::scope(order, assign_to(&state.db, &rt, &user.user_id, &project_id, &task_id, target)).await {
         Ok((thread, start, created)) => {
             spawn_start(&state, &user.user_id, &project_id, start);
             match board(&state.db, &project_id, &user.user_id) {
@@ -873,6 +885,8 @@ pub struct AutoBody {
 async fn set_auto(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(project_id): Path<String>,
     Json(body): Json<AutoBody>,
 ) -> Response {
@@ -892,7 +906,8 @@ async fn set_auto(
     let mut warning = None;
     if body.auto {
         let rt = GizziCoordinator { state: state.clone() };
-        let (start, e) = auto_assign_all(&state.db, &rt, &user.user_id, &project_id).await;
+        let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), None).await;
+        let (start, e) = order_source::scope(order, auto_assign_all(&state.db, &rt, &user.user_id, &project_id)).await;
         spawn_start(&state, &user.user_id, &project_id, start);
         warning = e.map(|e| e.message());
     }
