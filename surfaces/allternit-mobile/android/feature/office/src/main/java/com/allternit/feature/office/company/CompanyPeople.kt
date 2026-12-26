@@ -262,7 +262,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
             item("rule") { CompanyTitle("What it decides", "The tighter of this and the bot’s own settings counts.") }
             YES_RULES.forEach { (rule, name, text) ->
                 item("rule-$rule") { CompanyLine(name, text, "companyRule-$rule", selected = seat.rule == rule, onClick = {
-                    if (seat.raw.str("yes") != rule) decide(setOf(CapPart.Mode)) { s -> s.with("yes", rule).let { x -> if (rule == "limit" && seat.limit == null) x.with("limit", plainNumber(200.0)) else x } }
+                    if (seat.raw.str("yes") != rule) decide(setOf(CapPart.Mode)) { s -> s.with("yes", rule) }
                 }) }
             }
             if (seat.rule == "limit") item("limit") {
@@ -270,6 +270,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
                     val n = dollars(v)
                     if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Item)) { s -> s.with("limit", plainNumber(n)) }; null }
                 }
+                if ((seat.limit ?: 0.0) == 0.0) CompanyText("The limit is $0, so it asks for everything. Write an amount to let it spend.", quiet = true)
                 val day = seat.limitDay
                 CompanyEdit("Each day, up to, in dollars", day?.let { plainNumber(it).content }.orEmpty(), "companySeatLimitDay") { v ->
                     val n = dollars(v)
