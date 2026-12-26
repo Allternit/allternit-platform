@@ -144,6 +144,9 @@ fn settings_json(conn: &Connection, user_id: &str) -> Value {
 
 // ---------------------------------------------------------------- AppleScript
 
+/// Messages was asked and did not answer: the text may still go out.
+const NO_ANSWER: &str = "Messages did not answer in time (a permission prompt may be open)";
+
 /// Run `osascript` with script lines and run-handler arguments (never spliced
 /// into the script). Killed after 20 s (a permission prompt left open).
 fn run_osascript(lines: &[&str], args: &[&str]) -> Result<(), String> {
@@ -169,7 +172,7 @@ fn run_osascript(lines: &[&str], args: &[&str]) -> Result<(), String> {
             }
             None if Instant::now() > deadline => {
                 let _ = child.kill();
-                return Err("Messages did not answer in time (a permission prompt may be open)".into());
+                return Err(NO_ANSWER.into());
             }
             None => std::thread::sleep(Duration::from_millis(100)),
         }
@@ -336,6 +339,8 @@ pub fn send_approved(db: &DbHandle, owner: &str, approval_id: &str, send: &dyn F
     };
     let res = match &out {
         Ok(()) => json!({ "state": "sent" }),
+        // -1712 is AppleScript's own "AppleEvent timed out".
+        Err(e) if e == NO_ANSWER || e.contains("-1712") => json!({ "state": "unconfirmed", "error": e }),
         Err(e) => json!({ "state": "error", "error": e }),
     };
     audit(&conn, owner, "send", Some(approval_id), Some(to), res.clone());
@@ -605,6 +610,7 @@ mod tests {
             .method(method)
             .uri(uri)
             .header("content-type", "application/json")
+            .header(crate::subscription_routes::HUMAN_PROOF_HEADER, crate::subscription_routes::test_desktop_proof())
             .extension(user("user-a"))
             .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();
@@ -738,9 +744,10 @@ mod tests {
         let (_, v) = call(&app, "POST", "/messages-mac/send", Some(json!({ "to": "ann@example.com", "text": "Hello" }))).await;
         let aid2 = v["inboxId"].as_str().unwrap().trim_start_matches("approval:").to_string();
         let inbox = crate::inbox_needs::needs_router().with_state(st.clone());
-        let (s, r) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
-        assert_eq!(s, StatusCode::OK, "{r}");
-        assert_eq!(r["result"]["send"]["state"], "error", "tests never run osascript: {r}");
+        let hash = crate::inbox_needs::collect(&st.db.connect().unwrap(), "user-a", 60).unwrap().into_iter().find(|i| i["id"] == json!(format!("approval:{aid2}"))).unwrap()["contentHash"].clone();
+        let (s, r) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox", "contentHash": hash }))).await;
+        assert_eq!((s, r["code"].as_str(), r["waiting"].as_bool()), (StatusCode::BAD_GATEWAY, Some("SEND_FAILED"), Some(false)), "{r}");
+        assert_eq!((r["send"]["state"].as_str(), r["send"]["reason"].as_str()), (Some("not_sent"), Some("error")), "tests never run osascript: {r}");
         let (s, _) = call(&inbox, "POST", &format!("/inbox/approval:{aid2}/approve"), Some(json!({ "surface": "desktop_inbox" }))).await;
         assert_ne!(s, StatusCode::OK);
         let consumed: i64 = st.db.connect().unwrap().query_row("SELECT consumed FROM gateway_approvals WHERE id = ?1", params![aid2], |r| r.get(0)).unwrap();
@@ -806,6 +813,11 @@ mod tests {
         for surface in ["notification", "widget", "live_activity", "siri", "shortcut"] {
             let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(json!({ "surface": surface, "contentHash": it["contentHash"] }))).await;
             assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{surface}: {v}");
+        }
+        // Naming no surface, or no hash of what was shown, is not a review.
+        for body in [json!({ "contentHash": it["contentHash"] }), json!({ "surface": "desktop_inbox" })] {
+            let (s, v) = call(&inbox, "POST", &format!("/inbox/approval:{aid}/approve"), Some(body)).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::CONFLICT, Some("review_required")), "{v}");
         }
         let tx = crate::gateway_runner::transport(&st);
         let e = crate::gateway_runner::respond_approval(&st.db, tx.as_ref(), "user-a", &aid, "approve", ("user", "user-a"), &crate::authority::adapters::Gate::Person).await.unwrap_err();

@@ -12,6 +12,7 @@ use super::{approvals, consents, effects, errors, iphone, phone, plan, refs, rep
 use crate::agent_session_routes::{self as sessions, TurnEnd};
 use crate::connector_routes as connectors;
 use crate::db::DbHandle;
+use crate::mail_connector_bridge as mail;
 use crate::mcp_apps::{allow_private_hosts, load_user_connectors, Connector};
 use crate::mcp_user_proxy as proxy;
 use crate::open_connector_proxy as sidecar;
@@ -899,12 +900,18 @@ pub(super) async fn curated_call(
     id: &str,
     body: Value,
 ) -> std::result::Result<(u16, Value), String> {
+    // Only a curated app: any other goes through the service, where mail has a gate of its own.
+    if !connectors::is_curated(id) {
+        return Err("This app isn't available any more.".into());
+    }
     let mut headers = HeaderMap::new();
     let user = HeaderValue::from_str(owner).map_err(|e| e.to_string())?;
     headers.insert("x-allternit-user-id", user);
     let body: connectors::ExecuteBody = serde_json::from_value(body).map_err(|e| e.to_string())?;
     let response = connectors::execute_connector(
         State(state.clone()),
+        None,
+        None,
         headers,
         UrlPath(id.to_string()),
         Json(body),
@@ -974,12 +981,22 @@ impl RealDriver {
                 format!("There is no {tool} in this app."),
             )
         })?;
-        let account = connectors::sidecar_alias(&self.state.db, owner, id, None, None)
-            .await
-            .map_err(|_| ("account_not_found".to_string(), String::new()))?;
+        let input = Value::Object(args.clone());
+        let account = match mail::service(id) {
+            Some(service) => {
+                let bare = action.rsplit('.').next().unwrap_or_default();
+                mail::task_access(&self.state.db, owner, service, bare, &input, None, true)
+                    .await
+                    .map_err(|e| (e.code.to_string(), e.message))?
+                    .0
+            }
+            None => connectors::sidecar_alias(&self.state.db, owner, id, None, None)
+                .await
+                .map_err(|_| ("account_not_found".to_string(), String::new()))?,
+        };
         let body = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "read_action", "arguments": { "actionId": action, "input": args } },
+            "params": { "name": "read_action", "arguments": { "actionId": action, "input": input } },
         });
         let mut answer = sidecar::proxy_mcp(&account, body).await.map_err(down)?;
         if let Some(message) = answer["error"]["message"].as_str() {

@@ -46,8 +46,7 @@ export function credentialWaitingMessage(approvalId: string, name?: string, doma
   const login = name && domain ? `${name} login on ${domain}` : "login"
   return [
     `Filling the ${login} needs a person's approval (approval id ${approvalId}) and this run has no one to ask.`,
-    "Nothing was filled. Approve or deny it from the Allternit app (the needs-you card for this run) or with POST /api/aci/handoff/" +
-      `${approvalId}/approve, then run again. gizzi never approves a credential on its own.`,
+    "Nothing was filled. Run it again while you can answer, and approve the login in the signed-in Allternit app. gizzi never approves a login on its own.",
   ].join(" ")
 }
 
@@ -99,6 +98,36 @@ export async function credentialAsk(
     if (err instanceof PermissionNext.RejectedError) await executor.deny?.(approvalId, ctx.abort).catch(() => false)
     throw err
   }
+}
+
+/** A little longer than the server keeps an unanswered login approval (5 minutes). */
+const LOGIN_WAIT_MS = 6 * 60_000
+
+/**
+ * The server lets only the signed-in person approve a login, and this runtime
+ * can't prove it is them. A yes given in the app has already approved it; a yes
+ * typed in a terminal has not, so say where to approve and wait for it.
+ * True once it is approved; false when it was denied, ran out, or can't be read.
+ */
+export async function loginApprovedInApp(
+  cred: { name: string; domain: string },
+  approvalId: string,
+  ctx: Pick<AskCtx, "abort"> & Partial<Pick<Tool.Context, "metadata">>,
+  executor: ExecutorClient,
+  pollMs = 2_000,
+): Promise<boolean> {
+  if (!executor.approvalStatus) return false
+  const until = Date.now() + LOGIN_WAIT_MS
+  let told = false
+  while (!ctx.abort.aborted && Date.now() < until) {
+    const status = await executor.approvalStatus(approvalId, ctx.abort).catch(() => undefined)
+    if (status === "approved") return true
+    if (status !== undefined && status !== "pending") return false
+    if (!told) ctx.metadata?.({ title: `Approve the ${cred.name} login on ${cred.domain} in the Allternit app to continue` })
+    told = true
+    await new Promise((r) => setTimeout(r, pollMs))
+  }
+  return false
 }
 
 /** The most item labels written into a grouped prompt's text; the rest are counted. */

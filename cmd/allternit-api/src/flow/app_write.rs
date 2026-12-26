@@ -14,6 +14,7 @@ use super::phone::Sent;
 use super::store::Result;
 use crate::connector_routes as connectors;
 use crate::db::DbHandle;
+use crate::mail_connector_bridge as mail;
 use crate::mcp_apps::{allow_private_hosts, Connector};
 use crate::mcp_user_proxy as proxy;
 use crate::open_connector_proxy as sidecar;
@@ -123,10 +124,27 @@ fn blocked(
 pub async fn allowed(state: &Arc<AppState>, owner: &str, action: &Value) -> Result<()> {
     let (id, tool) = names(action);
     let app = find_app(state, owner, id).await;
-    match blocked(&state.db, owner, &ids(id, &app), tool, &action["args"])? {
+    let mut why =
+        blocked(&state.db, owner, &ids(id, &app), tool, &action["args"])?.map(String::from);
+    let gated = mail::service(id).filter(|_| why.is_none() && matches!(app, App::Service));
+    if let Some(service) = gated {
+        let bare = tool.rsplit('.').next().unwrap_or_default();
+        let account = action["account"]["id"].as_str();
+        let access = mail::task_access(
+            &state.db,
+            owner,
+            service,
+            bare,
+            &action["args"],
+            account,
+            false,
+        );
+        why = access.await.err().map(|e| e.message);
+    }
+    match why {
         None => Ok(()),
-        Some(why) => Err(FlowError {
-            message: why.into(),
+        Some(message) => Err(FlowError {
+            message,
             ..FlowError::new("step_failed")
         }),
     }
@@ -254,10 +272,28 @@ async fn by_service(
     else {
         return failed(format!("There is no {tool} in this app."));
     };
-    let Ok(account) = connectors::sidecar_alias(&state.db, owner, id, account, None).await else {
-        return not_started(SIGN_IN);
+    let answer = if let Some(service) = mail::service(id) {
+        let bare = name.rsplit('.').next().unwrap_or_default();
+        let access = mail::task_access(&state.db, owner, service, bare, &args, account, false);
+        let (alias, wait) = match access.await {
+            Ok(access) => access,
+            Err(e) if e.status.is_server_error() => return not_started(UNREACHED),
+            Err(e) if e.code == "account_not_found" => return not_started(SIGN_IN),
+            Err(e) => return failed(e.message),
+        };
+        let answer = sidecar::execute_within(&name, &alias, args, wait).await;
+        // Mail can go out although the answer is an error: only a clear no counts as one.
+        if mail::Ended::of(&answer) == mail::Ended::Unclear {
+            return Sent::Unknown;
+        }
+        answer
+    } else {
+        let Ok(alias) = connectors::sidecar_alias(&state.db, owner, id, account, None).await else {
+            return not_started(SIGN_IN);
+        };
+        sidecar::execute(&name, &alias, args).await
     };
-    match sidecar::execute(&name, &account, args).await {
+    match answer {
         Ok(answer) if answer["success"] == json!(false) => {
             let why = answer["message"].as_str().unwrap_or_default();
             failed(format!("The app said no: {why}"))

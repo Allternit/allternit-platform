@@ -410,8 +410,9 @@ value at run-provision time and injects it into the sandbox environment
   response, or written to logs, receipts, or run-event buffers.
 - **TOTP seeds** are the exception to env injection (a seed in `env` would be
   bulk-exfiltratable by any command the model runs): the agent completes 2FA
-  by calling `GET /api/aci/credentials/:name/totp`, which returns a fresh
-  RFC 6238 code while the seed stays sealed.
+  with `use_credential`, which types a fresh RFC 6238 code while the seed
+  stays sealed. `GET /api/aci/credentials/:name/totp` returns a code only to
+  the signed-in person.
 
 ### Cost observability
 

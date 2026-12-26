@@ -322,6 +322,16 @@ Usage reporting can request a handoff when the current context reaches 70 percen
 
 Subagents delegate a portion of a thread's work and appear in its subagent tree/feed. Inspect their activity and results alongside the parent thread. A subagent is distinct from a reusable bot and does not automatically become a project team member.
 
+## Who gave the order
+
+Every thread records who asked for the work: you, one of your bots, or nobody it can name. Allternit works this out from the sign-in behind the request, once, when the thread starts. A bot can't put your name on work it started itself, and nothing can change the record later.
+
+- **You.** You started it from a signed-in app, or a routine or trigger you own started it.
+- **A bot.** The bot that handed the work on, even when you started that bot.
+- **Not recorded.** Threads from before this was added, imported chats, calls and messages from outside, and requests from an API key or the command line.
+
+For developers: `orderedBy` on `GET /api/v1/threads` and `GET /api/v1/threads/{id}` is `{ kind: "person" | "bot" | "unknown", id, name, via }`. It is separate from `createdBy`, which the caller chooses and which proves nothing. The server code is `cmd/allternit-api/src/order_source.rs`; the contract is `docs/contracts/CONTRACT-job-facts.md`.
+
 ## Runtime API
 
 These authenticated routes belong to the private Allternit API data plane, normally on port 8013. Do not assume they are public Cloud API endpoints; see [API overview](/api/overview).

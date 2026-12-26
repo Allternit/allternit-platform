@@ -256,7 +256,9 @@ The server checks the [Vault rule](/security/vault#which-bot-can-use-what) of ev
 
 The bot is told the names of its keys and the state of each one, never a value. When a `bash` command reads a key the turn does not have (`$KEY`, `printenv KEY`, `process.env.KEY`, `os.environ["KEY"]`), the whole command does not run, because half of it could run with an empty key. The bot gets a plain answer that says whether the owner was asked. A script that reads the key by itself is not noticed, so the bot is told to name the key in the command.
 
-A yes is used up by the turn that receives the key, even when that turn never reads it. The server can't tell in advance.
+A yes is used up by the turn that receives the key, even when that turn never reads it. The server can't tell in advance. A chat message that fails before the turn starts, for example because no model is set or the agent runtime can't be reached, does not use it up.
+
+Only the owner's own session can approve a key. `POST /gateway/approvals/:id/respond` and `POST /inbox/:id/approve` answer `403 PERSON_REQUIRED` without the person's proof (`X-Allternit-Human-Proof`), and the approval stays open. Denying needs no proof.
 
 A tightened or expired rule stops the next turn. **A key a bot already received can't be taken back within that session.** A command may have kept a copy in a file or sent it somewhere. If that worries you, make a new key at the service that issued it.
 
@@ -506,7 +508,7 @@ POST /api/v1/agent-email/send
 | `text` | string | One of text/html | Plain-text body. |
 | `html` | string | One of text/html | HTML body. |
 
-The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A person approves or rejects it in [Needs you](/api/inbox#review-before-a-send), or via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true, "surface": "web_inbox", "contentHash": "<from the inbox item>" }`. An approve without a full review surface and the matching hash answers `409` and sends nothing; `{ "thread", "approve": false }` always rejects. Approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads.
+The message is **not sent immediately**. It is recorded as `pending_approval` and a review is requested on a Factory mail thread (`mail:email-out-<id>`). A person approves or rejects it in [Needs you](/api/inbox#review-before-a-send), or via `POST /api/factory/mail/decide` with `{ "thread": "<thread_id>", "approve": true, "surface": "web_inbox", "contentHash": "<from the inbox item>" }`. An approve needs the signed-in person's proof (`403 PERSON_REQUIRED` without it), a full review surface and the matching hash (`409` without them), and sends nothing otherwise; `{ "thread", "approve": false }` always rejects. Approving triggers the actual send and writes a receipt with the provider message id. The decide response includes an `email` object for email threads. It is `200` only when the email was sent or rejected: `502 SEND_FAILED` or `SEND_UNCONFIRMED` when it was not or may not have been, `409 ALREADY_DECIDED` when someone answered first.
 
 ```json
 {

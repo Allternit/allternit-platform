@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -34,6 +34,8 @@ use crate::auth::AuthUser;
 use crate::channel_gateway::*;
 use crate::channel_transports::{accounts, build_transport, pick, Account, HttpSend, ReqwestSend, PROVIDERS};
 use crate::db::DbHandle;
+use crate::enterprise_auth::CredentialContext;
+use crate::order_source;
 use crate::thread_routes::ThreadRuntime;
 use crate::AppState;
 
@@ -844,17 +846,19 @@ pub fn mail_threads(db: &DbHandle, owner: &str, bot: &str, folder: &str) -> Resu
         "needs_ok" | "sent" => {
             let status = if folder == "needs_ok" { "pending_approval" } else { "sent" };
             let mut q = conn
-                .prepare("SELECT thread_id, to_address, subject, snippet, created_at FROM agent_email_outbound WHERE agent_id = ?1 AND user_id = ?2 AND status = ?3 ORDER BY created_at DESC, rowid DESC LIMIT 500")
+                .prepare("SELECT thread_id, to_address, subject, snippet, created_at, id FROM agent_email_outbound WHERE agent_id = ?1 AND user_id = ?2 AND status = ?3 ORDER BY created_at DESC, rowid DESC LIMIT 500")
                 .map_err(internal)?;
-            let rows: Vec<(String, String, Option<String>, Option<String>, String)> = q
-                .query_map(params![bot, owner, status], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, Option<String>>(4)?.unwrap_or_default())))
+            let rows: Vec<(String, String, Option<String>, Option<String>, String, String)> = q
+                .query_map(params![bot, owner, status], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, Option<String>>(4)?.unwrap_or_default(), r.get(5)?)))
                 .map_err(internal)?
                 .filter_map(Result::ok)
                 .collect();
-            for (thread, to, subject, preview, at) in rows {
+            for (thread, to, subject, preview, at, outbound) in rows {
                 let mut t = json!({ "id": thread, "subject": subject.unwrap_or_else(|| "(no subject)".into()), "from": own_address, "to": to, "preview": preview.unwrap_or_default(), "at": rfc3339(&at), "unread": folder == "needs_ok" });
                 if folder == "needs_ok" {
                     t["needsApproval"] = json!(true);
+                    // The Needs you item that carries the whole message (`review`) and its hash.
+                    t["inboxId"] = json!(format!("email:{outbound}"));
                 }
                 threads.push(t);
             }
@@ -891,8 +895,16 @@ async fn start_in_production(state: &Arc<AppState>, owner: &str, provider: &str,
     start_conversation(&deps, owner, provider, body).await
 }
 
-async fn start_h(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Path(provider): Path<String>, Json(body): Json<StartBody>) -> Response {
-    match start_in_production(&state, &user.user_id, &provider, body).await {
+async fn start_h(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
+    Path(provider): Path<String>,
+    Json(body): Json<StartBody>,
+) -> Response {
+    let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), Some("chat")).await;
+    match order_source::scope(order, start_in_production(&state, &user.user_id, &provider, body)).await {
         Ok((status, v)) => (status, Json(v)).into_response(),
         Err(e) => e.into_response(),
     }
@@ -908,7 +920,8 @@ impl crate::mcp_vendor_bots::ChannelStarter for VendorStarter {
     async fn start(&self, owner: &str, bot_id: &str, provider: &str, target: &Value, text: &str) -> Result<Value, String> {
         let target: Target = serde_json::from_value(target.clone()).map_err(|_| "The target should look like { kind, id } (or username, phone, email).".to_string())?;
         let body = StartBody { bot_id: bot_id.to_string(), target, text: text.to_string(), attachments: None, subject: None };
-        vendor_result(start_in_production(&self.0, owner, provider, body).await)
+        let order = order_source::bot(&self.0.db, owner, bot_id, Some("outside_app"));
+        vendor_result(order_source::scope(order, start_in_production(&self.0, owner, provider, body)).await)
     }
 }
 

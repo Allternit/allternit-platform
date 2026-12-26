@@ -24,13 +24,14 @@
 //!
 //! `type = "totp_secret"` credentials are never injected into the sandbox
 //! environment (a seed in `env` would be bulk-exfiltratable by any command
-//! the model runs). Instead the agent completes 2FA steps by calling
-//! `GET /api/aci/credentials/:name/totp`, which returns a fresh RFC 6238
-//! code generated from the seed while it stays sealed at rest.
+//! the model runs). Instead the agent completes 2FA steps with
+//! `use_credential`, which types a fresh RFC 6238 code generated from the
+//! seed and follows the login's Vault rule. The signed-in person can read a
+//! code from `GET /api/aci/credentials/:name/totp`; nobody else can.
 
 use axum::{
-    extract::{Extension, Path},
-    http::StatusCode,
+    extract::{Extension, Path, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
@@ -40,7 +41,7 @@ use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::auth::AuthUser;
 
@@ -103,8 +104,21 @@ pub struct CredentialRecord {
     /// The owner's own note in the Vault. Not a secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// When `bind` last moved to another website. Vault rules set before it no longer count, so
+    /// moving a login away and back brings no old rule back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind_changed_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl CredentialRecord {
+    fn set_bind(&mut self, bind: Option<String>) {
+        if normalize_credential_domain(self.bind.as_deref()) != normalize_credential_domain(bind.as_deref()) {
+            self.bind_changed_at = Some(chrono::Utc::now().to_rfc3339());
+        }
+        self.bind = bind;
+    }
 }
 
 /// What the API returns for a credential — metadata only, never the value.
@@ -120,6 +134,9 @@ pub struct CredentialMetadata {
     pub username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// [`CredentialRecord::bind_changed_at`], for the Vault rules only.
+    #[serde(skip)]
+    pub bind_changed_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -132,6 +149,7 @@ impl From<&CredentialRecord> for CredentialMetadata {
             bind: record.bind.clone(),
             username: record.username.clone(),
             hint: record.hint.clone(),
+            bind_changed_at: record.bind_changed_at.clone(),
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
         }
@@ -346,6 +364,7 @@ impl CredentialStore {
             bind: bind.map(str::to_string),
             username: None,
             hint: None,
+            bind_changed_at: None,
             created_at: now.clone(),
             updated_at: now,
         };
@@ -383,7 +402,7 @@ impl CredentialStore {
         record.credential_type = credential_type;
         record.sealed_value = sealed;
         if bind.is_some() {
-            record.bind = bind.map(str::to_string);
+            record.set_bind(bind.map(str::to_string));
         }
         record.updated_at = chrono::Utc::now().to_rfc3339();
         let metadata = CredentialMetadata::from(&*record);
@@ -417,7 +436,7 @@ impl CredentialStore {
             record.hint = cleaned(v);
         }
         if let Some(v) = bind {
-            record.bind = cleaned(v);
+            record.set_bind(cleaned(v));
         }
         record.updated_at = chrono::Utc::now().to_rfc3339();
         self.persist_locked(&records);
@@ -882,10 +901,27 @@ async fn delete_credential(
 /// Fresh TOTP code for a `totp_secret` credential. The seed never leaves the
 /// vault; only the derived 6-digit code is returned, with its remaining
 /// validity window so callers know when to refresh.
-async fn get_credential_totp(
+///
+/// Only the signed-in person gets a code here. This route knows neither the
+/// bot nor the page, so it can't check a Vault rule for anyone else: a bot
+/// fills a code with `use_credential`, which follows the login's rule.
+pub(crate) async fn get_credential_totp(
+    State(state): State<Arc<crate::AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Response {
+    if !crate::allternit_vault::vault_items::acted_by_person(&state, &headers, credential.is_some(), &user.user_id).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "person_required",
+                "message": "Only the signed-in person can read a login code. A bot fills it with use_credential, which asks first unless the login's Vault rule allows it.",
+            })),
+        )
+            .into_response();
+    }
     let Some(metadata) = CREDENTIALS.get_metadata(&user.user_id, &name) else {
         return (
             StatusCode::NOT_FOUND,
@@ -929,6 +965,7 @@ async fn get_credential_totp(
 /// Credential routes, nested under `/aci` by `aci_routes::aci_router`.
 /// State-agnostic handlers (only the `AuthUser` extension is read), so the
 /// same route table serves production (`Arc<AppState>`) and unit tests (`()`).
+/// `/credentials/:name/totp` needs the app state, so `aci_router` adds it.
 pub fn credential_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/credentials", post(create_credential).get(list_credentials))
@@ -936,7 +973,6 @@ pub fn credential_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/credentials/:name",
             get(get_credential).put(update_credential).delete(delete_credential),
         )
-        .route("/credentials/:name/totp", get(get_credential_totp))
 }
 
 #[cfg(test)]
@@ -1161,18 +1197,39 @@ mod tests {
     #[tokio::test]
     async fn totp_endpoint_serves_fresh_codes_only_for_totp_secrets() {
         ensure_test_key();
-        let app = app();
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(dir.path()).await;
+        let app = credential_routes().route("/credentials/:name/totp", get(get_credential_totp)).with_state(state);
         let user = test_user(&format!("user-totp-{}", uuid::Uuid::new_v4()));
+        let proof = crate::subscription_routes::test_desktop_proof();
         // RFC 6238 test seed (ASCII "12345678901234567890", base32).
         let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
         create_cred(&app, &user, "totp", "totp_secret", seed).await;
         create_cred(&app, &user, "plain", "token", "not-a-totp").await;
+
+        // A caller with the account's token but no person behind it gets no code.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/credentials/totp/totp")
+                    .extension(user.clone())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let body = body_json(resp.into_body()).await;
+        assert_eq!(body["error"], "person_required");
+        assert!(body.get("code").is_none());
 
         let resp = app
             .clone()
             .oneshot(
                 Request::builder()
                     .uri("/credentials/totp/totp")
+                    .header("x-allternit-human-proof", &proof)
                     .extension(user.clone())
                     .body(Body::empty())
                     .unwrap(),
@@ -1194,6 +1251,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/credentials/plain/totp")
+                    .header("x-allternit-human-proof", &proof)
                     .extension(user.clone())
                     .body(Body::empty())
                     .unwrap(),
@@ -1208,6 +1266,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/credentials/missing/totp")
+                    .header("x-allternit-human-proof", &proof)
                     .extension(user.clone())
                     .body(Body::empty())
                     .unwrap(),

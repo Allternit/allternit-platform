@@ -107,12 +107,16 @@ Delivery { id, to: string, via: 'session'|'pane'|'pane_queue'|'vendor_ticket'|'c
 - `POST /api/factory/runs` body `{ template: string, intent?: string, params?: Record<string,string>, campaignId?: string, projectId?: string, team?: string, preset?: string, dryRun?: boolean }` → `{ dagId: string, campaignId: string, nodes: NodeCard[] }`. `dryRun` → `{ dryRun: true, plan: { template, campaignId, nodes: {nodeId, stepId, title, executor}[], records: string[] } }`. `intent` is the person's words. It becomes the campaign's and root node's `## Intent`, and fills the template param named `intent` if there is one. Give `campaignId` or `projectId`: with `projectId`, the engine uses that project's campaign and creates one if there isn't one (Project = Campaign): id `project-<projectId>`, objective = `intent` (else `Project <projectId>`), owner = the caller, executor = the project's worker bot (`bot:project-worker-<projectId>`). A dry run creates nothing. `team` names the team (team.yaml) whose bots fill the template's `role:` steps, with `preset` applied. When the template assigns steps by role and no team is given, the workspace's only team is used. With no team, or several, the run is refused as `usage`, and the fact names the teams to pick from. Dry-run nodes show each step's resolved executor.
 - `GET /api/factory/dags/:dagId` → `Flow`
 
+`orderedBy` is who gave the order. allternit-api's proxy works it out from the caller's credential and sends it to the engine in `x-allternit-ordered-by`; the engine writes it once, in the `DagCreated` event. A value in the body, or a header a client sent to allternit-api, is ignored. A job from before this field, or one started straight on the engine's port, is `{ kind: 'unknown', id: null, name: null, via: null }`; a plan made with the CLI is `unknown` with `via: 'terminal'`. Show "Not recorded". Contract: `docs/contracts/CONTRACT-job-facts.md`.
+
+`GET /api/factory/job-facts?dagId=` (the pull requests per job) is allternit-api's own route, not the engine's.
+
 ```
 Template { id, name, description, params: {name, description?, default?}[],
   steps: { id, title, executor: string|null /* 'bot:<slug>' | 'role:<role>' | 'ao:<harness>' */, blockedBy: string[],
            onFail: string|null, waitGate: { kind: string, evidence?: string } | null, retry: 'safe'|null }[],
   maxRounds: number|null, closure: { success?: string, degraded?: string, failed?: string } | null }
-Flow { dagId, title, nodes: NodeCard[], edges: { from: string, to: string, type: 'blocked_by'|'on_fail' }[] }
+Flow { dagId, title, orderedBy: OrderedBy, nodes: NodeCard[], edges: { from: string, to: string, type: 'blocked_by'|'on_fail' }[] }
 ```
 
 ### Workspace
@@ -126,7 +130,10 @@ Flow { dagId, title, nodes: NodeCard[], edges: { from: string, to: string, type:
 NodeCard { dagId, nodeId, title, status: 'new'|'ready'|'working'|'checking'|'needs_you'|'done'|'failed'|'blocked',
            assignee: string|null /* address */, bindingType: 'hosted'|'terminal'|'vendor'|null,
            proof: { proven: number, total: number }, blockedBy: string[], needsYou: boolean, depth: number,
-           gate: { kind: string } | null /* set when the node waits on a person */ }
+           gate: { kind: string } | null /* set when the node waits on a person */,
+           orderedBy: OrderedBy }
+OrderedBy { kind: 'person'|'bot'|'unknown', id: string|null, name: string|null,
+            via: 'chat'|'routine'|'mention'|'coordinator'|'phone'|'outside_app'|'terminal'|null }
 Board { campaign: { id, title, intent }, summary: { now: NodeCard[], next: NodeCard[], proven: {k: number, n: number}, needsYou: NodeCard[] },
         waves: { depth: number, nodes: NodeCard[] }[] }
 NodePage { card: NodeCard,

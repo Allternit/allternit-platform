@@ -114,6 +114,8 @@ export interface ExecutorClient {
   schema(computerId: string, toolset: "computer" | "browser", signal?: AbortSignal): Promise<ToolsetSchema | undefined>
   /** `scope: "run"` = allow this credential name + domain for this run only. */
   approve(approvalId: string, signal?: AbortSignal, scope?: "run"): Promise<boolean>
+  /** GET /aci/approvals/:id: `pending`, `approved`, `denied`, `expired` or `consumed`; undefined when it can't be read. */
+  approvalStatus?(approvalId: string, signal?: AbortSignal): Promise<string | undefined>
   // The calls below are optional so a scripted fake can leave them out; the
   // needs-you watcher (needs-you.ts) does nothing without `events`.
   /**
@@ -188,6 +190,11 @@ export const httpExecutor: ExecutorClient = {
   async approve(approvalId, signal, scope) {
     const res = await platformFetch("POST", `/api/aci/handoff/${enc(approvalId)}/approve`, scope ? { scope } : {}, { signal, timeoutMs: 10_000 })
     return res.ok
+  },
+  async approvalStatus(approvalId, signal) {
+    const res = await platformFetch("GET", `/api/aci/approvals/${enc(approvalId)}`, undefined, { signal, timeoutMs: 10_000 })
+    if (!res.ok) return undefined
+    return ((await res.json().catch(() => ({}))) as { status?: string }).status
   },
   async preflight(computerId, body, signal) {
     const res = await platformFetch("POST", `/api/v1/computers/${enc(computerId)}/toolset/preflight`, body, { signal, timeoutMs: 30_000 })

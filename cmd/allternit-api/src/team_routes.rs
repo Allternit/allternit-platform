@@ -190,6 +190,9 @@ fn cowork_asks(conn: &Connection, scope: &[String]) -> rusqlite::Result<Vec<AskR
             .or_else(|| tool.clone().map(|t| format!("Use {t}")))
             .unwrap_or_else(|| "Approval needed".to_string());
         let summary = str_field(&body, &["summary", "description", "message"]).unwrap_or("").to_string();
+        // This feed never holds a mail's contents, so it can't be approved from here (`routed-asks.ts`
+        // sends the person to the review instead).
+        let contents_hidden = source == crate::mail_connector_bridge::ASK_SOURCE;
         out.push(AskRec {
             ask: json!({
                 "id": format!("cowork:{id}"),
@@ -203,6 +206,7 @@ fn cowork_asks(conn: &Connection, scope: &[String]) -> rusqlite::Result<Vec<AskR
                 "tool": tool,
                 "risk": if source == "gizzi-permission" { "normal" } else { "normal" },
                 "state": "pending",
+                "contentsHidden": contents_hidden,
                 "created_at": created_at,
                 "expires_at": Value::Null,
                 "job_id": job_id,
