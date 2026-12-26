@@ -91,6 +91,7 @@ struct AutomationFlowSheet: View {
     @State private var path: [FlowRoute]
     /// The task while the list is read again without it.
     @State private var last: AutomationEntry?
+    @State private var editing: FlowDefinition?
 
     init(store: AutomationItemsStore, pick: AutomationFlowPick, entry: AutomationEntry?, computer: String?) {
         self.store = store
@@ -109,6 +110,9 @@ struct AutomationFlowSheet: View {
             }
             .background(Color("BgPrimary"))
             .toolbar {
+                if let flow = (entry ?? last)?.refId, let definition = store.definitions[flow] {
+                    ToolbarItem(placement: .topBarLeading) { Button("Edit") { editing = definition } }
+                }
                 ToolbarItem(placement: .topBarTrailing) { RoundIcon(name: "xmark", label: "Close") { dismiss() } }
             }
             .navigationDestination(for: FlowRoute.self) { route in
@@ -132,6 +136,10 @@ struct AutomationFlowSheet: View {
                 }
             }
         }
+        .sheet(item: $editing, onDismiss: {
+            // Deleted in the editor: there is nothing left to show here.
+            if let flow = last?.refId, store.phase == .ready, store.definitions[flow] == nil { dismiss() }
+        }) { AutomationEditSheet(store: store, definition: $0) }
         .presentationDragIndicator(.visible)
         .presentationBackground(Color("BgPrimary"))
         .onChange(of: entry) { _, next in if let next { last = next } }
