@@ -4426,6 +4426,15 @@ handleGuarded('apps:open', (_event, slug: string, options?: { handoff?: string |
   openInstalledApp(slug, options?.handoff ?? null, options?.url ?? null),
 );
 
+// The renderer supplies only a slug. Resolve the path from this device's local registry.
+handleGuarded('apps:reveal', async (_event, slug: string) => {
+  if (!appsInstallEnabled() || !isValidAppSlug(slug)) return { ok: false };
+  const local = await appLaunchers.get(slug);
+  if (!local) return { ok: false };
+  shell.showItemInFolder(local.launcherPath);
+  return { ok: true };
+});
+
 handleGuarded('apps:status', async (_event, slug: string) => {
   const enabled = appsInstallEnabled();
   const installed = enabled ? await appLaunchers.get(slug) : null;

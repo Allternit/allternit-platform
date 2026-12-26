@@ -58,6 +58,19 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     var id: String { "\(kind):\(slug)" }
     var appTier: AppsTier { AppsTier.from(tier) }
 
+    var setupAddress: URL? {
+        guard kind == "artifact",
+              slug.range(of: "^[a-z][a-z0-9]{0,15}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://ai.allternit.com/app/\(slug)?settings=1&setup=1")
+    }
+
+    var artwork: Data? {
+        let prefix = "data:image/png;base64,"
+        guard kind == "artifact", let raw = icon, raw.hasPrefix(prefix), raw.utf8.count < 100_100
+        else { return nil }
+        return Data(base64Encoded: String(raw.dropFirst(prefix.count)))
+    }
+
     private enum CodingKeys: String, CodingKey { case kind, provenance, tier, installed, pinned, link, slug, icon, name, ref
         case navigationPinned = "navigation_pinned"
     }

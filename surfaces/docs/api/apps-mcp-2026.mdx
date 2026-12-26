@@ -26,6 +26,10 @@ An artifact app is an `artifacts` record with these additive columns.
 
 Vendor apps (an MCP App from a connected server) are rows in `vendor_apps`: owner, connector id, server URL, `ui://` resource, name, icon, tool allow-list and a tier of `browser` or `app` only. We cannot vouch for vendor code, so a vendor app is never `full`. Installs are rows in `app_installs` (kind `artifact` or `vendor`, app ref, pinned version, `granted_tier`, `granted_capabilities`, `pinned`), unique per user, kind and ref.
 
+### Browser installation
+
+The signed-in app page supplies its name and optional PNG to the controlling workspace service worker for `/app/<slug>/install.webmanifest`. The worker checks the requesting window path and returns a no-store manifest with the clean app path as its ID and start URL. A missing client or timeout returns 404. Browser installation support varies. Keep the account installation and grant checks independent of browser installation. Public app origins have a separate manifest and touch icon.
+
 ### Tiers
 
 | Tier | Allows | Limits |
@@ -213,6 +217,14 @@ For a signed-in workspace launch at `/app/<slug>`, resolve the app metadata and 
 The workspace and mobile frame policies must allow the exact configured `VITE_MCP_SANDBOX_ORIGIN` in `frame-src`. The proxy validates the parent origin and loads the app with an opaque origin. Keep the inner network restrictions intact. Use forms without an action and handle the local submit event in JavaScript. The sandbox does not grant native form submission. Use the personal app storage bridge for saved records. Request execution services only for operations that need them.
 
 To follow the owner's published version, install with `pinned: false` and pin the navigation shortcut separately at `POST /api/v1/apps/artifact/{ref}/navigation` with `{"pinned":true}`. A version lock and a navigation pin are independent.
+
+## Account app setup
+
+Use `GET /api/v2/artifacts/{id}/app` before editing. An owner can update just the app identity with `PUT /api/v2/artifacts/{id}/app/identity`. Send `expected_name`, `expected_icon` (string or null) and `expected_version` from the current name, icon and pinned version together with the new `name` and `icon`. Use null to clear artwork. A stale edit returns 409. Re-read before retrying. The operation leaves the slug, grants, capability snapshot, published version and automatic publishing setting untouched.
+
+Both the creation and identity endpoints accept a short icon word or a square PNG data URL. The server limits the base64 payload to 100,000 characters and dimensions to 128 by 128, decodes it and re-encodes the pixels. The artifact icon field retains its original constraints.
+
+For artifacts, `GET /api/v1/apps` returns `published_version` and nullable `locked_version`. Check `needs_consent` and `install` even on HTTP 200 before creating a device launcher. A launcher retry must leave the account grant alone. The signed-in path `/app/{slug}?settings=1&setup=1` chooses the owner or viewer settings section based on the server workspace response.
 
 ## Hosted release lifecycle
 

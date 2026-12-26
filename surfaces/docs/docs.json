@@ -151,6 +151,7 @@
               "guides/guard",
               "guides/pinned-artifacts",
               "guides/artifact-apps",
+              "guides/app-setup",
               "guides/app-workspaces",
               "guides/private-app-context",
               "guides/make-it-an-app",

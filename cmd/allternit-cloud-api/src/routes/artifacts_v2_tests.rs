@@ -1068,3 +1068,32 @@ async fn app_widgets_isolate_accounts_and_device_retries() {
     assert_eq!(call(&router,"DELETE",&format!("{path}/tokens"),&owner,None).await.0,StatusCode::OK);
     assert_eq!(send(&router,tap("revoked")).await.0,StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn app_identity_edits_keep_the_installed_release_and_reject_stale_clients() {
+    let (router, _) = setup().await;
+    let owner = who("identity_owner", None, None);
+    let other = who("identity_other", None, None);
+    let id = create(&router, &owner, "page", "Initial").await;
+    let path = format!("/api/v2/artifacts/{id}/app");
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgF1P4DwABogE9RfhUCgAAAABJRU5ErkJggg==";
+    let (code, made) = call(&router, "PUT", &path, &owner,
+        Some(json!({"name":"Initial","tier":"browser","icon":png}))).await;
+    assert_eq!(code, StatusCode::OK, "{made}");
+    call(&router, "POST", &format!("/api/v2/artifacts/{id}/versions"), &owner,
+        Some(json!({"base_version":1,"body":"unpublished"}))).await;
+    let edit = format!("{path}/identity");
+    let change = json!({"name":"New","icon":null,"expected_name":"Initial",
+        "expected_icon":made["app"]["icon"],"expected_version":1});
+    assert_eq!(call(&router,"PUT",&edit,&other,Some(change.clone())).await.0, StatusCode::NOT_FOUND);
+    let mut bad = change.clone();
+    bad["icon"] = json!("data:image/png;base64,notapng");
+    assert_eq!(call(&router,"PUT",&edit,&owner,Some(bad)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (code, updated) = call(&router,"PUT",&edit,&owner,Some(change.clone())).await;
+    assert_eq!(code, StatusCode::OK, "{updated}");
+    assert_eq!(updated["app"]["name"], "New");
+    for key in ["slug", "tier", "install_scope", "capability_snapshot", "pinned_version"] {
+        assert_eq!(updated["app"][key], made["app"][key]);
+    }
+    assert_eq!(call(&router,"PUT",&edit,&owner,Some(change)).await.0, StatusCode::CONFLICT);
+}

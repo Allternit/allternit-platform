@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -123,6 +123,24 @@ describe('createAppLaunchers on Linux (real temp home)', () => {
     expect(existsSync(file)).toBe(false);
     expect(existsSync(iconPath)).toBe(false);
     expect(await launchers.get('notes')).toBeNull();
+  });
+
+  it('keeps the original shortcut when another app requests its name', async () => {
+    home = mkdtempSync(join(tmpdir(), 'app-launchers-'));
+    const launchers = createAppLaunchers({
+      platform: 'win32', home, userData: join(home, 'u'), appData: join(home, 'a'), helperBinary: null,
+      execPath: '/x', execArgs: [], resizePng: () => null,
+      writeShortcut: (file, options) => { writeFileSync(file, options.appUserModelId); return true; },
+      registerLinuxScheme: async () => {},
+    });
+    const install = (slug: string) => launchers.install(
+      { slug, name: 'Notes', tier: 'browser' }, 'https://ai.allternit.com/app/' + slug,
+    );
+    const [first, second] = await Promise.all([install('first'), install('second')]);
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(false);
+    expect(readFileSync(join(launchers.paths.winStartMenu, 'Notes.lnk'), 'utf8')).toBe(appBundleId('first'));
+    expect(await launchers.get('second')).toBeNull();
   });
 
   it('refuses a bad slug before touching the disk', async () => {

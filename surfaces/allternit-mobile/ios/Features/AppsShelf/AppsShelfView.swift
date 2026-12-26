@@ -222,6 +222,12 @@ private struct AppsShelfRowView: View {
                 }
                 Spacer(minLength: 0)
                 if busy { ProgressView() }
+                if let url = row.setupAddress {
+                    Link(destination: url) {
+                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("App setup for " + row.name)
+                }
             }
             HStack(spacing: 8) {
                 if row.installed {
@@ -243,14 +249,21 @@ private struct AppsShelfRowView: View {
     }
 
     private var icon: some View {
-        let glyph = (row.icon?.isEmpty == false ? row.icon : nil) ?? String(row.name.prefix(1)).uppercased()
-        return Text(glyph.count <= 2 ? glyph : String(row.name.prefix(1)).uppercased())
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundColor(Color("TextPrimary"))
-            .frame(width: 40, height: 40)
-            .background(Color("BgPanel"))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
+        Group {
+            if let bytes = row.artwork, let image = UIImage(data: bytes) {
+                Image(uiImage: image).resizable()
+            } else {
+                let initial = String(row.name.prefix(1)).uppercased()
+                let glyph = row.icon ?? ""
+                Text(!glyph.isEmpty && glyph.utf8.count <= 8 && glyph.count <= 2 ? glyph : initial)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(Color("TextPrimary"))
+            }
+        }
+        .frame(width: 40, height: 40)
+        .background(Color("BgPanel"))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityHidden(true)
     }
 
     private func pill(_ title: String, filled: Bool, action: @escaping () -> Void) -> some View {

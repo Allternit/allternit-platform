@@ -1,5 +1,6 @@
 package com.allternit.feature.artifacts
 
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -146,7 +147,20 @@ fun ArtifactAppsRow(
                     ) {
                         val glyph = app.icon?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 2 } ?: app.name.take(1).uppercase()
                         Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(c.fillNeutral), contentAlignment = Alignment.Center) {
-                            Text(glyph, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            val artwork = remember(app.kind, app.icon) {
+                                app.icon?.takeIf { app.kind == "artifact" && it.length < 100100 && it.startsWith("data:image/png;base64,") }?.let {
+                                    runCatching {
+                                        val bytes = android.util.Base64.decode(it.substringAfter(','), android.util.Base64.DEFAULT)
+                                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                                        if (bounds.outMimeType == "image/png" && bounds.outWidth in 1..128 && bounds.outHeight == bounds.outWidth) {
+                                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        } else null
+                                    }.getOrNull()
+                                }
+                            }
+                            if (artwork != null) androidx.compose.foundation.Image(artwork, contentDescription = null, modifier = Modifier.size(32.dp))
+                            else Text(glyph, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Column(Modifier.weight(1f)) {
                             Text(app.name, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -327,6 +341,13 @@ private fun WorkspaceSettings(app: AppShelfRow, close: () -> Unit) {
                 } else {
                     Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
                     var options by remember(app.ref) { mutableStateOf(emptyList<Pair<String,String>>()) }
+                    if (app.slug.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
+                        val browser = androidx.compose.ui.platform.LocalUriHandler.current
+                        TextButton(onClick = {
+                            runCatching { browser.openUri("https://ai.allternit.com/app/${app.slug}?settings=1&setup=1") }
+                                .onFailure { widgetNotice = "Could not open app setup. Retry in your browser." }
+                        }) { Text(if (snapshot.bool("owner") == true) "App setup, widgets and publishing" else "Create or edit a widget") }
+                    }
                     Text("Choose a widget for 30 days. It replaces the current selection on this phone.")
                     TextButton(enabled = !saving, onClick = {
                         saving = true

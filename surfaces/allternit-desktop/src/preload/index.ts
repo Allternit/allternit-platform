@@ -1223,6 +1223,7 @@ const appsAPI = {
   /** Opens the app in its own window (its own Dock helper on macOS). handoff = one-time session token (D15). */
   open: (slug: string, options?: { handoff?: string | null; url?: string | null }): Promise<{ ok: boolean; mode?: 'helper' | 'window'; error?: string }> =>
     ipcRenderer.invoke('apps:open', slug, options),
+  reveal: (slug: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('apps:reveal', slug),
   status: (slug: string): Promise<{ enabled: boolean; installed: InstalledAppInfo | null }> => ipcRenderer.invoke('apps:status', slug),
 };
 

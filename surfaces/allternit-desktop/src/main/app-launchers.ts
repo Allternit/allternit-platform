@@ -297,12 +297,12 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
     } catch {
       return null;
     }
-    const marker = `<string>${appBundleId(slug)}</string>`;
+    const marker = `<key>CFBundleIdentifier</key><string>${appBundleId(slug)}</string>`;
     for (const entry of entries) {
       if (!entry.endsWith('.app') || entry.startsWith('.')) continue;
       try {
         const plist = await fs.readFile(path.join(macRoot, entry, 'Contents', 'Info.plist'), 'utf8');
-        if (plist.includes(marker)) return path.join(macRoot, entry);
+        if (plist.replace(/<\/key>\s+<string>/g, '</key><string>').includes(marker)) return path.join(macRoot, entry);
       } catch {
         /* not ours */
       }
@@ -357,12 +357,23 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
 
     // Replace the old bundle (it may have another name after a rename).
     const previous = await findMacBundle(req.slug);
+    if (await exists(finalPath) && previous !== finalPath) {
+      await fs.rm(staging, { recursive: true, force: true });
+      throw Error('Another Mac app uses this name. Choose a different name and retry.');
+    }
+    const backup = path.join(macRoot, `.${req.slug}.previous.app`);
+    if (await exists(backup)) throw Error('A previous launcher needs recovery. Check Allternit Apps before retrying.');
     if (previous) {
       await run('osascript', ['-e', `quit app id "${appBundleId(req.slug)}"`], 5_000);
-      await fs.rm(previous, { recursive: true, force: true });
+      await fs.rename(previous, backup);
     }
-    await fs.rm(finalPath, { recursive: true, force: true });
-    await fs.rename(staging, finalPath);
+    try {
+      await fs.rename(staging, finalPath);
+    } catch (error) {
+      if (previous) await fs.rename(backup, previous);
+      throw error;
+    }
+    if (previous) await fs.rm(backup, { recursive: true, force: true });
     await run(LSREGISTER, ['-f', finalPath]);
     return {
       slug: req.slug, name, tier: req.tier, menuBar: req.menuBar === true, kind: 'mac-dock',
@@ -381,7 +392,9 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
     }
     await fs.mkdir(winStartMenu, { recursive: true });
     const lnk = path.join(winStartMenu, `${name}.lnk`);
-    if (previous && previous.launcherPath !== lnk) await fs.rm(previous.launcherPath, { force: true });
+    if (await exists(lnk) && previous?.launcherPath !== lnk) {
+      throw Error('Another Start menu shortcut uses this name. Choose a different name.');
+    }
     const args = [...deps.execArgs.map((a) => `"${a}"`), appDeepLink(req.slug)].join(' ');
     const ok = deps.writeShortcut(lnk, {
       target: deps.execPath,
@@ -391,6 +404,7 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
       description: name,
     });
     if (!ok) throw new Error('Could not write the Start menu shortcut.');
+    if (previous && previous.launcherPath !== lnk) await fs.rm(previous.launcherPath, { force: true });
     return {
       slug: req.slug, name, tier: req.tier, menuBar: false, kind: 'windows-start-menu',
       launcherPath: lnk, iconPath, installedAt: new Date().toISOString(),
@@ -430,6 +444,7 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
     try {
       const icon = await loadIcon(clean.iconUrl);
       const reg = await readRegistry();
+      if (req.menuBar === undefined) clean.menuBar = reg[clean.slug]?.menuBar === true;
       let app: InstalledApp;
       if (deps.platform === 'darwin') app = await installMac(clean, name, appUrl, icon);
       else if (deps.platform === 'win32') app = await installWindows(clean, name, icon, reg[clean.slug]);
@@ -453,7 +468,7 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
     const entry = reg[slug];
     let removed = false;
     if (deps.platform === 'darwin') {
-      const bundle = (await findMacBundle(slug)) ?? entry?.launcherPath ?? null;
+      const bundle = await findMacBundle(slug);
       if (bundle && (await exists(bundle))) {
         await run('osascript', ['-e', `quit app id "${appBundleId(slug)}"`], 5_000);
         await run(LSREGISTER, ['-u', bundle]);
@@ -503,7 +518,17 @@ export function createAppLaunchers(deps: AppLauncherDeps) {
     return r.ok;
   }
 
-  return { install, uninstall, get, launchMacHelper, paths: { macRoot, winStartMenu, linuxApps, linuxIcons, registryPath } };
+  // All app launchers share one registry. Serialize writes and staging folder changes.
+  let writes = Promise.resolve();
+  function ordered<T>(work: () => Promise<T>): Promise<T> {
+    const result = writes.then(work);
+    writes = result.then(() => undefined, () => undefined);
+    return result;
+  }
+  return {
+    install: (req: AppInstallRequest, url: string) => ordered(() => install(req, url)),
+    uninstall: (slug: string) => ordered(() => uninstall(slug)),
+    get, launchMacHelper, paths: { macRoot, winStartMenu, linuxApps, linuxIcons, registryPath } };
 }
 
 export type AppLaunchers = ReturnType<typeof createAppLaunchers>;
