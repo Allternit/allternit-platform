@@ -427,7 +427,7 @@ On the existing `GET /api/v1/events/stream`, live-only named events (after recon
 | `automation.approval.requested` | `{approvalId, runId, title}` |
 | `automation.approval.resolved` | `{approvalId, runId, state}` |
 
-Approval requested/resolved also write the ledger rows that drive push (`approval.requested` / `approval.resolved`), with title only and no message text. Needs-you rows follow `CONTRACT-need-you.md` (platform #4017), added on the server in `inbox_needs::collect`: `{kind:"approval", subkind:"flow_step", approveInline:false, contentHash: <approval hash>, detail:{flow:{runId, stepId, name, approvalId}}, actions:["review","deny"]}`. Review opens the approval detail of section 6.1, because one approval can hold several texts, calls and app actions; the yes goes to section 6.4 only. `deny` is a `reject`.
+Approval requested/resolved also write the ledger rows that drive push (`approval.requested` / `approval.resolved`), with title only and no message text. Needs-you rows follow `CONTRACT-need-you.md` (platform #4017), added on the server in `inbox_needs::collect`: `{kind:"approval", subkind:"flow_step", approveInline:false, contentHash: <approval hash>, detail:{flow:{runId, stepId, name, approvalId}}, actions:["approve","deny"]}`, with no `review` key (`approve` must be listed or phones show the row as deny-only; the inbox route itself always refuses an approve for `flow_step` with 409 `review_required`). Review opens the approval detail of section 6.1, because one approval can hold several texts, calls and app actions; the yes goes to section 6.4 only. `deny` is a `reject`.
 
 ## 12. Storage (additive only; recheck numbers before push)
 
