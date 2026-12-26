@@ -41,7 +41,8 @@ export type MailAccount = {
 }
 
 export async function listMailAccounts(): Promise<MailAccount[]> {
-  const perService = await Promise.all(
+  // One service that fails must not hide the others: lowering access has to stay possible.
+  const perService = await Promise.allSettled(
     SERVICES.map(async (s) => {
       const doc = await platformRequest<{ accounts?: Array<{ id: string; account?: string; label?: string; access?: string }> }>(
         "GET",
@@ -59,7 +60,10 @@ export async function listMailAccounts(): Promise<MailAccount[]> {
       }))
     }),
   )
-  return perService.flat()
+  const failed = perService.flatMap((r, i) => (r.status === "rejected" ? [{ name: SERVICES[i]!.name, reason: r.reason }] : []))
+  if (failed.length === SERVICES.length) throw failed[0]!.reason
+  if (failed.length) process.stderr.write(`Couldn't load ${failed.map((f) => f.name).join(", ")}. Accounts there are not listed.\n`)
+  return perService.flatMap((r) => (r.status === "fulfilled" ? r.value : []))
 }
 
 export function formatMailAccounts(accounts: MailAccount[]): string {
