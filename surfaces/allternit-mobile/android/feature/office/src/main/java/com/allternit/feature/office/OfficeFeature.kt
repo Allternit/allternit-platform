@@ -1,11 +1,14 @@
 package com.allternit.feature.office
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import com.allternit.feature.artifacts.ArtifactOfficeHooks
 import com.allternit.feature.artifacts.V2ArtifactScreen
 import com.allternit.feature.bots.BotModeStore
 import com.allternit.feature.bots.BotsOfficeKit
 import com.allternit.feature.chat.ChatBackend
+import com.allternit.feature.office.company.CompanyScreen
+import com.allternit.feature.office.company.CompanyStore
 
 /** The entry points :feature:shell wires: the artifact hooks (Sign PDF, sectioned documents, the library's Allternit Office) and the bots floor. */
 object OfficeFeature {
@@ -27,4 +30,11 @@ object OfficeFeature {
     /** `BotsHost.officeFloor`: Bots options, Office. */
     val floor: @Composable (store: BotModeStore, backend: ChatBackend, openBot: (String) -> Unit, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
         { store, backend, openBot, _, kit -> OfficeFloorScreen(store, backend, openBot, kit = kit) }
+
+    /** `BotsHost.officeCompany`: "Your company" in the floor's menu. */
+    val company: @Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
+        { store, onBack, kit -> CompanyScreen(store, kit, onBack) }
+
+    /** Sign-out: the company copies on this phone go. */
+    suspend fun signOut(context: Context) = CompanyStore.signOut(context.applicationContext)
 }
