@@ -1367,6 +1367,18 @@ async fn get_routine(
     Ok(Json(routine))
 }
 
+/// A routine that became an automation task can't be changed, resumed or run again.
+fn refuse_moved(conn: &rusqlite::Connection, id: &str) -> Result<(), RoutineApiError> {
+    match crate::routine_local_scheduler::moved_to(conn, id) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(RoutineApiError::new(StatusCode::CONFLICT, "routine_moved", crate::routine_local_scheduler::MOVED_MESSAGE)),
+        Err(e) => {
+            warn!("db error: {}", e);
+            Err(StatusCode::INTERNAL_SERVER_ERROR.into())
+        }
+    }
+}
+
 async fn update_routine(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1394,6 +1406,7 @@ async fn update_routine(
             },
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
+    refuse_moved(&conn, &id)?;
 
     let mut config: serde_json::Value = serde_json::from_str(&existing.0).unwrap_or_default();
     if let Some(new_config) = req.config {
@@ -1414,8 +1427,8 @@ async fn update_routine(
 
     let now = chrono::Utc::now().to_rfc3339();
 
-    conn.execute(
-        "UPDATE routines SET
+    let changed = conn.execute(
+        &format!("UPDATE routines SET
             name = COALESCE(?1, name),
             description = COALESCE(?2, description),
             status = COALESCE(?3, status),
@@ -1438,7 +1451,7 @@ async fn update_routine(
             next_run_at = CASE WHEN ?3 IS NOT NULL OR ?4 IS NOT NULL OR ?5 IS NOT NULL OR ?7 IS NOT NULL OR ?17 IS NOT NULL
                                THEN NULL ELSE next_run_at END,
             last_run_at = CASE WHEN ?4 IS NOT NULL OR ?5 IS NOT NULL THEN NULL ELSE last_run_at END
-         WHERE id = ?15 AND user_id = ?16",
+         WHERE id = ?15 AND user_id = ?16 AND {not_moved}", not_moved = crate::routine_local_scheduler::NOT_MOVED),
         params![
             req.name.as_ref(),
             req.description.as_ref(),
@@ -1466,6 +1479,11 @@ async fn update_routine(
         warn!("update routine failed: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
+    if changed == 0 {
+        // It became a task between the check and the write.
+        refuse_moved(&conn, &id)?;
+        return Err(StatusCode::NOT_FOUND.into());
+    }
     // Server-owned run bookkeeping: a new bot clears the "Needs a bot" flag,
     // and assigning or resuming starts the failure streak over (so a
     // resumed routine gets a fresh set of tries before auto-pausing again).
@@ -1604,6 +1622,7 @@ async fn run_routine(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
+    refuse_moved(&conn, &id)?;
 
     if !uses_cloud_scheduler(&execution_domain) {
         // Local routines run on this API (routine_local_scheduler). Answer

@@ -115,6 +115,18 @@ pub const HEARTBEAT_INSTRUCTIONS: &str = include_str!("../../../contracts/automa
 pub const NO_VERDICT: &str = "no verdict: ";
 /// SQL expression: the row's metadata as a JSON object (NULL/garbage → {}).
 const META: &str = "CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END";
+/// SQL predicate: the routine was not turned into an automation task. A moved routine
+/// (`metadata.movedTo` = the task's id) never runs again: its task does the work now.
+pub(crate) const NOT_MOVED: &str = "json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.movedTo') IS NULL";
+/// What starting or changing a moved routine answers.
+pub const MOVED_MESSAGE: &str = "This routine is now part of a task. Open the task to change or run it.";
+
+/// The automation task a routine was turned into, when it was.
+pub fn moved_to(conn: &rusqlite::Connection, routine_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(&format!("SELECT CAST(json_extract({META}, '$.movedTo') AS TEXT) FROM routines WHERE id = ?1"), [routine_id], |r| r.get(0))
+        .optional()
+        .map(Option::flatten)
+}
 
 // ─── Schedule ───────────────────────────────────────────────────────────────
 
@@ -331,7 +343,7 @@ fn backfill(db: &DbHandle, now: DateTime<Utc>) -> rusqlite::Result<()> {
         let mut stmt = conn.prepare(&format!(
             "SELECT id, schedule_type, schedule_expression, last_run_at, timezone FROM routines
              WHERE execution_domain = 'local' AND status = 'active' AND next_run_at IS NULL
-               AND {RUNNABLE}
+               AND {RUNNABLE} AND {NOT_MOVED}
                AND schedule_type IN ('interval', 'cron', 'once')"
         ))?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
@@ -417,7 +429,7 @@ fn claim_due(db: &DbHandle, now: DateTime<Utc>) -> rusqlite::Result<Vec<LocalRou
     let due: Vec<LocalRoutine> = {
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM routines
-             WHERE execution_domain = 'local' AND status = 'active' AND {RUNNABLE}
+             WHERE execution_domain = 'local' AND status = 'active' AND {RUNNABLE} AND {NOT_MOVED}
                AND next_run_at IS NOT NULL AND next_run_at <= ?1
                AND NOT {closed}
              ORDER BY next_run_at",
@@ -1763,6 +1775,11 @@ pub async fn execute<D: RoutineDriver>(db: &DbHandle, driver: &D, r: &LocalRouti
     if deleted {
         return RunOutcome { status: "cancelled", output: None, error: Some("Item is in Recently deleted".into()), session_id: None, auto_paused: false, reason: Some("stopped") };
     }
+    // Read fresh, whoever starts it: an unreadable row does not run either.
+    let moved = r.kind == TaskKind::Routine && db.connect().and_then(|c| moved_to(&c, &r.id)).map(|m| m.is_some()).unwrap_or(true);
+    if moved {
+        return RunOutcome { status: "cancelled", output: None, error: Some(MOVED_MESSAGE.into()), session_id: None, auto_paused: false, reason: Some("stopped") };
+    }
     let started = Utc::now();
     let mut monitor_hash: Option<String> = None;
     let bot = r.agent_id.as_deref().and_then(|id| bot_info(db, id));
@@ -2175,7 +2192,7 @@ pub async fn run_startup<D: RoutineDriver>(db: &DbHandle, driver: &D) -> usize {
         let conn = db.connect()?;
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM routines WHERE execution_domain = 'local' AND status = 'active'
-               AND {RUNNABLE} AND json_extract(config, '$.trigger') = 'startup'"
+               AND {RUNNABLE} AND {NOT_MOVED} AND json_extract(config, '$.trigger') = 'startup'"
         ))?;
         let rows = stmt.query_map([], map_row)?;
         Ok(rows.filter_map(Result::ok).collect())
@@ -2227,7 +2244,7 @@ pub fn claim_event(db: &DbHandle, owner: &str, agent_id: &str, names: &[String])
         let marks = (0..names.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM routines
-             WHERE execution_domain = 'local' AND status = 'active' AND {RUNNABLE}
+             WHERE execution_domain = 'local' AND status = 'active' AND {RUNNABLE} AND {NOT_MOVED}
                AND user_id = ?1 AND agent_id = ?2
                AND json_extract(CASE WHEN json_valid(config) THEN config ELSE '{{}}' END, '$.trigger') IN ({marks})
                AND NOT {closed}

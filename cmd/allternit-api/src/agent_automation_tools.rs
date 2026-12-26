@@ -551,11 +551,20 @@ pub fn list(conn: &rusqlite::Connection, owner: &Owner, now: DateTime<Utc>) -> R
 
 // ---- update ----
 
+/// A scheduled task that became an automation task can't be changed, resumed or run again.
+fn refuse_moved(conn: &rusqlite::Connection, id: &str) -> Result<(), Refusal> {
+    match crate::routine_local_scheduler::moved_to(conn, id).map_err(db_err)? {
+        Some(_) => Err(refuse(StatusCode::CONFLICT, "routine_moved", crate::routine_local_scheduler::MOVED_MESSAGE)),
+        None => Ok(()),
+    }
+}
+
 pub fn update(conn: &rusqlite::Connection, owner: &Owner, body: &UpdateBody, now: DateTime<Utc>) -> Result<Value, Refusal> {
     let mut r = owned(conn, &owner.user_id, &body.id)?;
     if r.execution_domain != "local" || r.gizzi_job_id.is_some() {
         return Err(refuse(StatusCode::CONFLICT, "cloud_routine", "That scheduled task runs on the always-on scheduler; change it in the app."));
     }
+    refuse_moved(conn, &r.id)?;
     let delivers = delivery_session(&r.config).is_some();
     if (body.kind.is_some() || body.target.is_some()) && !delivers {
         return Err(bad("bad_field", "kind and target apply only to scheduled tasks made in a conversation."));
@@ -641,10 +650,10 @@ pub fn update(conn: &rusqlite::Connection, owner: &Owner, body: &UpdateBody, now
         r.next_run_at = None;
     }
     let stamp = now.to_rfc3339();
-    conn.execute(
-        "UPDATE routines SET name = ?3, status = ?4, schedule_type = ?5, schedule_expression = ?6, timezone = ?7,
+    let written = conn.execute(
+        &format!("UPDATE routines SET name = ?3, status = ?4, schedule_type = ?5, schedule_expression = ?6, timezone = ?7,
              config = ?8, max_runs = ?9, next_run_at = ?10, last_run_at = ?11, updated_at = ?12
-         WHERE id = ?1 AND user_id = ?2",
+         WHERE id = ?1 AND user_id = ?2 AND {}", crate::routine_local_scheduler::NOT_MOVED),
         params![
             r.id,
             owner.user_id,
@@ -661,6 +670,9 @@ pub fn update(conn: &rusqlite::Connection, owner: &Owner, body: &UpdateBody, now
         ],
     )
     .map_err(db_err)?;
+    if written == 0 {
+        refuse_moved(conn, &r.id)?;
+    }
     if rearm || body.schedule.is_some() {
         // Resumed or rescheduled: a fresh set of tries, and no stale "finished" mark.
         conn.execute(
@@ -782,6 +794,9 @@ async fn run_route(State(state): State<Arc<AppState>>, Extension(user): Extensio
         .unwrap_or(false);
     if !local {
         return err(StatusCode::CONFLICT, "cloud_routine", "That scheduled task runs on the always-on scheduler; run it from the app.");
+    }
+    if let Err(refusal) = state.db.connect().map_err(db_err).and_then(|c| refuse_moved(&c, &routine.id)) {
+        return to_response(Err(refusal));
     }
     if !routine.runnable() {
         return err(StatusCode::CONFLICT, "agent_required", crate::automation_routes::AGENT_REQUIRED_MESSAGE);
