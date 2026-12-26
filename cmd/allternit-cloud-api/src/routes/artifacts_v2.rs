@@ -57,6 +57,9 @@ use crate::{auth, ApiState};
 // Page runtime (storage, consents, AI) and the org "Shared outside" list.
 #[path = "artifact_runtime.rs"]
 pub(crate) mod artifact_runtime;
+// "Who can reach this": an app's data, counts and the shared storage rule.
+#[path = "artifact_data_access.rs"]
+pub(crate) mod artifact_data_access;
 // App-origin sessions (D15): one-time handoff -> per-app session.
 #[path = "app_handoff.rs"]
 pub mod app_handoff;
@@ -127,6 +130,7 @@ pub fn routes() -> Router<Arc<ApiState>> {
             get(get_org_settings).put(put_org_settings),
         )
         .merge(artifact_runtime::routes())
+        .merge(artifact_data_access::routes())
         .merge(app_widgets::routes())
         .merge(app_agent_control::routes())
         .merge(artifact_render::routes())

@@ -95,7 +95,7 @@ const r = await allternit.connectors.call('github', 'list_issues', { repo: 'a/b'
 | `tool_needs_approval` | The tool asks for approval before each action, so it can't run in a page. |
 | `storage_full` / `value_too_large` | Account quota for personal app data, 20 MiB for shared app data or standalone artifacts, 5 MiB per value. |
 | `rate_limited` | More than 30 AI calls a minute for this viewer on this page, or too many requests in flight. |
-| `bad_request` / `failed` | A malformed call, or any other failure. |
+| `bad_request` / `failed` | A malformed call, or any other failure. A shared storage call the owner [keeps to themselves](#who-can-reach-this) is a `failed` with a message that says so. |
 
 ### Wire format
 
@@ -143,8 +143,8 @@ Rules the server enforces:
   `storage.account_limit_bytes` on the trusted context response. Standalone
   artifacts retain 20 MiB across both scopes. Shared app storage has its own
   20 MiB limit. Use conditional personal writes after offline reads.
-  Personal keys are per viewer. Shared keys are visible to everyone who can
-  open the artifact.
+  Personal keys are per viewer. Shared keys are open to everyone the artifact
+  is shared with, unless the owner [keeps them to themselves](#who-can-reach-this).
 - A **shared write or delete** needs the viewer's `storage_shared` consent
   first (`403 consent_required`, with `capability`).
 - **AI** needs `ai` consent. It goes through the hosted model router with the
@@ -162,6 +162,70 @@ Rules the server enforces:
   through the MCP Apps bridge with the viewer's connector credentials, after
   the host checks the declaration, the viewer's consent and per-tool switches,
   and that the tool doesn't ask for approval each time.
+
+## Who can reach this
+
+The owner can see what data an app keeps and who can reach it, and can keep
+shared storage to themselves.
+
+`GET /api/v2/artifacts/{id}/data-access` works with any of the owner's
+credentials. Anyone else gets the same `404` as for a missing artifact. The
+answer has counts and field names. It never has a stored value.
+
+```json
+{
+  "artifact_id": "art_…",
+  "visibility": "people",
+  "resources": [
+    {
+      "id": "shared_data", "enabled": true, "editable": true,
+      "read": "invited", "write": "owner",
+      "entries": 12, "bytes": 4096, "people": null,
+      "fields": ["board", "settings"], "fields_truncated": false
+    }
+  ]
+}
+```
+
+Every resource has the same keys. Counts that don't apply are `null`.
+
+| `id` | What it is | `read` | `write` |
+| --- | --- | --- | --- |
+| `shared_data` | Shared storage. `fields` lists up to 200 key names. | `invited` or `owner` | `invited` or `owner` |
+| `personal_data` | Each person's own storage. `people` counts them. Key names are not listed. | `self` | `self` |
+| `form_answers` | Only when the app has a public form. `fields` lists the form's labels. | `owner`, or `workspace` when answers go to a business workspace | `anyone` while the form is on, else `nobody` |
+| `site` | Only when the app has a website. This is the page, not stored data. | `anyone` while the site is public, else `owner` | `owner` |
+
+`invited` means everyone the artifact is shared with. `editable` is true only
+for `shared_data`. Forms and sites keep their own settings.
+
+`PUT /api/v2/artifacts/{id}/data-access/shared_data` changes one rule and
+returns the same answer as the GET.
+
+```json
+{ "action": "read", "audience": "owner" }
+```
+
+`action` is `read` or `write`, and `audience` is `invited` or `owner`. Send two
+requests to change both. There is no choice that opens data to the internet.
+
+| Status | `code` | When |
+| --- | --- | --- |
+| `403` | `person_required` | An API key, a paired device (such as `gizzi login`) or an agent called it. The owner must be signed in to the app or the website. |
+| `404` | `NOT_FOUND` | Not the owner, or no such artifact. |
+| `422` | `invalid_rule` | Another `action` or `audience`. |
+| `422` | `fixed_rule` | Another resource than `shared_data`. |
+
+The rule applies to the storage routes above and to the MCP tools
+`app_storage_get`, `app_storage_set`, `app_storage_delete` and
+`app_storage_list`. A refused call gets `403 data_owner_only` with the
+`action`. Listing keys counts as reading, and deleting counts as writing.
+Personal storage is not affected. The rule can't take back a copy that someone
+already read.
+
+Rules are in `artifact_data_rules` (migration `210_artifact_data_rules.sql`).
+No row means `invited`. The code is
+`cmd/allternit-cloud-api/src/routes/artifact_data_access.rs`.
 
 ## Org settings that apply
 
