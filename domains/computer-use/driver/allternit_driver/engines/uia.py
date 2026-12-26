@@ -291,6 +291,23 @@ class UIAEngine:
         user32.EnumWindows(enum, None)
         return found
 
+    def bring_forward(self, pid: int, window_id: int) -> bool:
+        """Bring one window to the front. Windows may refuse this to a background process
+        (its foreground lock), so the result is checked: False means it did not come."""
+        _check_owner(pid, window_id)
+        user32 = ctypes.WinDLL("user32")  # Own instance: the restype below stays local.
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        hwnd = ctypes.c_void_p(int(window_id))
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        deadline = time.monotonic() + 1.0
+        while user32.GetForegroundWindow() != int(window_id):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
     # ---- reads (all on the MTA thread) -------------------------------------------
 
     def read(self, pid: int, window_id: int, max_elements: int | None = None, query: str | None = None) -> tuple[list[RawNode], dict[str, Any]]:

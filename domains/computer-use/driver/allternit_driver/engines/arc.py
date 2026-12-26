@@ -42,6 +42,11 @@ def arc_keys(spec: str) -> str:
     return "+".join([*(_MODS.get(m.lower(), m.upper()) for m in mods), k])
 
 
+def window_point(at: tuple[float, float], width: float, height: float) -> tuple[float, float]:
+    """A fraction of a window's picture as a point inside the window."""
+    return min(at[0] * width, max(width - 1, 0)), min(at[1] * height, max(height - 1, 0))
+
+
 class ArcEngine:
     name = "arc"
 
@@ -53,6 +58,8 @@ class ArcEngine:
         # counter and walk caches all run on its one observer per app.
         self.hub = hub
         self._resolved: dict[int, tuple[int, int]] = {}  # pid -> (hub epoch, window id)
+        # Apps brought to a person -> what they were using before (macos_front.Before).
+        self._before: dict[int, Any] = {}
 
     @property
     def available(self) -> bool:
@@ -172,6 +179,145 @@ class ArcEngine:
             if self._driver is None:
                 return 0
             return self._driver._app(pid).app.own_screen_follow()
+
+    # ---- one window for a person (human_window.py) -------------------------------
+
+    @staticmethod
+    def identity(pid: int) -> dict[str, Any]:
+        """An app's name, bundle id and pid."""
+        import AppKit  # type: ignore
+
+        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        out: dict[str, Any] = {"name": str((app.localizedName() if app is not None else None) or pid), "pid": pid}
+        if app is not None and app.bundleIdentifier():
+            out["bundle_id"] = str(app.bundleIdentifier())
+        return out
+
+    def human_find(self, pid: int, window_id: int | None) -> int:
+        """The window a person is asked to use: ``window_id`` when it is still that app's,
+        else the app's current one. Raises TargetUnavailable when there is none."""
+        if window_id is None:
+            return self.resolve(pid, None)
+        from arc_cua.errors import TargetUnavailable
+
+        with self._lock:
+            if not self._driver._app(pid).app.owns(window_id):
+                raise TargetUnavailable(f"Window {window_id} of process {pid} is gone.")
+        return window_id
+
+    def human_probe(self, pid: int, window_id: int, alone: bool) -> dict[str, bool]:
+        """What can be done with the window. Moves nothing. ``alone``: the caller named
+        this window, so no other window of the app may move or rise."""
+        from arc_cua.backends.macos_permissions import screen_recording_allowed
+
+        with self._lock:
+            app = self._driver._app(pid).app
+            return {
+                "can_bring": app.can_bring(window_id, alone=alone),
+                "was_own": app.on_own_screen(window_id if alone else None),
+                "picture": (app.on_display(window_id) or not app.own) and screen_recording_allowed(),
+            }
+
+    def human_bring(self, pid: int, window_id: int, alone: bool) -> tuple[bool, bool, int | None]:
+        """Bring the window to the person: (raised, was on the agents' screen, the app they
+        were using). Nothing stays moved when it can't be raised. Bringing the same window
+        again keeps the first record of what they were using."""
+        from arc_cua.backends import macos_background, macos_front
+
+        with self._lock:
+            app = self._driver._app(pid).app
+            named = window_id if alone else None
+            was = self._before.pop(pid, None)
+            if was is None or was.window != named:
+                was = macos_front.before(pid, named)
+            was_own = app.on_own_screen(named)
+            if not app.can_bring(window_id, alone=alone):
+                return False, was_own, was.previous
+            raised = False
+            try:
+                raised, was_own = app.bring_here(window_id, alone=alone)
+                if raised:
+                    self._before[pid] = was
+            finally:
+                if not raised:
+                    if macos_background.front_pid() == pid:
+                        macos_front.give_back(app, pid, was.previous, was)
+                    else:
+                        macos_front.leave(app, pid, was)
+        self._resolved.pop(pid, None)
+        return raised, was_own, was.previous
+
+    def human_return(self, pid: int) -> str:
+        """Send what ``human_bring`` brought back: back, here, gone or failed."""
+        with self._lock:
+            app = self._driver._apps.get(pid)
+            return app.app.send_back() if app is not None else "here"
+
+    def human_front(self, pid: int | None, previous: int | None) -> bool:
+        """After ``human_return``: give the focus back to what the person was using. ``pid``
+        is None once the app quit; its record is then under ``previous`` when that is the
+        app itself."""
+        from arc_cua.backends import macos_front
+
+        with self._lock:
+            was = self._before.pop(pid if pid is not None else previous, None)
+            session = self._driver._apps.get(pid)
+            return macos_front.give_back(session.app if session is not None else None, pid, previous, was)
+
+    def _human_app(self, pid: int, window_id: int) -> Any:
+        """The app, when its window can be used without moving anything the person sees."""
+        from arc_cua.errors import UnsupportedDesktopAction
+
+        app = self._driver._app(pid).app
+        if app.own and not app.on_display(window_id):
+            # Reaching a minimized window would end the app's whole own-screen parking.
+            raise UnsupportedDesktopAction("The window is minimized")
+        return app
+
+    def human_picture(self, pid: int, window_id: int) -> tuple[bytes, int, int]:
+        """PNG of the window (and a sheet attached to it) with its size in pixels."""
+        from arc_cua import WindowTarget
+
+        with self._lock:
+            self._human_app(pid, window_id)
+            shot = self._driver.screenshot(WindowTarget(pid, window_id))
+        return shot.png, shot.width, shot.height
+
+    def human_input(self, pid: int, window_id: int, kind: str, *, at: tuple[float, float] = (0.5, 0.5),
+                    text: str = "", key: str = "", dy: float = 0) -> None:
+        """One input from a person into one window, in the background. ``at`` and ``dy`` are
+        fractions of the window (``dy`` of its height, positive scrolls down), so a client
+        needs no pixel scale. Never logs ``text`` or ``key``."""
+        from arc_cua import WindowTarget
+        from arc_cua.backends import macos_background, macos_safari
+        from arc_cua.backends.macos_ax import _press_hotkey, _press_key
+        from arc_cua.errors import UnsupportedDesktopAction
+
+        target = WindowTarget(pid, window_id)
+        with self._lock:
+            app = self._human_app(pid, window_id)
+            bounds = self._driver._window(target, keys=kind in ("type", "key")).bounds
+            if kind == "tap":
+                self._driver.click_at(target, *window_point(at, bounds.width, bounds.height))
+                return
+            if kind == "scroll":
+                self._driver.scroll_at(target, *window_point(at, bounds.width, bounds.height),
+                                       dy=-dy * bounds.height)
+                return
+            if kind == "type":
+                send = lambda: app.type_text(text, window_id=window_id)  # noqa: E731
+            else:
+                keys = arc_keys(key)
+                if "MOD" in keys.split("+")[:-1] and macos_background.key_window(pid) != window_id:
+                    # Command chords run through the app's menu, which acts on its key window.
+                    raise UnsupportedDesktopAction("Another window of the app would take the shortcut")
+                press = _press_hotkey if "+" in keys else _press_key
+                send = lambda: press(app, keys, window_id)  # noqa: E731
+            if not macos_safari.is_safari(pid):
+                send()
+                return
+        # Safari's key queue can wait up to 30 s for a safe turn: outside the engine lock.
+        send()
 
     @staticmethod
     def nodes(snap: Any) -> list[RawNode]:

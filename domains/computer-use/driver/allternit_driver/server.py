@@ -28,6 +28,8 @@ METHODS = {
     "halt": "halt", "resume": "resume", "person_activity": "person_activity",
     # Allternit Live: move apps to the agents' own screen and back (macOS; fails closed).
     "own_screen": "own_screen",
+    # One app for a person: bring it here, send it back, show it, take their input.
+    "human_window": "human_window",
 }
 
 

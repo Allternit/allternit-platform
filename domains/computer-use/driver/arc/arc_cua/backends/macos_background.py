@@ -34,6 +34,7 @@ _SIGNATURES: dict[str, tuple[Any, list[Any]]] = {
     "CGEventSetWindowLocation": (None, [ctypes.c_void_p, ctypes.c_double, ctypes.c_double]),
     "SLPSPostEventRecordTo": (ctypes.c_int32, [ctypes.c_void_p, ctypes.c_void_p]),
     "_SLPSGetFrontProcess": (ctypes.c_int32, [ctypes.c_void_p]),
+    "_SLPSSetFrontProcessWithOptions": (ctypes.c_int32, [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]),
     "GetProcessForPID": (ctypes.c_int32, [ctypes.c_int32, ctypes.c_void_p]),
     "GetProcessPID": (ctypes.c_int32, [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]),
     "CGSMainConnectionID": (ctypes.c_uint32, []),
@@ -63,6 +64,11 @@ _FIELD_WINDOW_IDS = (51, 91, 92)
 _FIELD_GROUP = 58
 
 _PSN = ctypes.c_uint8 * 8
+
+# What ``front_window`` needs. Not in REQUIRED: background input works without it.
+_FRONT_REQUIRED = ("_SLPSSetFrontProcessWithOptions", "_SLPSGetFrontProcess", "GetProcessForPID", "GetProcessPID",
+                   "_AXUIElementGetWindow")
+_FRONT_USER_GENERATED = 0x200  # kCPSUserGenerated. 0x100 (kCPSAllWindows) would raise every window of the app.
 
 
 class KeyWindowBusy(UnsupportedDesktopAction):
@@ -242,6 +248,26 @@ def front_pid() -> int | None:
     """Process ID of the frontmost app, read from WindowServer rather than AppKit's cache."""
     psn = front_process()
     return process_pid(psn) if psn is not None else None
+
+
+def can_front_window() -> bool:
+    """Whether this macOS lets one window come to the front without its app's others."""
+    try:
+        functions = _sl().functions
+    except Exception:
+        return False
+    return all(name in functions for name in _FRONT_REQUIRED)
+
+
+def front_window(pid: int, window: int) -> bool:
+    """Make ``pid`` the front app with ``window`` in front. The app's other windows keep
+    their place, unlike an ordinary activation. False when the window server refuses."""
+    if not can_front_window():
+        return False
+    psn = _process_owning(window, pid)
+    if psn is None:
+        return False
+    return _sl()._SLPSSetFrontProcessWithOptions(_PSN.from_buffer_copy(psn), window, _FRONT_USER_GENERATED) == 0
 
 
 def _process_owning(window: int, pid: int) -> bytes | None:
