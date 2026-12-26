@@ -31,6 +31,25 @@ export class AccountError extends Error {
   }
 }
 
+/** A bot seat's rule as this computer holds it (`GET /office/seat-caps`). */
+export type Cap = {
+  botId: string
+  mode: "ask" | "limit"
+  perItemCents: number | null
+  perDayCents: number | null
+  seatId: string
+  org: string
+  version: number | string
+}
+export type CapInput = Omit<Cap, "botId" | "mode" | "version"> & { mode: "ask"; version: Cap["version"] | null }
+
+/** Why a seat-caps call failed. `old` is a computer without the route (404), `changed` a stale version (409). */
+export class CapError extends Error {
+  constructor(readonly why: "offline" | "old" | "changed" | "signin" | "failed") {
+    super(why)
+  }
+}
+
 export interface Deps {
   /** `personal` or an organization id. */
   org: string
@@ -50,6 +69,11 @@ export interface Deps {
     createThread(input: { botId: string; title: string; objective: string }): Promise<Thread>
     /** Waits for the bot's reply. `failed` is set when the reply says the turn broke. */
     send(thread: Thread, text: string, bot: Bot): Promise<{ reply: string; failed?: string }>
+  }
+  /** This computer's seat rules. The terminal only ever writes "ask". */
+  caps: {
+    list(): Promise<Cap[]>
+    put(botId: string, cap: CapInput): Promise<void>
   }
   model(system: string, user: string): Promise<string>
   /** Progress while something long runs. */
@@ -578,5 +602,194 @@ export function giveJob(deps: Deps, teamKey: string, text: string, role?: string
       ],
       json: { ok: true, started: true, job, team: team.id, bot: bot.id, thread: thread.id, reply },
     }
+  })
+}
+
+// ── seat rules ────────────────────────────────────────────────────────────
+
+export const IN_APP =
+  "Setting a limit or On its own is done in the app, signed in: Office, People. The terminal can only set a seat to Ask first."
+
+const botSeats = (company: Json): Json[] =>
+  list<Json>(company.seats)
+    .map(obj)
+    .filter((s) => obj(s.holder).kind === "bot")
+
+/** The one bot in a seat: by `holder.botId`, else by name. A name two bots share is never guessed. */
+export function seatBot(company: Json, seat: Json, bots: Bot[]): { bot?: Bot; error?: string } {
+  const holder = obj(seat.holder)
+  const name = safe(holder.name)
+  if (typeof holder.botId === "string" && holder.botId) {
+    const bot = bots.find((b) => b.id === holder.botId)
+    return bot ? { bot } : { error: `${name}'s bot is not on this computer.` }
+  }
+  // A renamed bot may still carry the name it started with.
+  const names = [
+    name,
+    ...Object.entries(obj(company.names))
+      .filter(([k, v]) => k.startsWith("bot:") && safe(v) === name)
+      .map(([k]) => k.slice(4)),
+  ].map((n) => n.toLowerCase())
+  const found = bots.filter((b) => names.includes(safe(b.name).toLowerCase()))
+  if (found.length === 1) return { bot: found[0] }
+  return {
+    error: found.length
+      ? `More than one bot is named "${name}". Pick the bot for this seat in the app.`
+      : `There is no bot named "${name}" on this computer.`,
+  }
+}
+
+const cents = (dollars: unknown) => (typeof dollars === "number" ? Math.round(dollars * 100) : null)
+
+function ruleWords(mode: string, item: number | null, day: number | null): string {
+  if (mode === "ask") return "Ask first"
+  if (mode !== "limit") return "On its own"
+  if (item === null) return "Up to a limit"
+  return `Up to ${money(item / 100)} per item${day === null ? "" : ` and ${money(day / 100)} a day`}`
+}
+
+/** The seat's rule in the company record. A missing rule means ask first. */
+function recordRule(seat: Json): { mode: "ask" | "limit" | "none"; item: number | null; day: number | null } {
+  if (seat.yes === "same") return { mode: "none", item: null, day: null }
+  if (seat.yes === "limit") return { mode: "limit", item: cents(seat.limit), day: cents(seat.limitDay) }
+  return { mode: "ask", item: null, day: null }
+}
+
+/** Whether what this computer holds is what the record says. */
+export function confirmation(seat: Json, cap: Cap | undefined): { confirmed: boolean; words: string } {
+  const want = recordRule(seat)
+  if (!cap)
+    return want.mode === "none"
+      ? { confirmed: true, words: "Confirmed: this computer has no seat limit for it." }
+      : { confirmed: false, words: "Not confirmed: this computer has no rule for it." }
+  const item = cap.perItemCents ?? null
+  const day = cap.perDayCents ?? null
+  const same =
+    cap.mode === want.mode && (cap.mode === "ask" || (want.item !== null && item === want.item && day === want.day))
+  if (same) return { confirmed: true, words: "Confirmed by this computer." }
+  const stricter =
+    cap.mode === "ask" ||
+    want.mode === "none" ||
+    (want.mode === "limit" &&
+      want.item !== null &&
+      item !== null &&
+      item <= want.item &&
+      (want.day === null || (day !== null && day <= want.day)))
+  const held = ruleWords(cap.mode, item, day)
+  return {
+    confirmed: false,
+    words: stricter
+      ? `This computer is stricter and holds it to: ${held}.`
+      : `Not confirmed: this computer holds a different rule: ${held}.`,
+  }
+}
+
+function capTrouble(e: unknown): string {
+  const why = e instanceof CapError ? e.why : "failed"
+  if (why === "offline") return "This computer's Allternit could not be reached. Open Allternit and try again."
+  if (why === "old") return "This computer does not have seat rules for this bot. Update Allternit on it."
+  if (why === "changed") return "The rule changed on this computer. Run the command again."
+  if (why === "signin") return "Sign in again: run `gizzi login`."
+  return "This computer did not answer about seat rules."
+}
+
+export function seats(deps: Deps): Promise<Output> {
+  return withCompany(deps, async ({ company }) => {
+    const held = botSeats(company)
+    if (!held.length) return { ok: true, lines: ["Seats", "  No bot holds a seat."], json: { ok: true, seats: [] } }
+    let bots: Bot[] = []
+    let caps: Cap[] = []
+    let trouble: string | undefined
+    try {
+      bots = await deps.bots.list()
+      caps = await deps.caps.list()
+    } catch (e) {
+      trouble = e instanceof CapError ? capTrouble(e) : plainError(e)
+    }
+    const rows = held.map((seat) => {
+      const want = recordRule(seat)
+      const found = trouble ? { error: trouble } : seatBot(company, seat, bots)
+      const got = found.bot
+        ? confirmation(
+            seat,
+            caps.find((c) => c.botId === found.bot!.id),
+          )
+        : { confirmed: false, words: `Not confirmed: ${found.error}` }
+      return {
+        seat: String(seat.id),
+        title: safe(seat.title),
+        holder: safe(obj(seat.holder).name),
+        botId: found.bot?.id ?? null,
+        rule: ruleWords(want.mode, want.item, want.day),
+        confirmed: got.confirmed,
+        computer: got.words,
+      }
+    })
+    return {
+      ok: true,
+      lines: [
+        "Seats",
+        ...rows.flatMap((r) => [
+          ...wrap(`${r.title} (${r.seat}): ${r.holder}`, "  "),
+          ...wrap(`${r.rule}. ${r.computer}`, "    "),
+        ]),
+      ],
+      json: { ok: true, seats: rows },
+    }
+  })
+}
+
+/** Tightens one bot seat to ask first: the computer's rule first, then the company record. */
+export async function setSeatRule(deps: Deps, seatKey: string, rule: string): Promise<Output> {
+  const said = rule.toLowerCase().replace(/[^a-z]/g, "")
+  if (/^(limit|upto|own|onitsown|same)/.test(said)) return fail(IN_APP)
+  if (said !== "ask" && said !== "askfirst") return fail('The terminal can set one rule: "ask".')
+  return withCompany(deps, async (kept) => {
+    const held = botSeats(kept.company)
+    const k = seatKey.trim().toLowerCase()
+    const byId = held.filter((s) => String(s.id).toLowerCase() === k)
+    const found = byId.length
+      ? byId
+      : held.filter((s) => [s.title, obj(s.holder).name].some((v) => safe(v).toLowerCase() === k))
+    if (found.length > 1)
+      return fail(`More than one seat matches "${seatKey}". Use its id: ${found.map((s) => s.id).join(", ")}.`)
+    const seat = found[0]
+    if (!seat)
+      return fail(
+        held.length
+          ? `No bot holds a seat "${seatKey}". Bot seats: ${held.map((s) => `${safe(s.title)} (${s.id})`).join(", ")}.`
+          : "No bot holds a seat.",
+      )
+    const notSet = (why: string) => fail(`Ask first was not set, and nothing was changed. ${why}`)
+    let bots: Bot[]
+    try {
+      bots = await deps.bots.list()
+    } catch (e) {
+      return notSet(`Your bots could not be listed. ${plainError(e)}`)
+    }
+    const { bot, error } = seatBot(kept.company, seat, bots)
+    if (!bot) return notSet(error!)
+    try {
+      const cap = (await deps.caps.list()).find((c) => c.botId === bot.id)
+      await deps.caps.put(bot.id, {
+        mode: "ask",
+        perItemCents: null,
+        perDayCents: null,
+        seatId: String(seat.id),
+        org: deps.org,
+        version: cap?.version ?? null,
+      })
+    } catch (e) {
+      return notSet(capTrouble(e))
+    }
+    const company = {
+      ...kept.company,
+      seats: list<Json>(kept.company.seats).map((s) => (s?.id === seat.id ? { ...s, yes: "person" } : s)),
+    }
+    const name = safe(obj(seat.holder).name)
+    const set = `This computer now holds ${name} to Ask first.`
+    const out = await commit(deps, { ...kept, company }, set, { seat: seat.id, botId: bot.id, rule: "ask" })
+    if (out.ok) return out.json.saved === false ? { ...out, lines: [...wrap(set), ...out.lines] } : out
+    return fail(`${set} The company record was not updated. Run the command again.`, { enforced: true })
   })
 }

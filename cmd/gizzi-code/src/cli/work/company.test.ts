@@ -72,3 +72,42 @@ describe("the company record", () => {
     expect(text).not.toContain("90000")
   })
 })
+
+describe("seat rules", () => {
+  const seated = { ...record, seats: [{ id: "cto", title: "CTO", holder: { kind: "bot", name: "Rim" }, yes: "same" }] }
+  const bot = (id: string) => ({ id, name: "Rim", config: {}, systemPrompt: "" })
+
+  function computer(bots: ReturnType<typeof bot>[]) {
+    const { deps, row } = account(seated)
+    const puts: unknown[] = []
+    deps.bots = { list: async () => bots } as unknown as company.Deps["bots"]
+    deps.caps = {
+      list: async () => [],
+      put: async (botId, cap) => {
+        puts.push({ botId, ...cap })
+      },
+    }
+    return { deps, row, puts }
+  }
+
+  test("the terminal only tightens", async () => {
+    const { deps, row, puts } = computer([bot("b1")])
+    for (const rule of ["limit 200", "own", "on its own"])
+      expect((await company.setSeatRule(deps, "cto", rule)).ok).toBe(false)
+    expect(puts).toEqual([])
+    expect(row.metadata.officeRev).toBe("a")
+
+    expect((await company.setSeatRule(deps, "cto", "ask")).ok).toBe(true)
+    expect(puts).toMatchObject([{ botId: "b1", mode: "ask", seatId: "cto", org: "personal", version: null }])
+    expect(company.unpack(row.metadata.officeData).seats[0].yes).toBe("person")
+  })
+
+  test("a name two bots share is refused", async () => {
+    const { deps, row, puts } = computer([bot("b1"), bot("b2")])
+    const out = await company.setSeatRule(deps, "cto", "ask")
+    expect(out.ok).toBe(false)
+    expect(out.json.error).toContain("More than one bot")
+    expect(puts).toEqual([])
+    expect(row.metadata.officeRev).toBe("a")
+  })
+})

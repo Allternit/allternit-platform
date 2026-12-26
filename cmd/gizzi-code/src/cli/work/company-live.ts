@@ -14,12 +14,13 @@ import path from "node:path"
 import { Global } from "@/runtime/context/global/index"
 import { Flag } from "@/runtime/context/flag/flag"
 import { Pairing } from "@/runtime/services/pairing/pairing"
-import { platformRequest } from "@/runtime/bots/platform-api"
+import { PlatformApiError, PlatformSignedOutError, platformRequest } from "@/runtime/bots/platform-api"
 import { followThread, parseModelRef, sendThreadTurn, threadApi, turnContextTokens } from "@/runtime/bots/platform-threads"
 import { cloudInferenceToken, cloudOrigin } from "@/runtime/providers/discovery/allternit-cloud"
-import { AccountError, type Bot, type Deps, type Row } from "@/cli/work/company"
+import { AccountError, CapError, type Bot, type Cap, type Deps, type Row } from "@/cli/work/company"
 
 const ACCOUNT = "/api/v1/account-projects"
+const SEAT_CAPS = "/api/v1/office/seat-caps"
 
 async function signedIn(): Promise<Pairing.Stored & { runtimeId: string; userId: string; deviceToken: string }> {
   const stored = await Pairing.load().catch(() => undefined)
@@ -90,6 +91,21 @@ async function listBots(): Promise<Bot[]> {
         systemPrompt: String(a.system_prompt ?? a.systemPrompt ?? ""),
       }
     })
+}
+
+/** allternit-api seat rules, with failures named for the person. */
+async function seatCaps<T>(method: "GET" | "PUT", pathname: string, body?: unknown): Promise<T> {
+  try {
+    return await platformRequest<T>(method, pathname, body, { timeoutMs: 15_000 })
+  } catch (e) {
+    if (e instanceof PlatformSignedOutError) throw new CapError("signin")
+    if (e instanceof PlatformApiError)
+      throw new CapError(
+        e.status === 404 ? "old" : e.status === 409 ? "changed" : e.status === 401 ? "signin" : "failed",
+      )
+    // A reply that is not JSON came from something without the route; anything else never arrived.
+    throw new CapError(e instanceof SyntaxError ? "old" : "offline")
+  }
 }
 
 /** One question to the person's Allternit model (Cloud's default), as gizzi's own chat signs it. */
@@ -177,6 +193,16 @@ export async function liveDeps(options: { org?: string; say: (line: string) => v
         if (!error) return { reply: reply.content }
         const why = reply.content?.trim() || (error as { message?: string }).message || ""
         return { reply: "", failed: why }
+      },
+    },
+    caps: {
+      list: async () => {
+        const body = await seatCaps<{ caps?: Cap[] }>("GET", SEAT_CAPS)
+        if (!Array.isArray(body?.caps)) throw new CapError("old")
+        return body.caps
+      },
+      put: async (botId, cap) => {
+        await seatCaps("PUT", `${SEAT_CAPS}/${encodeURIComponent(botId)}`, cap)
       },
     },
     model,

@@ -1,6 +1,7 @@
 /**
  * `gizzi company` — the company set up in Office on the web or phone: show it, its teams, renewals and
- * brain, ask the brain, add a rule or a renewal, and give a team's bot a job. Logic in cli/work/company.ts.
+ * brain, ask the brain, add a rule or a renewal, give a team's bot a job, and see bot seat rules or set
+ * one to ask first. Logic in cli/work/company.ts.
  */
 import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
@@ -93,9 +94,28 @@ const JobCommand = cmd({
   handler: (args) => run(args, (deps) => company.giveJob(deps, args.team, args.job.join(" "), args.bot)),
 })
 
+const SeatsCommand = cmd({
+  command: "seats",
+  describe: "Bot seats, their rules and whether this computer holds them",
+  builder: (y) => common(y),
+  handler: (args) => run(args, (deps) => company.seats(deps)),
+})
+
+const SetSeatRuleCommand = cmd({
+  command: "set-seat-rule <seat> <rule..>",
+  describe: "Set a bot seat to ask first (limits and On its own are set in the app)",
+  builder: (y) =>
+    common(
+      y
+        .positional("seat", { type: "string", demandOption: true, describe: "seat id, title or bot name" })
+        .positional("rule", { type: "string", array: true, demandOption: true, describe: "ask" }),
+    ),
+  handler: (args) => run(args, (deps) => company.setSeatRule(deps, args.seat, args.rule.join(" "))),
+})
+
 export const CompanyCommand = cmd({
   command: "company",
-  describe: "your company from Office: teams, renewals, brain, rules and jobs",
+  describe: "your company from Office: teams, renewals, brain, rules, seats and jobs",
   builder: (yargs: Argv) =>
     yargs
       .command(viewCommand(["$0", "show"], "show", "Show the company"))
@@ -105,6 +125,8 @@ export const CompanyCommand = cmd({
       .command(AskCommand)
       .command(AddRuleCommand)
       .command(AddRenewalCommand)
-      .command(JobCommand),
+      .command(JobCommand)
+      .command(SeatsCommand)
+      .command(SetSeatRuleCommand),
   async handler() {},
 })
