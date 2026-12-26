@@ -99,7 +99,9 @@ fun ArtifactAppsRow(
 ) {
     val c = AllternitTheme.colors
     var workspace by remember(reloadKey) { mutableStateOf<AppShelfRow?>(null) }
-    workspace?.let { selected -> WorkspaceSettings(selected) { workspace = null } }
+    var reach by remember(reloadKey) { mutableStateOf<AppShelfRow?>(null) }
+    workspace?.let { selected -> WorkspaceSettings(selected, onWhoCanReach = { workspace = null; reach = selected }) { workspace = null } }
+    reach?.let { app -> WhoCanReachSheet(app.ref, app.name) { reach = null } }
     var rows by remember { mutableStateOf<List<AppShelfRow>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
@@ -258,7 +260,7 @@ fun NavigationAppShortcuts(accountId: String?, open: Boolean) {
 }
 
 @Composable
-private fun WorkspaceSettings(app: AppShelfRow, close: () -> Unit) {
+private fun WorkspaceSettings(app: AppShelfRow, onWhoCanReach: () -> Unit, close: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var retryOffline by remember(app.ref) { mutableStateOf(false) }
     var pendingNotice by remember(app.ref) { mutableStateOf<String?>(null) }
@@ -313,6 +315,12 @@ private fun WorkspaceSettings(app: AppShelfRow, close: () -> Unit) {
                 } else if (snapshot == null) {
                     Text("Loading settings…")
                 } else {
+                    if (snapshot.bool("owner") == true) {
+                        TextButton(enabled = !saving, onClick = onWhoCanReach, modifier = Modifier.heightIn(min = 48.dp).testTag("artifactAppWhoCanReach")) {
+                            Icon(painterResource(DesignR.drawable.ph_shield_check), null, modifier = Modifier.size(18.dp))
+                            Text("Who can reach this", Modifier.padding(start = 8.dp))
+                        }
+                    }
                     Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
                     var options by remember(app.ref) { mutableStateOf(emptyList<Pair<String,String>>()) }
                     Text("Choose a widget for 30 days. It replaces the current selection on this phone.")

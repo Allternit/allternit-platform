@@ -27,6 +27,7 @@ async fn setup_with_db() -> (Router, PgPool) {
         .await
         .expect("161 applies");
     sqlx::raw_sql(include_str!("../../migrations_pg/192_hosted_app_updates.sql")).execute(&state.db).await.unwrap();
+    sqlx::raw_sql(include_str!("../../migrations_pg/210_artifact_data_rules.sql")).execute(&state.db).await.unwrap();
     let db = state.db.clone();
     (super::super::routes().with_state(state), db)
 }

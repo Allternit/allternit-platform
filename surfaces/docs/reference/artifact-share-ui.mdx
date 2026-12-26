@@ -31,6 +31,13 @@ See [Artifacts](/guides/artifacts#sharing) for user instructions and
   access and view/edit roles. Its choices continue to save immediately;
   Done closes the panel. Email invitations and public links are not added.
 
+Sharing decides who can open an artifact. Who can read or change the data an
+app keeps is a separate rule, served by `GET` and
+`PUT /api/v2/artifacts/:id/data-access`. A client shows a resource as open to
+the internet only when its `read` or `write` is `anyone`, and offers a choice
+only when `editable` is true. See
+[Who can reach this](/api/artifact-runtime#who-can-reach-this) for the shapes.
+
 Presence remains in `collab/PresenceStack.tsx` and is independent of sharing.
 The compact access stack must not be presented as an online indicator or
 populated with example people when the API is unavailable.
