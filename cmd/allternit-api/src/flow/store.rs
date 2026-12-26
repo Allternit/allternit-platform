@@ -102,7 +102,7 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::new_v4().simple())
 }
 
-fn begin(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+pub(super) fn begin(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     conn.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
@@ -309,11 +309,17 @@ pub fn delete(db: &DbHandle, owner: &str, id: &str, version: i64) -> Result<Vec<
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
+    let mut news = Vec::new();
     for run in &asking {
+        let open = open_approvals(&tx, run)?;
         cancel_unsent(&tx, run, None, "cancelled")?;
+        news.extend(record_resolved(&tx, owner, run, &open)?);
     }
     tx.commit()?;
     changed(owner, &current.definition, true);
+    for (name, data) in news {
+        events::emit(owner, name, data);
+    }
     Ok(asking)
 }
 
@@ -418,7 +424,7 @@ fn step_row(row: &Row<'_>) -> rusqlite::Result<StepRow> {
     })
 }
 
-fn load(conn: &Connection, owner: &str, run_id: &str) -> Result<Work> {
+pub(super) fn load(conn: &Connection, owner: &str, run_id: &str) -> Result<Work> {
     let run = conn
         .query_row(
             &format!("SELECT {RUN} FROM flow_runs WHERE id = ?1 AND owner = ?2"),
@@ -462,9 +468,10 @@ pub fn with_run<T>(
     let mut conn = db.connect()?;
     let tx = begin(&mut conn)?;
     let before = load(&tx, owner, run_id)?;
+    let open = open_approvals(&tx, run_id)?;
     let mut work = before.clone();
     let out = edit(&tx, &mut work)?;
-    let mut news = Vec::new();
+    let mut news = record_resolved(&tx, owner, run_id, &open)?;
     for (old, new) in before.steps.iter().zip(&work.steps) {
         if old != new {
             save_step(&tx, run_id, old, new)?;
@@ -916,6 +923,50 @@ pub fn cancel_unsent(
         }
     }
     Ok(())
+}
+
+/// A run's approvals that still wait for an answer.
+pub fn open_approvals(tx: &Transaction<'_>, run_id: &str) -> Result<Vec<String>> {
+    let mut query =
+        tx.prepare("SELECT id FROM flow_approvals WHERE run_id = ?1 AND state = 'pending'")?;
+    let ids = query
+        .query_map([run_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ids)
+}
+
+/// Whichever of `open` got an answer or was called off in this transaction: write the ledger row
+/// that takes its notification away, and return the live events to send after the commit.
+pub fn record_resolved(
+    tx: &Transaction<'_>,
+    owner: &str,
+    run_id: &str,
+    open: &[String],
+) -> Result<Vec<(&'static str, Value)>> {
+    let mut news = Vec::new();
+    for id in open {
+        let state: String = tx.query_row(
+            "SELECT state FROM flow_approvals WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if state == "pending" {
+            continue;
+        }
+        crate::runtime_events::record_user_event(
+            tx,
+            owner,
+            "approval.resolved",
+            None,
+            &json!({ "approvalId": id, "state": state, "source": "automation" }),
+            Some(&format!("flow:approval.resolved:{id}")),
+        )?;
+        news.push((
+            events::APPROVAL_RESOLVED,
+            json!({ "approvalId": id, "runId": run_id, "state": state }),
+        ));
+    }
+    Ok(news)
 }
 
 /// Whether one of these steps is sending right now, or may have sent something.
