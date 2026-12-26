@@ -1083,8 +1083,10 @@ pub async fn decide_outbound_for_thread(
         }
         Err(e) => {
             warn!(error = %e, outbound_id = %outbound_id, "agent-email: mailflare decision call failed");
-            // Only a clear refusal means an approve did not send. A failed reject never sends.
-            let refused = e.status.is_some_and(|s| s.is_client_error() && s != StatusCode::REQUEST_TIMEOUT);
+            // Only a clear refusal, or a connection never made, means an approve did not send. A failed
+            // reject never sends.
+            let refused = e.message == crate::mailflare_client::NOT_REACHED
+                || e.status.is_some_and(|s| s.is_client_error() && s != StatusCode::REQUEST_TIMEOUT);
             let unknown = approved && !refused;
             if let Ok(conn) = state.db.connect() {
                 if let Err(e) = conn.execute(
