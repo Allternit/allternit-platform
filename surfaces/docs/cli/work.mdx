@@ -226,6 +226,8 @@ gizzi company brain                 # saved facts and their sources
 gizzi company ask "how much is bread?"
 gizzi company add-rule Engineering "Review on Mondays"
 gizzi company add-renewal "Till software" --day 9 --amount 29 --yearly --month 12
+gizzi company seats                 # who holds each seat and its rule
+gizzi company set-seat-rule "CTO" ask  # that bot asks you first
 gizzi company job Engineering "Triage the new bugs"    # --bot "QA Reviewer" for another bot
 ```
 
@@ -234,6 +236,7 @@ gizzi company job Engineering "Triage the new bugs"    # --bot "QA Reviewer" for
   for another one. To change the default, sign in again while that organization is active.
 - `ask` sends the question and the saved facts to your Allternit model. It answers only from those.
 - `add-rule` also writes the team's rules into its bots' instructions.
+- `set-seat-rule` only makes a rule stricter. Loosen or remove one in Office, signed in.
 - `job` goes to the team's lead as a new task and waits for the reply. If it cannot start, the command to
   try again is printed. If it fails later, the reason is printed with the card to open.
 - Bots, jobs and rules for bots go through the Allternit gateway, so Allternit Desktop (or

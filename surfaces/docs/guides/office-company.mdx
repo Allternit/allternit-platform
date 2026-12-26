@@ -70,10 +70,39 @@ details before you add it, and keep passwords in the Vault.
 
 ## What bots decide
 
-You can plan what each bot in a seat decides: **On its own**, **Up to a limit**
-or **Ask first**. This is a plan, and it is not enforced yet. What a bot may do
-without asking is set in that bot's own settings. See
-[Bot autonomy](/guides/bot-autonomy).
+Open a bot's seat in **People and teams** and pick what it may do.
+
+| Rule | What happens |
+| --- | --- |
+| **Ask first** | It asks you before it acts. A seat with no rule set works this way. |
+| **Up to a limit** | It can spend up to your amount in the apps that allow it. Everything else asks you first. |
+| **On its own** | The seat sets no limit. The bot follows its own settings. |
+
+A limit has an amount for each time and, if you want one, an amount for each
+day. A day runs from midnight to midnight UTC. With no amount for each time, the
+limit is $0 and everything asks. When a bot has to ask, the question comes to you.
+
+<Note>
+No connected app works with an amount yet, so today **Up to a limit** asks you
+every time, the same as **Ask first**.
+</Note>
+
+The computer your bots run on enforces the rule. The seat says **Your computer
+enforces this** only after the computer confirms it. If no computer is connected, your
+choice is saved and you can turn it on later. An older computer has to be
+updated first.
+
+- The stricter of the seat's rule and [the bot's own settings](/guides/bot-autonomy) counts.
+- A bot in two seats follows the stricter one.
+- Making a rule stricter can happen by itself when your company syncs. Only you,
+  signed in, can loosen or remove one.
+- A bot that leaves its seat keeps its rule until you remove it.
+- A bot that works in its own app or a terminal can't be made to ask there. While
+  it has a rule, it does not run.
+
+Asking first covers messages, calls, email, connected apps, and commands and file
+edits in the bot's chats. It does not cover payments made in a browser or
+workflow steps.
 
 ## Where it is saved
 
@@ -120,3 +149,6 @@ The pages are in `src/views/office/company/` in allternit-ai, mounted by
   it. A computer's copy could otherwise delete the company when it is removed there.
 - A bot made here carries `config.officeTeam` and `config.officeRole`. Set up
   uses them to find a bot it already made.
+- A seat keeps its rule in `yes` (`person`, `limit` or `same`), with `limit` and `limitDay` in
+  dollars. `holder.botId` names the real bot. The rule is enforced from the computer's own copy, read and
+  changed at `/api/v1/office/seat-caps`, never from this record.

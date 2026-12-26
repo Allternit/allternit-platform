@@ -3772,7 +3772,7 @@
       "label": "Office: your company of people and bots",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Signed in, Office has company pages beside the floor: Today, Map, Rooms, Computers, People and teams, Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Seat limits are recorded, not enforced. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged). iPhone, Android and the gizzi company command are in platform PR 4059, not merged.",
+      "description": "Signed in, Office has company pages beside the floor: Today, Map, Rooms, Computers, People and teams, Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Each bot seat has a rule (ask first, up to a limit, on its own) that the runtime enforces from its own table through /api/v1/office/seat-caps; that part is on branch feat/bot-seat-caps, not merged. No connector supports a spending amount yet, so a limit asks every time. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged). iPhone, Android and the gizzi company command are in platform PR 4059, not merged.",
       "touches": [
         "allternit-ai/src/views/office/company",
         "allternit-ai/src/views/office/OfficeView.tsx",
