@@ -46,6 +46,8 @@ enum BotRoute: Hashable {
     case projectNode(dagId: String, nodeId: String, title: String)
     /// The bots' floor (the web's Office view).
     case office
+    /// One of the company's pages, opened from the floor's menu.
+    case company(CompanyPage)
 }
 
 extension BotRoute {
@@ -187,6 +189,19 @@ struct BotsModeRootView: View {
             UserDefaults.standard.removeObject(forKey: "open-bot-project")
             navigator.path = [.project(project)]
         }
+        // `-open-office-company <page>`: opens that company page (home, team:support, thing:t1; screenshots).
+        .onChange(of: store.bots.count, initial: true) { _, _ in
+            guard let raw = UserDefaults.standard.string(forKey: "open-office-company"), !store.bots.isEmpty,
+                  navigator.path.isEmpty else { return }
+            // `floor`: the Office floor, whose menu opens the pages.
+            guard let route = raw == "floor" ? BotRoute.office : CompanyPage(debugName: raw).map(BotRoute.company) else { return }
+            UserDefaults.standard.removeObject(forKey: "open-office-company")
+            navigator.path = [route]
+            // `-open-office-company setup:making`: the teams being made, answered by the sample only.
+            if raw == "setup:making", SampleWorkspace.isEnabled {
+                Task { await CompanyStore.shared.open(); CompanyStore.shared.build() }
+            }
+        }
         // `-open-group-chat <name>`: opens that room once groups load.
         .onChange(of: store.groups.count) { _, _ in
             guard let name = UserDefaults.standard.string(forKey: "open-group-chat"),
@@ -299,6 +314,8 @@ struct BotRouteDestination: View {
             GroupsListView()
         case .office:
             OfficeFloorView()
+        case .company(let page):
+            CompanyPageView(page: page)
         case .group(let id):
             GroupChatView(groupId: id)
         case .computers:

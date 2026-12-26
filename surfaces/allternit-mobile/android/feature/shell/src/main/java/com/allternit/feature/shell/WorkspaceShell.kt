@@ -982,6 +982,7 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         openProjectInLibrary = { id -> page = ShellPage.Project(id) },
         openInbox = { inboxOpen = true },
         officeFloor = com.allternit.feature.office.OfficeFeature.floor,
+        officeCompany = com.allternit.feature.office.OfficeFeature.company,
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
         openSettingsPage = { id -> settingsStart = id; page = ShellPage.Settings },
         openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },

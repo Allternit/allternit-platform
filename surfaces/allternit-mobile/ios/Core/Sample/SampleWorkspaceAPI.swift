@@ -57,6 +57,11 @@ enum SampleWorkspaceAPI {
             return settings
         }
 
+        // Office's company record (Features/Office/Company).
+        if namespace == .v1, let company = SampleCompany.shared.answer(method: method, parts: parts, query: query, body: body) {
+            return company
+        }
+
         // Connect kit: account rows (cloud) and the computer's rows (relay).
         if namespace == .v1, let connections = SampleConnections.shared.answer(method: method, url: url, parts: parts, body: body) {
             return connections

@@ -16,6 +16,8 @@ struct AccountProfileView: View {
     @State private var switchingTo: String?? = nil
     @State private var errorMessage: String? = nil
     @State private var isDeletePresented = false
+    /// Set while the person is asked about company changes that did not save.
+    @State private var leaveUnsaved: (@MainActor () -> Void)? = nil
     @StateObject private var statusModel = UserStatusModel()
 
     var body: some View {
@@ -97,6 +99,7 @@ struct AccountProfileView: View {
             DeleteAccountView(onDeleted: onClose)
         }
         .task { await loadOrganizations() }
+        .unsavedCompanyAlert($leaveUnsaved)
     }
 
     // MARK: - Account switcher
@@ -194,7 +197,11 @@ struct AccountProfileView: View {
     }
 
     @MainActor
-    private func signOut() async {
+    private func signOut(evenUnsaved: Bool = false) async {
+        if !evenUnsaved, !(await CompanyStore.shared.flush()) {
+            leaveUnsaved = { Task { await signOut(evenUnsaved: true) } }
+            return
+        }
         do {
             try await authManager.signOut()
             AccountPlanStore.shared.reset()

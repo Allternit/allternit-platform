@@ -292,7 +292,8 @@ internal fun <T> BotsResult<T>.orNull(): T? = (this as? BotsResult.Ok)?.value
 data class AccountBot(val id: String, val title: String, val brief: String) {
     companion object {
         fun from(o: JsonObject): AccountBot? {
-            if (o.str("deleted_at") != null) return null
+            // `officeCompany` is the company Office keeps in the account, not a bot.
+            if (o.str("deleted_at") != null || o.child("metadata")?.str("officeCompany") != null) return null
             val id = o.str("id") ?: return null
             return AccountBot(id, o.str("title") ?: "Bot", (o.str("instructions") ?: o.str("description")).orEmpty())
         }

@@ -456,12 +456,14 @@ async fn adopt(
                 }
             }
         }
-        // First computer wins; the same computer adopting again is a no-op.
+        // First computer wins; the same computer adopting again is a no-op. Office keeps a whole company in one of these
+        // rows (`metadata.officeCompany`): no computer adopts it, or deleting that copy would delete the company.
         let row: Option<ProjectRow> = sqlx::query_as(&format!(
             "UPDATE account_projects SET \
                updated_at = CASE WHEN adopted_computer_id IS NULL THEN now() ELSE updated_at END, \
                adopted_computer_id = $3 \
              WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL \
+               AND NOT (metadata ? 'officeCompany') \
                AND (adopted_computer_id IS NULL OR adopted_computer_id = $3) RETURNING {COLUMNS}"
         ))
         .bind(&id)
@@ -1024,6 +1026,14 @@ mod tests {
         assert_eq!(unadopted["projects"], json!([]));
         let (_, all) = send(&router, "GET", "/api/v1/account-projects", "user_a", None).await;
         assert_eq!(all["projects"].as_array().unwrap().len(), 1);
+
+        // The company Office keeps in the account stays there: a computer's copy could delete it.
+        let (_, office) = send(&router, "POST", "/api/v1/account-projects", "user_a", Some(json!({ "kind": "bot", "title": "Bakery (Office)", "metadata": { "officeCompany": "personal" } }))).await;
+        let office = format!("/api/v1/account-projects/{}", office["id"].as_str().unwrap());
+        let (status, _) = signed(&router, "POST", &format!("{office}/adopted"), "rt_home", Some(json!({ "computer_id": "rt_home" }))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (_, kept) = send(&router, "GET", &office, "user_a", None).await;
+        assert!(kept["adopted_computer_id"].is_null(), "{kept}");
 
         // A bad signature is refused.
         let req = Request::builder().method("GET").uri("/api/v1/account-projects")

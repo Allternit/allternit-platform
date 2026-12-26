@@ -145,6 +145,12 @@ pub async fn sync_once(db: &DbHandle, owner: &str, runtime_id: &str, cloud: &dyn
             report.skipped.push(remote.id);
             continue;
         }
+        // The company Office keeps in the account is not a project (allternit-ai views/office/company/store.ts).
+        // A copy here would mirror its own deletion back and take the company with it.
+        if remote.metadata.get("officeCompany").is_some() {
+            report.skipped.push(remote.id);
+            continue;
+        }
         let mine = remote.adopted_computer_id.as_deref() == Some(runtime_id);
         match (remote.adopted_computer_id.is_some(), remote.deleted_at.is_some(), mine) {
             (false, false, _) => adopt(db, owner, runtime_id, cloud, &remote, &mut report).await?,
@@ -354,6 +360,22 @@ mod tests {
         sync_once(&db, "user_1", "rt_me", &cloud).await.unwrap();
         let count: i64 = db.connect().unwrap().query_row("SELECT COUNT(*) FROM cowork_projects WHERE id = ?1", params![a], |r| r.get(0)).unwrap();
         assert_eq!(count, 1);
+    }
+
+    /// Adopting it would let a delete on this computer erase the company in the account.
+    #[tokio::test]
+    async fn leaves_the_office_company_in_the_account() {
+        let db = test_db("office").await;
+        let (new, adopted) = ("77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888");
+        let mut rows = [project(new, "Corner Bakery (Office)", None, false), project(adopted, "Corner Bakery (Office)", Some("rt_me"), false)];
+        for row in &mut rows {
+            row["metadata"] = json!({ "officeCompany": "personal", "archived": true });
+        }
+        let cloud = FakeCloud { listing: json!({ "projects": rows }), adopt_status: 200, calls: Mutex::new(Vec::new()) };
+        let report = sync_once(&db, "user_1", "rt_me", &cloud).await.unwrap();
+        assert!(report.adopted.is_empty());
+        assert!(local(&db, new).is_none());
+        assert!(!cloud.calls.lock().unwrap().iter().any(|(method, _, _)| method != "GET"), "nothing is written or deleted in the account");
     }
 
     #[tokio::test]

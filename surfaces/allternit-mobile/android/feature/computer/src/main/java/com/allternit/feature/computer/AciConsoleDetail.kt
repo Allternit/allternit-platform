@@ -276,21 +276,26 @@ private fun SessionEndedCard(computer: ConsoleComputer, onSignedOut: () -> Unit)
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var unsaved by remember { mutableStateOf(false) }
+    fun signOut(evenUnsaved: Boolean) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                if (!evenUnsaved && !AllternitAuth.saveBeforeLeaving()) { unsaved = true; return@launch }
+                val r = AllternitAuth.signOut()
+                if (r.ok) onSignedOut() else { error = r.error ?: "Couldn't sign out. Try again." }
+            } finally { busy = false }
+        }
+    }
+    if (unsaved) com.allternit.core.design.UnsavedCompanyDialog(onStay = { unsaved = false }, onLeave = { unsaved = false; signOut(evenUnsaved = true) })
     Column(Modifier.testTag("aciConsoleSessionEnded")) {
         CCard {
             CTitle("Your session ended")
             CText("Sign in to Allternit again to open ${computer.name}.")
             error?.let { CText(it, color = AllternitStatic.StatusError) }
-            AciPillButton(if (busy) "Signing out…" else "Sign in again", "aciConsoleSignInAgain") {
-                if (busy) return@AciPillButton
-                busy = true
-                error = null
-                scope.launch {
-                    val r = AllternitAuth.signOut()
-                    busy = false
-                    if (r.ok) onSignedOut() else { error = r.error ?: "Couldn't sign out. Try again." }
-                }
-            }
+            AciPillButton(if (busy) "Signing out…" else "Sign in again", "aciConsoleSignInAgain") { signOut(evenUnsaved = false) }
         }
     }
 }

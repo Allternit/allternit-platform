@@ -214,6 +214,8 @@ class BotsHost(
     val openSettingsPage: (String) -> Unit = {},
     /** The bot Memory page's and Reflect's "Add a computer" (no running computer): opens Computers. Null hides the action. */
     val openComputers: (() -> Unit)? = null,
+    /** "Your company" in the Office floor's menu, from :feature:office like [officeFloor]. Null hides the entry. */
+    val officeCompany: (@Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit)? = null,
 )
 
 /**
@@ -233,6 +235,21 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
 
     /** The shell's sign-in (Settings), for the chief dock's signed-out state. */
     fun openSignIn() = host.openSignIn()
+
+    /** The Office's company pages ([BotsHost.officeCompany]), over the floor. */
+    val hasCompany: Boolean get() = host.officeCompany != null
+    fun openCompany() = nav.open(BotRoute.OfficeCompany)
+
+    /** A job, a room and a bot's computer, on the screens Bots mode already has. */
+    fun openThread(thread: BotThread) = nav.openThread(thread)
+    fun openGroup(groupId: String) = nav.open(BotRoute.Group(groupId))
+    fun openComputer(botId: String) = nav.open(BotRoute.Computer(botId))
+    val openComputers: (() -> Unit)? get() = host.openComputers
+    fun openConnections() = host.openConnections()
+
+    /** The new group chat sheet. [onCreated] gets the room's id once it exists. */
+    @Composable
+    fun NewRoom(onDismiss: () -> Unit, onCreated: (groupId: String) -> Unit) = NewGroupChatSheet(store, onDismiss) { onCreated(it.id) }
 
     /** The shell's existing main-bot picker ([BotsHost.mainBotPicker]), or null when the shell didn't provide one. */
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? get() = host.mainBotPicker
@@ -356,6 +373,8 @@ sealed interface BotRoute {
     data object Decisions : BotRoute
     /** The bots' Office floor (iOS BotRoute.office). */
     data object Office : BotRoute
+    /** The Office's company pages. */
+    data object OfficeCompany : BotRoute
 }
 
 /** The bot a pushed route is about, for the mode orb's face; null for team-level routes. */
@@ -1275,6 +1294,12 @@ private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeS
                     val kit = remember(host, store, nav) { BotsOfficeKit(host, store, nav) }
                     floor(store, host.backend, { id -> nav.open(BotRoute.Chat(id, null)) }, nav::back, kit)
                 }
+            }
+        }
+        BotRoute.OfficeCompany -> host.officeCompany?.let { company ->
+            Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeCompanyScreen")) {
+                val kit = remember(host, store, nav) { BotsOfficeKit(host, store, nav) }
+                company(store, nav::back, kit)
             }
         }
         BotRoute.Hub -> AgentHubScreen(host, store, nav)
