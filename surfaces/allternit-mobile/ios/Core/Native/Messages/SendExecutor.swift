@@ -12,7 +12,8 @@ import UIKit
 //   1. claims `idempotency_key` once (a replay returns the first outcome),
 //   2. refuses after `expires_at`,
 //   3. recomputes `payload_hash` and refuses a mismatch,
-//   4. refuses a chat with no history,
+//   4. refuses a chat with no history (a number the owner typed into a task
+//      has none: the owner says yes to that exact number and text),
 //   5. sends through the "Allternit Send Texts" shortcut when it is set up
 //      (the I3 queue), otherwise opens a prefilled compose sheet (D10) that
 //      the person taps Send on,
@@ -158,6 +159,32 @@ final class SendExecutor: MessagesSendHandling {
     // MARK: - MessagesSendHandling
 
     func execute(params p: [String: Any], caller: NativeCaller, conversation: StoredConversation) async throws -> Any {
+        try await execute(p, caller, conversationId: conversation.id) {
+            // 4. Only to a chat that already has history.
+            guard conversation.messageCount > 0 else {
+                throw AppPhoneRPCError(code: "no_prior_thread", message: "Texts go only to a chat that already has messages.")
+            }
+            guard !conversation.isGroup,
+                  let recipient = try? self.store.recipientHandle(conversationId: conversation.id), !recipient.isEmpty else {
+                throw AppPhoneRPCError(code: "unsupported_os",
+                                       message: "This chat cannot be texted from Allternit yet (group chats, or a chat to import again).")
+            }
+            return recipient
+        }
+    }
+
+    func executeTyped(params p: [String: Any], caller: NativeCaller, number: String) async throws -> Any {
+        try await execute(p, caller, conversationId: TypedNumber.conversationId(number)) { number }
+    }
+
+    func firstText(by principal: String, to number: String) -> Date? {
+        let id = TypedNumber.conversationId(number)
+        return jobs().filter { $0.principal == principal && $0.conversationId == id && $0.outcome != .cancelled && $0.outcome != .failed }
+            .map(\.createdAt).min()
+    }
+
+    private func execute(_ p: [String: Any], _ caller: NativeCaller, conversationId: String,
+                         recipient find: () throws -> String) async throws -> Any {
         guard let jobId = Self.string(p["job_id"]), jobId.count <= 200 else { throw Self.bad("job_id is required.") }
         guard let body = p["body"] as? String, !body.isEmpty, body.count <= 4000 else {
             throw Self.bad("body must be 1-4000 characters.")
@@ -167,11 +194,11 @@ final class SendExecutor: MessagesSendHandling {
         }
         guard let key = Self.string(p["idempotency_key"]), key.count <= 200 else { throw Self.bad("idempotency_key is required.") }
         guard let expiresAt = MessageTime.parse(p["expires_at"]) else { throw Self.bad("expires_at must be an ISO 8601 time.") }
-        let recomputed = MessagePayloadHash.compute(conversationId: conversation.id, body: body)
+        let recomputed = MessagePayloadHash.compute(conversationId: conversationId, body: body)
 
         // 1. A replay returns the first outcome and never sends again.
         if let earlier = jobs().first(where: { $0.idempotencyKey == key && $0.principal == caller.principal }) {
-            guard earlier.payloadHash == recomputed, earlier.conversationId == conversation.id else {
+            guard earlier.payloadHash == recomputed, earlier.conversationId == conversationId else {
                 throw AppPhoneRPCError(code: "changed", message: "That key was already used for a different text.")
             }
             return refreshed(earlier).wire
@@ -188,18 +215,10 @@ final class SendExecutor: MessagesSendHandling {
         guard recomputed == hash else {
             throw AppPhoneRPCError(code: "changed", message: "The text is not the one that was approved. Nothing was sent.")
         }
-        // 4. Only to a chat that already has history.
-        guard conversation.messageCount > 0 else {
-            throw AppPhoneRPCError(code: "no_prior_thread", message: "Texts go only to a chat that already has messages.")
-        }
-        guard !conversation.isGroup,
-              let recipient = try? store.recipientHandle(conversationId: conversation.id), !recipient.isEmpty else {
-            throw AppPhoneRPCError(code: "unsupported_os",
-                                   message: "This chat cannot be texted from Allternit yet (group chats, or a chat to import again).")
-        }
+        let recipient = try find()
 
         // Claim before sending, so a second call while this one runs is a replay.
-        var job = SendJobRecord(jobId: jobId, principal: caller.principal, conversationId: conversation.id,
+        var job = SendJobRecord(jobId: jobId, principal: caller.principal, conversationId: conversationId,
                                 payloadHash: hash, idempotencyKey: key, outcome: .executing, route: nil,
                                 createdAt: now(), submittedAt: nil, finishedAt: nil, foundOutgoing: false, failure: nil)
         save(job)
@@ -224,7 +243,7 @@ final class SendExecutor: MessagesSendHandling {
                                    message: "Open the Allternit app on the iPhone to send this text.")
         }
         save(job)
-        MessagesActivityLog.shared.record(principal: caller.principal, kind: .send(job.outcome), conversationId: conversation.id)
+        MessagesActivityLog.shared.record(principal: caller.principal, kind: .send(job.outcome), conversationId: conversationId)
         return job.wire
     }
 
@@ -344,7 +363,14 @@ final class SendExecutor: MessagesSendHandling {
     func refreshed(_ job: SendJobRecord) -> SendJobRecord {
         guard job.outcome == .submittedToOS || job.outcome == .unknown else { return job }
         let since = job.submittedAt ?? job.createdAt
-        guard let recent = try? store.messages(conversationId: job.conversationId, before: nil, limit: 50) else { return job }
+        let chats: [String]
+        if let number = TypedNumber.number(in: job.conversationId) {
+            guard store.exists else { return job }
+            chats = ((try? store.conversations(withNumber: number)) ?? []).map(\.id)
+        } else {
+            chats = [job.conversationId]
+        }
+        let recent = chats.flatMap { (try? store.messages(conversationId: $0, before: nil, limit: 50)) ?? [] }
         let found = recent.contains { m in
             m.fromMe && m.date >= since.addingTimeInterval(-Self.evidenceSlack)
                 && MessagePayloadHash.compute(conversationId: job.conversationId, body: m.body) == job.payloadHash

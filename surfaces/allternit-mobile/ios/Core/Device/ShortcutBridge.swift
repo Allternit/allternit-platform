@@ -38,7 +38,11 @@ final class ShortcutBridge {
         /// x-error, with Shortcuts' `errorMessage`.
         case failed(String)
         case cancelled
-        case timedOut
+        /// `fetched`: the shortcut took its request, so it may have done
+        /// something. Only an Allternit shortcut that never came for its
+        /// request is known to have done nothing; the person's own shortcuts
+        /// get their input in the URL, so those always count as fetched.
+        case timedOut(fetched: Bool)
         /// `shortcuts://` would not open (Shortcuts deleted, or restricted).
         case couldNotOpen
     }
@@ -131,7 +135,7 @@ final class ShortcutBridge {
             self.pending[requestId]?.timer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(wait))
                 guard !Task.isCancelled else { return }
-                self?.finish(requestId, .timedOut)
+                self?.timeOut(requestId)
             }
             Task { [weak self] in
                 guard let self else { return }
@@ -147,7 +151,7 @@ final class ShortcutBridge {
         guard let id = requestId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               let entry = pending[id], entry.name == shortcut, let input = entry.input else { return "" }
         guard now() < entry.deadline else {
-            finish(id, .timedOut)
+            timeOut(id)
             return ""
         }
         pending[id]?.input = nil
@@ -174,6 +178,10 @@ final class ShortcutBridge {
         }
         guard pending.count == 1, let only = pending.keys.first else { return false }
         return finish(only, .output(result, .appIntent))
+    }
+
+    private func timeOut(_ id: String) {
+        finish(id, .timedOut(fetched: pending[id]?.input == nil))
     }
 
     @discardableResult
@@ -307,11 +315,12 @@ final class ShortcutBridge {
             return PhoneUseEnvelope.failure("shortcut_failed", why)
         case .cancelled:
             return PhoneUseEnvelope.failure("cancelled", "The \"\(name)\" shortcut was cancelled on the iPhone.")
-        case .timedOut:
+        case .timedOut(let fetched):
             // No answer at all: most often the shortcut isn't there or doesn't
             // end with Return Result to Allternit.
             return PhoneUseEnvelope.needsYou(.shortcutNotInstalled, name: name, error: "timeout", extra: [
                 "timeout_s": timeoutSeconds,
+                "fetched": fetched,
                 "hint": "If \"\(name)\" is installed, make its last step Return Result to Allternit.",
             ])
         case .couldNotOpen:

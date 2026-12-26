@@ -225,6 +225,23 @@ final class MessagesSettingsModel: ObservableObject {
     }
 }
 
+/// The names of the owner's tasks as last seen in Automation Tasks, so the
+/// Messages screens can say which task has access. Ids and names only.
+enum TaskNames {
+    private static let key = "nativeBridge.messages.taskNames"
+
+    static func name(_ id: String) -> String? {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[id]
+    }
+
+    static func remember(_ names: [String: String]) {
+        guard !names.isEmpty else { return }
+        var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+        all.merge(names) { $1 }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+}
+
 /// Plain names for principals and scopes.
 enum MessagesWords {
     static func agentName(_ principal: String) -> String {
@@ -235,7 +252,7 @@ enum MessagesWords {
         case "bot": return "Bot \(rest.count > 12 ? String(rest.prefix(8)) : rest)"
         case "mcp": return knownClients[rest] ?? rest
         case "runtime": return rest.prefix(1).uppercased() + rest.dropFirst()
-        case "workflow": return "Workflow \(rest)"
+        case "workflow": return TaskNames.name(rest) ?? "Automation task"
         case "local": return rest == "desktop" ? "Allternit on your computer" : (rest == "gizzi" ? "Gizzi Code" : "On-device \(rest)")
         default: return principal
         }
@@ -246,7 +263,7 @@ enum MessagesWords {
         case "bot": return "Your bot"
         case "mcp": return "Outside app"
         case "runtime": return "Agent runtime"
-        case "workflow": return "Workflow"
+        case "workflow": return "Automation task"
         case "local": return "Allternit"
         default: return "Agent"
         }
