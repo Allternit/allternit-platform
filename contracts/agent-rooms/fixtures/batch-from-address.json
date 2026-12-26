@@ -1,0 +1,48 @@
+{
+  "name": "batch-from-address",
+  "endpoint": "POST /api/v1/bot-routing/deliver-batch",
+  "caller": "cloud",
+  "note": "author.address is the session to answer. Trust stays `team`: Eoj does not own this computer.",
+  "request": {
+    "schema": "DeliverBatchRequest",
+    "body": {
+      "idempotencyKey": "msg_03",
+      "target": "sam/api-codex",
+      "sessionId": "sess_9",
+      "items": [
+        {
+          "id": "msg_03",
+          "kind": "message",
+          "author": {
+            "kind": "person",
+            "userId": "user_eoj",
+            "display": "Eoj",
+            "address": "eoj/web-claude"
+          },
+          "trust": "team",
+          "text": "Which branch?",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "replyTo": null
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "DeliverBatchResponse",
+    "body": {
+      "hopId": "hop_j1",
+      "state": "delivered",
+      "tier": "push",
+      "note": "Delivered.",
+      "items": [
+        {
+          "id": "msg_03",
+          "state": "delivered",
+          "tier": "push",
+          "note": "Delivered."
+        }
+      ]
+    }
+  }
+}
