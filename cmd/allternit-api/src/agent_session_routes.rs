@@ -1999,12 +1999,13 @@ async fn send_message(
             metadata.remove("image_prompt");
         }
     }
-    // Empty while `photon_routes::BOT_KEY_DELIVERY` is off.
     // The bot's keys, for its own tool processes: looked up here, only for the
-    // signed-in owner of that bot, and held in gizzi's memory for the turn.
-    if let (Some(user), Some(bot)) = (user.as_ref(), payload["bot"]["id"].as_str().map(str::to_string)) {
-        let keys = crate::photon_routes::bot_tool_secrets(&state.db, &user.0.user_id, &bot);
-        if body.no_reply != Some(true) && !keys.is_empty() {
+    // signed-in owner of that bot and only what the Vault rules allow, and held
+    // in gizzi's memory for the turn. A no-reply note starts no turn, so it must
+    // not spend an approval.
+    if let (Some(user), Some(bot), false) = (user.as_ref(), payload["bot"]["id"].as_str().map(str::to_string), body.no_reply == Some(true)) {
+        let keys = crate::photon_routes::bot_tool_secrets(&state.db, &user.0.user_id, &bot, &session_id);
+        if !keys.is_empty() {
             payload["toolSecrets"] = serde_json::Value::Object(keys);
         }
     }

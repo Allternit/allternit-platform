@@ -68,6 +68,11 @@ fn runtime_key_path() -> std::path::PathBuf {
             return path.into();
         }
     }
+    // Tests never write a key into the developer's own data folder.
+    #[cfg(test)]
+    if std::env::var_os("ALLTERNIT_DATA_DIR").is_none() {
+        return std::env::temp_dir().join(format!("allternit-test-key-{}", std::process::id()));
+    }
     let directory = std::env::var("ALLTERNIT_DATA_DIR")
         .ok()
         .filter(|value| !value.is_empty())
@@ -90,6 +95,9 @@ pub fn ensure_platform_key() -> bool {
     if encryption_enabled() {
         return true;
     }
+    // One creator at a time: a second one could otherwise read the new file before it is written.
+    static CREATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _creating = CREATING.lock().unwrap_or_else(|e| e.into_inner());
     // Generate 256 bits of randomness as a 64-char hex passphrase (two UUID v4s).
     let mut bytes = [0u8; 32];
     bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());

@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tracing::info;
 
+use crate::allternit_vault::vault_items::{self, KeyAccess};
 use crate::auth::AuthUser;
 use crate::AppState;
 
@@ -32,7 +33,7 @@ pub fn photon_router() -> Router<Arc<AppState>> {
     Router::new()
         // Secrets
         // POST: web builds before 2026-12-25 send it.
-        .route("/agents/:agent_id/secrets/:key", put(set_secret).post(set_secret))
+        .route("/agents/:agent_id/secrets/:key", put(set_secret).post(set_secret).delete(delete_secret))
         .route(
             "/agents/:agent_id/secrets/resolve",
             post(resolve_agent_secrets),
@@ -129,33 +130,26 @@ struct ResolveSecretsResponse {
     /// Always empty. Kept so older clients, which read values from here, still
     /// parse the response and simply find none.
     secrets: Vec<Value>,
-    /// Keys that are stored and usable. Bots do not receive them yet
-    /// (`BOT_KEY_DELIVERY`).
+    /// Keys that are stored and usable. A key nobody set a rule for is listed
+    /// here too, and is still not handed to the bot (`KeyAccess::NoRule`).
     ready: Vec<String>,
-    /// Keys waiting on the person: `{ key, approval_id }`. Empty until bot
-    /// access rules exist.
+    /// Keys waiting on the person: `{ key, approval_id }`.
     held: Vec<Value>,
     missing: Vec<String>,
     errors: Vec<String>,
 }
 
-/// Whether a bot's commands get its stored keys. OFF: text from outside (a web
-/// page, an email, a file) that reaches a conversation could make a command
-/// send a key out, and nothing asks the owner first. Turn it on only together
-/// with the Vault access rules (step V3: ask by default), and check them here.
-const BOT_KEY_DELIVERY: bool = false;
-
 /// The keys a turn hands to the bot's tool processes. Every turn that delivers
-/// keys calls this, so `BOT_KEY_DELIVERY` decides for all of them.
+/// keys calls this, so the Vault access rules decide for all of them. A key that
+/// asks is left out and the owner gets an approval. Call it only when the turn
+/// is about to run: it spends a waiting yes.
 pub(crate) fn bot_tool_secrets(
     db: &crate::db::DbHandle,
     user_id: &str,
     agent_id: &str,
+    session_id: &str,
 ) -> serde_json::Map<String, Value> {
-    if !BOT_KEY_DELIVERY {
-        return serde_json::Map::new();
-    }
-    stored_bot_keys(db, user_id, agent_id)
+    vault_items::keys_for_turn(db, user_id, agent_id, session_id, stored_bot_keys(db, user_id, agent_id))
 }
 
 /// The bot's stored keys (`KEY` to value) for its own tool processes, or an
@@ -204,10 +198,12 @@ async fn set_secret(
         return Err(err(StatusCode::BAD_REQUEST, "invalid_key", "Provider keys and cloud sign-ins are saved with the bot's harness_config"));
     }
 
-    let sealed = crate::token_crypto::seal(&req.value);
-    if sealed.is_empty() {
+    if req.value.is_empty() {
         return Err(err(StatusCode::BAD_REQUEST, "empty_value", "Secret value cannot be empty"));
     }
+    let sealed = crate::agent_gateway_routes::seal_strict(&req.value).ok_or_else(|| {
+        err(StatusCode::SERVICE_UNAVAILABLE, "encryption_unavailable", "This computer could not make an encryption key, so the key was not saved.")
+    })?;
 
     tokio::task::spawn_blocking({
         let db = state.db.clone();
@@ -218,9 +214,12 @@ async fn set_secret(
         let required = req.required;
         let user_id = user.user_id.clone();
         move || {
-            let conn = db.connect().map_err(internal)?;
+            let mut conn = db.connect().map_err(internal)?;
+            // The key and its Ask rule are one write: a new key never exists without a rule.
+            // Replacing a key's value keeps the rule it has.
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(internal)?;
             let id = uuid::Uuid::new_v4().to_string();
-            conn.execute(
+            tx.execute(
                 "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value, required, description, updated_at)
                  VALUES (?1, ?2, ?3, COALESCE(?4, ?5), ?5, ?6, COALESCE(?7, 0), ?8, CURRENT_TIMESTAMP)
                  ON CONFLICT(agent_id, key) DO UPDATE SET
@@ -232,6 +231,9 @@ async fn set_secret(
                 params![id, agent_id, user_id, name, key, sealed, required.map(i32::from), description],
             )
             .map_err(internal)?;
+            // Writes nothing when the key was already there: its row kept its own id.
+            vault_items::ask_for_new_key(&tx, &user_id, &agent_id, &id).map_err(internal)?;
+            tx.commit().map_err(internal)?;
             Ok::<_, ApiError>(())
         }
     })
@@ -239,6 +241,36 @@ async fn set_secret(
     .map_err(|e| internal(e))??;
 
     Ok((StatusCode::NO_CONTENT, ()).into_response())
+}
+
+/// Remove a bot's key and its rules. A turn already running keeps the copy it got.
+async fn delete_secret(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Path((agent_id, key)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    require_agent_owner(&state, &user, &agent_id)?;
+    let mut conn = state.db.connect().map_err(internal)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(internal)?;
+    // Provider keys and cloud sign-ins share the table and belong to the bot's harness_config.
+    let row_id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM agent_secrets WHERE agent_id = ?1 AND key = ?2 AND key NOT LIKE 'harness:%'",
+            params![agent_id, key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some(row_id) = row_id else {
+        return Err(err(StatusCode::NOT_FOUND, "not_found", "This bot has no key with this name"));
+    };
+    tx.execute("DELETE FROM agent_secrets WHERE id = ?1", params![row_id]).map_err(internal)?;
+    vault_items::forget_key(&tx, &row_id).map_err(internal)?;
+    tx.commit().map_err(internal)?;
+    if let Err(error) = vault_items::close_asks(&state.db, &conn, &user.user_id, &format!("bot:{row_id}")) {
+        tracing::warn!(%error, "a removed key's open approval could not be closed");
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn resolve_agent_secrets(
@@ -257,6 +289,7 @@ async fn resolve_agent_secrets(
         let db = state.db.clone();
         let agent_id = agent_id.clone();
         let refs = req.refs.clone();
+        let user_id = user.user_id.clone();
         move || {
             let conn = db.connect().map_err(internal)?;
             let mut out = ResolveSecretsResponse::default();
@@ -279,8 +312,20 @@ async fn resolve_agent_secrets(
                                 out.missing.push(r.key.clone());
                             }
                             out.errors.push(format!("{}: could not decrypt", r.key));
-                        } else {
+                            continue;
+                        }
+                        // Provider keys and cloud sign-ins have no rule and are never handed over.
+                        if r.key.starts_with(crate::agent_routes::HARNESS_KEY_PREFIX) {
                             out.ready.push(r.key);
+                            continue;
+                        }
+                        match vault_items::key_access(&db, &user_id, &agent_id, &r.key, None) {
+                            Ok(KeyAccess::Held(approval_id)) => out.held.push(json!({ "key": r.key, "approval_id": approval_id })),
+                            Ok(_) => out.ready.push(r.key),
+                            Err(error) => {
+                                tracing::warn!(%agent_id, %error, "could not check a key's rule");
+                                out.errors.push(format!("{}: could not check its rule", r.key));
+                            }
                         }
                     }
                     None => {
@@ -608,15 +653,7 @@ mod secret_value_tests {
         }
     }
 
-    #[tokio::test]
-    async fn no_turn_gets_the_keys_while_delivery_is_off() {
-        let temp = tempfile::tempdir().unwrap();
-        let state = state_with_key(temp.path()).await;
-        assert!(!BOT_KEY_DELIVERY, "needs the Vault access rules (V3) first");
-        assert!(bot_tool_secrets(&state.db, "u1", "b1").is_empty());
-    }
-
-    /// The lookup behind the switch.
+    /// The lookup behind the rule check (`vault_items` tests cover the rules).
     #[tokio::test]
     async fn only_the_owner_turn_gets_the_keys() {
         let temp = tempfile::tempdir().unwrap();

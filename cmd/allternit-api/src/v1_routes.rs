@@ -2221,14 +2221,13 @@ async fn agent_chat_bridge(
         .as_deref()
         .and_then(|aid| crate::agent_session_routes::bot_turn_marker(&state.db, aid, Some(&chat_id)))
         .or_else(|| crate::agent_session_routes::session_bot_marker(&state.db, &chat_id));
-    // Empty while `photon_routes::BOT_KEY_DELIVERY` is off.
     // The bot's keys for its own tool processes, only when the signed-in user
-    // owns that bot. Nothing the client sends (`runtimeEnv`, key values) is read.
+    // owns that bot and the Vault rules let this turn have them. Nothing the client sends (`runtimeEnv`, key values) is read.
     let tool_secrets = bot_marker
         .as_ref()
         .and_then(|marker| marker["id"].as_str())
         .filter(|_| !is_preview && resume.is_none())
-        .map(|bot| crate::photon_routes::bot_tool_secrets(&state.db, &user_id_for_record, bot))
+        .map(|bot| crate::photon_routes::bot_tool_secrets(&state.db, &user_id_for_record, bot, &chat_id))
         .filter(|keys| !keys.is_empty());
 
     // Chat sessions (Cowork folded into Chat) also get the user's Cowork

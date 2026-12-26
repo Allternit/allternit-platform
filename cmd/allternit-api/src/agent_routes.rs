@@ -1036,6 +1036,9 @@ fn persist_agent_secrets(
         let name = as_str(r.get("name")).unwrap_or_else(|| key.clone());
         let required = r.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
         let description = as_str(r.get("description"));
+        // Never stored unencrypted: with no key to seal it, the whole save fails.
+        let sealed = crate::agent_gateway_routes::seal_strict(&value)
+            .ok_or_else(|| rusqlite::Error::ToSqlConversionFailure("no encryption key is available, so the key was not saved".into()))?;
         let id = uuid::Uuid::new_v4().to_string();
         conn.execute(
             "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value, required, description, updated_at)
@@ -1052,7 +1055,7 @@ fn persist_agent_secrets(
                 user_id,
                 name,
                 key,
-                crate::token_crypto::seal(&value),
+                sealed,
                 required as i32,
                 description
             ],
