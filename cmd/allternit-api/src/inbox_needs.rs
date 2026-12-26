@@ -1084,6 +1084,11 @@ async fn approve(
             Err(r) => r,
         };
     }
+    // A flow step can hold several texts, calls and app actions, so the yes is given only on the
+    // flow's own review screen, through its own route. Deny works from the list.
+    if approve && it["subkind"] == "flow_step" {
+        return (StatusCode::CONFLICT, Json(json!({ "error": "review_required", "code": "REVIEW_REQUIRED", "id": id, "message": "Open this workflow approval to review everything in it. If you can't open it, update Allternit." }))).into_response();
+    }
     // A phone hold is approved only where the owner sees the screen it is about:
     // never from a notification, a Live Activity, a widget or Siri. Deny is always allowed.
     if approve && it["subkind"] == "phone_action" && matches!(b.surface.as_deref(), Some("notification" | "live_activity" | "widget" | "control" | "intent" | "siri" | "shortcut")) {

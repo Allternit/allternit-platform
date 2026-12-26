@@ -78,7 +78,8 @@ An older app gets `review_required` with a message that says to open the review 
 
 ## 4. Workflows
 
-A flow step waiting on a person is `kind: "approval"`, `subkind: "flow_step"`, with `detail.flow { runId, stepId, name }`.
+A flow step waiting on a person is `kind: "approval"`, `subkind: "flow_step"`, with `detail.flow { runId, stepId, name, approvalId }`, `approveInline: false` and a `contentHash`.
+One flow approval can hold several texts, calls and app actions, so the row carries no `review` key. A client opens the flow's own review screen from **Review**, and never reads the missing key as deny only. `POST /inbox/{id}/approve` always answers `409 review_required` for it: the yes goes only to the Workflows decision route. Deny from the list rejects it.
 After a yes, `result` may be `{ "state": "approved_waiting", "validUntil": "<RFC 3339>" }`, at most 24 hours ahead. The item leaves the list and the run shows the wait. Workflows owns that decision. If its step sends a text, call or email, section 2 applies.
 
 ## 5. Adding a source
