@@ -745,6 +745,17 @@ fn app_failed((code, message): AppError) -> Outcome {
     }
 }
 
+/// Whether an action's own name (`list_messages`, `gmail.list_messages`) says that it reads.
+/// Any other name needs a yes.
+fn named_as_read(tool: &str) -> bool {
+    const READS: &[&str] = &[
+        "browse", "check", "count", "describe", "download", "export", "fetch", "find", "get",
+        "list", "lookup", "query", "read", "retrieve", "search", "show", "view",
+    ];
+    let name = tool.rsplit('.').next().unwrap_or(tool);
+    READS.contains(&name.split('_').next().unwrap_or_default())
+}
+
 /// Take a field out of a JSON object; `Null` when it isn't there.
 fn take(from: &mut Value, key: &str) -> Value {
     from.get_mut(key).map(Value::take).unwrap_or_default()
@@ -859,7 +870,8 @@ impl RealDriver {
     }
 
     /// One action under the connector service's read guard: a request that could write is refused
-    /// before it leaves this computer.
+    /// before it leaves this computer. Some services change things through GET, so the action's
+    /// name has to say that it reads as well.
     async fn guarded(
         &self,
         owner: &str,
@@ -867,6 +879,9 @@ impl RealDriver {
         tool: &str,
         args: &Map<String, Value>,
     ) -> std::result::Result<Value, AppError> {
+        if !named_as_read(tool) {
+            return Err(("not_read_only".into(), String::new()));
+        }
         let down = |e: sidecar::ProxyError| ("app_error".to_string(), e.message);
         let provider = sidecar::get_provider(id).await.map_err(down)?;
         let action = connectors::resolve_action_id(id, &sidecar::sidecar_id(id), tool, &provider)
@@ -1203,6 +1218,10 @@ mod tests {
         assert!(proxy::runs_unattended(&listed(read.clone(), false)));
         assert!(!proxy::runs_unattended(&listed(read, true)));
         assert!(!proxy::runs_unattended(&listed(json!({}), false)));
+        // Linkhut deletes through GET, which the service's guard alone would let pass.
+        assert!(named_as_read("list_bookmarks") && named_as_read("gmail.list_messages"));
+        assert!(!named_as_read("delete_bookmark") && !named_as_read("linkhut.delete_bookmark"));
+        assert!(!named_as_read("getaway") && !named_as_read(""));
         let torn = json!({ "readOnlyHint": true, "destructiveHint": true });
         assert!(!proxy::runs_unattended(&listed(torn, false)));
     }

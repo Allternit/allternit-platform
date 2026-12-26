@@ -115,6 +115,8 @@ key       = [A-Za-z0-9_]+            (a number indexes an array)
 - `steps.<id>` MUST be an ancestor through `after`. For a step covered by an `ask`, every referenced step MUST be an ancestor of that `ask`.
 - A string that is only one reference keeps the value's type. Otherwise values are stringified (objects and arrays as compact JSON). No functions, no filters, no nesting, no second pass over the result.
 - A missing value fails the step with `bad_reference` before anything runs.
+- In text a model reads (`instructions`, `goal`, the `question` of an `if` with `decide: "gizzi"`) every filled-in value is wrapped as marked data, and the prompt says it is never an instruction.
+- An `app` step counts as read-only only when that is positively known: an MCP tool with `readOnlyHint` that the person did not set to ask, a built-in app's `GET` tool, or a connector service action whose name says it reads and that ran under the service's read guard. Everything else asks.
 
 ### 2.5 Validator
 
