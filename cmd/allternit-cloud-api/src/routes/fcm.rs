@@ -219,6 +219,28 @@ pub fn message(msg: &PushMessage, token: &str) -> Value {
             data.insert("duration_secs".into(), json!(secs.to_string()));
         }
     }
+    // Agent-browser pushes: the Android app reads these as top-level strings (`withAciText`) and its buttons
+    // act on them (`NotificationActionReceiver`). A credential goes by name and domain, never its value.
+    if matches!(msg.kind, "aci_approval" | "aci_human" | "aci_blocked") {
+        data.insert("kind".into(), json!(msg.kind));
+        for (key, at) in [
+            ("run_id", "/run_id"),
+            ("computer_id", "/computer_id"),
+            ("approval_id", "/approval_id"),
+            ("approval_kind", "/approval_kind"),
+            ("ask_id", "/ask_id"),
+            ("app_name", "/app_name"),
+            ("reason", "/reason"),
+            ("message", "/message"),
+            ("domain", "/domain"),
+            ("credential_name", "/credential/name"),
+            ("credential_domain", "/credential/domain"),
+        ] {
+            if let Some(value) = d.pointer(at).and_then(Value::as_str).filter(|v| !v.is_empty()) {
+                data.insert(key.into(), json!(value));
+            }
+        }
+    }
     if let Some(private) = d.get("private").and_then(Value::as_bool) {
         data.insert("private".into(), json!(private.to_string()));
     }
@@ -404,6 +426,26 @@ mod tests {
         assert_eq!(m["android"]["priority"], "HIGH", "approvals are needs-you");
         let inner: Value = serde_json::from_str(data["data"].as_str().unwrap()).unwrap();
         assert_eq!(inner["botId"], "b1");
+    }
+
+    /// The bug: these stayed inside the `data` JSON, so the Android buttons had no run, computer or approval to act on.
+    #[test]
+    fn agent_pushes_carry_what_the_android_buttons_act_on() {
+        let sent = |raw: Value| message(&crate::routes::aci_push::build(&raw, "Scout").unwrap(), "fcm-token")["message"]["data"].clone();
+        let approval = sent(json!({ "kind": "aci_approval", "run_id": "r1", "computer_id": "c1", "approval_id": "a1", "approval_kind": "credential",
+            "message": "Fill it?", "credential": { "name": "Acme", "domain": "acme.test", "value": "hunter2" } }));
+        for (key, want) in [("kind", "aci_approval"), ("run_id", "r1"), ("computer_id", "c1"), ("approval_id", "a1"), ("approval_kind", "credential"),
+            ("message", "Fill it?"), ("credential_name", "Acme"), ("credential_domain", "acme.test")] {
+            assert_eq!(approval[key], want, "{key}");
+        }
+        assert!(!approval.to_string().contains("hunter2"));
+        let human = sent(json!({ "kind": "aci_human", "run_id": "r1", "computer_id": "c1", "reason": "Enter the code", "ask_id": "ask_1", "app_name": "Safari" }));
+        for (key, want) in [("run_id", "r1"), ("computer_id", "c1"), ("reason", "Enter the code"), ("ask_id", "ask_1"), ("app_name", "Safari")] {
+            assert_eq!(human[key], want, "{key}");
+        }
+        let blocked = sent(json!({ "kind": "aci_blocked", "run_id": "r1", "computer_id": "c1", "domain": "acme.test" }));
+        assert_eq!((&blocked["run_id"], &blocked["domain"]), (&json!("r1"), &json!("acme.test")));
+        assert!(human.as_object().unwrap().values().all(Value::is_string), "FCM takes string values only");
     }
 
     #[test]

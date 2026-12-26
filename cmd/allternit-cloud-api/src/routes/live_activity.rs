@@ -29,7 +29,7 @@
 //!   [`live_relay`] keeps exactly those keys. The person's open Live run (one asking for them first, else the
 //!   latest) rides the bot activity's content state as `liveRunId`, `liveState`, `actorCount`,
 //!   `needsYouCount`, `needsYouTitle` (read by `BotActivityAttributes`). An open run makes the bot activity
-//!   active; one in `needs_you` makes it "needs approval", with `needsYouTitle` as the question (Open only:
+//!   active; one in `needs_you`, or with a `needsYouCount` (an app needs the person), makes it "needs approval", with `needsYouTitle` as the question (Open only:
 //!   no inline approve). A run that ends leaves the content state. Kept in memory per runtime and run: a
 //!   restart forgets them until the next change. Nothing else of a run (tasks, transcript, results, screen)
 //!   reaches the cloud or a phone.
@@ -198,7 +198,7 @@ pub fn summarize(snapshots: &[(String, Value)]) -> Summary {
 
 pub fn phase(s: &Summary) -> Phase {
     let live = s.live.as_ref().and_then(|l| text(l, "state"));
-    if live == Some("needs_you") {
+    if s.live.as_ref().is_some_and(live_asks_person) {
         return Phase::NeedsApproval;
     }
     if let Some(f) = &s.focus {
@@ -231,9 +231,11 @@ pub fn bot_content_state(s: &Summary) -> Value {
     let ph = phase(s);
     let empty = json!({});
     let f = s.focus.as_ref().unwrap_or(&empty);
-    let live_asks = s.live.as_ref().is_some_and(|l| text(l, "state") == Some("needs_you"));
+    let live_asks = s.live.as_ref().is_some_and(live_asks_person);
     let status = text(f, "status").unwrap_or(if ph == Phase::Idle {
         "idle"
+    } else if live_asks && s.live.as_ref().and_then(|l| text(l, "state")) != Some("needs_you") {
+        "needs_input"
     } else if live_asks {
         "waiting_approval"
     } else {
@@ -321,6 +323,12 @@ pub fn live_relay(data: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// A Live run waits for the person: an approval (`needs_you`), or a step only they can do in an app. The
+/// second leaves the run's `state` alone and only shows in `needsYouCount`.
+fn live_asks_person(live: &Value) -> bool {
+    text(live, "state") == Some("needs_you") || count(live, "needsYouCount") > 0
+}
+
 /// The Live keys of `BotActivityAttributes.ContentState`, from one relay.
 fn live_keys(m: &mut Map<String, Value>, live: &Value) {
     m.insert("liveRunId".into(), json!(clip(text(live, "runId").unwrap_or_default(), 128)));
@@ -344,7 +352,7 @@ pub fn live_focus(user: &str, now: DateTime<Utc>) -> Option<Value> {
     let runs = mem.get_mut(user)?;
     runs.retain(|_, (_, at)| (now - *at).num_seconds() < LIVE_STALE_SECS);
     runs.values()
-        .max_by_key(|(r, at)| (text(r, "state") == Some("needs_you"), *at))
+        .max_by_key(|(r, at)| (live_asks_person(r), *at))
         .map(|(r, _)| r.clone())
 }
 
@@ -1081,6 +1089,14 @@ mod tests {
         s.live = after;
         assert_eq!(phase(&s), Phase::Idle);
         assert!(bot_content_state(&s).get("liveRunId").is_none());
+
+        // An app needs the person (`humanAsks`): counted, though the run itself keeps working.
+        let mut human = relay("lrun_c", "working", 1);
+        human["relay"]["needsYouTitle"] = json!("Safari needs you");
+        s.live = remember_live(user, "rt_1", live_relay(&human).unwrap(), now).1;
+        assert_eq!(phase(&s), Phase::NeedsApproval);
+        let st = bot_content_state(&s);
+        assert_eq!((&st["status"], &st["question"], &st["liveState"]), (&json!("needs_input"), &json!("Safari needs you"), &json!("working")));
     }
 
     #[test]
