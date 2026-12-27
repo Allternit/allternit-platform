@@ -31,18 +31,24 @@ final class CompanyStore: ObservableObject {
         var canRetry: Bool { self != .account(.changed) }
     }
 
-    /// One team while its bots are made.
+    /// One part of the company while it is made: a type and a file are there or not, a team takes a while.
     struct Building: Identifiable, Equatable {
+        enum Kind: String { case type, file, team }
         enum State: Equatable { case waiting, making, ready, failed(String) }
-        let id: String
+        let kind: Kind
+        /// The type's id, the catalog's name for the file, or the team's id.
+        let key: String
+        let name: String
         var state: State
+        var id: String { "\(kind.rawValue):\(key)" }
+        var why: String? { if case .failed(let why) = state { return why } else { return nil } }
     }
 
     @Published private(set) var kept: CompanyKept?
     @Published private(set) var trouble: Trouble?
     /// Something that did not work, in plain words.
     @Published var problem: String?
-    /// The teams of the last Create or Update, with how each is going.
+    /// The parts of the last Create or Update, with how each is going.
     @Published private(set) var building: [Building] = []
     /// Teams whose bots are being made now.
     @Published private(set) var making: Set<String> = []
@@ -72,6 +78,7 @@ final class CompanyStore: ObservableObject {
     private var timer: Task<Void, Never>?
     private var pushing: Task<Void, Never>?
     private var again = false
+    private var isWorking = false
     /// Goes up when the account changes, so an answer for the old one is dropped.
     private var epoch = 0
     private var opened = false
@@ -177,7 +184,7 @@ final class CompanyStore: ObservableObject {
         pushing?.cancel()
         (timer, pushing, again) = (nil, nil, false)
         (scope, kept, trouble, problem) = (nil, nil, nil, nil)
-        (building, making, reading) = ([], [], false)
+        (building, making, reading, isWorking) = ([], [], false, false)
         jobs.stopWatching()
         for task in capTasks.values { task.cancel() }
         (caps, capsTrouble, capsPlace) = (nil, nil, nil)
@@ -282,6 +289,10 @@ final class CompanyStore: ObservableObject {
 
     var company: CompanyJSON { kept?.company ?? .empty }
     var isMade: Bool { company["made"]?.flag == true }
+    /// The open company belongs to who is signed in now.
+    var isMine: Bool { scope != nil && scope == Self.currentScope() }
+    /// Choices count only before the company is made. After that only its progress is left to show.
+    var canSetUp: Bool { kept != nil && isMine && !isMade && building.isEmpty }
     var name: String {
         let name = company["name"]?.text ?? ""
         return name.isEmpty ? "Your company" : name
@@ -375,7 +386,11 @@ final class CompanyStore: ObservableObject {
         editSeat(seat) { $0["holder"] = Self.person(person, isYou: isYou) }
     }
     func fill(_ seat: String, bot: AgentRecord) {
+        // A bot that gets a seat after Create follows the answer from Set up, unless the seat has its own.
+        let known = seats.first { $0.id == seat }
+        let rule = isMade && known?.rule == nil && known?.holder?.isBot != true ? draft.decide : nil
         editSeat(seat) {
+            if let rule { $0["yes"] = .string(rule.rawValue) }
             $0["holder"] = .make([("kind", .string("bot")), ("look", .string("host")), ("name", .string(bot.botDisplayName)), ("job", .string(bot.botTagline)), ("botId", .string(bot.id))])
         }
         syncCap(bot.id, seat: seat, edits: [])
@@ -786,7 +801,7 @@ final class CompanyStore: ObservableObject {
     /// Looks for facts in a document. Nothing is saved until you add them.
     func findFacts(_ id: String) async throws -> [CompanyModel.Found] {
         guard let doc = docs.first(where: { $0.id == id }) else { return [] }
-        return try await model.learn(from: doc, brain: brain)
+        return try await model.learn(from: doc, brain: brain, depth: draft.depth)
     }
 
     func addFacts(_ list: [CompanyModel.Found], from docId: String?) {
@@ -827,33 +842,28 @@ final class CompanyStore: ObservableObject {
         edit { c in for (key, value) in pairs { Self.set(&c, "setup", key, value) } }
     }
 
-    var business: CompanyCatalog.Business? { catalog.business(setup("biz")?.text ?? "software-company") ?? catalog.biz.first }
-    var ontology: CompanyOntology {
-        if let saved = setup("onto") { return CompanyOntology(saved) }
-        return business.map(catalog.ontology) ?? CompanyOntology(types: [], links: [])
+    /// Set up's one saved draft, for the pages and for 3D.
+    var draft: CompanyDraft { CompanyDraft(saved: company["setup"] ?? .empty, catalog: catalog) }
+    func change(_ change: (inout CompanyDraft) -> Void) {
+        let was = draft
+        var next = was
+        change(&next)
+        guard next.saved != was.saved else { return }
+        edit { $0["setup"] = next.saved }
     }
-    /// Teams (`support`) and bots (`support/Refund Helper`) that are left out.
-    var off: [String] { setup("off")?.texts ?? [] }
 
-    /// A business sets the teams, the ontology and the documents worth adding.
-    func choose(_ business: CompanyCatalog.Business) {
-        setSetup([("biz", .string(business.id)), ("have", .empty), ("apps", .array([])), ("off", .array([])), ("onto", catalog.ontology(of: business).json)])
-    }
-    func flipOff(_ id: String) {
-        let now = off
-        setSetup([("off", .strings(now.contains(id) ? now.filter { $0 != id } : now + [id]))])
-    }
+    var business: CompanyCatalog.Business? { draft.business }
+    var ontology: CompanyOntology { draft.ontology }
+    var off: [String] { draft.off }
 
     var isBuilding: Bool { building.contains { $0.state == .waiting || $0.state == .making } }
 
     /// Create or update: the record first, then each team's bots, one team at a time.
-    /// Goes on when the page is closed.
+    /// Goes on when the page is closed. Only a press in the app calls it.
     func build() {
-        guard !isBuilding, let business else { return }
-        let typed = (setup("name")?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = typed.isEmpty ? "Your company" : typed
-        let off = off, onto = ontology
-        let teams = catalog.teams(for: business).filter { !off.contains($0.id) }
+        guard building.isEmpty, kept != nil, let business else { return }
+        let draft = draft, title = draft.name.isEmpty ? "Your company" : draft.name
+        let onto = draft.ontology, teams = draft.teamsOn
         edit { c in
             c["name"] = .string(title)
             c["kind"] = .string(business.n)
@@ -871,35 +881,57 @@ final class CompanyStore: ObservableObject {
             let home = b["home"]?.text ?? "company"
             Self.set(&b, "n", home, .array([.string(title), .string("Company"), .string("all"), b["n"]?[home]?[3] ?? .array([])]))
         }
-        building = teams.map { Building(id: $0.id, state: .waiting) }
-        run(teams)
+        if let rule = draft.decide {
+            for seat in seats where seat.holder?.isBot == true && seat.rule == nil {
+                editSeat(seat.id) { $0["yes"] = .string(rule.rawValue) }
+                // Without `edits` the computer may only become stricter: one answer for all bots never loosens a rule it holds.
+                syncCap(ofSeat: seat.id, edits: [])
+            }
+        }
+        // The types are in the record now, so they are ready. The rest is checked or made.
+        building = draft.types.filter(\.isOn).map { Building(kind: .type, key: $0.id, name: $0.kind.name, state: .ready) }
+            + draft.files.map { Building(kind: .file, key: $0.name, name: $0.name, state: .waiting) }
+            + teams.map { Building(kind: .team, key: $0.id, name: teamName($0), state: .waiting) }
+        work()
     }
 
-    /// Makes only what is missing.
-    func retryBuild() {
-        guard !isBuilding else { return }
-        let teams = building.filter { if case .failed = $0.state { return true } else { return false } }.compactMap { catalog.team($0.id) }
-        for team in teams { mark(team.id, .waiting) }
-        run(teams)
+    /// Makes only what is missing: one part, or all that failed. What is ready, being made or waiting stays as it is.
+    func retryBuild(_ id: String? = nil) {
+        for part in building where part.why != nil && (id == nil || part.id == id) { mark(part.id, .waiting) }
+        work()
     }
 
     func clearBuild() { if !isBuilding { building = [] } }
+    /// The finished company's last screen goes when another page is opened in 3D.
+    func leaveFinishedBuild() { if !building.isEmpty, building.allSatisfy({ $0.state == .ready }) { building = [] } }
 
-    private func run(_ teams: [CompanyCatalog.Team]) {
+    /// One part after another, until none waits. A part tried again joins the end of the same line.
+    private func work() {
+        guard !isWorking, isBuilding else { return }
+        isWorking = true
         let started = epoch
-        let off = off
         Task {
-            for team in teams {
-                guard started == epoch else { return }
-                mark(team.id, .making)
-                let leaves = Set(team.bots.map(\.name).filter { off.contains("\(team.id)/\($0)") })
-                do {
-                    try await makeCrew(team, off: leaves)
-                    if started == epoch { mark(team.id, .ready) }
-                } catch {
-                    if started == epoch { mark(team.id, .failed(CompanyProblem.text(error))) }
-                }
+            while started == epoch, let part = building.first(where: { $0.state == .waiting }) {
+                mark(part.id, .making)
+                var end = Building.State.ready
+                do { try await make(part) } catch { end = .failed(CompanyProblem.text(error)) }
+                if started == epoch { mark(part.id, end) }
             }
+            if started == epoch { isWorking = false }
+        }
+    }
+
+    private func make(_ part: Building) async throws {
+        switch part.kind {
+        case .type: return
+        case .file:
+            // The words of a file are kept when it is added. One it could not read never got there.
+            guard let file = draft.files.first(where: { $0.name == part.key }), !file.isFromApp else { return }
+            guard docs.contains(where: { $0.name == file.from }) else { throw CompanyProblem("The file could not be read. Add it again.") }
+        case .team:
+            guard let team = catalog.team(part.key) else { return }
+            let off = off
+            try await makeCrew(team, off: Set(team.bots.map(\.name).filter { off.contains("\(team.id)/\($0)") }))
         }
     }
 

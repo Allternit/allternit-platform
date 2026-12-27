@@ -44,8 +44,7 @@ struct CompanyBusinessView: View {
                 Section {
                     Button("Use \(business.n)") {
                         Haptics.success()
-                        store.choose(business)
-                        store.setSetup([("step", .int(0))])
+                        store.change { $0.choose(business); $0.set("step", .int(0)) }
                         navigator.open(.company(.setup))
                     }
                     .fontWeight(.semibold)
@@ -83,7 +82,7 @@ struct CompanySetupView: View {
         ("What bots decide", "Choose how far each bot can go before it asks someone."),
     ]
 
-    private var step: Int { min(max(store.setup("step")?.int ?? 0, 0), Self.steps.count - 1) }
+    private var step: Int { store.draft.step }
 
     var body: some View {
         if store.building.isEmpty {
@@ -125,6 +124,7 @@ struct CompanySetupView: View {
         case 2: SetupOntology()
         case 3:
             Section("What it reads") { Text("The words in PDF, Word, text and spreadsheet files. You add the files, and you check each fact before it is saved.").companyRow() }
+            CompanyChoices(title: "How closely", list: CompanyDraft.depths, chosen: store.draft.depth) { id in store.change { $0.set("depth", .string(id)) } }
             CompanyLeaveOut()
         case 4: SetupTeams()
         case 5: SetupPeople()
@@ -171,16 +171,45 @@ struct CompanySetupView: View {
     private func go(_ next: Int) {
         Haptics.selection()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            store.setSetup([("step", .int(next)), ("far", .int(max(store.setup("far")?.int ?? 0, next)))])
+            store.change { $0.go(next) }
         }
     }
 }
 
+/// One of a few, each with what it means. The same words and choices as in 3D.
+private struct CompanyChoices: View {
+    let title: String
+    let list: [CompanyDraft.Choice]
+    let chosen: String?
+    var foot: String?
+    let pick: (String) -> Void
+
+    var body: some View {
+        Section {
+            ForEach(list) { one in
+                let isOn = one.id == chosen
+                Button { if !isOn { Haptics.selection(); pick(one.id) } } label: {
+                    HStack {
+                        CompanyText(title: one.name, detail: one.note)
+                        Spacer(minLength: 8)
+                        if isOn { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color("TextPrimary")).accessibilityHidden(true) }
+                    }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .companyRow()
+            }
+        } header: { Text(title) } footer: { if let foot { Text(foot) } }
+    }
+}
+
 private struct SetupBusiness: View {
+    /// Over 3D there is no list of every business to go to; the search finds them.
+    var isBeside = false
     @ObservedObject private var store = CompanyStore.shared
     @State private var query = ""
-    private static let popular = ["software-company", "restaurant", "online-store", "cleaning", "marketing-agency", "dentist", "builder", "law-office",
-                                  "accounting-firm", "hair-salon", "property-manager", "consulting"]
 
     var body: some View {
         Section {
@@ -193,13 +222,13 @@ private struct SetupBusiness: View {
         Section {
             TextField("Say what you do, like “I run a bakery”", text: $query).accessibilityLabel("Search businesses").companyRow()
             let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-            let list = searching ? store.catalog.search(query) : popular
+            let list = searching ? store.catalog.search(query) : store.draft.businesses
             ForEach(list) { business in
                 let chosen = business.id == store.business?.id
                 Button {
                     guard !chosen else { return }
                     Haptics.selection()
-                    store.choose(business)
+                    store.change { $0.choose(business) }
                 } label: {
                     HStack {
                         CompanyText(title: business.n, detail: CompanyBusinessView.words(store.catalog.ontology(of: business)))
@@ -215,13 +244,7 @@ private struct SetupBusiness: View {
             }
             if searching, list.isEmpty { CompanyNote("Nothing by that name yet. Pick the closest one and change it later.").companyRow() }
         } footer: { Text("Picking another one starts the teams and the ontology again.") }
-        Section { CompanyLink(to: .company(.businesses), title: "See all \(store.catalog.biz.count)") { EmptyView() } }
-    }
-
-    private var popular: [CompanyCatalog.Business] {
-        let list = Self.popular.compactMap(store.catalog.business)
-        guard let mine = store.business, !list.contains(where: { $0.id == mine.id }) else { return list }
-        return [mine] + list
+        if !isBeside { Section { CompanyLink(to: .company(.businesses), title: "See all \(store.catalog.biz.count)") { EmptyView() } } }
     }
 }
 
@@ -287,24 +310,30 @@ private struct SetupOntology: View {
     @ObservedObject private var store = CompanyStore.shared
 
     var body: some View {
-        let onto = store.ontology
+        let onto = store.ontology, out = store.draft.types.filter { !$0.isOn }
         Section {
             ForEach(onto.types) { CompanyText(title: $0.name, detail: ($0.fields + $0.examples).joined(separator: ", ")).companyRow() }
                 .onDelete { offsets in
                     let gone = Set(offsets.map { onto.types[$0].name })
-                    save { o in
-                        o.types.removeAll { gone.contains($0.name) }
-                        o.links.removeAll { gone.contains($0.from) || gone.contains($0.to) }
-                    }
+                    store.change { $0.setTypes(Set(onto.types.map(\.name)).subtracting(gone)) }
                 }
             CompanyAddLine(label: "Add a type", placeholder: "Something else you keep track of, like Vehicle") { name in
-                guard !onto.types.contains(where: { $0.name.lowercased() == name.lowercased() }) else { return }
-                save { o in
-                    o.links.append(.init(from: name, label: "belongs to", to: o.types.first?.name ?? name))
-                    o.types.append(.init(name: name, examples: [], fields: []))
+                store.change { $0.addType(name) }
+            }
+        } header: { Text("Types") } footer: { Text("Already built for you from the \(store.business?.n ?? "") template. You can stop here, or make it fit better. Swipe one to leave it out.") }
+        if !out.isEmpty {
+            Section("Left out") {
+                ForEach(out) { type in
+                    HStack {
+                        Text(type.kind.name)
+                        Spacer(minLength: 8)
+                        Button("Add") { Haptics.selection(); store.change { $0.setTypes(Set(onto.types.map(\.name) + [type.kind.name])) } }
+                            .buttonStyle(.borderless).accessibilityLabel("Add \(type.kind.name)")
+                    }
+                    .companyRow()
                 }
             }
-        } header: { Text("Types") } footer: { Text("Already built for you from the \(store.business?.n ?? "") template. You can stop here, or make it fit better. Swipe one to remove it.") }
+        }
         Section("It reads like this") {
             ForEach(Array(onto.links.enumerated()), id: \.offset) { index, link in
                 CompanyField(label: "\(link.from) … \(link.to)", value: link.label) { label in
@@ -356,22 +385,16 @@ private struct SetupTeams: View {
     }
 
     private func flip(_ id: String, _ off: Set<String>) -> Binding<Bool> {
-        Binding(get: { !off.contains(id) }, set: { on in if on == off.contains(id) { Haptics.selection(); store.flipOff(id) } })
+        Binding(get: { !off.contains(id) }, set: { on in if on == off.contains(id) { Haptics.selection(); store.change { $0.flipOff(id) } } })
     }
 }
 
 private struct SetupPeople: View {
     @ObservedObject private var store = CompanyStore.shared
-    private static let sizes = [("me", "Just me"), ("few", "A few of us"), ("big", "A bigger company")]
 
     var body: some View {
-        let size = store.setup("size")?.text ?? "few"
-        Section {
-            Picker("How many of you", selection: Binding(get: { size }, set: { store.setSetup([("size", .string($0))]) })) {
-                ForEach(Self.sizes, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            .companyRow()
-        }
+        let size = store.draft.size
+        CompanyChoices(title: "How many of you", list: CompanyDraft.sizes, chosen: size) { id in store.change { $0.set("size", .string(id)) } }
         CompanyAddPerson()
         group("Runs it", ["owner", "board", "exec"], size)
         group("Managers", ["mgr"], size)
@@ -391,11 +414,15 @@ private struct SetupPeople: View {
 
 /// The computers and the brain this account really has.
 private struct SetupWhere: View {
+    @ObservedObject private var store = CompanyStore.shared
     @State private var computers: [ComputerRecord]?
     @State private var failed = false
     @State private var round = 0
 
     var body: some View {
+        let place = store.draft.place
+        CompanyChoices(title: "Where it runs", list: CompanyDraft.places.filter { $0.id != "server" || place == "server" }, chosen: place,
+                     foot: "Your choice is saved with your set up. The work starts on the computer you pick in Computers.") { id in store.change { $0.set("place", .string(id)) } }
         Section("Your computers") {
             if failed {
                 HStack { Text("Your computers could not be listed."); Spacer(); Button("Try again") { round += 1 }.buttonStyle(.borderless) }.companyRow()
@@ -422,6 +449,8 @@ private struct SetupDecides: View {
     @ObservedObject private var store = CompanyStore.shared
     var body: some View {
         let seats = store.seats.filter { $0.holder?.isBot == true }
+        CompanyChoices(title: "Every bot, to start with", list: CompanySeat.Rule.allCases.map { .init(id: $0.rawValue, name: $0.name, note: $0.text) },
+                     chosen: store.draft.decide?.rawValue, foot: "For a bot in a seat with no choice of its own.") { id in store.change { $0.set("decide", .string(id)) } }
         Section {
             CompanyNote(seats.isEmpty ? "No bot holds a seat yet. Give one a seat in Your people, or carry on."
                 : "Your computer holds each bot to its rule. The line under a rule says when your computer has confirmed it. \(CompanyCapWords.ask) \(CompanyCapWords.limit(store.caps?.moneyApps)) \(CompanyCapWords.notCovered)").companyRow()
@@ -430,36 +459,139 @@ private struct SetupDecides: View {
     }
 }
 
-/// The teams as they are really made. You can leave while it works.
+// MARK: - Set up over the 3D office
+
+/// Set up while it is open in 3D: the company's name, the Create question, and how far it is.
+/// Create is only ever pressed in the app.
+struct CompanySetupBar: View {
+    @Binding var isAsking: Bool
+    let onName: () -> Void
+    @ObservedObject private var store = CompanyStore.shared
+    @ReducedMotion private var reduceMotion
+
+    var body: some View {
+        let draft = store.draft, name = draft.name.isEmpty ? "your company" : draft.name
+        VStack(spacing: 8) {
+            if !store.building.isEmpty {
+                Text(progress).font(.subheadline.weight(.medium)).foregroundStyle(Color("TextPrimary"))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if isAsking {
+                VStack(alignment: .leading, spacing: 10) {
+                    CompanyText(title: "Create \(name)?", detail: "\(companyCount(draft.teamsOn.count, "team")), \(companyCount(draft.botCount, "bot"))")
+                        .accessibilityElement(children: .combine)
+                    HStack(spacing: 12) {
+                        Button { isAsking = false } label: { Text("Not yet").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                        Button { Haptics.medium(); store.build() } label: { Text("Create").foregroundStyle(Color("BgPrimary")).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                    }
+                    .controlSize(.large)
+                }
+                .padding(.vertical, 8)
+                .transition(.opacity)
+            } else {
+                Button(action: onName) {
+                    Label(draft.name.isEmpty ? "Name your company" : draft.name, systemImage: "pencil").lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color("TextPrimary"))
+                .accessibilityHint("Opens what you type yourself: the name, files, types and limits")
+            }
+            CompanyNotices()
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .background(Color("BgPrimary"))
+        .overlay(alignment: .bottom) { Divider() }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isAsking)
+        .onChange(of: isAsking) { _, asks in
+            if asks { UIAccessibility.post(notification: .announcement, argument: "Create \(name)? Choose Not yet or Create, at the top.") }
+        }
+        .onChange(of: store.isBuilding) { _, now in
+            guard !now, !store.building.isEmpty else { return }
+            UIAccessibility.post(notification: .announcement, argument: progress)
+        }
+    }
+
+    private var progress: String {
+        let parts = store.building, failed = parts.filter { $0.why != nil }
+        if parts.allSatisfy({ $0.state == .ready }) { return "\(store.name) is ready" }
+        if !failed.isEmpty, !store.isBuilding { return "\(failed.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) could not be made" }
+        return "Creating it. \(parts.filter { $0.state == .ready }.count) of \(parts.count) parts ready"
+    }
+}
+
+/// What 3D may not take, typed in the app: the same pages as Set up's own steps.
+struct CompanySetupSheet: View {
+    @State var step: Int
+    @Environment(\.dismiss) private var dismiss
+    private static let tabs = [(0, "Name"), (1, "Files"), (2, "Types"), (7, "Limits")]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                switch step {
+                case 0: SetupBusiness(isBeside: true)
+                case 1: SetupKnowledge()
+                case 2: SetupOntology()
+                default: SetupDecides()
+                }
+            }
+            .id(step)
+            .companyList("Set up")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("What to add", selection: $step) { ForEach(Self.tabs, id: \.0) { Text($0.1).tag($0.0) } }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color("BgPrimary"))
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { CompanyNotices() }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// The company as it is really made. You can leave while it works.
 private struct CompanyBuildingView: View {
     @ObservedObject private var store = CompanyStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let failed = store.building.contains { if case .failed = $0.state { return true } else { return false } }
+        let failed = store.building.contains { $0.why != nil }
         List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(store.isBuilding ? "Making \(store.name)" : failed ? "Some teams are not made yet" : "\(store.name) is ready")
+                    Text(store.isBuilding ? "Making \(store.name)" : failed ? "Some parts are not made yet" : "\(store.name) is ready")
                         .font(.title2.weight(.semibold)).foregroundStyle(Color("TextPrimary")).accessibilityAddTraits(.isHeader)
-                    CompanyNote(store.isBuilding ? "Real bots, one team at a time. You can leave while it works." : failed ? "\(store.building.contains { $0.state == .ready } ? "The rest are ready. " : "")Try again makes only what is missing." : "Open a team to give it its first job.")
+                    CompanyNote(store.isBuilding ? "Real teams with real bots, one at a time. You can leave while it works." : failed ? "\(store.building.contains { $0.state == .ready } ? "The rest are ready. " : "")Try again makes only what is missing." : "Open a team to give it its first job.")
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
             }
             Section {
                 ForEach(store.building) { item in
-                    if let team = store.catalog.team(item.id) {
-                        CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: line(item.state)) {
+                    if item.kind == .team, let team = store.catalog.team(item.key) {
+                        CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: line(item)) {
                             CompanyArt(art: team.art, size: 36).overlay(alignment: .bottomTrailing) { badge(item.state) }
                         }
+                    } else {
+                        HStack(spacing: 12) {
+                            CompanyIcon(name: item.kind == .file ? "doc.text" : "square.on.circle").overlay(alignment: .bottomTrailing) { badge(item.state) }
+                            CompanyText(title: item.name, detail: line(item))
+                        }
+                        .companyRow()
                     }
                 }
             }
             if !store.isBuilding {
                 Section {
                     if failed { Button("Try again") { Haptics.light(); store.retryBuild() }.fontWeight(.semibold).companyRow() }
-                    Button("Change the set up") { store.clearBuild(); store.setSetup([("step", .int(0))]) }.companyRow()
+                    Button("Change the set up") { store.clearBuild(); store.change { $0.set("step", .int(0)) } }.companyRow()
                     if !failed { Button("Done") { store.clearBuild(); dismiss() }.fontWeight(.semibold).companyRow() }
                 }
             }
@@ -468,11 +600,11 @@ private struct CompanyBuildingView: View {
         .onChange(of: store.isBuilding) { _, now in if !now { failed ? Haptics.warning() : Haptics.success() } }
     }
 
-    private func line(_ state: CompanyStore.Building.State) -> String {
-        switch state {
+    private func line(_ part: CompanyStore.Building) -> String {
+        switch part.state {
         case .waiting: return "Waiting its turn"
-        case .making: return "Making its bots"
-        case .ready: return "Ready"
+        case .making: return part.kind == .team ? "Making its bots" : "Checking it"
+        case .ready: return part.kind == .type ? "In your company brain" : "Ready"
         case .failed(let why): return why
         }
     }

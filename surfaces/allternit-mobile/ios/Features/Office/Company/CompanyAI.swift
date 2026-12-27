@@ -190,18 +190,24 @@ struct CompanyModel: Sendable {
     var session: URLSession = .shared
     var token: @Sendable () async throws -> String? = { try await AuthManager.shared.getToken() }
 
+    /// How it reads, chosen in Set up: how many facts one file may give, and which.
+    private static let depths: [String: (most: Int, how: String)] = [
+        "quick": (8, "Only the ones the business could not work without. "), "deep": (40, "Include small details such as exceptions, dates and conditions. "),
+    ]
+
     /// Facts a document states, each filed under one of the company's own types.
-    func learn(from doc: CompanyDoc, brain: CompanyBrain) async throws -> [Found] {
+    func learn(from doc: CompanyDoc, brain: CompanyBrain, depth: String = "mid") async throws -> [Found] {
+        let (most, how) = Self.depths[depth] ?? (20, "")
         let types = brain.kinds.map(\.name)
         let known = brain.things.prefix(200).map(\.name).joined(separator: "; ")
         let got = try await ask(
-            system: "You read business documents for a company's knowledge base. Return {\"facts\":[{\"thing\",\"type\",\"fact\"}]}: up to 20 facts the document states. \"thing\" is the specific person, product, place or rule the fact is about; reuse a known name when it is the same thing. \"type\" must be one of: \(types.joined(separator: ", ")). \"fact\" is one short plain sentence. Never guess.",
+            system: "You read business documents for a company's knowledge base. Return {\"facts\":[{\"thing\",\"type\",\"fact\"}]}: up to \(most) facts the document states. \(how)\"thing\" is the specific person, product, place or rule the fact is about; reuse a known name when it is the same thing. \"type\" must be one of: \(types.joined(separator: ", ")). \"fact\" is one short plain sentence. Never guess.",
             user: "Known things: \(known.isEmpty ? "none" : known)\n<data name=\"\(doc.name)\">\n\(doc.parts.map(\.text).joined(separator: "\n"))\n</data>")
         func word(_ value: CompanyJSON?) -> String { (value?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         var seen = Set<String>()
         return Array((got["facts"]?.items ?? []).map { Found(thing: word($0["thing"]), type: word($0["type"]), fact: word($0["fact"])) }
             .filter { !$0.thing.isEmpty && !$0.fact.isEmpty && !$0.fact.contains(CompanyClean.out) && types.contains($0.type) && seen.insert($0.id).inserted }
-            .prefix(20))
+            .prefix(most))
     }
 
     /// An answer drawn only from what the company brain holds, with the things it used. Nil when it holds no answer.

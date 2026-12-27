@@ -32,12 +32,19 @@ final class OfficeTower: NSObject, ObservableObject {
     @Published private(set) var state = State.off
     /// The page, while there is one. `OfficeTowerPage` puts it on screen.
     @Published private(set) var web: WKWebView?
+    /// Set up is open in 3D: it was entered from that page, or something was chosen there.
+    @Published private(set) var isSettingUp = false
     /// Opens a native screen 3D asked for.
     var open: (BotRoute) -> Void = { _ in }
     /// Puts words in a room, as the room's own message box does. Comes back when they are in it.
     var say: @MainActor (_ text: String, _ room: String) async throws -> Void = { try await GroupChatRounds.shared.say($0, in: $1) }
     /// Shows one bot's screen until its task is cancelled.
     var look: @MainActor (_ bot: String, _ show: @MainActor (String?) -> Void) async -> Void = { await BotScreen.watch($0, show: $1) }
+
+    /// Does what 3D asked for Set up: a choice, the Create question, or one part again.
+    var setUp: (OfficeWord) -> Void = { _ in }
+    /// This 3D page can show Set up.
+    var showsSetup: Bool { state == .ready && caps.contains("setup") }
 
     private var shown = false
     private var account: String?
@@ -46,6 +53,7 @@ final class OfficeTower: NSObject, ObservableObject {
     private var patience: Task<Void, Never>?
     private var feed: CompanyJSON?
     private var roster: CompanyJSON?
+    private var setup: CompanyJSON?
     /// What this 3D page can show, from its ready message.
     private var caps: Set<String> = []
     /// The words this page asked to send. `talk` changes when it starts over, so a late answer never reaches the next one.
@@ -55,7 +63,9 @@ final class OfficeTower: NSObject, ObservableObject {
     /// What this page was sent last. An id 3D sends back has to be in it.
     private var sent: CompanyJSON?
     private var sentRoster: CompanyJSON?
+    private var sentSetup: CompanyJSON?
     private var version = 0
+    private var setups = 0
     private var place = OfficePlace.lobby
     private var goes = 0
     private var went = false
@@ -104,14 +114,14 @@ final class OfficeTower: NSObject, ObservableObject {
         web?.stopLoading()
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "office")
         web?.removeFromSuperview()
-        (web, sent, sentRoster, leftAt, went, caps) = (nil, nil, nil, nil, false, [])
+        (web, sent, sentRoster, sentSetup, leftAt, went, caps) = (nil, nil, nil, nil, nil, false, [])
         if state != .off { state = .off }
     }
 
     /// Sign-out or another person: nothing of this company stays, not even what was waiting to be sent.
     func forget() {
         drop()
-        (feed, roster, place, account) = (nil, nil, .lobby, nil)
+        (feed, roster, setup, place, account, isSettingUp) = (nil, nil, nil, .lobby, nil, false)
     }
 
     /// No picture and no answer goes on to a page that is gone or starts again.
@@ -126,16 +136,18 @@ final class OfficeTower: NSObject, ObservableObject {
     /// Where to be in the 3D office. The newest one wins, also while it loads.
     func go(_ place: OfficePlace) {
         self.place = place
+        isSettingUp = place.kind == "setup"
         went = false
         flush()
     }
 
-    func send(feed: CompanyJSON, roster: CompanyJSON) {
-        (self.feed, self.roster) = (feed, roster)
+    /// `setup`: Set up's draft, that none is open, or nil while this person has none to show.
+    func send(feed: CompanyJSON, roster: CompanyJSON, setup: CompanyJSON?) {
+        (self.feed, self.roster, self.setup) = (feed, roster, setup)
         flush()
     }
 
-    /// Sends what changed, the company before the place in it.
+    /// Sends what changed: the company, then its set up, then the place in it.
     private func flush() {
         guard shown, state == .ready else { return }
         if let roster, roster != sentRoster {
@@ -150,6 +162,13 @@ final class OfficeTower: NSObject, ObservableObject {
             for (key, value) in feed.fields.pairs { message[key] = value }
             post(message)
             if let watched, !isHere(watched.bot) { watch(nil) }
+        }
+        if let setup, setup != sentSetup, caps.contains("setup") {
+            setups += 1
+            sentSetup = setup
+            var message = CompanyJSON.make([("type", .string("company-setup")), ("n", .int(setups))])
+            for (key, value) in setup.fields.pairs { message[key] = value }
+            post(message)
         }
         // Whether 3D may hear of a thing is known only once the company is.
         if !went, place.kind != "thing" || sent?["status"]?.text != "loading" {
@@ -246,7 +265,7 @@ final class OfficeTower: NSObject, ObservableObject {
           else if (d.type === 'allternit:facility:visitor' && d.version === 1) app({ type: 'visitor', visitor: d.visitor });
           else if (d.type === 'allternit:workspace:action' && typeof d.botId === 'string') app({ type: 'said', text: JSON.stringify({ type: 'company-action', action: 'open-bot', botId: d.botId }) });
           else if (d.type === 'say') app({ type: 'said', text: JSON.stringify({ type: 'say', n: d.n, roomId: typeof d.roomId === 'string' ? d.roomId.slice(0, 500) : null, text: typeof d.text !== 'string' ? '' : d.text.trim().length > \(OfficeWord.longest) ? '-'.repeat(\(OfficeWord.longest + 1)) : d.text.trim() }) });
-          else if (d.type === 'company-action' || d.type === 'company-at' || d.type === 'watch-screen') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
+          else if (d.type === 'company-action' || d.type === 'company-at' || d.type === 'watch-screen' || d.type === 'setup-set' || d.type === 'setup-ask-create' || d.type === 'setup-retry') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
         });
         </script></body></html>
         """
@@ -263,7 +282,7 @@ final class OfficeTower: NSObject, ObservableObject {
         }
         // A new ready message starts over: it was told nothing yet.
         startOver()
-        (sent, sentRoster, went, self.caps) = (nil, nil, false, Set(caps))
+        (sent, sentRoster, sentSetup, went, self.caps) = (nil, nil, nil, false, Set(caps))
         state = .ready
         // Who walks around is kept by the app, never by the frame's own storage.
         let visitor = UserDefaults.standard.data(forKey: visitorKey).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
@@ -274,12 +293,16 @@ final class OfficeTower: NSObject, ObservableObject {
 
     fileprivate func heard(_ text: String) {
         guard state == .ready, shown, let data = try? CompanyJSON(parsing: text) else { return }
-        switch OfficeWord(data, sent: sent, caps: caps) {
+        let word = OfficeWord(data, sent: sent, caps: caps, setup: sentSetup)
+        switch word {
         case .open(let route)?: open(route)
         // A place that isn't there: a reload opens in the lobby, not on the same missing place again.
         case .arrived(let n, let ok)?: if n == goes, !ok { place = .lobby }
         case .watch(let bot)?: watch(bot)
         case .say(let n, let room, let text, let wrong)?: hear(n, text, room, wrong: wrong)
+        case .choose?, .askToCreate?, .makeAgain?:
+            isSettingUp = true
+            if let word { setUp(word) }
         case nil: break
         }
     }

@@ -117,8 +117,7 @@ final class OfficeFeedTests: XCTestCase {
         let old = CompanyFeed.fitted(feed, to: ["company", "places"])
         for key in ["brains", "docs", "channels", "appCaps"] { XCTAssertNil(old[key], key) }
         XCTAssertEqual(CompanyFeed.fitted(feed, to: ["company", "places", "screen"])["appCaps"]?.texts, ["watch-screen"])
-        // Setup is on the web only for now, so it is never offered.
-        XCTAssertEqual(CompanyFeed.fitted(feed, to: ["company", "places", "archive", "screen", "chats", "setup"])["appCaps"]?.texts, ["say", "watch-screen"])
+        XCTAssertEqual(CompanyFeed.fitted(feed, to: ["company", "places", "archive", "screen", "chats", "setup"])["appCaps"]?.texts, ["say", "watch-screen", "setup"])
     }
 
     func testARoomIsAMeetingWhileItsBotsTalk() {
@@ -180,15 +179,15 @@ final class OfficeFeedTests: XCTestCase {
             if case .say(_, _, _, let wrong)? = OfficeWord(ask, sent: sent, caps: all) { return .some(wrong) }
             return nil
         }
+        let setup = cases["toFloor"]?["company-setup"]?.items.first { $0["build"]?.items.isEmpty == false }
         for ask in asks["ok"]?.items ?? [] {
-            // Set up is on the web only, so its choices are dropped here.
-            XCTAssertEqual(OfficeWord(ask, sent: sent, caps: all) == nil, ask["type"]?.text == "setup-set", ask.serialized)
+            XCTAssertNotNil(OfficeWord(ask, sent: sent, caps: all, setup: setup), ask.serialized)
             if ask["type"]?.text == "say" { XCTAssertEqual(wrong(ask), .some(nil), ask.serialized) }
         }
         var refused: [GroupNotSaid.Reason?] = []
         for ask in asks["dropped"]?.items ?? [] {
             if ask["type"]?.text == "say", let why = wrong(ask) { refused.append(why) } else {
-                XCTAssertNil(OfficeWord(ask, sent: sent, caps: all), String(ask.serialized.prefix(200)))
+                XCTAssertNil(OfficeWord(ask, sent: sent, caps: all, setup: setup), String(ask.serialized.prefix(200)))
             }
         }
         // Words always get an answer, also when they can't go.
@@ -209,6 +208,102 @@ final class OfficeFeedTests: XCTestCase {
         XCTAssertNil(OfficeWord(watch(.string("nobody")), sent: sent, caps: all))
         XCTAssertNil(OfficeWord(watch(.string("planner")), sent: sent, caps: ["company", "places", "chats"]))
         XCTAssertNil(OfficeWord(.make([("type", .string("company-action")), ("action", .string("open-bot")), ("botId", .string("planner"))]), sent: nil, caps: all))
+    }
+
+    func testTakesOnlyChoicesTheOpenSetupWasSent() throws {
+        let setups = try XCTUnwrap(fixture("company-feed.cases")["toFloor"]?["company-setup"]?.items)
+        let (open, building, closed) = (setups[0], setups[1], setups[2]), all: Set<String> = ["company", "places", "setup"]
+        func set(_ key: String, _ value: CompanyJSON) -> CompanyJSON { .make([("type", .string("setup-set")), ("key", .string(key)), ("value", value)]) }
+        func reads(_ ask: CompanyJSON) -> OfficeWord? { OfficeWord(ask, sent: nil, caps: all, setup: open) }
+        XCTAssertEqual(reads(set("business", .string("shop"))), .choose(.business, ["shop"]))
+        XCTAssertEqual(reads(set("types", .strings(["dish", "booking", "dish"]))), .choose(.types, ["dish", "booking"]))
+        XCTAssertEqual(reads(set("teams", .strings([]))), .choose(.teams, []))
+        for bad in [set("name", .string("Evil")), set("business", .string("not-in-options")), set("business", .strings(["shop"])), set("types", .string("dish")),
+                    set("types", .strings(["dish", "made-up"])), set("size", .null), set("limit", .string("5000"))] {
+            XCTAssertNil(reads(bad), bad.serialized)
+        }
+        let create = CompanyJSON.make([("type", .string("setup-ask-create"))])
+        XCTAssertEqual(reads(create), .askToCreate)
+        for ask in [create, set("business", .string("shop"))] {
+            XCTAssertNil(OfficeWord(ask, sent: nil, caps: all, setup: closed))
+            XCTAssertNil(OfficeWord(ask, sent: nil, caps: all))
+            XCTAssertNil(OfficeWord(ask, sent: nil, caps: ["company", "places"], setup: open))
+        }
+        func retry(_ id: String) -> OfficeWord? { OfficeWord(.make([("type", .string("setup-retry")), ("id", .string(id))]), sent: nil, caps: all, setup: building) }
+        XCTAssertEqual(retry("brain"), .makeAgain("brain"))
+        XCTAssertNil(retry("hiring"))
+        XCTAssertNil(retry("nobody"))
+    }
+
+    // MARK: Set up's one draft. The same cases as the web's setup-link.test.ts and Android.
+
+    private let nothing = CompanyScrubber(company: .make([]), mail: [])
+    private func draft(_ json: String) throws -> CompanyDraft { CompanyDraft(saved: try CompanyJSON(parsing: json), catalog: .shared) }
+    private func cafe() throws -> CompanyDraft { try draft(#"{"biz":"restaurant","step":4,"far":4}"#) }
+    private func picked(_ d: CompanyDraft, _ key: CompanyDraft.Key, _ value: [String]) -> CompanyDraft {
+        var next = d
+        next.apply(key, value)
+        return next
+    }
+
+    func testBothViewsStandAtTheSameStep() throws {
+        func steps(_ d: CompanyDraft, asking: Bool = false) -> [Int?] {
+            let sent = CompanyFeed.setup(d, isAsking: asking, scrub: nothing)
+            return [sent["step"]?.int, sent["far"]?.int]
+        }
+        XCTAssertEqual(steps(try draft("{}")), [0, 0])
+        XCTAssertEqual(steps(try draft(#"{"step":0}"#)), [1, 1])
+        XCTAssertEqual(steps(try cafe()), [5, 5])
+        XCTAssertEqual(steps(try draft(#"{"biz":"restaurant","step":1,"far":4}"#)), [2, 5])
+        XCTAssertEqual(steps(try cafe(), asking: true), [9, 9])
+        let placed = picked(try cafe(), .place, ["here"]), read = picked(try cafe(), .read, ["deep"])
+        XCTAssertEqual(placed.place, "here")
+        XCTAssertEqual([placed.step, placed.far], [6, 6])
+        XCTAssertEqual(read.depth, "deep")
+        XCTAssertEqual([read.step, read.far], [3, 4])
+        XCTAssertEqual(CompanyFeed.setup(try cafe(), isMade: true, scrub: nothing), .make([("step", .null)]))
+    }
+
+    func testRefusesAValueThatIsNotOnItsLists() throws {
+        let bad: [(CompanyDraft.Key, [String])] = [(.business, ["nope"]), (.read, ["Read it all"]), (.size, ["me", "few"]), (.place, []), (.decide, ["5000"]),
+                                                   (.types, ["dish", "made-up"]), (.teams, ["field", "engineering"])]
+        for (key, value) in bad { XCTAssertEqual(picked(try cafe(), key, value).saved, try cafe().saved, key.rawValue) }
+    }
+
+    func testAnotherBusinessStartsOverAndTheSameOneDoesNot() throws {
+        let less = picked(try cafe(), .teams, ["field"])
+        XCTAssertEqual(picked(less, .business, ["restaurant"]).teamsOn.map(\.id), ["field"])
+        let other = picked(less, .business, ["dentist"])
+        XCTAssertEqual(other.business?.id, "dentist")
+        XCTAssertGreaterThan(other.teamsOn.count, 1)
+    }
+
+    func testATypeComesBackWithItsRelationshipsAndALeftOutBotStaysOut() throws {
+        let was = try cafe(), ids = was.types.map(\.id), less = picked(was, .types, Array(ids.dropFirst())), back = picked(less, .types, ids)
+        func words(_ d: CompanyDraft) -> Set<[String]> { Set(d.ontology.links.map { [$0.from, $0.label, $0.to] }) }
+        XCTAssertLessThan(less.ontology.links.count, was.ontology.links.count)
+        XCTAssertEqual(words(back), words(was))
+        XCTAssertEqual(back.ontology.types, was.ontology.types)
+        let alone = picked(try draft(#"{"biz":"restaurant","off":["field/Booking Desk"]}"#), .teams, ["field"])
+        XCTAssertTrue(alone.off.contains("field/Booking Desk"))
+        XCTAssertEqual(alone.teamsOn.map(\.id), ["field"])
+    }
+
+    func testNoPrivateWordOfYoursIsInTheSetupNotEvenInAnId() throws {
+        var mine = try cafe()
+        let business = try XCTUnwrap(mine.business), file = try XCTUnwrap(CompanyCatalog.shared.know[business.k]?.first?.n), count = mine.types.count
+        mine.addType("Heron deal")
+        mine.set("name", .string("Heron deal"))
+        mine.set("have", .make([(file, .make([("from", .string("Heron salaries.pdf"))]))]))
+        // A mail that says it makes it private.
+        let sent = CompanyFeed.setup(mine, building: [.init(kind: .type, key: "own-1", name: "Heron deal", state: .failed("Heron deal")), .init(kind: .file, key: file, name: file, state: .waiting)],
+                                     scrub: CompanyScrubber(company: .make([]), mail: ["Heron deal"]))
+        XCTAssertFalse(sent.serialized.lowercased().contains("heron"), sent.serialized)
+        let ids = sent["draft"]?["types"]?.texts ?? []
+        XCTAssertEqual(ids.count, count + 1)
+        // The code the web gives the same name, so a choice made there is known here.
+        XCTAssertEqual(ids.last, "own-tjnlef")
+        XCTAssertEqual(picked(mine, .types, Array(ids.suffix(1))).ontology.types.map(\.name), ["Heron deal"])
     }
 
     func testTheSameWordsNeverGoOutTwice() {

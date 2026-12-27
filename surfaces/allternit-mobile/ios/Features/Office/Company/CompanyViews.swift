@@ -130,7 +130,7 @@ private struct CompanyRowGround: View {
 }
 
 /// What did not save and what went wrong, over the bottom of every page.
-private struct CompanyNotices: View {
+struct CompanyNotices: View {
     @ObservedObject private var store = CompanyStore.shared
 
     var body: some View {
@@ -364,8 +364,8 @@ struct CompanyHomeView: View {
                 CompanyEmpty(art: .gizzi, title: "Your office is empty", message: "Say what your business does. It builds your teams, their bots and a company brain.")
             } else if !store.building.isEmpty {
                 Section {
-                    CompanyLink(to: .company(.setup), title: "Making your teams",
-                                detail: "\(store.building.filter { $0.state == .ready }.count) of \(companyCount(store.building.count, "team")) ready") {
+                    CompanyLink(to: .company(.setup), title: "Making your company",
+                                detail: "\(store.building.filter { $0.state == .ready }.count) of \(companyCount(store.building.count, "part")) ready") {
                         CompanyIcon(name: "sparkles")
                     }
                 }
