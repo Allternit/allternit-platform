@@ -23,6 +23,7 @@ import { describeVerification } from "@/runtime/services/modelVerification"
 import { pullModel, verifyModel } from "@/cli/commands/models-pull"
 import { fitModel, runModel, psModels, stopModel } from "@/cli/commands/models-run"
 import { fetchFreeweightsCatalog } from "@/runtime/services/freeweightsCatalog"
+import { communityActions, freeweightsCommunity } from "@/runtime/services/freeweightsCommunity"
 import { freeweightsKey, publishModel } from "@/runtime/services/freeweightsUpload"
 import { Sidecar } from "@/runtime/sidecar"
 
@@ -42,6 +43,10 @@ export const ModelsCommand = cmd({
         describe: "Hugging Face repo id (org/repo) for `models pull` / `models verify`, or the query for `models search`",
         type: "string",
       })
+      .option("action", { type: "string", choices: communityActions, describe: "community: public profile or relationship action" })
+      .option("org", { type: "boolean", describe: "community: target an organization" })
+      .option("dataset", { type: "boolean", describe: "community: target a dataset" })
+      .option("offset", { type: "number", describe: "community: skip list rows" })
       .option("allow-unverified", {
         describe: "pull: accept a model with no hash to check against (otherwise exits non-zero)",
         type: "boolean",
@@ -54,7 +59,7 @@ export const ModelsCommand = cmd({
         default: "all",
       })
       .positional("provider", {
-        describe: "provider ID to filter models by, or: pull | verify | search | fit | run | ps | stop | publish",
+        describe: "provider ID to filter models by, or: pull | verify | search | fit | run | ps | stop | publish | community",
         type: "string",
         array: false,
       })
@@ -131,6 +136,23 @@ export const ModelsCommand = cmd({
       })
   },
   handler: async (args) => {
+    if (args.provider === "community") {
+      if (!args.action || !args.repo) {
+        UI.error("Usage: gizzi models community <handle or owner/repo> --action <action>")
+        process.exit(1)
+      }
+      try {
+        const data = await freeweightsCommunity(args.action, args.repo, {
+          org: args.org, dataset: args.dataset, offset: args.offset,
+        })
+        process.stdout.write(JSON.stringify(data) + EOL)
+      } catch (err) {
+        UI.error(err instanceof Error ? err.message : "Community request failed")
+        process.exit(1)
+      }
+      return
+    }
+
     // gizzi models publish <path> <handle/name>: upload a local folder to Freeweights.
     if (args.provider === "publish") {
       const src = args.repo

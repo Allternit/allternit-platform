@@ -165,3 +165,16 @@ Private repositories are opt-in. Check `storage_access.private_repos_enabled` be
 Use `fw repo create handle/project --private` and retain the returned ID. Use `fw upload ./folder handle/project --private-repo rp_ID` for uploads. API clients must include the matching `private_repo` query parameter on preupload, LFS batch and commit. Visibility cannot change after creation.
 
 Use `fw repo files rp_ID` or GET `/api/fw/v1/repos/{repo_id}/files` to list the current scanned head. POST its commit and path to the same endpoint. Fetch the five-minute URL separately without the account token. Keep the URL out of logs and verify file size and SHA-256. If the head changes, refresh the listing before retrying.
+
+### Community profiles and relationships
+
+On a Worker with community support, profile requests use no credentials. These commands print JSON.
+
+```sh
+gizzi models community handle --action overview
+gizzi models community handle --action followers --offset 100
+gizzi models community organization --action members
+gizzi models community owner/data --action likers --dataset
+```
+
+Use `--action following` or `--action likes` for public user lists. Follow an organization with `gizzi models community organization --action follow --org`. Use `--action unfollow` to reverse it. Like a model with `gizzi models community owner/model --action like` and remove the like with `--action unlike`. Writes are public and require an active profile with an account-wide `freeweights.write` key. A repository-scoped key cannot change your public relationships.
