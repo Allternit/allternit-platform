@@ -212,7 +212,7 @@ struct FreeweightsSection: View {
                 if store.myRepos.isEmpty {
                     Text("Couldn't load your uploads. Pull to refresh.")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(14)
                 }
                 ForEach(Array(store.myRepos.enumerated()), id: \.element.id) { i, repo in
@@ -225,7 +225,7 @@ struct FreeweightsSection: View {
             }
             Text("Upload from the Freeweights site or the fw command on your computer. This list follows each scan.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 4)
         }
     }
@@ -237,7 +237,7 @@ struct FreeweightsSection: View {
             if let age = store.staleAge {
                 Text("Offline copy from \(Self.ageText(age)). Pull to refresh.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 4)
             }
 
@@ -311,8 +311,8 @@ struct FreeweightsSection: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
-            TextField("Search Freeweights", text: $store.query)
+                .foregroundColor(Color.lookSecondary)
+            TextField("Search Freeweights", text: $store.query, prompt: Text("Search Freeweights").foregroundColor(Color.lookPlaceholder))
                 .font(.system(size: 13.5))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -320,7 +320,7 @@ struct FreeweightsSection: View {
             if !store.query.isEmpty {
                 Button { store.query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -377,7 +377,7 @@ private struct FreeweightsRow: View {
                     .lineLimit(1)
                 Text(model.org)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if model.isCommunity {
@@ -400,7 +400,7 @@ private struct FreeweightsRow: View {
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color("TextSecondary").opacity(0.6))
+                .foregroundColor(Color.lookSecondary.opacity(0.6))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -415,7 +415,7 @@ private struct FreeweightsRow: View {
     private var icon: some View {
         let glyph = Image(systemName: FreeweightsFormat.icon(for: model.pipelineTag))
             .font(.system(size: 17, weight: .medium))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
         if let url = model.publisherLogoURL {
             AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
                 if case .success(let image) = phase {
@@ -444,7 +444,7 @@ private struct FreeweightsBadge: View {
             }
             Text(text)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 6)
@@ -491,24 +491,24 @@ private struct FreeweightsMyRepoRow: View {
             }
             Text(repo.detailText)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if repo.scanState == .held, let codes = repo.scans.heldCodes, !codes.isEmpty {
                 Text("Reason: \(codes.joined(separator: ", "))")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if repo.scanState == .scanning {
                 let total = repo.scans.queued + repo.scans.scanning + repo.scans.clean + repo.scans.held + repo.scans.error
                 if total > 0 {
                     Text("\(repo.scans.clean) of \(total) files cleared")
                         .font(.caption.monospacedDigit())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             if repo.bytes > 0 {
                 Text(FreeweightsFormat.bytes(repo.bytes))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .padding(.vertical, 4)
@@ -665,7 +665,7 @@ struct FreeweightsDetailSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color("BorderStrong"), lineWidth: 1))
                     if let staleAge {
                         Text("Offline copy from \(FreeweightsSection.ageText(staleAge)).")
-                            .font(.caption).foregroundColor(Color("TextSecondary"))
+                            .font(.caption).foregroundColor(Color.lookSecondary)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -700,8 +700,8 @@ struct FreeweightsDetailSheet: View {
     private var crumbs: some View {
         HStack(spacing: 6) {
             Text(catalogRow?.section ?? summary.section ?? "alt.freeweights")
-                .foregroundColor(Color("TextSecondary"))
-            Text("/").foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookSecondary)
+            Text("/").foregroundColor(Color.lookTertiary)
             Text(name).foregroundColor(.fwAccent).lineLimit(1)
         }
         .font(.system(size: 13, design: .monospaced))
@@ -748,7 +748,7 @@ struct FreeweightsDetailSheet: View {
             recordLine("Signed:", isLinkOnly ? "link only, not hosted" : "Freeweights manifest ✓")
             Text(sentence)
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.top, 6)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -756,7 +756,7 @@ struct FreeweightsDetailSheet: View {
 
     private func recordLine(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).foregroundColor(Color("TextSecondary")).frame(width: 96, alignment: .leading)
+            Text(label).foregroundColor(Color.lookSecondary).frame(width: 96, alignment: .leading)
             Text(value).foregroundColor(Color("TextPrimary")).lineLimit(1).truncationMode(.tail)
         }
         .font(.system(size: 12, design: .monospaced))
@@ -780,7 +780,7 @@ struct FreeweightsDetailSheet: View {
 
     private var facts: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("FACTS").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color("TextSecondary"))
+            Text("FACTS").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color.lookSecondary)
             LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], spacing: 12) {
                 fact("Params", FwText.params(catalogRow?.params) ?? "not stated")
                 fact("Size", fit.quant.map { "from \(FwText.deviceSize($0.size))" } ?? quants.flatMap { $0.map(\.size).min() }.map { "from \(FwText.deviceSize($0))" } ?? "Size not checked")
@@ -794,7 +794,7 @@ struct FreeweightsDetailSheet: View {
 
     private func fact(_ label: String, _ value: String, mono: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased()).font(.system(size: 10.5, weight: .medium)).tracking(0.8).foregroundColor(Color("TextSecondary"))
+            Text(label.uppercased()).font(.system(size: 10.5, weight: .medium)).tracking(0.8).foregroundColor(Color.lookSecondary)
             Text(value)
                 .font(mono ? .system(size: 14, design: .monospaced) : .system(size: 15))
                 .foregroundColor(Color("TextPrimary"))
@@ -862,10 +862,10 @@ struct FreeweightsDetailSheet: View {
 
     private var communitySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("COMMUNITY UPLOAD").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color("TextSecondary"))
+            Text("COMMUNITY UPLOAD").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color.lookSecondary)
             Text("Uploaded by a Freeweights member, not by Allternit. Every file is scanned before it can be downloaded.")
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let note = detail?.communityStatusNote {
                 Text(note)
@@ -895,10 +895,10 @@ struct FreeweightsDetailSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Circle().fill(FitTone.color(.stream)).frame(width: 7, height: 7)
-                    Text("Streams from disk").font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                    Text("Streams from disk").font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookSecondary)
                 }
                 Text("On your Mac or PC: \(FwText.deviceSize(s.size)) on disk. " + (s.bestFor ?? "Not on this iPhone."))
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -913,14 +913,14 @@ struct FreeweightsDetailSheet: View {
     private var computerSection: some View {
         if !isLinkOnly, detail != nil || (downReason != nil && row != nil) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("YOUR COMPUTER").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color("TextSecondary"))
+                Text("YOUR COMPUTER").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color.lookSecondary)
                 ComputerPullPanel(repoId: summary.id, revision: detail?.sha ?? summary.sha)
             }
             .padding(14)
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color("BorderSubtle"), lineWidth: 1))
         } else if isLinkOnly {
             Text(catalogRow?.note ?? "Freeweights does not host or sign this model. Downloads come from the publisher's own release.")
-                .font(.subheadline).foregroundColor(Color("TextSecondary"))
+                .font(.subheadline).foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -983,11 +983,11 @@ struct OnDeviceRunPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("RUN ON THIS IPHONE").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color("TextSecondary"))
+                Text("RUN ON THIS IPHONE").font(.system(size: 11, weight: .medium)).tracking(1).foregroundColor(Color.lookSecondary)
                 Spacer()
                 FitLabel(fit: fit, showSize: false, font: .system(size: 12, weight: .medium))
             }
-            Text(fit.why).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+            Text(fit.why).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             ForEach(installed) { install in installedRow(install) }
@@ -1002,7 +1002,7 @@ struct OnDeviceRunPanel: View {
                 .background(Color("FillNeutral").opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                 if let q = selected, !installed.contains(where: { $0.quant == q.name }) { action(q) }
                 Label("Downloads keep going in the background, on any network. Files are checked against the signed Freeweights manifest (sha256) before the model loads.", systemImage: "checkmark.shield")
-                    .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1029,12 +1029,12 @@ struct OnDeviceRunPanel: View {
         return Button { picked = q.name } label: {
             HStack(spacing: 12) {
                 Image(systemName: on ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 18)).foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
+                    .font(.system(size: 18)).foregroundColor(on ? Color("TextPrimary") : Color.lookTertiary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(Text(q.name).fontWeight(.semibold)) with \(q.engine == .mlx ? "MLX" : "llama.cpp")")
                         .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
                     Text("\(q.format.uppercased()) · \(FwText.deviceSize(q.size)) · needs \(FwText.deviceSize(Fit.needBytes(q)))")
-                        .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 4)
                 FitLabel(fit: f, showSize: false)
@@ -1057,7 +1057,7 @@ struct OnDeviceRunPanel: View {
                     Spacer()
                     if let p, p.totalBytes > 0 {
                         Text("\(FwText.deviceSize(Double(p.receivedBytes))) of \(FwText.deviceSize(Double(p.totalBytes)))")
-                            .font(.caption.monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                            .font(.caption.monospacedDigit()).foregroundColor(Color.lookSecondary)
                     }
                 }
                 ProgressView(value: p?.fraction ?? 0).tint(Color("TextPrimary"))
@@ -1104,7 +1104,7 @@ struct OnDeviceRunPanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(install.quant) on this iPhone").font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary"))
                 Text("\(install.engine == .mlx ? "MLX" : "llama.cpp") · \(FwText.deviceSize(Double(install.sizeBytes)))")
-                    .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color.lookSecondary)
             }
             Spacer()
             Button("Remove") { confirmRemove = install }
@@ -1230,7 +1230,7 @@ private struct ComputerPullPanel: View {
 
                         Text("Downloads to \(name). The files are checked against the signed Freeweights manifest when it is available.")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         if let error {
                             Text(error)
                                 .font(.caption)
@@ -1270,7 +1270,7 @@ private struct ComputerPullPanel: View {
                 if status.totalBytes > 0 {
                     Text("\(FreeweightsFormat.bytes(status.downloadedBytes)) of \(FreeweightsFormat.bytes(status.totalBytes))")
                         .font(.caption.monospacedDigit())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             if !status.isFinished {
@@ -1396,7 +1396,7 @@ enum FreeweightsFormat {
         case "freeweights_signed": return Theme.statusSuccess
         case "publisher_hash", "pinned": return Theme.statusInfo
         case "unverified": return Theme.statusWarning
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 }
@@ -1418,13 +1418,13 @@ struct FreeweightsIntroHero: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 10))
                 Text("Search Freeweights").font(.system(size: 10))
             }
-            .foregroundStyle(Color("TextSecondary"))
+            .foregroundStyle(Color.lookSecondary)
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(PolishTokens.neutralFill))
 
             heroRow(name: "Florence-2-base", org: "microsoft", size: "930.3 MB", icon: "photo") {
                 if pct >= 1 {
-                    Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Color("TextSecondary"))
+                    Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Color.lookSecondary)
                 } else {
                     ZStack {
                         Circle().stroke(PolishTokens.neutralFill, lineWidth: 2.5)
@@ -1481,12 +1481,12 @@ struct FreeweightsIntroHero: View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 11))
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
                 .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(PolishTokens.neutralFill))
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.system(size: 11, weight: .semibold))
-                Text(org).font(.system(size: 9)).foregroundStyle(Color("TextSecondary"))
+                Text(org).font(.system(size: 9)).foregroundStyle(Color.lookSecondary)
                 HStack(spacing: 3) {
                     heroTag("MIT", dot: true)
                     heroTag("text")
@@ -1504,7 +1504,7 @@ struct FreeweightsIntroHero: View {
     private func heroTag(_ text: String, dot: Bool = false) -> some View {
         HStack(spacing: 2) {
             if dot { Circle().fill(Color(red: 34 / 255, green: 160 / 255, blue: 107 / 255)).frame(width: 4, height: 4) }
-            Text(text).font(.system(size: 8.5)).foregroundStyle(Color("TextSecondary")).lineLimit(1)
+            Text(text).font(.system(size: 8.5)).foregroundStyle(Color.lookSecondary).lineLimit(1)
         }
         .padding(.horizontal, 5).padding(.vertical, 1)
         .background(Capsule().fill(PolishTokens.neutralFill))

@@ -4,7 +4,10 @@
  *   gizzi app capabilities [id] [--copy | --json]
  *   gizzi app workspace <slug> [--activity] [--start app|chat|browser|computer] [--resume on|off]
  *   gizzi app widgets <slug> [--snapshot id | --spec file.json [--edit id --revision number]]
+ *   gizzi app setup <slug>
+ *   gizzi app domains <slug>
  *   gizzi app list
+ *   gizzi app access <slug> [--only-me | --json]
  *   gizzi app open <slug>
  *   gizzi app install <slug> [--level browser|app|full]
  *   gizzi app export <slug> --mcp on|off
@@ -17,15 +20,18 @@ import { cmd } from "@/cli/commands/cmd"
 import {
   AppsError,
   LEVELS,
+  appAccessPage,
   appLink,
   cloud,
   consentLines,
   fail,
   findApp,
+  formatAccess,
   formatApps,
   shelf,
   slugOf,
   validSlug,
+  type DataResource,
   type Level,
 } from "@/cli/apps/client"
 
@@ -60,6 +66,30 @@ const Capabilities = cmd({
   },
 })
 
+const Setup = cmd({
+  command: "setup <slug>",
+  describe: "inspect installation, release and widget setup",
+  builder: (y: Argv) => slugArg(y),
+  handler: async (args: { slug: string }) => {
+    try {
+      const { setupStatus } = await import("@/cli/apps/setup")
+      process.stdout.write(await setupStatus(args.slug) + "\n")
+    } catch (e) { fail(e) }
+  },
+})
+
+const Domains = cmd({
+  command: "domains <slug>",
+  describe: "check custom domains and open owner settings",
+  builder: (y: Argv) => slugArg(y),
+  handler: async (args: { slug: string }) => {
+    try {
+      const { domainStatus } = await import("@/cli/apps/site-domains")
+      process.stdout.write(await domainStatus(args.slug) + "\n")
+    } catch (e) { fail(e) }
+  },
+})
+
 const Open = cmd({
   command: "open <slug>",
   describe: "open an app in the browser",
@@ -72,6 +102,40 @@ const Open = cmd({
       const { default: open } = await import("open")
       await open(url)
     } catch {}
+  },
+})
+
+const Access = cmd({
+  command: "access <slug>",
+  describe: "see what data your app keeps and who can read or write it",
+  builder: (y: Argv) => slugArg(y)
+    .option("only-me", { type: "boolean", describe: "open the web page where you can limit shared data to yourself" })
+    .option("json", { type: "boolean", describe: "print JSON" }).conflicts("only-me", "json"),
+  handler: async (args: { slug: string; onlyMe?: boolean; json?: boolean }) => {
+    const app = await findApp(args.slug).catch(fail)
+    try {
+      if (app.kind !== "artifact") return fail(new Error("Choose an account app."))
+      // The server takes this change only from a person signed in on the web or in the app.
+      if (args.onlyMe) {
+        const url = appAccessPage(app.ref)
+        process.stdout.write(`Nothing changed. A terminal can't change who can reach an app's data.\nDo it on the web, signed in as yourself, under "Who can reach this": ${url}\n`)
+        try {
+          const { default: open } = await import("open")
+          await open(url)
+        } catch {}
+        return
+      }
+      const report = await cloud<{ resources: DataResource[] }>("GET", `/api/v2/artifacts/${encodeURIComponent(app.ref)}/data-access`)
+      if (args.json) {
+        process.stdout.write(JSON.stringify(report, null, 2) + "\n")
+        return
+      }
+      process.stdout.write(formatAccess(app.name, report.resources) + "\n")
+      process.stdout.write(`\nTo limit shared data to yourself: gizzi app access ${args.slug} --only-me\n`)
+    } catch (e) {
+      if (e instanceof AppsError && e.status === 404) fail(new Error(`${e.message} Only the app's owner can see this.`))
+      fail(e)
+    }
   },
 })
 
@@ -246,7 +310,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, workspace, widgets, pin, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Catalog).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, access, setup, workspace, widgets, pin, domains, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Access).command(Catalog).command(Setup).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Domains).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

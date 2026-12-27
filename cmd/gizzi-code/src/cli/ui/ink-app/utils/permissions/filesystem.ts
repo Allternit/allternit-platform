@@ -12,6 +12,7 @@ import {
 } from './../../tools/FileEditTool/constants.ts'
 import type { z } from 'zod/v4'
 import { getOriginalCwd, getSessionId } from '../../bootstrap/state.js'
+import { isLeanContextPath } from '../guidanceContextPath.js'
 import type { AnyObject, Tool, ToolPermissionContext } from '../../Tool.js'
 import { FILE_READ_TOOL_NAME } from '../../tools/FileReadTool/prompt.js'
 import { getCwd } from '../cwd.js'
@@ -1353,6 +1354,19 @@ export function checkEditableInternalPath(
       decisionReason: {
         type: 'other',
         reason: 'Scratchpad files for current session are allowed for writing',
+      },
+    }
+  }
+
+  // Lean: this session's own editable context (what the model is sent, never
+  // the transcript). Holds no permission state.
+  if (isLeanContextPath(normalizedPath)) {
+    return {
+      behavior: 'allow',
+      updatedInput: input,
+      decisionReason: {
+        type: 'other',
+        reason: 'The editable context of the current session is allowed for writing',
       },
     }
   }

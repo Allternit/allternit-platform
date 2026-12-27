@@ -54,7 +54,7 @@ struct OfficeThreadSheet: View {
             if let autopilot {
                 Label(autopilot, systemImage: "sparkles")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
@@ -117,7 +117,7 @@ struct OfficeThreadSheet: View {
                         .lineLimit(1)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)
@@ -130,7 +130,7 @@ struct OfficeThreadSheet: View {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color("FillNeutral")))
                         .frame(width: 44, height: 44)
@@ -194,7 +194,7 @@ struct OfficeThreadSheet: View {
                 ProgressView()
                 Text("Opening \(bot.botDisplayName)…")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

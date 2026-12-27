@@ -119,6 +119,7 @@ data class PermissionAsk(
     val title: String,
     val patterns: List<String>,
     val answered: String? = null,
+    val projectMessage: String? = null,
 )
 
 /** A question the agent asked (`question.asked`), answered in place. */

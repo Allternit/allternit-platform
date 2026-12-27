@@ -89,14 +89,14 @@ struct ProjectsSearchField: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             TextField(placeholder, text: $query)
                 .font(.system(size: 15))
                 .focused($focused)
                 .submitLabel(.search)
             if !query.isEmpty {
                 Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(Color("TextTertiary"))
+                    Image(systemName: "xmark.circle.fill").foregroundColor(Color.lookTertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -130,7 +130,7 @@ struct ProjectsExplainerCard: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(ProjectsExplainer.body)
                     .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Button(action: onOK) {
                     Text("OK")
                         .font(.system(size: 16, weight: .semibold))

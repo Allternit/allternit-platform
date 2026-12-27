@@ -103,7 +103,7 @@ enum BotOperationalStatus: String, Codable, CaseIterable, Sendable {
         case .completed, .idle: return Theme.statusSuccess
         case .waitingInput, .waitingApproval, .blocked, .degraded: return Theme.statusWarning
         case .failed: return Theme.statusError
-        case .offline: return Color("TextSecondary").opacity(0.6)
+        case .offline: return Color.lookSecondary.opacity(0.6)
         }
     }
 }

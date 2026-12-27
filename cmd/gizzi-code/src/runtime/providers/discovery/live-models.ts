@@ -37,6 +37,7 @@ export function parseCodexModels(stdout: string): DiscoveredModel[] {
       id: model.slug!,
       name: model.display_name || model.slug!,
       context: model.context_window || 272000,
+      ...(model.context_window ? {} : { contextAssumed: true as const }),
       output: 32768,
     }))
 }
@@ -85,7 +86,7 @@ export function parseOllamaModels(stdout: string): DiscoveredModel[] {
     .slice(1)
     .map((line) => line.trim().split(/\s+/)[0])
     .filter(Boolean)
-    .map((id) => ({ id, name: id, context: 128000, output: 8192 }))
+    .map((id) => ({ id, name: id, context: 128000, contextAssumed: true as const, output: 8192 }))
 }
 
 export function parseLiveModels(parser: CatalogLiveModels["parser"], stdout: string): DiscoveredModel[] {
@@ -123,6 +124,7 @@ export function mergeLiveModels(spec: Pick<SubprocessSpec, "models">, live: Disc
     const context = k?.context ?? row.context
     const output = k?.output ?? row.output
     if (context !== undefined) model.context = context
+    if (k?.context === undefined && row.contextAssumed) model.contextAssumed = true
     if (output !== undefined) model.output = output
     if (row.id === defaultId) model.default = true
     return model

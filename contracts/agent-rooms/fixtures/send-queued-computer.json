@@ -1,0 +1,27 @@
+{
+  "name": "send-queued-computer",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Tests are green on my branch.",
+      "idempotencyKey": "9f1c2a7e-send-1"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": "hop_b1",
+      "state": "queued",
+      "tier": "pull",
+      "note": "On their computer, not yet in the session.",
+      "stage": "computer",
+      "kept": false,
+      "messageId": "msg_02",
+      "expiresAt": "2027-01-01T12:00:00Z"
+    }
+  }
+}

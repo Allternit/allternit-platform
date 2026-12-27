@@ -166,6 +166,15 @@ export namespace Guidance {
     return writeIfChanged(id, record)
   }
   export async function initialize(id: string, mode: Mode) { return patch(id, { mode }) }
+  /**
+   * A child agent often runs a smaller model, and those did worse with short
+   * instructions. So a Lean parent asks for Auto: Lean only with evidence for
+   * the child's own model, Full otherwise.
+   */
+  export async function forChild(parentID: string): Promise<Mode | undefined> {
+    const state = await get(parentID).catch(() => undefined)
+    return state?.effective === "lean" && state.status !== "unsupported" ? "auto" : undefined
+  }
   /** A fork copies history, so it copies the executed profile and selection, never fresh claims. */
   export async function fork(from: string, to: string) {
     using _ = await Lock.write(`guidance:${from}`)
@@ -179,6 +188,30 @@ export namespace Guidance {
     using _ = await Lock.write(`guidance:${id}`)
     await Storage.remove(["session_guidance", id])
   }
-  export const leanHeader = "You are a task assistant. Use bash for shell, text and file work. Follow the user's instructions and project rules. Existing permissions, sandbox, approvals and budgets apply. Report unsupported capabilities honestly."
-  export const bashDescription = "Execute shell commands and text/file tools in the session environment. Existing permissions, sandbox, approvals, cancellation and deadlines apply."
+  /**
+   * Freehand's runtime prompt (github.com/microsoft/FreeHand, MIT; see
+   * THIRD-PARTY-NOTICES.md) with Allternit's permissions stated. A description
+   * of the runtime, with no advice on how to work. `bot`: a persona leads.
+   */
+  export function leanPrompt(input: { bot?: boolean; contextFile?: string; images?: boolean; imagePart?: string }) {
+    return [
+      `${input.bot ? "" : "You are a coding agent. "}You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. Your goal is to complete the task as efficiently and accurately as possible, giving it your best effort.`,
+      "Tool: bash. Some commands need the person's approval; the framework asks for it and returns the answer. When an action is denied, do not reach the same result another way.",
+      ...(input.contextFile
+        ? [
+            `Your editable context is stored in ${input.contextFile}. The framework writes it before every turn, one message per line. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. Keep every tool call together with its result, keep the user's current request, remove user messages whole rather than rewording them, and write your own notes as assistant messages.` +
+              (input.images
+                ? ` To view an image, add it as a user message with the content part ${input.imagePart ?? '{"type":"image","image":"<base64>","mediaType":"image/png"}'}; you will see it on the next turn. Remove it when you no longer need it.`
+                : ""),
+          ]
+        : []),
+      "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.",
+    ].join("\n\n")
+  }
+  export const bashDescription = "Run a bash command. Returns combined stdout and stderr and the exit code. The command is stopped after `timeout` milliseconds (default 120000). Set it to what the command needs, up to 86400000 (24 hours), instead of polling. For a job that should keep running, set run_in_background."
+  /** Freehand's status line. A part that is not known is left out, never shown as 0. */
+  export function meterLine(m: { turn: number; contextTokens: number; window?: number; input: number; cached: number; output: number; costUsd?: number; elapsedMs: number }) {
+    const n = (value: number) => Math.round(value).toLocaleString("en-US")
+    return `[harness] turn ${m.turn} | context ${n(m.contextTokens)}${m.window ? ` / ${n(m.window)}` : ""} tokens | total in ${n(m.input)} (cached ${n(m.cached)}) out ${n(m.output)}${m.costUsd === undefined ? "" : ` | $${m.costUsd.toFixed(2)}`} | ${(m.elapsedMs / 60_000).toFixed(1)} min elapsed`
+  }
 }

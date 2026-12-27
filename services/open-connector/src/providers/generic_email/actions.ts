@@ -1,5 +1,7 @@
 import type { ActionDefinition } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
+import { mailAttachmentOutput, mailAttachmentsInput } from "../mail-attachments.ts";
+import { approvedReplyInput, resolvedReplyOutput } from "../mail-reply.ts";
 
 const addressField = s.string("An email address or formatted address.", { minLength: 1 });
 const addressListField = s.array(
@@ -15,11 +17,12 @@ const pageTokenField = s.string("Pagination cursor returned by a previous list c
 const attachmentSchema = s.object(
   "Email attachment metadata.",
   {
+    attachmentId: s.string("Id for get_attachment, valid with this message's id."),
     filename: s.string("Attachment file name."),
     contentType: s.string("MIME content type."),
     size: s.integer("Attachment size in bytes."),
   },
-  { optional: ["size"] },
+  { optional: ["attachmentId", "size"] },
 );
 
 const messageSummarySchema = s.object(
@@ -106,7 +109,8 @@ export const genericEmailActions: readonly ActionDefinition[] = [
             name: folderField,
             delimiter: s.string("Folder path delimiter."),
             flags: s.array("Folder flags.", s.string("A folder flag.")),
-          }),
+            specialUse: s.string("Special folder role, such as \\Archive or \\Trash."),
+          }, { optional: ["specialUse"] }),
         ),
       },
     ),
@@ -160,10 +164,28 @@ export const genericEmailActions: readonly ActionDefinition[] = [
     ),
   },
   {
+    id: "generic_email.get_attachment",
+    service: "generic_email",
+    name: "get_attachment",
+    description: "Download one attachment of a message, up to 25 MB.",
+    requiredScopes: [],
+    providerPermissions: [],
+    inputSchema: s.object(
+      "Parameters for downloading an attachment.",
+      {
+        folder: folderField,
+        id: messageIdField,
+        attachmentId: s.string("attachmentId from get_message.", { minLength: 1 }),
+      },
+      { optional: ["folder"] },
+    ),
+    outputSchema: mailAttachmentOutput,
+  },
+  {
     id: "generic_email.search_messages",
     service: "generic_email",
     name: "search_messages",
-    description: "Search messages by subject, sender, or body text.",
+    description: "Search messages by subject, sender, recipient, or body text, newest first.",
     requiredScopes: [],
     providerPermissions: [],
     inputSchema: s.object(
@@ -186,6 +208,52 @@ export const genericEmailActions: readonly ActionDefinition[] = [
     ),
   },
   {
+    id: "generic_email.move_message",
+    service: "generic_email",
+    name: "move_message",
+    description: "Move a message to another folder, such as the archive. The moved message gets a new id, which is returned.",
+    requiredScopes: [],
+    providerPermissions: [],
+    inputSchema: s.object(
+      "Move parameters.",
+      {
+        folder: folderField,
+        id: messageIdField,
+        destination: folderField,
+      },
+      { optional: ["folder"] },
+    ),
+    outputSchema: s.object("Moved message.", { id: messageIdField, folder: folderField }),
+  },
+  {
+    id: "generic_email.set_message_state",
+    service: "generic_email",
+    name: "set_message_state",
+    description: "Mark a message read or unread, or set or clear its flag.",
+    requiredScopes: [],
+    providerPermissions: [],
+    inputSchema: s.object(
+      "State change.",
+      {
+        folder: folderField,
+        id: messageIdField,
+        read: s.boolean("True marks the message read, false marks it unread."),
+        flagged: s.boolean("True flags the message, false clears the flag."),
+      },
+      { optional: ["folder", "read", "flagged"] },
+    ),
+    outputSchema: s.object(
+      "Updated message state.",
+      {
+        id: messageIdField,
+        folder: folderField,
+        read: s.boolean("Read state that was set."),
+        flagged: s.boolean("Flag state that was set."),
+      },
+      { optional: ["read", "flagged"] },
+    ),
+  },
+  {
     id: "generic_email.send_message",
     service: "generic_email",
     name: "send_message",
@@ -204,9 +272,10 @@ export const genericEmailActions: readonly ActionDefinition[] = [
         replyTo: addressField,
         inReplyTo: s.string("Message-ID this message is replying to."),
         references: s.array("Message-ID references.", s.string("A Message-ID.")),
+        attachments: mailAttachmentsInput,
       },
       {
-        optional: ["cc", "bcc", "text", "html", "replyTo", "inReplyTo", "references"],
+        optional: ["cc", "bcc", "text", "html", "replyTo", "inReplyTo", "references", "attachments"],
       },
     ),
     outputSchema: s.object(
@@ -217,6 +286,24 @@ export const genericEmailActions: readonly ActionDefinition[] = [
       },
       { optional: ["messageId"] },
     ),
+  },
+  {
+    id: "generic_email.resolve_reply",
+    service: "generic_email",
+    name: "resolve_reply",
+    description: "Show who reply_to_message would go to, without sending it.",
+    requiredScopes: [],
+    providerPermissions: [],
+    inputSchema: s.object(
+      "The reply to look up.",
+      {
+        folder: folderField,
+        id: messageIdField,
+        replyAll: s.boolean("Reply to all recipients of the original message."),
+      },
+      { optional: ["folder", "replyAll"] },
+    ),
+    outputSchema: resolvedReplyOutput,
   },
   {
     id: "generic_email.reply_to_message",
@@ -233,8 +320,10 @@ export const genericEmailActions: readonly ActionDefinition[] = [
         text: s.string("Plain text reply body."),
         html: s.string("HTML reply body."),
         replyAll: s.boolean("Reply to all recipients of the original message."),
+        attachments: mailAttachmentsInput,
+        approvedReply: approvedReplyInput,
       },
-      { optional: ["folder", "html", "replyAll"] },
+      { optional: ["folder", "html", "replyAll", "attachments", "approvedReply"] },
     ),
     outputSchema: s.object(
       "Reply result.",

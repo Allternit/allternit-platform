@@ -25,7 +25,7 @@ export namespace GuidanceShell {
   export function register(sessionID: string, entries: McpScript.Entry[], remote: boolean) {
     const token = randomUUID()
     scopes.set(sessionID, { token, entries, remote, sequence: 0, media: new Map() })
-    return { token, description: `Guidance capabilities: use shell command guidance '{"op":"list"}' (JSON argument or stdin), pipe/filter results or call from scripts. Use op search with query, schema/invoke with name and args object; op context/action status. Compact/clear and VM/network placement are unsupported without a safe codec/transport.` }
+    return { token, description: `Guidance capabilities: use shell command guidance '{"op":"list"}' (JSON argument or stdin), pipe/filter results or call from scripts. Use op search with query, schema/invoke with name and args object; op context/action status. Actions compact and clear are unsupported. VM and network placement are unsupported.` }
   }
   export function revoke(sessionID: string) { scopes.delete(sessionID) }
   /** Attach authorized child media to the current tool result, never edit an earlier provider turn. */
@@ -122,7 +122,7 @@ exec curl -q --silent --show-error --fail-with-body --noproxy '*' --proxy '' --u
     if (req.op === "context") {
       return JSON.stringify(req.action === undefined || req.action === "status"
         ? { status: "active", guidance: await Guidance.get(ctx.sessionID) }
-        : { status: "unsupported", reason: "provider_safe_context_codec_required", nextAction: "new_session" })
+        : { status: "unsupported", reason: "context_file_or_new_session", nextAction: "new_session" })
     }
     if (req.op === "list") return JSON.stringify(scope.entries.map((e) => ({ name: e.key, description: e.description })))
     if (req.op === "search") {

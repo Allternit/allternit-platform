@@ -142,7 +142,7 @@ struct NativeSessionPickerSheet: View {
                     Section {
                         Text("Sessions from Claude Code, Codex, Grok and other CLIs on your computer. Picking one copies it into Allternit; the original isn't changed.")
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         if harnesses.contains(where: \.present) {
                             Picker("CLI", selection: $harness) {
                                 Text("All CLIs").tag("all")
@@ -174,7 +174,7 @@ struct NativeSessionPickerSheet: View {
         if isLoading && sessions.isEmpty {
             HStack(spacing: 10) {
                 ProgressView()
-                Text("Looking on your computer…").foregroundColor(Color("TextSecondary"))
+                Text("Looking on your computer…").foregroundColor(Color.lookSecondary)
             }
         } else if let loadError, sessions.isEmpty {
             FriendlyStateView(style: .offline, icon: "desktopcomputer.trianglebadge.exclamationmark",
@@ -186,7 +186,7 @@ struct NativeSessionPickerSheet: View {
                 EmptyArt(kind: .search, size: .panel)
                 Text(query.isEmpty ? "No CLI sessions found on your computer." : "Nothing matches.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity)
         } else {
@@ -204,7 +204,7 @@ struct NativeSessionPickerSheet: View {
         HStack(alignment: .top, spacing: 10) {
             Text(item.harness.uppercased())
                 .font(.system(size: 10, weight: .bold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color("BgSecondary")))
@@ -215,7 +215,7 @@ struct NativeSessionPickerSheet: View {
                     .lineLimit(1)
                 Text([item.cwd ?? item.path, Self.when(item.updatedAt)].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -224,7 +224,7 @@ struct NativeSessionPickerSheet: View {
             } else {
                 Image(systemName: "arrow.right")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .contentShape(Rectangle())

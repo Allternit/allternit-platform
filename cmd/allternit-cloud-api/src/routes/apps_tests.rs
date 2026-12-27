@@ -185,8 +185,8 @@ async fn shelf_rows_carry_slug_and_shared_provenance() {
     let other = format!("art_{}", uuid::Uuid::new_v4().simple());
     sqlx::query(
         "INSERT INTO artifacts (id, owner_id, kind, title, app_name, app_slug, app_permission_tier, \
-                                app_install_scope, app_capability_snapshot, app_pinned_version) \
-         VALUES ($1, 'someone_else', 'page', 'Theirs', 'Theirs', $2, 'browser', 'link', '{}', 1)",
+                                app_install_scope, app_capability_snapshot, app_pinned_version, visibility) \
+         VALUES ($1, 'someone_else', 'page', 'Theirs', 'Theirs', $2, 'browser', 'link', '{}', 1, 'link')",
     )
     .bind(&other)
     .bind(crate::routes::share_links::mint_label(16))
@@ -270,4 +270,51 @@ async fn owned_artifact_shortcut_does_not_install_the_app() {
     let row = shelf["yours"].as_array().unwrap().iter().find(|r| r["ref"] == id).unwrap();
     assert_eq!(row["navigation_pinned"], true);
     assert_eq!(row["installed"], false);
+}
+
+#[tokio::test]
+async fn direct_grants_discover_without_install_and_expire_without_leaking() {
+    let _g = dev_token_on();
+    let state = setup().await;
+    let id = seed_app(&state.db, json!({})).await;
+    sqlx::query("UPDATE artifacts SET owner_id='other', visibility='people', app_install_scope='people', org_id='team' WHERE id=$1")
+        .bind(&id).execute(&state.db).await.unwrap();
+    let viewer = Caller { user_id: DEV_USER.into(), organization_id: Some("team".into()) };
+    let rows = |email: Option<&'static str>| shelf_artifacts(&state, &viewer, email);
+    assert!(!rows(None).await.unwrap().iter().any(|r| r.id == id));
+    assert!(resolve(&state, &viewer, None, "artifact", &id).await.unwrap().is_none());
+    sqlx::query("INSERT INTO artifact_shares (artifact_id, principal_type, principal_id, level, invited_by)
+                 VALUES ($1,'email','viewer@example.com','view','other')")
+        .bind(&id).execute(&state.db).await.unwrap();
+    assert!(!rows(None).await.unwrap().iter().any(|r| r.id == id));
+    let email = Some("viewer@example.com");
+    assert!(rows(email).await.unwrap().iter().any(|r| r.id == id && !r.installed));
+    sqlx::query("UPDATE artifact_shares SET expires_at=now()-interval '1 minute' WHERE artifact_id=$1")
+        .bind(&id).execute(&state.db).await.unwrap();
+    assert!(!rows(email).await.unwrap().iter().any(|r| r.id == id));
+    sqlx::query("UPDATE artifact_shares SET accepted_at=now() WHERE artifact_id=$1")
+        .bind(&id).execute(&state.db).await.unwrap();
+    assert!(rows(email).await.unwrap().iter().any(|r| r.id == id));
+    sqlx::query("INSERT INTO artifact_shares (artifact_id, principal_type, principal_id, level, invited_by)
+                 VALUES ($1,'group','team','view','other')")
+        .bind(&id).execute(&state.db).await.unwrap();
+    assert!(rows(None).await.unwrap().iter().any(|r| r.id == id));
+    sqlx::query("INSERT INTO artifact_shares (artifact_id, principal_type, principal_id, level, invited_by)
+                 VALUES ($1,'user',$2,'view','other')")
+        .bind(&id).bind(DEV_USER).execute(&state.db).await.unwrap();
+    assert_eq!(rows(email).await.unwrap().iter().filter(|r| r.id == id).count(), 1);
+    let (status, body) = call(&state, "GET", "/api/v1/apps", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let row = body["yours"].as_array().unwrap().iter().find(|r| r["ref"] == id).unwrap();
+    assert_eq!(row["provenance"], "shared");
+    assert_eq!(row["installed"], false);
+    let path = format!("/api/v1/apps/artifact/{id}/install");
+    assert_eq!(call(&state, "POST", &path, json!({"granted_tier":"app"})).await.0, StatusCode::OK);
+    sqlx::query("UPDATE artifacts SET visibility='private' WHERE id=$1").bind(&id).execute(&state.db).await.unwrap();
+    assert!(!rows(email).await.unwrap().iter().any(|r| r.id == id));
+    assert!(resolve(&state, &viewer, email, "artifact", &id).await.unwrap().is_none());
+    sqlx::query("UPDATE artifacts SET visibility='people' WHERE id=$1").bind(&id).execute(&state.db).await.unwrap();
+    sqlx::query("DELETE FROM artifact_shares WHERE artifact_id=$1").bind(&id).execute(&state.db).await.unwrap();
+    assert!(!rows(email).await.unwrap().iter().any(|r| r.id == id));
+    assert_eq!(call(&state, "POST", &path, json!({"granted_tier":"app"})).await.0, StatusCode::NOT_FOUND);
 }

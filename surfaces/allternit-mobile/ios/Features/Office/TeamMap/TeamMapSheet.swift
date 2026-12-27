@@ -113,14 +113,14 @@ struct TeamMapSheet: View {
                 }
                 Text("Circles are people, squares are bots. Amber dashed lines wait on someone.")
                     .font(.caption)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .padding(.horizontal, 16)
                 asks(map)
                 rules(map)
                 if map.jobs.isEmpty {
                     Text("Jobs not available yet.")
                         .font(.caption)
-                        .foregroundStyle(Color("TextTertiary"))
+                        .foregroundStyle(Color.lookTertiary)
                         .padding(.horizontal, 16)
                 }
             }
@@ -133,7 +133,7 @@ struct TeamMapSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(map.org?.name ?? "Just you") · \(TeamPlural.count(map.peopleCount, "person", "people")) · \(TeamPlural.count(map.botCount, "bot"))")
                 .font(.subheadline)
-                .foregroundStyle(Color("TextSecondary"))
+                .foregroundStyle(Color.lookSecondary)
             if map.waitingCount > 0 {
                 Label("\(map.waitingCount) waiting", systemImage: "hourglass")
                     .font(.footnote.weight(.semibold))
@@ -145,7 +145,7 @@ struct TeamMapSheet: View {
             if let note = TeamPartial.note(map.partial) {
                 Text(note)
                     .font(.caption)
-                    .foregroundStyle(Color("TextTertiary"))
+                    .foregroundStyle(Color.lookTertiary)
             }
         }
         .padding(.horizontal, 16)
@@ -158,7 +158,7 @@ struct TeamMapSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Asks (\(map.asks.count) waiting)")
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                 ForEach(map.asks) { ask in
                     TeamAskRow(ask: ask, map: map,
                                onDecide: { await store.decide(ask, approve: $0) },
@@ -176,7 +176,7 @@ struct TeamMapSheet: View {
             HStack {
                 Text(TeamPlural.count(map.rules.count, "rule"))
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                 Spacer()
                 if map.viewerIsAdmin {
                     Button { path.append(.newRule(scope: "org")) } label: {
@@ -189,7 +189,7 @@ struct TeamMapSheet: View {
             if map.rules.isEmpty {
                 Text("No rules yet. Each bot's level decides what it may do.")
                     .font(.footnote)
-                    .foregroundStyle(Color("TextTertiary"))
+                    .foregroundStyle(Color.lookTertiary)
             }
             ForEach(map.rules) { rule in
                 TeamRuleRow(rule: rule,
@@ -322,14 +322,14 @@ struct TeamNodeButton: View {
                     .multilineTextAlignment(.center)
                 Text(node.subtitle)
                     .font(.caption2)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                 if node.isBot || node.state != "idle" {
                     Text(state)
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(waits || node.state == "needs_input" ? TeamMapPalette.waiting
-                                         : (node.state == "working" ? TeamMapPalette.working : Color("TextTertiary")))
+                                         : (node.state == "working" ? TeamMapPalette.working : Color.lookTertiary))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                 }
@@ -402,14 +402,14 @@ struct TeamMapEmptyView: View {
                 VStack(spacing: 4) {
                     TeamNodeAvatar(node: me)
                     Text("You").font(.subheadline.weight(.semibold)).foregroundStyle(Color("TextPrimary"))
-                    Text(me.subtitle).font(.caption).foregroundStyle(Color("TextSecondary"))
+                    Text(me.subtitle).font(.caption).foregroundStyle(Color.lookSecondary)
                 }
                 .accessibilityElement(children: .combine)
                 Rectangle().fill(TeamMapPalette.line).frame(width: 1.5, height: 24).accessibilityHidden(true)
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .frame(width: 44, height: 44)
-                    .overlay(Image(systemName: "plus").foregroundStyle(Color("TextTertiary")))
+                    .overlay(Image(systemName: "plus").foregroundStyle(Color.lookTertiary))
                     .accessibilityHidden(true)
                 Text(others > 0 ? "No bots yet: add one to see the map" : "Just you: add a bot to see the map")
                     .font(.headline)
@@ -417,7 +417,7 @@ struct TeamMapEmptyView: View {
                     .multilineTextAlignment(.center)
                 Text("Bots you create or connect appear under you, with the apps they can use and who approves what.")
                     .font(.subheadline)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                 if let onAddBot {
                     Button("Add a bot", action: onAddBot)

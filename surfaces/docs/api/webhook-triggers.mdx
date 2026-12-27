@@ -57,6 +57,10 @@ X-Allternit-Signature: <hex HMAC-SHA256(secret, raw body)>
 X-Allternit-Event: deploy.finished        (optional; else the body's "event" or "type")
 ```
 
+You can also sign the time: `X-Allternit-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`. It is good for 5 minutes.
+
+**Repeats, for a trigger that starts a [task](/guides/automation-tasks).** A signed event starts a task once. It is known by the id in the body (`eventId`, `event_id`, `deliveryId` or `delivery_id`), else by its signed content. Ids in headers don't count, because they aren't signed. So if your messages can be the same twice, put a new `eventId` in each one or sign the time. Otherwise the second one doesn't start the task.
+
 Triggers made before November 2026 have no stored secret; for them, the old `X-Allternit-Trigger-Secret` header with the signature still works.
 
 ## Answers and delivery status

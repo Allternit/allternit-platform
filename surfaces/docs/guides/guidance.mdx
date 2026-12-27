@@ -3,15 +3,25 @@ title: Guidance
 description: Full, Lean and conservative Auto for native Gizzi sessions
 ---
 
-Guidance selects the native session's instruction and tool-exposure profile. This implementation is under integration review. Executable verification and benchmarks have not run.
+Guidance selects the native session's instruction and tool-exposure profile.
 
 | Selection | Behavior |
 | --- | --- |
 | `full` | Current default native profile. |
-| `lean` | Minimal descriptive instructions and Bash tool exposure. Authorized capabilities remain accessible through the scoped shell bridge. |
+| `lean` | A short description of the runtime, one Bash tool, and a context the model manages itself. Authorized capabilities remain accessible through the scoped shell bridge. Meant for frontier models. |
 | `auto` | Full with `no_evaluation_evidence` unless a versioned evaluation record matches the exact provider, model, task and environment. Model names do not select Lean. |
 
 Guidance does not change permissions, approvals, sandbox policy, connector grants, account tool bans, budget or audit settings.
+
+## In the app
+
+Open **+** in the chat composer and choose **Guidance**, under Permission. This is the same on Desktop, the web, iPhone and Android.
+
+- On Full, the composer shows nothing. On Lean or Auto, a small tag next to the buttons shows the choice.
+- In Code, a small Guidance icon sits in the composer.
+- "Lean in a new chat" means this chat keeps its current instructions. Choose **Start new chat** to use Lean.
+- "Lean after this reply" means the change waits for the current reply.
+- An outside agent uses its own instructions, so Guidance shows "Off".
 
 ## Native CLI and start anywhere
 
@@ -33,7 +43,35 @@ Root TUI `gizzi --guidance lean` selects the profile before the first request. I
 
 After execution, a different profile remains pending until a fresh conversation. `/clear` carries the requested selection into the new conversation; a branch inherits the executed profile and retained context. External CLI/fabric models report unsupported. Returning from their retained history requires a fresh native conversation.
 
-Ink Lean disables automatic compaction and model fallback that would rewrite bound thinking. At a context limit it requires explicit recovery. Native HTTP sessions retain their own existing compaction recovery policy. Both paths preserve permissions and enforce bounded execution. These source paths require executable verification before release.
+Ink Lean has no fixed turn or time limit of its own. `maxTurns`, budgets, permissions and Stop still apply. Model fallback stays off, because it would rewrite bound thinking.
+
+## Editable context
+
+In Lean, each turn writes the conversation the model is about to be sent to a file, one message per line. The model can change that file from Bash, and its version is what gets sent next. This lets it drop output it no longer needs. It can also add an image to look at, then remove it.
+
+- The stored conversation never changes. You always see all of it.
+- The model can remove messages, shorten tool results and write its own notes. It cannot reword a user message, invent a tool call or remove your current request.
+- An edit that breaks these rules is not used. If the provider rejects an edit, the last accepted version is restored. The model is told why in both cases.
+- An edit grants nothing. Permissions and approvals never read the conversation.
+- Reverting, clearing or summarizing the conversation ends the edit.
+
+After each turn the model sees one status line:
+
+```text
+[harness] turn 12 | context 48,200 / 272,000 tokens | total in 310,400 (cached 268,000) out 9,120 | $0.41 | 6.2 min elapsed
+```
+
+A value that is not known, such as the price of an unpriced model, is left out. The totals do not include child agents.
+
+The model chooses how long each command may run, up to 24 hours. Without a choice, the limit is 2 minutes. Automatic summaries run only when the context is nearly full.
+
+The editable context needs Bash to run on the same macOS or Linux computer. Windows, VM and cloud-environment sessions run without it.
+
+Lean's prompt, Bash description and status line are adapted from [Freehand](https://github.com/microsoft/FreeHand) (MIT).
+
+## Child agents
+
+A child agent of a Lean chat starts on Auto. It runs Lean only when there is evidence for its own model, and Full otherwise, because a child often runs a smaller model. In the terminal app, child agents always run Full. A child of a Full chat runs Full.
 
 ## Live changes and retained context
 
@@ -54,9 +92,7 @@ guidance '{"op":"invoke","name":"available_tool","args":{}}'
 guidance '{"op":"context","action":"status"}'
 ```
 
-The native runtime retains its existing compaction recovery and provider-bound-thinking pruning guard. Lean does not yet provide model-owned editable memory; its context compact/clear commands do not replace that recovery policy.
-
-The native HTTP runtime's local macOS/Linux bridge and narrow sandbox IPC placement are implemented. Ink has a separate command-scoped `gizzi-cap` frontend over its canonical dispatcher. Ink currently rejects sandboxed IPC because its existing adapter does not enforce exact socket isolation. It also rejects Windows, remote/VM and shell-prefix placement before starting a local process. Local Ink Bash already authorized without that sandbox can use the frontend. Executable verification is pending. VM, cloud-environment and Windows transport remain unsupported. Context compact and clear remain unsupported without a proven provider-safe codec. The bridge does not provide full Freehand parity.
+The native HTTP runtime's local macOS/Linux bridge and narrow sandbox IPC placement are implemented. Ink has a separate command-scoped `gizzi-cap` frontend over its canonical dispatcher. Ink currently rejects sandboxed IPC because its existing adapter does not enforce exact socket isolation. It also rejects Windows, remote/VM and shell-prefix placement before starting a local process. Local Ink Bash already authorized without that sandbox can use the frontend. VM, cloud-environment and Windows transport remain unsupported. The bridge's `compact` and `clear` actions are unsupported; the model edits its context file instead.
 
 Approvals, connector-off checks, revocation, redaction, effect receipts and cancellation remain in the canonical runtime dispatcher. The frontend does not connect directly to MCP servers or receive provider secrets.
 

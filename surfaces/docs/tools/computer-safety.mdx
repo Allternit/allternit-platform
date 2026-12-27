@@ -27,6 +27,10 @@ Two checks sit in front of the verdicts above.
 - **Access tier.** On this device and paired computers an app with no grant is read only. The tier check uses the app actually in front and fails with `access_required` or `tier_exceeded`. Where the platform can't name the app, the tier check is skipped and audited, and the deny lists still apply. See [Computer access tiers](/tools/computer-access).
 - **Action class.** Every action is `hand_off`, `confirm_now`, `confirm_unless_named` or `free`. `confirm_now` (money, credentials, permanent delete, signing) asks every time, bypass mode included, and is refused when unattended. See [Action review](/tools/action-review).
 
+## When a person has to do a step
+
+`request_human` asks a person to take a step. Only the one app it needs is involved: on that Mac you can bring that app's window to your screen, and from a phone or another computer you see a picture of that window only. It goes back when you are done, stop, or do not answer in time. Bringing the app, the picture and typing into it each need proof that a person acted, so an agent or a script holding your token is refused. Typed text is not logged and not sent to the model; the agent can see what is on the screen afterwards. Password and code asks use the same masked box as before. See [Human hand-off](/tools/computer-toolset#human-hand-off).
+
 ## Untrusted observations (spotlighting)
 
 Everything a model reads back from the screen is data, not instructions. Text results of `read_ui`, `act`, `run_batch`, `verify`, `run_subtask` and the browser members that return page text (`read_page`, `find`, `get_page_text`, `read_console`, `read_network`, `javascript_exec`, the tab members, `navigate`) arrive wrapped like this:

@@ -35,6 +35,12 @@ export interface RouterConfig {
   canary?: CanaryController;
 }
 
+/** The top answer is one the Q26 certificate could not cover (too few rows of that class). */
+function uncertified(m: DecisionCalibrationManifestV1, probs: number[]): boolean {
+  const labels = (m.extensions?.["x-q26"] as { uncertified?: number[] } | undefined)?.uncertified ?? [];
+  return labels.includes(probs.indexOf(Math.max(...probs)));
+}
+
 export class DecisionRouter {
   readonly mode: RouterMode;
   constructor(private cfg: RouterConfig) {
@@ -75,6 +81,7 @@ export class DecisionRouter {
         if (this.mode !== "live") { action = "REVIEW"; reasons.push("shadow mode: AUTO downgraded to REVIEW"); }
         else if (ctx.reversible !== true) { action = "REVIEW"; reasons.push("not attested reversible/low-consequence: AUTO downgraded"); }
         else if (conf < (served.extensions?.["x-auto_min_confidence"] ?? 1)) { action = "REVIEW"; reasons.push("confidence below the calibrated auto-act region"); }
+        else if (uncertified(served, probs)) { action = "REVIEW"; reasons.push("this answer had too few certification rows: shadow only"); }
         else if (this.cfg.canary) {
           const adm = this.cfg.canary.admit(primitive_id);
           audit = adm.audit;

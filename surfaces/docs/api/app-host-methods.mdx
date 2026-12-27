@@ -1,0 +1,91 @@
+---
+title: "App host methods"
+description: "Methods a hosted Allternit app can call for mail review and sending, the person's wallpaper, opening Allternit pages, and dictation."
+---
+
+These methods are for apps that run inside the Allternit workspace. They need extension version 5 or later. See [Artifact runtime](/api/artifact-runtime) for storage, connectors and grants.
+
+## Before you call
+
+Read `hostContext["x-allternit"]` from `ui/initialize`, and again on `ui/notifications/host-context-changed`:
+
+```json
+{ "version": 5,
+  "methods": ["x-allternit/mail.review", "x-allternit/look.follow", "x-allternit/open"],
+  "mail": { "maxAttachments": 20, "maxAttachmentBytes": 26214400 },
+  "open": ["connections"] }
+```
+
+Show a control only when its method is in `methods`, and an `open` button only when its target is in `open`. The list can
+change while your app is open. A failed call has `error.data.code` and `error.data.message`, a sentence you can show.
+
+`window.allternit` has the same methods: `allternit.mail.review({...})`, `allternit.look.follow({...})`, `allternit.dictate()`.
+
+## Mail and calendar
+
+Needs the `full` level and a grant for at least one tool of `gmail`, `outlook`, `generic_email` or `googlecalendar`.
+
+Read and organise with `connectors.call`. Anything that reaches another person (an email, an event with guests) is
+refused there with `tool_needs_approval`. Send it in two steps:
+
+```js
+const draft = { connector: "gmail", tool: "send_email",
+  arguments: { account: "c-1", to: "bo@example.com", subject: "Hi", body: "Lunch?" } };
+
+const review = await allternit.mail.review(draft);       // Allternit shows the message to the person
+if (review.status === "approved") {
+  const sent = await allternit.mail.send({ ...draft, ticket: review.ticket });
+}
+```
+
+| Method | Parameters | Result |
+|---|---|---|
+| `mail.accounts` | none | `{ accounts: [{ connector, id, account, label, status, isDefault, access }], failed, limits }` |
+| `mail.review` | `connector`, `tool`, `arguments` | `approved` with `ticket` and `expiresAt`; `cancelled`; `waiting` with `waitingFor`; or `done` with `result` |
+| `mail.send` | `ticket`, `connector`, `tool`, `arguments`, optional `askId` | `{ status: "sent", result, askClosed? }` |
+| `mail.revoke` | `ticket` | `{ status: "revoked" }` or `{ status: "too_late" }` |
+| `mail.asks` | none | `{ asks: [{ id, createdAt, connector, action, account, arguments, draft, reply, botId }] }` |
+| `mail.approveAsk` | `askId` | `approved` or `cancelled`. The agent then sends it, within 5 minutes. |
+| `mail.declineAsk` | `askId` | `{ status: "declined" }` |
+| `mail.closeAsk` | `askId` | `{ status: "closed" }`, only after you sent the message with `askId` |
+
+Rules:
+
+- Allternit shows the only review, from the server's record of the message. Your app can't change its text.
+- A ticket works once, for exactly the message that was reviewed, for under 5 minutes. Any change needs a new review.
+- `done` means the action has already run. Don't call `mail.send`.
+- `waiting` means a team rule needs another person's approval. Nothing was sent.
+- On `send_unconfirmed` the message may have gone out. Ask the person to check Sent. Never retry a send by yourself.
+- For a reply, Allternit works out the recipients. The person sees To, Cc and Bcc, and a warning when the reply goes to
+  another address than the sender's. A reply without recipients can't be sent.
+- For a change to an existing event, or a delete by id, the review shows only the ids and says so.
+
+Attachments: `arguments.attachments: [{ filename, contentType, contentBase64 }]`, up to 20 files. The size limit is for
+all files in one message, before base64: 25 MB in Allternit Desktop on this computer, 3.5 MB everywhere else. Read it
+from `hostContext`. To read a file, call `get_attachment` with `connectors.call`; to save it, use `ui/download-file`.
+
+Error codes: `review_open`, `review_required`, `ticket_invalid`, `ticket_changed`, `send_unconfirmed`, `ask_not_found`,
+`ask_closed`, `ask_not_sent`, `attachments_invalid`, `attachments_too_large`, `too_large_to_review`, `draft_unreadable`,
+`reply_unreadable`, `approved_reply_reserved`, `connector_not_connected`, `connector_unauthorized`, `account_not_found`,
+`managed_use_mcp`, `person_required`, `connector_rate_limited`, `connector_error`, `sidecar_unavailable`,
+`mail_gate_unavailable`, `capability_unavailable`, `failed`.
+
+## Wallpaper: `look.follow`
+
+`look.follow({ blurWidth })` returns `{ active }`. Allternit then shows the person's wallpaper behind your app and blurs the
+first `blurWidth` pixels from the left. While a wallpaper is on, `hostContext.styles.variables` has
+`--allternit-look-rail`, `--allternit-look-side`, `--allternit-look-main` and `--allternit-look-composer`, as percentages:
+
+```css
+.list { background: color-mix(in srgb, var(--color-background-primary) var(--allternit-look-side, 100%), transparent); }
+```
+
+Set `color-scheme` on `:root` to `hostContext.theme`, or the browser paints an opaque background. Apps that never call
+`look.follow` stay solid.
+
+## `open`, `dictate`, `interpret`
+
+- `open({ target })` returns `{ opened: true }`. Targets: `connections`, `customize`. Others fail with `target_unavailable`.
+- `dictate()` and `interpret()` return `{ status: "done", text }` or `{ status: "cancelled" }`. The app gets only the text
+  the person chose to add, never audio. Both can take minutes.
+- `dictate` is offered only where speech works: on this device's voice engine or with the person's own OpenAI key.

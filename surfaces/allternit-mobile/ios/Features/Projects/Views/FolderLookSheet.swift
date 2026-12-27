@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -54,6 +53,26 @@ enum FolderLookEdit {
         return next.withCoverSync()
     }
 
+    /// Edit the older fields, with the cover following (web `patchAppearance`).
+    static func patch(_ current: Appearance, _ change: (inout Appearance) -> Void) -> Appearance {
+        var next = current
+        change(&next)
+        guard var cover = next.cover, cover == current.cover else { return next }
+        if next.overlay != current.overlay {
+            switch next.overlay {
+            case "symbol": cover.art = .symbol
+            case "text": cover.art = .text
+            case "image": cover.art = .image
+            default: if cover.art != .none { cover.art = .title }
+            }
+        }
+        if next.documents != current.documents {
+            cover.sheets = next.documents ? (cover.sheets > 0 ? cover.sheets : 2) : 0
+        }
+        next.cover = cover
+        return next
+    }
+
     /// Scale to at most 256px on the long side and encode as a PNG data URL
     /// under the 128000-character cap the record allows.
     static func imageDataURL(from data: Data) -> String? {
@@ -71,304 +90,6 @@ enum FolderLookEdit {
             if url.count <= 128_000 { return url }
         }
         return nil
-    }
-}
-
-private extension Color {
-    /// Failable: a malformed saved colour shows nothing (Color(hex:) in Color+Theme never fails).
-    init?(parsingHex hex: String) {
-        var s = hex.trimmingCharacters(in: .whitespaces)
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
-        self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
-    }
-
-    var hexString: String? {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
-        return String(format: "#%02X%02X%02X", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
-    }
-}
-
-/// The Folder look sheet: live preview, presets and every cover field. Edits
-/// the cover fields (not the old ones) and saves through `AppearanceClient`.
-///
-/// Save needs the runtime (appearance has no on-device store, unlike the pad).
-/// When no computer is connected (503) or the runtime is too old (404) the
-/// sheet stays open with the edits intact and says so, instead of dropping them.
-struct FolderLookSheet<Extras: View>: View {
-    let title: String
-    let mode: String
-    let key: [String]
-    let initial: Appearance?
-    var client: AppearanceClient = AppearanceClient(client: .shared)
-    let onSaved: (Appearance) -> Void
-    @ViewBuilder var extras: () -> Extras
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: Appearance
-    @State private var photoItem: PhotosPickerItem?
-    @State private var saving = false
-    @State private var message: String?
-
-    private static var symbolChoices: [String] {
-        ["sparkle", "code", "briefcase", "robot", "star", "heart", "lightning", "leaf", "globe", "music", "camera", "book",
-         "game", "palette", "terminal", "diamond", "rocket", "shield", "target", "chart", "gear", "lightbulb", "cube", "folder"]
-    }
-
-    init(title: String, mode: String, key: [String], initial: Appearance?,
-         client: AppearanceClient = AppearanceClient(client: .shared),
-         onSaved: @escaping (Appearance) -> Void,
-         @ViewBuilder extras: @escaping () -> Extras) {
-        self.title = title; self.mode = mode; self.key = key; self.initial = initial
-        self.client = client; self.onSaved = onSaved; self.extras = extras
-        _draft = State(initialValue: initial ?? Appearance())
-    }
-
-    private var cover: Cover { Appearance.resolvedCover(draft) }
-    private var hasImage: Bool { draft.image?.isEmpty == false }
-    private var saveBlocked: Bool { saving || (cover.art == .image && !hasImage) }
-
-    private func edit(_ change: (inout Cover) -> Void) {
-        draft = FolderLookEdit.patchCover(draft, change)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        Spacer()
-                        FolderCoverView(title: title, mode: mode, appearance: draft, width: 150, flat: true)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Folder preview for \(title)")
-                        Spacer()
-                    }
-                    .padding(.vertical, 8)
-                    .listRowBackground(Color.clear)
-                }
-
-                Section("Presets") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(FolderCoverPreset.all) { preset in
-                                let on = cover.preset == preset.id
-                                Button { draft = FolderLookEdit.applyPreset(draft, preset) } label: {
-                                    Text(preset.name)
-                                        .font(.subheadline.weight(on ? .semibold : .regular))
-                                        .padding(.horizontal, 14)
-                                        .frame(minHeight: 44)
-                                        .background(Capsule().fill(on ? Color("BgPanel") : Color.clear))
-                                        .overlay(Capsule().stroke(on ? Color("TextPrimary") : Color.secondary.opacity(0.4), lineWidth: 1))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("\(preset.name) preset")
-                                .accessibilityAddTraits(on ? .isSelected : [])
-                            }
-                        }
-                    }
-                }
-
-                Section("Color") {
-                    ColorPicker("Folder color", selection: hexBinding(\.color, fallback: Appearance.defaultColor), supportsOpacity: false)
-                        .frame(minHeight: 44)
-                    ColorPicker("Paper color", selection: hexBinding(\.paperColor, fallback: "#FFFFFF"), supportsOpacity: false)
-                        .frame(minHeight: 44)
-                }
-
-                Section("Cover art") {
-                    Picker("Cover art", selection: Binding(get: { cover.art }, set: { v in edit { $0.art = v } })) {
-                        Text("Title").tag(Cover.Art.title)
-                        Text("Symbol").tag(Cover.Art.symbol)
-                        Text("Text").tag(Cover.Art.text)
-                        Text("Image").tag(Cover.Art.image)
-                        Text("None").tag(Cover.Art.none)
-                    }
-                    if cover.art == .symbol {
-                        Picker("Symbol", selection: Binding(get: { draft.symbol }, set: { draft.symbol = $0 })) {
-                            ForEach(Self.symbolChoices, id: \.self) { Text($0.capitalized).tag($0) }
-                        }
-                    }
-                    if cover.art == .text {
-                        TextField("Text or emoji (12 characters)", text: Binding(
-                            get: { draft.text },
-                            set: { draft.text = String($0.prefix(12)) }
-                        ))
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("Cover text")
-                    }
-                    if cover.art == .image {
-                        PhotosPicker(selection: $photoItem, matching: .images) {
-                            Label(hasImage ? "Change image" : "Choose image", systemImage: "photo")
-                                .frame(minHeight: 44)
-                        }
-                        if !hasImage {
-                            Text("Choose an image to use it as cover art.").font(.footnote).foregroundColor(.secondary)
-                        } else {
-                            Button(holdTitle: "Remove image", role: .destructive) {
-                                draft.image = nil
-                                edit { $0.art = .title }
-                            }
-                            .frame(minHeight: 44)
-                        }
-                    }
-                }
-
-                Section("Cover style") {
-                    Picker("Font", selection: Binding(get: { cover.font }, set: { v in edit { $0.font = v } })) {
-                        ForEach([Cover.Font.mono, .serif, .sans, .typewriter], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }
-                    Picker("Position", selection: Binding(get: { cover.place }, set: { v in edit { $0.place = v } })) {
-                        ForEach([Cover.Place.top, .center, .bottom], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }
-                    Picker("Pattern", selection: Binding(get: { cover.pattern }, set: { v in edit { $0.pattern = v } })) {
-                        ForEach([Cover.Pattern.plain, .grain, .linen, .grid, .dots, .stripes, .blueprint, .circuit], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }
-                    Picker("Frame", selection: Binding(get: { cover.frame }, set: { v in edit { $0.frame = v } })) {
-                        ForEach([Cover.Frame.none, .dotted, .double], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }
-                    Picker("Edge", selection: Binding(get: { cover.edge }, set: { v in edit { $0.edge = v } })) {
-                        ForEach([Cover.Edge.ink, .soft, .shadow], id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                    }
-                    Stepper(value: Binding(get: { cover.sheets }, set: { v in edit { $0.sheets = v } }), in: 0...3) {
-                        Text("Sheets of paper: \(cover.sheets)")
-                    }
-                    .frame(minHeight: 44)
-                    .accessibilityValue("\(cover.sheets)")
-                }
-
-                Section("Tab") {
-                    ColorPicker("Tab color", selection: tabColorBinding, supportsOpacity: false).frame(minHeight: 44)
-                    TextField("Tab label (up to \(Cover.tabLabelMax) characters)", text: Binding(
-                        get: { cover.tabLabel },
-                        set: { v in edit { $0.tabLabel = String(v.prefix(Cover.tabLabelMax)) } }
-                    ))
-                    .frame(minHeight: 44)
-                    .accessibilityLabel("Tab label")
-                    Toggle("Show mode label", isOn: Binding(get: { cover.showMode }, set: { v in edit { $0.showMode = v } }))
-                        .frame(minHeight: 44)
-                }
-
-                if let message {
-                    Section {
-                        Text(message).font(.footnote).foregroundColor(.red)
-                            .accessibilityLabel("Could not save. \(message)")
-                    }
-                }
-
-                Section("Project") { extras() }
-            }
-            .navigationTitle("Folder look")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.frame(minWidth: 44, minHeight: 44)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "Saving" : "Save") { Task { await save() } }
-                        .disabled(saveBlocked)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-            }
-            .onChange(of: photoItem) { _, item in
-                guard let item else { return }
-                Task { await loadImage(item) }
-            }
-        }
-    }
-
-    private func hexBinding(_ path: WritableKeyPath<Appearance, String>, fallback: String) -> Binding<Color> {
-        Binding(
-            get: { Color(parsingHex: draft[keyPath: path]) ?? Color(parsingHex: fallback) ?? .blue },
-            set: { if let hex = $0.hexString { draft[keyPath: path] = hex } }
-        )
-    }
-
-    private var tabColorBinding: Binding<Color> {
-        Binding(
-            get: { Color(parsingHex: cover.tabColor ?? draft.color) ?? .blue },
-            set: { c in if let hex = c.hexString { edit { $0.tabColor = hex } } }
-        )
-    }
-
-    private func loadImage(_ item: PhotosPickerItem) async {
-        defer { photoItem = nil }
-        guard let data = try? await item.loadTransferable(type: Data.self),
-              let url = FolderLookEdit.imageDataURL(from: data) else {
-            message = "That image could not be used. Try another one."
-            return
-        }
-        message = nil
-        draft.image = url
-        edit { $0.art = .image }
-    }
-
-    private func save() async {
-        saving = true
-        message = nil
-        defer { saving = false }
-        let record = draft.withCoverSync()
-        do {
-            try await client.save(key: key, appearance: record)
-            onSaved(record)
-            dismiss()
-        } catch APIError.httpError(let status, _) where status == 503 {
-            message = "No computer is connected, so this look was not saved. Connect a computer to save it."
-        } catch APIError.httpError(let status, _) where status == 404 {
-            message = "Update your computer to save folder looks."
-        } catch {
-            message = "Could not save the look. Try again."
-        }
-    }
-}
-
-
-/// Full-screen native Customize pane. Existing editors own their saved records;
-/// switching sections does not migrate legacy appearance or pad keys.
-struct ProjectCustomizeView<Details: View, Manage: View>: View {
-    let title: String
-    let mode: String
-    let key: [String]
-    let initial: Appearance?
-    let scope: BackdropScope
-    @ObservedObject var pad: ProjectPadStore
-    let onSaved: (Appearance) -> Void
-    @ViewBuilder var details: () -> Details
-    @ViewBuilder var manage: () -> Manage
-    @Environment(\.dismiss) private var dismiss
-    @State private var selected = "Templates"
-    private let sections = ["Templates", "Styles", "Tiles", "Cover", "Colors", "Background", "Details", "Manage"]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Customize").font(.headline)
-                Spacer()
-                Button("Close") { dismiss() }.frame(minWidth: 44, minHeight: 44)
-            }.padding(.horizontal, 16)
-            Picker("Customize section", selection: $selected) {
-                Section("Dashboard") { ForEach(sections.prefix(3), id: \.self) { Text($0).tag($0) } }
-                Section("Appearance") { ForEach(sections[3...5], id: \.self) { Text($0).tag($0) } }
-                Section("Project") { ForEach(sections.suffix(2), id: \.self) { Text($0).tag($0) } }
-            }.pickerStyle(.menu).frame(minHeight: 44)
-            if ["Templates", "Styles", "Tiles", "Colors"].contains(selected) {
-                PadEditSheet(store: pad, templates: PadTemplatesStore.shared,
-                             isStyle: pad.pad.layout.style != nil, section: selected)
-                    .id(selected)
-            } else if selected == "Cover" {
-                FolderLookSheet(title: title, mode: mode, key: key, initial: initial,
-                                onSaved: onSaved) { EmptyView() }
-            } else if selected == "Background" {
-                StageBackdropScopeSheet(scope: scope, title: "Background")
-            } else if selected == "Details" {
-                details()
-            } else {
-                NavigationStack {
-                    Form { manage() }.navigationTitle(selected).navigationBarTitleDisplayMode(.inline)
-                }
-            }
-        }
-        .background(Color("BgPrimary").ignoresSafeArea())
     }
 }
 
@@ -498,6 +219,23 @@ func openNativeProjectSession(_ session: AgentSession) {
 }
 
 /// Canonical records use the existing CRUD contract. Flags merge into metadata.
+/// Archive or delete a code or design project.
+struct ProjectManageSheet: View {
+    let projectId: String
+    let onDeleted: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form { ProjectRecordManageView(projectId: projectId, onDeleted: onDeleted) }
+                .navigationTitle("Manage project")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 struct ProjectRecordManageView: View {
     let projectId: String
     let onDeleted: () -> Void
@@ -620,6 +358,7 @@ struct NativeProjectDetailsView: View {
     @State private var loaded = false
     @State private var busy = false
     @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
 
     init(projectId: String, title: String, description: String, onSaved: @escaping () -> Void) {
         self.projectId = projectId; self.onSaved = onSaved
@@ -639,6 +378,7 @@ struct NativeProjectDetailsView: View {
             }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? "Saving…" : "Save") {
                         busy = true
@@ -646,7 +386,7 @@ struct NativeProjectDetailsView: View {
                             defer { busy = false }
                             do {
                                 try await ProjectsClient().updateProject(id: projectId, title: title.trimmingCharacters(in: .whitespacesAndNewlines), description: description, instructions: instructions)
-                                error = nil; onSaved()
+                                error = nil; onSaved(); dismiss()
                             } catch { self.error = FriendlyErrorMessage.from(error) }
                         }
                     }.disabled(!loaded || busy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

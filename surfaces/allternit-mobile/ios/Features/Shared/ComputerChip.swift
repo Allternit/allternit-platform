@@ -321,7 +321,7 @@ struct ComputerChipView: View {
         HStack(spacing: 8) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
             Text(state.text)
                 .font(.system(size: 13))
@@ -351,7 +351,7 @@ struct ComputerChipView: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }

@@ -2,6 +2,7 @@ package com.allternit.feature.shell.firstrun
 
 import com.allternit.core.api.ApiConfig
 import com.allternit.core.api.ApiJson
+import com.allternit.core.auth.AllternitAuth
 import com.allternit.feature.shell.ShellApi
 import java.io.IOException
 import java.time.Instant
@@ -54,9 +55,9 @@ internal object SetupHttp {
     private val JSON = "application/json; charset=utf-8".toMediaType()
     private val config = ApiConfig()
 
-    /** `/api/v1/<path>`. */
-    suspend fun v1(method: String, path: String, body: JsonElement? = null, query: Map<String, String> = emptyMap()): JsonElement =
-        send(method, config.apiBaseUrl.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build(), body)
+    /** `/api/v1/<path>`. [asPerson] adds the D16 person proof (LibraryNet.sendAsPerson). */
+    suspend fun v1(method: String, path: String, body: JsonElement? = null, query: Map<String, String> = emptyMap(), asPerson: Boolean = false): JsonElement =
+        send(method, config.apiBaseUrl.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build(), body, asPerson = asPerson)
 
     /** `/api/<path>` on the runtime (the onboarding router is not under /api/v1; iOS drops a trailing v1). */
     suspend fun api(method: String, path: String, body: JsonElement? = null): JsonElement {
@@ -98,14 +99,16 @@ internal object SetupHttp {
         return send("POST", url, envelope)
     }
 
-    suspend fun send(method: String, url: HttpUrl, body: JsonElement?, authed: Boolean = true): JsonElement =
+    suspend fun send(method: String, url: HttpUrl, body: JsonElement?, authed: Boolean = true, asPerson: Boolean = false): JsonElement =
         withContext(Dispatchers.IO) {
             val payload = when {
                 body != null -> body.toString().toRequestBody(JSON)
                 method == "POST" || method == "PUT" -> "{}".toRequestBody(JSON)
                 else -> null
             }
-            val request = Request.Builder().url(url).header("Accept", "application/json").method(method, payload).build()
+            val request = Request.Builder().url(url).header("Accept", "application/json").method(method, payload)
+                .apply { if (asPerson) AllternitAuth.tokenProvider.bearerToken()?.takeIf { it.isNotEmpty() }?.let { header("X-Allternit-Human-Proof", it) } }
+                .build()
             // The shared client never times out a read (SSE); setup calls give up after 20 s, like iOS's request timeouts.
             val client = (if (authed) ShellApi.okHttp else publicHttp).newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
             val response = try {
@@ -437,6 +440,13 @@ internal data class ConnEntry(
 )
 
 internal data class ConnKeyProvider(val id: String, val name: String, val keyPage: String)
+
+/** The coding agents of [runtimeId] and whether each is signed in, for a bot computer's Setup. Empty when it doesn't answer. */
+internal suspend fun agentSignIns(runtimeId: String): List<com.allternit.feature.bots.AgentSignIn> =
+    runCatching { ConnectionsClient.list(runtimeId) }.getOrDefault(emptyList()).mapNotNull { row ->
+        ConnectionsCatalog.entry(row.id)?.takeIf { it.group == "tools" }
+            ?.let { com.allternit.feature.bots.AgentSignIn(it.id, it.name, ConnectionsCatalog.logoKey(it.id), row.state == ConnState.On) }
+    }
 
 internal object ConnectionsCatalog {
     val entries = listOf(

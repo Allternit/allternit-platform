@@ -51,12 +51,12 @@ struct CatalogDetailView: View {
                 HStack(spacing: 6) {
                     Text(entry.name).font(.title2.weight(.semibold)).foregroundColor(Color("TextPrimary"))
                     if entry.isVerified {
-                        Image(systemName: "checkmark.seal").foregroundColor(Color("TextSecondary"))
+                        Image(systemName: "checkmark.seal").foregroundColor(Color.lookSecondary)
                             .accessibilityLabel("Verified")
                     }
                 }
                 if let author = entry.author, !author.isEmpty {
-                    Text("By \(author)").font(.subheadline).foregroundColor(Color("TextSecondary"))
+                    Text("By \(author)").font(.subheadline).foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer(minLength: 8)
@@ -68,7 +68,7 @@ struct CatalogDetailView: View {
         if entry.isSkill {
             EmptyView()
         } else if isConnected {
-            Text("Connected").font(.subheadline.weight(.medium)).foregroundColor(Color("TextSecondary"))
+            Text("Connected").font(.subheadline.weight(.medium)).foregroundColor(Color.lookSecondary)
         } else if entry.available {
             Button { isConnectPresented = true } label: {
                 Text("Add").font(.subheadline.weight(.semibold)).foregroundColor(.white)
@@ -77,7 +77,7 @@ struct CatalogDetailView: View {
             }
             .buttonStyle(.plain)
         } else {
-            Text("Unavailable").font(.subheadline).foregroundColor(Color("TextSecondary"))
+            Text("Unavailable").font(.subheadline).foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -119,7 +119,7 @@ struct CatalogDetailView: View {
 
     private func fact<V: View>(_ label: String, _ value: V) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundColor(Color("TextSecondary"))
+            Text(label).font(.caption).foregroundColor(Color.lookSecondary)
             value.font(.subheadline).foregroundColor(Color("TextPrimary"))
             Divider().background(Color("BorderSubtle")).padding(.top, 8)
         }
@@ -151,7 +151,7 @@ private struct CatalogScreenFrame: View {
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .stroke(Color("BorderSubtle"), lineWidth: loaded ? 1 : 0))
                 if loaded {
-                    Text("Sample data").font(.caption).foregroundColor(Color("TextSecondary"))
+                    Text("Sample data").font(.caption).foregroundColor(Color.lookSecondary)
                 }
             }
         }

@@ -4,10 +4,15 @@ import Store from 'electron-store';
 import { randomUUID } from 'node:crypto';
 import { watch } from 'node:fs';
 import path from 'node:path';
+import { dockSeat, inDockZone, type DockReading } from './dock-spot.js';
+import { petPerch } from './hud-geometry.js';
 import { PetActivityHub, isPetState, pickRoamTarget, roamStep, type PetState } from './pet-activity-hub.js';
 import { LookMemo, lookAt, pickLookTarget, type LookWindow } from './pet-look.js';
 import { OfferGate, listNamesApp, matchOffer, normalizeOfferText, offerCopy, offerMuteLabel, type OfferSource } from './pet-notice.js';
 import { PET_OFFER_COPY, PET_OFFER_KINDS, PET_OFFER_LIMITS, petOfferSettingsDefaults, type PetOffer, type PetOfferKind, type PetOfferSettings } from './pet-offers.gen.js';
+
+/** Where the pet belongs on a Mac: standing on the Dock above our icon, or where the person left it. */
+export type PetSeat = 'dock' | 'free';
 
 export interface CompanionState {
   enabled: boolean;
@@ -15,6 +20,8 @@ export interface CompanionState {
   agentId: string | null;
   panel: 'chat' | 'settings';
   position?: { x: number; y: number };
+  /** Mac only, in memory only: every start is `dock`. */
+  seat?: PetSeat;
   /** Walk along its row while nothing is happening (Petdex-style roaming). */
   roam: boolean;
   /** Pet offers (pet-offers-v1 settings): device-local, contract defaults fill any gap. */
@@ -99,25 +106,74 @@ export function mergeOfferSettings(current: PetOfferSettings, patch: unknown): P
 const HOOK_APPS: Record<string, string> = { gizzi: 'Gizzi', claude: 'Claude Code', codex: 'Codex', cli: 'Terminal' };
 const OFFER_LINK = /^allternit-offer:\/\/(accept|mute|reading)\/([A-Za-z0-9_-]{1,80})$/;
 
-export function installDesktopCompanion(options: { origin: () => string; main: () => BrowserWindow | null; preload: string; showMain?: () => void; openHud?: (agentId: string | null, anchor?: Electron.Rectangle) => void; closeHud?: () => void; look?: CompanionLookOptions; acceptOffer?: (carry: OfferCarry, anchor: Electron.Rectangle) => void; requestAccessibility?: () => void; moveHudWithPet?: (dx: number, dy: number) => boolean; onPetLanded?: (petBounds: Electron.Rectangle) => void; onSystem?: (summary: SystemSummary) => void; openSystem?: (tab: SystemTab) => void }) {
+export interface CompanionOptions {
+  origin: () => string;
+  main: () => BrowserWindow | null;
+  preload: string;
+  showMain?: () => void;
+  /** Open the message box from the pet. `toggle` (a click on the pet) closes it when it is already open. */
+  openHud?: (agentId: string | null, pet?: Electron.Rectangle, toggle?: boolean) => void;
+  closeHud?: () => void;
+  look?: CompanionLookOptions;
+  acceptOffer?: (carry: OfferCarry, anchor: Electron.Rectangle) => void;
+  requestAccessibility?: () => void;
+  /** The pet moved: a box opened from it follows. True while the pet's box is open. */
+  moveHudWithPet?: (petBounds: Electron.Rectangle) => boolean;
+  /** The pet landed with its box open, or carried out of the app: attach the window under it now. */
+  onPetLanded?: (petBounds: Electron.Rectangle) => void;
+  /** The pet was dropped with its box closed: the next click attaches the window under it. Null = nothing to attach. */
+  onPetDropped?: (petBounds: Electron.Rectangle | null) => void;
+  /** Mac only: follow our Dock icon (dock-spot.ts). Its presence turns on the Dock seat. */
+  dock?: (onReading: (reading: DockReading) => void) => { stop: () => void };
+  /** The pet was turned on or off, or its settings changed. */
+  onChange?: () => void;
+  onSystem?: (summary: SystemSummary) => void;
+  openSystem?: (tab: SystemTab) => void;
+}
+
+/** A Dock that stops answering (it restarts, for one) keeps the pet where it is this long. */
+const DOCK_LOST_MS = 5000;
+
+export function installDesktopCompanion(options: CompanionOptions) {
   const settings = new Store<CompanionState>({ name: 'desktop-companion', defaults: { enabled: true, size: 80, agentId: null, panel: 'chat', roam: true } });
   let pet: BrowserWindow | null = null;
   let chat: BrowserWindow | null = null;
   const ready = new WeakSet<BrowserWindow>();
-  let drag: { x: number; y: number; lastX: number; lastY: number; left: number; top: number } | null = null;
+  let drag: { x: number; y: number; left: number; top: number; moved: boolean } | null = null;
   let quitting = false;
+  /** Really going (a quit may only go to background mode, and then the pet comes back). */
+  let ended = false;
   // A bot carried out of the app: the pet follows the cursor until the drop.
   let carry: { timer: ReturnType<typeof setInterval>; expires: ReturnType<typeof setTimeout> } | null = null;
   // What the pet was before the first carry out; flicking the bot home puts it back.
-  let away: { agentId: string | null; enabled: boolean; position?: { x: number; y: number } } | null = null;
+  let away: { agentId: string | null; enabled: boolean; position?: { x: number; y: number }; seat: PetSeat; pinned: boolean } | null = null;
+  // The message box is open. `perched`: it was opened on a mark, so the pet stands beside it.
   let attachedHudBounds: Electron.Rectangle | null = null;
+  let perched = false;
+  /** Dragged away from that box: it no longer takes the pet along. */
+  let released = false;
+  // Started with the keys, pointing has the pet run after the mouse.
+  let following: ReturnType<typeof setInterval> | null = null;
+
+  // ─── Seat (Mac): every start on the Dock, then wherever the person leaves the pet ─
+  let seat: PetSeat = options.dock ? 'dock' : 'free';
+  /** Left somewhere by hand on a Mac: it stays exactly there, so it does not stroll off. */
+  let pinned = false;
+  let dockReading: DockReading | null = null;
+  let dockWatch: { stop: () => void } | null = null;
+  let dockLost: ReturnType<typeof setTimeout> | undefined;
+  /** The pet walked to a window with an offer and goes back to its seat afterwards. */
+  let visiting = false;
+  if (options.dock) settings.delete('position');
   const state = () => settings.store;
+  const view = (): CompanionState => (options.dock ? { ...state(), seat } : state());
   const owned = (event: IpcMainEvent | IpcMainInvokeEvent) => [pet, chat, options.main()].some(win =>
     win && !win.isDestroyed() && win.webContents === event.sender && event.senderFrame === event.sender.mainFrame,
   );
   const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high));
   const broadcast = () => {
-    for (const win of [pet, chat, options.main()]) if (win && !win.isDestroyed()) win.webContents.send('companion:state', state());
+    for (const win of [pet, chat, options.main()]) if (win && !win.isDestroyed()) win.webContents.send('companion:state', view());
+    options.onChange?.();
   };
 
   // ─── Activity: what the pet plays, the unread badge, roaming ──────────────
@@ -192,10 +248,12 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     });
   }
   function hideBubble() {
+    const showing = bubbleTimer !== undefined;
     clearTimeout(bubbleTimer); bubbleTimer = undefined;
     if (bubble && !bubble.isDestroyed()) { bubble.hide(); bubble.setIgnoreMouseEvents(true); }
     // The offer lives as long as its bubble: hidden, faded or replaced, it is gone.
     if (liveOffer) { liveOffer = null; pushOffer(); }
+    if (visiting && showing) goToSeatSoon();
   }
   /**
    * Show a short line above the pet (hook clients, "Reply ready"); never while the pet is hidden or quick chat is open.
@@ -237,8 +295,8 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
   let walkTimer: ReturnType<typeof setInterval> | undefined;
   let offerWalk: ReturnType<typeof setInterval> | undefined;
   const canRoam = () => state().enabled && state().roam !== false && reducedMotion === false && activity.state === 'idle'
-    && !!pet && !pet.isDestroyed() && pet.isVisible() && ready.has(pet) && !drag && !carry && !attachedHudBounds && !offerWalk
-    && !(chat && !chat.isDestroyed() && chat.isVisible());
+    && !!pet && !pet.isDestroyed() && pet.isVisible() && ready.has(pet) && !drag && !carry && !following && !attachedHudBounds && !offerWalk
+    && !pinned && !onDock() && !(chat && !chat.isDestroyed() && chat.isVisible());
   function stopRoam(save = false) {
     clearTimeout(roamTimer); roamTimer = undefined;
     if (walkTimer) {
@@ -301,14 +359,100 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
       console.warn('[desktop-companion] not following terminal pet changes', error);
     }
   }
+  /** Where the pet was left (always fully on a screen), or bottom right. */
   function petBounds(reset = false) {
     const size = state().size + 16;
     const saved = reset ? undefined : state().position;
-    const area = saved ? screen.getDisplayNearestPoint(saved).workArea : screen.getPrimaryDisplay().workArea;
+    const area = saved ? screen.getDisplayMatching({ ...saved, width: size, height: size }).workArea : screen.getPrimaryDisplay().workArea;
     return { width: size, height: size,
       x: Math.round(clamp(saved?.x ?? area.x + area.width - size - 24, area.x, area.x + area.width - size)),
       y: Math.round(clamp(saved?.y ?? area.y + area.height - size - 24, area.y, area.y + area.height - size)),
     };
+  }
+  /** Standing on the Dock above our icon, or null: no reading, or its screen is gone. */
+  function dockBounds() {
+    if (seat !== 'dock' || !dockReading) return null;
+    const size = state().size + 16;
+    const at = dockSeat(dockReading, size);
+    if (!at) return null;
+    const rect = { ...at, width: size, height: size };
+    const on = screen.getDisplayMatching(rect).bounds;
+    const inside = rect.x >= on.x && rect.y >= on.y && rect.x + size <= on.x + on.width && rect.y + size <= on.y + on.height;
+    return inside ? rect : null;
+  }
+  function onDock() { return dockBounds() !== null; }
+  /** Where the pet belongs now. Without a Dock reading that is petBounds(): bottom right. */
+  const seatBounds = () => dockBounds() ?? petBounds();
+  const petHeld = () => Boolean(drag || carry || following || (attachedHudBounds && perched));
+  function stopWalk() {
+    if (!offerWalk) return;
+    clearInterval(offerWalk); offerWalk = undefined;
+    sendActivity({ moving: null });
+  }
+  /** Put the pet at `to` at once. A box opened from it comes along. */
+  function placePet(to: Electron.Rectangle) {
+    stopWalk();
+    if (!pet || pet.isDestroyed()) return;
+    pet.setBounds(to);
+    if (attachedHudBounds && !perched) options.moveHudWithPet?.(to);
+    placeBubble();
+  }
+  /** Take the pet to its seat: at once while hidden or with reduced motion, else walking. */
+  function goToSeat() {
+    visiting = false;
+    if (!pet || pet.isDestroyed() || petHeld()) return;
+    const to = seatBounds();
+    const from = pet.getBounds();
+    if (from.x === to.x && from.y === to.y && from.width === to.width) { stopWalk(); scheduleRoam(); return; }
+    if (!pet.isVisible() || reducedMotion !== false || from.width !== to.width) { stopRoam(); placePet(to); scheduleRoam(); return; }
+    // A step (the Dock sliding in or out) keeps up with the Dock; a longer way is walked.
+    const far = Math.hypot(to.x - from.x, to.y - from.y);
+    walkTo(to, scheduleRoam, { save: false, speed: far <= 200 ? Math.max(240, far * 6) : 480 });
+  }
+  /** After this event: a box opening right now keeps the pet where it is. */
+  function goToSeatSoon() {
+    setTimeout(() => { if (!ended && !attachedHudBounds && !liveOffer && !(chat && !chat.isDestroyed() && chat.isVisible())) goToSeat(); }, 0);
+  }
+  function onDockReading(reading: DockReading) {
+    if (!dockWatch) return;
+    if (!reading.found) {
+      if (dockReading && !dockLost) dockLost = setTimeout(() => { dockLost = undefined; dockReading = null; if (seat === 'dock' && !visiting) goToSeat(); }, DOCK_LOST_MS);
+      return;
+    }
+    clearTimeout(dockLost); dockLost = undefined;
+    dockReading = reading;
+    // On a visit to a window it comes back by itself when the offer closes.
+    if (seat === 'dock' && !visiting) goToSeat();
+  }
+  /** The helper runs only while its answer matters: standing on the Dock, or on the way to a drop. */
+  function syncDockWatch() {
+    const needed = !ended && state().enabled && (seat === 'dock' || Boolean(drag?.moved) || carry !== null);
+    if (needed && !dockWatch && options.dock) {
+      // Set first: a reading can arrive before the watcher is returned.
+      let stopped = false;
+      let inner: { stop: () => void } | null = null;
+      dockWatch = { stop: () => { stopped = true; inner?.stop(); } };
+      inner = options.dock(reading => { if (!stopped) onDockReading(reading); });
+    } else if (!needed && dockWatch) {
+      dockWatch.stop(); dockWatch = null;
+      clearTimeout(dockLost); dockLost = undefined;
+    }
+  }
+  /** The person let go of the pet: on the Dock it is back above our icon, anywhere else it stays right there. */
+  function settleAt(cursor: Electron.Point, bounds: Electron.Rectangle) {
+    const onZone = Boolean(options.dock && dockReading && inDockZone(cursor, dockReading, screen.getDisplayNearestPoint(cursor).bounds));
+    visiting = false;
+    if (onZone) {
+      seat = 'dock'; pinned = false;
+      settings.delete('position');
+    } else {
+      seat = 'free'; pinned = Boolean(options.dock);
+      settings.set('position', { x: bounds.x, y: bounds.y });
+      const kept = petBounds();
+      settings.set('position', { x: kept.x, y: kept.y });
+    }
+    syncDockWatch();
+    return onZone;
   }
   function placeChat(height = chat?.getBounds().height ?? 128) {
     if (!chat || !pet) return;
@@ -321,32 +465,68 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
       y: Math.round(clamp(p.y - height - 8, area.y + 12, area.y + area.height - height - 12)),
     });
   }
-  function attachPetToHud(bounds: Electron.Rectangle) {
+  /**
+   * The message box is open at `bounds`. Opened from the pet, the pet stays
+   * where it stands; opened on a mark (`perch`), the pet stands beside the box.
+   */
+  function attachPetToHud(bounds: Electron.Rectangle, perch = false) {
+    const beside = perch && !released;
+    const first = !attachedHudBounds || perched !== beside;
     attachedHudBounds = { ...bounds };
-    stopRoam();
-    if (!pet || pet.isDestroyed() || !state().enabled) return;
-    const nextSize = clamp(Math.round(bounds.width * 0.12), 48, 160);
-    if (state().size !== nextSize) settings.set('size', nextSize);
-    const side = nextSize + 16;
-    const area = screen.getDisplayMatching(bounds).workArea;
-    pet.setBounds({
-      width: side, height: side,
-      x: Math.round(clamp(bounds.x + bounds.width - side - 24, area.x, area.x + area.width - side)),
-      y: Math.round(clamp(bounds.y - side + 20, area.y, area.y + area.height - side)),
-    });
+    perched = beside;
+    stopRoam(true);
+    if (!pet || pet.isDestroyed() || !state().enabled || drag || carry || following) return;
+    if (beside) {
+      visiting = false;
+      const side = state().size + 16;
+      const at = petPerch(bounds, side, screen.getDisplayMatching(bounds).workArea);
+      const from = pet.getBounds();
+      // The box is still growing: follow it without starting over from a jump.
+      if (from.width === side && (first || offerWalk)) walkTo(at, () => {}, { save: false, speed: 1200 });
+      else placePet({ ...at, width: side, height: side });
+    }
     pet.moveTop();
     placeBubble();
-    broadcast();
   }
   function detachPetFromHud() {
+    const was = attachedHudBounds !== null;
     attachedHudBounds = null;
-    if (pet && !pet.isDestroyed()) pet.setBounds(petBounds());
+    perched = false;
+    released = false;
+    if (was) goToSeat();
     placeBubble();
     scheduleRoam();
   }
+  // ─── Pointing: the pet runs after the mouse (pointing itself is point-overlay.ts) ─
+  function startFollowing() {
+    if (following || drag || carry || !state().enabled || !pet || pet.isDestroyed() || !pet.isVisible()) return;
+    hideBubble(); stopRoam(true); stopWalk();
+    visiting = false;
+    // Clicks belong to the thing under the mouse, never to the pet.
+    pet.setIgnoreMouseEvents(true);
+    const step = () => {
+      if (!pet || pet.isDestroyed()) return;
+      const cursor = screen.getCursorScreenPoint();
+      const side = state().size + 16;
+      const on = screen.getDisplayNearestPoint(cursor).bounds;
+      pet.setBounds({ width: side, height: side,
+        x: Math.round(clamp(cursor.x + 8, on.x, on.x + on.width - side)),
+        y: Math.round(clamp(cursor.y + 10, on.y, on.y + on.height - side)),
+      });
+    };
+    following = setInterval(step, 16);
+    step();
+    pet.moveTop();
+  }
+  function stopFollowing() {
+    if (!following) return;
+    clearInterval(following); following = null;
+    if (pet && !pet.isDestroyed()) pet.setIgnoreMouseEvents(false);
+    goToSeatSoon();
+  }
   function makeWindow(kind: 'pet' | 'chat') {
     const win = new BrowserWindow({
-      ...(kind === 'pet' ? petBounds() : { width: 400, height: 128 }),
+      ...(kind === 'pet' ? seatBounds() : { width: 400, height: 128 }),
       title: kind === 'pet' ? 'Allternit Desktop Pet' : 'Allternit Quick Chat',
       frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
       resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
@@ -354,7 +534,8 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
       type: process.platform === 'darwin' ? 'panel' : undefined,
       webPreferences: { preload: options.preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    win.setAlwaysOnTop(true, 'floating');
+    // Above the Dock on a Mac, so a Dock sliding in never covers the pet standing there.
+    win.setAlwaysOnTop(true, kind === 'pet' && options.dock ? 'status' : 'floating');
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     const target = new URL(`/companion.html?surface=${kind}`, options.origin()).toString();
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -380,6 +561,7 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     return win;
   }
   function ensurePet() {
+    syncDockWatch();
     if (!pet || pet.isDestroyed()) pet = makeWindow('pet');
     return pet;
   }
@@ -387,12 +569,11 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     hideBubble();
     settings.set('panel', panel);
     if (panel === 'chat') clearUnread();
-    stopRoam(true);
-    ensurePet();
+    stopRoam(true); stopWalk();
+    const win = ensurePet();
     if (panel === 'chat' && options.openHud) {
       chat?.hide();
-      options.openHud(state().agentId);
-      if (away && pet && !pet.isDestroyed()) options.onPetLanded?.(pet.getBounds());
+      options.openHud(state().agentId, win.getBounds(), true);
       broadcast();
       return;
     }
@@ -416,9 +597,9 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
   }
   function carryStart(agentId: string) {
     if (carry) return;
-    away ??= { agentId: state().agentId, enabled: state().enabled, position: state().position };
+    away ??= { agentId: state().agentId, enabled: state().enabled, position: state().position, seat, pinned };
     options.closeHud?.(); chat?.hide();
-    hideBubble(); stopRoam();
+    hideBubble(); stopRoam(); stopWalk();
     if (state().agentId !== agentId) { settings.set('agentId', agentId); lastAgentId = agentId; }
     settings.set('enabled', true);
     const win = ensurePet();
@@ -429,19 +610,21 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     broadcast();
     // The app window ends every carry; this only guards against a renderer that never does.
     carry = { timer: setInterval(followCursor, 16), expires: setTimeout(() => carryEnd('cancel'), 120_000) };
+    syncDockWatch();
   }
   function carryEnd(phase: 'drop' | 'back' | 'cancel') {
     if (!carry) return;
     clearInterval(carry.timer); clearTimeout(carry.expires); carry = null;
     if (pet && !pet.isDestroyed()) pet.setIgnoreMouseEvents(false);
     if (phase !== 'drop' || !pet || pet.isDestroyed() || insideMain(screen.getCursorScreenPoint())) { goHome(); return; }
-    const bounds = pet.getBounds();
-    settings.set('position', { x: bounds.x, y: bounds.y });
+    settleAt(screen.getCursorScreenPoint(), pet.getBounds());
+    const bounds = seatBounds();
+    pet.setBounds(bounds);
     settings.set('panel', 'chat');
     clearUnread();
     if (options.openHud) options.openHud(state().agentId, bounds);
     else showPanel('chat');
-    options.onPetLanded?.(bounds);
+    if (seat !== 'dock') options.onPetLanded?.(bounds);
     broadcast();
   }
   /** Flick it home: Quick Work closes and the pet is put back the way it was before the carry. */
@@ -453,8 +636,11 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
       settings.set('agentId', back.agentId); lastAgentId = back.agentId;
       if (back.position) settings.set('position', back.position); else settings.delete('position');
       settings.set('enabled', back.enabled);
+      seat = back.seat; pinned = back.pinned;
     }
-    if (state().enabled) pet?.setBounds(petBounds());
+    visiting = false;
+    syncDockWatch();
+    if (state().enabled) placePet(seatBounds());
     else { pet?.hide(); hideBubble(); }
     placeBubble(); broadcast(); scheduleRoam();
   }
@@ -501,32 +687,38 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
       y: Math.round(clamp(b.y - side + 14, area.y, area.y + area.height - side)),
     };
   }
-  /** Walk (or, with reduced motion, step) to `to`, then run `done`. */
-  function walkTo(to: { x: number; y: number }, done: () => void) {
+  /** Walk (or, with reduced motion, step) to `to`, then run `done`. `save` keeps it as the pet's own spot. */
+  function walkTo(to: { x: number; y: number }, done: () => void, { save, speed = 240 }: { save: boolean; speed?: number }) {
     stopRoam();
     clearInterval(offerWalk); offerWalk = undefined;
     if (!pet || pet.isDestroyed()) return;
-    const arrive = () => {
-      offerWalk && clearInterval(offerWalk); offerWalk = undefined;
-      sendActivity({ moving: null });
-      settings.set('position', { ...to });
+    // A box opened from the pet comes along.
+    const step = (x: number, y: number) => {
+      if (!pet || pet.isDestroyed()) return;
+      pet.setPosition(x, y);
+      if (attachedHudBounds && !perched) options.moveHudWithPet?.(pet.getBounds());
       placeBubble();
+    };
+    const arrive = () => {
+      stopWalk();
+      sendActivity({ moving: null });
+      if (save) settings.set('position', { x: to.x, y: to.y });
       done();
     };
-    if (reducedMotion !== false) { pet.setPosition(to.x, to.y); arrive(); return; }
+    if (reducedMotion !== false) { step(to.x, to.y); arrive(); return; }
     const from = pet.getBounds();
     let x = from.x, y = from.y, last = Date.now();
     const started = last;
-    sendActivity({ moving: to.x >= x ? 'right' : 'left' });
+    // Straight up or down (the Dock) is a step, not a walk to one side.
+    sendActivity({ moving: Math.abs(to.x - x) < Math.abs(to.y - y) / 2 ? null : to.x >= x ? 'right' : 'left' });
     offerWalk = setInterval(() => {
-      if (!pet || pet.isDestroyed() || drag || carry) { clearInterval(offerWalk); offerWalk = undefined; sendActivity({ moving: null }); return; }
+      if (!pet || pet.isDestroyed() || drag || carry || following) { stopWalk(); return; }
       const now = Date.now();
-      const step = (240 * (now - last)) / 1000;
+      const stride = (speed * (now - last)) / 1000;
       last = now;
       const dx = to.x - x, dy = to.y - y, dist = Math.hypot(dx, dy);
-      if (dist <= step || now - started > 4000) { x = to.x; y = to.y; } else { x += (dx / dist) * step; y += (dy / dist) * step; }
-      pet.setPosition(Math.round(x), Math.round(y));
-      placeBubble();
+      if (dist <= stride || now - started > 4000) { x = to.x; y = to.y; } else { x += (dx / dist) * stride; y += (dy / dist) * stride; }
+      step(Math.round(x), Math.round(y));
       if (x === to.x && y === to.y) arrive();
     }, 33);
   }
@@ -541,7 +733,7 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     const candidate = { source: input.source, app: input.app, appId: input.appId, windowKey: input.windowKey, line: input.line };
     if (gate.check(candidate, s, now) !== 'ok') return false;
     // Not while the pet is hidden or busy with you: Quick Work open, dragged, carried.
-    if (!state().enabled || !pet || pet.isDestroyed() || !pet.isVisible() || drag || carry || attachedHudBounds
+    if (!state().enabled || !pet || pet.isDestroyed() || !pet.isVisible() || drag || carry || following || attachedHudBounds
       || (chat && !chat.isDestroyed() && chat.isVisible())) return false;
     gate.record(candidate, now);
     const app = input.app.trim() || PET_OFFER_COPY.appFallback;
@@ -557,8 +749,13 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
         { href: `allternit-offer://mute/${offer.id}`, label: muteLabel },
       ]);
       if (shown) { liveOffer = { offer, source: input.source, copy, muteLabel }; pushOffer(); }
+      else if (visiting) goToSeatSoon();
     };
-    if (windowBounds) walkTo(titleBarSeat(windowBounds), show); else show();
+    if (windowBounds) {
+      // On a Mac the pet has a place of its own: it goes back there when the offer closes.
+      visiting = options.dock !== undefined;
+      walkTo(titleBarSeat(windowBounds), show, { save: !options.dock });
+    } else show();
     return true;
   }
   /** Fix it: Quick Work opens by the pet with the text attached and the line as the draft. Nothing is sent. */
@@ -566,7 +763,7 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     const live = liveOffer;
     if (!live || live.offer.id !== id || !pet || pet.isDestroyed()) return false;
     hideBubble();
-    clearUnread(); stopRoam(true);
+    clearUnread(); stopRoam(true); stopWalk();
     const anchor = pet.getBounds();
     const agentId = live.offer.botId || state().agentId;
     if (options.openHud) options.openHud(agentId, anchor); else showPanel('chat');
@@ -617,7 +814,7 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
   const installedAt = Date.now();
   const lookPlatform = process.platform === 'darwin' || process.platform === 'win32';
   const petFree = () => state().enabled && !!pet && !pet.isDestroyed() && pet.isVisible() && ready.has(pet) && activity.state === 'idle'
-    && !drag && !carry && !attachedHudBounds && !offerWalk && !liveOffer && !bubbleTimer
+    && !drag && !carry && !following && !attachedHudBounds && !offerWalk && !liveOffer && !bubbleTimer
     && !(chat && !chat.isDestroyed() && chat.isVisible());
   function scheduleLook() {
     if (lookTimer || !options.look || !lookPlatform || quitting) return;
@@ -685,18 +882,33 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     if (typeof patch.enabled === 'boolean') settings.set('enabled', patch.enabled);
     if (typeof patch.size === 'number' && Number.isFinite(patch.size)) settings.set('size', clamp(Math.round(patch.size), 48, 160));
     if (patch.agentId === null || typeof patch.agentId === 'string' && patch.agentId.length <= 200) { settings.set('agentId', patch.agentId); lastAgentId = patch.agentId; }
-    if (typeof patch.roam === 'boolean') settings.set('roam', patch.roam);
-    if (state().enabled) { ensurePet(); if (geometryChanged) { if (attachedHudBounds) attachPetToHud(attachedHudBounds); else pet?.setBounds(petBounds()); } if (pet && ready.has(pet)) pet.showInactive(); }
-    else { pet?.hide(); hideBubble(); if (state().panel !== 'settings') chat?.hide(); }
+    // Asked to walk around after being left somewhere: that wins.
+    if (typeof patch.roam === 'boolean') { settings.set('roam', patch.roam); pinned = false; }
+    if (state().enabled) { ensurePet(); if (geometryChanged) sitDown(); if (pet && ready.has(pet)) pet.showInactive(); }
+    else { stopWalk(); syncDockWatch(); pet?.hide(); hideBubble(); if (state().panel !== 'settings') chat?.hide(); }
     placeChat(); placeBubble(); broadcast();
     if (canRoam()) scheduleRoam(); else stopRoam(true);
-    return state();
+    return view();
   }
-  function reset() { settings.delete('position'); if (attachedHudBounds) attachPetToHud(attachedHudBounds); else pet?.setBounds(petBounds(true)); placeChat(); placeBubble(); broadcast(); return state(); }
+  /** Put the pet at its seat right now, at its current size (settings, reset, displays changed). */
+  function sitDown() {
+    if (drag || carry || following) return;
+    visiting = false;
+    if (attachedHudBounds && perched) attachPetToHud(attachedHudBounds, true);
+    else placePet(seatBounds());
+  }
+  /** Back to the start spot: above our Dock icon on a Mac, else bottom right. */
+  function reset() {
+    settings.delete('position');
+    options.onPetDropped?.(null);
+    if (options.dock) { seat = 'dock'; pinned = false; }
+    syncDockWatch(); sitDown(); placeChat(); broadcast();
+    return view();
+  }
   function handle(name: string, fn: (event: IpcMainInvokeEvent, value: any) => unknown) {
     ipcMain.handle(name, (event, value) => { if (!owned(event)) throw new Error('Untrusted companion sender'); return fn(event, value); });
   }
-  handle('companion:get', () => state());
+  handle('companion:get', () => view());
   handle('companion:update', (_event, patch) => update(patch && typeof patch === 'object' ? patch : {}));
   handle('companion:reset', () => reset());
   handle('companion:open', (_event, panel) => showPanel(panel === 'settings' ? 'settings' : 'chat'));
@@ -763,7 +975,7 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
       { label: 'Quick chat', click: () => showPanel() },
       { label: 'Pet, size and visibility…', click: () => showPanel('settings') },
       { label: 'Reset position', click: () => reset() },
-      { label: 'Walk around when idle', type: 'checkbox', checked: state().roam !== false, click: () => update({ roam: state().roam === false }) },
+      { label: 'Walk around when idle', type: 'checkbox', checked: state().roam !== false && !pinned, click: () => update({ roam: state().roam === false || pinned }) },
       { type: 'separator' },
       { label: 'Hide desktop pet', click: () => update({ enabled: false }) },
     ]).popup({ window: pet ?? undefined });
@@ -771,24 +983,47 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
   ipcMain.on('companion:drag', (event, phase: string) => {
     if (!pet || event.sender !== pet.webContents || !owned(event)) return;
     const cursor = screen.getCursorScreenPoint();
-    if (phase === 'start') { stopRoam(); const b = pet.getBounds(); drag = { x: cursor.x, y: cursor.y, lastX: cursor.x, lastY: cursor.y, left: b.x, top: b.y }; }
+    if (phase === 'start') {
+      stopRoam(true);
+      stopWalk();
+      const b = pet.getBounds();
+      drag = { x: cursor.x, y: cursor.y, left: b.x, top: b.y, moved: false };
+    }
     if (phase === 'move' && drag) {
-      const movedHud = options.moveHudWithPet?.(cursor.x - drag.lastX, cursor.y - drag.lastY);
-      drag.lastX = cursor.x; drag.lastY = cursor.y;
-      if (!movedHud) { pet.setPosition(drag.left + cursor.x - drag.x, drag.top + cursor.y - drag.y); placeChat(); }
-      placeBubble();
+      if (!drag.moved) {
+        drag.moved = true;
+        // Taken away from a box opened on a mark: the box stays with the mark.
+        released = attachedHudBounds !== null;
+        perched = false;
+        syncDockWatch();
+      }
+      pet.setPosition(drag.left + cursor.x - drag.x, drag.top + cursor.y - drag.y);
+      options.moveHudWithPet?.(pet.getBounds());
+      placeChat(); placeBubble();
     }
     if (phase === 'end') {
+      // A press without a move is a click: the pet keeps its seat.
+      const clicked = drag !== null && !drag.moved;
       drag = null;
+      if (clicked) {
+        // The Dock may have moved while the button was down.
+        if (!attachedHudBounds) goToSeatSoon();
+        else if (seat === 'dock' && !visiting) goToSeat();
+        return;
+      }
       // A bot that was carried out goes home when it is dropped back on the app.
       if (away && insideMain(cursor)) { goHome(); return; }
-      const b = pet.getBounds();
-      settings.set('position', { x: b.x, y: b.y });
-      const hudOpen = options.moveHudWithPet?.(0, 0);
-      if (!hudOpen) pet.setBounds(petBounds());
+      const docked = settleAt(cursor, pet.getBounds());
+      if (docked) goToSeat(); else pet.setBounds(petBounds());
+      const at = pet.getBounds();
+      const hudOpen = options.moveHudWithPet?.(at) ?? false;
       placeChat(); placeBubble();
-      // Moved onto another window: Quick Work's context follows the pet.
-      if (hudOpen) options.onPetLanded?.(pet.getBounds());
+      // Dropped on another window. Box open: its context follows the pet, as ever.
+      // Box closed: nothing opens; the next click attaches that window, once.
+      if (docked) options.onPetDropped?.(null);
+      else if (hudOpen) options.onPetLanded?.(at);
+      else options.onPetDropped?.(at);
+      broadcast();
       scheduleRoam();
     }
   });
@@ -804,14 +1039,29 @@ export function installDesktopCompanion(options: { origin: () => string; main: (
     if (chat && event.sender === chat.webContents && owned(event) && Number.isFinite(height)) placeChat(height);
   });
   ipcMain.on('companion:ignore-mouse', (event, ignore: boolean) => {
-    if (pet && event.sender === pet.webContents && owned(event)) pet.setIgnoreMouseEvents(ignore === true, { forward: true });
+    // While it runs after the mouse the pet never takes a click.
+    if (pet && !following && !carry && event.sender === pet.webContents && owned(event)) pet.setIgnoreMouseEvents(ignore === true, { forward: true });
   });
-  const repair = () => { pet?.setBounds(petBounds()); placeChat(); placeBubble(); };
+  const repair = () => { sitDown(); placeChat(); placeBubble(); };
   app.whenReady().then(() => {
-    screen.on('display-removed', repair); screen.on('display-metrics-changed', repair);
+    screen.on('display-added', repair); screen.on('display-removed', repair); screen.on('display-metrics-changed', repair);
   });
-  app.on('before-quit', () => { quitting = true; if (carry) { clearInterval(carry.timer); clearTimeout(carry.expires); carry = null; } stopRoam(true); clearTimeout(expiryTimer); clearTimeout(lookTimer); clearTimeout(readingTimer); clearInterval(offerWalk); hideBubble(); });
-  return { reportActivity, showBubble, system: () => system, activity: () => activity, start: () => { if (state().enabled) ensurePet(); }, show: () => update({ enabled: true }), settings: () => showPanel('settings'), reset, attachPetToHud, detachPetFromHud };
+  app.on('before-quit', () => { quitting = true; stopFollowing(); if (carry) { clearInterval(carry.timer); clearTimeout(carry.expires); carry = null; } stopRoam(true); clearTimeout(expiryTimer); clearTimeout(lookTimer); clearTimeout(readingTimer); stopWalk(); hideBubble(); });
+  app.on('will-quit', () => { ended = true; syncDockWatch(); });
+  return {
+    reportActivity, showBubble, system: () => system, activity: () => activity,
+    start: () => { if (state().enabled) ensurePet(); }, show: () => update({ enabled: true }), settings: () => showPanel('settings'),
+    reset, attachPetToHud, detachPetFromHud, startFollowing, stopFollowing,
+    /** Bring the pet in front of a window that was just raised. */
+    raise: () => { if (pet && !pet.isDestroyed() && pet.isVisible()) pet.moveTop(); },
+    enabled: () => state().enabled,
+    agentId: () => state().agentId,
+    /** The pet window now, or null while it is hidden. */
+    bounds: () => (pet && !pet.isDestroyed() && pet.isVisible() ? pet.getBounds() : null),
+    side: () => state().size + 16,
+    /** Apps the person (or the contract) keeps the pet from reading; pointing obeys it too. */
+    blockList: () => offerSettings().blockList,
+  };
 }
 
 /** A link in an offer bubble: only allternit-offer:// actions, caught by the bubble's will-navigate. */

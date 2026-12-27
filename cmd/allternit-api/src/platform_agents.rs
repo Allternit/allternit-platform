@@ -375,7 +375,7 @@ async fn restrict_session(session_id: &str, rules: &Value) -> Result<(), String>
 /// gizzi answers its health check. Right after a computer starts or wakes it
 /// can take half a minute; until then sessions and turns answer 503 (cloud-api
 /// turns that into a retryable `runtime_starting`) instead of failing.
-async fn gizzi_ready() -> bool {
+pub(crate) async fn gizzi_ready() -> bool {
     let client = crate::agent_session_routes::gizzi_client(&axum::http::HeaderMap::new());
     let url = format!("{}/global/health", crate::agent_session_routes::gizzi_base());
     matches!(client.get(url).timeout(std::time::Duration::from_secs(3)).send().await, Ok(r) if r.status().is_success())

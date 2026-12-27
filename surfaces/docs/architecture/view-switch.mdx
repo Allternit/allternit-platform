@@ -3,11 +3,18 @@ title: One view button
 description: Every page that changes how a list is shown uses one List, Grid or Deck button, and two guard scripts keep it that way.
 ---
 
-Every overview that offers more than one way to look at a list has exactly one control for it: a single icon button. The icon is the view a tap gives you, and each tap goes to the next view in order: List, then Grid, then Deck, then back to List.
+Use one icon button to change layout. Each press advances through the supported options. The standard cycle is List → Grid → Deck → List. The accessible action always names the destination.
 
-The icons are the same on every page and every surface: List is the dotted list (Phosphor `ListBullets`), Grid is `SquaresFour`, and Deck is two side-by-side panels (`SquareSplitHorizontal`, called Deck B). The button is plain: a bare icon, with no ring, tile, border or fill in any state, the same as Search and Filter beside it. A page with two views (Pad and List, or Grid and List) cycles between those two. There are no pills, segmented controls, "Layout" menu sections or second switches next to it.
+| Control | Icon while viewing List | Action |
+| --- | --- | --- |
+| Web ViewToolbar with showCurrent | ListBullets | Show as grid |
+| Web standalone ViewSwitchButton with default props | SquaresFour | Show as grid |
+| iOS OverviewLayoutSwitch | list.bullet | Show as grid |
+| Android LayoutCycleButton and shell OverviewLayoutButton | ph_squares_four or the next layout’s icon | Show as grid |
 
-The choice is remembered per page. The same button is on the web app (Desktop, ai.allternit.com, the phone layout and the m.allternit.com app), iOS and Android.
+The standard web options use Phosphor `ListBullets`, `SquaresFour` and `SquareSplitHorizontal`. Keep the icon plain alongside Search and Filter. Preserve keyboard focus. Use the caller’s option set for two-view screens, folded tasks and date browsing. Keep layout selection in the shared button. Avoid duplicate menus and segmented controls.
+
+Keep the caller’s saved layout and fallback. On the web, `useViewLayout` defaults to List per view and `useOverviewLayout` defaults to Grid per scope. Connections explicitly starts in List. Test switching, reopening the page and switching scopes.
 
 ## Where it lives
 
@@ -40,3 +47,15 @@ Both scripts have an allow table: a file, the rule it is excused from, and a rea
 ## Verification
 
 Run the guard for the repo you changed, then open the screen and check that there is one view control and that a tap cycles the views in order. The Catalog, Artifacts, Code sessions and Projects pages are good ones to check. The shared button is described for people in the [Catalog guide](/guides/catalog).
+
+### Check the React toolbar
+
+From the allternit-ai checkout, run the toolbar test with the existing Vitest installation. It exercises the Phosphor glyphs, destination labels, focus return, search, filters, layout persistence, standalone two-view switching and New. For the optional visual check, set `GLOBALS_CSS` to an existing local copy of the release’s compiled globals stylesheet. Use Chrome with Python Playwright installed.
+
+```sh
+export TOOLBAR_CAPTURE_DIR="$(mktemp -d)"
+node_modules/.bin/vitest run src/components/ui/polish/ViewToolbar.test.tsx &&
+python3 scripts/check-view-toolbar.py "$TOOLBAR_CAPTURE_DIR" "$GLOBALS_CSS" "$TOOLBAR_CAPTURE_DIR/images"
+```
+
+Review the images in order from top to bottom. They show the initial List toolbar, expanded Search and then filtered List, Grid and Deck. The check measures the row, spacing, visible search width, Back clearance and named create action in both themes at 320, 390, 600 and 1280 CSS pixels. It uses isolated React markup with example state and the checkout’s phone CSS. Check the target page separately for its actual title, permissions, menus, docked header, keyboard and additional actions.

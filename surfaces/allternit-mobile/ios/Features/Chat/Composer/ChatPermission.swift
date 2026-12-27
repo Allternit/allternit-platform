@@ -142,7 +142,7 @@ struct ChatPermissionPill: View {
                 Text(mode.shortLabel)
                     .font(.system(size: 14))
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 6)
             .frame(height: 44)
             .contentShape(Rectangle())

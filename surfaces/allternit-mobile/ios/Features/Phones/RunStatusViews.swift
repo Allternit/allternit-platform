@@ -259,7 +259,7 @@ struct RunThoughtStream: View {
                     Button { showAll = true } label: {
                         Text("Show \(hidden) earlier \(hidden == 1 ? "step" : "steps")")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(minHeight: 28)
                             .contentShape(Rectangle())
                     }
@@ -305,10 +305,10 @@ struct RunThoughtStream: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text("From the map · no model")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
-        .foregroundColor(current ? Color("TextPrimary") : Color("TextSecondary"))
+        .foregroundColor(current ? Color("TextPrimary") : Color.lookSecondary)
         .contentTransition(.numericText())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(current ? "Now" : "Done"): \(label), from the map, no model")
@@ -336,7 +336,7 @@ struct RunThoughtStream: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundColor(current ? Color("TextPrimary") : Color("TextSecondary"))
+        .foregroundColor(current ? Color("TextPrimary") : Color.lookSecondary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(current ? "Now: \(step.label)" : "Done: \(step.label)")
     }
@@ -387,7 +387,7 @@ struct PhoneRunSheet: View {
                     } else {
                         Text("This run isn't in your computer's history, or your computer is offline.")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 .padding(16)
@@ -414,7 +414,7 @@ struct PhoneRunSheet: View {
         if let meta = AppMapCopy.runMeta(mapSteps: card.mapSteps, modelCalls: card.modelCalls, app: card.mapApp) {
             Text(meta)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         if let summary = card.summary, card.status.isFinal {
             Text(summary)
@@ -425,7 +425,7 @@ struct PhoneRunSheet: View {
         if card.steps.isEmpty {
             Text(card.step > 0 ? "Step \(card.step)" : "Starting…")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         } else {
             RunThoughtStream(steps: card.steps, active: card.status.isActive)
         }
@@ -513,7 +513,7 @@ struct RunStepBar: View {
             Text("\(step) \(step == 1 ? "step" : "steps")")
                 .font(.system(size: 11))
                 .monospacedDigit()
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Step \(step)")

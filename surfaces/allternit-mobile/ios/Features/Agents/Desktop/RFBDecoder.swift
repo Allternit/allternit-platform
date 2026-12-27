@@ -132,6 +132,22 @@ final class RFBFramebuffer {
         pixels.deallocate()
     }
 
+    /// Check only changed pixels while waiting for the first nonblack image.
+    /// BGRA padding can be nonzero on an otherwise blank screen.
+    func hasVisiblePixels(in rect: RFBRectangle) -> Bool {
+        let left = Int(rect.x), top = Int(rect.y)
+        let right = left + Int(rect.width), bottom = top + Int(rect.height)
+        guard right <= width, bottom <= height else { return false }
+        for y in top..<bottom {
+            let row = pixels + y * bytesPerRow
+            for x in left..<right {
+                let pixel = row + x * 4
+                if (pixel[0] | pixel[1] | pixel[2]) != 0 { return true }
+            }
+        }
+        return false
+    }
+
     /// Snapshot of the current buffer (CGContext.makeImage() copies the
     /// backing store, so later rectangle writes never mutate a published
     /// frame).

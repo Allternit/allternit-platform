@@ -107,6 +107,7 @@ internal fun PlusSheet(
     var memory by remember { mutableStateOf(com.allternit.feature.settings.SettingsPrefs.flag(context, "generateMemory", true)) }
     // Start anywhere: the Permission, Computer and Folder pages open inside this sheet (mockup E).
     var page by remember { mutableStateOf("menu") }
+    val guidance = com.allternit.feature.chat.LocalGuidance.current?.let { com.allternit.feature.chat.rememberGuidance(it) }
     val startBackend = com.allternit.feature.chat.PendingStart.backend
     val runtime = com.allternit.feature.bots.runtimes.ChatRuntime.runtimeId
     if (startBackend != null) com.allternit.feature.chat.LoadPendingOptions(startBackend, runtime)
@@ -191,7 +192,10 @@ internal fun PlusSheet(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (page != "menu" && startBackend != null) {
+                if (page == "guidance" && guidance != null) {
+                    SubPageHeader("Guidance") { page = "menu" }
+                    com.allternit.feature.chat.GuidanceOptions(guidance) { startedNewChat -> if (startedNewChat) onDismiss() else page = "menu" }
+                } else if (page != "menu" && startBackend != null) {
                     StartSubPage(page, startBackend, runtime, onBack = { page = "menu" }, onOpenSection = onOpenSection)
                 } else {
                 PlusRow(DesignR.drawable.ph_folder, "Drive file", chevron = true, testTag = "plusSheetDrive") { driveOpen = true }
@@ -314,6 +318,10 @@ internal fun PlusSheet(
                             onOpenSection(RailRow("permission-settings", "Permission settings", com.allternit.core.design.R.drawable.ph_shield_check))
                         }
                     }
+                    guidance?.let { g ->
+                        PlusDivider()
+                        PlusRow(com.allternit.core.design.R.drawable.ph_gauge, "Guidance", value = g.display.value, chevron = true, testTag = "plusSheetGuidance") { page = "guidance" }
+                    }
                 }
                 }
             }
@@ -330,11 +338,10 @@ internal fun PlusSheet(
     }
 }
 
-/** A Start anywhere page inside the + sheet: a back row with the page title, then the shared page body. */
+/** A page's back button and centered title. */
 @Composable
-private fun StartSubPage(page: String, backend: com.allternit.feature.chat.ChatBackend, runtime: String, onBack: () -> Unit, onOpenSection: (RailRow) -> Unit) {
+private fun SubPageHeader(title: String, onBack: () -> Unit) {
     val c = AllternitTheme.colors
-    val title = when (page) { "perm" -> "Permission"; "folder" -> "Folder"; else -> "Computer" }
     Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
         Text(title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         Row(Modifier.fillMaxWidth()) {
@@ -344,6 +351,12 @@ private fun StartSubPage(page: String, backend: com.allternit.feature.chat.ChatB
             ) { Icon(painterResource(DesignR.drawable.ph_caret_left), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp)) }
         }
     }
+}
+
+/** A Start anywhere page inside the + sheet: a back row with the page title, then the shared page body. */
+@Composable
+private fun StartSubPage(page: String, backend: com.allternit.feature.chat.ChatBackend, runtime: String, onBack: () -> Unit, onOpenSection: (RailRow) -> Unit) {
+    SubPageHeader(when (page) { "perm" -> "Permission"; "folder" -> "Folder"; else -> "Computer" }, onBack)
     val pending = com.allternit.feature.chat.PendingStart
     when (page) {
         "perm" -> {

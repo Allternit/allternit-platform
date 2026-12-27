@@ -357,9 +357,36 @@ final class MeetYourBotsModel: ObservableObject {
         return MeetFinishInput(
             entry: entry, members: members, main: mainChoice,
             primaryName: { let n = primaryName.trimmingCharacters(in: .whitespacesAndNewlines); return n.isEmpty ? nil : n }(), routines: routines,
-            job: jobKey.flatMap { key -> (botKey: String, text: String)? in text.isEmpty ? nil : (botKey: key, text: text) }
+            job: jobKey.flatMap { key -> (botKey: String, text: String)? in text.isEmpty ? nil : (botKey: key, text: text) },
+            sheets: templateSheets
         )
     }
+
+    /// The sheet each template's bot wears, or would get if added now: what its
+    /// tile shows and what the run saves. The team resolves together, in order.
+    private var templateSheets: [String: String] {
+        // Setting up A:// changes its look, so the pick replaces what it wears now.
+        var dresses = entry == .setup
+        if case .bot = mainChoice { dresses = false }
+        var worn = roster.filter { !(dresses && $0.templateId == catalog.primary.id) }.compactMap(\.wornSheet)
+        if entry == .setup, case .look(let id, _) = mainChoice { worn.append(NewBotCharacter.sheet("gizzi-youtube/\(id)")) }
+        var out: [String: String] = [:]
+        func resolve(_ id: String) -> String? {
+            if let bot = roster.first(where: { $0.templateId == id }) { return bot.wornSheet }
+            guard case .object(let body)? = catalog.template(id)?.createBody,
+                  let own = NewBotCharacter.wornSheet(MeetAgentsAPI.object(body["config"])) else { return nil }
+            return NewBotCharacter.pick(worn: worn, preferred: own)
+        }
+        for id in members {
+            guard let sheet = resolve(id) else { continue }
+            out[id] = sheet
+            if !existingTemplateIds.contains(id) { worn.append(sheet) }
+        }
+        for t in catalog.templates where !members.contains(t.id) { out[t.id] = resolve(t.id) }
+        return out
+    }
+
+    var templateSprites: [String: URL] { templateSheets.compactMapValues(BotAvatarSource.webAssetURL) }
 
     func startJob() {
         guard canStart else { return }
@@ -411,7 +438,7 @@ final class MeetYourBotsModel: ObservableObject {
         var prior = [MeetFinishItem(key: "main", label: items.first(where: { $0.key == "main" })?.label ?? "Main bot", status: .ok),
                      MeetFinishItem(key: "bot:\(id)", label: t.name, status: .pending)]
         if !drafts.isEmpty { prior.append(MeetFinishItem(key: "routines", label: "Routines", status: .pending)) }
-        let input = MeetFinishInput(entry: entry, members: [id], main: mainChoice, routines: drafts, job: nil)
+        let input = MeetFinishInput(entry: entry, members: [id], main: mainChoice, routines: drafts, job: nil, sheets: templateSheets)
         Task {
             await run(input, prior: prior)
             if state.botIds[id] != nil {
@@ -616,7 +643,7 @@ struct MeetYourBotsView: View {
 
     private func grid(label: String, locked: Set<String>) -> some View {
         MeetTeamGrid(
-            members: model.members, catalog: model.catalog,
+            members: model.members, catalog: model.catalog, sprites: model.templateSprites,
             center: hasLeader ? AnyView(leaderTile(size: 68, live: true)) : nil,
             centerName: model.leader, size: 52, label: label, lockedIds: locked,
             onRemove: { model.toggle($0) })
@@ -764,7 +791,7 @@ struct MeetYourBotsView: View {
     }
 
     private func templateTile(_ t: MeetBotTemplate, size: CGFloat = 44) -> some View {
-        MeetTemplateTile(color: t.color, spriteURL: t.spriteURL, size: size, label: t.id)
+        MeetTemplateTile(color: t.color, spriteURL: model.templateSprites[t.id] ?? t.spriteURL, size: size, label: t.id)
     }
 
     @ViewBuilder

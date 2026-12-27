@@ -60,8 +60,8 @@ Public TypeScript and Python sessions accept the initial selection in `sessions.
 
 ## Evaluation coordinator
 
-`runtime/eval/guidance-comparison.ts::compareGuidance` runs Full/Lean pairs through the existing `runLive`. Each arm restores the same saved case workspace into a fresh directory. The manifest hashes case, model, provider configuration identity, environment identity, time limits, pair count and alternating arm order. Cancellation and partial runs retain an incomplete report.
+[`gizzi eval compare`](/guides/gizzi-evals#compare-full-and-lean) runs a suite with both modes. Under it, `runtime/eval/guidance-comparison.ts::compareGuidance` runs Full/Lean pairs through the existing `runLive`. Each arm restores the same saved case workspace into a fresh directory. The manifest hashes case, model, provider configuration identity, environment identity, time limits, pair count and alternating arm order. Cancellation and partial runs retain an incomplete report.
 
-The existing no-effects configuration remains in force. A case that allows effects needs explicit `allowEffects`. Cost and token totals are null when accounting is unavailable. Child usage is marked unknown. The report never authorizes Auto or asserts benchmark gains. No model evaluations were run for this integration.
+The existing no-effects configuration remains in force. A case that allows effects needs explicit `allowEffects`. Cost and token totals include child agents, and are null when any part is unknown. Memory and past chats are off in both arms. An attempt that measured nothing is `invalid`, never a pass, and `validPairs` counts the pairs where both arms measured something. An arm that ran another profile is `invalid`. The report never authorizes Auto or asserts benchmark gains. No model evaluations were run for this integration.
 
 See [Guidance](/guides/guidance) for live transition and platform limitations.

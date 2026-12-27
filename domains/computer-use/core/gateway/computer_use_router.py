@@ -16,8 +16,10 @@ PlanningLoop is the non-Claude fallback path. When _planning_available=False the
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
+import os
 import re
 import sys
 import uuid
@@ -25,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -190,6 +192,9 @@ class RunState:
         self.cost: Dict[str, Any] = zero_run_cost()
         self.approval_future: Optional[asyncio.Future] = None
         self.approval_timed_out: bool = False
+        # Started for a step of an automation task. The task asks its person
+        # before the run, so nobody can say yes to this run while it goes.
+        self.for_task: bool = False
         self.cancel_event: asyncio.Event = asyncio.Event()
         # The live PlanningLoop, so steering can reach it (set while it runs).
         self.planning_loop: Optional[Any] = None
@@ -1101,9 +1106,27 @@ async def stream_run_events(run_id: str) -> StreamingResponse:
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
+def _require_desktop(request: Request) -> None:
+    """403 for an answer that didn't come through allternit-api.
+
+    Every process and every web page on this computer reaches this port, and
+    nothing in a request proves who sent it. When Desktop started this gateway
+    it gave allternit-api the same token; that API checks for a person before a
+    yes and sends the token along. A gateway started by hand has no token and
+    takes answers directly.
+    """
+    expected = os.environ.get("ALLTERNIT_DESKTOP_ACCESS_TOKEN", "")
+    sent = request.headers.get("x-allternit-desktop-access-token", "")
+    if expected and not hmac.compare_digest(sent.encode(), expected.encode()):
+        raise HTTPException(status_code=403, detail="Answer this in the Allternit app.")
+
+
 @router.post("/runs/{run_id}/approve")
-async def approve_run(run_id: str, body: ApproveBody) -> Dict[str, Any]:
-    """Resolve a pending approval gate for a run."""
+async def approve_run(run_id: str, body: ApproveBody, request: Request) -> Dict[str, Any]:
+    """Resolve a pending approval gate for a run. Anyone may cancel, as with
+    /cancel: it only stops the run."""
+    if body.decision != "cancel":
+        _require_desktop(request)
     state = _run_store.get(run_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
@@ -1111,6 +1134,12 @@ async def approve_run(run_id: str, body: ApproveBody) -> Dict[str, Any]:
     if body.decision == "cancel":
         state.cancel_event.set()
         return {"run_id": run_id, "action": "cancelled"}
+
+    if state.for_task and body.decision == "approve":
+        raise HTTPException(
+            status_code=403,
+            detail="This run belongs to a task. Approve the task's step instead.",
+        )
 
     future = state.approval_future
     if future is None:

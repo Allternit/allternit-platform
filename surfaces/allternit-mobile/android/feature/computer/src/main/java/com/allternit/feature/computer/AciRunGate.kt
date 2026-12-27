@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -57,8 +58,11 @@ sealed interface AciRunGate {
         override val key get() = "approval-${request.approvalId}"
     }
 
-    data class NeedsYou(val runId: String?, val reason: String, val secret: Boolean, val kind: String? = null, val steps: List<String> = emptyList()) : AciRunGate {
-        override val key get() = "human-${runId ?: "run"}-$reason"
+    data class NeedsYou(
+        val runId: String?, val reason: String, val secret: Boolean, val kind: String? = null, val steps: List<String> = emptyList(),
+        val askId: String? = null, val app: String? = null, val picture: Boolean = false,
+    ) : AciRunGate {
+        override val key get() = "human-${askId ?: "${runId ?: "run"}-$reason"}"
     }
 
     data class Blocked(val block: AciComputerEvent.BlockDetected) : AciRunGate {
@@ -92,6 +96,10 @@ fun AciRunGateSheet(
     onDismiss: () -> Unit,
     /** Typed secret + optional vault name; the sheet clears its field after sending. */
     onSecret: (String, String?) -> Unit = { _, _ -> },
+    /** A one-app ask ("needs you" with an `ask_id`): its state and its picture and typing controls. */
+    humanBusy: Boolean = false,
+    humanError: String? = null,
+    humanAsk: @Composable (AciRunGate.NeedsYou) -> Unit = {},
 ) {
     val c = AllternitTheme.colors
     val activity = LocalContext.current.findActivity()
@@ -112,7 +120,12 @@ fun AciRunGateSheet(
     // A batch card has a list, so it may also open tall (iOS detents medium + large).
     val batchCard = (gate as? AciRunGate.Approval)?.request?.isBatch == true
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.bgPrimary, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = !batchCard)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp).testTag("aciRunGate"),
+        val oneApp = (gate as? AciRunGate.NeedsYou)?.askId != null
+        // The picture and the keyboard can be taller than the sheet (large text, small phones).
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()
+            .then(if (oneApp) Modifier.imePadding().verticalScroll(scroll) else Modifier)
+            .padding(horizontal = 20.dp).padding(bottom = 20.dp).testTag("aciRunGate"),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (gate) {
                 is AciRunGate.Approval -> {
@@ -163,11 +176,11 @@ fun AciRunGateSheet(
                     if (authFailed) Caption("Your fingerprint, face or screen lock didn't confirm, so nothing was approved.")
                 }
                 is AciRunGate.NeedsYou -> {
-                    Title("$botName needs you")
+                    Title("${gate.app?.takeIf { gate.askId != null } ?: botName} needs you")
                     Caption(gate.reason)
                     if (gate.kind == "safari_profile") {
                         gate.steps.forEachIndexed { i, step -> Caption("${i + 1}. $step") }
-                        Caption("Do these on your Mac, then tap Continue.")
+                        Caption("Do these on your Mac, then tap ${if (gate.askId != null) "Click when done" else "Continue"}.")
                     }
                     if (gate.secret) {
                         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fillNeutral).padding(12.dp)) {
@@ -198,6 +211,10 @@ fun AciRunGateSheet(
                             vaultName = ""
                             onSecret(value, name.ifEmpty { null })
                         }
+                    } else if (gate.askId != null) {
+                        humanAsk(gate)
+                        humanError?.let { Caption(it) }
+                        Primary(if (humanBusy) "Sending…" else "Click when done", "aciGateContinue", onContinue)
                     } else {
                         Primary("Continue", "aciGateContinue", onContinue)
                     }

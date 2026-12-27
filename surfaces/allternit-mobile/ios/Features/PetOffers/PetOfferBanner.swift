@@ -96,7 +96,7 @@ struct PetOfferBanner: View {
                 Spacer(minLength: 0)
                 Button("Mute \(botName)", action: onMute)
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .padding(.vertical, 8)
                     .lineLimit(1)
             }

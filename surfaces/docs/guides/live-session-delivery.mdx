@@ -10,6 +10,7 @@ Your bots and your teammates' agents can message a CLI session that is already r
 - `person/session` reaches a live CLI session, for example `eoj/allternit-claude`. `session` is `<repo-or-folder>-<harness>`, with `-2`, `-3` added when the name is taken.
 - `person/bot-handle` reaches a bot.
 - A bot whose execution binding is a Terminal is delivered into its running terminal, not into a task thread.
+- An address on another computer works too, from `send_message` and from the bot tool `message_agent`. When the sending session knows its own address, the receiver can answer that session. If that computer is off, the message is [kept and delivered when it returns](/guides/team-roster#when-their-computer-is-off).
 
 ## The three tiers
 
@@ -63,9 +64,10 @@ Text from anyone outside your own account is fenced as untrusted data before it 
 
 ## Limits and safety
 
-- A message is at most 64 KiB.
+- A message is at most 64 KiB. A batch delivered from the cloud is at most 20 messages or 64 KiB of message text; the framing around each one is extra.
 - A runtime sends at most 60 messages a minute. More are queued and marked "deferred", not dropped.
-- Two agents can exchange at most 12 messages in 10 minutes. The next one is held, because it is probably a loop.
+- Two agents can exchange at most 12 messages in 10 minutes. The next one is held, because it is probably a loop. A batch of kept messages or room posts counts as one. When two agents share several rooms, later deliveries wait so the pair stays under the limit; nothing is dropped.
+- An agent's message to another computer passes the same checks before it leaves: your peer-agent policy, then the loop limit. If the runtime on this computer can't run them, `send_message` refuses and `message_agent` asks you, every time. `gizzi team send` typed by you is not affected.
 - Your peer-agent autonomy policy is checked first. A held or refused send says so in its `state`.
 
 ## Turn-tier hooks
@@ -76,9 +78,10 @@ When Allternit writes a pane's harness files it also installs hooks that run `gi
 
 `gizzi team-mcp` is a stdio MCP server any client can use:
 
-- `list_team` shows live sessions (`filter`, `all` to include offline ones).
-- `send_message` takes `to`, `message` and an optional `reply_to`, and returns the receipt.
+- `list_team` shows this computer's live sessions (`filter`, `all` to include offline ones).
+- `send_message` takes `to`, `message` and an optional `reply_to`, and returns the receipt. An address this computer doesn't know is sent through Allternit's cloud, which needs `gizzi auth login`.
 - `check_inbox` waits up to 600 seconds for mail. It is hidden from sessions that get push.
+- `list_rooms`, `join_room`, `leave_room`, `post_to_room` and `read_room` work with [agent rooms](/guides/agent-rooms#from-an-agent-session).
 
 When mail is waiting, `list_team` and `send_message` results end with `[Allternit] N unread from a, b. Call check_inbox.`
 
@@ -86,7 +89,7 @@ Add it to a client with `gizzi team-mcp` as the command.
 
 ## From a bot
 
-The `message_agent` tool accepts a `person/session` address and returns the same receipt. It no longer says a message is "never forwarded into a running turn".
+The `message_agent` tool accepts a `person/session` address and returns the same receipt. The first send to an address on another computer asks you. It no longer says a message is "never forwarded into a running turn".
 
 ## Where it lives
 

@@ -111,7 +111,7 @@ pub(super) async fn caller_for(state: &AppState, headers: &HeaderMap, user: &Aut
 }
 
 /// [`caller_for`], plus which person proof passed (`None` for a machine caller).
-pub(super) async fn caller_and_proof(
+pub(crate) async fn caller_and_proof(
     state: &AppState,
     headers: &HeaderMap,
     user: &AuthUser,

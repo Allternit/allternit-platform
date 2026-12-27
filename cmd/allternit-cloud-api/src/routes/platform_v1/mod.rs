@@ -1,7 +1,7 @@
 //! Allternit Platform API (`/v1`): the developer-facing surface.
 //!
 //! One module per area (`accounts`, `agents`, `conversations`, `ag_ui` (AG-UI frontends), `numbers`, `texts` (SMS, formerly `/v1/messages`), `calls` (voice and realtime), `webhooks`,
-//! `channels`, `twin`, `computers`, `phones` (the owner's own phones, relayed to their Desktop), `mailboxes` (email on Allternit Mail), `identities` (number + mailbox + phone in one call), `project_tracing` (OTLP trace export to the developer's collector), `usage`,
+//! `channels`, `twin`, `computers`, `phones` (the owner's own phones, relayed to their Desktop), `automations` (the owner's tasks and workflows: start and read), `mailboxes` (email on Allternit Mail), `identities` (number + mailbox + phone in one call), `project_tracing` (OTLP trace export to the developer's collector), `usage`,
 //! and the parity-program areas: `items` (the shared conversation/response transcript
 //! store, no routes), `decisions`, `responses`, `model_messages` (Anthropic-shaped
 //! `/v1/messages`) and `approvals`). Also `billing` (spend caps) and `stripe_plan` (Stripe meters, dry run by default).
@@ -32,6 +32,7 @@ pub mod ag_ui;
 pub mod agent_tools;
 pub mod agents;
 pub mod approvals;
+pub mod automations;
 pub mod billing;
 pub mod caller;
 pub mod calls;
@@ -245,6 +246,7 @@ fn build_table() -> RouteTable {
     let table = responses::register(table);
     let table = model_messages::register(table);
     let table = approvals::register(table);
+    let table = automations::register(table);
     usage::register(table)
 }
 
@@ -454,5 +456,7 @@ mod tests_p6_computers;
 mod tests_p7_phones;
 #[cfg(test)]
 mod tests_p7_mail;
+#[cfg(test)]
+mod tests_p8_automations;
 #[cfg(test)]
 mod tests_oauth_caller;

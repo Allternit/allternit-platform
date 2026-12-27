@@ -24,7 +24,7 @@ struct RFBCredentialsForm: View {
                  ? "Use the account name and password you log in to this computer with (not your Allternit sign-in)."
                  : "Its screen sharing asks for a password.")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if let message {
                 Label(message, systemImage: "exclamationmark.circle")
                     .font(.footnote)

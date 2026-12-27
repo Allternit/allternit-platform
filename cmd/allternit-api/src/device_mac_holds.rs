@@ -370,6 +370,7 @@ mod tests {
             .method(method)
             .uri(uri)
             .header("content-type", "application/json")
+            .header(crate::subscription_routes::HUMAN_PROOF_HEADER, crate::subscription_routes::test_desktop_proof())
             .extension(user("user-a"))
             .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();

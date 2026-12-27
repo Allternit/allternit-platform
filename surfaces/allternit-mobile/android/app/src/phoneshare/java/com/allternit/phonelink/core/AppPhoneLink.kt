@@ -97,6 +97,14 @@ interface ScreenHost {
     fun keyboard(): JSONObject? = null
 }
 
+/** Texts of a task from this phone's own number (`device.messages.*`). The app with the SMS permission does the work. */
+interface DeviceTexts {
+    /** Messages is on, as last heard from that app. */
+    fun on(): Boolean
+    /** Blocking. The whole answer: `{result}` or `{error: {code, message}}`; an error means nothing went out. */
+    fun call(method: String, params: JSONObject): JSONObject
+}
+
 enum class PairFailure { DENIED, TIMED_OUT, CLOSED, KEY_MISMATCH, NETWORK, REFUSED }
 
 interface LinkListener {
@@ -129,6 +137,8 @@ class AppPhoneLink(
     private val listener: LinkListener = object : LinkListener {},
     /** Phone Use `bt-android`: the `hid.*` methods (this phone as the iPhone's Bluetooth keyboard and mouse); null = not offered. */
     private val hid: HidCommands? = null,
+    /** The `device.messages.*` methods; null = not offered. */
+    private val texts: DeviceTexts? = null,
     private val newPrivateKey: () -> ByteArray = { X25519.generatePrivateKey() },
 ) {
     private val lock = Any()
@@ -353,6 +363,7 @@ class AppPhoneLink(
         .put("type", "state").put("foreground", host.foreground()).put("browserOpen", false)
         .put("canTap", host.canTap()).put("consent", host.consent().wire)
         .apply { host.keyboard()?.let { put("keyboard", it) } }
+        .apply { texts?.let { put("deviceAccess", JSONObject().put("messages", it.on())) } }
 
     private fun connectControl() {
         runtime.background {
@@ -415,7 +426,9 @@ class AppPhoneLink(
             val id = msg.opt("id") ?: return
             val method = msg.opt("method") as? String ?: return
             val params = msg.optJSONObject("params") ?: JSONObject()
-            runtime.serial { reply(this, id, method, params) }
+            // A text waits for Android's answer, so it must not hold up taps and keys.
+            if (texts != null && method.startsWith("device.messages.")) runtime.background { replyTexts(this, texts, id, method, params) }
+            else runtime.serial { reply(this, id, method, params) }
         }
 
         override fun onClosed() {
@@ -429,6 +442,13 @@ class AppPhoneLink(
             if (was) listener.onControlConnected(false)
             scheduleRetry()
         }
+    }
+
+    private fun replyTexts(conn: ControlConn, texts: DeviceTexts, id: Any, method: String, params: JSONObject) {
+        val answer = try { texts.call(method, params) } catch (e: Exception) { return } // no answer = not known, never "nothing went out"
+        // The link may have come back while Android was sending: the answer goes out on the open one.
+        val open = if (conn.open) conn else synchronized(lock) { control }?.takeIf { it.open } ?: return
+        sendSealed(open, JSONObject(answer.toString()).put("id", id))
     }
 
     private fun reply(conn: ControlConn, id: Any, method: String, params: JSONObject) {

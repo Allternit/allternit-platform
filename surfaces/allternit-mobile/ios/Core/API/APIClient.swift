@@ -288,7 +288,7 @@ enum APIRoute: Sendable {
 /// JSON is decoded with a plain `JSONDecoder`: models carry explicit
 /// `CodingKeys` wherever the wire casing differs (snake_case conversations,
 /// camelCase replies), so no key-decoding strategy is applied globally.
-struct NativeAccountSessionIdentity: Equatable, Sendable {
+struct NativeAccountSessionIdentity: Hashable, Sendable {
     let userId: String?
     let sessionId: String?
     @MainActor static var current: Self { .init(userId: AuthManager.shared.currentUserId, sessionId: AuthManager.shared.currentSession?.id) }
@@ -444,11 +444,12 @@ final class APIClient: @unchecked Sendable {
         }, routeProvider: { route }, authIdentity: identity, identityProvider: identityProvider)
     }
 
-    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    /// `once`: never sent a second time, not even after a refreshed sign-in.
+    func send(_ request: URLRequest, once: Bool = false) async throws -> (Data, URLResponse) {
         try await NativeDeleteContext.checkBinding()
         let runtime = await pinned()
         try await NativeDeleteContext.checkBinding()
-        guard request.httpMethod == "DELETE" else { return try await runtime.sendAuthorized(request) }
+        guard request.httpMethod == "DELETE" else { return try await runtime.sendAuthorized(request, once: once) }
         let account = await MainActor.run { AuthManager.shared.currentUserId }
         let humanAction = NativeDeleteContext.isUserInitiated
         if humanAction { await MainActor.run { NativeDeleteCenter.shared.message = nil; NativeDeleteCenter.shared.deleting += 1 } }
@@ -480,7 +481,7 @@ final class APIClient: @unchecked Sendable {
         return result
     }
 
-    private func sendAuthorized(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    private func sendAuthorized(_ request: URLRequest, once: Bool = false) async throws -> (Data, URLResponse) {
         let currentIdentity = await identityProvider()
         let identity = authIdentity ?? currentIdentity
         guard await identityProvider() == identity else { throw CancellationError() }
@@ -490,7 +491,7 @@ final class APIClient: @unchecked Sendable {
         // 401 with a Bearer: one silent token refresh and one retry. If the
         // refresh fails the sign-in sheet opens (AuthManager); the 401 below
         // is then returned as is.
-        guard let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
+        guard !once, let http = result.1 as? HTTPURLResponse, http.statusCode == 401,
               !SampleURLProtocol.handles(request.url),
               let header = request.value(forHTTPHeaderField: "Authorization"),
               header.hasPrefix("Bearer ") else { return result }
@@ -644,6 +645,39 @@ final class APIClient: @unchecked Sendable {
         try validate(response, data: data)
     }
 
+    /// POST as the person's own act (see `writeAsPerson`). A bot added without
+    /// the proof starts limited, so every "create a bot" press uses this.
+    func postAsPerson<T: Decodable, B: Encodable>(path: String, body: B) async throws -> T {
+        var request = try await authorizedRequest(path: path, method: "POST")
+        try await addPersonProof(to: &request)
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await send(request)
+        try validate(response, data: data)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw APIError.decoding(error)
+        }
+    }
+
+    /// Adds the person's Clerk session as the D16 person proof.
+    func addPersonProof(to request: inout URLRequest) async throws {
+        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+        }
+    }
+
+    /// PUT or PATCH as the person's own act: carries their Clerk session as
+    /// the D16 person proof (web fetch-interceptor personProofHeaders). The
+    /// runtime asks for it when a save gives a bot more (`person_required`).
+    func writeAsPerson<B: Encodable>(path: String, method: String, body: B) async throws {
+        var request = try await authorizedRequest(path: path, method: method)
+        try await addPersonProof(to: &request)
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await send(request)
+        try validate(response, data: data)
+    }
+
     /// DELETE with no request/response body (e.g. connector disconnect).
     func delete(path: String) async throws {
         let selected = await pinned()
@@ -670,6 +704,7 @@ final class APIClient: @unchecked Sendable {
     private static let relayForwardedHeaders: Set<String> = [
         "accept", "content-type", "if-none-match", "if-modified-since",
         "last-event-id", "x-request-id",
+        "x-allternit-device-id", "x-allternit-device-platform",
         // D16: a person's own act (plan approval); cloud-api forwards it.
         "x-allternit-human-proof",
         // Start anywhere: a retried session-start returns the first start
@@ -723,5 +758,18 @@ final class APIClient: @unchecked Sendable {
             RelayEnvelope(method: method, path: path, headers: forwarded, body: body, bodyEncoding: bodyEncoding)
         )
         return relay
+    }
+}
+
+extension URLRequest {
+    static let personProofHeader = "X-Allternit-Human-Proof"
+
+    /// Marks this request as the person's own tap: their Clerk session, for an
+    /// answer only a person may give. The computer sees its own token as the
+    /// bearer, so the session travels in this header (web personProofHeaders).
+    mutating func addPersonProof() async throws {
+        if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            setValue(token, forHTTPHeaderField: Self.personProofHeader)
+        }
     }
 }

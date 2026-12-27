@@ -4,6 +4,7 @@ import { Session } from "../../src/runtime/session"
 import { Identifier } from "../../src/shared/id/id"
 import { tmpdir } from "../fixture/fixture"
 import { runToolsetCall } from "../../src/runtime/tools/computer-toolset"
+import { PermissionNext } from "../../src/runtime/tools/guard/permission/next"
 
 /**
  * Agents wall G2: the root-session walk behind `session_id`, the new run
@@ -59,6 +60,54 @@ function executor(extra: Record<string, unknown> = {}) {
 }
 
 describe("computer toolset G2", () => {
+  test("an ask answered somewhere else takes its prompt back and sends no human-done", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        const asked = Promise.withResolvers<void>()
+        const withdrawn = Promise.withResolvers<void>()
+        let done = 0
+        const fake = executor({
+          async run() {
+            await withdrawn.promise
+            return ok("resumed")
+          },
+          async *events() {
+            const data = { run_id: session.id, ask_id: "ask_1", reason: "sign in", app: { name: "Safari" } }
+            yield { type: "computer.human_requested", ts: "1", data }
+            await asked.promise
+            yield { type: "computer.human_resumed", ts: "2", data }
+            await new Promise(() => {})
+          },
+          async humanDone() {
+            done++
+            return "ok" as const
+          },
+        })
+        let summary = ""
+        const { ctx } = makeCtx(session.id)
+        ctx.ask = async (req: any) => {
+          summary = req.metadata.summary
+          const reply = PermissionNext.ask({
+            ...req,
+            sessionID: session.id,
+            ruleset: [{ permission: req.permission, pattern: "*", action: "ask" }],
+          })
+          reply.catch(() => withdrawn.resolve())
+          setTimeout(() => asked.resolve(), 50)
+          await reply
+        }
+        const deps = { executor: fake.client, computerId: "elsewhere", grid: false }
+        const out = await runToolsetCall("computer", { action: "request_human", reason: "sign in" }, ctx as any, deps)
+        expect(out.output).toContain("resumed")
+        expect(summary).toBe("Safari needs you: sign in")
+        expect(done).toBe(0)
+      },
+    })
+  })
+
   test("a call from a grandchild session sends the root session as session_id and keeps its own run_id", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({
@@ -116,7 +165,7 @@ describe("computer toolset G2", () => {
         const next = await runToolsetCall("computer", { action: "screenshot" }, turn2 as any, deps)
         expect(next.output).toBe("screenshot done")
 
-        expect(fake.runs.map((r: any) => r.run_id)).toEqual([session.id, session.id, `${session.id}:r1`])
+        expect(fake.runs.map((r: any) => r.run_id)).toEqual([session.id, session.id, `${session.id}:g1`])
         expect(fake.runs.every((r: any) => r.session_id === session.id)).toBe(true)
       },
     })
@@ -187,6 +236,40 @@ describe("computer toolset G2", () => {
           expect(sent.input).toEqual(listed.input)
           expect(JSON.stringify(sent.input)).toBe(JSON.stringify(listed.input))
           expect(Object.keys(sent.input)).toEqual(Object.keys(fake.preflights[0].calls[i].input))
+        }
+      },
+    })
+  })
+
+  test("a yes typed in the terminal fills a login only after the person approves it in the app", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        for (const [answer, filled] of [["approved", true], ["denied", false], ["expired", false]] as const) {
+          const fake = executor({
+            async run(_id: string, req: any) {
+              if (req.approval_grant) {
+                fake.runs.push(req)
+                return ok("filled")
+              }
+              return {
+                status: 409,
+                body: { is_error: true, error: "approval_required", approval_id: "ap_login", kind: "credential", credential: { name: "bank", domain: "bank.example" }, content: [], screen },
+              }
+            },
+            // The server refuses this runtime's own approve: it carries no person.
+            approve: async () => false,
+            approvalStatus: async () => answer,
+          })
+          const { ctx, asks } = makeCtx(session.id)
+          const deps = { executor: fake.client, computerId: "this-device", grid: false }
+          const call = runToolsetCall("computer", { action: "use_credential", name: "bank" }, ctx as any, deps)
+          if (filled) expect((await call).output).toContain("filled")
+          else await expect(call).rejects.toThrow("not approved")
+          expect(asks).toHaveLength(1)
+          expect(fake.runs).toHaveLength(filled ? 1 : 0)
         }
       },
     })

@@ -226,7 +226,7 @@ struct ACIFrontLayer: View {
                     .font(.system(size: large ? 10.5 : 9, design: .monospaced))
                     .textCase(.uppercase)
                     .tracking(0.6)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -256,7 +256,7 @@ struct ACIBrowserCardPreview: View {
                 HStack(spacing: 5) {
                     Image(systemName: "globe")
                         .font(.system(size: 8))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text("New tab")
                         .font(.system(size: 8.5))
                         .foregroundColor(Color("TextPrimary"))
@@ -268,7 +268,7 @@ struct ACIBrowserCardPreview: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color("BgPanel")))
                 Image(systemName: "plus")
                     .font(.system(size: 8, weight: .medium))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 6)
@@ -281,7 +281,7 @@ struct ACIBrowserCardPreview: View {
                 ForEach(["chevron.left", "chevron.right", "arrow.clockwise"], id: \.self) { name in
                     Image(systemName: name)
                         .font(.system(size: 8, weight: .medium))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
@@ -291,7 +291,7 @@ struct ACIBrowserCardPreview: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .padding(.horizontal, 7)
                 .frame(height: 18)
                 .background(Capsule().fill(Color("FillNeutral")))
@@ -310,12 +310,12 @@ struct ACIBrowserCardPreview: View {
                         VStack(spacing: 3) {
                             Text(String(item.label.prefix(1)).uppercased())
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 20, height: 20)
                                 .background(Circle().fill(Color("BorderSubtle")))
                             Text(item.label)
                                 .font(.system(size: 7))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: 46)

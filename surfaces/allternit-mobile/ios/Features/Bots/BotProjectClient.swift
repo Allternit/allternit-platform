@@ -633,6 +633,7 @@ struct FactoryNodeCard: Decodable, Identifiable, Hashable, Sendable {
     let needsYou: Bool?
     let depth: Int?
     let gate: FactoryGate?
+    var orderedBy: OrderedBy? = nil
 
     var id: String { "\(dagId):\(nodeId)" }
 
@@ -707,6 +708,18 @@ struct FactoryFlow: Decodable, Sendable {
     let title: String
     let nodes: [FactoryNodeCard]
     let edges: [Edge]
+}
+
+/// `GET /api/factory/job-facts?dagId=`: the pull requests of each step, oldest
+/// first. A step without any is left out.
+struct FactoryJobFacts: Decodable, Sendable {
+    struct Node: Decodable, Hashable, Sendable {
+        let prs: [ThreadPrRef]?
+    }
+
+    let nodes: [String: Node]
+
+    func prs(_ nodeId: String) -> [ThreadPrRef] { nodes[nodeId]?.prs ?? [] }
 }
 
 struct FactoryAgentBinding: Decodable, Hashable, Sendable {
@@ -1258,8 +1271,9 @@ final class BotProjectClient: @unchecked Sendable {
 
     // MARK: Factory (lives on the user's allternit-api, like Agent Activity)
 
-    private func factory<T: Decodable>(_ path: String) async throws -> T {
-        let request = try await client.authorizedRequest(url: factoryBase.appendingPathComponent(path))
+    private func factory<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        let url = factoryBase.appendingPathComponent(path)
+        let request = try await client.authorizedRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
         try client.validate(response, data: data)
         return try JSONDecoder().decode(T.self, from: data)
@@ -1286,6 +1300,11 @@ final class BotProjectClient: @unchecked Sendable {
 
     func flow(dagId: String) async throws -> FactoryFlow {
         try await factory("dags/\(dagId)")
+    }
+
+    /// nil when the server has no job facts (an older one), or can't say right now.
+    func jobFacts(dagId: String) async -> FactoryJobFacts? {
+        try? await factory("job-facts", query: [URLQueryItem(name: "dagId", value: dagId)])
     }
 
     func node(dagId: String, nodeId: String) async throws -> FactoryNodePage {

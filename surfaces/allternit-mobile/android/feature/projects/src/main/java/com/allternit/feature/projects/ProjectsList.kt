@@ -132,8 +132,6 @@ class ProjectsNav(
     val onConnect: (() -> Unit)? = null,
     /** An intro store for this screen; null uses the shell's shared [LocalIntroSeenStore] (null there too = no intro). */
     val introStore: IntroSeenStore? = null,
-    /** Shell-owned registered backgrounds; the projects module does not depend on shell. */
-    val backgroundEditor: @Composable (scope: String) -> Unit = {},
     /** Opens Settings › Connections (Al's merge card offers it when GitHub is not connected). */
     val openConnections: (() -> Unit)? = null,
     /** Opens the Automation hub, where routines and watches live. */
@@ -821,7 +819,7 @@ fun NewProjectSheet(onDismiss: () -> Unit, modes: List<ProjectMode> = ProjectMod
 
 /** iOS ProjectDetailSettingsSheet: the cover, Name, Description; ✓ saves through PATCH. */
 @Composable
-fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLibraryStore, onDismiss: () -> Unit, fullScreen: Boolean = false) {
+fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLibraryStore, onDismiss: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(p.title) }
@@ -837,8 +835,7 @@ fun ProjectDetailsSheet(p: LibraryProject, look: Appearance?, store: ProjectsLib
             instructionsLoaded = true
         } else error = "Could not load instructions. Close and reopen Details to retry."
     }
-    ProjectEditorFrame(
-        fullScreen = fullScreen,
+    LibrarySheet(
         title = "Project settings", testTag = "projectDetailsSheet", onDismiss = onDismiss,
         leading = LibrarySheetAction("✕", testTag = "projectDetailsClose", onClick = onDismiss),
         trailing = LibrarySheetAction("✓", enabled = name.trim().isNotEmpty() && !saving && instructionsLoaded, bold = true, testTag = "projectDetailsSave") {

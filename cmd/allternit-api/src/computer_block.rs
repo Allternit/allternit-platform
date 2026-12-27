@@ -11,7 +11,8 @@
 //!
 //! - `continue`: the person dealt with it (signed in, solved the captcha);
 //!   the run goes on. The same domain + kind won't hold this run again.
-//! - `stop`: the run ends here.
+//! - `stop`: the run ends here, through `computer_agents::stop_run`: its next
+//!   call answers `run_stopped`.
 //! - `rerun`: the run ends here and the CLIENT starts a new run on the
 //!   person's Mac with `rerun_of: <this run id>`. The server never moves a
 //!   run between computers, and cloud logins don't carry over.
@@ -29,6 +30,7 @@ use once_cell::sync::Lazy;
 use serde_json::{json, Value};
 
 use crate::auth::AuthUser;
+use crate::computer_breaker::{Actor, RUN_STOPPED};
 use crate::computer_routes::ComputerResponse;
 use crate::computer_toolset::{screen_info, text, Fail, Target, ToolsetResult};
 use crate::AppState;
@@ -284,6 +286,8 @@ impl RerunTarget {
 
 struct BlockGate {
     tx: tokio::sync::oneshot::Sender<BlockAction>,
+    /// Whose run it is: a stop ends their run, whoever answers.
+    owner: String,
     run_id: String,
     domain: Option<String>,
     kind: BlockKind,
@@ -295,6 +299,33 @@ struct BlockGate {
 static BLOCK_GATES: Lazy<Mutex<HashMap<String, BlockGate>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 /// (run, domain, kind) the person already said "continue" to.
 static CONTINUED: Lazy<Mutex<HashMap<(String, String, BlockKind), Instant>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Runs in [`hold`] now, one entry per hold.
+static HELD: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+/// Keeps its run in [`HELD`] until the hold ends, or its call is dropped.
+struct Held(String);
+
+impl Held {
+    fn new(run_id: &str) -> Held {
+        HELD.lock().unwrap_or_else(|p| p.into_inner()).push(run_id.to_string());
+        Held(run_id.to_string())
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = held.iter().position(|r| *r == self.0) {
+            held.swap_remove(at);
+        }
+    }
+}
+
+/// Is this run held at a blocked page? Then it isn't idle.
+pub(crate) fn is_held(run_id: &str) -> bool {
+    HELD.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|r| r == run_id)
+}
 
 /// What a resolve answered (for the route's reply).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,15 +343,45 @@ pub enum ResolveError {
     UnknownTarget,
 }
 
-/// Answer the pending hold on a computer.
-pub fn resolve(computer_id: &str, action: BlockAction) -> Result<Resolved, ResolveError> {
+/// Answer the pending hold on a computer. A stop is stored on the run before
+/// the waiting call hears of it, and here instead of in [`hold`], because a
+/// client drops that call as soon as the person said stop (gizzi does).
+pub async fn answer(state: &Arc<AppState>, computer_id: &str, action: BlockAction, by: Actor) -> Result<Resolved, ResolveError> {
+    if action != BlockAction::Stop {
+        return resolve(computer_id, action);
+    }
+    let gate = take_gate(computer_id, &action)?;
+    if gate.tx.is_closed() {
+        return Err(ResolveError::NoPending);
+    }
+    let resolved = Resolved { run_id: gate.run_id.clone(), domain: gate.domain.clone(), kind: gate.kind };
+    let state = state.clone();
+    // Its own task: a dropped request can't leave the stop halfway.
+    let stopping = tokio::spawn(async move {
+        if let Err(e) = crate::computer_agents::stop_run(&state, &gate.owner, &gate.run_id, Some("block_stop"), &by).await {
+            // A call without a run id has no row; the call itself still answers `run_stopped`.
+            tracing::warn!(run_id = %gate.run_id, ?e, "blocked page stop: the run itself was not stopped");
+        }
+        let _ = gate.tx.send(action);
+    });
+    if let Err(e) = stopping.await {
+        tracing::error!(run_id = %resolved.run_id, error = %e, "blocked page stop failed");
+    }
+    Ok(resolved)
+}
+
+fn take_gate(computer_id: &str, action: &BlockAction) -> Result<BlockGate, ResolveError> {
     let mut gates = BLOCK_GATES.lock().unwrap_or_else(|p| p.into_inner());
-    if let (BlockAction::Rerun { target: Some(t) }, Some(gate)) = (&action, gates.get(computer_id)) {
+    if let (BlockAction::Rerun { target: Some(t) }, Some(gate)) = (action, gates.get(computer_id)) {
         if !gate.rerun_targets.iter().any(|r| &r.computer_id == t) {
             return Err(ResolveError::UnknownTarget);
         }
     }
-    let gate = gates.remove(computer_id).ok_or(ResolveError::NoPending)?;
+    gates.remove(computer_id).ok_or(ResolveError::NoPending)
+}
+
+fn resolve(computer_id: &str, action: BlockAction) -> Result<Resolved, ResolveError> {
+    let gate = take_gate(computer_id, &action)?;
     let resolved = Resolved { run_id: gate.run_id, domain: gate.domain, kind: gate.kind };
     // A waiter that already timed out has dropped its receiver; that is the
     // same as no pending hold.
@@ -540,7 +601,8 @@ fn emit(computer_id: &str, kind: &str, data: Value) {
 /// Hold the run at a detected wall until the person answers (or the hold
 /// times out). Guests release the agent's lease for the hold so the person
 /// can sign in or solve the captcha on the live view, and take it back on
-/// "continue" or a timeout.
+/// "continue" or a timeout. The run has a live row before the card is shown,
+/// so [`answer`] can stop it; a run that was stopped already shows no card.
 pub async fn hold(
     state: &Arc<AppState>,
     user: &AuthUser,
@@ -549,11 +611,15 @@ pub async fn hold(
     run_id: &str,
     det: &Detection,
 ) -> Result<HoldOutcome, Fail> {
+    let _held = Held::new(run_id);
+    if !crate::computer_agents::on_ask(state, user, computer, target, run_id).await {
+        return Ok(HoldOutcome::Stop);
+    }
     let targets = rerun_targets(state, &user.user_id, &computer.id).await;
     let (tx, rx) = tokio::sync::oneshot::channel();
     BLOCK_GATES.lock().unwrap_or_else(|p| p.into_inner()).insert(
         computer.id.clone(),
-        BlockGate { tx, run_id: run_id.to_string(), domain: det.domain.clone(), kind: det.kind, rerun_targets: targets.clone(), since: Instant::now() },
+        BlockGate { tx, owner: user.user_id.clone(), run_id: run_id.to_string(), domain: det.domain.clone(), kind: det.kind, rerun_targets: targets.clone(), since: Instant::now() },
     );
 
     let is_guest = matches!(target, Target::Guest { .. });
@@ -642,7 +708,7 @@ pub async fn hold(
 pub fn ended_result(outcome: &HoldOutcome, det: &Detection) -> Option<ToolsetResult> {
     let place = det.domain.as_deref().unwrap_or("this site");
     let (code, message) = match outcome {
-        HoldOutcome::Stop => ("run_stopped", format!("The person stopped this run at the {} page on {place}. Stop now and tell them where you got to; don't retry.", det.kind.as_str())),
+        HoldOutcome::Stop => (RUN_STOPPED, format!("The person stopped this run at the {} page on {place}. Stop now and tell them where you got to; don't retry.", det.kind.as_str())),
         HoldOutcome::Rerun { .. } => (
             "rerun_elsewhere",
             format!("The person is re-running this task on their Mac because of the {} page on {place}. This run ends here: stop now and don't retry.", det.kind.as_str()),
@@ -728,7 +794,7 @@ pub fn push_from_runtime(data: Value) {
 
 /// The receiver's body: `{ data, bot_name? }`. `data` is one of
 /// - aci_approval: `{kind, run_id, computer_id, approval_id, approval_kind, credential?, message}`
-/// - aci_human: `{kind, run_id, computer_id, reason, secret}`
+/// - aci_human: `{kind, run_id, computer_id, reason, secret, ask_id?, app_name?}`
 /// - aci_blocked: `{kind, run_id, computer_id, domain, block_kind, rerun_targets}` (computer ids)
 pub fn push_payload(data: Value, bot_name: Option<&str>) -> Value {
     let mut body = json!({ "data": data });
@@ -916,6 +982,63 @@ mod tests {
         assert_eq!(merge_rerun_targets(local, Vec::new(), "x", None, now).len(), 1);
     }
 
+    /// The bug: Stop on a blocked page ended only the waiting call; the run's
+    /// next call with the same run id went through.
+    #[tokio::test]
+    async fn stop_at_a_blocked_page_blocks_the_runs_next_call() {
+        use crate::computer_agents as agents;
+        use crate::computer_breaker::{check, Block};
+        use axum::extract::{Extension, Path, State};
+        let dir = std::env::temp_dir().join(format!("allternit-block-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = crate::test_helpers::app_state(&dir).await;
+        let user = AuthUser { user_id: "block-u1".into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None };
+        let cid = format!("mac-{}", uuid::Uuid::new_v4().simple());
+        let conn = st.db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO computers (id, kind, provider, status, owner_type, owner_id, name, os, native_id, billing_source)
+             VALUES (?1, 'local', ?2, 'running', 'user', 'block-u1', 'My Mac', 'macos', ?1, 'free')",
+            rusqlite::params![cid, crate::computer_routes::THIS_DEVICE_PROVIDER],
+        )
+        .unwrap();
+        let mac = crate::computer_routes::fetch_computer(&st, &user, &cid).await.unwrap().unwrap();
+        let det = Detection { kind: BlockKind::Login, domain: Some("example.com".into()), signal: "sign in" };
+
+        // The run's first call lands on a login page, and nobody answers for a while.
+        let held = {
+            let (st, user, mac, det) = (st.clone(), user.clone(), mac.clone(), det.clone());
+            tokio::spawn(async move { hold(&st, &user, &mac, &Target::ThisDevice, "block-run-1", &det).await })
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while pending(&cid).is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the run is held");
+        conn.execute("UPDATE computer_agent_runs SET updated_at = '2020-01-01T00:00:00.000Z' WHERE run_id = 'block-run-1'", []).unwrap();
+        assert!(agents::sweep_idle(&conn).unwrap().is_empty(), "a held run isn't idle");
+        assert_eq!(check(&conn, "block-u1", Some("block-run-1"), Some(&cid)).unwrap(), None);
+
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-allternit-device-id", "phone-1".parse().unwrap());
+        let body = serde_json::from_value(json!({ "action": "stop" })).unwrap();
+        let res = crate::computer_toolset::post_block_resolve(State(st.clone()), Extension(user.clone()), None, Path(cid.clone()), headers, axum::Json(body)).await;
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        // Stored by the time the answer is back, whatever became of the waiting call.
+        let stopped = Some(Block::RunStopped { run_id: "block-run-1".into() });
+        assert_eq!(check(&conn, "block-u1", Some("block-run-1"), Some(&cid)).unwrap(), stopped);
+        assert_eq!(held.await.unwrap().unwrap(), HoldOutcome::Stop);
+        let by: (String, Option<String>) = conn
+            .query_row("SELECT actor_kind, device FROM computer_breaker_events WHERE owner = 'block-u1' AND kind = 'stop'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(by, ("person".to_string(), Some("phone-1".to_string())));
+
+        // A stopped run shows no second card.
+        assert_eq!(hold(&st, &user, &mac, &Target::ThisDevice, "block-run-1", &det).await.unwrap(), HoldOutcome::Stop);
+        assert!(pending(&cid).is_none() && !is_held("block-run-1"));
+    }
+
     #[test]
     fn resolve_needs_a_pending_hold_and_a_listed_target() {
         let cid = format!("cmp-{}", uuid::Uuid::new_v4().simple());
@@ -923,7 +1046,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::oneshot::channel();
         BLOCK_GATES.lock().unwrap().insert(
             cid.clone(),
-            BlockGate { tx, run_id: "r1".into(), domain: Some("example.com".into()), kind: BlockKind::BlockPage, rerun_targets: vec![RerunTarget { computer_id: "mac-1".into(), name: "Mac".into(), runtime_id: None }], since: Instant::now() },
+            BlockGate { tx, owner: "u1".into(), run_id: "r1".into(), domain: Some("example.com".into()), kind: BlockKind::BlockPage, rerun_targets: vec![RerunTarget { computer_id: "mac-1".into(), name: "Mac".into(), runtime_id: None }], since: Instant::now() },
         );
         assert_eq!(resolve(&cid, BlockAction::Rerun { target: Some("mac-9".into()) }), Err(ResolveError::UnknownTarget));
         let ok = resolve(&cid, BlockAction::Rerun { target: Some("mac-1".into()) }).unwrap();

@@ -55,7 +55,7 @@ struct RoutinesListView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 32, height: 32)
                 .background(Color("BgPanel"))
                 .clipShape(Circle())
@@ -94,7 +94,7 @@ struct RoutinesListView: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
 
@@ -108,7 +108,7 @@ struct RoutinesListView: View {
                     }) {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .background(Color("BgPanel"))
                             .clipShape(Circle())
@@ -177,8 +177,8 @@ struct RoutinesListView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
-                TextField("Search routines", text: $searchText)
+                    .foregroundColor(Color.lookSecondary)
+                TextField("Search routines", text: $searchText, prompt: Text("Search routines").foregroundColor(Color.lookPlaceholder))
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))
                     .textInputAutocapitalization(.never)
@@ -187,7 +187,7 @@ struct RoutinesListView: View {
                     Button(action: { searchText = "" }) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -250,14 +250,14 @@ struct RoutinesListView: View {
                         .lineLimit(1)
                     Text(Self.subtitleText(routine))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 Self.statusBadge(routine.state)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 64)
@@ -309,7 +309,7 @@ struct RoutinesListView: View {
         case "running": return Theme.statusInfo
         case "completed": return Theme.statusSuccess
         case "failed": return .red
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 

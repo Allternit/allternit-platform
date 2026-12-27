@@ -52,7 +52,7 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                                 text
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -67,7 +67,7 @@ struct PhoneHeader<Leading: View, Trailing: View>: View {
                 if let subtitle, !subtitle.isEmpty, wordmark == nil {
                     Text(subtitle)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
             }
@@ -391,7 +391,7 @@ struct PhonePagesButton: View {
         Text(text)
             .font(.system(size: 11, weight: .bold))
             .tracking(0.5)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .padding(.horizontal, 10)
             .padding(.top, 6)
             .padding(.bottom, 2)

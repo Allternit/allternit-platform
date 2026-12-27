@@ -10,3 +10,4 @@
   - "count": number of matching lines per file. Use it to count matches.
 - Do NOT use `grep` in the Bash tool.
 - When you are doing an open-ended search that may require multiple rounds of globbing and grepping, use the Task tool instead
+- Searching a folder leaves .env files out (.env.example is searched). To search one, give the file itself as path: it asks like reading it does, and values are hidden

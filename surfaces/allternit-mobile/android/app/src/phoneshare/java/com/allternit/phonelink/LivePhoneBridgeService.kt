@@ -23,6 +23,8 @@ class LivePhoneBridgeService : Service() {
         const val MSG_BEGIN = 2
         const val MSG_END = 3
         const val MSG_STOP = 4
+        /** Messages was turned on or off in the app (OwnTexts). */
+        const val MSG_TEXTS = 5
         /** Reply to the subscriber: arg1 = level (0 off, 1 watch, 2 tap). */
         const val MSG_LEVEL = 10
         const val KEY_RUN = "runId"
@@ -50,6 +52,7 @@ class LivePhoneBridgeService : Service() {
             MSG_SUBSCRIBE -> { msg.replyTo?.let { subscribers.add(it) }; push() }
             MSG_BEGIN -> { (msg.data as Bundle).getString(KEY_RUN)?.let { AppLink.session.beginLive(it) }; push() }
             MSG_END -> { AppLink.session.endLive(System.currentTimeMillis()); push() }
+            MSG_TEXTS -> { AppLink.ensureControl(); TextsBridge.refresh() }
             MSG_STOP -> { ProjectionService.stopShare(applicationContext, "live_stop"); AppLink.session.stopLive(); AppLink.shareStateChanged(); push() }
         }
         true

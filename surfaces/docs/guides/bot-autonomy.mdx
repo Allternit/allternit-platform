@@ -68,7 +68,15 @@ On the bot's page, **What this bot may do** sets an outer limit that your levels
 | **Ask first** | It asks you before every send or action. |
 | **Act within limits** | It acts on its own wherever your levels allow. This is the default. |
 
+Only you, signed in to Allternit, can loosen this setting, a level or the monthly spend limit of a bot you already have. A bot can tighten them but not raise them.
+
+A bot can't get around this by making another bot. One that a bot adds gets no more room than the bot that added it. One added by a script, the terminal or an older version of the app starts on **Ask first**, with the lowest monthly limit you have set on any bot. Change it on the new bot's page.
+
 Built-in bots come with one that fits the job. Bots that contact clients start on **Ask first**. Payments and contracts always need your OK, whatever the envelope. See [Prompt injection defense](/guides/injection-defense) for what else holds a send.
+
+## A rule from its seat in your company
+
+A bot that holds a seat in [Office](/guides/office-view) can also have a rule from that seat: ask first, or up to a limit. The stricter of the seat's rule and the settings on this page counts. Only you, signed in, can loosen or remove a seat's rule. See [Seat caps API](/api/seat-caps) for exactly what it covers.
 
 ## Allow for this task
 
@@ -91,7 +99,7 @@ A grant never covers everything:
 
 ## Autopilot
 
-Autopilot lets your main bot answer your other bots' needs while you are away. Turn it on and set its rules in the Office (Workspace floor). The rules use the same four levels as above, per need kind: suggestions, permission requests and questions.
+Autopilot lets your main bot answer your other bots' needs while you are away. Turn it on and set its rules in Office: at the top of **Today** on a computer, or at the top of the list in the phone apps. The rules use the same four levels as above, per need kind: suggestions, permission requests and questions.
 
 What it can answer today:
 
@@ -99,7 +107,7 @@ What it can answer today:
 - **Permission requests.** It can approve a single request once, for kinds it can read with confidence, such as reading files or a web search. Shell commands wait for you. It never picks "always" or "for this task".
 - **Questions.** Draft only for now. They are noted as drafts and wait for you.
 
-A suggestion that repeats on a schedule always waits for you. Autopilot never approves it. Find these cards on the [Office view](/guides/office-view) page.
+A suggestion that repeats on a schedule always waits for you. Autopilot never approves it. Find these cards on **Today** in [Office](/guides/office-company).
 
 What always waits for you, whatever your rules say:
 

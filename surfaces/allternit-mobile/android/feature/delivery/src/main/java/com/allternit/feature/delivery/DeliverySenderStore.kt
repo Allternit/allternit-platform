@@ -14,13 +14,13 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Credential and content-free claim journal, atomically persisted before any claim or SMS invocation.
  * noBackupFilesDir + Keystore means neither cloud backup nor normal preferences contain sender secrets. */
-internal class DeliverySenderStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "delivery-sender-v1"))
+internal class DeliverySenderStore(context: Context, private val name: String = "delivery-sender-v1") {
+    private val file = AtomicFile(File(context.noBackupFilesDir, name))
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey("delivery-sender-v1", null) as? SecretKey)?.let { return it }
+        (ks.getKey(name, null) as? SecretKey)?.let { return it }
         return KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder("delivery-sender-v1", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
         }.generateKey()
     }
@@ -29,13 +29,13 @@ internal class DeliverySenderStore(context: Context) {
         val bytes = file.readFully()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        cipher.updateAAD("delivery-sender-v1".toByteArray())
+        cipher.updateAAD(name.toByteArray())
         return JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8))
     }
     @Synchronized fun write(value: JSONObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD("delivery-sender-v1".toByteArray())
+        cipher.updateAAD(name.toByteArray())
         val bytes = cipher.iv + cipher.doFinal(value.toString().toByteArray())
         val out = file.startWrite()
         try { out.write(bytes); file.finishWrite(out) } catch (e: Exception) { file.failWrite(out); throw e }

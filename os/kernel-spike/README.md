@@ -42,14 +42,31 @@ By hand (OSDK needs Ubuntu x86_64, so use the Asterinas Docker image), after bui
   thing when `/proc/cmdline` exists. Without them init behaves exactly as before.
 - Kernel args also carry `rdinit=/sbin/init init=/sbin/init`.
 
+## Boot findings (CI run 50610425564, train/20261220-0206; run 50606255531 same result)
+
+Round 1 read of the first boot that got as far as QEMU. The artifact `serial.log` held only the
+cargo build and QEMU TCG warnings; `run-asterinas: boot result=exited after 96s` (about 66 s of
+that is the kernel compile), then `none of the G3 lines are in the log`.
+
+| # | Syscall / feature | Evidence line | Status |
+|---|---|---|---|
+| 1 | `cargo osdk run` flags (`--initramfs`, `--kcmd-args`, `--boot-method qemu-direct`) | `Finished dev profile ... in 1m 06s`, then QEMU started | Accepted by OSDK 0.18.0. Closed. |
+| 2 | OSDK accepts the 490 MB initramfs | QEMU launched, no cpio error | Closed (loads; guest read of it not yet seen). |
+| 3 | Guest serial output missing from the job log | last line is `qemu-system-x86_64: warning: TCG doesn't support requested feature: CPUID[eax=0Dh,ecx=01h].EAX.xsavec [bit 1]`, no `[kernel]` or init line | Fixed round 1: `run-asterinas.sh boot` now prints the tail of `serial.log` and of QEMU's own `qemu.log` (copied to `OUT/qemu.log`) into the job log and says whether any guest line exists. |
+| 4 | Kernel log is off by default | `ostd/src/log/mod.rs`: `ostd.log_level` unset gives `LevelFilter::Off`; the Asterinas Makefile always passes it | Fixed round 1: default kernel args now start with `ostd.log_level=info`. The next log should show boot, mount and init-exit lines. |
+| 5 | Network namespaces (`unshare(CLONE_NEWNET)`) | not reached in the log | `netns` is already false for every service in the compiled-in default (`os/init/src/config.rs`, test `default_users_and_netns`, ADR-0006 TODO), so the Asterinas initramfs `init.toml` inherits `netns = false`; no init change needed. Open until a log shows init reaching service start. |
+| 6 | `exited` after ~30 s of guest time with no output | `boot result=exited after 96s` | Open: the cause (kernel power-off after init exit, or a QEMU quit) needs the round 2 log with `ostd.log_level=info`. |
+
+Not changed: the CI workflow uploads only `serial.log` (the `qemu.log` copy is in the job log tail).
+
 ## Gaps still open (FINDINGS-stage3.md)
 
 - Not verified: whether the static glibc llama-server starts on Asterinas; mmap of a ~490 MB
-  GGUF from the initramfs; the token rate under TCG; whether OSDK accepts this cpio size.
-- The `cargo osdk run` flags (`--initramfs`, `--kcmd-args`, `--boot-method qemu-direct`) are
-  written from the OSDK docs and not yet run. The first CI log decides.
+  GGUF from the initramfs; the token rate under TCG.
 - Asterinas may lack `/proc/cmdline`, devtmpfs, or the netlink/ioctl pieces init uses
-  (loopback up, chown, setuid). The first boot log lists them.
-- QEMU memory and KVM come from OSDK defaults; the container only passes `/dev/kvm` through.
+  (loopback up, chown, setuid). The round 2 log lists them.
+- The OSDK.toml `[run.boot]` also appends `init_args = ["sh", "-l"]` and `PATH=/bin:/benchmark`
+  env words; init ignores both today, to be confirmed from the log.
+- QEMU memory and KVM come from OSDK defaults (`tools/qemu_args.sh normal`: 8G); the container only passes `/dev/kvm` through.
 - B3 is handled by the Docker image, not removed: any host without it cannot run OSDK.
 - The step 30a verity code (PR #3292) is not involved here.

@@ -6,9 +6,6 @@ import SwiftUI
 struct NewProjectSheet: View {
     /// Called with the trimmed title and the (nil-when-empty) description.
     let onCreate: (String, String?) -> Void
-    /// "Cover and pad": creates the project and opens its cover and pad
-    /// editor. Nil hides the row (the sheet from the composer).
-    var onCreateAndStyle: ((String, String?) -> Void)? = nil
     /// The project type; nil hides the picker (chat project).
     var kind: Binding<LibraryProject.Mode>? = nil
     /// Which create path the caller wires onCreate to (`ProjectsLibraryStore.createProject(kind:)`).
@@ -43,7 +40,7 @@ struct NewProjectSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 44, height: 44)
                         .background(Color("FillNeutral"))
                         .clipShape(Circle())
@@ -60,7 +57,7 @@ struct NewProjectSheet: View {
                 Button(action: create) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextTertiary"))
+                        .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookTertiary)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(canCreate ? Color("TextPrimary") : Color("FillNeutral")))
                 }
@@ -102,35 +99,10 @@ struct NewProjectSheet: View {
                     submitLabel: .done
                 )
 
-                if let onCreateAndStyle, (kind?.wrappedValue ?? .chat) == .chat {
-                    Button {
-                        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let d = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        Haptics.light()
-                        onCreateAndStyle(t, d.isEmpty ? nil : d)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text("Cover and pad")
-                                .font(.subheadline.weight(.medium))
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundColor(canCreate ? Color("TextPrimary") : Color("TextTertiary"))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48)
-                        .background(Color("BgPanel"))
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMD))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canCreate)
-                    .accessibilityHint("Creates the project, then opens its cover and pad editor")
-                }
-
                 Button(action: create) {
                     Text(isBot ? "Create bot" : "Create project")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextSecondary"))
+                        .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                         .background(canCreate ? Color("AccentPrimary") : Color("BgSecondary"))
@@ -170,7 +142,7 @@ struct NewProjectSheet: View {
             Text(label)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField(placeholder, text: text, axis: field == .description ? .vertical : .horizontal)
                 .lineLimit(field == .description ? 3...5 : 1...1)
                 .font(.subheadline)

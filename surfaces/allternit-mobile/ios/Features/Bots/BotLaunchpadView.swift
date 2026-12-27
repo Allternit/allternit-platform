@@ -392,7 +392,7 @@ struct BotLaunchpadView: View {
     private func emptyRow(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 15))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 52, alignment: .leading)
             .padding(.horizontal, 2)
@@ -417,7 +417,7 @@ struct BotLaunchpadView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Your main bot")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -477,7 +477,7 @@ struct BotLaunchpadView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(width: 20, height: 20)
                     .background(Circle().fill(Color("BgPanel")))
                     .overlay(Circle().stroke(Color("BorderSubtle")))
@@ -521,14 +521,14 @@ struct BotLaunchpadView: View {
             VStack(spacing: 4) {
                 Image(systemName: "plus")
                     .font(.system(size: 14))
-                    .foregroundColor(Color(targeted ? "TextPrimary" : "TextTertiary"))
+                    .foregroundColor(Color.lookNamed(targeted ? "TextPrimary" : "TextTertiary"))
                     .frame(width: 52, height: 52)
                     .overlay(Circle().stroke(Color(targeted ? "TextPrimary" : "BorderStrong"),
                                              style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: targeted ? [] : [3, 3])))
                     .scaleEffect(targeted ? 1.08 : 1)
                 Text("Promote")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             .frame(width: 76)
@@ -566,7 +566,7 @@ struct BotLaunchpadView: View {
             VStack(spacing: 6) {
                 BotAvatarView(bot: bot, size: 64)
                     .overlay(alignment: .bottomTrailing) {
-                        Circle().fill(st == .idle ? Color("TextTertiary") : st.tone)
+                        Circle().fill(st == .idle ? Color.lookTertiary : st.tone)
                             .frame(width: 14, height: 14)
                             .overlay(Circle().stroke(Color("BgPrimary"), lineWidth: 2))
                     }
@@ -575,7 +575,7 @@ struct BotLaunchpadView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(line)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -603,7 +603,7 @@ struct BotLaunchpadView: View {
                     Spacer()
                 }
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(minHeight: 36)
                 .contentShape(Rectangle())
             }
@@ -638,7 +638,7 @@ struct BotLaunchpadView: View {
                             .lineLimit(1)
                         Text(runtimeTag(bot))
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
@@ -646,14 +646,14 @@ struct BotLaunchpadView: View {
                     }
                     Text(line)
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 6) {
                     Text(latest.map { BotTime.short($0.lastActivityAt) } ?? "")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     Circle().fill(Color("AccentPrimary"))
                         .frame(width: 8, height: 8)
                         .opacity(st == .waiting ? 1 : 0)
@@ -683,14 +683,14 @@ struct BotLaunchpadView: View {
                 HStack(spacing: 12) {
                     Text(String(bot.title.prefix(1)).uppercased())
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(Color("FillNeutral")))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bot.title).font(.system(size: 16, weight: .medium))
                             .foregroundColor(Color("TextPrimary")).lineLimit(1)
                         Text(ProjectsLibraryStore.accountCountLine(bot)).font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary")).lineLimit(1)
+                            .foregroundColor(Color.lookSecondary).lineLimit(1)
                     }
                     Spacer()
                 }
@@ -708,12 +708,12 @@ struct BotLaunchpadView: View {
             HStack(spacing: 12) {
                 Image(systemName: "plus")
                     .font(.system(size: 16))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(width: 44, height: 44)
                     .overlay(Circle().stroke(Color("BorderStrong"), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 Text("New bot")
                     .font(.system(size: 16))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
             }
             .frame(minHeight: 52)
@@ -922,7 +922,7 @@ enum RosterStatus: Equatable {
         case .waiting: return Theme.statusWarning
         case .talking: return Theme.statusSuccess
         case .working: return Color("TextPrimary")
-        case .idle: return Color("TextTertiary")
+        case .idle: return Color.lookTertiary
         }
     }
 }
@@ -1029,7 +1029,7 @@ struct RosterFace: View {
             if entry.rank == .pinned {
                 Image(systemName: "star.fill")
                     .font(.system(size: 8))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 16, height: 16)
                     .background(Circle().fill(Color("BgPanel")))
                     .overlay(Circle().stroke(Color("BorderSubtle")))
@@ -1049,7 +1049,7 @@ struct AtButton: View {
         Button(action: action) {
             Image(systemName: "at")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundColor(selected ? Color("BgPrimary") : Color("TextTertiary"))
+                .foregroundColor(selected ? Color("BgPrimary") : Color.lookTertiary)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(selected ? Color("TextPrimary") : .clear))
                 .frame(width: 32, height: 32)
@@ -1141,8 +1141,8 @@ struct BotLaunchComposer: View {
                             logo.resizable().scaledToFit().frame(width: 16, height: 16)
                         }
                         Text("\(runtime.name) · new thread")
-                            .foregroundColor(Color("TextSecondary")).lineLimit(1)
-                        Text("×").foregroundColor(Color("TextSecondary")).fixedSize()
+                            .foregroundColor(Color.lookSecondary).lineLimit(1)
+                        Text("×").foregroundColor(Color.lookSecondary).fixedSize()
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
@@ -1154,13 +1154,13 @@ struct BotLaunchComposer: View {
                 Button { onPick(nil) } label: {
                     HStack(spacing: 4) {
                         BotAvatarView(bot: bot, size: 18)
-                        BotNameText(bot.botDisplayName, size: 12.5, ink: "TextSecondary").foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        BotNameText(bot.botDisplayName, size: 12.5, ink: "TextSecondary").foregroundColor(Color.lookSecondary).lineLimit(1)
                         if let selectedStatus {
                             Text("· \(selectedStatus.word)")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(selectedStatus.tone)
                         }
-                        Text("×").foregroundColor(Color("TextSecondary")).fixedSize()
+                        Text("×").foregroundColor(Color.lookSecondary).fixedSize()
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
@@ -1170,7 +1170,7 @@ struct BotLaunchComposer: View {
                 .accessibilityLabel("Sending to \(bot.botDisplayName). Switch to \(mainBotName) as a new project")
             } else {
                 BotNameText("\(mainBotName) · new project", size: 12.5, ink: "TextSecondary")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
@@ -1214,7 +1214,7 @@ struct BotLaunchComposer: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 3)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color("BorderStrong")))
@@ -1222,7 +1222,7 @@ struct BotLaunchComposer: View {
             .accessibilityLabel("Choose who to send to")
         }
         .font(.system(size: 12.5))
-        .foregroundColor(Color("TextTertiary"))
+        .foregroundColor(Color.lookTertiary)
         .padding(.leading, 6)
     }
 
@@ -1395,7 +1395,7 @@ struct BotsHomeGallery: View {
         case .bots:
             return botTemplates.map { pick in
                 let tint: Color
-                if case .bundled(let t) = pick { tint = Color(hex: t.color) } else { tint = Color("TextSecondary") }
+                if case .bundled(let t) = pick { tint = Color(hex: t.color) } else { tint = Color.lookSecondary }
                 return Card(id: pick.id, name: pick.name, line: pick.line, tile: AnyView(
                     Text(String(pick.name.prefix(1)).uppercased())
                         .font(.system(size: 15, weight: .semibold))
@@ -1447,10 +1447,10 @@ struct BotsHomeGallery: View {
                         HStack(spacing: 3) {
                             Text(t.label)
                                 .font(.system(size: 13, weight: on ? .semibold : .regular))
-                                .foregroundColor(Color(on ? "TextPrimary" : "TextSecondary"))
+                                .foregroundColor(Color.lookNamed(on ? "TextPrimary" : "TextSecondary"))
                             Text("\(count(t.id))")
                                 .font(.system(size: 11))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                         .padding(.bottom, 4)
                         .overlay(alignment: .bottom) {
@@ -1470,7 +1470,7 @@ struct BotsHomeGallery: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color("FillNeutral")))
                         .frame(width: 44, height: 44)
@@ -1485,7 +1485,7 @@ struct BotsHomeGallery: View {
                      ? "No routines yet. A bot's routines run on their own and post in its main thread."
                      : "No templates here yet.")
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle")))
@@ -1514,13 +1514,13 @@ struct BotsHomeGallery: View {
                     .lineLimit(1)
                 Text(card.line)
                     .font(.system(size: 11.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if let chip = card.chip {
                     Text(chip)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Capsule().fill(Color("FillNeutral")))
                         .padding(.top, 6)
@@ -1550,7 +1550,7 @@ struct BotsHomeGallery: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(t.map { Color(hex: $0.color) } ?? Color("TextSecondary")))
+                        .background(Circle().fill(t.map { Color(hex: $0.color) } ?? Color.lookSecondary))
                         .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
                         .zIndex(Double(shown.count - index))
                 }
@@ -1616,7 +1616,7 @@ struct AccountBotPage: View {
                     VStack(spacing: 6) {
                         Text(String(bot.title.prefix(1)).uppercased())
                             .font(.system(size: 26, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 64, height: 64)
                             .background(Circle().fill(Color("FillNeutral")))
                             .accessibilityHidden(true)
@@ -1626,7 +1626,7 @@ struct AccountBotPage: View {
                             .multilineTextAlignment(.center)
                         Text(ProjectsLibraryStore.accountCountLine(bot))
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
@@ -1634,10 +1634,10 @@ struct AccountBotPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("What it does")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                         Text(brief.isEmpty ? "No brief yet. Add one in its settings once a computer runs it." : brief)
                             .font(.system(size: 15))
-                            .foregroundColor(Color(brief.isEmpty ? "TextTertiary" : "TextPrimary"))
+                            .foregroundColor(Color.lookNamed(brief.isEmpty ? "TextTertiary" : "TextPrimary"))
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -1646,7 +1646,7 @@ struct AccountBotPage: View {
                     } else {
                         Text("Your computer is picking this bot up. It shows in your bots in a moment.")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 .padding(.horizontal, 16)

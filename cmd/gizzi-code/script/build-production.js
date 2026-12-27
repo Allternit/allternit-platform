@@ -515,6 +515,14 @@ if (patched > 0) {
     await Bun.write(BUNDLE_FILE, patchedBundleCode);
     console.log(`   ✓ Patched ${patched} async ESM wrappers (Bun circular-dep workaround)`);
 }
+// Bun 1.5 stores a whole source module as UTF-16 when any non-ASCII
+// character survives the final printer. Warn without rewriting user strings,
+// raw templates or license notices. The ELF report measures the actual result.
+const wideOffset = patchedBundleCode.search(/[^\x00-\x7f]/);
+if (wideOffset !== -1) {
+    const point = patchedBundleCode.codePointAt(wideOffset).toString(16).toUpperCase();
+    console.warn(`Bundle contains U+${point} at offset ${wideOffset}. Check embedded source size before publishing.`);
+}
 if (args.bundleOnly) {
     if (bunfigWasMoved && await Bun.file(BUNFIG_BACKUP).exists()) {
         await rename(BUNFIG_BACKUP, BUNFIG_ORIG);

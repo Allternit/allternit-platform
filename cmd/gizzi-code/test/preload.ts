@@ -29,6 +29,10 @@ const testHome = path.join(dir, "home")
 await fs.mkdir(testHome, { recursive: true })
 process.env["GIZZI_TEST_HOME"] = testHome
 
+// The System One server on :7717 is this machine's real one: test turns must not
+// reach its decision records. Routing tests inject their own env and fetch.
+process.env["ALLTERNIT_TURN_ROUTE_SHADOW"] = "0"
+
 // Set test managed config directory to isolate tests from system managed settings
 const testManagedConfigDir = path.join(dir, "managed")
 process.env["GIZZI_TEST_MANAGED_CONFIG_DIR"] = testManagedConfigDir

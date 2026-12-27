@@ -95,6 +95,63 @@ export function resizeHudFromBottom(current: HudRect, requestedHeight: number, a
   return clampHudBounds({ x: current.x, width: current.width, height, y: bottom - height }, area);
 }
 
+/** Gap between the box and the pet or the marked thing. */
+const HUD_ANCHOR_GAP = 8;
+
+export interface HudPlacement {
+  bounds: HudRect;
+  /** Which edge moves when the chat grows: away from what the box was opened from. */
+  grow: 'up' | 'down';
+}
+
+/** The message box opened from the pet: above it, or below when there is no room above. */
+export function hudBoundsFromPet(pet: HudRect, size: { width: number; height: number }, area: HudRect): HudPlacement {
+  const { width, height } = clampHudBounds({ x: area.x, y: area.y, width: size.width, height: size.height }, area);
+  const x = pet.x + pet.width / 2 - width / 2;
+  const roomAbove = pet.y - area.y;
+  const roomBelow = area.y + area.height - (pet.y + pet.height);
+  const above = roomAbove >= height + HUD_ANCHOR_GAP || roomAbove >= roomBelow;
+  const y = above ? pet.y - height - HUD_ANCHOR_GAP : pet.y + pet.height + HUD_ANCHOR_GAP;
+  return { bounds: clampHudBounds({ x, y, width, height }, area), grow: above ? 'up' : 'down' };
+}
+
+/**
+ * The message box opened beside a marked thing: below it, else to its right,
+ * else above. A mark that fills the screen gets the box over its lower part.
+ * `petSide` is kept free on the right, where the pet stands beside the box.
+ */
+export function hudBoundsNearRect(mark: HudRect, size: { width: number; height: number }, area: HudRect, petSide = 0): HudPlacement {
+  const { width, height } = clampHudBounds({ x: area.x, y: area.y, width: size.width, height: size.height }, area);
+  const right = area.x + area.width;
+  const bottom = area.y + area.height;
+  const maxX = Math.max(area.x, right - width - petSide);
+  const markRight = mark.x + mark.width;
+  const markBottom = mark.y + mark.height;
+  const at = (x: number, y: number, grow: HudPlacement['grow']): HudPlacement =>
+    ({ bounds: clampHudBounds({ x: Math.min(x, maxX), y, width, height }, area), grow });
+  if (markBottom + HUD_ANCHOR_GAP + height <= bottom) return at(mark.x, markBottom + HUD_ANCHOR_GAP, 'down');
+  if (markRight + HUD_ANCHOR_GAP <= maxX) return at(markRight + HUD_ANCHOR_GAP, mark.y, 'down');
+  if (mark.y - HUD_ANCHOR_GAP - height >= area.y) return at(mark.x, mark.y - HUD_ANCHOR_GAP - height, 'up');
+  return at(mark.x + mark.width / 2 - width / 2, bottom - height - HUD_ANCHOR_GAP, 'up');
+}
+
+/** Where the pet stands beside a box opened on a mark: at its bottom-right corner, else bottom left, else on top of it. */
+export function petPerch(hud: HudRect, side: number, area: HudRect): { x: number; y: number } {
+  let x = hud.x + hud.width - 4;
+  let y = hud.y + hud.height - side + 6;
+  if (x + side > area.x + area.width) {
+    x = hud.x - side + 4;
+    if (x < area.x) {
+      x = hud.x + hud.width - side - 8;
+      y = hud.y - side + 7;
+    }
+  }
+  return {
+    x: Math.round(clamp(x, area.x, area.x + area.width - side)),
+    y: Math.round(clamp(y, area.y, area.y + area.height - side)),
+  };
+}
+
 /** Merge a partial renderer request onto `current`, ignoring non-finite fields. */
 export function mergeHudBounds(current: HudRect, request: unknown): HudRect {
   const partial = (request && typeof request === 'object' ? request : {}) as Partial<Record<keyof HudRect, unknown>>;

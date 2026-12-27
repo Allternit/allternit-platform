@@ -4,17 +4,18 @@ import Foundation
 /// `phone-actions-catalog.json` beside this file, trimmed from the 2026-11-16
 /// research catalog by `Scripts/trim-phone-actions-catalog.py`.
 ///
-/// Only usable App Intents are in the file: widget and configuration intents
-/// (`isDiscoverable: false`) are dropped at trim time, so nothing here can
-/// list or run them. Web-research entries are kept with their confidence and
-/// are runnable only through a shortcut the person added.
+/// Every action here has a branch in its bundled shortcut
+/// (`tools/check-shortcuts.py` proves it). Widget, configuration and internal
+/// intents are dropped at trim time, so nothing here can list or run them.
 ///
 /// Apple gives apps no list of other apps' intents and no list of installed
 /// shortcuts, so each third-party app gets one optional Allternit shortcut
-/// ("Allternit Slack" …) the person adds with one tap. `link` stays nil until
-/// the owner publishes that shortcut (gate G3); Settings shows "Link coming".
+/// ("Allternit Slack" …) the person adds from Settings. The signed files ship
+/// in the app (Resources/Shortcuts); `link` is an optional iCloud link to the
+/// same shortcut.
 struct PhoneActionsCatalog: Decodable, Sendable {
     struct Intent: Decodable, Sendable, Hashable {
+        /// The app's own intent id, or `link.*` for an action that opens a link or the app.
         let id: String
         let title: String
         let kind: String
@@ -35,7 +36,7 @@ struct PhoneActionsCatalog: Decodable, Sendable {
         let category: String
         /// The optional Allternit shortcut for this app.
         let shortcut: String
-        /// Its iCloud link, nil until published.
+        /// Its iCloud link, if one is published.
         let link: String?
         let intents: [Intent]
         let web: [WebAction]

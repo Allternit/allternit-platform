@@ -82,6 +82,16 @@ const required = [
         },
       ]
     : []),
+  ...(process.platform === 'darwin'
+    ? [
+        {
+          // dock-spot.ts runs it to find our Dock icon, where the pet stands.
+          path: path.join(desktopDir, 'native', 'dock-spot', 'build', 'DockSpot'),
+          label: 'DockSpot (finds our Dock icon for the desktop pet)',
+          buildStep: 'npm run prepare:dock-spot',
+        },
+      ]
+    : []),
   ...(process.platform === 'win32'
     ? []
     : [

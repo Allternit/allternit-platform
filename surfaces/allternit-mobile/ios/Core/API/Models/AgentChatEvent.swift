@@ -169,7 +169,19 @@ enum AgentChatEvent: Decodable, Sendable {
         }
     }
 
+    struct VerifiedResult: Decodable, Sendable, Identifiable {
+        struct Library: Decodable, Sendable {
+            let id: String
+            let version: Int
+            let sessionId: String
+        }
+        let certificateId: String
+        let library: Library
+        var id: String { certificateId }
+    }
+
     struct ToolResult: Sendable {
+        var verifiedReport: VerifiedResult? = nil
         let toolCallId: String
         let toolName: String
         var detail: ToolDetail? = nil
@@ -270,7 +282,7 @@ enum AgentChatEvent: Decodable, Sendable {
         // content_block_start
         case contentBlock = "content_block"
         // tool_result / tool_error / error
-        case toolCallId, toolName, error, ref, statusText
+        case toolCallId, toolName, error, ref, statusText, verifiedReport
         // error: the machine code and the usage-limit reset time
         case errorCode = "code"
         case resetAt = "reset_at"
@@ -421,6 +433,7 @@ enum AgentChatEvent: Decodable, Sendable {
                 detail?.metadata = metadata
             }
             self = .toolResult(ToolResult(
+                verifiedReport: toolName == "verify" ? try? container.decode(VerifiedResult.self, forKey: .verifiedReport) : nil,
                 toolCallId: try container.decodeIfPresent(String.self, forKey: .toolCallId) ?? "",
                 toolName: toolName,
                 detail: detail,

@@ -33,6 +33,23 @@ export interface FactoryAgent {
   proof?: { proven: number; total: number } | null
 }
 
+/** Who gave the order for a job (`docs/contracts/CONTRACT-job-facts.md`). Set by the server only. */
+export interface OrderedBy {
+  kind?: "person" | "bot" | "unknown"
+  id?: string | null
+  name?: string | null
+  via?: string | null
+}
+
+export interface PrRef {
+  repo: string
+  number: number
+  url: string
+  state: string
+  checks: string
+  headSha?: string
+}
+
 export interface NodeCard {
   dagId: string
   nodeId: string
@@ -44,6 +61,9 @@ export interface NodeCard {
   blockedBy?: string[]
   needsYou?: boolean
   depth?: number
+  orderedBy?: OrderedBy
+  /** Not from the engine: added from allternit-api's job facts before printing. Oldest first. */
+  prs?: PrRef[]
 }
 
 export interface Board {

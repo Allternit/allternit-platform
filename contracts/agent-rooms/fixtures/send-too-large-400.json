@@ -1,0 +1,14 @@
+{
+  "name": "send-too-large-400",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "response": {
+    "status": 400,
+    "schema": "ApiError",
+    "body": {
+      "error": "BAD_REQUEST",
+      "message": "Message is over 64 KiB",
+      "code": "BAD_REQUEST"
+    }
+  }
+}

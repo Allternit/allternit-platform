@@ -193,14 +193,14 @@ struct StageStepsCard: View {
                             switch step.state {
                             case "done": Image(systemName: "checkmark.circle.fill").foregroundColor(accent)
                             case "active": Circle().fill(accent).frame(width: 8, height: 8).frame(width: 15)
-                            default: Image(systemName: "circle").foregroundColor(Color("TextTertiary"))
+                            default: Image(systemName: "circle").foregroundColor(Color.lookTertiary)
                             }
                         }
                         .font(.system(size: 13))
                         Text(step.text)
                             .font(.system(size: 13.5, weight: step.state == "active" ? .semibold : .regular))
-                            .foregroundColor(step.state == "done" ? Color("TextSecondary") : Color("TextPrimary"))
-                            .strikethrough(step.state == "done", color: Color("TextTertiary"))
+                            .foregroundColor(step.state == "done" ? Color.lookSecondary : Color("TextPrimary"))
+                            .strikethrough(step.state == "done", color: Color.lookTertiary)
                     }
                 }
             }
@@ -231,7 +231,7 @@ struct StageBriefingCard: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(thread.displayTitle).font(.system(size: 13.5, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                         Text(thread.statusLine ?? thread.summary ?? thread.status)
-                            .font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                            .font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -265,7 +265,7 @@ struct StageMontageCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(frame.title).font(.system(size: 13.5, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(2)
                             Text(frame.thread.map { "\(frame.detail) · \($0)" } ?? frame.detail)
-                                .font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                                .font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -295,7 +295,7 @@ struct StageMontageCard: View {
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach([1.0, 0.8, 0.55], id: \.self) { w in
-                        Capsule().fill(Color("TextTertiary").opacity(0.35)).frame(width: 30 * w, height: 3)
+                        Capsule().fill(Color.lookTertiary.opacity(0.35)).frame(width: 30 * w, height: 3)
                     }
                 }
             }
@@ -309,7 +309,7 @@ struct StageMontageCard: View {
             ForEach(Array(frames.enumerated()), id: \.element.id) { i, f in
                 Button { withAnimation(.easeOut(duration: 0.2)) { index = i } } label: {
                     Capsule()
-                        .fill(i <= index ? Color("TextPrimary").opacity(0.7) : Color("TextTertiary").opacity(0.3))
+                        .fill(i <= index ? Color("TextPrimary").opacity(0.7) : Color.lookTertiary.opacity(0.3))
                         .frame(height: 3)
                         .frame(maxWidth: .infinity, minHeight: 20)
                         .contentShape(Rectangle())
@@ -331,7 +331,7 @@ struct StageNextUpCard: View {
             Image(systemName: "calendar").font(.system(size: 13))
             Text(text).font(.system(size: 13)).lineLimit(2)
         }
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)

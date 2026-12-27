@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "rev": 7,
+  "all": {
+    "on": true,
+    "wallpaper": { "kind": "photo", "photoId": "3f1c9a52-8b0e-4f1d-9c3a-2a7d5e6b4c10", "variant": "aurora", "baseColor": null },
+    "tune": { "blur": 8, "dim": 12, "light": 60 },
+    "art": { "motion": "normal", "colour": "scene", "chars": "design", "charSize": "medium", "density": 1.2, "veil": 35 },
+    "surfaces": { "home": true, "bot": true, "group": true, "project": true, "code": false, "other": true },
+    "glass": { "rail": 45, "main": 34, "side": 45, "composer": 30, "cards": 40, "menus": 14 },
+    "text": "auto",
+    "readable": true,
+    "logo": { "style": "golden", "color": "#e8b84a", "opacity": 90 },
+    "greeting": "Good to see you"
+  },
+  "screens": {
+    "bot:bot_123": { "glass": { "main": 20 }, "text": "light" },
+    "group:grp_456": { "wallpaper": { "kind": "look", "variant": "ascii-kelp", "baseColor": null } },
+    "code:default": { "on": false },
+    "project:chat:prj_789": { "wallpaper": { "kind": "look", "variant": "paper", "baseColor": "#0f766e" }, "tune": { "dim": 30 } },
+    "view:home": { "logo": { "style": "ghost", "color": null } }
+  },
+  "photos": [
+    {
+      "id": "3f1c9a52-8b0e-4f1d-9c3a-2a7d5e6b4c10",
+      "name": "tetons.jpg",
+      "w": 2560,
+      "h": 1707,
+      "tone": { "avg": 0.214, "lo": [18, 24, 31], "hi": [212, 205, 196] },
+      "addedAt": 1798070400000
+    }
+  ]
+}

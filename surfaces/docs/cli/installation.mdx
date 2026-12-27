@@ -84,3 +84,11 @@ Configuration lives in `~/.config/gizzi-code/`. Provider and model settings are 
 
   This installs `gizzi` and the Allternit Factory engine (`allternit-factory`) next to it.
 </Tip>
+
+## Bundled runtime
+
+The packaged Gizzi executable includes its own Bun runtime. Updating a global
+Bun installation does not update the CLI or Desktop sidecar. Use the
+[Gizzi update instructions](/cli/update) for the CLI and the Desktop updater
+for the app. Source contributors should use the compiler version in
+`cmd/gizzi-code/.bun-version` for release builds.

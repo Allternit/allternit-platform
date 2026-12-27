@@ -61,6 +61,76 @@ final class CloudCreditsTests: XCTestCase {
         XCTAssertFalse(CloudModelsEntitlement.isLocked(allowed, provider: "deepinfra"))
     }
 
+    // MARK: - Models & providers cost table (contract C1, C2, C4)
+
+    func testCostTablePriceAndContextFormat() throws {
+        let prices: [(Double?, String)] = [
+            (3, "$3.00"), (15, "$15.00"), (0.075, "$0.075"), (0.36, "$0.36"), (0.375, "$0.375"), (0.5, "$0.50"),
+            (0.11249999999999999, "$0.1125"), (0.99999, "$1.00"), (0, "$0.00"), (0.00004, "<$0.0001"), (nil, "–"),
+        ]
+        for (value, text) in prices { XCTAssertEqual(ModelCost.price(value), text) }
+        XCTAssertEqual(ModelCost.context(1_048_576), "1,048,576")
+        XCTAssertEqual(ModelCost.context(nil), "–")
+
+        let body = #"{"data":[{"id":"a","name":"Anthropic: Claude Sonnet 5.5","lane":"standard","context_length":1000000},{"id":"b"},{"id":"h","hidden":true},{"id":"o","lane":"open"}]}"#
+        let rows = ModelCost.listedCloudRows(SetupAPI.cloudModelRows(try JSONDecoder().decode(JSONValue.self, from: Data(body.utf8))))
+        XCTAssertEqual(rows.map(\.id), ["a", "b"])
+        XCTAssertEqual(rows.map(\.contextLength), [1_000_000, nil])
+        XCTAssertEqual(ModelCost.modelName(rows[0].name), "Claude Sonnet 5.5")
+        XCTAssertEqual(ModelCost.defaultName(rows[0].name), "Sonnet 5.5")
+    }
+
+    func testProviderModelsDecodeWithAndWithoutPrices() throws {
+        let body = #"{"id":"openrouter","name":"OpenRouter","provider_type":"api","status":"active","models":["plain",{"id":"old","name":"Old"},{"id":"new","name":"New","context_window":200000,"input_per_1m_usd":0.5,"output_per_1m_usd":2}]}"#
+        let info = try JSONDecoder().decode(ProviderInfo.self, from: Data(body.utf8))
+        XCTAssertEqual(info.models, ["plain", "old", "new"])
+        XCTAssertEqual(info.modelRows.map(\.contextWindow), [nil, nil, 200_000])
+
+        let engine = ProviderEngine(id: "openrouter", name: "OpenRouter", group: .api, authStatus: "ok", authenticated: true, models: info.modelRows)
+        let rows = ModelCost.rows(engine, pick: "openrouter/new")
+        XCTAssertEqual(rows.map(\.status), ["Ready", "Ready", "In use"])
+        XCTAssertEqual(rows[1].metrics.map(\.value), ["–", "–", "–"])
+        XCTAssertEqual(rows[2].metrics.map(\.value), ["200,000", "$0.50", "$2.00"])
+
+        let many = ProviderEngine(id: "openrouter", name: "OpenRouter", group: .api, authStatus: "ok", authenticated: true,
+                                  models: (0..<40).map { ProviderModel(id: "m\($0)", name: "M\($0)") })
+        let shown = ModelCost.preview(ModelCost.rows(many, pick: "openrouter/m30"))
+        XCTAssertEqual(shown.map(\.name), (0..<12).map { "M\($0)" } + ["M30"])
+        XCTAssertEqual(ModelCost.preview(rows).count, 3)
+    }
+
+    /// The runtime's catalog has ~300 providers: they must not each get a tab.
+    func testOnlyProvidersInUseGetATab() {
+        func engine(_ id: String, _ group: ProviderGroup, _ status: String, _ authenticated: Bool, _ models: [String] = []) -> ProviderEngine {
+            ProviderEngine(id: id, name: id, group: group, authStatus: status, authenticated: authenticated, models: models.map { ProviderModel(id: $0, name: $0) })
+        }
+        let catalog = (0..<300).map { engine("catalog-\($0)", .api, "missing", false) }
+        let engines = catalog + [
+            engine("ollama", .local, "ok", true, ["llama3"]), engine("allternit-sidecar", .local, "not_required", true), engine("openrouter", .api, "ok", true),
+            engine("grok", .cli, "missing", false), engine("claude-cli", .cli, "ok", true), engine("kimi-cli", .cli, "not_installed", false),
+        ]
+        XCTAssertEqual(ModelCost.tabs(engines, pick: nil).map(\.id), ["allternit", "claude-cli", "grok", "openrouter", "ollama"])
+        let withPick = ModelCost.tabs(engines, pick: "catalog-7/some-model")
+        XCTAssertTrue(withPick.contains { $0.id == "catalog-7" })
+        XCTAssertEqual(ModelCost.selected(withPick, visible: withPick, tapped: nil, pick: "catalog-7/some-model").id, "catalog-7")
+        XCTAssertEqual(ModelCost.selected(withPick, visible: withPick.filter { $0.id == "grok" }, tapped: "claude-cli", pick: nil).id, "grok")
+        // A local engine with no models shows only when it is the pick.
+        XCTAssertTrue(ModelCost.tabs(engines, pick: "allternit-sidecar/x").contains { $0.id == "allternit-sidecar" })
+        XCTAssertEqual(ModelCost.tabs([], pick: "claude-cli/x").map(\.id), ["allternit"])
+    }
+
+    /// A failed credits read says so; it never reads as an empty balance.
+    func testUnknownCreditsAreNeverNoneLeft() {
+        XCTAssertEqual(ModelCost.credits(signedIn: true, balance: nil), "–")
+        XCTAssertEqual(ModelCost.credits(signedIn: true, balance: 0), "None left")
+        XCTAssertEqual(ModelCost.credits(signedIn: true, balance: 4.2), "$4.20")
+        XCTAssertEqual(ModelCost.credits(signedIn: false, balance: 4.2), "Sign in to see")
+        XCTAssertEqual(ModelCost.cloudStatus(signedIn: false, creditsLoaded: false, locked: true, isPick: true), "Not signed in")
+        XCTAssertEqual(ModelCost.cloudStatus(signedIn: true, creditsLoaded: false, locked: false, isPick: true), "Not checked")
+        XCTAssertEqual(ModelCost.cloudStatus(signedIn: true, creditsLoaded: true, locked: true, isPick: true), "Needs credits")
+        XCTAssertEqual(ModelCost.cloudStatus(signedIn: true, creditsLoaded: true, locked: false, isPick: true), "In use")
+    }
+
     // MARK: - No-computer Cloud chat (D7, D8, D14)
 
     func testCatalogRowsCarryProviderPricingAndSkipHiddenAndOpenLane() throws {

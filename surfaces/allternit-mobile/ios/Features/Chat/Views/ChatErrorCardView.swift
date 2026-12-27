@@ -146,7 +146,7 @@ struct ChatErrorCardView: View {
 
             Text(error.detail)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             ForEach(visibleActions) { item in
@@ -172,14 +172,14 @@ struct ChatErrorCardView: View {
                     Image(systemName: showRaw ? "chevron.up" : "chevron.down")
                         .font(.system(size: 8, weight: .bold))
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             }
             .buttonStyle(.plain)
 
             if showRaw {
                 Text(error.raw)
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

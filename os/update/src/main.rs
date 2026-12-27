@@ -25,6 +25,7 @@
 //! slot image needs no new UKI. `--uki` is only for a kernel update; it must match the
 //! manifest's uki_sha256.
 
+mod admit;
 mod fetch;
 
 use allternit_init::manifest::{self, Manifest};
@@ -47,6 +48,11 @@ struct Args {
     device: Option<String>,
     offset: u64,
     slot_bytes: Option<u64>,
+    /// Step 151a: the version the person approved and the descriptor holding their osp1 proof
+    /// (given together, by PID 1's init.sock `update` verb). os/authority must admit
+    /// `os.update:<version>` before anything is written.
+    expect_version: Option<String>,
+    person_proof_fd: Option<i32>,
     /// Step 148: release channel to fetch over the network (replaces --image/--manifest/--sig).
     fetch: Option<String>,
     base: Option<String>,
@@ -76,6 +82,8 @@ fn parse_args() -> Result<Args, String> {
         device: None,
         offset: 0,
         slot_bytes: None,
+        expect_version: None,
+        person_proof_fd: None,
         fetch: None,
         base: None,
     };
@@ -103,10 +111,20 @@ fn parse_args() -> Result<Args, String> {
             "--device" => a.device = Some(val),
             "--offset" => a.offset = num(&val)?,
             "--slot-bytes" => a.slot_bytes = Some(num(&val)?),
+            "--expect-version" => {
+                if !admit::valid_expect(&val) {
+                    return Err("--expect-version takes the release's integer version".into());
+                }
+                a.expect_version = Some(val);
+            }
+            "--person-proof-fd" => a.person_proof_fd = Some(val.parse::<i32>().map_err(|_| format!("{flag}: not a number: {val}"))?),
             "--fetch" => a.fetch = Some(val),
             "--base" => a.base = Some(val),
             _ => return Err(format!("unknown flag {flag}")),
         }
+    }
+    if a.expect_version.is_some() != a.person_proof_fd.is_some() {
+        return Err("--expect-version and --person-proof-fd go together: os/authority admits an update only for a person's proof of that version".into());
     }
     if a.fetch.is_none() && a.base.is_some() {
         return Err("--base only goes with --fetch".into());
@@ -262,6 +280,10 @@ fn finish_install(a: &Args, st: BootState, target: Slot, man: &Manifest, man_jso
 
 fn run() -> Result<(), String> {
     let a = parse_args()?;
+    // Step 151a: nothing else happens before os/authority admits this version for this person.
+    if let (Some(v), Some(fd)) = (&a.expect_version, a.person_proof_fd) {
+        admit::ask_authority(v, fd)?;
+    }
     if let Some(channel) = a.fetch.clone() {
         return fetch::run_fetch(&a, &channel);
     }
@@ -269,6 +291,11 @@ fn run() -> Result<(), String> {
     let st = BootState::parse(&text).map_err(|e| format!("{}: {e}", a.state))?;
     let target = slot::update_target(st, a.slot)?;
     let (man, man_json, man_sig) = check_release(&a, target)?;
+    if let Some(v) = &a.expect_version {
+        if !admit::version_matches(&man.version, v) {
+            return Err(format!("refusing the update: the release is version {} but the person approved version {v}", man.version));
+        }
+    }
     println!("update: manifest ok slot={} version={}", man.slot, man.version);
     let device = a.device.clone().unwrap_or_else(|| target.device().to_string());
     let bytes = write_slot(&a.image, &device, a.offset, a.slot_bytes)?;
@@ -278,6 +305,9 @@ fn run() -> Result<(), String> {
 
 fn main() {
     if let Err(e) = run() {
+        // stdout too: PID 1's update verb streams stdout back to allternit-api as `log` lines (the
+        // reply carries no stderr), so the reason reaches the Software Update screen.
+        println!("update: FAIL {e}");
         eprintln!("allternit-update: {e}");
         std::process::exit(1);
     }

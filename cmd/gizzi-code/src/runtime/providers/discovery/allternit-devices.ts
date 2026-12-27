@@ -68,6 +68,7 @@ export async function scanAllternitDevices(timeoutMs = 8000): Promise<Discovered
       id,
       name: host ? `${bare} (${host})` : id,
       context: typeof item.context_length === "number" ? item.context_length : 8192,
+      ...(typeof item.context_length === "number" ? {} : { contextAssumed: true as const }),
       output: 2048,
     })
   }

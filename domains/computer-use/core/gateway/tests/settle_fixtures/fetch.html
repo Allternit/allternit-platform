@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>waiting</title>
+<button id="go">Search flights</button>
+<div id="out">No results yet</div>
+<script>
+  const delay = new URLSearchParams(location.search).get('d') || '400';
+  document.getElementById('go').addEventListener('click', async () => {
+    document.getElementById('out').textContent = 'Loading';
+    const text = await (await fetch('/result?d=' + delay)).text();
+    document.getElementById('out').textContent = text;
+    document.title = text;
+  });
+</script>

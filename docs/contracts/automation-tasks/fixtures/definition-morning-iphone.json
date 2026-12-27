@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "id": "atm_morning001",
+  "name": "Morning on my iPhone",
+  "version": 3,
+  "enabled": true,
+  "runsOn": "computer_studio01",
+  "brain": null,
+  "start": {
+    "kind": "ask",
+    "phrase": "Start my morning"
+  },
+  "inputs": [],
+  "limits": {
+    "maxRunsPerDay": 20,
+    "maxStepsPerRun": 100
+  },
+  "steps": [
+    {
+      "id": "sum",
+      "kind": "bot",
+      "title": "Sum up my day",
+      "after": [],
+      "botId": "bot_writer01",
+      "instructions": "Meetings, weather and what needs me, in five lines.",
+      "outputFields": [
+        "ordersToPack"
+      ]
+    },
+    {
+      "id": "orders",
+      "kind": "replay",
+      "title": "Check today's orders",
+      "after": [
+        "sum"
+      ],
+      "source": "teach",
+      "skillId": "skill_todaysorders",
+      "inputs": {
+        "day": "today"
+      }
+    },
+    {
+      "id": "reminder",
+      "kind": "iphone",
+      "title": "Add a reminder",
+      "after": [
+        "orders"
+      ],
+      "app": "allternit",
+      "action": "reminders.create",
+      "params": {
+        "title": "Pack {{steps.orders.vars.count}} orders",
+        "due": "2026-12-28T10:00:00-06:00"
+      }
+    }
+  ],
+  "migratedFrom": null
+}

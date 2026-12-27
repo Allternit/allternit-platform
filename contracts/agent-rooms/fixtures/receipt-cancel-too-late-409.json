@@ -1,0 +1,14 @@
+{
+  "name": "receipt-cancel-too-late-409",
+  "endpoint": "DELETE /api/v1/agent-rooms/:id/posts/:postId/receipts/:memberId",
+  "caller": "user",
+  "response": {
+    "status": 409,
+    "schema": "ApiError",
+    "body": {
+      "error": "CONFLICT",
+      "message": "It is already being delivered, so it can't be cancelled.",
+      "code": "CONFLICT"
+    }
+  }
+}

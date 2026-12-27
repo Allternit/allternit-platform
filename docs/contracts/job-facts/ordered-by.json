@@ -1,0 +1,7 @@
+{
+  "person": { "kind": "person", "id": "user_ann", "name": "Ann", "via": "chat" },
+  "bot": { "kind": "bot", "id": "bot-mia", "name": "Mia", "via": "coordinator" },
+  "routine": { "kind": "person", "id": "user_ann", "name": "Ann", "via": "routine" },
+  "noName": { "kind": "person", "id": "user_ann", "name": null, "via": "terminal" },
+  "notRecorded": { "kind": "unknown", "id": null, "name": null, "via": null }
+}

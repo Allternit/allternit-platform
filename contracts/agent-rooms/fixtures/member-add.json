@@ -1,0 +1,29 @@
+{
+  "name": "member-add",
+  "endpoint": "POST /api/v1/agent-rooms/:id/members",
+  "caller": "user",
+  "request": {
+    "schema": "AddMemberRequest",
+    "body": {
+      "address": "eoj/web-claude",
+      "runtimeId": "rt_mac"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "MemberResponse",
+    "body": {
+      "member": {
+        "memberId": "mem_1",
+        "ownerId": "user_eoj",
+        "address": "eoj/web-claude",
+        "runtimeId": "rt_mac",
+        "harness": "claude",
+        "display": "web-claude",
+        "joinedAt": "2026-12-25T12:00:00Z",
+        "online": true,
+        "needsUpdate": false
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "name": "batch-replayed",
+  "endpoint": "POST /api/v1/bot-routing/deliver-batch",
+  "caller": "cloud",
+  "request": {
+    "schema": "DeliverBatchRequest",
+    "body": {
+      "idempotencyKey": "msg_01",
+      "target": "sam/api-codex",
+      "sessionId": "sess_9",
+      "items": [
+        {
+          "id": "msg_01",
+          "kind": "message",
+          "author": {
+            "kind": "person",
+            "userId": "user_eoj",
+            "display": "Eoj"
+          },
+          "trust": "team",
+          "text": "Tests are green.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "replyTo": null
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "DeliverBatchResponse",
+    "body": {
+      "hopId": "hop_g1",
+      "state": "delivered",
+      "tier": "push",
+      "note": "Delivered.",
+      "items": [
+        {
+          "id": "msg_01",
+          "state": "delivered",
+          "tier": "push",
+          "note": "Delivered.",
+          "replayed": true
+        }
+      ],
+      "replayed": true
+    }
+  }
+}

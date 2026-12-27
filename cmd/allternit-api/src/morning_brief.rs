@@ -195,6 +195,8 @@ fn fenced(kind: &str, source: &str, text: &str) -> String {
 
 enum Source<T> {
     NotConnected,
+    /// The person turned agent access to this account off.
+    Off,
     Failed,
     Ok(T),
 }
@@ -206,9 +208,19 @@ async fn connected(user_id: &str, service: &str) -> Option<bool> {
     }
 }
 
+/// The sidecar connection to read for `service`, when agents may read it.
+async fn readable<T>(db: &DbHandle, user_id: &str, service: &'static str) -> Result<String, Source<T>> {
+    match crate::mail_connector_bridge::background_reader(db, user_id, service).await {
+        Ok(alias) => Ok(alias),
+        Err(refusal) if refusal.code == "mail_access_off" => Err(Source::Off),
+        Err(_) => Err(Source::Failed),
+    }
+}
+
 /// Run the first provider action whose id contains every word of one `hints` entry,
-/// filling its input from the schema (field names differ by provider).
-async fn run_action(user_id: &str, service: &str, hints: &[&[&str]], wants: &[(&[&str], Value)]) -> Result<Value, ()> {
+/// filling its input from the schema (field names differ by provider). `alias` comes from
+/// [`readable`], which checks the account's agent access level.
+async fn run_action(alias: &str, service: &str, hints: &[&[&str]], wants: &[(&[&str], Value)]) -> Result<Value, ()> {
     let provider = crate::open_connector_proxy::get_provider(service).await.map_err(|_| ())?;
     let actions = provider["actions"].as_array().ok_or(())?;
     let action = hints
@@ -229,7 +241,7 @@ async fn run_action(user_id: &str, service: &str, hints: &[&[&str]], wants: &[(&
             input.insert(p.clone(), value.clone());
         }
     }
-    crate::open_connector_proxy::execute(id, user_id, Value::Object(input)).await.map_err(|_| ())
+    crate::open_connector_proxy::execute(id, alias, Value::Object(input)).await.map_err(|_| ())
 }
 
 fn first_array(v: &Value) -> Vec<Value> {
@@ -258,18 +270,22 @@ pub struct MailMsg {
     pub labels: Vec<String>,
 }
 
-async fn fetch_mail(user_id: &str) -> Source<Vec<MailMsg>> {
+async fn fetch_mail(db: &DbHandle, user_id: &str) -> Source<Vec<MailMsg>> {
     match connected(user_id, GMAIL).await {
         Some(true) => {}
         Some(false) => return Source::NotConnected,
         None => return Source::Failed,
     }
+    let alias = match readable(db, user_id, GMAIL).await {
+        Ok(alias) => alias,
+        Err(why) => return why,
+    };
     let wants: [(&[&str], Value); 3] = [
         (&["q", "query"], json!("is:unread newer_than:7d")),
         (&["maxResults", "max_results", "limit", "pageSize"], json!(MAX_MAIL)),
         (&["includeBody", "include_body"], json!(false)),
     ];
-    let v = match run_action(user_id, GMAIL, &[&["list", "message"], &["search", "message"], &["list", "email"], &["list", "thread"]], &wants).await {
+    let v = match run_action(&alias, GMAIL, &[&["list", "message"], &["search", "message"], &["list", "email"], &["list", "thread"]], &wants).await {
         Ok(v) => v,
         Err(()) => return Source::Failed,
     };
@@ -301,12 +317,16 @@ pub struct CalEvent {
     pub all_day: bool,
 }
 
-async fn fetch_calendar(user_id: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Source<Vec<CalEvent>> {
+async fn fetch_calendar(db: &DbHandle, user_id: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Source<Vec<CalEvent>> {
     match connected(user_id, CALENDAR).await {
         Some(true) => {}
         Some(false) => return Source::NotConnected,
         None => return Source::Failed,
     }
+    let alias = match readable(db, user_id, CALENDAR).await {
+        Ok(alias) => alias,
+        Err(why) => return why,
+    };
     let (a, b) = (from.to_rfc3339(), to.to_rfc3339());
     let wants: [(&[&str], Value); 5] = [
         (&["timeMin", "time_min", "start", "startTime", "from"], json!(a)),
@@ -315,7 +335,7 @@ async fn fetch_calendar(user_id: &str, from: DateTime<Utc>, to: DateTime<Utc>) -
         (&["singleEvents", "single_events"], json!(true)),
         (&["orderBy", "order_by"], json!("startTime")),
     ];
-    let v = match run_action(user_id, CALENDAR, &[&["list", "event"], &["get", "event"], &["find", "event"], &["events"]], &wants).await {
+    let v = match run_action(&alias, CALENDAR, &[&["list", "event"], &["get", "event"], &["find", "event"], &["events"]], &wants).await {
         Ok(v) => v,
         Err(()) => return Source::Failed,
     };
@@ -477,7 +497,7 @@ async fn build_brief(db: &DbHandle, user_id: &str, bot_id: &str, bot: &BotRow, d
 
     // Connectors.
     let day_start = parse_ts(&format!("{date} 00:00:00")).unwrap_or_else(Utc::now) - Duration::minutes(tz_off.clamp(-840, 840) as i64);
-    let (mail, cal) = tokio::join!(fetch_mail(user_id), fetch_calendar(user_id, day_start, day_start + Duration::hours(24)));
+    let (mail, cal) = tokio::join!(fetch_mail(db, user_id), fetch_calendar(db, user_id, day_start, day_start + Duration::hours(24)));
     let mut unchecked: Vec<Value> = Vec::new();
     let mut can_wait: Vec<Value> = Vec::new();
     let mut needs_rows: Vec<Value> = needs
@@ -495,6 +515,7 @@ async fn build_brief(db: &DbHandle, user_id: &str, bot_id: &str, bot: &BotRow, d
         .collect();
     match mail {
         Source::NotConnected => unchecked.push(connect_row("Gmail", GMAIL, true, "Not connected, so I didn't look at your mail.")),
+        Source::Off => unchecked.push(connect_row("Gmail", GMAIL, false, "Agent access is off, so I didn't read your mail.")),
         Source::Failed => unchecked.push(connect_row("Gmail", GMAIL, false, "I couldn't read it just now.")),
         Source::Ok(msgs) if !msgs.is_empty() => match triage_mail(db, bot, bot_id, &msgs).await {
             Some(verdicts) => {
@@ -518,6 +539,10 @@ async fn build_brief(db: &DbHandle, user_id: &str, bot_id: &str, bot: &BotRow, d
     let calendar: Vec<Value> = match cal {
         Source::NotConnected => {
             unchecked.push(connect_row("Calendar", CALENDAR, true, "Not connected, so I don't know today's schedule."));
+            vec![]
+        }
+        Source::Off => {
+            unchecked.push(connect_row("Calendar", CALENDAR, false, "Agent access is off, so I didn't read your schedule."));
             vec![]
         }
         Source::Failed => {
@@ -695,7 +720,7 @@ fn static_intro(bot_name: &str, mail_ok: bool, cal_ok: bool) -> Value {
 
 async fn build_intro(db: &DbHandle, user_id: &str, bot_id: &str, bot: &BotRow, today: &str, tz_off: i32) -> Value {
     let day_start = parse_ts(&format!("{today} 00:00:00")).unwrap_or_else(Utc::now) - Duration::minutes(tz_off.clamp(-840, 840) as i64);
-    let (mail, cal) = tokio::join!(fetch_mail(user_id), fetch_calendar(user_id, day_start, day_start + Duration::days(7)));
+    let (mail, cal) = tokio::join!(fetch_mail(db, user_id), fetch_calendar(db, user_id, day_start, day_start + Duration::days(7)));
     let mut connect: Vec<Value> = Vec::new();
     if matches!(mail, Source::NotConnected) {
         connect.push(json!({ "connector": GMAIL, "label": "Connect Gmail" }));
@@ -707,7 +732,7 @@ async fn build_intro(db: &DbHandle, user_id: &str, bot_id: &str, bot: &BotRow, t
     let cal_rows = if let Source::Ok(c) = &cal { Some(c) } else { None };
     // Nothing readable: promise nothing about mail, say what it can do, show the connect card.
     if mail_rows.is_none_or(|m| m.is_empty()) && cal_rows.is_none_or(|c| c.is_empty()) {
-        let mut v = static_intro(&bot.name, !matches!(mail, Source::NotConnected), !matches!(cal, Source::NotConnected));
+        let mut v = static_intro(&bot.name, !matches!(mail, Source::NotConnected | Source::Off), !matches!(cal, Source::NotConnected | Source::Off));
         if connect.len() == 2 {
             v["bubbles"][2] = json!("Connect Gmail and Calendar and I'll learn from them, or just tell me about you. Correct me whenever I'm wrong.");
         }

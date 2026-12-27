@@ -1,0 +1,229 @@
+{
+  "items": [
+    {
+      "id": "flow:atm_fixabug01",
+      "source": "flow",
+      "kind": "workflow",
+      "subtype": null,
+      "name": "Fix a bug",
+      "summary": "When a bug is reported",
+      "start": {
+        "kind": "event",
+        "source": "github",
+        "repo": "example-co/storefront",
+        "event": "issues.labeled",
+        "label": "bug"
+      },
+      "repeats": false,
+      "nextRunAt": null,
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "needs_you",
+      "lastRun": {
+        "id": "run_needsyou01",
+        "state": "needs_you",
+        "at": "2026-12-26T15:12:00Z"
+      },
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 6
+    },
+    {
+      "id": "flow:atm_chaseinv01",
+      "source": "flow",
+      "kind": "workflow",
+      "subtype": null,
+      "name": "Chase unpaid invoices",
+      "summary": "Thursdays at 8:00 AM",
+      "start": {
+        "kind": "time",
+        "schedule": {
+          "type": "cron",
+          "expression": "0 8 * * 4",
+          "timezone": "America/Chicago"
+        }
+      },
+      "repeats": true,
+      "nextRunAt": "2026-12-31T14:00:00Z",
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "on",
+      "lastRun": null,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 6
+    },
+    {
+      "id": "flow:atm_morning001",
+      "source": "flow",
+      "kind": "workflow",
+      "subtype": null,
+      "name": "Morning on my iPhone",
+      "summary": "When you ask",
+      "start": {
+        "kind": "ask",
+        "phrase": "Start my morning"
+      },
+      "repeats": false,
+      "nextRunAt": null,
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "on",
+      "lastRun": null,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 3
+    },
+    {
+      "id": "flow:atm_onetask001",
+      "source": "flow",
+      "kind": "task",
+      "subtype": null,
+      "name": "Text the crew the gate code",
+      "summary": "When your iPhone leaves work",
+      "start": {
+        "kind": "event",
+        "source": "iphone",
+        "event": "left",
+        "detail": "Work"
+      },
+      "repeats": false,
+      "nextRunAt": null,
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "on",
+      "lastRun": null,
+      "runsOn": null,
+      "brain": null,
+      "stepCount": 1
+    },
+    {
+      "id": "routine:rt_morningsum",
+      "source": "routine",
+      "kind": "task",
+      "subtype": null,
+      "name": "Morning summary",
+      "summary": "Weekdays at 9:00 AM",
+      "start": {
+        "kind": "time",
+        "schedule": {
+          "type": "cron",
+          "expression": "0 9 * * 1-5",
+          "timezone": "America/Chicago"
+        }
+      },
+      "repeats": true,
+      "nextRunAt": "2026-12-28T15:00:00Z",
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "running",
+      "lastRun": null,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 1
+    },
+    {
+      "id": "routine:rt_watchci001",
+      "source": "routine",
+      "kind": "task",
+      "subtype": "heartbeat",
+      "name": "Watch CI",
+      "summary": "Every hour",
+      "start": {
+        "kind": "time",
+        "schedule": {
+          "type": "interval",
+          "expression": "1h",
+          "timezone": "America/Chicago"
+        }
+      },
+      "repeats": true,
+      "nextRunAt": "2026-12-26T16:00:00Z",
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "on",
+      "lastRun": null,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 1
+    },
+    {
+      "id": "loop:lp_charges001",
+      "source": "loop",
+      "kind": "task",
+      "subtype": null,
+      "name": "Watch for failed charges",
+      "summary": "Every 30 minutes",
+      "start": {
+        "kind": "time",
+        "schedule": {
+          "type": "interval",
+          "expression": "30m",
+          "timezone": "America/Chicago"
+        }
+      },
+      "repeats": true,
+      "nextRunAt": null,
+      "dueDate": null,
+      "progress": null,
+      "enabled": false,
+      "status": "off",
+      "lastRun": null,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 1
+    },
+    {
+      "id": "loop:lp_heartbeat1",
+      "source": "loop",
+      "kind": "task",
+      "subtype": "heartbeat",
+      "name": "Watch for urgent email",
+      "summary": "Every 30 minutes",
+      "start": {
+        "kind": "time",
+        "schedule": {
+          "type": "interval",
+          "expression": "30m",
+          "timezone": "America/Chicago"
+        }
+      },
+      "repeats": true,
+      "nextRunAt": null,
+      "dueDate": null,
+      "progress": null,
+      "enabled": true,
+      "status": "on",
+      "lastRun": null,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "stepCount": 1
+    },
+    {
+      "id": "goal:goal_launch001",
+      "source": "goal",
+      "kind": "goal",
+      "subtype": null,
+      "name": "Launch the spring menu",
+      "summary": "Due Jan 15",
+      "start": null,
+      "repeats": false,
+      "nextRunAt": null,
+      "dueDate": "2027-01-15",
+      "progress": 40,
+      "enabled": true,
+      "status": "on",
+      "lastRun": null,
+      "runsOn": null,
+      "brain": null,
+      "stepCount": 0
+    }
+  ],
+  "nextCursor": null
+}

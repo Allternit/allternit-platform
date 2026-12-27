@@ -77,7 +77,7 @@ struct BotSummaryTiles: View {
                     .foregroundColor(Color("TextPrimary"))
                 Group {
                     if let value {
-                        Text(value).foregroundColor(Color("TextTertiary"))
+                        Text(value).foregroundColor(Color.lookTertiary)
                     } else if case .loading = model.phase {
                         RoundedRectangle(cornerRadius: 4).fill(Color("FillNeutral")).frame(width: 64, height: 10)
                     } else {
@@ -138,7 +138,7 @@ struct BotUsagePage: View {
             case .loading:
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Loading usage").font(.subheadline).foregroundColor(Color("TextSecondary"))
+                    Text("Loading usage").font(.subheadline).foregroundColor(Color.lookSecondary)
                 }
             case .failed:
                 FriendlyInlineStateView(
@@ -278,13 +278,13 @@ struct BotRuntimeBrainRow: View {
                 Rectangle().fill(Color("BorderSubtle")).frame(width: 1, height: 14)
                 Text(brainName)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, inCard ? 14 : 0)
             .frame(minHeight: inCard ? 50 : 44)

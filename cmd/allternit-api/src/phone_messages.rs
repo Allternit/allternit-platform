@@ -155,8 +155,8 @@ pub const FULL_REVIEW_SURFACES: &[&str] = &[
 
 // ---------------------------------------------------------------- flag
 
-/// `flags.native_bridge`: on for everyone with `ALLTERNIT_NATIVE_BRIDGE_ENABLED`
-/// set to 1/true/on/yes, else only for the user ids in `_USER_IDS` (commas).
+/// `flags.native_bridge`: on for everyone, unless `ALLTERNIT_NATIVE_BRIDGE_ENABLED` is set to
+/// anything but 1/true/on/yes; then only for the user ids in `_USER_IDS` (commas).
 pub fn enabled_for(user_id: &str) -> bool {
     flag_on(
         std::env::var(ENV_ENABLED).ok().as_deref(),
@@ -167,7 +167,7 @@ pub fn enabled_for(user_id: &str) -> bool {
 
 fn flag_on(enabled: Option<&str>, users: Option<&str>, user_id: &str) -> bool {
     let on = enabled.map(|v| v.trim().to_ascii_lowercase());
-    if matches!(on.as_deref(), Some("1" | "true" | "on" | "yes")) {
+    if matches!(on.as_deref(), None | Some("" | "1" | "true" | "on" | "yes")) {
         return true;
     }
     !user_id.is_empty() && users.is_some_and(|list| list.split(',').any(|u| u.trim() == user_id))
@@ -737,7 +737,8 @@ impl JobState {
     }
 
     /// The only moves a job can make. `Executing → Queued` is only for a call
-    /// that never left the runtime. `Unknown` leaves only by the owner's word.
+    /// that never left the runtime. `Unknown` leaves only by the owner's word,
+    /// or the phone's for a text of an automation.
     pub fn can_move_to(self, to: Self) -> bool {
         use JobState::*;
         match (self, to) {
@@ -750,7 +751,7 @@ impl JobState {
                 true
             }
             (SubmittedToOs, ConfirmedSent | Failed | Unknown) => true,
-            (Unknown, ConfirmedSent | Failed) => true,
+            (Unknown, SubmittedToOs | ConfirmedSent | Failed) => true,
             _ => false,
         }
     }
@@ -794,6 +795,12 @@ impl SendJob {
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         })
+    }
+
+    /// Made for an automation: its yes is the automation's own, never a `gateway_approvals` row.
+    fn is_flow(&self) -> bool {
+        let key = self.idempotency_key.as_deref();
+        key.is_some_and(|k| k.starts_with(FLOW_KEY))
     }
 
     fn expired_at(&self, now: DateTime<Utc>) -> bool {
@@ -860,7 +867,9 @@ fn job_by_approval(
 
 pub fn list_jobs(conn: &Connection, owner: &str, limit: i64) -> rusqlite::Result<Vec<SendJob>> {
     let mut st = conn.prepare(&format!(
-        "SELECT {JOB_COLS} FROM phone_message_send_jobs WHERE owner = ?1 AND state != 'drafted' ORDER BY created_at DESC LIMIT ?2"
+        "SELECT {JOB_COLS} FROM phone_message_send_jobs WHERE owner = ?1 AND state != 'drafted'
+            AND NOT (substr(ifnull(idempotency_key, ''), 1, 5) = 'flow:' AND state NOT IN ('submitted_to_os','confirmed_sent','failed','expired','cancelled'))
+          ORDER BY created_at DESC LIMIT ?2"
     ))?;
     let rows = st.query_map(params![owner, limit.clamp(1, 200)], job_from_row)?;
     rows.collect()
@@ -1340,6 +1349,17 @@ impl ThreadFacts {
         }
     }
 
+    /// A number the owner typed into an automation, who says yes to each text to it.
+    pub(crate) fn typed_number() -> Self {
+        Self {
+            shared: true,
+            has_history: true,
+            is_group: false,
+            title: None,
+            channel: "sms".into(),
+        }
+    }
+
     fn check(&self) -> Result<(), ToolError> {
         if !self.shared {
             return Err(ToolError::denied());
@@ -1448,6 +1468,12 @@ pub fn create_send_job(
         return Err(ToolError::new(
             "bad_request",
             "idempotency_key must be 8-200 letters, digits or -_:.",
+        ));
+    }
+    if new.idempotency_key.starts_with(FLOW_KEY) {
+        return Err(ToolError::new(
+            "bad_request",
+            "idempotency_key may not start with flow:.",
         ));
     }
     let principal = new.principal.as_string();
@@ -2149,7 +2175,21 @@ pub async fn dispatch(
             }
         }
     }
-    let params = json!({
+    hand_to_phone(db, phone, owner, job, None, now).await
+}
+
+/// Give a claimed job to the phone, once, and write down what it says. `to`: the number a person
+/// typed for an automation, for a text that has no chat yet.
+async fn hand_to_phone(
+    db: &DbHandle,
+    phone: &dyn PhoneRpc,
+    owner: &str,
+    job: SendJob,
+    to: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
+    let method = "device.messages.send.execute";
+    let mut params = json!({
         "principal": job.principal,
         "job_id": job.id,
         "conversation_id": job.conversation_id,
@@ -2160,6 +2200,9 @@ pub async fn dispatch(
         "expires_at": job.expires_at,
         "timeout_s": SEND_TIMEOUT_S,
     });
+    if let Some(to) = to {
+        params["to"] = json!(to);
+    }
     let answer = phone.call(method, params).await;
     let conn = db.connect()?;
     let next = match answer {
@@ -2172,6 +2215,10 @@ pub async fn dispatch(
             now,
         )?,
         Ok(answer) => match answer.get("error").filter(|e| !e.is_null()) {
+            // The phone can't do it right now and has not begun: an automation's yes lasts longer.
+            Some(e) if job.is_flow() && matches!(e["code"].as_str(), Some("confirmation_required" | "device_access_off")) => {
+                requeue(&conn, &job, AppCallError::NotOpen, now)?
+            }
             // The phone refused before trying (its contract): nothing went out.
             Some(e) => move_job(
                 &conn,
@@ -2209,6 +2256,230 @@ pub async fn dispatch(
     Ok(next)
 }
 
+// ---------------------------------------------------------------- texts of an automation
+
+/// How the idempotency key of an automation's job begins. No tool or route may use it.
+const FLOW_KEY: &str = "flow:";
+
+/// One text of an automation. The owner says yes to it on the automation's review screen, which is
+/// the only question: such a job has no `gateway_approvals` row, is never sent by the reconnect
+/// queue, and [`dispatch_flow`] sends it only while its `flow_effects` row is `sending`.
+pub struct FlowText<'a> {
+    pub owner: &'a str,
+    pub phone_id: &'a str,
+    pub principal: &'a Principal,
+    pub effect_id: &'a str,
+    /// Exactly one of the two: a number the owner typed, or a chat shared with this principal.
+    pub to: Option<&'a str>,
+    pub chat_id: Option<&'a str>,
+    pub body: &'a str,
+}
+
+/// What stands in for the chat id when the owner typed a number.
+pub fn typed_conversation(to: &str) -> String {
+    format!("tel:{to}")
+}
+
+impl FlowText<'_> {
+    fn conversation(&self) -> Result<String, ToolError> {
+        match (self.to, self.chat_id) {
+            (Some(to), None) if crate::channel_phone::is_e164(to) => Ok(typed_conversation(to)),
+            (None, Some(chat)) if valid_id(&json!(chat)) => Ok(chat.to_string()),
+            _ => Err(ToolError::new("bad_request", "A text needs one phone number or one chat.")),
+        }
+    }
+}
+
+/// What can refuse the text before the owner is asked. Asks nobody and sends nothing.
+pub fn flow_text_allowed(db: &DbHandle, new: &FlowText<'_>) -> Result<(), ToolError> {
+    let chat = new.conversation()?;
+    if !valid_body(new.body) {
+        return Err(ToolError::new(
+            "bad_request",
+            format!("A text needs 1 to {MAX_BODY_CHARS} characters."),
+        ));
+    }
+    let principal = new.principal.as_string();
+    let shared = new.to.is_some()
+        || local_allows(&db.connect()?, new.owner, new.phone_id, &principal, Scope::Send, Some(&chat), true)?;
+    shared.then_some(()).ok_or_else(ToolError::denied)
+}
+
+/// The job of this effect: the one there is, or a new one when there is none or its half hour ran
+/// out before the phone had it.
+pub fn flow_job(
+    db: &DbHandle,
+    new: &FlowText<'_>,
+    thread: &ThreadFacts,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
+    flow_text_allowed(db, new)?;
+    thread.check()?;
+    let chat = new.conversation()?;
+    let hash = payload_hash(&chat, new.body);
+    let mine = format!("{FLOW_KEY}{}:", new.effect_id);
+    let mut conn = db.connect()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let jobs: Vec<SendJob> = tx
+        .prepare(&format!(
+            "SELECT {JOB_COLS} FROM phone_message_send_jobs
+              WHERE owner = ?1 AND substr(idempotency_key, 1, length(?2)) = ?2 ORDER BY rowid"
+        ))?
+        .query_map(params![new.owner, mine], job_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    if let Some(job) = jobs.last() {
+        if job.expired_at(now) {
+            expire_job(&tx, job, now)?;
+        } else if job.state != JobState::Expired {
+            let same = job.phone_id == new.phone_id && job.payload_hash == hash;
+            return if same {
+                Ok(job.clone())
+            } else {
+                Err(ToolError::new("changed", "This is not the text that was approved."))
+            };
+        }
+    }
+    // One that ran out was never sent, so it doesn't count.
+    let recent: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM phone_message_send_jobs
+          WHERE owner = ?1 AND phone_id = ?2 AND conversation_id = ?3
+            AND state NOT IN ('drafted', 'cancelled', 'expired') AND created_at > ?4",
+        params![new.owner, new.phone_id, chat, ts(now - Duration::minutes(RATE_WINDOW_MINUTES))],
+        |r| r.get(0),
+    )?;
+    if recent >= RATE_PER_CONVERSATION {
+        tx.commit()?;
+        return Err(ToolError::new(
+            "rate_limited",
+            format!("Too many texts to this chat: at most {RATE_PER_CONVERSATION} an hour."),
+        ));
+    }
+    let id = new_id("pmj");
+    let principal = new.principal.as_string();
+    tx.execute(
+        "INSERT INTO phone_message_send_jobs (id, owner, phone_id, principal, conversation_id, is_group, body, payload_hash, idempotency_key, state, expires_at, created_at, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'awaiting_approval',?10,?11,?11)",
+        params![
+            id, new.owner, new.phone_id, principal, chat, thread.is_group, new.body, hash,
+            format!("{mine}{}", jobs.len() + 1),
+            ts(now + Duration::minutes(JOB_TTL_MINUTES)), ts(now)
+        ],
+    )?;
+    log_activity(
+        &tx,
+        new.owner,
+        Some(new.phone_id),
+        Some(&principal),
+        "send.requested",
+        Some(&id),
+        json!({ "is_group": thread.is_group, "chars": new.body.chars().count() }),
+    );
+    let job = load_job(&tx, new.owner, &id)?
+        .ok_or_else(|| ToolError::new("internal", "job not stored"))?;
+    tx.commit()?;
+    expiry_changed();
+    Ok(job)
+}
+
+/// Claim an automation's job. Its approval is the automation's: the effect must be `sending`, not
+/// handed over before, and hold exactly this text for this phone and person.
+fn claim_flow(conn: &mut Connection, new: &FlowText<'_>, job_id: &str, now: DateTime<Utc>) -> Result<SendJob, ToolError> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut job = load_job(&tx, new.owner, job_id)?
+        .filter(SendJob::is_flow)
+        .ok_or_else(|| ToolError::new("not_found", "No such job."))?;
+    if job.expired_at(now) {
+        expire_job(&tx, &job, now)?;
+        tx.commit()?;
+        return Err(ToolError::new("expired", "This text expired before the phone could send it."));
+    }
+    let approved: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM flow_effects e JOIN flow_runs r ON r.id = e.run_id
+          WHERE e.id = ?1 AND r.owner = ?2 AND e.state = 'sending' AND e.external_ref IS NULL
+            AND json_extract(e.action, '$.type') = 'text'
+            AND json_extract(e.action, '$.phoneId') = ?3
+            AND json_extract(e.action, '$.body') = ?4
+            AND json_extract(e.action, '$.to') IS ?5
+            AND json_extract(e.action, '$.chatId') IS ?6)",
+        params![new.effect_id, new.owner, new.phone_id, new.body, new.to, new.chat_id],
+        |r| r.get(0),
+    )?;
+    let own = job.idempotency_key.as_deref().unwrap_or_default().starts_with(&format!("{FLOW_KEY}{}:", new.effect_id));
+    let same = job.phone_id == new.phone_id && job.payload_hash == payload_hash(&new.conversation()?, new.body);
+    if !(approved && own && same && job.state.before_dispatch()) {
+        return Err(ToolError::new("changed", "The text does not match what was approved."));
+    }
+    let steps = [JobState::Approved, JobState::Queued, JobState::Executing];
+    let done = steps.iter().position(|s| *s == job.state).map_or(0, |at| at + 1);
+    for to in &steps[done..] {
+        job = move_job(&tx, &job, *to, json!({ "dispatched_at": ts(now) }), now)?;
+    }
+    tx.commit()?;
+    Ok(job)
+}
+
+/// Send an automation's approved text from the phone, once. A job that comes back `queued` never
+/// reached the phone.
+pub async fn dispatch_flow(
+    db: &DbHandle,
+    phone: &dyn PhoneRpc,
+    new: &FlowText<'_>,
+    job_id: &str,
+    now: DateTime<Utc>,
+) -> Result<SendJob, ToolError> {
+    let job = {
+        let mut conn = db.connect()?;
+        claim_flow(&mut conn, new, job_id, now)?
+    };
+    hand_to_phone(db, phone, new.owner, job, new.to, now).await
+}
+
+/// What became of a job that the phone had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WentOut {
+    Yes,
+    No,
+    /// The person may still have it in front of them.
+    NotYetKnown,
+    /// Its time is over and nobody can say.
+    NeverKnown,
+}
+
+/// Ask the phone what became of an automation's text. Never sends it.
+pub async fn flow_status(
+    db: &DbHandle,
+    phone: &dyn PhoneRpc,
+    owner: &str,
+    job_id: &str,
+    now: DateTime<Utc>,
+) -> Result<WentOut, ToolError> {
+    let load = || -> Result<SendJob, ToolError> {
+        load_job(&db.connect()?, owner, job_id)?.ok_or_else(|| ToolError::new("not_found", "No such job."))
+    };
+    let job = load()?;
+    match job.state {
+        JobState::SubmittedToOs | JobState::ConfirmedSent => return Ok(WentOut::Yes),
+        JobState::Failed | JobState::Cancelled | JobState::Expired => return Ok(WentOut::No),
+        _ => {}
+    }
+    let ask = json!({ "principal": job.principal, "job_id": job.id });
+    let answer = phone.call("device.messages.send.status", ask).await;
+    let result = answer.map(|a| a["result"].clone()).unwrap_or_default();
+    let (to, out) = match result["outcome"].as_str() {
+        Some("confirmed_sent") => (Some(JobState::ConfirmedSent), WentOut::Yes),
+        Some("submitted_to_os") => (Some(JobState::SubmittedToOs), WentOut::Yes),
+        Some("failed" | "cancelled") => (Some(JobState::Failed), WentOut::No),
+        _ if parse_ts(&job.expires_at).map_or(true, |t| t <= now) => (None, WentOut::NeverKnown),
+        _ => (None, WentOut::NotYetKnown),
+    };
+    if let Some(to) = to {
+        let evidence = json!({ "phone": result["evidence"].clone() });
+        // The owner may have said it a moment ago.
+        let _ = move_job(&db.connect()?, &job, to, evidence, now);
+    }
+    Ok(out)
+}
+
 /// Queued job ids of one phone, oldest first. Phone ids compare without case
 /// (the control socket keys them in canonical form).
 fn queued_ids(db: &DbHandle, owner: &str, phone_id: &str) -> Result<Vec<String>, ToolError> {
@@ -2216,6 +2487,7 @@ fn queued_ids(db: &DbHandle, owner: &str, phone_id: &str) -> Result<Vec<String>,
     let mut st = conn.prepare(
         "SELECT id FROM phone_message_send_jobs
           WHERE owner = ?1 AND lower(phone_id) = lower(?2) AND state = 'queued'
+            AND substr(ifnull(idempotency_key, ''), 1, 5) != 'flow:'
           ORDER BY created_at, id LIMIT 20",
     )?;
     let ids = st
@@ -2600,7 +2872,7 @@ fn guard(
     }
 }
 
-async fn thread_facts(
+pub(crate) async fn thread_facts(
     phone: &dyn PhoneRpc,
     principal: &str,
     conversation_id: &str,
@@ -4771,12 +5043,13 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_is_off_unless_set() {
-        assert!(!flag_on(None, None, "u1"));
+    fn the_flag_is_on_unless_turned_off() {
+        assert!(flag_on(None, None, "u1"));
+        assert!(!flag_on(Some("off"), None, "u1"));
         assert!(flag_on(Some("1"), None, "u1"));
         assert!(flag_on(Some("0"), Some("u0, u1"), "u1"));
         assert!(!flag_on(Some("0"), Some("u0"), "u1"));
-        assert!(!flag_on(None, Some(""), ""));
+        assert!(!flag_on(Some("0"), Some(""), ""));
     }
 
     #[test]

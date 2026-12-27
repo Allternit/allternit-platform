@@ -23,7 +23,7 @@ struct ServerSkillsSection: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(skill.sourceLine)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                         .padding(.vertical, 10)

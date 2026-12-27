@@ -50,14 +50,15 @@ class AllternitMessagingService : FirebaseMessagingService() {
      * category (buttons), one notification per run, the computer id the deep link needs, and plain-words text when
      * the push has none. Never carries a credential value, only its name and domain.
      */
-    private fun withAciText(data: Map<String, String>): Map<String, String> {
-        val kind = data["kind"] ?: data["type"]
+    private fun withAciText(raw: Map<String, String>): Map<String, String> {
+        val kind = raw["kind"] ?: raw["type"]
         val category = when (kind) {
             "aci_approval" -> PushNotifications.ACI_APPROVAL
             "aci_human" -> PushNotifications.ACI_HUMAN
             "aci_blocked" -> PushNotifications.ACI_BLOCKED
-            else -> return data
+            else -> return raw
         }
+        val data = withInnerAciKeys(raw)
         val out = data.toMutableMap()
         out["category"] = category
         if (out["computerId"].isNullOrBlank()) data["computer_id"]?.let { out["computerId"] = it }
@@ -74,7 +75,7 @@ class AllternitMessagingService : FirebaseMessagingService() {
                 if (batch) out["title"] = "Your bot needs you"
                 ("Your bot needs you") to (data["message"] ?: (if (batch) data["title"] else null) ?: if (name != null && domain != null) "Fill your $name login on $domain?" else "Approve what it wants to do.")
             }
-            PushNotifications.ACI_HUMAN -> "Your bot needs you" to (data["reason"] ?: "It needs you to do a step.")
+            PushNotifications.ACI_HUMAN -> (data["app_name"]?.takeIf { it.isNotBlank() && !data["ask_id"].isNullOrBlank() }?.let { "$it needs you" } ?: "Your bot needs you") to (data["reason"] ?: "It needs you to do a step.")
             else -> (data["domain"]?.let { "$it blocked your bot" } ?: "A site blocked your bot") to "Open Allternit to continue, stop or re-run."
         }
         if (out["title"].isNullOrBlank()) out["title"] = title
@@ -136,6 +137,17 @@ class AllternitMessagingService : FirebaseMessagingService() {
                 else -> "For $minutes minutes"
             }
             out["body"] = listOfNotNull(length, data["reason"]?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { "Allow or decline." }
+        }
+        return out
+    }
+
+    /** cloud-api's FCM message carries the run, computer and ask ids only inside its `data` JSON: lift the missing ones out. */
+    private fun withInnerAciKeys(data: Map<String, String>): Map<String, String> {
+        val inner = runCatching { org.json.JSONObject(data["data"].orEmpty()) }.getOrNull() ?: return data
+        val out = data.toMutableMap()
+        listOf("run_id", "computer_id", "approval_id", "approval_kind", "ask_id", "app_name", "reason").forEach { key ->
+            val value = inner.opt(key) as? String
+            if (out[key].isNullOrBlank() && !value.isNullOrBlank()) out[key] = value
         }
         return out
     }

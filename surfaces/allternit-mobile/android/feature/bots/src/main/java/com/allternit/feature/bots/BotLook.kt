@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -82,11 +83,16 @@ class BotLookModel {
     private var initial: MutableMap<String, JsonElement> = mutableMapOf()
     private var inited = false
 
+    /** The page was opened for a new bot. */
+    val isCreating: Boolean get() = "create" in initial
+
     /** What the page opens on. Set before it shows, and again for Retry. */
-    fun configure(avatar: JsonElement?, accent: String, displayName: String, vendorId: String?) {
+    fun configure(avatar: JsonElement?, accent: String, displayName: String, vendorId: String?, create: Boolean = false, taken: List<String>? = null) {
         initial = mutableMapOf("accent" to JsonPrimitive(accent), "displayName" to JsonPrimitive(displayName))
         avatar?.let { initial["avatar"] = it }
         vendorId?.let { initial["vendorId"] = JsonPrimitive(it) }
+        if (create) initial["create"] = JsonPrimitive(true)
+        taken?.let { initial["taken"] = JsonArray(it.map(::JsonPrimitive)) }
         if (phase == Phase.Ready && !inited) sendInit()
     }
 
@@ -259,7 +265,8 @@ fun BotLookEditor(model: BotLookModel, modifier: Modifier = Modifier) {
                 Text("Loading looks…", color = c.textSecondary, fontSize = 13.sp)
             }
             BotLookModel.Phase.Failed -> Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Couldn’t load the looks. The bot keeps the default Gizzi look until they load.", color = c.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                Text(if (model.isCreating) "Couldn’t load the looks. The bot gets its own character, and you can change it later."
+                    else "Couldn’t load the looks. The bot keeps the default Gizzi look until they load.", color = c.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                 Pill("Try again", "botLookRetry") { model.retry() }
             }
             BotLookModel.Phase.Ready -> Unit

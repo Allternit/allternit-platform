@@ -1,5 +1,6 @@
 {
   "nodes": [
+    {"id": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs", "label": "mail connector bridge", "kind": "module", "path": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs"},
     {"id": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs", "label": "free.rs", "kind": "module", "path": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs"},
     {"id": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx", "label": "FreeKeySetup.tsx", "kind": "module", "path": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx"},
     {"id": "allternit-ai/src/lib/free-keys.ts", "label": "free-keys.ts", "kind": "module", "path": "allternit-ai/src/lib/free-keys.ts"},
@@ -8,6 +9,18 @@
       "label": "Private app capture",
       "kind": "module",
       "path": "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs"
+    },
+    {
+      "id": "allternit-ai/src/views/tasks/MessageTasks.tsx",
+      "label": "Chat task editor and source navigation",
+      "kind": "module",
+      "path": "allternit-ai/src/views/tasks/MessageTasks.tsx"
+    },
+    {
+      "id": "allternit/cmd/allternit-api/src/task_routes/origins.rs",
+      "label": "Personal task message links",
+      "kind": "module",
+      "path": "allternit/cmd/allternit-api/src/task_routes/origins.rs"
     },
     {
       "id": "allternit/cmd/allternit-cloud-api/src/routes/app_workspace.rs",
@@ -942,9 +955,77 @@
       "label": "Freight carrier-owned Python runtime",
       "kind": "package",
       "path": "allternit/services/freight"
+    },
+    {
+      "id": "allternit/surfaces/allternit-desktop/native/dock-spot",
+      "label": "Dock icon reader",
+      "kind": "module",
+      "path": "allternit/surfaces/allternit-desktop/native/dock-spot"
     }
   ],
   "edges": [
+    {
+      "source": "allternit-ai/src/lib/automations",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "HTTP and SSE: tasks, runs, approvals and decisions on /api/v1/automation",
+      "evidence": [
+        "allternit-ai/src/lib/automations/client.ts",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/lib/automations",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+      "kind": "HTTP with no computer connected: account copy, run summaries and queued decisions",
+      "evidence": [
+        "allternit-ai/src/lib/automations/client.ts",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/flow",
+      "target": "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+      "kind": "signed device HTTP: task sync, run and approval reports, queued decisions and their results",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/flow/sync.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations/mod.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-cloud-api/src/routes/platform_v1",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "runtime relay: an API key starts a run and reads it",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations/relay.rs",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/flow",
+      "target": "allternit/cmd/gizzi-code",
+      "kind": "HTTP: bot, code, plan and decision turns",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/flow/driver.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/ios",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "HTTP direct or through the runtime relay: tasks, runs and approvals",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/ios/Core/API/AutomationFlowClient.swift",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-mobile/android",
+      "target": "allternit/cmd/allternit-api/src/flow",
+      "kind": "HTTP direct or through the runtime relay: tasks, runs and approvals",
+      "evidence": [
+        "allternit/surfaces/allternit-mobile/android/feature/automation/src/main/java/com/allternit/feature/automation/FlowClient.kt",
+        "allternit/cmd/allternit-api/src/flow/routes.rs"
+      ]
+    },
     {"source": "allternit-ai/src/lib/free-keys.ts", "target": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs", "kind": "Authenticated GET, POST and PUT /api/v1/inference/free-keys", "evidence": ["allternit/surfaces/docs/operations/free-keys.mdx"]},
     {
       "source": "allternit-ai/src/app-host",
@@ -953,6 +1034,24 @@
       "evidence": [
         "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
         "allternit-ai/src/app-host/AppCaptureReview.tsx"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/views/tasks/MessageTasks.tsx",
+      "target": "allternit/cmd/allternit-api/src/task_routes/origins.rs",
+      "kind": "Authenticated runtime task creation and source lookup",
+      "evidence": [
+        "allternit-ai/src/views/tasks/MessageTasks.tsx",
+        "allternit/cmd/allternit-api/src/task_routes/origins.rs"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+      "target": "allternit/cmd/gizzi-code/src/runtime/session",
+      "kind": "GET /v1/session/{id}/task-anchor/{messageID} verifies a saved message",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts"
       ]
     },
     {
@@ -1151,6 +1250,8 @@
       "target": "allternit/cmd/allternit-api",
       "kind": "operator HTTP (/api)",
       "evidence": [
+        "allternit-ai/src/lib/computers-control.ts",
+        "allternit/cmd/allternit-api/src/computer_ws.rs",
         "allternit-ai/src/lib/fetch-interceptor.ts"
       ]
     },
@@ -2053,7 +2154,7 @@
     {
       "source": "allternit/cmd/allternit-api",
       "target": "allternit/services/model-training",
-      "kind": "engine source pin: the three third-party Studio engines (Axolotl, LLaMA-Factory, torchtune) install from Allternit/studio-engines at commit e520474 (Apache-2.0), pinned by STUDIO_ENGINES_SHA in engines.rs and documented in surfaces/docs/api/studio.mdx; no AGPL/LGPL engine (Unsloth removed 2026-11-15)",
+      "kind": "engine source pin: the three third-party Studio engines (Axolotl, LLaMA-Factory, torchtune) install from Allternit/studio-engines at commit 6f653b5 (Apache-2.0), pinned by STUDIO_ENGINES_SHA in engines.rs and documented in surfaces/docs/api/studio.mdx; no AGPL/LGPL engine (Unsloth removed 2026-11-15)",
       "evidence": [
         "allternit/surfaces/docs/api/studio.mdx",
         "allternit/cmd/allternit-api/src/studio/engines.rs"
@@ -2774,6 +2875,41 @@
         "allternit/services/freight/freight/oauth.py",
         "allternit/surfaces/docs/guides/freight-dat.mdx",
         "allternit/services/freight/deploy/README.md"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-desktop",
+      "target": "allternit/surfaces/allternit-desktop/native/dock-spot",
+      "kind": "sidecar (macOS; JSON lines over stdio, where the Allternit Dock icon is so Gizzi can stand on it)",
+      "evidence": [
+        "allternit/surfaces/allternit-desktop/src/main/dock-spot.ts",
+        "allternit/surfaces/allternit-desktop/native/dock-spot/DockSpot.swift"
+      ]
+    },
+    {
+      "source": "allternit/cmd/gizzi-code",
+      "target": "allternit-ai/src/components/automations",
+      "kind": "opens a task review in the browser for the person to answer, then polls the approvals list",
+      "evidence": [
+        "allternit/cmd/gizzi-code/src/cli/commands/automations.ts",
+        "allternit/cmd/gizzi-code/src/runtime/services/api/automation-review.ts"
+      ]
+    },
+    {
+      "source": "allternit-ai/src/components/automations",
+      "target": "allternit/cmd/allternit-api/src/phone_*",
+      "kind": "HTTP: phone skills for the Replay a recording picker (/api/v1/phones/skills)",
+      "evidence": [
+        "allternit-ai/src/components/automations/workflow/step-data.ts"
+      ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/flow",
+      "target": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
+      "kind": "reads a reply or saved draft before the review and sends only the approved one",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/flow/app_write.rs",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs"
       ]
     }
   ]

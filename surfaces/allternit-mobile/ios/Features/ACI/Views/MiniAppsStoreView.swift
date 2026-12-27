@@ -57,7 +57,7 @@ struct MiniAppsStoreView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Browse connectors, runtimes, and tools")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
 
                 Spacer()
@@ -65,7 +65,7 @@ struct MiniAppsStoreView: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -76,7 +76,7 @@ struct MiniAppsStoreView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 TextField("Search mini apps…", text: $searchText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -84,7 +84,7 @@ struct MiniAppsStoreView: View {
                 if !searchText.isEmpty {
                     Button(action: { searchText = "" }) {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -201,7 +201,7 @@ struct MiniAppsStoreView: View {
 
                     Text(app.publisher ?? app.catalogSource.rawValue.uppercased())
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
 
@@ -216,7 +216,7 @@ struct MiniAppsStoreView: View {
 
             Text(app.description)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
 
@@ -234,7 +234,7 @@ struct MiniAppsStoreView: View {
                     Text(capability)
                         .font(.caption2)
                         .fontWeight(.semibold)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Color("BgSecondary"))
@@ -261,7 +261,7 @@ struct MiniAppsStoreView: View {
                 Button(action: { store.setPinned(!app.isPinned, for: app.id) }) {
                     Image(systemName: app.isPinned ? "pin.fill" : "pin")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(app.isPinned ? theme.accent : Color("TextSecondary"))
+                        .foregroundColor(app.isPinned ? theme.accent : Color.lookSecondary)
                         .frame(width: 36, height: 36)
                         .background(Color("BgPanel"))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSM))
@@ -293,7 +293,7 @@ struct MiniAppsStoreView: View {
                     } else {
                         Image(systemName: "app.window")
                             .font(.system(size: 18))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 .frame(width: 40, height: 40)
@@ -301,7 +301,7 @@ struct MiniAppsStoreView: View {
             } else {
                 Image(systemName: "app.window")
                     .font(.system(size: 18))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(width: 44, height: 44)

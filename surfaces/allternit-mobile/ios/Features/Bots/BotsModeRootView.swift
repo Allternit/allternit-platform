@@ -11,6 +11,8 @@ enum BotRoute: Hashable {
     case project(BotProjectSummary)
     case groups
     case group(String)
+    /// A chat with coding agents (Features/Bots/Rooms).
+    case room(String)
     case computers
     case computer(ComputerRecord)
     case botComputer(String)
@@ -44,8 +46,10 @@ enum BotRoute: Hashable {
     case projectThread(BotThread)
     /// A Factory node (factoryNodePane).
     case projectNode(dagId: String, nodeId: String, title: String)
-    /// The bots' floor (the web's Office view).
+    /// Office: the company's pages, or the 3D floor when `OfficeFloorFlag` is on.
     case office
+    /// One of the company's pages.
+    case company(CompanyPage)
 }
 
 extension BotRoute {
@@ -143,6 +147,7 @@ struct BotsModeRootView: View {
                     if pause.paused { PausedBanner() }
                 }
                 .task { await pause.refresh() }
+                .lookTabPage(today: .clear)
                 .navigationDestination(for: BotRoute.self) { route in
                     BotRouteDestination(route: route)
                 }
@@ -186,6 +191,19 @@ struct BotsModeRootView: View {
                   let project = store.projects.first(where: { $0.title == title }) else { return }
             UserDefaults.standard.removeObject(forKey: "open-bot-project")
             navigator.path = [.project(project)]
+        }
+        // `-open-office-company <page>`: opens that company page (home, team:support, thing:t1; screenshots).
+        .onChange(of: store.bots.count, initial: true) { _, _ in
+            guard let raw = UserDefaults.standard.string(forKey: "open-office-company"), !store.bots.isEmpty,
+                  navigator.path.isEmpty else { return }
+            // `floor`: Office itself, as the Bots menu opens it.
+            guard let route = raw == "floor" ? BotRoute.office : CompanyPage(debugName: raw).map(BotRoute.company) else { return }
+            UserDefaults.standard.removeObject(forKey: "open-office-company")
+            navigator.path = [route]
+            // `-open-office-company setup:making`: the teams being made, answered by the sample only.
+            if raw == "setup:making", SampleWorkspace.isEnabled {
+                Task { await CompanyStore.shared.open(); CompanyStore.shared.build() }
+            }
         }
         // `-open-group-chat <name>`: opens that room once groups load.
         .onChange(of: store.groups.count) { _, _ in
@@ -254,7 +272,7 @@ struct BotsModeRootView: View {
                 action: { auth.isPresentingAuth = true }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color("BgPrimary"))
+            .lookClearPage()
             // The launchpad owns the orb; without it the shell's orb line
             // keeps the mode button on screen.
             .safeAreaInset(edge: .bottom, spacing: 0) { ShellOrbLine() }
@@ -285,7 +303,16 @@ struct BotRouteDestination: View {
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var hub = AgentHubStore.shared
 
+    /// Pages that draw their own look; the rest stay solid.
     var body: some View {
+        switch route {
+        case .chat, .page, .project, .group: destination
+        default: destination.lookSolid()
+        }
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch route {
         case .chat(let botId, let sessionId):
             withBot(botId) { BotChatSessionView(bot: $0, explicitSessionId: sessionId) }
@@ -298,9 +325,13 @@ struct BotRouteDestination: View {
         case .groups:
             GroupsListView()
         case .office:
-            OfficeFloorView()
+            if OfficeFloorFlag.isOn { OfficeFloorView() } else { CompanyOfficeView() }
+        case .company(let page):
+            CompanyPageView(page: page)
         case .group(let id):
             GroupChatView(groupId: id)
+        case .room(let id):
+            RoomView(roomId: id)
         case .computers:
             ComputersListView()
         case .computer(let computer):

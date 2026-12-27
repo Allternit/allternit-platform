@@ -77,7 +77,7 @@ describe("live model parsers", () => {
   })
 
   test("ollama: model names from `ollama list`", () => {
-    expect(parseOllamaModels(OLLAMA_LIST)).toEqual([{ id: "llama3.2:latest", name: "llama3.2:latest", context: 128000, output: 8192 }])
+    expect(parseOllamaModels(OLLAMA_LIST)).toEqual([{ id: "llama3.2:latest", name: "llama3.2:latest", context: 128000, contextAssumed: true, output: 8192 }])
   })
 })
 

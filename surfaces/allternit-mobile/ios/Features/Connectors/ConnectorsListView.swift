@@ -122,7 +122,7 @@ struct ConnectorsListView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField("Search connectors", text: $searchText)
                 .font(.subheadline)
                 .foregroundColor(Color("TextPrimary"))
@@ -132,7 +132,7 @@ struct ConnectorsListView: View {
                 Button(action: { searchText = "" }) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }
@@ -209,12 +209,12 @@ struct ConnectorsListView: View {
                 if let category = connector.category {
                     Text(category)
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 if let description = connector.description {
                     Text(description)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(2)
                 }
             }
@@ -267,7 +267,7 @@ struct ConnectorsListView: View {
         } else {
             Text("Unavailable")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 12)
         }
     }

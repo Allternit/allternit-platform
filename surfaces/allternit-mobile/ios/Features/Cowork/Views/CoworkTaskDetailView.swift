@@ -66,7 +66,7 @@ struct CoworkTaskDetailView: View {
         if let description = liveTask.description, !description.isEmpty {
             Text(description)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -108,7 +108,7 @@ struct CoworkTaskDetailView: View {
                 if let assigneeName = liveTask.assigneeName {
                     Text(assigneeName)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Spacer()
             }
@@ -135,11 +135,11 @@ struct CoworkTaskDetailView: View {
             Spacer()
             Text(value)
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(.horizontal, 14)
         .frame(height: 48)

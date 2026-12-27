@@ -287,7 +287,7 @@ fn grade(reply: &str, case: &EvalCase) -> bool {
 /// Runs one eval case against `agent_id` in a throwaway Gizzi session
 /// (created, used, deleted — evaluation runs shouldn't clutter the user's
 /// session list) and returns the agent's reply text.
-async fn run_eval_case(agent_id: &str, input: &str) -> Result<String, String> {
+async fn run_eval_case(db: &crate::db::DbHandle, agent_id: &str, input: &str) -> Result<String, String> {
     let client = crate::agent_session_routes::gizzi_client(&HeaderMap::new());
     let gizzi_base = crate::config::AppConfig::load()
         .terminal_server_url()
@@ -318,6 +318,7 @@ async fn run_eval_case(agent_id: &str, input: &str) -> Result<String, String> {
         .to_string();
 
     let message_result = async {
+        crate::seat_caps::hold_turn(db, &session_id, &session_id, Some(agent_id)).await?;
         let msg_path = format!(
             "{gizzi_base}/v1/session/{}/message",
             urlencoding::encode(&session_id)
@@ -445,7 +446,7 @@ async fn run_evaluation(
     let mut failed = 0i64;
 
     for case in cases.iter().take(MAX_EVAL_CASES) {
-        match run_eval_case(&target, &case.input).await {
+        match run_eval_case(&state.db, &target, &case.input).await {
             Ok(reply) => {
                 let ok = grade(&reply, case);
                 if ok {

@@ -41,7 +41,7 @@ function rows(bank: string, n: number, o: { share?: number; hi?: number; hiAcc?:
       question: { question_id: "q.retry", instructions: "retry or stop" }, candidates: options.map((x) => ({ candidate_id: x, label: null })), options,
       readout: { probs, method: "fixture" }, label: options[label], label_index: label, scope: scopeFor(bank),
       ...(incumbent ? { incumbent } : {}),
-      provenance: { decision_log: "x", outcome_source: "verifier:test", outcome_ts: "x", state_sha256: "x", subject_ref: null },
+      provenance: { decision_log: "x", outcome_source: "verifier:test", outcome_ts: "x", state_sha256: `${bank}-${o.t0 ?? 0}-${i}`, subject_ref: null },
     } as DatasetRow;
   });
 }
@@ -127,6 +127,39 @@ describe("Q26 gate", () => {
     expect(rep.bindings[0].noninferiority!.checked).toBe(true);
     expect(rep.bindings[0].noninferiority!.n).toBeLessThan(rep.bindings[0].cert!.auto_n);
     expect(rep.bindings[0].failures.join()).not.toContain("incumbent answers missing");
+  });
+  test("a constant answer never passes, however common it is", () => {
+    // The judge.first_pass.tool case: 10 unsafe calls in 2,937, all answered "safe".
+    const constant = (n: number, rare: number, t0: number) => rows("bank.retry", n, { t0, incAcc: null }).map((r, i) => {
+      const li = i < rare ? 1 : 0;
+      return { ...r, readout: { ...r.readout, probs: [0.97, 0.03] }, label: r.options[li], label_index: li };
+    });
+    const policy = { "bank.retry": { incumbent: "none" as const } };
+    const few = runQ26(constant(1959, 5, 0), constant(2937, 10, 10_000), { policy }).bindings[0];
+    expect(few.passed).toBe(false);
+    expect(few.failures.join()).toContain("not better than always answering retry");
+    expect(few.failures.join()).toContain("class stop has 10 certification rows");
+    const more = runQ26(constant(1959, 40, 0), constant(2937, 60, 10_000), { policy }).bindings[0];
+    expect(more.failures.join()).toContain("class stop caught 0/60");
+  });
+  test("a repeated state is one row, and a tuned state cannot certify", () => {
+    const { tune, cert } = split("bank.retry");
+    const same = (rs: DatasetRow[], sha: string) => rs.map((r) => ({ ...r, provenance: { ...r.provenance, state_sha256: sha } }));
+    const rep = runQ26(same(tune, "a"), same(cert, "b"));
+    expect(rep.bindings[0]).toMatchObject({ n_tune: 1, n_cert: 1, passed: false });
+    const leaked = cert.map((r, i) => ({ ...r, provenance: { ...r.provenance, state_sha256: tune[i % tune.length].provenance.state_sha256 } }));
+    expect(runQ26(tune, leaked).bindings[0].n_cert).toBe(0);
+  });
+  test("τ search: few rows near 0.99 do not end the walk", () => {
+    const right = Array.from({ length: 1000 }, (_, i) => ({ probs: [0.5 + (0.4999 * i) / 999, 0.5 - (0.4999 * i) / 999], label: 0 }));
+    expect(chooseTau(right, 0.05)).toBe(0.5);
+    expect(chooseTau(right.slice(0, 20), 0.05)).toBeNull();
+  });
+  test("a manifest certified under the older rules no longer passes", () => {
+    const { tune, cert } = split("bank.retry");
+    const old = JSON.parse(JSON.stringify(runQ26(tune, cert).bindings[0].manifest!));
+    delete old.extensions["x-q26"].rules;
+    expect(evaluateQ26Manifest(old).failures.join()).toContain("certified under gate rules 1");
   });
   test("coverage below 30% fails", () => {
     const { tune, cert } = split("bank.retry", { share: 0.2, hiAcc: 1.0 });

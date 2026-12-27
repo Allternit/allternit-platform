@@ -46,6 +46,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from session_manager import session_manager
+from settle import Settle, enabled as settle_enabled
 
 router = APIRouter()
 
@@ -53,6 +54,12 @@ REF_RE = re.compile(r"^ref_\d+$")
 LOG_LIMIT = 300
 TEXT_LIMIT = 50_000
 METADATA_HOSTS = {"metadata.google.internal", "metadata", "instance-data", "instance-data.ec2.internal"}
+# Members that can change the page, and members that read it (see settle.py).
+# javascript_exec does both. "explain" is not handled by this module.
+ACTING = {"navigate", "left_click", "right_click", "middle_click", "double_click", "triple_click",
+          "left_click_drag", "left_mouse_down", "left_mouse_up", "scroll", "scroll_to", "type", "key",
+          "hold_key", "form_input", "file_upload", "javascript_exec"}
+READING = {"screenshot", "zoom", "read_page", "find", "get_page_text", "javascript_exec"}
 
 
 class ToolError(Exception):
@@ -135,6 +142,7 @@ class SessionTabs:
         self.ids: dict[int, str] = {}
         self.console: dict[str, deque] = {}
         self.network: dict[str, deque] = {}
+        self.settle: dict[str, Settle] = {}
         self.guarded = False
         self.blocked: deque = deque(maxlen=20)
 
@@ -174,6 +182,9 @@ class SessionTabs:
         page.on("pageerror", on_error)
         page.on("response", on_response)
         page.on("requestfailed", on_failed)
+        if settle_enabled():
+            self.settle[tid] = Settle()
+            self.settle[tid].listen(page)
 
     def live(self) -> list[tuple[str, Any]]:
         out = []
@@ -182,6 +193,7 @@ class SessionTabs:
                 out.append((self.tab_id(page), page))
         for tid in [t for t, p in self.pages.items() if p.is_closed()]:
             self.pages.pop(tid, None)
+            self.settle.pop(tid, None)
         return out
 
 
@@ -459,6 +471,19 @@ async def run_member(info: Any, tabs: SessionTabs, member: str, inp: dict[str, A
         return {"text": f"Closed {inp['tab_id']}."}
 
     page = page_for(info, tabs, inp.get("tab_id"))
+    settle = tabs.settle.get(tabs.tab_id(page))
+    if settle and member in READING:
+        await settle.wait(page.is_closed)
+    if not settle or member not in ACTING:
+        return await page_member(page, tabs, member, inp, public_only)
+    settle.begin()
+    try:
+        return await page_member(page, tabs, member, inp, public_only)
+    finally:
+        settle.end()
+
+
+async def page_member(page: Any, tabs: SessionTabs, member: str, inp: dict[str, Any], public_only: bool) -> dict[str, Any]:
     target = inp.get("target")
     mods = modifiers_of(inp.get("modifiers"))
 

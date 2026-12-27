@@ -81,7 +81,7 @@ struct TeachTimeline: View {
         if events.isEmpty {
             Text("No actions recorded, only network traffic.")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         } else {
             ScrollView {
                 TeachChipFlow(spacing: 6) {
@@ -100,21 +100,21 @@ struct TeachTimeline: View {
         return HStack(spacing: 5) {
             Image(systemName: event.icon)
                 .font(.system(size: 10))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             Text(event.label)
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .strikethrough(isStruck)
                 .lineLimit(1)
                 .frame(maxWidth: 160, alignment: .leading)
             Text(event.time)
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             if let onToggleStrike, event.kind != "snapshot" {
                 Button { onToggleStrike(event.id) } label: {
                     Image(systemName: isStruck ? "arrow.uturn.backward" : "xmark")
                         .font(.system(size: 10))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
@@ -180,20 +180,20 @@ struct TeachRunSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Run needs the Desktop app; use Replay. Here the agent replays “\(skill.title)” instead and asks before anything that submits, pays, sends or deletes.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if !steps.isEmpty {
                         VStack(alignment: .leading, spacing: 0) {
                             Text("Recorded steps (used by Run)")
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                             ForEach(steps) { step in
                                 HStack(alignment: .top, spacing: 8) {
                                     Image(systemName: "circle")
                                         .font(.system(size: 13))
-                                        .foregroundColor(Color("TextTertiary"))
+                                        .foregroundColor(Color.lookTertiary)
                                         .padding(.top, 1)
                                     Text(step.label)
                                         .font(.system(size: 12))
@@ -256,7 +256,7 @@ struct TeachSkillFileSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("The SKILL.md that will be written for this skill. Allternit Desktop saves it to ~/\(TeachSkillFile.relPath(skill.title)), where agents on that computer use it as a skill. This device can’t write skill files: copy or share the SKILL.md instead.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(markdown)
                         .font(.system(size: 12, design: .monospaced))
@@ -317,12 +317,12 @@ struct TeachProfileSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Set things like your ERP address or reports folder once. A skill uses them as {{profile.key}}, so it doesn’t need an input for them each run.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if loading {
                         Text("Loading…")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     } else if profile.rows.isEmpty {
                         FriendlyInlineStateView(title: "Nothing here yet. Add the first value.", art: .sheets)
                     }
@@ -384,7 +384,7 @@ struct TeachProfileSheet: View {
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
                     }
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 }
                 .accessibilityLabel("Type")
                 Button {
@@ -392,7 +392,7 @@ struct TeachProfileSheet: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
@@ -410,7 +410,7 @@ struct TeachProfileSheet: View {
             if let problem = problems[index] {
                 Text(problem).font(.system(size: 12)).foregroundColor(Theme.statusError)
             } else if !key.isEmpty {
-                Text("Use as {{profile.\(key)}}").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                Text("Use as {{profile.\(key)}}").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             }
         }
         .padding(10)

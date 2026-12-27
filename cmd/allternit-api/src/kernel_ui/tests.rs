@@ -117,6 +117,13 @@ async fn routing_policy_scopes_backends_and_s1_change_resets_to_shadow() {
     let (_, list, _) = call(&t, "GET", "/v1/kernel/decision-types?scope=org:acme", &u, None).await;
     let gate = list.as_array().unwrap().iter().find(|d| d["id"] == "GATE").unwrap();
     assert_eq!((gate["status"].as_str(), gate["calibration"]["qualified"].clone()), (Some("shadow"), json!(true)));
+    // The ledger's own backend id matches too; a Q26 certificate from the older rules does not count.
+    let q26 = |rules: Value| json!([{ "primitive_id": "GATE", "gate": { "passed": true }, "scope": { "backend_id": "backend.laya" }, "extensions": { "x-gate": "Q26", "x-q26": rules } }]).to_string();
+    for (rules, want) in [(json!({}), false), (json!({ "rules": 2 }), true)] {
+        std::fs::write(&mp, q26(rules)).unwrap();
+        let (_, list, _) = call(&t, "GET", "/v1/kernel/decision-types?scope=org:acme", &u, None).await;
+        assert_eq!(list.as_array().unwrap().iter().find(|d| d["id"] == "GATE").unwrap()["calibration"]["qualified"], json!(want));
+    }
     // reset of s1_backend via DELETE also reports a reset
     let (_, v, _) = call(&t, "DELETE", "/v1/kernel/routing-policy/field?scope=org:acme&path=s1_backend", &u, None).await;
     assert_eq!(v["s1_backend"], "off");
@@ -138,13 +145,23 @@ async fn decision_types_builtin_calibration_and_custom() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("decisions")).unwrap();
     std::fs::create_dir_all(dir.path().join("outcomes")).unwrap();
-    std::fs::write(dir.path().join("decisions/d.jsonl"), "{\"decision_id\":\"a\",\"primitive_id\":\"ROUTE\"}\n{\"decision_id\":\"b\",\"primitive_id\":\"ROUTE\"}\n").unwrap();
-    std::fs::write(dir.path().join("outcomes/d.jsonl"), "{\"decision_id\":\"a\",\"truth\":\"x\",\"source\":\"verifier\"}\n").unwrap();
+    // Turn routing records under its own id: a repeated state counts once, another backend not at all.
+    let d = |id: &str, prim: &str, state: &str, backend: &str, p: f64| json!({ "decision_id": id, "ts": format!("2026-12-01T00:00:0{}Z", id.len()), "primitive_id": prim, "operation": "CHOICE",
+        "options": ["x", "y"], "probs": [p, 1.0 - p], "state_sha256": state, "scope": { "backend_id": backend } }).to_string();
+    let decisions = [d("a", "ROUTE", "s1", "backend.laya", 0.9), d("b", "ROUTE", "s2", "backend.laya", 0.9),
+        d("c", "bank.route.v0", "s1", "backend.laya", 0.9), d("cc", "bank.route.v0", "s1", "backend.laya", 0.9),
+        d("e", "bank.route.v0", "s2", "backend.laya", 0.1), d("f", "bank.route.v0", "s3", "backend.local_logit", 0.9)];
+    std::fs::write(dir.path().join("decisions/d.jsonl"), decisions.join("\n")).unwrap();
+    let outcomes: Vec<String> = ["a", "c", "cc", "e", "f"].iter().map(|i| json!({ "decision_id": i, "truth": "x", "source": "verifier" }).to_string()).collect();
+    std::fs::write(dir.path().join("outcomes/d.jsonl"), outcomes.join("\n")).unwrap();
     std::env::set_var("ALLTERNIT_S1_SHADOW_DIR", dir.path());
     let (s, list, _) = call(&t, "GET", "/v1/kernel/decision-types", &u, None).await;
     assert_eq!(s, 200);
     let route = list.as_array().unwrap().iter().find(|d| d["id"] == "ROUTE").unwrap();
-    assert_eq!((route["calibration"]["rows"].as_u64(), route["calibration"]["needed"].as_u64(), route["status"].as_str()), (Some(1), Some(300), Some("shadow")));
+    assert_eq!((route["calibration"]["rows"].as_u64(), route["calibration"]["needed"].as_u64(), route["status"].as_str()), (Some(1), Some(800), Some("shadow")));
+    let bank = list.as_array().unwrap().iter().find(|d| d["id"] == "bank.route.v0").unwrap();
+    assert_eq!((bank["category"].as_str(), bank["status"].as_str()), (Some("recorded"), Some("shadow")));
+    assert_eq!(bank["calibration"], json!({ "rows": 2, "needed": 800, "qualified": false, "backend": "backend.laya", "accuracy": 0.5, "most_common": 1.0 }));
     std::env::remove_var("ALLTERNIT_S1_SHADOW_DIR");
     // live refused without a qualifying manifest
     assert_eq!(call(&t, "PUT", "/v1/kernel/decision-types/ROUTE/status", &u, Some(json!({ "status": "live" }))).await.0, 409);

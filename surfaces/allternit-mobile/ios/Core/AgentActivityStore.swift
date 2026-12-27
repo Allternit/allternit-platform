@@ -81,10 +81,15 @@ final class AgentActivityStore: ObservableObject {
         try await client.send(threadId: threadId, body: body)
     }
 
+    /// The full review of the email a thread holds; nil = no longer waiting.
+    func heldReview(itemId: String) async throws -> HeldSendReview? {
+        try await client.heldReview(itemId: itemId)
+    }
+
     /// Decides a pending review, then resyncs the ledger-derived heuristic so
     /// the review tag/card clears once the new `decide` event is visible.
-    func decide(threadId: String, approve: Bool) async throws {
-        try await client.decide(threadId: threadId, approve: approve)
+    func decide(threadId: String, approve: Bool, reviewedHash: String? = nil) async throws {
+        try await client.decide(threadId: threadId, approve: approve, reviewedHash: reviewedHash)
         await refresh()
     }
 

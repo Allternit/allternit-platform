@@ -78,7 +78,7 @@ private enum class TemplateTab(val label: String, val category: TemplateCategory
 /**
  * "Make an app" page (Desktop mockup panel G; web `MakeAnApp.tsx`): the A:// icon assembles into an app window, the prompt types
  * sample ideas in a loop, Build shimmers and then calls [onBuild] with the idea (the existing App-mode path), and
- * "Start from a template" shows the 12 templates in All · Everyday · Learning · Business · Fun tabs, 2 columns.
+ * "Start from a template" shows the templates in All · Everyday · Learning · Business · Fun tabs, 2 columns.
  * A template card fills the prompt with its starter prompt.
  */
 @Composable
@@ -310,6 +310,39 @@ private fun DrawScope.drawTemplate(kind: TemplatePreviewKind, t: Float, ink: Col
         TemplatePreviewKind.Story -> {
             drawCircle(ink, 3.dp.toPx(), Offset(w * 0.2f, h * 0.5f))
             for (i in 0..2) { val y = h * (0.22f + i * 0.28f); drawLine(soft, Offset(w * 0.2f, h * 0.5f), Offset(w * 0.8f, y), 1.5.dp.toPx()); drawCircle(if ((t * 3).toInt() == i) ink else soft, 3.dp.toPx(), Offset(w * 0.8f, y)) }
+        }
+        TemplatePreviewKind.Booking -> {
+            val day = 8 + (t * 4).toInt().coerceAtMost(3)
+            for (i in 0..13) bar(w * (0.1f + (i % 7) * 0.116f), h * (0.16f + (i / 7) * 0.22f), w * 0.095f, h * 0.17f, if (i == day) ink else soft)
+            for (i in 0..2) bar(w * (0.1f + i * 0.28f), h * 0.7f, w * 0.24f, h * 0.14f, if (i == day % 3) ink else soft)
+        }
+        TemplatePreviewKind.Menu -> {
+            for (i in 0..2) {
+                val x = w * (0.1f + i * 0.28f)
+                drawRoundRect(card, Offset(x, h * 0.12f), Size(w * 0.24f, h * 0.46f), CornerRadius(4.dp.toPx()))
+                drawCircle(if ((t * 3).toInt() == i) ink else soft, h * 0.09f, Offset(x + w * 0.12f, h * 0.27f))
+                bar(x + w * 0.05f, h * 0.45f, w * 0.14f, h * 0.06f, soft)
+            }
+            bar(w * 0.1f, h * 0.72f, w * 0.8f, h * 0.16f, ink)
+        }
+        TemplatePreviewKind.Board -> {
+            val at = (t * 3).toInt().coerceAtMost(2) // the card that moves from To do to Done
+            for (i in 0..2) {
+                val x = w * (0.1f + i * 0.28f)
+                bar(x, h * 0.14f, w * 0.14f, h * 0.07f, ink)
+                bar(x, h * 0.3f, w * 0.24f, h * 0.2f, card)
+                if (i == at) bar(x, h * 0.56f, w * 0.24f, h * 0.2f, ink)
+            }
+        }
+        TemplatePreviewKind.Map -> {
+            for (i in 0..2) bar(w * 0.08f, h * (0.24f + i * 0.2f), w * (0.24f - i * 0.03f), h * 0.08f, soft)
+            val road = 1.5.dp.toPx()
+            drawLine(soft, Offset(w * 0.42f, h * 0.7f), Offset(w * 0.94f, h * 0.3f), road)
+            drawLine(soft, Offset(w * 0.58f, h * 0.1f), Offset(w * 0.64f, h * 0.9f), road)
+            listOf(0.5f to 0.35f, 0.74f to 0.68f, 0.86f to 0.2f).forEachIndexed { i, (x, y) ->
+                val on = (t * 3).toInt() == i
+                drawCircle(if (on) ink else soft, (if (on) 4.5f else 3.5f).dp.toPx(), Offset(w * x, h * y))
+            }
         }
         TemplatePreviewKind.Art -> for (i in 0..13) {
             val a = (i / 14f + t) * 2f * Math.PI.toFloat()

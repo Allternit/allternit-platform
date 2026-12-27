@@ -485,9 +485,8 @@ mod tests {
         assert_eq!(payload["session_id"], "ses_a", "the cloud ties it to the turn's response");
         assert_eq!(payload["summary"], "Text +14155550123: Your cleaning is at 3pm.", "the console shows what will be sent");
 
-        // The developer approves through the runtime's real path.
-        let tx = crate::gateway_runner::transport(&state);
-        crate::gateway_runner::respond_approval(&db, tx.as_ref(), OWNER, &aid, "approve", ("user", "dev"), &crate::authority::adapters::Gate::Person).await.unwrap();
+        // The developer approves through the runtime's real path (`platform_twin::decide_h`).
+        crate::gateway_runner::respond_platform_approval(&state, OWNER, &aid, "approve", ("user", "dev"), &crate::authority::adapters::delegated("test")).await.unwrap();
         let out = phone_tool(&db, &cloud, OWNER, "phone_text", args("Something else entirely"), Some(&meta("ses_a"))).await.unwrap();
         assert_eq!(out["message_id"], "msg_1", "{out}");
         let calls = cloud.calls.lock().unwrap().clone();

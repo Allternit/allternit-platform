@@ -518,7 +518,7 @@ enum SampleWorkspace {
         [[
             "id": runtimeId, "name": "Harbor Bakery Mac", "runtimeType": "desktop",
             "hostname": "harbor-bakery-mac", "platform": "darwin", "status": "online",
-            "lastSeenAt": ago(0, now: now), "preferred": true,
+            "lastSeenAt": ago(0, now: now), "createdAt": ago(60 * 24 * 9, now: now), "preferred": true,
             "relayConnections": [["client": "desktop", "capabilities": ["http"]]],
         ]]
     }

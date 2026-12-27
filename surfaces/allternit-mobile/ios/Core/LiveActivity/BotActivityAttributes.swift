@@ -71,8 +71,16 @@ struct BotActivityAttributes: ActivityAttributes {
         /// True while the activity shows a Live run.
         var isLiveRun: Bool { liveRunId?.isEmpty == false && liveState?.isEmpty == false }
 
-        /// Island words: "3 working", "Listening", "Needs you", "Done".
+        /// An app needs the person while the run's state stays `working`: the
+        /// server's "<App> needs you". `needs_you` asks keep their own layout.
+        var appNeedsTitle: String? {
+            guard (needsYouCount ?? 0) > 0, liveState != "needs_you" else { return nil }
+            return needsYouTitle.flatMap { $0.isEmpty ? nil : $0 } ?? "Needs you"
+        }
+
+        /// Island words: "<App> needs you", "3 working", "Listening", "Needs you", "Done".
         var liveLabel: String {
+            if let appNeedsTitle { return appNeedsTitle }
             switch liveState ?? "" {
             case "listening": return "Listening"
             case "needs_you": return "Needs you"
@@ -88,6 +96,7 @@ struct BotActivityAttributes: ActivityAttributes {
 
         /// Compact trailing text: the count while working, else the state word.
         var liveCompact: String {
+            if appNeedsTitle != nil { return "\(needsYouCount ?? 1)" }
             switch liveState ?? "" {
             case "working", "away": return "\(max(actorCount ?? 1, 1))"
             case "needs_you": return "\(max(needsYouCount ?? 1, 1))"

@@ -11,6 +11,8 @@
 //! - The caller's `Authorization` (or Desktop's access-token + user-id pair) goes through, plus `x-allternit-user` (the
 //!   signed-in user) and `x-allternit-api-base` (this process), so the
 //!   engine's hosted / vendor / channel sends call back here as that user.
+//! - Starting a run (`POST /api/factory/runs`) also carries `x-allternit-ordered-by`: who gave the
+//!   order, from the caller's credential (`order_source`). One the caller sent is dropped.
 //! - Engine down → `502 {error:{code:'transport'}}`; engine slow → `504`.
 //!   Never a silent fallback.
 //! - `/api/factory/agents/:id/stream` (the pane mirror SSE) is passed
@@ -37,6 +39,7 @@ use futures::StreamExt;
 use serde_json::json;
 
 use crate::auth::AuthUser;
+use crate::order_source::{self, OrderedBy};
 use crate::AppState;
 
 /// Default engine address (API.md §1).
@@ -118,9 +121,18 @@ fn forward_headers(incoming: &HeaderMap, user: &AuthUser) -> reqwest::header::He
     out
 }
 
+/// Name the order on a run going to the engine.
+fn set_order(out: &mut reqwest::header::HeaderMap, order: &OrderedBy) {
+    let value = serde_json::to_vec(order).ok().and_then(|v| reqwest::header::HeaderValue::from_bytes(&v).ok());
+    if let Some(v) = value {
+        out.insert(order_source::ORDER_HEADER, v);
+    }
+}
+
 async fn proxy(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     Path(rest): Path<String>,
     RawQuery(query): RawQuery,
     req: Request,
@@ -150,7 +162,14 @@ async fn proxy(
     // arrives instead of buffered.
     let streaming = method == Method::GET && is_stream_path(&rest);
     let timeout = (!streaming).then(|| Duration::from_secs(60));
-    let mut rb = client(timeout).request(rmethod, &url).headers(forward_headers(&headers, &user));
+    let mut forwarded = forward_headers(&headers, &user);
+    // The engine stores this with the job. It is worked out here from the
+    // credential; one the caller sent was already dropped by `forward_headers`.
+    if method == Method::POST && rest.trim_matches('/') == "runs" {
+        let order = order_source::from_request(&state, &headers, &user, credential.as_ref().map(|c| &c.0), None).await;
+        set_order(&mut forwarded, &order);
+    }
+    let mut rb = client(timeout).request(rmethod, &url).headers(forwarded);
     if method != Method::GET && method != Method::HEAD {
         rb = rb.body(body);
     }
@@ -316,6 +335,22 @@ fn tokio_stream_from<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_gets_the_servers_order_and_never_the_callers() {
+        let user = AuthUser { user_id: "user-a".into(), email: None, name: None, avatar_url: None, tenant_id: None, organization_id: None, organization_role: None, organization_slug: None };
+        let mut incoming = HeaderMap::new();
+        incoming.insert("authorization", "Bearer x".parse().unwrap());
+        incoming.insert(order_source::ORDER_HEADER, r#"{"kind":"person","id":"user-a"}"#.parse().unwrap());
+        let mut out = forward_headers(&incoming, &user);
+        assert!(out.contains_key("authorization"));
+        assert!(!out.contains_key(order_source::ORDER_HEADER), "a caller can't name who ordered a run");
+
+        let order = OrderedBy { kind: order_source::OrderKind::Bot, id: Some("bot-1".into()), name: Some("Zoë 🦊".into()), via: None };
+        set_order(&mut out, &order);
+        let read: OrderedBy = serde_json::from_slice(out[order_source::ORDER_HEADER].as_bytes()).unwrap();
+        assert_eq!(read, order, "a name outside ASCII arrives whole");
+    }
 
     #[test]
     fn frames_split_and_keep_the_partial_tail() {

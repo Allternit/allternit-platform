@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,7 +71,8 @@ val MatrixSand = Color(0xFFD4B08C)
 fun PixelWordmark(
     height: Dp = 16.dp,
     suffix: String = "",
-    ink: Color = AllternitTheme.colors.textPrimary,
+    /** null: the text colour, dressed by the Look's logo choice. A colour of the caller's own is drawn as given. */
+    ink: Color? = null,
     modifier: Modifier = Modifier,
     /** Draw only [suffix]: no A:// mark, no TERNIT (Bots and ACI; Eoj 2026-11-24). */
     wordOnly: Boolean = false,
@@ -82,23 +84,48 @@ fun PixelWordmark(
     // Letters in the spelled word: "A://TERNIT" is 10, a bare suffix is its own length.
     val spell = spellProgress(label, if (bare) suffix.length else 10 + suffix.length)
     val reveal = spell * cols
-    Canvas(modifier.size(width, height).semantics { contentDescription = label }) {
+    val paint = markPaint(ink)
+    Canvas(modifier.size(width, height).graphicsLayer { alpha = paint.alpha }.semantics { contentDescription = label }) {
         // Fit both ways: when the row is narrower than the wordmark (drawer header with two
         // buttons), scale down instead of drawing past the box into the buttons (Moto/emulator run).
         val scale = minOf(size.height / (PixelGlyphs.ROWS * PixelGlyphs.CELL), size.width / (cols * PixelGlyphs.CELL))
-        if (!bare) PixelGlyphs.markCells.filter { it.first < reveal }.forEach { pixel(it, scale, ink) }
-        letters.filter { it.first < reveal }.forEach { pixel(it, scale, ink) }
-        if (!bare && PixelGlyphs.coreCell.first < reveal) pixel(PixelGlyphs.coreCell, scale, PixelCoral)
+        if (!bare) PixelGlyphs.markCells.filter { it.first < reveal }.forEach { pixel(it, scale, paint.ink) }
+        letters.filter { it.first < reveal }.forEach { pixel(it, scale, paint.ink) }
+        if (!bare && PixelGlyphs.coreCell.first < reveal) pixel(PixelGlyphs.coreCell, scale, paint.core)
     }
+}
+
+private class MarkPaint(val ink: Color, val core: Color, val alpha: Float)
+
+/**
+ * The colours of the A:// mark (web useLookLogo). Off, the Look hands over Original at full strength,
+ * so the mark is as always. A logo in one colour takes the coral core with it.
+ */
+@Composable
+private fun markPaint(ink: Color?): MarkPaint {
+    if (ink != null) return MarkPaint(ink, PixelCoral, 1f)
+    val text = AllternitTheme.colors.textPrimary
+    val logo = LocalLookChrome.current.logo
+    val style = when (logo.style) {
+        LookLogoStyle.Original -> null
+        LookLogoStyle.Ink, LookLogoStyle.Ghost -> text
+        LookLogoStyle.Golden -> Color(0xFFE8B84A)
+        LookLogoStyle.Terminal -> Color(0xFF3DDC84)
+        LookLogoStyle.Coral -> PixelCoral
+    }
+    val own = logo.color ?: style
+    val alpha = (if (logo.style == LookLogoStyle.Ghost) 0.42f else 1f) * logo.opacity
+    return MarkPaint(own ?: text, own ?: PixelCoral, alpha.coerceIn(0f, 1f))
 }
 
 /** The condensed A:// mark (iOS AProtocolMark): the wordmark's A:// with its coral core, 3:1. */
 @Composable
-fun AProtocolMark(height: Dp = 14.dp, ink: Color = AllternitTheme.colors.textPrimary, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(height * 3, height).semantics { contentDescription = "A://" }) {
+fun AProtocolMark(height: Dp = 14.dp, ink: Color? = null, modifier: Modifier = Modifier) {
+    val paint = markPaint(ink)
+    Canvas(modifier.size(height * 3, height).graphicsLayer { alpha = paint.alpha }.semantics { contentDescription = "A://" }) {
         val scale = size.height / (PixelGlyphs.ROWS * PixelGlyphs.CELL)
-        PixelGlyphs.markCells.forEach { pixel(it, scale, ink) }
-        pixel(PixelGlyphs.coreCell, scale, PixelCoral)
+        PixelGlyphs.markCells.forEach { pixel(it, scale, paint.ink) }
+        pixel(PixelGlyphs.coreCell, scale, paint.core)
     }
 }
 

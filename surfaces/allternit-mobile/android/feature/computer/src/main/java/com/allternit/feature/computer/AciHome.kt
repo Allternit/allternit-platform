@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.PixelWordmark
-import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.str
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -64,9 +63,9 @@ import kotlinx.coroutines.launch
  * ACI home (Shell IA 12-04, step A5; DECISIONS "ACI = More", "ACI home cards = live view previews"; web
  * src/views/aci/AciHomeView.tsx on feat/shell-ia-w5). The default screen of ACI:
  * D2-10a (PLAN-D2 decisions 10/12, same as iOS ACIHomeView on #3774/#3776):
- *   header   ☰ · dot-word ACI · capsule [✎ Edit]   (no +, no layout cycle)
+ *   header   ☰ · dot-word ACI   (no +, no layout cycle)
  *   status   "2 of 3 computers online · 4 need you · 12 views" in mono caps
- *   widgets  two 2x2 glass tiles: Computers x/y online · Needs you (Usage / Next task are switched on in ✎)
+ *   widgets  2x2 glass tiles: Computers x/y online · Needs you · Next task · Usage (chosen in Customize)
  *   views    icon grid, four to a row, every view in the user's order; a tap opens it full screen
  *   bottom   the floating mode orb + the glass dock of pinned views (replaces the address bar)
  * On the ACI Browser view's background (dot grid on the page colour).
@@ -310,15 +309,11 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
     Box(Modifier.fillMaxSize().background(c.bgPrimary).testTag("aciHome")) {
         AciDotGrid()
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Header: ☰ · ACI dot-word · capsule (✎ Edit). No layout cycle: the home is widgets and an icon grid (D2-10a).
+            // Header: ☰ · ACI dot-word. Settings > Customize changes the widgets, the views and the dock.
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 host.menuButton()
                 Box(Modifier.padding(start = 10.dp).semantics(mergeDescendants = true) { heading() }) {
                     PixelWordmark(height = 16.dp, suffix = "ACI", wordOnly = true)
-                }
-                Spacer(Modifier.weight(1f))
-                com.allternit.feature.artifacts.HeaderCapsule {
-                    com.allternit.feature.artifacts.LibraryIconButton(DesignR.drawable.ph_pencil_simple, "Edit", "aciHomeEdit", iconSize = 20) { EditSheetHost.open = EditTab.Widgets }
                 }
             }
             LazyVerticalGrid(
@@ -342,7 +337,7 @@ internal fun AciHome(host: AciHost, devices: List<AciDevice>?, onRefreshDevices:
                 }
                 if (shown.isEmpty()) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        "Every view is hidden. Use ✎ Edit to show them again.", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
+                        "Every view is hidden. Show them again in Settings, under Customize.", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).testTag("aciHomeEmpty"),
                     )
                 } else items(shown, key = { VIEW_KEY + it }) { id -> AciHomeIcon(id) { open(id) } }
@@ -407,8 +402,8 @@ internal fun AciDotGrid(modifier: Modifier = Modifier) {
 }
 
 /**
- * The two 2x2 glass widgets above the icon grid (iOS ACIHomeWidgets): Computers x/y online and Needs you by default;
- * the first two the user keeps on, in console order (Edit sheet; Usage and Next task are off by default). Each is a square, so one widget stays a square.
+ * The 2x2 glass widgets above the icon grid (iOS ACIHomeWidgets): every one that is on in Customize, in console order,
+ * two to a row. Each is a square, so one widget stays a square.
  */
 @Composable
 private fun AciHomeWidgets(
@@ -422,18 +417,22 @@ private fun AciHomeWidgets(
     onAutomation: () -> Unit,
     onUsage: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ids.forEach { id ->
-            val m = Modifier.weight(1f).aspectRatio(1f)
-            when (id) {
-                AciViews.WIDGET_COMPUTERS -> ComputersTile(computers, onComputers, m)
-                AciViews.WIDGET_NEEDS_YOU -> NeedsYouTile(needsYou, onInbox, m)
-                AciViews.WIDGET_USAGE -> UsageTile(usage, onUsage, m)
-                else -> NextTaskTile(nextTask, onAutomation, m)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ids.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { id ->
+                    val m = Modifier.weight(1f).aspectRatio(1f)
+                    when (id) {
+                        AciViews.WIDGET_COMPUTERS -> ComputersTile(computers, onComputers, m)
+                        AciViews.WIDGET_NEEDS_YOU -> NeedsYouTile(needsYou, onInbox, m)
+                        AciViews.WIDGET_USAGE -> UsageTile(usage, onUsage, m)
+                        else -> NextTaskTile(nextTask, onAutomation, m)
+                    }
+                }
+                // An odd one stays a 2x2 square, not a full-width bar.
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        // One widget on: keep it a 2x2 square, not a full-width bar.
-        if (ids.size == 1) Spacer(Modifier.weight(1f))
     }
 }
 

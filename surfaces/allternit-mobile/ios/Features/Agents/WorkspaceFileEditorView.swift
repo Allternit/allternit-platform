@@ -136,13 +136,13 @@ struct WorkspaceFileEditorView: View {
                         .clipShape(Capsule())
                     Text(file.path)
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     Text("\(content.count) chars")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
@@ -252,7 +252,7 @@ struct WorkspaceFileEditorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Description")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField("What \(agentName) is for", text: $descriptionText, axis: .vertical)
                 .font(.subheadline)
                 .foregroundColor(Color("TextPrimary"))
@@ -282,7 +282,7 @@ struct WorkspaceFileEditorView: View {
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Edit with chat")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 if isAssisting {
                     ProgressView()
                         .scaleEffect(0.7)
@@ -353,7 +353,7 @@ struct WorkspaceFileEditorView: View {
             HStack {
                 Text("Proposed content — review, then Apply")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button(action: {
@@ -376,7 +376,7 @@ struct WorkspaceFileEditorView: View {
                 Button(action: { preview = nil }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(Color("BgPanel"))

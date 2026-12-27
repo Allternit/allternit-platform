@@ -21,7 +21,7 @@ struct DayOfWeekSelector: View {
                 Button(action: { toggle(day) }) {
                     Text(Self.dayLabels[day])
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(isSelected ? Color("BgPanel") : Color("TextSecondary"))
+                        .foregroundColor(isSelected ? Color("BgPanel") : Color.lookSecondary)
                         .frame(width: 36, height: 36)
                         .background(isSelected ? Color("TextPrimary") : Color("BgPanel"))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSM))

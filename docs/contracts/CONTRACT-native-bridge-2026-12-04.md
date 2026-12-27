@@ -27,7 +27,7 @@ Key words: MUST, MUST NOT and MAY are normative.
 2. **Approve only from a full review surface**, one that shows the exact recipient (chat title, group label) and the exact text: `ios_sheet`, `android_sheet`, `desktop_inbox`, `web_inbox`, `gizzi`. A `notification`, `widget`, `live_activity`, `siri`, `shortcut` or any other surface gets 409 `review_required`. **Deny works from any surface.**
 3. **A text hold expires 30 minutes after it is made.** The job and its `gateway_approvals` row carry the same `expires_at`. At or after it, approve answers 409 `expired`, dispatch answers `expired`, and the sweep marks the job `expired` and the approval `state = 'expired'`.
 4. **Group chats are always held** and shown with a group label. A chat whose kind the phone did not report counts as a group.
-5. **No text to a chat with no history** (`no_prior_thread`), and none to an unshared chat (`permission_denied`, the same answer as any other refusal so it is no oracle).
+5. **No text to a chat with no history** (`no_prior_thread`), and none to an unshared chat (`permission_denied`, the same answer as any other refusal so it is no oracle). One exception, on the iPhone: a task (`workflow:` principal) may text a number the owner typed (`to` in E.164, `conversation_id` = `tel:<to>`) without a chat, because the owner says yes to that number and text on the full review. A task whose access was revoked, or whose sending is off, is still refused. `conversations.read` for `tel:<to>` returns only that number's replies after the task's own first text.
 6. **`unknown` is never retried by the runtime.** The owner marks it sent or not sent. A retry is a new send, with a new idempotency key and a new approval.
 7. **One idempotency key per send**, unique per owner. The same key and the same text return the first job (`replayed: true`) with no second hold. The same key with a different text gets 409 `idempotency_conflict`. The phone claims each key once.
 8. **The approval binds to `payload_hash`** = SHA-256 of `"phone.messages.send/v1\0" + conversation_id + "\0" + body`, hex. The review surface sends the hash it showed. A different hash (an edit after review) gets 409 `changed`. Dispatch recomputes it from the stored text.
@@ -169,6 +169,8 @@ How the runtime reads a send answer:
 - `error`: `failed`.
 - `confirmed_sent` without `found_outgoing`: `submitted_to_os`.
 
+**Account (added 2026-12-25).** On Android the helper holds the control socket and the Allternit app texts, each with its own sign-in. allternit-api puts `account_id`, the account of the socket, into every `device.messages.*` call to an Android phone, replacing any that a caller sent. The Allternit app refuses a call whose `account_id` is missing or isn't the account signed in there: `other_account`, and nothing goes out. Signed out, it answers `device_access_off`. A job that is already written down still gets its first answer. Calls to an iPhone are unchanged. allternit-api ships with or before the Android app that checks this.
+
 ## 5. Routes
 
 ### 5.1 Runtime, `/api/v1/phone-messages/` (owner's token)
@@ -277,7 +279,7 @@ Later (not in V336): V337 `phone_messages_replica` (Wave 4), cloud 178 `phone_me
 
 ## 8. Flags
 
-- Server: `flags.native_bridge`. On for everyone with `ALLTERNIT_NATIVE_BRIDGE_ENABLED` = `1|true|on|yes`; otherwise only for the user ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS` (comma-separated). Off by default.
+- Server: `flags.native_bridge`. On for everyone by default (since CONTRACT-automation-tasks.md section 5). With `ALLTERNIT_NATIVE_BRIDGE_ENABLED` set to anything but `1|true|on|yes`, only for the user ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS` (comma-separated).
 - Web: `phone.nativeBridge`, default off. Served by cloud `me_flags.rs` (C2).
 - Tools are listed only with the flag on and a paired phone that reports `messages` (C2).
 
@@ -294,6 +296,26 @@ Later (not in V336): V337 `phone_messages_replica` (Wave 4), cloud 178 `phone_me
 ## 11. Android (SMS)
 
 Android has no iMessage. The same `phone.messages.*` tools, envelope, error codes, approval rules (§2) and job states cover SMS through the existing Phone Link lane in the Desktop tool plane (D9). `service = "sms"`, `channel = "sms"`. Access is widened on the Android phone, the same way as D4.
+
+### 11.1 A task's text from the phone's own number (Automation Tasks, added 2026-12-25)
+
+Texts of a task with `from: "my_android"` do not use the Phone Link lane above. They use the `device.messages.*` methods of section 4, and two apps on the phone share the work. Not yet run on a real phone.
+
+| App | Has | Does |
+|---|---|---|
+| The paired helper (`com.allternit.app.helper`, sideloaded) | the control socket to the computer; no `SEND_SMS` | `TextsBridge` passes each `device.messages.*` call on and returns the answer |
+| The native Allternit app (`com.allternit.app`) | `SEND_SMS`, `RECEIVE_SMS`, the Messages switch | `OwnTextService` (bound service) checks the call and answers it; `OwnTextJobs` keeps the jobs and sends |
+
+- The app answers only a caller signed with its own key. The Messages switch is in the native app and off until the person turns it on there; no call can turn it on. The helper reports `messages` on only while the app answers `describe` with `available: true` (switch on, Android's permission given, a default SIM for texts).
+- The app alone, for example from Google Play, has no link to the computer and can't do this. With no helper connected the step is `waiting` `phone_offline`.
+- **Typed numbers only.** `send.execute` needs `to` (E.164) and `conversation_id` = `tel:<to>`; without `to` the answer is `permission_denied`. There are no shared chats, so `permissions.get` answers no grants. `conversations.list`, `search`, `attachments.get`, `permissions.reduce`, `access.request` and `sync.request` answer `unsupported_os`.
+- **Tasks only.** `principal` must be `workflow:<automationId>`; any other is `permission_denied`.
+- **Once.** The job is written down before Android gets the text; if it can't be written, nothing is sent. The same `job_id` or `idempotency_key` returns the first outcome, and a different text under it is `changed`. A wrong `payload_hash` is `changed`; past `expires_at` is `expired`.
+- **Outcome.** `submitted_to_os` when Android says every part went out, `failed` when none did, else `unknown`. `confirmed_sent` is never reported. The app waits 30 seconds for Android and the helper 50 seconds for the app. A call that was handed to the app and got no answer is `unknown`; one that never reached the app is `device_access_off`, so nothing went out.
+- `send.cancel` works only before the job arrives. Android can't take a text back.
+- **Replies.** `read` gives a task only replies from a number that task texted, received after that text and while the switch is on: at most 100 per number, kept 8 days. Texts from other numbers are dropped and never kept. Turning the switch off forgets the numbers and replies but keeps the job outcomes.
+- OPEN: nothing checks yet that the helper and the app are signed in to the same Allternit account.
+- OPEN: Google Play limits `SEND_SMS` and `RECEIVE_SMS` mostly to default texting apps. Settle this before the native app replaces the Play build.
 
 ## 12. Open items
 

@@ -21,7 +21,7 @@ struct ConnectSuggestCardView: View {
                     .foregroundColor(Color("AccentPrimary"))
                     .accessibilityHidden(true)
                 Text(suggestion.connectors.count == 1 ? "Suggested connection" : "Suggested connections")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
 
@@ -74,7 +74,7 @@ struct ConnectSuggestCardView: View {
                 if let group = connector.group {
                     Text(group)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,7 +87,7 @@ struct ConnectSuggestCardView: View {
             case "unavailable":
                 Text("Not available here")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             default:
                 Button { connect(connector.id) } label: {
                     Text("Connect").font(.caption.weight(.semibold))

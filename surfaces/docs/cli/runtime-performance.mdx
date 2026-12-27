@@ -1,0 +1,70 @@
+---
+title: Compare Gizzi runtime performance
+description: "Measure two local Gizzi builds on a quiet macOS or Linux host."
+---
+
+## Choose the comparison
+
+For source contributors, the repository contains a paired benchmark driver at
+`cmd/gizzi-code/script/runtime-bench.mjs`. Use Node 22 or newer as the same
+driver for both arms. Use trusted local builds from one source revision and
+the same frozen dependency graph. Keep the machine plugged in and idle.
+
+For the **runtime comparison**, pass two Bun executables and the exact same
+uncompressed JavaScript bundle. Keep any required external modules available
+beside that bundle. From the repository root run the following command.
+
+```bash
+node cmd/gizzi-code/script/runtime-bench.mjs \
+  --baseline /path/to/old/bun --candidate /path/to/new/bun \
+  --bundle /path/to/gizzi-code-bundle.js --rounds 3 > runtime.jsonl
+```
+
+For **installed CLI behavior**, extract each release into its own directory
+with matching native assets. Pass the two actual binaries, omitting
+`--bundle`. Do not pass an npm launcher or an updater.
+
+```bash
+node cmd/gizzi-code/script/runtime-bench.mjs \
+  --baseline /path/to/a/gizzi-code --candidate /path/to/b/gizzi-code \
+  --sessions 1,4,16,32 --idle 60 --rounds 3 > packaged.jsonl
+```
+
+## What runs
+
+Each round alternates the order after a random first arm. Each arm creates
+private temporary profiles, runs help and version twice, and launches a
+password-protected loopback server in self-hosted mode. It uses the port the
+child announces. It creates and reads disposable sessions in concurrent
+batches and opens two event streams. No model turns or paid providers are
+needed. The driver stops its child processes and removes its temporary files.
+
+The default run disables automatic pane discovery. To include the terminal,
+supply `--factory /absolute/path/to/allternit-factory` and use a workspace
+with the existing `ws` dependency installed. The driver gives Factory its
+own socket, creates a temporary cat terminal, measures attach and echo,
+then deletes the terminal and stops that private pane service.
+
+## Interpret results
+
+- Keep the first JSON line for binary hashes, byte sizes and host metadata.
+  Save compiler revisions and source SHA from the build manifest beside it.
+  A uses the baseline. B uses the candidate. Require a final `complete` record.
+- Fresh profiles retain OS filesystem caches. Startup covers process launch
+  through exit for short commands and authenticated health for the server.
+  Measure the first painted TUI and Desktop readiness separately.
+- RSS is the server process in KiB. It excludes children. Idle samples occur
+  through the specified number of seconds. Session latency includes HTTP,
+  instance setup and persistence. The database accumulates earlier batches.
+  The session counts represent concurrent requests, not simultaneous model runs.
+- SSE measures connection and reconnection to the first connected event.
+  The deterministic golden stream waits through a thinking sequence before
+  six text deltas about 200 ms apart. Inspect gaps for stalls and buffering.
+  Terminal echo includes the WebSocket and PTY, excluding screen paint.
+- Summaries use nearest-rank percentiles. Three rounds are useful for checking
+  the procedure. Use larger paired samples before making performance claims.
+  Keep separate results per architecture and workload. Discard interrupted runs.
+
+For release qualification also exercise existing signed clients, account
+isolation, cursor replay, historical database recovery, Windows, plugin
+installation and cancellation. This tool cannot establish those properties.

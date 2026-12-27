@@ -273,13 +273,7 @@ private struct FolderLook {
 
     private func drawSymbol(_ c: inout GraphicsContext, ink: Color) {
         let y: CGFloat = cover.place == .top ? 50 : cover.place == .bottom ? 150 : 100
-        var img = c.resolve(Image(systemName: FolderSymbols.systemName(for: symbol)))
-        img.shading = .color(ink)
-        let box = CGRect(x: 64, y: y, width: 90, height: 90)
-        let aspect = img.size.width / max(img.size.height, 1)
-        let fit = aspect >= 1
-            ? CGSize(width: 90, height: 90 / aspect) : CGSize(width: 90 * aspect, height: 90)
-        c.draw(img, in: CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height))
+        FolderSymbols.draw(symbol, in: CGRect(x: 64, y: y, width: 90, height: 90), ink: ink, &c)
     }
 
     private func drawText(_ c: inout GraphicsContext, ink: Color) {
@@ -353,7 +347,7 @@ private enum FolderGrain {
 }
 
 /// Decodes the 256px PNG data URL once per distinct image.
-private enum FolderImageCache {
+enum FolderImageCache {
     // NSCache is thread-safe (Foundation docs) but not marked Sendable.
     nonisolated(unsafe) private static let cache = NSCache<NSString, UIImage>()
     static func image(for dataURL: String?) -> UIImage? {
@@ -387,4 +381,17 @@ enum FolderSymbols {
         "shopping": "bag.fill", "gift": "gift.fill", "apple": "apple.logo",
     ]
     static func systemName(for symbol: String) -> String { map[symbol] ?? "folder" }
+
+    /// A symbol or a brand mark, fitted in `box`. A brand comes first, as on the web.
+    static func draw(_ symbol: String, in box: CGRect, ink: Color, _ c: inout GraphicsContext) {
+        if let brand = FolderBrands.path(symbol, in: box) {
+            c.fill(brand, with: .color(ink))
+            return
+        }
+        var image = c.resolve(Image(systemName: systemName(for: symbol)))
+        image.shading = .color(ink)
+        let ratio = min(box.width / max(image.size.width, 1), box.height / max(image.size.height, 1))
+        let w = image.size.width * ratio, h = image.size.height * ratio
+        c.draw(image, in: CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h))
+    }
 }

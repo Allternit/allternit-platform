@@ -320,6 +320,8 @@ pub struct SmsTransport {
     /// (a number synced from the cloud has none). See [`crate::phone_sync`].
     pub runtime_token: Option<String>,
     pub number_id: Option<String>,
+    /// Set for a text a person approved once: the cloud texts at most once per key.
+    pub idempotency_key: Option<String>,
     /// Where bot files go to become links (SMS carries no attachments).
     pub uploader: Arc<dyn crate::cloud_files::FileUploader>,
 }
@@ -327,6 +329,10 @@ pub struct SmsTransport {
 impl SmsTransport {
     pub fn with_runtime_token(mut self, runtime_token: Option<String>) -> Self {
         self.runtime_token = runtime_token;
+        self
+    }
+    pub fn with_idempotency(mut self, key: Option<String>) -> Self {
+        self.idempotency_key = key;
         self
     }
     pub fn with_uploader(mut self, uploader: Arc<dyn crate::cloud_files::FileUploader>) -> Self {
@@ -344,7 +350,7 @@ pub fn build_sms(http: Arc<dyn HttpSend>, secret: &str) -> SmsTransport {
     let cloud_url = field("cloudUrl")
         .or_else(|| std::env::var("ALLTERNIT_CLOUD_API_URL").ok().filter(|s| !s.is_empty()))
         .unwrap_or_else(|| "https://api.allternit.com".into());
-    SmsTransport { http, cloud_url: cloud_url.trim_end_matches('/').to_string(), token: field("token"), runtime_token: None, number_id: field("numberId"), uploader: Arc::new(crate::cloud_files::CloudUploader) }
+    SmsTransport { http, cloud_url: cloud_url.trim_end_matches('/').to_string(), token: field("token"), runtime_token: None, idempotency_key: None, number_id: field("numberId"), uploader: Arc::new(crate::cloud_files::CloudUploader) }
 }
 
 /// Telnyx `message.received` → one inbound message. Conversation = the shared
@@ -446,8 +452,14 @@ impl ChannelTransport for SmsTransport {
         let parts = split_sms(&out.text, SMS_MAX_CHARS);
         let mut last = None;
         for (i, text) in parts.iter().enumerate() {
-            let req = HttpReq { url: url.clone(), headers: vec![("Authorization".into(), format!("Bearer {token}"))], body: json!({ "numberId": number_id, "to": to, "text": text }) };
+            let mut headers = vec![("Authorization".into(), format!("Bearer {token}"))];
+            if let Some(key) = &self.idempotency_key {
+                headers.push(("Idempotency-Key".into(), format!("{key}:{i}")));
+            }
+            let req = HttpReq { url: url.clone(), headers, body: json!({ "numberId": number_id, "to": to, "text": text }) };
             let sent = match self.http.post_json(req).await {
+                // Nothing left this computer: the same key may be used again.
+                Err(e) if self.idempotency_key.is_some() && e.starts_with(crate::channel_transports::NOT_CONNECTED) => Err(PostError::RateLimited { retry_after_secs: None, detail: e }),
                 Err(e) => Err(PostError::Uncertain(e)),
                 Ok(r) => match r.status {
                     200..=299 => r.body["messageId"].as_str().map(str::to_string).ok_or_else(|| PostError::Uncertain("the cloud accepted the text but returned no messageId".into())),
@@ -456,6 +468,8 @@ impl ChannelTransport for SmsTransport {
                     // clear it: it's a definite refusal with its own slug, not a throttle.
                     429 if r.body["error"].as_str() == Some("daily_limit") => Err(PostError::Rejected("cloud returned 429: daily_limit".into())),
                     429 => Err(PostError::rate_limited(&r.body)),
+                    // The first request with this key has not ended, so it may still go out.
+                    409 if r.body["error"].as_str() == Some("send_in_progress") => Err(PostError::Uncertain("the cloud is still sending this text".into())),
                     s => Err(PostError::Rejected(format!("cloud returned {s}: {}", r.body["error"].as_str().unwrap_or("send refused")))),
                 },
             };

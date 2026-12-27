@@ -1,7 +1,7 @@
 #!/bin/sh
 # AllternitOS image builder (plan step 27). POSIX sh plus common tools.
 #
-#   mkimage.sh [--target vm|pc] [--out DIR] [--kernel-src DIR] [--skip-kernel] [--llama F --model F]
+#   mkimage.sh [--target vm|pc] [--out DIR] [--kernel-src DIR] [--skip-kernel] [--release] [--llama F --model F]
 #              [--desktop --userland DIR --desktop-dir DIR]
 #
 # Steps: static musl build of os/ -> initramfs file list -> kernel (tinyconfig +
@@ -10,7 +10,7 @@
 # hash) -> UKI with ukify when present, both slots' verity params on its command line (else
 # bzImage is booted directly) -> GPT raw disk (UKI path only):
 #   p1 esp (UKI + A/B boot state /allternit/bootstate) | p2 system-a | p3 system-b
-#   | p4 state (LUKS2, TEST ONLY key baked into the initramfs; step 30b)
+#   | p4 state (LUKS2, TEST ONLY key baked into the initramfs; step 30b; not with --release)
 #
 # Step 31 (provenance, Secure Boot, reproducibility):
 #   - TEST keys are generated fresh in OUT/keys by os/provenance/provenance.sh keygen (Ed25519
@@ -60,11 +60,42 @@
 #   --llama FILE    static llama-server (os/model/build-llama.sh). With --model it is put in the image.
 #   --model FILE    the GGUF named in os/model/MODEL (sha256 checked); goes on the state partition.
 #   --skip-repro-check  do not build slot A twice to compare sha256
+#   --release       step 146: do NOT bake the TEST ONLY state key into the initramfs; write
+#                   /etc/allternit/release instead, so PID 1 never takes the TEST key path. The
+#                   state then opens only with the TPM-sealed key or the recovery passphrase
+#                   that allternit-install writes (the image's own state stays closed). Dev and
+#                   CI images (no --release) keep the TEST key. Not with --skip-kernel.
 #   --skip-kernel   do not run make; reuse OUT/bzImage from an earlier run. Valid only
 #                   when the initramfs contents are unchanged (the initramfs is embedded).
+#   --llama-vulkan F step 152 (--desktop only): dynamic Vulkan llama-server (os/model/build-llama-vulkan.sh),
+#                   installed beside the CPU build with os/model/model-start.sh, which picks the backend
+#   --pack-models D step 155 (--desktop only): D holds the pack's GGUFs named as in os/model/pack/base.toml
+#                   (os/model/pack/ci-fetch.sh). They are checked and installed into /state/models/a
+#                   with `allternit-pack install --no-admit` (only --pack-only roles, default
+#                   router,embedder) and the registry is switched to slot a, so the model service
+#                   runs the pack. CI images only: a release image never carries models.
+#   --pack-only R   roles for --pack-models (comma list, default router,embedder)
 #   --desktop       step 121: userland + Desktop + gizzi in both slots (needs the two below)
 #   --userland DIR  os/userland/resolve.sh output (DIR/tree, DIR/packages.lock)
 #   --desktop-dir D os/desktop/fetch.sh output (D/desktop, D/gizzi)
+#   --ci            step 141: put allternit.ci=1 allternit.ci.suspend=1 on the UKI command line (init
+#                   suspends once, 10 s after READY, so the QEMU gates can wake it). CI images only.
+#   --ci-net-update URL  step 149: put allternit.ci=1 allternit.ci.netupdate=URL on the UKI command
+#                   line (no suspend). Init runs `allternit-update --fetch ci --base URL` once after
+#                   READY and reboots on success. CI images only; qemu-boot.sh --net-update.
+#   --live          step 143: the live-medium image (needs --target pc). UKI command line gets
+#                   allternit.live=1 allternit.state=tmpfs (a tmpfs at /state, no state partition is
+#                   opened: nothing persists on the medium). The installer + a second UKI for the installed
+#                   disk (allternit/install/BOOTX64.EFI on the ESP; same command line without the
+#                   live switches) are on the medium; boot.env gets LIVE=1.
+#   --ci-install    step 143/147, with --live: CI only. Live UKI gets allternit.ci=1
+#                   allternit.install=auto and the service table runs `allternit-install auto`
+#                   (powers off when it prints install: done); the installed-disk UKI gets
+#                   allternit.ci=1 (short recovery waits). Never a user image.
+#   --mkfs-ext4 F   a STATIC mke2fs (the installer needs mkfs.ext4); put in the slot as
+#                   /usr/lib/allternit/mkfs.ext4 and linked at /usr/sbin/mkfs.ext4.
+#   --version N     the manifest version as a monotonic integer (default os-<commit>, which
+#                   `allternit-update --fetch` cannot compare; the net-update image needs N).
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -72,12 +103,22 @@ OS_DIR=$(cd "$SCRIPT_DIR/../.." && pwd)
 OUT="$OS_DIR/target/image"
 KSRC=""
 SKIP_KERNEL=0
+RELEASE=0
 REPRO_CHECK=1
 LLAMA=""
+LLAMA_VULKAN=""
 MODEL=""
+PACK_MODELS=""
+PACK_ONLY="router,embedder"
 DESKTOP=0
 USERLAND=""
 DESKTOP_DIR=""
+CI_FLAGS=0
+LIVE=0
+CI_INSTALL=0
+MKFS_EXT4=""
+NETUPDATE_URL=""
+VERSION_OPT=""
 TARGET=x86_64-unknown-linux-musl
 IMG_TARGET=vm
 CMDLINE="console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
@@ -91,21 +132,56 @@ while [ $# -gt 0 ]; do
     --target) [ $# -ge 2 ] || die "--target needs vm or pc"; IMG_TARGET=$2; shift 2 ;;
     --kernel-src) [ $# -ge 2 ] || die "--kernel-src needs a value"; KSRC=$2; shift 2 ;;
     --llama) [ $# -ge 2 ] || die "--llama needs a value"; LLAMA=$2; shift 2 ;;
+    --llama-vulkan) [ $# -ge 2 ] || die "--llama-vulkan needs a value"; LLAMA_VULKAN=$2; shift 2 ;;
     --model) [ $# -ge 2 ] || die "--model needs a value"; MODEL=$2; shift 2 ;;
+    --pack-models) [ $# -ge 2 ] || die "--pack-models needs a value"; PACK_MODELS=$2; shift 2 ;;
+    --pack-only) [ $# -ge 2 ] || die "--pack-only needs a value"; PACK_ONLY=$2; shift 2 ;;
     --skip-kernel) SKIP_KERNEL=1; shift ;;
+    --release) RELEASE=1; shift ;;
     --skip-repro-check) REPRO_CHECK=0; shift ;;
     --desktop) DESKTOP=1; shift ;;
+    --ci) CI_FLAGS=1; shift ;;
+    --live) LIVE=1; shift ;;
+    --ci-install) CI_INSTALL=1; shift ;;
+    --mkfs-ext4) [ $# -ge 2 ] || die "--mkfs-ext4 needs a value"; MKFS_EXT4=$2; shift 2 ;;
+    --ci-net-update) NETUPDATE_URL=${2:?--ci-net-update needs a URL}; shift 2 ;;
+    --version) VERSION_OPT=${2:?--version needs an integer}; shift 2 ;;
     --userland) [ $# -ge 2 ] || die "--userland needs a value"; USERLAND=$2; shift 2 ;;
     --desktop-dir) [ $# -ge 2 ] || die "--desktop-dir needs a value"; DESKTOP_DIR=$2; shift 2 ;;
-    -h|--help) sed -n '2,67p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,82p' "$0"; exit 0 ;;
     *) die "unknown flag: $1" ;;
   esac
 done
 
 case "$IMG_TARGET" in vm|pc) ;; *) die "--target takes vm or pc, got $IMG_TARGET" ;; esac
+# --skip-kernel reuses a bzImage whose embedded initramfs may carry the TEST key.
+[ -z "$PACK_MODELS" ] || { [ "$DESKTOP" -eq 1 ] && [ "$RELEASE" -eq 0 ] && [ -d "$PACK_MODELS" ]; } \
+  || die "--pack-models DIR is for --desktop CI images (not --release) and DIR must exist"
+[ "$RELEASE" = 0 ] || [ "$SKIP_KERNEL" = 0 ] || die "--release cannot reuse a kernel (--skip-kernel): its initramfs may hold the TEST key"
 # pc: tty0 (screen) and ttyS0 (serial); the last console= is /dev/console, so PID 1 and the
 # services log to the serial line when there is one, else to the screen.
 [ "$IMG_TARGET" != pc ] || CMDLINE="console=tty0 console=ttyS0,115200 rdinit=/sbin/init panic=-1 loglevel=4"
+[ "$CI_FLAGS" -eq 0 ] || CMDLINE="$CMDLINE allternit.ci=1 allternit.ci.suspend=1 mem_sleep_default=deep video=Virtual-2:1280x800e"
+if [ -n "$NETUPDATE_URL" ]; then
+  [ "$CI_FLAGS" -eq 0 ] || die "--ci and --ci-net-update are separate CI images; use one"
+  case "$NETUPDATE_URL" in http://*) ;; *) die "--ci-net-update takes an http:// URL (the runner at 10.0.2.2)" ;; esac
+  CMDLINE="$CMDLINE ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off allternit.ci=1 allternit.ci.netupdate=$NETUPDATE_URL"
+fi
+# Step 143: the live medium. INST_CMDLINE is the command line of the UKI for the installed disk.
+INST_CMDLINE="$CMDLINE"
+[ "$CI_INSTALL" -eq 0 ] || [ "$LIVE" -eq 1 ] || die "--ci-install needs --live"
+if [ "$LIVE" -eq 1 ]; then
+  [ "$IMG_TARGET" = pc ] || die "--live needs --target pc (NVMe and USB drivers)"
+  [ "$DESKTOP" -eq 0 ] || die "--live and --desktop are separate images"
+  if [ "$CI_FLAGS" -ne 0 ] || [ -n "$NETUPDATE_URL" ]; then die "--live cannot be combined with --ci or --ci-net-update"; fi
+  CMDLINE="$CMDLINE allternit.live=1 allternit.state=tmpfs"
+  if [ "$CI_INSTALL" -eq 1 ]; then
+    CMDLINE="$CMDLINE allternit.ci=1 allternit.install=auto"
+    INST_CMDLINE="$INST_CMDLINE allternit.ci=1"
+  fi
+fi
+[ -z "$MKFS_EXT4" ] || [ -x "$MKFS_EXT4" ] || die "no mke2fs at $MKFS_EXT4"
+case "$VERSION_OPT" in *[!0-9]*) die "--version takes a non-negative integer" ;; esac
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 [ -z "$KSRC" ] || KSRC=$(cd "$KSRC" && pwd)
@@ -131,6 +207,12 @@ if [ "$DESKTOP" -eq 1 ]; then
   [ -f "$DESKTOP_TOML" ] || die "no $DESKTOP_TOML"
   # The service table and this script must agree on the binary, the uid and the groups.
   grep -qF "\"/$DESK_INSTALL/$DESK_BIN\"" "$DESKTOP_TOML" || die "init.desktop.toml does not start /$DESK_INSTALL/$DESK_BIN"
+  if ! grep -qx "uid = 904" "$DESKTOP_TOML" || ! grep -qx 'groups = \["903"\]' "$DESKTOP_TOML"; then
+    die "init.desktop.toml has no loops service (uid 904, groups 903)"
+  fi
+  if ! grep -qx 'name = "recovery-tui"' "$DESKTOP_TOML" || ! grep -qx 'manual = true' "$DESKTOP_TOML"; then
+    die "init.desktop.toml has no manual recovery-tui service"
+  fi
   grep -qx "uid = $DESKTOP_UID" "$DESKTOP_TOML" || die "init.desktop.toml has no uid = $DESKTOP_UID"
   grep -qxF "groups = [\"$GID_VIDEO\", \"$GID_INPUT\", \"$GID_AUDIO\", \"$GID_SEAT\"]" "$DESKTOP_TOML" \
     || die "init.desktop.toml groups are not video/input/audio/seat = $GID_VIDEO/$GID_INPUT/$GID_AUDIO/$GID_SEAT"
@@ -179,6 +261,11 @@ cargo build --manifest-path "$OS_DIR/Cargo.toml" --target "$TARGET" --release
 [ -x "$BIN/authority" ] || die "missing $BIN/authority"
 [ -x "$BIN/shell" ] || die "missing $BIN/shell"
 [ -x "$BIN/allternit-update" ] || die "missing $BIN/allternit-update"
+[ -x "$BIN/hwcheck" ] || die "missing $BIN/hwcheck"
+[ -x "$BIN/allternit-install" ] || die "missing $BIN/allternit-install"
+[ "$DESKTOP" -eq 0 ] || [ -x "$BIN/allternit-loops" ] || die "missing $BIN/allternit-loops"
+[ -z "$LLAMA_VULKAN" ] || [ "$DESKTOP" -eq 1 ] || die "--llama-vulkan is for --desktop only"
+[ -z "$LLAMA_VULKAN" ] || [ -x "$LLAMA_VULKAN" ] || die "no llama-server-vulkan at $LLAMA_VULKAN"
 if [ -n "$LLAMA" ]; then
   [ -x "$LLAMA" ] || die "no llama-server at $LLAMA"
   if command -v file >/dev/null 2>&1; then
@@ -209,17 +296,54 @@ awk '/DEFAULT_CONFIG: &str = r#"/{f=1;next} f&&/^"#;/{exit} f' "$OS_DIR/init/src
 grep -q '/usr/lib/allternit/authority' "$ROOT/etc/allternit/init.toml" || die "could not derive init.toml"
 cp "$BIN/shell" "$ROOT/usr/lib/allternit/shell"
 cp "$BIN/allternit-update" "$ROOT/usr/lib/allternit/allternit-update"
-# TEST ONLY: LUKS2 volume key of the state partition, baked into the initramfs so PID 1 can
-# open the state with dm-crypt. Anyone with the image has it. TODO(hardware): a TPM-sealed
-# key (PCR 7 policy) on real hardware, then this file goes away. Step 31 checks the key
+cp "$BIN/hwcheck" "$ROOT/usr/lib/allternit/hwcheck"
+# Step 143: the installer is in every slot (PID 1's install verb runs it); mkfs.ext4 comes from
+# --mkfs-ext4 (a static mke2fs). Both are slot files only: the initramfs list does not name them.
+cp "$BIN/allternit-install" "$ROOT/usr/lib/allternit/allternit-install"
+chmod 755 "$ROOT/usr/lib/allternit/allternit-install"
+if [ -n "$MKFS_EXT4" ]; then
+  if command -v file >/dev/null 2>&1; then
+    file "$MKFS_EXT4" | grep -Eqi 'statically linked|static-pie linked' || die "mke2fs is not static: $(file "$MKFS_EXT4")"
+  fi
+  cp "$MKFS_EXT4" "$ROOT/usr/lib/allternit/mkfs.ext4"
+  chmod 755 "$ROOT/usr/lib/allternit/mkfs.ext4"
+fi
+# CI install image: the service table also runs the installer once. In the installed disk's boots
+# `auto` refuses (no allternit.install=auto on that command line), exits non-zero and stays down.
+if [ "$CI_INSTALL" -eq 1 ]; then
+  [ -n "$MKFS_EXT4" ] || die "--ci-install needs --mkfs-ext4 (the installer formats the state with it)"
+  cat >> "$ROOT/etc/allternit/init.toml" <<'INSTALLER_TOML_EOF'
+
+# Step 143 (CI only): install onto the one blank internal disk, then power off.
+[[service]]
+name = "installer"
+path = "/usr/lib/allternit/allternit-install"
+args = ["auto"]
+uid = 0
+gid = 0
+env = ["PATH=/usr/lib/allternit"]
+restart = "never"
+after = ["authority"]
+poweroff_on_clean_exit = true
+INSTALLER_TOML_EOF
+fi
+# TEST ONLY: LUKS2 volume key of the state partition, baked into dev/CI initramfs images so
+# PID 1 can open the state with dm-crypt. Anyone with the image has it. Step 31 checks the key
 # against the LUKS2 digest in PID 1. Kept across runs so --skip-kernel (which reuses
 # the bzImage with its embedded initramfs) still matches the state partition.
+# Step 146: --release leaves it out of the initramfs (it still formats this image's state, which
+# a release install replaces with a fresh key sealed to the TPM) and writes the release marker.
 STATE_KEY="$OUT/TEST-ONLY-state.key"
 if [ ! -s "$STATE_KEY" ] || [ "$(wc -c < "$STATE_KEY")" -ne 64 ]; then
   dd if=/dev/urandom of="$STATE_KEY" bs=64 count=1 2>/dev/null
 fi
-cp "$STATE_KEY" "$ROOT/etc/allternit/TEST-ONLY-state.key"
-chmod 400 "$ROOT/etc/allternit/TEST-ONLY-state.key"
+if [ "$RELEASE" = 1 ]; then
+  echo "release" > "$ROOT/etc/allternit/release"
+  say "release: no TEST ONLY state key in the initramfs"
+else
+  cp "$STATE_KEY" "$ROOT/etc/allternit/TEST-ONLY-state.key"
+  chmod 400 "$ROOT/etc/allternit/TEST-ONLY-state.key"
+fi
 # Step 31: TEST signing keys (fresh per OUT, kept across runs so --skip-kernel still matches
 # the bzImage's embedded initramfs). The public half goes into the initramfs (PID 1 checks the
 # slot manifests with it; Secure Boot signs it into the UKI) and into the slot image.
@@ -234,7 +358,7 @@ else
 fi
 [ -z "$LLAMA" ] || cp "$LLAMA" "$ROOT/usr/lib/allternit/llama-server"
 chmod 755 "$ROOT/sbin/init" "$ROOT/usr/lib/allternit/authority" "$ROOT/usr/lib/allternit/shell" \
-  "$ROOT/usr/lib/allternit/allternit-update"
+  "$ROOT/usr/lib/allternit/allternit-update" "$ROOT/usr/lib/allternit/hwcheck"
 
 # Step 32: PC firmware. Pinned linux-firmware blobs, xz-compressed, in /lib/firmware of the
 # initramfs: the built-in drivers (iwlwifi, mt7921e, amdgpu, i915, r8169) probe before PID 1
@@ -270,11 +394,17 @@ dir /usr/lib/allternit 755 0 0
 file /usr/lib/allternit/authority $ROOT/usr/lib/allternit/authority 755 0 0
 file /usr/lib/allternit/shell $ROOT/usr/lib/allternit/shell 755 0 0
 file /usr/lib/allternit/allternit-update $ROOT/usr/lib/allternit/allternit-update 755 0 0
+file /usr/lib/allternit/hwcheck $ROOT/usr/lib/allternit/hwcheck 755 0 0
 dir /etc 755 0 0
 dir /etc/allternit 755 0 0
 file /etc/allternit/init.toml $ROOT/etc/allternit/init.toml 644 0 0
-file /etc/allternit/TEST-ONLY-state.key $ROOT/etc/allternit/TEST-ONLY-state.key 400 0 0
 LIST_EOF
+if [ "$RELEASE" = 1 ]; then
+  echo "file /etc/allternit/release $ROOT/etc/allternit/release 444 0 0" >> "$LIST"
+  ! grep -q 'TEST-ONLY-state.key' "$LIST" || die "release initramfs list names the TEST key"
+else
+  echo "file /etc/allternit/TEST-ONLY-state.key $ROOT/etc/allternit/TEST-ONLY-state.key 400 0 0" >> "$LIST"
+fi
 [ ! -f "$ROOT/etc/allternit/update-pub.key" ] || \
   echo "file /etc/allternit/update-pub.key $ROOT/etc/allternit/update-pub.key 444 0 0" >> "$LIST"
 if [ "$IMG_TARGET" = pc ]; then
@@ -417,6 +547,8 @@ if command -v ukify >/dev/null 2>&1 && command -v sgdisk >/dev/null 2>&1 \
              usr/sbin/dhcpcd usr/libexec/iwd usr/sbin/chronyd usr/bin/chronyc; do
       [ -x "$SEED/$b" ] || die "userland lacks /$b"
     done
+    # The API and PID 1 independently require live mode and person approval.
+    install -m 0755 "$BIN/allternit-install" "$SEED/usr/bin/allternit-install"
     ln -sf "/opt/gizzi-code/$GIZZI_BIN" "$SEED/usr/bin/$GIZZI_BIN"
     # Accounts: no maintainer script ran, so the ids are written here (see the header).
     mkdir -p "$SEED/etc" "$SEED/var/lib/dbus"
@@ -428,6 +560,7 @@ authority:x:900:900:allternit authority:/nonexistent:/usr/sbin/nologin
 model:x:901:901:allternit model:/nonexistent:/usr/sbin/nologin
 shell:x:902:902:allternit shell:/state/shell:/usr/sbin/nologin
 desktop:x:$DESKTOP_UID:$DESKTOP_UID:allternit desktop:/state/desktop:/usr/sbin/nologin
+loops:x:904:904:allternit loops:/nonexistent:/usr/sbin/nologin
 nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
 PASSWD_EOF
     cat > "$SEED/etc/group" <<GROUP_EOF
@@ -442,7 +575,8 @@ _chrony:x:$ID_CHRONY:
 authority:x:900:
 model:x:901:
 shell:x:902:
-desktop:x:$DESKTOP_UID:
+desktop:x:$DESKTOP_UID:loops
+loops:x:904:
 nogroup:x:65534:
 GROUP_EOF
     printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "$SEED/etc/nsswitch.conf"
@@ -476,6 +610,33 @@ GROUP_EOF
            "$SEED/usr/bin" "$SEED/usr/lib/allternit" "$SEED/etc/allternit"
   cp -p "$ROOT/usr/lib/allternit/"* "$SEED/usr/lib/allternit/"
   if [ "$DESKTOP" -eq 1 ]; then
+    # Step 152: the model service runs model-start, which prefers the Vulkan build when a device exists.
+    cp "$OS_DIR/model/model-start.sh" "$SEED/usr/lib/allternit/model-start"
+    chmod 755 "$SEED/usr/lib/allternit/model-start"
+    # Step 161: the heal/improve/learn loops (uid 904) and the fixed eval suite `improve` reads
+    # (the binary also embeds it; the file is for --suite and for people).
+    cp "$BIN/allternit-loops" "$SEED/usr/lib/allternit/allternit-loops"
+    # Step 155: the pack manager and the pack manifest, signed with the update-signing key (the TEST
+    # key on CI images; --release signs with the release key in OUT/keys, same as the slot manifests).
+    # Raw Ed25519 over the file's bytes, base.toml.sig beside it, checked against update-pub.key.
+    [ -x "$BIN/allternit-pack" ] || die "missing $BIN/allternit-pack"
+    cp "$BIN/allternit-pack" "$SEED/usr/lib/allternit/allternit-pack"
+    chmod 755 "$SEED/usr/lib/allternit/allternit-pack"
+    mkdir -p "$SEED/etc/allternit/pack"
+    cp "$OS_DIR/model/pack/base.toml" "$SEED/etc/allternit/pack/base.toml"
+    openssl pkeyutl -sign -inkey "$KEYS/update-sign.pem" -rawin -in "$OS_DIR/model/pack/base.toml" \
+      -out "$SEED/etc/allternit/pack/base.toml.sig" || die "could not sign base.toml"
+    chmod 644 "$SEED/etc/allternit/pack/base.toml" "$SEED/etc/allternit/pack/base.toml.sig"
+    mkdir -p "$SEED/usr/lib/allternit/evals"
+    cp "$OS_DIR/model/pack/evals/base.jsonl" "$SEED/usr/lib/allternit/evals/base.jsonl"
+    chmod 755 "$SEED/usr/lib/allternit/allternit-loops" "$SEED/usr/lib/allternit/evals"
+    chmod 644 "$SEED/usr/lib/allternit/evals/base.jsonl"
+    if [ -n "$LLAMA_VULKAN" ]; then
+      cp "$LLAMA_VULKAN" "$SEED/usr/lib/allternit/llama-server-vulkan"
+      chmod 755 "$SEED/usr/lib/allternit/llama-server-vulkan"
+    fi
+  fi
+  if [ "$DESKTOP" -eq 1 ]; then
     # The desktop service table. It is written for the vm target (virtio-gpu 2D has no render
     # node); real GPUs take wlroots' GLES2 renderer and Electron's GPU process.
     if [ "$IMG_TARGET" = pc ]; then
@@ -490,6 +651,12 @@ GROUP_EOF
   fi
   cp "$KEYS/public/update-pub.key" "$SEED/etc/allternit/update-pub.key"
   chmod 444 "$SEED/etc/allternit/update-pub.key"
+  # Step 143: where control.rs (/usr/bin) and the installer's mkfs search (/usr/sbin) look.
+  [ -e "$SEED/usr/bin/allternit-install" ] || ln -s ../lib/allternit/allternit-install "$SEED/usr/bin/allternit-install"
+  if [ -n "$MKFS_EXT4" ]; then
+    mkdir -p "$SEED/usr/sbin"
+    [ -e "$SEED/usr/sbin/mkfs.ext4" ] || [ -L "$SEED/usr/sbin/mkfs.ext4" ] || ln -s ../lib/allternit/mkfs.ext4 "$SEED/usr/sbin/mkfs.ext4"
+  fi
   if [ "$IMG_TARGET" = pc ]; then
     mkdir -p "$SEED/lib" "$SEED/usr/share/licenses"
     cp -R "$FW/lib-firmware" "$SEED/lib/firmware"
@@ -635,10 +802,31 @@ GROUP_EOF
   # TEST db key: OVMF enrolled with the matching cert (qemu-boot.sh) accepts only this file.
   sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os.efi" "$OUT/allternit-os-unsigned.efi" \
     || die "sbsign failed"
+  # Step 161 (CI only): a second signed UKI whose command line adds allternit.test.crash=desktop
+  # (and drops the one-shot suspend), for qemu-boot.sh --crash-desktop to put on a copy of the
+  # disk. Only --ci images get it; --release never does, and init ignores the switch on a release
+  # image anyway.
+  rm -f "$OUT/allternit-os-crash.efi" "$OUT/allternit-os-crash-unsigned.efi"
+  if [ "$DESKTOP" -eq 1 ] && [ "$CI_FLAGS" -ne 0 ] && [ "$RELEASE" = 0 ]; then
+    CRASH_CMDLINE="$(printf '%s' "$UKI_CMDLINE" | sed 's/ allternit\.ci\.suspend=1//') allternit.test.crash=desktop"
+    ukify build --linux "$OUT/bzImage" --cmdline "$CRASH_CMDLINE" --output "$OUT/allternit-os-crash-unsigned.efi"
+    sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os-crash.efi" "$OUT/allternit-os-crash-unsigned.efi" \
+      || die "sbsign failed (crash UKI)"
+    rm -f "$OUT/allternit-os-crash-unsigned.efi"
+  fi
+  if [ "$LIVE" -eq 1 ]; then
+    # Step 143: the UKI the installer puts on the installed disk (no live switches). Same slot
+    # manifests, so it needs no new verity data. The unsigned copy stays for qemu-boot.sh --install
+    # (step 147 re-signs it with a second db key).
+    ukify build --linux "$OUT/bzImage" --cmdline "$INST_CMDLINE allternit.slot=a" --output "$OUT/allternit-os-install-unsigned.efi"
+    sbsign --key "$KEYS/db.key" --cert "$KEYS/public/db.crt" --output "$OUT/allternit-os-install.efi" "$OUT/allternit-os-install-unsigned.efi" \
+      || die "sbsign failed (installed-disk UKI)"
+  fi
 
   # 4c2. provenance: SBOM + one signed manifest per slot (image sha256, verity root, UKI and
   # SBOM sha256, version). Public files only go in OUT/provenance (that folder is uploaded).
   VERSION_ID="os-$(printf '%s' "$COMMIT" | cut -c1-12)"
+  [ -z "$VERSION_OPT" ] || VERSION_ID=$VERSION_OPT
   FW_ARG=""; [ "$IMG_TARGET" != pc ] || FW_ARG="$FW"
   if [ "$DESKTOP" -eq 1 ]; then
     # Step 121: plus one row per userland lock line and the Desktop + gizzi-code pins.
@@ -665,12 +853,21 @@ GROUP_EOF
   # pc: the UKI carries the firmware, so the ESP is its size plus room for A/B state and a
   # second UKI during an update.
   [ "$IMG_TARGET" != pc ] || ESP_MB=$(( $(wc -c < "$OUT/allternit-os.efi") * 2 / 1048576 + 64 ))
+  # Live media also carries the staged installed UKI. Atomic replacement needs a third copy.
+  if [ "$LIVE" -eq 1 ]; then
+    ESP_MB=$((ESP_MB + $(wc -c < "$OUT/allternit-os-install.efi") / 1048576 + 1))
+  fi
   if [ -n "$MODEL" ]; then
     MODEL_MB=$(( ($(wc -c < "$MODEL") / 1048576) + 1 ))
     STATE_DATA_MB=$((MODEL_MB + 128))
   fi
   # Step 121: the Desktop's HOME (Electron profile, caches, allternit-api data) is on the state.
   [ "$DESKTOP" -eq 0 ] || STATE_DATA_MB=$((STATE_DATA_MB + 3072))
+  # Step 155: the pack subset (about 2.45 GB for router + router.fast + embedder) plus slack for the ext4 overhead.
+  if [ -n "$PACK_MODELS" ]; then
+    PACK_MB=$(( $(cat "$PACK_MODELS"/*.gguf | wc -c) / 1048576 + 1 ))
+    STATE_DATA_MB=$((STATE_DATA_MB + PACK_MB + 256))
+  fi
   STATE_MB=$((STATE_DATA_MB + LUKS_MB))
   DISK="$OUT/allternit-os.img"
   ESP_OFF_MB=1
@@ -697,6 +894,10 @@ GROUP_EOF
   mkfs.vfat -F 32 -n ESP -i "$(derive esp-volume-id 8)" "$ESP_IMG" >/dev/null
   mmd -i "$ESP_IMG" ::/EFI ::/EFI/BOOT ::/allternit
   mcopy -i "$ESP_IMG" "$OUT/allternit-os.efi" ::/EFI/BOOT/BOOTX64.EFI
+  if [ "$LIVE" -eq 1 ]; then
+    mmd -i "$ESP_IMG" ::/allternit/install
+    mcopy -i "$ESP_IMG" "$OUT/allternit-os-install.efi" ::/allternit/install/BOOTX64.EFI
+  fi
   printf '# AllternitOS A/B boot state (plan step 30b). Written by PID 1 and allternit-update.\nactive=a\ntries=3\nconfirmed=0\n' \
     > "$OUT/bootstate"
   mcopy -i "$ESP_IMG" "$OUT/bootstate" ::/allternit/bootstate
@@ -722,6 +923,24 @@ GROUP_EOF
       chmod 644 "$SEED/model/model.gguf"
     fi
     [ "$DESKTOP" -eq 0 ] || mkdir -m 700 "$SEED/desktop"
+    if [ -n "$PACK_MODELS" ]; then
+      # Step 155 (CI): the pack subset, installed like a first-setup download would (allternit-pack
+      # finds each file present and hash-checks it instead of fetching), then switched to slot a.
+      say "pack: installing $PACK_ONLY from $PACK_MODELS into /state/models/a"
+      mkdir -p "$SEED/models/a"
+      for f in "$PACK_MODELS"/*.gguf; do [ -f "$f" ] && cp "$f" "$SEED/models/a/"; done
+      PM="$PROV_OUT/../pack-install"; rm -rf "$PM"; mkdir -p "$PM"
+      cp "$OS_DIR/model/pack/base.toml" "$PM/base.toml"
+      openssl pkeyutl -sign -inkey "$KEYS/update-sign.pem" -rawin -in "$PM/base.toml" -out "$PM/base.toml.sig"
+      "$BIN/allternit-pack" install --manifest "$PM/base.toml" --sig "$PM/base.toml.sig" \
+        --pubkey "$KEYS/public/update-pub.key" --root "$SEED/models" --only "$PACK_ONLY" --slot a \
+        --no-admit --fallback /state/model/model.gguf || die "allternit-pack install failed"
+      # The registry was written with the build-time root; the model service reads /state/models.
+      sed -i "s#$SEED/models#/state/models#g" "$SEED/models/registry.json"
+      ! grep -q "$SEED" "$SEED/models/registry.json" || die "registry.json still names the build path"
+      chmod -R a+rX "$SEED/models"
+      rm -rf "$PM"
+    fi
     mke2fs -q -t ext4 -L state -E root_owner=0:0 -d "$SEED" "$PLAIN_IMG"
     rm -rf "$SEED"
     if [ "$DESKTOP" -eq 1 ]; then
@@ -760,9 +979,12 @@ GROUP_EOF
     "$IMG_TARGET" "$OUT/allternit-os.img" "$SLOT_MB" "$ESP_OFF_MB" "$SYS_A_OFF_MB" "$SYS_B_OFF_MB" "$STATE_OFF_MB" \
     "$ROOT_a" "$ROOT_b" "$BIN/allternit-update" "$KEYS" "$PROV_OUT" "$PROV_SH" "$OUT/allternit-os-unsigned.efi" > "$OUT/boot.env"
   [ "$DESKTOP" -eq 0 ] || printf 'DESKTOP=1\n' >> "$OUT/boot.env"
+  [ "$LIVE" -eq 0 ] || printf 'LIVE=1\nCI_INSTALL=%s\nINSTALL_UKI_UNSIGNED=%s\n' "$CI_INSTALL" "$OUT/allternit-os-install-unsigned.efi" >> "$OUT/boot.env"
+  [ -z "$NETUPDATE_URL" ] || printf 'NETUPDATE_URL=%s\n' "$NETUPDATE_URL" >> "$OUT/boot.env"
   say "UKI path: wrote $OUT/allternit-os.img"
 else
   [ "$DESKTOP" -eq 0 ] || die "--desktop needs the UKI disk path (ukify, sgdisk, mkfs.vfat, mcopy)"
+  [ "$LIVE" -eq 0 ] || die "--live needs the UKI disk path (ukify, sgdisk, mkfs.vfat, mcopy)"
   say "ukify/sgdisk/mkfs.vfat/mcopy not all available: FALLBACK, no UKI and no disk image."
   say "no system slot either: init runs the userland from the initramfs (no dm-verity)."
   say "the bzImage (initramfs embedded) is booted directly with: -kernel bzImage -append '$CMDLINE'"

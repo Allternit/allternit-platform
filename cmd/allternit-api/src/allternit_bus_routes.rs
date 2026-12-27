@@ -366,12 +366,13 @@ struct ResolveConnectorsRequest {
     bindings: Vec<ConnectorBindingInput>,
 }
 
+/// A stored connector credential by name. Never carries the token: connector
+/// calls run on the server (`connector_routes`, the per-user MCP proxy).
 #[derive(Debug, Serialize)]
 struct ResolvedConnectorCredential {
     connector_id: String,
     provider: String,
     key: String,
-    value: String,
     source: &'static str,
 }
 
@@ -379,8 +380,8 @@ struct ResolvedConnectorCredential {
 /// `connector_connections`: sidecar-backed connectors (runtime access goes
 /// through the MCP proxy, `via: "mcp"`) and the `allternit-mail` connector
 /// (per-agent mailbox, key sealed in `agent_identity_channels`,
-/// `via: "agent_email"`). Additive alongside `credentials` — env-token
-/// resolution for rust_native rows is unchanged.
+/// `via: "agent_email"`). Additive alongside `credentials`, which names the
+/// stored tokens of rust_native rows.
 #[derive(Debug, Serialize)]
 struct ResolvedConnectorConnection {
     connector_id: String,
@@ -489,26 +490,24 @@ async fn resolve_agent_connectors(
                     }
                     Some((access_token, refresh_token, _)) => {
                         if let Some(token) = access_token {
-                            let plain = crate::token_crypto::open(&token);
-                            if !plain.is_empty() {
+                            // Opened only to check it is usable; dropped here.
+                            if !crate::token_crypto::open(&token).is_empty() {
                                 credentials.push(ResolvedConnectorCredential {
                                     connector_id: b.connector_id.clone(),
                                     provider: b.provider.clone(),
                                     key: format!("{}_ACCESS_TOKEN", env_key(&b.provider)),
-                                    value: plain,
                                     source: "connector_connections",
                                 });
                                 resolved = true;
                             }
                         }
                         if let Some(token) = refresh_token {
-                            let plain = crate::token_crypto::open(&token);
-                            if !plain.is_empty() {
+                            // Opened only to check it is usable; dropped here.
+                            if !crate::token_crypto::open(&token).is_empty() {
                                 credentials.push(ResolvedConnectorCredential {
                                     connector_id: b.connector_id.clone(),
                                     provider: b.provider.clone(),
                                     key: format!("{}_REFRESH_TOKEN", env_key(&b.provider)),
-                                    value: plain,
                                     source: "connector_connections",
                                 });
                             }
@@ -533,13 +532,12 @@ async fn resolve_agent_connectors(
                         .map_err(internal)?;
 
                     if let Some(value) = sealed {
-                        let plain = crate::token_crypto::open(&value);
-                        if !plain.is_empty() {
+                        // Opened only to check it is usable; dropped here.
+                        if !crate::token_crypto::open(&value).is_empty() {
                             credentials.push(ResolvedConnectorCredential {
                                 connector_id: b.connector_id.clone(),
                                 provider: b.provider.clone(),
                                 key: format!("{}_TOKEN", env_key(&b.provider)),
-                                value: plain,
                                 source: "allternit_vault",
                             });
                             resolved = true;
@@ -1191,6 +1189,63 @@ mod email_local_part_tests {
                 params![id, name],
             )
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn connectors_resolve_names_the_credential_and_never_returns_the_token() {
+        use tower::ServiceExt;
+        const TOKEN: &str = "made-up-connector-token-5678";
+        const REFRESH: &str = "made-up-refresh-token-9012";
+        let temp = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(temp.path()).await;
+        add_agent(&state, "agent-a", "Ledger");
+        state
+            .db
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO connector_connections (id, connector_id, user_id, auth_type, status, access_token, refresh_token, backend)
+                 VALUES ('c1', 'slack', 'u1', 'oauth2', 'connected', ?1, ?2, 'rust_native')",
+                params![crate::token_crypto::seal(TOKEN), crate::token_crypto::seal(REFRESH)],
+            )
+            .unwrap();
+        let user = AuthUser {
+            user_id: "u1".to_string(),
+            email: None,
+            name: None,
+            avatar_url: None,
+            tenant_id: None,
+            organization_id: None,
+            organization_role: None,
+            organization_slug: None,
+        };
+        let body = json!({ "bindings": [{ "connector_id": "slack", "provider": "slack", "label": "Slack" }] });
+        let response = allternit_bus_router()
+            .with_state(state)
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/agents/agent-a/connectors/resolve")
+                    .header("content-type", "application/json")
+                    .extension(user)
+                    .body(axum::body::Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(!text.contains(TOKEN) && !text.contains(REFRESH));
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["missing"], json!([]));
+        assert_eq!(
+            body["credentials"],
+            json!([
+                { "connector_id": "slack", "provider": "slack", "key": "SLACK_ACCESS_TOKEN", "source": "connector_connections" },
+                { "connector_id": "slack", "provider": "slack", "key": "SLACK_REFRESH_TOKEN", "source": "connector_connections" },
+            ])
+        );
     }
 
     #[tokio::test]

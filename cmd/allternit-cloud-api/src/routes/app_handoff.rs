@@ -314,6 +314,37 @@ pub(crate) async fn app_session_caller(db: &PgPool, headers: &HeaderMap, artifac
     Ok(Some(grant.caller()))
 }
 
+/// The app session on a public app request, checked against the requested
+/// `slug` before anything about that slug is read, so the answer never
+/// depends on whether the slug exists. `Ok(None)` = no `aps_` bearer. A
+/// session that is unknown, expired, revoked, or not for this slug (neither
+/// its app's slug nor an active hosted link name of it) is 401
+/// `app_session_invalid`, the same for a slug that doesn't exist.
+pub(crate) async fn app_session_for_slug(db: &PgPool, headers: &HeaderMap, slug: &str) -> Result<Option<(String, Caller)>> {
+    let Some(token) = bearer(headers).filter(|t| t.starts_with(SESSION_PREFIX)) else {
+        return Ok(None);
+    };
+    let grant = sqlx::query_as::<_, Grant>(
+        "SELECT s.user_id, s.email, s.name, s.org_id, s.org_role, s.artifact_id, s.app_slug \
+         FROM app_sessions s WHERE s.token_hash = $1 AND s.expires_at > now() \
+           AND (EXISTS (SELECT 1 FROM artifacts a WHERE a.id = s.artifact_id AND a.app_slug = $2) \
+             OR EXISTS (SELECT 1 FROM share_links l WHERE l.artifact_id = s.artifact_id AND l.subdomain = $2 \
+                          AND l.kind = 'hosted' AND l.subject = 'artifact' AND l.status = 'active'))",
+    )
+    .bind(token_hash(token))
+    .bind(slug)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| {
+        ArtifactError::coded(
+            StatusCode::UNAUTHORIZED,
+            "app_session_invalid",
+            "The app session has expired. Open the app again.",
+        )
+    })?;
+    Ok(Some((grant.artifact_id.clone(), grant.caller())))
+}
+
 #[cfg(test)]
 #[path = "app_handoff_tests.rs"]
 mod tests;

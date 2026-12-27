@@ -52,7 +52,7 @@ struct AutomationTasksListView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 32, height: 32)
                 .background(Color("BgPanel"))
                 .clipShape(Circle())
@@ -92,7 +92,7 @@ struct AutomationTasksListView: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
 
@@ -106,7 +106,7 @@ struct AutomationTasksListView: View {
                     }) {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .background(Color("BgPanel"))
                             .clipShape(Circle())
@@ -178,8 +178,8 @@ struct AutomationTasksListView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
-                TextField("Search automation tasks", text: $searchText)
+                    .foregroundColor(Color.lookSecondary)
+                TextField("Search automation tasks", text: $searchText, prompt: Text("Search automation tasks").foregroundColor(Color.lookPlaceholder))
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))
                     .textInputAutocapitalization(.never)
@@ -188,7 +188,7 @@ struct AutomationTasksListView: View {
                     Button(action: { searchText = "" }) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -250,19 +250,19 @@ struct AutomationTasksListView: View {
                         .lineLimit(1)
                     Text(job.schedule.displayText)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                     if let nextRunText = Self.relativeText(job.nextRunAt) {
                         Text("Next run \(nextRunText)")
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 Spacer()
                 statusBadge(job.status)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 64)
@@ -312,7 +312,7 @@ struct AutomationTasksListView: View {
         case "active": return Theme.statusSuccess
         case "paused": return Theme.statusWarning
         case "error": return Theme.statusError
-        default: return Color("TextSecondary")
+        default: return Color.lookSecondary
         }
     }
 

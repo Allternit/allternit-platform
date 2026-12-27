@@ -206,7 +206,7 @@ Hit the Playwright session directly without the planning loop.
 | `POST`   | `/v1/computer-use/execute`              | Start a planning loop run |
 | `GET`    | `/v1/computer-use/runs/{id}`            | Get current run state |
 | `GET`    | `/v1/computer-use/runs/{id}/events`     | SSE event stream for a run |
-| `POST`   | `/v1/computer-use/runs/{id}/approve`    | Approve or deny a pending action |
+| `POST`   | `/v1/computer-use/runs/{id}/approve`    | Approve or deny a pending action. Use `/api/aci/approve/{id}` on allternit-api |
 | `POST`   | `/v1/computer-use/runs/{id}/cancel`     | Cancel a running loop |
 | `GET`    | `/v1/computer-use/sessions`             | List active browser sessions |
 | `POST`   | `/v1/computer-use/sessions`             | Create a new session |
@@ -283,12 +283,16 @@ SSE event types: `plan.created` · `action.started` · `screenshot.captured` · 
 
 **Approving a pending action:**
 
+Only a person can say yes. Answer in the Allternit app, which calls allternit-api with your signed-in session:
+
 ```bash
-curl -X POST http://localhost:8760/v1/computer-use/runs/cu-xyz789/approve \
-  -H "Content-Type: application/json" \
-  -d '{"decision": "approve"}'
-  # decision: "approve" | "deny" | "cancel"
+# approve
+curl -X POST "http://127.0.0.1:8013/api/aci/approve/cu-xyz789" \
+  -H "Authorization: Bearer $YOUR_SESSION_TOKEN"
+# deny: add ?deny=true
 ```
+
+API keys, agents, runs and MCP clients get `403 forbidden_caller`. When Allternit Desktop started the gateway, a direct call to `http://localhost:8760/v1/computer-use/runs/{id}/approve` also gets `403`. A run started for an Automation Task takes no approval here.
 
 Approvals time out after **120 seconds** and default to denied.
 

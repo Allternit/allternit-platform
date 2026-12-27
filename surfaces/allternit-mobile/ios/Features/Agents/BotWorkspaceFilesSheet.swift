@@ -49,7 +49,7 @@ struct BotWorkspaceFilesSheet: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(loadError)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .multilineTextAlignment(.center)
                         Button("Retry") {
                             Task { await loadFiles() }
@@ -74,10 +74,10 @@ struct BotWorkspaceFilesSheet: View {
                                             Spacer()
                                             Text(file.sizeLabel)
                                                 .font(.caption)
-                                                .foregroundColor(Color("TextSecondary"))
+                                                .foregroundColor(Color.lookSecondary)
                                             Image(systemName: "chevron.right")
                                                 .font(.system(size: 11, weight: .bold))
-                                                .foregroundColor(Color("TextSecondary"))
+                                                .foregroundColor(Color.lookSecondary)
                                         }
                                     }
                                     .buttonStyle(.plain)
@@ -93,14 +93,14 @@ struct BotWorkspaceFilesSheet: View {
                                                 .foregroundColor(Color("AccentPrimary"))
                                             Text(doc)
                                                 .font(.system(.subheadline, design: .monospaced))
-                                                .foregroundColor(Color("TextSecondary"))
+                                                .foregroundColor(Color.lookSecondary)
                                             Spacer()
                                             if isCreating {
                                                 ProgressView()
                                             } else {
                                                 Text("Create")
                                                     .font(.caption)
-                                                    .foregroundColor(Color("TextSecondary"))
+                                                    .foregroundColor(Color.lookSecondary)
                                             }
                                         }
                                     }
@@ -114,7 +114,7 @@ struct BotWorkspaceFilesSheet: View {
                                         .tracking(0.8)
                                     Text(group.category.guidance)
                                         .font(.caption2)
-                                        .foregroundColor(Color("TextSecondary").opacity(0.8))
+                                        .foregroundColor(Color.lookSecondary.opacity(0.8))
                                 }
                             }
                         }
@@ -232,7 +232,7 @@ private struct BotNewWorkspaceFileSheet: View {
                     }
                     Text(category.guidance)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } header: {
                     Text("Category")
                 }

@@ -145,7 +145,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     var detailsOpen by remember { mutableStateOf(false) }
     var environment by remember(sessionId) { mutableStateOf<com.allternit.feature.projects.ThreadEnvironment?>(null) }
     var editOpen by remember { mutableStateOf(false) }
-    var lookOpen by remember { mutableStateOf(false) }
+    val chrome = com.allternit.core.design.LocalLookChrome.current
     var deleteOpen by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var acting by remember { mutableStateOf(false) }
@@ -329,7 +329,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                                 val stageNeeds = store.threads(bot.id).filter { it.group == "waiting" && it.currentSessionId != sid }
                                 val stageSuggestions = store.threads(bot.id).filter { it.status == "proposed" }
                                 if (onStage) BotChatStage(
-                                    bot, live.first.takeIf { live.third }, working = live.third && !live.second,
+                                    bot, live.first.takeIf { live.third }, working = live.third && !live.second, thinking = vm.isThinking,
                                     needs = stageNeeds,
                                     suggestions = stageSuggestions,
                                     onOpen = ::open, onApprove = { act(it, "approve") }, onDecline = { act(it, "decline") },
@@ -387,10 +387,26 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
         VoiceFullSlot(voiceHost, onEnd = endVoice, bot = voiceBot)
     }
 
+    var botPicker by remember(bot.id) { mutableStateOf(false) }
+    if (botPicker) LibrarySheet(title = "Switch bot", testTag = "botThreadPicker", onDismiss = { botPicker = false },
+        trailing = LibrarySheetAction("Cancel", bold = false) { botPicker = false }) {
+        val available = store.bots.filter { it.id != bot.id }
+        RowGroup(Modifier.padding(vertical = 8.dp)) {
+            available.forEachIndexed { index, other ->
+                NavRow(other.displayName, DesignR.drawable.ph_list, null, "switchBot${other.id}", last = index == available.lastIndex) {
+                    botPicker = false
+                    nav.open(BotRoute.Chat(other.id, null))
+                }
+            }
+        }
+    }
     if (menuOpen) LibrarySheet(title = bot.displayName, testTag = "botThreadMenuSheet", onDismiss = { menuOpen = false }, trailing = LibrarySheetAction("Done", bold = true) { menuOpen = false }) {
         RowGroup(Modifier.padding(vertical = 8.dp)) {
             NavRow("Computer", com.allternit.core.design.R.drawable.ph_desktop, null, "botMenuComputer", last = false) { menuOpen = false; nav.open(BotRoute.Computer(bot.id)) }
             NavRow("Live stage", com.allternit.core.design.R.drawable.ph_tray, null, "botMenuStage", last = false) { menuOpen = false; nav.open(BotRoute.Stage(bot.id)) }
+            if (store.bots.any { it.id != bot.id }) {
+                NavRow("Switch bot", DesignR.drawable.ph_list, null, "botMenuSwitch", last = false) { menuOpen = false; botPicker = true }
+            }
             NavRow("Switch thread", com.allternit.core.design.R.drawable.ph_list, null, "botMenuThreads", last = false) { menuOpen = false; deck = DeckTab.Threads }
             NavRow("Show ${bot.displayName}", com.allternit.core.design.R.drawable.ph_eye, null, "botMenuShow", last = false) { menuOpen = false; deck = DeckTab.Thread; docked = false }
             thread?.let { t ->
@@ -402,8 +418,11 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
                 NavRow("Details", DesignR.drawable.ph_info, null, "botMenuDetails", last = false) { menuOpen = false; detailsOpen = true }
             }
             NavRow(if (store.isPinned(bot.id)) "Unpin" else "Pin", com.allternit.core.design.R.drawable.ph_star, null, "botMenuPin", last = false) { store.togglePin(bot.id); menuOpen = false }
-            // Look (Shell IA M4): background colour + 22 looks, in the ⋯ menu (not a header button).
-            NavRow("Look", com.allternit.core.design.R.drawable.ph_paint_brush, null, "botMenuLook", last = false) { menuOpen = false; lookOpen = true }
+            // Name, picture, colours and wallpaper: the Customize sheet, on this bot.
+            NavRow("Customize", com.allternit.core.design.R.drawable.ph_paint_brush, null, "botMenuCustomize", last = false) {
+                menuOpen = false
+                chrome.openCustomize(com.allternit.core.design.CustomizeRequest(com.allternit.core.design.CustomizeTab.This, target = com.allternit.core.design.CustomizeTarget.Bot(bot.id)))
+            }
             NavRow("Edit bot", com.allternit.core.design.R.drawable.ph_pencil_simple, null, "botMenuEdit", last = false) { menuOpen = false; editOpen = true }
             NavRow("Bot settings", com.allternit.core.design.R.drawable.ph_gear, null, "botMenuSettings", last = bot.isPrimaryTemplateBot) { menuOpen = false; deck = DeckTab.Bot } // the deck's Bot page, same as the bot chip (web: gear sets deck to Bot)
             if (!bot.isPrimaryTemplateBot) NavRow("Delete bot", DesignR.drawable.ph_trash, null, "botMenuDelete", destructive = true) { menuOpen = false; deleteOpen = true }
@@ -422,9 +441,9 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             acting = acting,
             onResolve = { detailsOpen = false; act(t, "resolve") },
             onDismiss = { detailsOpen = false },
+            orderedBy = t.orderedBy.takeIf { t.kind == "task" },
         )
     }
-    if (lookOpen) host.lookSheet(bot, { scope.launch { store.refreshAgents() } }, { lookOpen = false })
     if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host.backend) { editOpen = false; scope.launch { store.refreshAll() } }
     if (deleteOpen) ConfirmSheet(
         title = "Delete ${bot.displayName}?", message = "Its chats, routines and files go with it. This can't be undone.",
@@ -499,12 +518,12 @@ private fun BotGreeting(bot: BotRecord, onPrompt: (String) -> Unit) {
  */
 @Composable
 private fun BotChatStage(
-    bot: BotRecord, statusLine: String?, working: Boolean, needs: List<BotThread>, suggestions: List<BotThread>,
+    bot: BotRecord, statusLine: String?, working: Boolean, thinking: Boolean, needs: List<BotThread>, suggestions: List<BotThread>,
     onOpen: (BotThread) -> Unit, onApprove: (BotThread) -> Unit, onDecline: (BotThread) -> Unit, onDock: () -> Unit,
 ) {
     val c = AllternitTheme.colors
     Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).testTag("botChatStage"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Dock ${bot.displayName}", onClick = onDock)) { BotAvatar(bot, 96.dp, live = true, working = working) }
+        Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Dock ${bot.displayName}", onClick = onDock)) { BotAvatar(bot, 96.dp, live = true, working = working, state = if (thinking) BotAvatarState.Thinking else null) }
         statusLine?.let { Text(it, color = c.textSecondary, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center) }
         needs.take(2).forEach { t ->
             StageRow(t.displayTitle, "Needs you", AllternitStatic.StatusWarning, "botStageNeed${t.id}") { onOpen(t) }
@@ -625,7 +644,7 @@ internal fun BotLiveStageScreen(bot: BotRecord, host: BotsHost, store: BotModeSt
             Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(c.accentPrimary.copy(alpha = 0.12f), Color.Transparent))).padding(vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BotAvatar(bot, 96.dp, live = true, working = vm.isStreaming)
+            BotAvatar(bot, 96.dp, live = true, working = vm.isStreaming, state = if (vm.isThinking) BotAvatarState.Thinking else null)
             Text(line, color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
             Pill(if (trayOpen) "Close" else "Hand it something", "botStageTray", icon = if (trayOpen) com.allternit.core.design.R.drawable.ph_x else com.allternit.core.design.R.drawable.ph_tray) { trayOpen = !trayOpen }
         }
@@ -715,3 +734,7 @@ internal fun readableScheme(theme: AllternitColorScheme, bg: Color?): AllternitC
     val ink = if (contrast(Color.Black, bg) >= contrast(Color.White, bg)) Color.Black else Color.White
     return best.copy(textPrimary = ink, textSecondary = ink.copy(alpha = 0.78f))
 }
+
+/** Streaming, with nothing of the reply written yet. */
+private val ChatViewModel.isThinking: Boolean
+    get() = isStreaming && messages.lastOrNull()?.let { it.role == "assistant" && it.content.isEmpty() } == true

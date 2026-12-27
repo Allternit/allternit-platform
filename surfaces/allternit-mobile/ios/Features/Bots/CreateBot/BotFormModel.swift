@@ -124,7 +124,7 @@ final class BotFormModel: ObservableObject {
                 modelId = model.model
                 provider = model.provider
             }
-            look.configure(avatar: nil, accent: accent, displayName: "", vendorId: nil)
+            look.configure(avatar: nil, accent: accent, displayName: "", vendorId: nil, create: true, taken: Self.takenSheets)
         }
     }
 
@@ -562,13 +562,12 @@ final class BotFormModel: ObservableObject {
         ])
     }
 
-    /// The avatar the form saves when the Look editor couldn't load: the wizard's Gizzi default.
-    private var fallbackAvatar: JSONValue {
-        .object([
-            "type": .string("mascot"), "mascotTemplate": .string("gizzi"),
-            "colors": .object(["primary": .string(accent), "secondary": .string("#ffffff"), "glow": .string(accent)]),
-            "currentEmotion": .string("pleased"),
-        ])
+    /// The sprite sheets the account's bots already wear, so the Look page opens
+    /// on a free character. Nil while the app holds no roster.
+    private static var takenSheets: [String]? {
+        let agents = AgentHubStore.shared.agents
+        guard !agents.isEmpty else { return nil }
+        return agents.filter { $0.isBot && $0.status != "archived" }.compactMap { NewBotCharacter.wornSheet($0.config) }
     }
 
     /// buildCreateBotPayload + agent.service createAgent.
@@ -588,9 +587,9 @@ final class BotFormModel: ObservableObject {
         profile["botCategory"] = .string(category)
         if makeMain { profile["chiefOfStaff"] = .bool(true) }
 
-        let avatar = look.avatar ?? fallbackAvatar
         var config = MeetAgentsAPI.object(body["config"]) ?? [:]
-        config["avatar"] = avatar
+        // No look (the Look page never loaded): send none, and the server assigns one.
+        config["avatar"] = look.avatar
         config["isBot"] = .bool(true)
         config["botProfile"] = .object(profile)
         config["botBrain"] = botBrain
@@ -609,7 +608,7 @@ final class BotFormModel: ObservableObject {
         body["max_iterations"] = .number(Double(maxIterations))
         body["temperature"] = .number(temperature)
         body["config"] = .object(config)
-        if let data = try? JSONEncoder().encode(avatar) { body["avatar"] = .string(String(decoding: data, as: UTF8.self)) }
+        body["avatar"] = look.avatar.flatMap { try? JSONEncoder().encode($0) }.map { .string(String(decoding: $0, as: UTF8.self)) }
         if body["character_json"] == nil { body["character_json"] = Self.defaultCharacterLayer(name: handle, domain: category, displayName: displayName) }
         if body["trust_tier"] == nil { body["trust_tier"] = .string("standard") }
         body["harness_config"] = .object(["mode": .string(harnessMode)])

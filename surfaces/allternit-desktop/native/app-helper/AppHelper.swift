@@ -69,6 +69,9 @@ final class HelperDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
   var window: NSWindow!
   var webView: WKWebView!
   var statusItem: NSStatusItem?
+  private var previousFrame: NSRect?
+  private var badgeTimer: Timer?
+  private var readingCount = false
   let opts = parseOptions()
   lazy var appName: String =
     (Bundle.main.infoDictionary?["CFBundleName"] as? String) ?? "Allternit App"
@@ -76,6 +79,7 @@ final class HelperDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
   func applicationDidFinishLaunching(_ n: Notification) {
     buildMainMenu()
     let config = WKWebViewConfiguration()
+    config.applicationNameForUserAgent = "AllternitAppHelper"
     config.websiteDataStore = .default()  // per bundle id, so per app
     webView = WKWebView(frame: .zero, configuration: config)
     webView.navigationDelegate = self
@@ -116,10 +120,14 @@ final class HelperDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
       let show = NSMenuItem(title: "Show \(appName)", action: #selector(showWindow), keyEquivalent: "")
       show.target = self
       m.addItem(show)
+      m.addItem(compactItem())
       m.addItem(.separator())
       m.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
       item.menu = m
       statusItem = item
+    }
+    badgeTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+      self?.refreshCount()
     }
   }
 
@@ -149,6 +157,7 @@ final class HelperDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     let reload = NSMenuItem(title: "Reload", action: #selector(reloadPage), keyEquivalent: "r")
     reload.target = self
     view.addItem(reload)
+    view.addItem(compactItem())
     viewItem.submenu = view
 
     let winItem = NSMenuItem(); main.addItem(winItem)
@@ -158,6 +167,68 @@ final class HelperDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
     winItem.submenu = win
     NSApp.mainMenu = main
     NSApp.windowsMenu = win
+  }
+
+  func compactItem() -> NSMenuItem {
+    let item = NSMenuItem(
+      title: "Toggle Compact Window", action: #selector(toggleCompact), keyEquivalent: "")
+    item.target = self
+    return item
+  }
+
+  @objc func toggleCompact() {
+    showWindow()
+    if let frame = previousFrame {
+      window.level = .normal
+      window.minSize = NSSize(width: 480, height: 360)
+      window.setFrame(frame, display: true)
+      previousFrame = nil
+    } else {
+      previousFrame = window.frame
+      window.minSize = NSSize(width: 320, height: 300)
+      window.setContentSize(NSSize(width: 360, height: 420))
+      window.level = .floating
+    }
+  }
+
+  func setCount(_ count: String?) {
+    NSApp.dockTile.badgeLabel = count
+    statusItem?.button?.title = count ?? (statusItem?.button?.image == nil ? String(appName.prefix(3)) : "")
+  }
+
+  // Read an explicitly selected numeric value from the host, never child frames.
+  func refreshCount() {
+    guard window.isVisible, let url = webView.url, let base = opts.url,
+          url.scheme == "https", url.host == base.host, url.port == base.port,
+          url.path == base.path else {
+      setCount(nil)
+      return
+    }
+    guard !readingCount else { return }
+    readingCount = true
+    webView.evaluateJavaScript("""
+      (() => {
+        const node = document.querySelector('.aw-quick-widgets [data-app-counter]');
+        return node && !document.hidden && Date.now() - Number(node.dataset.updated) < 90000
+          ? node.dataset.appCounter : '';
+      })()
+      """) { [weak self] result, _ in
+        guard let self = self else { return }
+        self.readingCount = false
+        guard self.window.isVisible, self.webView.url == url,
+              let text = result as? String, let value = Int(text), value >= 0
+        else {
+          self.setCount(nil)
+          return
+        }
+        self.setCount(value > 999 ? "999+" : String(value))
+      }
+  }
+
+  func windowWillClose(_ notification: Notification) { setCount(nil) }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    setCount(nil)
   }
 
   @objc func showWindow() {

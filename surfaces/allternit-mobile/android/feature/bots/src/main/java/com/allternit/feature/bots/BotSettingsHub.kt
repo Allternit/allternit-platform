@@ -74,7 +74,7 @@ import com.allternit.core.design.R as DesignR
 
 /*
  * Bot settings as hub rows (Shell IA M1, allternit-ai BotSettingsHub.tsx, #1676): Behavior, Memory, Abilities,
- * Triggers, Knowledge and files, Limits, Runs on, Look. Each row opens its page; back returns to the hub.
+ * Triggers, Knowledge and files, Limits, Runs on. Each row opens its page; back returns to the hub.
  * The pages hold the bot's existing Android controls (moved here, none removed) plus the 12-05 routes:
  *   GET      /api/v1/bots/:id/triggers   (platform #3757)  Schedule, Webhook, Connector event
  *   GET|PUT  /api/v1/bots/:id/abilities  (platform #3760)  connectors, MCP servers, skills, plugins, tools, permission level
@@ -239,15 +239,15 @@ internal enum class BotSettingsPage(val title: String, val icon: Int, val tag: S
     Behavior("Behavior", DesignR.drawable.ph_chat_text, "behavior"),
     Memory("Memory", DesignR.drawable.ph_brain, "memory"),
     Abilities("Abilities", DesignR.drawable.ph_puzzle_piece, "abilities"),
+    CanUse("Can use", DesignR.drawable.ph_key, "canUse"),
     Triggers("Triggers", DesignR.drawable.ph_lightning, "triggers"),
     Knowledge("Knowledge and files", DesignR.drawable.ph_folder, "knowledge"),
     Limits("Limits", DesignR.drawable.ph_shield_check, "limits"),
     RunsOn("Runs on", DesignR.drawable.ph_cpu, "runsOn"),
-    Look("Look", DesignR.drawable.ph_paint_brush, "look"),
 }
 
 /**
- * The bot's settings (Bot › Settings tab, the bot page's Workspace pill, the chief dock's link): the eight hub
+ * The bot's settings (Bot › Settings tab, the bot page's Workspace pill, the chief dock's link): the seven hub
  * rows, then Publish to Marketplace. Replaces the flat AgentDetailView list; every control it had lives on a page.
  * [openPage] opens straight on one page (the bot Memory tab's Files and Behavior tiles); with [onPageClosed] set,
  * leaving a page calls it instead of showing the hub rows.
@@ -296,11 +296,11 @@ internal fun BotSettingsHubView(
                         when (current) {
                             BotSettingsPage.Behavior -> BehaviorPage(bot, store, signedIn)
                             BotSettingsPage.Abilities -> AbilitiesPage(bot, store, host, abilities, onChange = { abilities = it }, reload = { abilitiesTick++ })
+                            BotSettingsPage.CanUse -> CanUsePage(bot, host, signedIn)
                             BotSettingsPage.Triggers -> TriggersPage(bot, nav, signedIn, host?.openConnections)
                             BotSettingsPage.Knowledge -> KnowledgePage(bot, nav)
                             BotSettingsPage.Limits -> LimitsPage(bot, abilities, signedIn, onSaved = { abilities = it }, onOpenQuietHours = host?.let { h -> { h.openSettingsPage("notifications") } })
                             BotSettingsPage.RunsOn -> RunsOnPage(bot, store, nav, host)
-                            BotSettingsPage.Look -> LookPage(bot, store, host)
                             BotSettingsPage.Memory -> Unit
                         }
                     }
@@ -363,7 +363,7 @@ private fun <T> LoadStateBlock(state: BotLoad<T>, what: String, art: EmptyArtKin
 }
 
 @Composable
-private fun SubRow(title: String, sub: String?, icon: Int?, value: String? = null, testTag: String? = null, iconTint: androidx.compose.ui.graphics.Color? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
+private fun SubRow(title: String, sub: String?, icon: Int?, value: String? = null, testTag: String? = null, iconTint: androidx.compose.ui.graphics.Color? = null, subLines: Int = 2, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val c = AllternitTheme.colors
     Row(
         Modifier.fillMaxWidth().then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
@@ -374,7 +374,7 @@ private fun SubRow(title: String, sub: String?, icon: Int?, value: String? = nul
         if (icon != null) Icon(painterResource(icon), null, tint = iconTint ?: c.textSecondary, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = c.textPrimary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!sub.isNullOrEmpty()) Text(sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!sub.isNullOrEmpty()) Text(sub, color = c.textSecondary, fontSize = 12.5.sp, maxLines = subLines, overflow = TextOverflow.Ellipsis)
         }
         if (value != null) Text(value, color = c.textSecondary, fontSize = 13.5.sp, maxLines = 1)
         trailing?.invoke()
@@ -704,6 +704,58 @@ private fun TriggersPage(bot: BotRecord, nav: BotNavigator, signedIn: Boolean, o
     if (webhooksOpen) BotWebhooksSheet(onDismiss = { webhooksOpen = false; tick++ })
 }
 
+// MARK: - Can use (Vault)
+
+/** The logins, keys and apps this bot can use, with its own rule for each. Adding and replacing happens in Settings › Vault. */
+@Composable
+private fun CanUsePage(bot: BotRecord, host: BotsHost?, signedIn: Boolean) {
+    val c = AllternitTheme.colors
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var load by remember(bot.id) { mutableStateOf<VaultLoad<List<VaultItem>>>(VaultLoad.Loading) }
+    var tick by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    // The item whose rule was just sent; read back on the next load.
+    var sentRule by remember(bot.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(bot.id, tick, signedIn) {
+        val next = if (!signedIn || host == null) VaultLoad.SignedOut else VaultApi.items(host.backend)
+        val shown = load
+        if (shown is VaultLoad.Ready && next is VaultLoad.Failed) {
+            error = error ?: next.message
+            sentRule?.let { load = VaultLoad.Ready(shown.value.withUnknownRule(it, bot.id)) }
+        } else load = next
+        sentRule = null
+    }
+    val state: BotLoad<List<VaultItem>> = when (val l = load) {
+        VaultLoad.Loading -> BotLoad.Loading
+        VaultLoad.SignedOut -> BotLoad.SignedOut
+        VaultLoad.OldComputer -> BotLoad.Unavailable
+        VaultLoad.NoComputer -> BotLoad.Failed("Connect a computer first. Logins and keys are saved on it.")
+        is VaultLoad.Failed -> BotLoad.Failed(l.message)
+        is VaultLoad.Ready -> BotLoad.Ready(l.value.filter { i -> i.bots.any { it.id == bot.id } })
+    }
+    if (LoadStateBlock(state, "what this bot can use", EmptyArtKind.Key) { load = VaultLoad.Loading; tick++ }) return
+    val items = (state as BotLoad.Ready).data
+    error?.let { ErrorLine(it) }
+    if (items.isEmpty()) Text("${bot.displayName} has no logins, keys or apps yet.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+    listOf("login" to "Logins", "key" to "Keys", "app" to "App access").forEach { (kind, title) ->
+        val rows = items.filter { it.kind == kind }
+        if (rows.isEmpty()) return@forEach
+        SectionHeader(title)
+        RowGroup {
+            rows.forEach { item ->
+                val mine = item.bots.first { it.id == bot.id }
+                if (item.isApp) SubRow(item.title, "Set in Connections", DesignR.drawable.ph_plug, testTag = "botCanUse_${item.id}") { host?.openConnections?.invoke() }
+                else SubRow(item.title, mine.note(context) ?: item.username ?: item.hint, if (item.isKey) DesignR.drawable.ph_key else DesignR.drawable.ph_globe, testTag = "botCanUse_${item.id}", subLines = 3, trailing = {
+                    if (host != null) VaultRuleControl(item, mine, host.backend, onError = { error = it }, onSaved = { sentRule = item.id; tick++ })
+                })
+            }
+        }
+    }
+    Text(VAULT_RULE_SCOPE, color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+    if (items.any { it.isKey }) Text("Once a bot has been given a key, it can't be taken back until that session ends.", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+    if (host != null) RowGroup(Modifier.padding(top = 8.dp)) { NavRow("Open Vault", DesignR.drawable.ph_key, null, "botOpenVault") { host.openSettingsPage("vault") } }
+}
+
 // MARK: - Limits
 
 @Composable
@@ -805,7 +857,7 @@ private fun PermissionLevelRow(bot: BotRecord, state: BotLoad<BotAbilities>, onS
     ) { confirmAll = false; save(PermissionLevel.All) }
 }
 
-// MARK: - Knowledge, Runs on, Look
+// MARK: - Knowledge, Runs on
 
 @Composable
 private fun KnowledgePage(bot: BotRecord, nav: BotNavigator) {
@@ -821,17 +873,4 @@ private fun RunsOnPage(bot: BotRecord, store: BotModeStore, nav: BotNavigator, h
     RowGroup { BotModelRow(bot, host?.backend, nav, onChanged = { scope.launch { store.refreshAgents() } }, testTag = "agentModel", onOpenConnections = host?.openConnections) }
     SectionHeader("Sandbox")
     RowGroup { NavRow("The bot's own computer", DesignR.drawable.ph_desktop, null, "botSettingsComputer") { nav.open(BotRoute.Computer(bot.id)) } }
-}
-
-@Composable
-private fun LookPage(bot: BotRecord, store: BotModeStore, host: BotsHost?) {
-    val scope = rememberCoroutineScope()
-    var lookOpen by remember { mutableStateOf(false) }
-    var editOpen by remember { mutableStateOf(false) }
-    RowGroup(Modifier.padding(top = 8.dp)) {
-        if (host != null) NavRow("Background and look", DesignR.drawable.ph_paint_brush, bot.stageVariant, "botSettingsLook", last = !bot.isBot) { lookOpen = true }
-        if (bot.isBot) NavRow("Edit name, colour and job", DesignR.drawable.ph_pencil_simple, null, "agentEditLook") { editOpen = true }
-    }
-    if (lookOpen && host != null) host.lookSheet(bot, { scope.launch { store.refreshAgents() } }, { lookOpen = false })
-    if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host?.backend) { editOpen = false; scope.launch { store.refreshAgents() } }
 }

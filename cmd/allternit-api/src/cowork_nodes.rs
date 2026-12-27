@@ -1476,6 +1476,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn message_tasks_are_idempotent_private_and_lose_access_with_the_source() {
+        let _serial = SERIAL.lock().await;
+        let _lock = crate::test_helpers::terminal_url_env_lock();
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                if let Some(value) = &self.0 { std::env::set_var("TERMINAL_SERVER_URL", value); }
+                else { std::env::remove_var("TERMINAL_SERVER_URL"); }
+            }
+        }
+        let _restore = Restore(std::env::var_os("TERMINAL_SERVER_URL"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        std::env::set_var("TERMINAL_SERVER_URL", format!("http://{}", listener.local_addr().unwrap()));
+        let stub = Router::new().route("/v1/session/s1/task-anchor/m1",
+            axum::routing::get(|| async { axum::Json(json!({"present":true})) }));
+        let server = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
+        let state = setup().await;
+        crate::project_session_routes::register_owner(&state.db, "s1", "alice").unwrap();
+        let app = app(&state);
+        let anchor = json!({"sessionId":"s1","messageId":"m1"});
+        let body = json!({"anchor":anchor,"title":"Check layout"});
+        let create = "/api/v1/task-links/from-message";
+        assert_eq!(call(&app,"POST","bob",create,Some(body.clone())).await.0, StatusCode::NOT_FOUND);
+        let (code, first) = call(&app,"POST","alice",create,Some(body.clone())).await;
+        assert_eq!(code, StatusCode::CREATED, "{first}");
+        let (code, retry) = call(&app,"POST","alice",create,Some(body.clone())).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(first["id"], retry["id"]);
+        let source = format!("/api/v1/tasks/{}/source", first["id"].as_str().unwrap());
+        assert_eq!(call(&app,"GET","alice",&source,None).await.1, anchor);
+        assert_eq!(call(&app,"GET","bob",&source,None).await.0, StatusCode::NOT_FOUND);
+        let links = "/api/v1/task-links/message?sessionId=s1&messageId=m1";
+        assert_eq!(call(&app,"GET","alice",links,None).await.1["tasks"].as_array().unwrap().len(),1);
+        assert_eq!(call(&app,"GET","bob",links,None).await.0,StatusCode::NOT_FOUND);
+        state.db.connect().unwrap().execute("INSERT INTO ephemeral_sessions(session_id) VALUES ('s1')",[]).unwrap();
+        assert_eq!(call(&app,"GET","alice",&source,None).await.0,StatusCode::NOT_FOUND);
+        assert_eq!(call(&app,"POST","alice",create,Some(body)).await.0,StatusCode::NOT_FOUND);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn routes_keep_their_shapes_and_write_nodes() {
         let _g = SERIAL.lock().await;
         let state = setup().await;

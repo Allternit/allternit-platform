@@ -16,6 +16,10 @@ display touches the person's arrangement at one corner only, and a pointer
 guard warps the pointer back if it still wanders onto it. Every private API is checked
 first; when one is missing this raises ``TargetUnavailable`` and nothing moves
 (fail closed: the run stays on the person's screen).
+
+"Bring it here" for one window (``own_here`` / ``own_back``, the driver's
+``human_window``): the app stays on the agents' screen and only that window comes
+to the person, until they are done with it.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ..errors import TargetUnavailable
@@ -293,6 +297,7 @@ class WindowParking:
         self._unminimized: Any = None
         self._unhid = False
         self._own = False
+        self._here: set[int] = set()  # Own screen: windows a person has here for now.
 
     @property
     def active(self) -> bool:
@@ -307,6 +312,16 @@ class WindowParking:
     def unminimized(self) -> Any:
         """The minimized window brought back for background control, if any."""
         return self._unminimized
+
+    @property
+    def app_hidden(self) -> bool:
+        """True when the person hid the app, also while a parking has it unhidden."""
+        return self._unhid or self.hidden()
+
+    def on_own(self, wanted: int | None = None) -> bool:
+        """Whether window ``wanted`` (None: the app) belongs on the agents' screen. True
+        too while a person has it here (``own_here``)."""
+        return self._own and any(wanted is None or entry.id == wanted for entry in self._parked)
 
     def needed(self) -> bool:
         """True when the app is hidden, or none of its windows is on screen but one is minimized."""
@@ -368,15 +383,7 @@ class WindowParking:
             _set(minimized, "AXMinimized", False)
             self._unminimized = minimized
         # Unhiding can place windows back near the main screen; move them again until all are out of sight.
-        bounds = display.bounds
-
-        def landed_all() -> bool:
-            pending = [entry for entry in self._parked if not _on_display(self._frame(entry.id), bounds)]
-            for entry in pending:
-                _move(entry.window, entry.parked_at)
-            return not pending
-
-        landed = wait_until(landed_all, 3)
+        landed = self._land(self._parked, display.bounds)
         logger.info("parked windows=%d hidden=%s landed=%s", len(self._parked), hidden, landed)
         if not landed:
             self.restore()
@@ -424,15 +431,7 @@ class WindowParking:
         if not self._parked:
             self._release_display()
             raise TargetUnavailable(f"{self.app_name}'s window couldn't be moved to the agents' screen.")
-        bounds = display.bounds
-
-        def landed_all() -> bool:
-            pending = [entry for entry in self._parked if not _on_display(self._frame(entry.id), bounds)]
-            for entry in pending:
-                _move(entry.window, entry.parked_at)
-            return not pending
-
-        if not wait_until(landed_all, 3):
+        if not self._land(self._parked, display.bounds):
             self.restore()
             raise TargetUnavailable(f"{self.app_name}'s window didn't move to the agents' screen.")
         logger.info("own screen: windows=%d display=%s", len(self._parked), display.id)
@@ -447,6 +446,8 @@ class WindowParking:
         display = SharedDisplay.current()
         if not self._own or display is None:
             return 0
+        if self._here:
+            return 0  # A person is using the app here; what it opens (a sign-in window) stays with them.
         bounds = display.bounds
         known = {entry.id for entry in self._parked}
         moved = 0
@@ -474,9 +475,82 @@ class WindowParking:
             logger.info("own screen: followed %d new window(s) of %s", moved, self.app_name)
         return moved
 
+    def own_here(self, wanted: int | None = None) -> bool:
+        """Own screen: bring window ``wanted`` (None: all the app's windows) to the person,
+        where it was before. The app's other windows stay on the agents' screen, and
+        ``follow`` waits until ``own_back``. True when a window came from there. Raises
+        TargetUnavailable, with it put back, when it doesn't arrive."""
+        display = SharedDisplay.current()
+        if not self._own or display is None:
+            return False
+        self.follow()  # A window opened since the last check belongs there too.
+        bounds, person = display.bounds, _person_rects(display.id)
+        coming = [entry for entry in self._parked if wanted is None or entry.id == wanted]
+        already = set(self._here)
+        if wanted is not None:
+            self._here.add(wanted)  # Also one that was never moved (minimized): follow must not take it.
+        for entry in coming:
+            if entry.id in already:
+                continue  # Here already, where the person put it.
+            self._here.add(entry.id)
+            frame = self._frame(entry.id)
+            _move(entry.window, _home(entry.position, frame[2:] if frame is not None else (1.0, 1.0), person))
+        if not wait_until(lambda: not any(_on_display(self._frame(entry.id), bounds) for entry in coming), 2):
+            self.own_back()
+            raise TargetUnavailable(f"{self.app_name}'s window didn't come back from the agents' screen.")
+        logger.info("own screen: %d window(s) of %s here for a person", len(coming), self.app_name)
+        return bool(coming)
+
+    def own_back(self) -> str:
+        """Send what ``own_here`` brought back to the agents' screen. ``"back"``; ``"here"``
+        when nothing was brought or the app left the agents' screen meanwhile; ``"gone"``
+        when the window was closed here; ``"failed"`` when it didn't move."""
+        held, self._here = self._here, set()
+        display = SharedDisplay.current()
+        if not self._own or display is None or not any(entry.id in held for entry in self._parked):
+            return "here"
+        bounds = display.bounds
+        kept: list[_Parked] = []
+        going: list[_Parked] = []
+        for entry in self._parked:
+            if entry.id in held:
+                position = _position(entry.window)
+                if position is None:
+                    continue  # Closed while it was here.
+                spot = entry.parked_at
+                if not _on_display((*spot, 0, 0), bounds):  # The displays were rearranged.
+                    spot = (bounds[0] + 40, bounds[1] + 40)
+                # The person may have moved it: next time it comes back to where they left it.
+                entry = replace(entry, position=position, parked_at=spot)
+                _move(entry.window, spot)
+                going.append(entry)
+            kept.append(entry)
+        self._parked = kept
+        if not going:
+            return "gone"
+        for entry in going:
+            if _bool(entry.window, "AXMinimized"):
+                _set(entry.window, "AXMinimized", False)
+        if self.hidden():
+            _running_app(self.pid).unhide()
+        landed = self._land(going, bounds)
+        logger.info("own screen: %d window(s) of %s back, landed=%s", len(going), self.app_name, landed)
+        return "back" if landed else "failed"
+
+    def _land(self, entries: list[_Parked], bounds: Rect) -> bool:
+        """Wait until the windows are on the display, moving any that isn't again."""
+        def landed_all() -> bool:
+            pending = [entry for entry in entries if not _on_display(self._frame(entry.id), bounds)]
+            for entry in pending:
+                _move(entry.window, entry.parked_at)
+            return not pending
+
+        return wait_until(landed_all, 3)
+
     def restore(self) -> None:
         """Minimize or hide again, then move the windows back while they're out of sight.
         For own screen ("Bring it here") the windows move straight back where they were."""
+        here, self._here = self._here, set()
         if not self._parked:
             self._release_display()
             return
@@ -487,7 +561,8 @@ class WindowParking:
             _running_app(self.pid).hide()
             wait_until(self.hidden, 2)
         for entry in self._parked:
-            _move(entry.window, entry.position)
+            if entry.id not in here:  # One a person has here stays where they put it.
+                _move(entry.window, entry.position)
         logger.info("restored parked windows=%d", len(self._parked))
         self._parked = []
         self._unminimized = None
@@ -510,6 +585,14 @@ def _on_display(frame: tuple[float, float, float, float] | None, display: tuple[
     x, y, _, _ = frame
     dx, dy, width, height = display
     return dx <= x < dx + width and dy <= y < dy + height
+
+
+def _home(position: tuple[float, float], size: tuple[float, float], person: list[Rect]) -> tuple[float, float]:
+    """Where a window comes back to: its old position, or the person's first display when
+    that is on none of theirs any more (a monitor unplugged, or it opened on the agents' screen)."""
+    if not person or any(_overlaps((*position, *size), rect) for rect in person):
+        return position
+    return person[0][0] + 60, person[0][1] + 60
 
 
 def _running_app(pid: int) -> Any:

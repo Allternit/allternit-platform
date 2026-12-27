@@ -13,10 +13,11 @@ use std::sync::Arc;
 use allternit_factory_engine::agents::team::{self, TeamError};
 use allternit_factory_engine::agents::team_apply::{self, ApiClient};
 use allternit_factory_engine::agents::whoami;
+use allternit_factory_engine::core::order::OrderedBy;
 use allternit_factory_engine::core::types::{AllternitEvent, LedgerQuery};
 use allternit_factory_engine::ledger::ledger::LedgerOptions;
 use allternit_factory_engine::templates::{
-    parse_param_args, plan_from_template_with_roles, Template, TemplateStore, TEMPLATE_DIR,
+    parse_param_args, plan_from_template_ordered, Template, TemplateStore, TEMPLATE_DIR,
 };
 use allternit_factory_engine::workspace::{board, node_folder, node_page, proof};
 use allternit_factory_engine::{Gate, Ledger};
@@ -354,7 +355,7 @@ pub fn run(ctx: &Ctx, a: &mut RunArgs) -> Option<u8> {
         return Some(print(ctx, json!({ "dryRun": true, "template": t.id, "team": loaded.name, "roles": roles, "nodes": nodes, "changed": false })));
     }
     let result = with_gate(&root, move |gate| {
-        Box::pin(async move { plan_from_template_with_roles(&gate, &t, &parsed, text.as_deref(), None, None, Some(&roles)).await })
+        Box::pin(async move { plan_from_template_ordered(&gate, &t, &parsed, text.as_deref(), None, None, Some(&roles), Some(&OrderedBy::unknown_via("terminal"))).await })
     });
     Some(match result {
         Ok(r) => {

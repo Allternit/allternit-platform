@@ -99,7 +99,7 @@ internal fun CardChrome(modifier: Modifier = Modifier, border: Color? = null, co
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(c.bgPrimary)
+            .background(com.allternit.core.design.LocalLookChrome.current.fill(com.allternit.core.design.LookPart.Cards, c.bgPrimary))
             .border(BorderStroke(1.dp, border ?: c.borderSubtle), RoundedCornerShape(12.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -247,7 +247,11 @@ fun PermissionAskCard(ask: PermissionAsk, onReply: (String, (String) -> Unit) ->
             Text("Waiting for approval", color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Text(ask.title, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        ask.patterns.firstOrNull { it.isNotEmpty() && it != "*" }?.let {
+        val project = ask.permission.equals("project_send", ignoreCase = true)
+        if (project) {
+            Text("Only this message goes to the project. It can start work in its own threads.", color = c.textSecondary, fontSize = 12.sp)
+            Text(ask.projectMessage ?: "The destination or message is missing. Decline and request a new message.", color = c.textPrimary, fontSize = 14.sp)
+        } else ask.patterns.firstOrNull { it.isNotEmpty() && it != "*" }?.let {
             Text(it, color = c.textSecondary, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -260,8 +264,8 @@ fun PermissionAskCard(ask: PermissionAsk, onReply: (String, (String) -> Unit) ->
                 }
             }
             CapsuleButton("Deny", enabled = !sending, label = "Deny: ${ask.title}") { reply("reject") }
-            if (PermissionAsks.allowsAlways(ask.id)) CapsuleButton("Always", enabled = !sending, label = "Always: ${ask.title}") { reply("always") }
-            CapsuleButton("Allow", primary = true, enabled = !sending, label = "Allow: ${ask.title}") { reply("once") }
+            if (!project && PermissionAsks.allowsAlways(ask.id)) CapsuleButton("Always", enabled = !sending, label = "Always: ${ask.title}") { reply("always") }
+            CapsuleButton(if (project) "Send" else "Allow", primary = true, enabled = !sending && (!project || ask.projectMessage != null), label = ask.title) { reply("once") }
         }
         problem?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp) }
     }
@@ -401,25 +405,25 @@ internal fun ToolKindIcon(icon: Int, running: Boolean, done: Boolean, size: andr
 }
 
 @Composable
-internal fun ToolCallsRail(allCalls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend? = null) {
+internal fun ToolCallsRail(allCalls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend? = null, onSendPrompt: ((String) -> Unit)? = null) {
     // Computer subagents get their own line (Agents wall P9), always visible, not folded into "Used N tools".
     val computerCalls = allCalls.filter { it.isComputerSubagent }
     val calls = if (computerCalls.isEmpty()) allCalls else allCalls.filter { !it.isComputerSubagent }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (calls.isNotEmpty()) ToolCallsRailBody(calls, streaming, waiting, backend)
+        if (calls.isNotEmpty()) ToolCallsRailBody(calls, streaming, waiting, backend, onSendPrompt)
         computerCalls.forEach { androidx.compose.runtime.key(it.id) { ComputerSubagentLine(it, streaming, backend) } }
     }
 }
 
 @Composable
-private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend?) {
+private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, waiting: Boolean, backend: ChatBackend?, onSendPrompt: ((String) -> Unit)?) {
     val c = AllternitTheme.colors
     var open by remember { mutableStateOf(false) }
     // Wave E: a reply that handed work to other agents opens the run tree (iOS AgentRunTreeSheet from MessageRow).
     val agentSteps = calls.count { isAgentStep(it) }
     var treeOpen by remember { mutableStateOf(false) }
     val treeSession = LocalRunTreeSession.current
-    if (treeOpen) AgentRunTreeSheet(calls, treeSession, streaming, backend, onDismiss = { treeOpen = false })
+    if (treeOpen) AgentRunTreeSheet(calls, treeSession, streaming, backend, onRetry = onSendPrompt.takeIf { !streaming }, onDismiss = { treeOpen = false })
     val jobs = calls.filter { it.jobRef != null && it.state == ToolState.Running }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var stopping by remember(treeSession) { mutableStateOf(emptySet<String>()) }
@@ -471,8 +475,9 @@ private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, w
             else if (streaming) com.allternit.core.design.ThinkingOrb(size = com.allternit.core.design.ThinkingOrbSize.Inline, state = com.allternit.core.design.ThinkingOrbState.forToolName(calls.lastOrNull()?.toolName ?: ""))
             Text(header, color = c.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Icon(painterResource(if (open) com.allternit.core.design.R.drawable.ph_caret_up else com.allternit.core.design.R.drawable.ph_caret_down), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(9.dp))
-            if (agentSteps > 0) Text(
-                "· $agentSteps ${if (agentSteps == 1) "agent" else "agents"}", color = c.accentPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            // Two or more agents get the pill below; one keeps the short link.
+            if (agentSteps == 1) Text(
+                "· 1 agent", color = c.accentPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("toolRailAgents").clickable(role = Role.Button, onClickLabel = "Show the agents") { treeOpen = true },
             )
         }
@@ -498,6 +503,7 @@ private fun ToolCallsRailBody(calls: List<ToolCallRecord>, streaming: Boolean, w
                 (SkillCalls.reason(call) ?: call.error)?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp), maxLines = 3) }
             }
         }
+        if (agentSteps > 1) AgentRunPill(calls.filter { isAgentStep(it) }, treeSession, streaming, backend, onDetails = { treeOpen = true }, onSendPrompt = onSendPrompt)
     }
 }
 

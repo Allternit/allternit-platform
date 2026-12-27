@@ -8,8 +8,54 @@ import Foundation
 @MainActor
 protocol MessagesSendHandling: AnyObject {
     func execute(params: [String: Any], caller: NativeCaller, conversation: StoredConversation) async throws -> Any
+    /// A task's text to a number the owner typed (`tel:<number>`), with no chat.
+    func executeTyped(params: [String: Any], caller: NativeCaller, number: String) async throws -> Any
+    /// When this caller first texted that number from here; nil when it never did.
+    func firstText(by principal: String, to number: String) -> Date?
     func status(params: [String: Any], caller: NativeCaller) async throws -> Any
     func cancel(params: [String: Any], caller: NativeCaller) async throws -> Any
+}
+
+extension MessagesSendHandling {
+    func executeTyped(params: [String: Any], caller: NativeCaller, number: String) async throws -> Any {
+        throw MessagesProvider.denied
+    }
+    func firstText(by principal: String, to number: String) -> Date? { nil }
+}
+
+/// A number the owner typed into a task, as the conversation id `tel:<E.164>`.
+enum TypedNumber {
+    static let prefix = "tel:"
+
+    static func conversationId(_ number: String) -> String { prefix + number }
+
+    /// The number in `tel:<E.164>`, else nil.
+    static func number(in conversationId: String) -> String? {
+        guard conversationId.hasPrefix(prefix) else { return nil }
+        let number = String(conversationId.dropFirst(prefix.count))
+        return isE164(number) ? number : nil
+    }
+
+    static func isE164(_ text: String) -> Bool {
+        guard text.hasPrefix("+") else { return false }
+        let digits = text.dropFirst()
+        return (7...15).contains(digits.count) && digits.first != "0" && digits.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// Whether a chat's handle, as Messages wrote it, is this number. A handle
+    /// with no country code matches a +1 number by its ten digits, and any
+    /// other by its national form with a leading 0. Never a guess beyond that.
+    static func matches(_ handle: String, _ number: String) -> Bool {
+        guard !handle.contains("@"), !handle.contains(where: \.isLetter) else { return false }
+        let digits = handle.filter { $0.isASCII && $0.isNumber }
+        let wanted = number.dropFirst()
+        if digits == wanted { return true }
+        if handle.contains("+") { return false }
+        if wanted.hasPrefix("1") { return digits.count == 10 && "1" + digits == wanted }
+        guard digits.hasPrefix("0"), !digits.hasPrefix("00") else { return false }
+        let national = digits.dropFirst()
+        return national.count >= 8 && wanted.hasSuffix(national) && (1...3).contains(wanted.count - national.count)
+    }
 }
 
 /// Messages on your iPhone, as a native capability (contract §4).
@@ -24,6 +70,11 @@ protocol MessagesSendHandling: AnyObject {
 /// alike. The owner allows each agent, chat by chat, on the iPhone
 /// (Settings > Device Access > Messages on your iPhone, plan I4). Sending
 /// always needs an explicit `can_send` set there too.
+/// One exception, for the owner's tasks (`workflow:`) only: a number the owner
+/// typed (`tel:<number>`) needs no chat, because the owner says yes to each
+/// such text on the full review screen. A task whose access the owner took
+/// away, or whose sending is off, is still refused, and it reads back only
+/// that number's answers to its own text.
 /// Access widens only on the iPhone (D4): `permissions.reduce` refuses any `true`.
 @MainActor
 final class MessagesProvider: NativeCapabilityProvider {
@@ -128,7 +179,9 @@ final class MessagesProvider: NativeCapabilityProvider {
         case "device.messages.send.execute": return try await sendExecute(params, caller)
         case "device.messages.send.status", "device.messages.send.cancel":
             let handler = try requireSendHandler()
-            _ = try sendableConversations(caller)
+            // A task may ask about its own jobs without a shared chat; the
+            // handler answers only for the caller's own job ids.
+            if try !mayUseTypedNumbers(caller, sending: true) { _ = try sendableConversations(caller) }
             if method.hasSuffix(".status") { return try await handler.status(params: params, caller: caller) }
             return try await handler.cancel(params: params, caller: caller)
         default:
@@ -234,6 +287,7 @@ final class MessagesProvider: NativeCapabilityProvider {
             throw bad("conversation_id is required.")
         }
         let limit = try intParam(p, "limit", default: 50, range: 1...200)
+        if conversationId.hasPrefix(TypedNumber.prefix) { return try await readTyped(conversationId, limit: limit, caller) }
         let waitSeconds = try intParam(p, "wait_s", default: 0, range: 0...20)
         let before: MessageStore.PageMark?
         if let cursor = p["cursor"], !(cursor is NSNull) {
@@ -289,6 +343,48 @@ final class MessagesProvider: NativeCapabilityProvider {
             "freshness": try freshness().wire,
             "provenance": provenance(contact: conversation.isContact),
         ] as [String: Any]
+    }
+
+    /// What a typed number answered: only messages from it, only after this
+    /// task's own first text to it. Anything else is the same refusal as a
+    /// chat that is not shared.
+    private func readTyped(_ conversationId: String, limit: Int, _ caller: NativeCaller) async throws -> Any {
+        guard let number = TypedNumber.number(in: conversationId), try mayUseTypedNumbers(caller, sending: false),
+              let since = sendHandler?.firstText(by: caller.principal, to: number) else { throw Self.denied }
+        var found: [StoredMessage] = []
+        var known = false
+        if store.exists {
+            let store = self.store
+            (found, known) = try await offMain {
+                let chats = try store.conversations(withNumber: number)
+                var incoming: [StoredMessage] = []
+                for chat in chats {
+                    incoming += try store.messages(conversationId: chat.id, before: nil, limit: 200)
+                        .filter { !$0.fromMe && $0.date > since }
+                }
+                return (incoming, chats.contains(where: \.isContact))
+            }
+        }
+        let page = found.sorted { $0.date < $1.date }.suffix(limit)
+        return [
+            "conversation": [
+                "id": conversationId, "title": number, "is_group": false, "message_count": page.count,
+            ] as [String: Any],
+            "messages": page.map { m -> [String: Any] in
+                ["id": m.id, "date": MessageTime.iso(m.date), "from_me": false, "sender": number, "body": m.body, "attachments": [] as [Any]]
+            },
+            "cursor": NSNull(),
+            "freshness": store.exists ? try freshness().wire : MessageFreshness(lastSyncedAt: nil, now: now()).wire,
+            "provenance": provenance(contact: known),
+        ] as [String: Any]
+    }
+
+    /// Only the owner's tasks, and never one the owner turned away. No grant
+    /// is fine: the yes for each text is given on the review screen.
+    private func mayUseTypedNumbers(_ caller: NativeCaller, sending: Bool) throws -> Bool {
+        guard caller.principal.hasPrefix("workflow:") else { return false }
+        guard store.exists, let grant = try effectiveGrant(caller) else { return true }
+        return !grant.revoked && (!sending || grant.canSend)
     }
 
     // MARK: - Permissions
@@ -376,6 +472,13 @@ final class MessagesProvider: NativeCapabilityProvider {
         let handler = try requireSendHandler()
         guard let conversationId = p["conversation_id"] as? String, !conversationId.isEmpty else {
             throw bad("conversation_id is required.")
+        }
+        let to = p["to"] as? String
+        if to != nil || conversationId.hasPrefix(TypedNumber.prefix) {
+            // Both must name the same number: `payload_hash` covers the id.
+            guard let to, TypedNumber.number(in: conversationId) == to, p["is_group"] as? Bool != true,
+                  try mayUseTypedNumbers(caller, sending: true) else { throw Self.denied }
+            return try await handler.executeTyped(params: p, caller: caller, number: to)
         }
         guard let conversation = try sendableConversations(caller).first(where: { $0.id == conversationId }) else {
             throw Self.denied

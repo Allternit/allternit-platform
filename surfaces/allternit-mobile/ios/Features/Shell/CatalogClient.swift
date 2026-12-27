@@ -174,6 +174,6 @@ struct CatalogLogo: View {
     private var monogram: some View {
         Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
             .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
     }
 }

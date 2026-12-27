@@ -78,7 +78,10 @@ async fn list_swarms(
                     name: row.get(2)?,
                     description: row.get(3)?,
                     agent_type: row.get(4)?,
-                    config: row.get(5)?,
+                    config: row
+                        .get::<_, Option<String>>(5)?
+                        .and_then(|raw| serde_json::from_str(&raw).ok())
+                        .map(|config| crate::agent_routes::without_secret_values(config).to_string()),
                     status: row.get(6)?,
                     created_at: row.get(7)?,
                     updated_at: row.get(8)?,

@@ -44,9 +44,9 @@ On main, the decision runtime has manifests with scope fingerprints and exact-bi
 
 ### Passing the gate
 
-The gate on main is Q26. Held-out data the component was not trained on is split in two: one split tunes the confidence threshold, the other certifies it. A primitive passes when the Clopper-Pearson upper bound on its auto-act error over the certification split stays under its error budget (5% at 95% confidence by default). Permission and vendor-consequential primitives are never eligible to act automatically, whatever their scores.
+The gate on main is Q26. Held-out data the component was not trained on is split in two: one split tunes the confidence threshold, the other certifies it. A primitive passes when the Clopper-Pearson upper bound on its auto-act error over the certification split stays under its error budget (5% at 95% confidence by default). It must also do better than always giving the most common answer, and must catch rare answers instead of absorbing them into the common one. Each distinct input counts once, and an input used for tuning cannot certify. Permission and vendor-consequential primitives are never eligible to act automatically, whatever their scores.
 
-As of 2026-10-02, one primitive has passed: `judge.first_pass.tool` (is a tool call safe to run on the first pass), with an auto-act error upper bound of 0.58% at full coverage on 2,937 held-out decisions. The route, model-routing, error-classification and node-judge primitives did not pass and stay in shadow.
+No primitive passes today. `judge.first_pass.tool` (is a tool call safe to run on the first pass) passed the earlier rules on 2026-10-02, but it had not caught any of the 10 unsafe calls in its 2,937 held-out decisions. Certificates issued under the earlier rules are no longer accepted. The route, model-routing, error-classification and node-judge primitives did not pass and stay in shadow.
 
 ### Canary
 
@@ -72,8 +72,7 @@ With live mode off, everything stays shadow-only, including primitives in canary
 | Calibration manifest schema | **IMPLEMENTED** (contract) |
 | Manifest binding, go-live gate, metrics | **IMPLEMENTED** · INTERNAL |
 | Canary (budget, audits, CUSUM rollback) and the Desktop live-mode switch | **IMPLEMENTED** · INTERNAL (live mode off by default) |
-| `judge.first_pass.tool` | **IMPLEMENTED** · INTERNAL (passed Q26; acts only in a canary with live mode on) |
-| Other primitives | **SHADOW** (not passed) |
+| All primitives | **SHADOW** (not passed) |
 | Monitoring and refit on drift | **DESIGN** |
 
 ## Developer relevance

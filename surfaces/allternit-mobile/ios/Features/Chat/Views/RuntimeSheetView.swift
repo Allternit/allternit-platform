@@ -276,7 +276,7 @@ struct RuntimeSheetView: View {
                 if bots.isEmpty {
                     Text("No other bots yet.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(16)
                 } else {
                     VStack(spacing: 0) {
@@ -319,15 +319,15 @@ struct RuntimeSheetView: View {
                     .frame(width: 32, height: 32)
                     .background(Self.coral, in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Bot").font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                    Text("Bot").font(.system(size: 11)).foregroundColor(Color.lookTertiary)
                     Text(name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     if let botDetail {
-                        Text(botDetail).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        Text(botDetail).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                     }
                 }
                 Spacer()
                 if onPickBot != nil {
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(Color.lookTertiary)
                 }
             }
             .padding(10)
@@ -351,7 +351,7 @@ struct RuntimeSheetView: View {
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                     }
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -364,9 +364,9 @@ struct RuntimeSheetView: View {
             if choices.contains(where: { $0.kind == .cli && !registry.readiness(of: $0).isReady }) {
                 HStack(spacing: 4) {
                     Text("CLI runtimes run on your computer ·")
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     Button { onSetUp?() } label: {
-                        Text("Connect").foregroundColor(Color("TextSecondary")).underline()
+                        Text("Connect").foregroundColor(Color.lookSecondary).underline()
                     }
                     .buttonStyle(.plain)
                 }
@@ -400,7 +400,7 @@ struct RuntimeSheetView: View {
                 if case .needs = readiness, choice.kind != .cli {
                     Text("Connect")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
             }
@@ -430,11 +430,11 @@ struct RuntimeSheetView: View {
             VStack(spacing: 4) {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 34, height: 34)
                 Text("Set up")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
@@ -468,7 +468,7 @@ struct RuntimeSheetView: View {
     private func kindBadge(_ kind: RuntimeChoice.Kind) -> some View {
         Text(Self.kindLabel(kind).uppercased())
             .font(.system(size: 8.5, weight: .bold))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
             .background(Color("BgPanel"), in: Capsule())
@@ -496,18 +496,18 @@ struct RuntimeSheetView: View {
             sectionTitle("Brain")
             if terminalMode {
                 if terminal.switching {
-                    Text("Switching…").font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                    Text("Switching…").font(.system(size: 12.5)).foregroundColor(Color.lookSecondary)
                 } else if let error = terminal.error {
                     Text(error).font(.system(size: 12.5)).foregroundColor(Theme.statusWarning)
                 } else if terminalReadOnly {
                     Text("Change the model with /model in the terminal.")
-                        .font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 12.5)).foregroundColor(Color.lookSecondary)
                 }
             }
             if brains.isEmpty {
                 Text("No brains for this runtime yet.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.vertical, 6)
             } else {
                 VStack(spacing: 0) {
@@ -532,7 +532,7 @@ struct RuntimeSheetView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(model.name).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                         Text(ModelProviderNames.name(model.provider))
-                            .font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+                            .font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
                     }
                     Spacer()
                     if selected {
@@ -587,7 +587,7 @@ struct RuntimeSheetView: View {
                         sectionTitle("Set up more")
                         listCard(more, tail: { choice in
                             if case .needs(let action) = registry.readiness(of: choice) {
-                                return AnyView(Text(action).font(.system(size: 12)).foregroundColor(Color("TextTertiary")))
+                                return AnyView(Text(action).font(.system(size: 12)).foregroundColor(Color.lookTertiary))
                             }
                             return AnyView(EmptyView())
                         })
@@ -614,7 +614,7 @@ struct RuntimeSheetView: View {
                         logo(for: choice).frame(width: 28, height: 28)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(choice.name).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                            Text(Self.kindLabel(choice.kind)).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+                            Text(Self.kindLabel(choice.kind)).font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
                         }
                         Spacer()
                         tail(choice)
@@ -647,7 +647,7 @@ struct RuntimeSheetView: View {
         HStack(spacing: 12) {
             Text(summary)
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(2)
             Spacer(minLength: 8)
             Button {
@@ -671,6 +671,6 @@ struct RuntimeSheetView: View {
         Text(text.uppercased())
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.6)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
     }
 }

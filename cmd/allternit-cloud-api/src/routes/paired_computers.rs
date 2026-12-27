@@ -118,6 +118,12 @@ pub(crate) struct Caller {
 }
 
 pub(crate) async fn signed_in_caller(state: &ApiState, headers: &HeaderMap) -> Result<Caller, ApiError> {
+    Ok(signed_in_identity(state, headers).await?.0)
+}
+
+/// Return email only from the same authenticated workspace identity. A paired
+/// computer token proves its owner ID but carries no verified email.
+pub(crate) async fn signed_in_identity(state: &ApiState, headers: &HeaderMap) -> Result<(Caller, Option<String>), ApiError> {
     if let Some(token) = crate::routes::runtime_pairing::device_token_from_headers(headers) {
         let device = crate::routes::runtime_pairing::runtime_device_for_token(&state.db, token, None).await?;
         let organization_id: Option<String> =
@@ -126,10 +132,11 @@ pub(crate) async fn signed_in_caller(state: &ApiState, headers: &HeaderMap) -> R
                 .fetch_optional(&state.db)
                 .await?
                 .flatten();
-        return Ok(Caller { user_id: device.user_id, organization_id });
+        return Ok((Caller { user_id: device.user_id, organization_id }, None));
     }
     let user = crate::auth::resolve_user_scoped(&state.db, headers, "compute").await?;
-    Ok(Caller { user_id: user.id, organization_id: user.organization_id })
+    let email = user.email.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    Ok((Caller { user_id: user.id, organization_id: user.organization_id }, email))
 }
 
 /// Whether `caller` may use a computer owned by `owner` under `org`: the

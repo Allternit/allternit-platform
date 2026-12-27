@@ -24,6 +24,10 @@ pkg dash
 # Essential packages are never listed as Depends, so --variant=extract would leave them out:
 # scripts in the image (net-console, net-prep, package hooks) need mkdir, mv, cat, etc.
 pkg coreutils
+# Model selection and registry parsing at boot.
+pkg mawk
+pkg sed
+pkg grep
 pkg ncurses-base
 pkg ca-certificates
 pkg tzdata

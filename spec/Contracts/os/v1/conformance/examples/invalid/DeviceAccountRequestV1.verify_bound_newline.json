@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "id": "req-8",
+  "call": "account.verify",
+  "caller": {
+    "kind": "service",
+    "principal": "desktop"
+  },
+  "body": {
+    "account_id": "acct_0123456789abcdef",
+    "passcode": "2468",
+    "bound": "os.update:7\nx"
+  }
+}

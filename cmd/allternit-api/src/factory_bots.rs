@@ -179,7 +179,7 @@ pub fn ensure_bot(db: &DbHandle, owner: &str, b: &CreateBotBody) -> Result<(bool
     }
     let put = b.binding.to_put();
     // Validate the binding before any row is written, so a bad binding never leaves a bare bot.
-    binding_type_and_mode(&put).map_err(|e| {
+    let (binding_type, _) = binding_type_and_mode(&put).map_err(|e| {
         let (s, v) = e.into_parts();
         (s, v["error"].as_str().unwrap_or("invalid binding").to_string())
     })?;
@@ -198,10 +198,15 @@ pub fn ensure_bot(db: &DbHandle, owner: &str, b: &CreateBotBody) -> Result<(bool
             // A slug row whose bot was deleted is stale: drop it and create afresh.
             conn.execute("DELETE FROM factory_bot_slugs WHERE owner = ?1 AND slug = ?2", params![owner, slug]).map_err(db_err)?;
             let id = uuid::Uuid::new_v4().to_string();
+            // Its own character, except a vendor bot: that wears its vendor's look.
+            let (mut avatar, mut config) = (None, Some(factory_cfg.clone()));
+            if binding_type != "vendor" {
+                crate::new_bot_character::assign(&conn, owner, true, false, &mut avatar, &mut config);
+            }
             conn.execute(
-                "INSERT INTO agents (id, user_id, name, description, type, model, provider, config, is_bot, enabled_modes)
-                 VALUES (?1, ?2, ?3, ?4, 'worker', '', '', ?5, 1, '[\"chat\"]')",
-                params![id, owner, name, role.map(|r| format!("Factory {r} bot")), factory_cfg.to_string()],
+                "INSERT INTO agents (id, user_id, name, description, type, model, provider, config, is_bot, enabled_modes, avatar)
+                 VALUES (?1, ?2, ?3, ?4, 'worker', '', '', ?5, 1, '[\"chat\"]', ?6)",
+                params![id, owner, name, role.map(|r| format!("Factory {r} bot")), config.unwrap_or(factory_cfg).to_string(), avatar],
             )
             .map_err(db_err)?;
             let claimed = conn
@@ -659,6 +664,29 @@ async fn list_node_tickets_h(State(state): State<Arc<AppState>>, Extension(user)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn factory_bots_get_different_characters_and_keep_them() {
+        let st = crate::aai_facade::test_util::setup("fb-look", "READY").await;
+        let make = |slug: &str, binding: Value| {
+            let body: CreateBotBody = serde_json::from_value(json!({ "slug": slug, "name": slug, "binding": binding })).unwrap();
+            let (_, v) = ensure_bot(&st.db, "user-a", &body).unwrap();
+            let conn = st.db.connect().unwrap();
+            let sheet: Option<String> = conn.query_row(
+                "SELECT json_extract(config, '$.avatar.pet.spriteUrl') FROM agents WHERE id = ?1",
+                params![v["bot"]["id"].as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+            sheet
+        };
+        let one = make("one", json!({ "type": "terminal", "harness": "claude" }));
+        let two = make("two", json!({ "type": "hosted" }));
+        assert!(one.is_some() && two.is_some());
+        assert_ne!(one, two);
+        assert_eq!(make("one", json!({ "type": "terminal", "harness": "claude" })), one, "a repeat keeps its character");
+    }
+
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;

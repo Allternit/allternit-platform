@@ -100,7 +100,7 @@ struct ComposerUsageMeter: View {
                         if let contextPercent {
                             Text("\(contextPercent)%")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                     }
                     .padding(.horizontal, 4)
@@ -139,7 +139,7 @@ struct UsageHudBlocks: View {
     private var tone: Color {
         if fraction >= 1 { return Theme.statusError }
         if fraction >= 0.8 { return Theme.statusWarning }
-        return Color("TextSecondary")
+        return Color.lookSecondary
     }
 
     var body: some View {
@@ -193,13 +193,13 @@ private struct ContextUsageSheet: View {
     private func compactionRow(_ text: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .accessibilityHidden(true)
             Text(text)
             Spacer()
         }
         .font(.subheadline)
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Older messages were summarized to make room.")
     }
@@ -213,15 +213,15 @@ private struct ContextUsageSheet: View {
                             Text("\(ContextTokens.format(breakdown.usedTokens)) of \(ContextTokens.format(breakdown.contextWindow))")
                             Spacer()
                             Text("\(Int((breakdown.utilization * 100).rounded()))%")
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .monospacedDigit()
                         }
                         ForEach(rows, id: \.name) { row in
                             HStack {
-                                Text(row.name).foregroundColor(Color("TextSecondary"))
+                                Text(row.name).foregroundColor(Color.lookSecondary)
                                 Spacer()
                                 Text(ContextTokens.format(row.tokens))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .monospacedDigit()
                             }
                             .font(.subheadline)
@@ -232,7 +232,7 @@ private struct ContextUsageSheet: View {
                     } else {
                         Text("The context window shows once this chat has a reply.")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 } header: {
                     Text("Context window")

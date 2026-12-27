@@ -140,6 +140,7 @@ struct ArtifactSharePanel: View {
     @State private var copiedAppLink = false
     /// Install state for an artifact that is an app (the Apps shelf rows).
     @StateObject private var appsModel = AppsShelfModel()
+    @State private var showingReach = false
 
     private var isOwner: Bool { ArtifactAccessLevel(myAccess: myAccess) == .owner }
     private var currentVisibility: String { sharing?.visibility ?? visibility }
@@ -218,11 +219,18 @@ struct ArtifactSharePanel: View {
                 .foregroundColor(Color("TextPrimary"))
                 Text("Only the owner can change who has access.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if let saveError { errorText(saveError) }
             copyLinkButton
             appSection
+            if isOwner {
+                appButton("Who can reach this", icon: "checkmark.shield", busy: false, disabled: false) { showingReach = true }
+                    .accessibilityIdentifier("artifactShareWhoCanReach")
+            }
+        }
+        .sheet(isPresented: $showingReach) {
+            WhoCanReachSheet(artifactId: artifactId, name: title)
         }
         .sheet(item: $appsModel.consent) { request in
             AppsConsentSheet(request: request,
@@ -245,7 +253,7 @@ struct ArtifactSharePanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("App")
                     .font(.footnote.weight(.semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, 6)
                 appButton(row.installed ? "Installed" : "Install app",
                           icon: row.installed ? "checkmark.circle" : "arrow.down.circle",
@@ -323,7 +331,7 @@ struct ArtifactSharePanel: View {
             if !policy.outsideInvitesAllowed {
                 Text(policy.reason ?? "Your org doesn’t allow invites to people outside it.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             } else if !invite.trimmingCharacters(in: .whitespaces).isEmpty {
                 Button(saving ? "Adding…" : "Add") { Task { await addInvite() } }
                     .font(.subheadline.weight(.semibold))
@@ -336,7 +344,7 @@ struct ArtifactSharePanel: View {
     private func peopleList(_ sharing: ArtifactV2Sharing) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             personRow(name: ownerName ?? "You", detail: nil) {
-                Text("Owner").font(.footnote).foregroundColor(Color("TextSecondary"))
+                Text("Owner").font(.footnote).foregroundColor(Color.lookSecondary)
             }
             if sharing.visibility != "private" {
                 ForEach(sharing.shares, id: \.self) { person in
@@ -367,7 +375,7 @@ struct ArtifactSharePanel: View {
                                 Image(systemName: "xmark").font(.caption.weight(.semibold))
                             }
                             .buttonStyle(.plain)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .accessibilityLabel("Remove \(person.display ?? person.principalId)")
                         }
                         .disabled(saving)
@@ -381,10 +389,10 @@ struct ArtifactSharePanel: View {
         HStack(spacing: 10) {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: 22))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.subheadline).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                if let detail { Text(detail).font(.caption).foregroundColor(Color("TextSecondary")) }
+                if let detail { Text(detail).font(.caption).foregroundColor(Color.lookSecondary) }
             }
             Spacer(minLength: 8)
             trailing()
@@ -396,7 +404,7 @@ struct ArtifactSharePanel: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("General access")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: visibilityIcon(sharing.visibility))
                     .font(.system(size: 15))
@@ -428,9 +436,9 @@ struct ArtifactSharePanel: View {
                     .accessibilityLabel("Who can open it")
                     Text(ArtifactShareRules.visibilityHint(sharing.visibility))
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     if let reason = ArtifactShareRules.visibilityBlockReason("link", kind: kind, policy: sharing.policy) {
-                        Text(reason).font(.footnote).foregroundColor(Color("TextSecondary"))
+                        Text(reason).font(.footnote).foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -469,7 +477,7 @@ struct ArtifactSharePanel: View {
             if exports.isEmpty {
                 Text("Nothing to export from the phone for this one. Open it on Desktop or the web to export.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.vertical, 8)
             }
             ForEach(exports) { action in
@@ -482,7 +490,7 @@ struct ArtifactSharePanel: View {
                         Image(systemName: action.systemImage).frame(width: 22)
                         Text(action.title)
                         Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundColor(Color("TextSecondary"))
+                        Image(systemName: "chevron.right").font(.caption).foregroundColor(Color.lookSecondary)
                     }
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))

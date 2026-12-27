@@ -62,11 +62,20 @@ Each row is `provider/model`. Tags after a row:
 | `not signed in` | The CLI is installed but you are not signed in to it |
 | `needs credits` | An `allternit/` row the account can't run yet: it has no Cloud credits and no key of its own for that model's provider. Free accounts don't include Cloud usage. |
 
+Allternit Cloud rows also show what they cost and how much they can read, for example:
+
+```text
+allternit/claude-sonnet-5.5  credits  $3.00/$15.00 per 1M in/out  1,000,000 ctx
+```
+
+The two prices are US dollars per 1 million tokens, input then output. They are the prices you pay, read from `GET /v1/models` each time. If Gizzi can't reach that list, the row shows without a price. Other rows show no price: a subscription covers its own models, an API key is billed by its provider, and local models are free.
+
 The last line shows the current default and why: `default: provider/model (reason)`.
 
 - For CLIs that can list their own models, Gizzi asks the CLI and caches the list for 6 hours. `gizzi models --refresh` reads it again. Models a CLI marks as hidden are not shown. If the CLI cannot be asked, Gizzi shows its built-in list.
 - Each row shows its access badge. A locked row shows the reason. An offline server is one dim line: the name, "offline", and the fix.
-- `gizzi models --json` prints an object with two keys. `sections` has the same data as before. `rows` has one entry per row: `id`, `section`, `access`, `locked`, and `offline`.
+- `gizzi models --json` prints an object with two keys. `sections` has the same data as before. `rows` has one entry per row: `id`, `section`, `access`, `locked`, `offline`, `pricing` and `context`. `pricing` is `{ input_per_1m_usd, output_per_1m_usd }` on Allternit Cloud rows and `null` on others. `context` is the context window in tokens, or `null` when the provider doesn't report one.
+- `gizzi models --verbose` adds each model's details as JSON. For Allternit Cloud the price and context are the ones from `GET /v1/models`.
 - `gizzi models --all` also shows providers the picker does not offer: aggregators such as OpenRouter, and API providers with no key.
 - `gizzi models <provider>` shows one provider. Use `gizzi models claude-cli` for example.
 - Retired Allternit Cloud aliases are not listed, but a saved choice of one keeps working. A retired CLI model id in your config is mapped to its replacement.

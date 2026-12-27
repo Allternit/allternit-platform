@@ -23,7 +23,9 @@
  * "cron") can't create one: refused, never asked.
  */
 import { z } from 'zod/v4'
+import { randomUUID } from 'node:crypto'
 import { Automation } from '@/runtime/primitives/automation'
+import { AutomationTasks } from '@/runtime/primitives/automation-tasks'
 import { Clock } from '@/runtime/primitives/clock'
 import { getSessionId, setScheduledTasksEnabled } from '../../bootstrap/state.js'
 import { getLiveSession } from '../../services/liveSession.js'
@@ -49,7 +51,7 @@ import {
 import { AUTOMATION_TOOL_NAME, DESCRIPTION, isKairosCronEnabled, PROMPT, SESSION_MAX_AGE_DAYS } from './prompt.js'
 import { renderToolResultMessage, renderToolUseMessage } from './UI.js'
 
-const inputSchema = lazySchema(() => Automation.parameters.strict())
+const inputSchema = lazySchema(() => AutomationTasks.toolParameters.strict())
 type InputSchema = ReturnType<typeof inputSchema>
 
 const rowSchema = z.object({
@@ -63,7 +65,7 @@ const rowSchema = z.object({
 
 const outputSchema = lazySchema(() =>
   z.object({
-    action: z.enum(['create', 'list', 'update', 'delete', 'run_now']),
+    action: z.enum(['create', 'list', 'update', 'delete', 'run_now', ...AutomationTasks.ACTIONS]),
     status: z.enum(['ok', 'no_platform', 'no_scheduler']),
     /** Where the change was stored (list: omitted). */
     where: z.enum(['session', 'legacy', 'platform', 'cron']).optional(),
@@ -145,8 +147,8 @@ function remoteOutput(action: Automation.Action, outcome: Automation.Outcome, zo
   return out
 }
 
-async function check(input: Automation.Params): Promise<Automation.Built> {
-  const built = await Automation.build(input, { fromAutomation: fromAutomation() })
+async function check(input: AutomationTasks.ToolParams): Promise<Automation.Built> {
+  const built = await Automation.build(input as Automation.Params, { fromAutomation: fromAutomation() })
   if (goesToSessionQueue(built)) {
     if (!isKairosCronEnabled()) {
       throw new Automation.AutomationError(
@@ -246,6 +248,10 @@ async function createInSession(built: Extract<Automation.Built, { action: 'creat
   }
 }
 
+function readsOnly(action: string | undefined): boolean {
+  return action === 'list' || (action !== undefined && AutomationTasks.READS.includes(action))
+}
+
 export const AutomationTool = buildTool({
   name: AUTOMATION_TOOL_NAME,
   searchHint: 'schedule a reminder, follow-up or recurring check; list or cancel scheduled tasks',
@@ -259,24 +265,25 @@ export const AutomationTool = buildTool({
   },
   shouldDefer: true,
   isReadOnly(input) {
-    return input?.action === 'list'
+    return readsOnly(input?.action)
   },
   isConcurrencySafe(input) {
-    return input?.action === 'list'
+    return readsOnly(input?.action)
   },
   toAutoClassifierInput(input) {
-    return [input.action, input.id, input.target, input.kind, input.prompt].filter(Boolean).join(' ')
+    return [input.action, input.id, input.task, input.text, input.target, input.kind, input.prompt].filter(Boolean).join(' ')
   },
   async validateInput(input) {
     try {
-      await check(input)
+      if (AutomationTasks.handles(input.action)) AutomationTasks.check(input, fromAutomation())
+      else await check(input)
       return { result: true }
     } catch (error) {
       return { result: false, message: error instanceof Error ? error.message : String(error), errorCode: 1 }
     }
   },
   async checkPermissions(input, context) {
-    if (input.action === 'list') return { behavior: 'allow', updatedInput: input }
+    if (readsOnly(input.action)) return { behavior: 'allow', updatedInput: input }
     const permissionContext = context.getAppState().toolPermissionContext
     const ruleContent = input.action
     const deny = getRuleByContentsForTool(permissionContext, AutomationTool, 'deny').get(ruleContent)
@@ -287,7 +294,10 @@ export const AutomationTool = buildTool({
         decisionReason: { type: 'rule', rule: deny },
       }
     }
-    const message = `Gizzi wants to ${ruleContent === 'run_now' ? 'run' : ruleContent} a scheduled task.`
+    const message =
+      ruleContent === 'start_task'
+        ? `Gizzi wants to start the task ${JSON.stringify(input.task ?? '')}${input.test ? ' as a test' : ''}.`
+        : `Gizzi wants to ${ruleContent === 'run_now' ? 'run' : ruleContent} a scheduled task.`
     const suggestions = [
       {
         type: 'addRules',
@@ -314,8 +324,12 @@ export const AutomationTool = buildTool({
   renderToolUseMessage,
   renderToolResultMessage,
   async call(input) {
-    const built = await check(input)
     const zone = (await userZone(input.timezone)).zone
+    if (AutomationTasks.handles(input.action)) {
+      const sent = await AutomationTasks.send(input, { sessionID: platformSessionId(), callID: randomUUID(), fromAutomation: fromAutomation() })
+      return { data: { action: input.action, status: 'ok', title: sent.title, text: sent.text, zone } }
+    }
+    const built = await check(input)
     switch (built.action) {
       case 'list':
         return { data: await list(zone) }

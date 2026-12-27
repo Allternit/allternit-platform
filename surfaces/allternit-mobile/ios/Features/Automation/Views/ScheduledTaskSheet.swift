@@ -176,7 +176,7 @@ struct ScheduledTaskSheet: View {
                     } else if bots.agents.isEmpty {
                         Text("Create a bot first. A routine runs as a turn in a bot's chat.")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     } else {
                         Picker("Bot", selection: $botId) {
                             Text("Choose").tag(String?.none)

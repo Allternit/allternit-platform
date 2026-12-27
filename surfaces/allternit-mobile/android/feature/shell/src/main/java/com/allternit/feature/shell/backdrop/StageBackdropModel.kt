@@ -38,6 +38,9 @@ internal enum class BackdropMotion(val raw: String) {
 internal enum class AsciiCharSize(val raw: String) {
     Small("small"), Medium("medium"), Large("large");
 
+    /** Times the base character size. */
+    val scale: Double get() = when (this) { Small -> 0.85; Medium -> 1.0; Large -> 1.25 }
+
     companion object {
         fun from(raw: String?): AsciiCharSize? = entries.firstOrNull { it.raw == raw }
     }
@@ -238,13 +241,6 @@ internal class StageBackdropStore private constructor(context: Context) {
         own(scope)?.let { return it }
         return if (isOn(surface)) variant else "plain"
     }
-
-    val fontScale: Double
-        get() = when (charSize) {
-            AsciiCharSize.Small -> 0.85
-            AsciiCharSize.Medium -> 1.0
-            AsciiCharSize.Large -> 1.25
-        }
 
     companion object {
         const val VARIANT_KEY = "appearance.stageBackground"

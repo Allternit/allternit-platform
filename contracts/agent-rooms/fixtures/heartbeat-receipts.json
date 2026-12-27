@@ -1,0 +1,35 @@
+{
+  "name": "heartbeat-receipts",
+  "endpoint": "POST /api/v1/runtime-presence/heartbeat",
+  "caller": "runtime",
+  "request": {
+    "schema": "HeartbeatAdditions",
+    "body": {
+      "sessions": [],
+      "nextDue": [],
+      "failovers": [],
+      "features": [
+        "batch_v1"
+      ],
+      "messageReceipts": [
+        {
+          "id": "msg_01",
+          "target": "sam/api-codex",
+          "hopId": "hop_g1",
+          "state": "delivered",
+          "stage": "session",
+          "at": "2026-12-25T12:01:05Z",
+          "tier": "push"
+        },
+        {
+          "id": "msg_01",
+          "target": "sam/api-codex",
+          "hopId": "hop_g1",
+          "state": "read",
+          "stage": "session",
+          "at": "2026-12-25T12:01:05Z"
+        }
+      ]
+    }
+  }
+}

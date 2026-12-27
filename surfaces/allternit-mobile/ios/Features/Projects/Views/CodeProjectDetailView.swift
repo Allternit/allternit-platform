@@ -19,7 +19,14 @@ struct CodeProjectDetailView: View {
     @State private var didAskForFolder = false
     @State private var folderError: String? = nil
     @State private var customizing = false
+    @State private var editingPad = false
+    @State private var showsDetails = false
+    @State private var managing = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
+    @Environment(\.activeLook) private var activeLook
+    private var lookPage: LookScreen {
+        LookScreen(surface: .project, scope: .project(mode: "code", id: project.nativeId, oldId: project.id))
+    }
     @State private var statusOpen = false
     @State private var appearance: Appearance?
     @StateObject private var pad: ProjectPadStore
@@ -55,12 +62,11 @@ struct CodeProjectDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     FolderCoverView(title: live.title, mode: "code", appearance: appearance, width: 100, flat: true)
                     hero
-                    Button("Customize") { customizing = true }.frame(minHeight: 44)
                     ProjectPadCard(store: pad, looks: looks, data: board, threads: sessions.map { session in
                         PadThread(id: session.id, title: session.displayTitle, at: ProjectBoardData.date(session.updatedAt), open: { openNativeProjectSession(session) })
                     }, title: live.title,
                                    modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
-                                   onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
+                                   onEdit: { editingPad = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
                                    alContent: AnyView(VStack(alignment: .leading, spacing: 12) { NativeProjectStatusTable(data: board); NativeProjectCoordinatorView(projectId: live.id) }),
                                    threadsContent: AnyView(NativeWorkspaceThreadsView(projectId: live.id, extra: AnyView(VStack(alignment: .leading, spacing: 14) {
                                        ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
@@ -76,11 +82,17 @@ struct CodeProjectDetailView: View {
             .refreshable { await reload() }
         }
         .background {
-            ZStack {
-                Color("BgPrimary").ignoresSafeArea()
-                StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+            if activeLook != nil {
+                LookPageBackground(today: .clear)
+            } else {
+                ZStack {
+                    Color("BgPrimary").ignoresSafeArea()
+                    StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id), shared: lookPage.scope), colors: StageBackdrops.sampleColors)
+                }
             }
         }
+        .lookOnGlass()
+        .lookScreen(lookPage)
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $thread) { target in
             NavigationStack {
@@ -98,14 +110,16 @@ struct CodeProjectDetailView: View {
             ProjectStatusSheet(projectId: live.id) {}
         }
         .onDisappear { Task { await pad.flush() } }
-        .fullScreenCover(isPresented: $customizing) {
-            ProjectCustomizeView(title: live.title, mode: "code", key: AppearanceClient.projectKey(mode: "code", id: project.nativeId),
-                                 initial: appearance, scope: .project(project.id), pad: pad, onSaved: { appearance = $0 }) {
-                NativeProjectDetailsView(projectId: live.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
-            } manage: {
-                ProjectRecordManageView(projectId: live.id) { customizing = false; dismiss() }
-                ProjectMembershipView(projectId: live.id, onOpen: openNativeProjectSession)
-            }
+        .projectCustomize(isPresented: $customizing, project: CustomizeProject(
+            title: live.title, mode: "code", key: AppearanceClient.projectKey(mode: "code", id: project.nativeId), screen: lookPage, pad: pad), cover: $appearance)
+        .sheet(isPresented: $editingPad) {
+            PadEditSheet(store: pad, templates: PadTemplatesStore.shared, isStyle: pad.pad.layout.style != nil)
+        }
+        .sheet(isPresented: $showsDetails) {
+            NativeProjectDetailsView(projectId: live.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
+        }
+        .sheet(isPresented: $managing) {
+            ProjectManageSheet(projectId: live.id) { managing = false; dismiss() }
         }
         .task {
             pad.load()
@@ -146,17 +160,20 @@ struct CodeProjectDetailView: View {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     Text("Projects")
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(height: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Projects")
-            Text("/").foregroundColor(Color("TextTertiary"))
+            Text("/").foregroundColor(Color.lookTertiary)
             Text(project.title)
                 .foregroundColor(Color("TextPrimary"))
                 .lineLimit(1)
             Spacer(minLength: 0)
+            ProjectMoreMenu(onCustomize: { customizing = true }, onDetails: { showsDetails = true }) {
+                Button { managing = true } label: { Label("Manage project", systemImage: "archivebox") }
+            }
         }
         .font(.system(size: 14))
         .padding(.horizontal, 16)
@@ -170,12 +187,12 @@ struct CodeProjectDetailView: View {
             if let description = project.description, !description.isEmpty {
                 Text(description)
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Button { picksFolder = true } label: {
                 Label(live.directory ?? "Choose a folder", systemImage: "folder")
                     .font(.system(size: 12.5, design: live.directory == nil ? .default : .monospaced))
-                    .foregroundColor(Color(live.directory == nil ? "TextSecondary" : "TextTertiary"))
+                    .foregroundColor(Color.lookNamed(live.directory == nil ? "TextSecondary" : "TextTertiary"))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(minHeight: 44)
@@ -223,7 +240,7 @@ struct CodeProjectDetailView: View {
         } else {
             Text("Sessions")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.top, 6)
             LazyVStack(spacing: 8) {
                 ForEach(sessions) { session in
@@ -248,7 +265,7 @@ struct CodeProjectDetailView: View {
             Spacer(minLength: 0)
             Text(libraryShortAgo(libraryParseDate(session.updatedAt)))
                 .font(.system(size: 12).monospacedDigit())
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 48)

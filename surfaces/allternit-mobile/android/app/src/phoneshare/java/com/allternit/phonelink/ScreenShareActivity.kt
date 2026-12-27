@@ -252,6 +252,11 @@ class ScreenShareActivity : Activity() {
         }
 
         root.addView(gap())
+        root.addView(text("Texts", 17f, bold = true))
+        root.addView(text(if (TextsBridge.on()) "On. Your tasks can text from this phone. You say yes to each text first."
+            else "Off. To let your tasks text from this phone, open the Allternit app, then Settings › Device Access › Messages.", 14f))
+
+        root.addView(gap())
         root.addView(text("Control my iPhone by Bluetooth", 17f, bold = true))
         root.addView(text(bluetoothSummary(), 14f))
         root.addView(button("Set up") { showingBluetooth = true; render() })

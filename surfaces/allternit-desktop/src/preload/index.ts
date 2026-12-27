@@ -334,7 +334,7 @@ const authAPI = {
   }>> => ipcRenderer.invoke('auth:list-accounts'),
   forgetAccount: (userId: string): Promise<void> =>
     ipcRenderer.invoke('auth:forget-account', userId),
-  signOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
+  signOut: (nextAccountId?: string): Promise<void> => ipcRenderer.invoke('auth:sign-out', nextAccountId),
   hardSignOut: (): Promise<void> => ipcRenderer.invoke('auth:sign-out'),
   /** Clerk JWT for cloud calls; `maxWaitMs` (capped at 25 s) waits out one refresh when there is none yet. */
   getClerkToken: (options?: { maxWaitMs?: number }): Promise<string | null> =>
@@ -486,6 +486,72 @@ const stopAllHotkeyAPI = {
   },
 };
 
+// ─── Point and ask (main/point-overlay.ts) ────────────────────────────────────
+// Mirrors ai `globals.d.ts` PointAPI and PointOverlayAPI. Rectangles reach the
+// overlay page only; the message box gets marks without them.
+
+interface PointRect { x: number; y: number; width: number; height: number }
+type PointFrom = 'keys' | 'box';
+type PointLimit = 'accessibility' | 'screen_recording' | 'no_window_list' | 'no_elements_on_platform';
+interface PointCaps { overlay: boolean; elements: boolean; pictures: boolean; picker: boolean; limits: PointLimit[] }
+interface PointMark {
+  id: string;
+  n: number;
+  kind: 'element' | 'box' | 'window';
+  app: string;
+  title: string;
+  label: string;
+  text?: string;
+  inside?: { ref: string; role: string; name: string }[];
+  image?: string;
+  note?: 'no_picture' | 'no_text';
+}
+interface PointState { seq: number; pointing: boolean; from: PointFrom | null; marks: PointMark[] }
+interface PointOverlayInit {
+  from: PointFrom;
+  display: PointRect;
+  /** Front to back. */
+  windows: { key: string; app: string; rect: PointRect; blocked?: 'app' | 'private' | 'bank' }[];
+  marks: { n: number; rect: PointRect }[];
+  caps: PointCaps;
+}
+interface PointOverlayPick { windowKey: string; kind: 'element' | 'box' | 'window'; elementId?: string; rect?: PointRect; more: boolean }
+interface PointOverlayUpdate { marks: { n: number; rect: PointRect }[]; back?: { rect: PointRect; label: string } | null; done?: boolean }
+
+function onPointEvent<T>(channel: string, callback: (value: T) => void): () => void {
+  const listener = (_: IpcRendererEvent, value: unknown) => callback(value as T);
+  ipcRenderer.on(channel, listener);
+  return () => { ipcRenderer.removeListener(channel, listener); };
+}
+
+/** The message box (marks) and Settings (the Call Gizzi key). */
+const pointAPI = {
+  caps: (): Promise<PointCaps> => ipcRenderer.invoke('point:caps'),
+  start: (from: 'box'): Promise<PointState> => ipcRenderer.invoke('point:start', from),
+  stop: (): Promise<PointState> => ipcRenderer.invoke('point:stop'),
+  state: (): Promise<PointState> => ipcRenderer.invoke('point:state'),
+  remove: (id: string): Promise<PointState> => ipcRenderer.invoke('point:remove', id),
+  clear: (): Promise<PointState> => ipcRenderer.invoke('point:clear'),
+  onState: (callback: (state: PointState) => void): (() => void) => onPointEvent('point:state', callback),
+  back: (request: { ref: string; label?: string }): Promise<{ shown: boolean; why?: 'unknown_ref' | 'moved' | 'closed' | 'blocked' }> =>
+    ipcRenderer.invoke('point:back', request),
+  backHide: (): void => { ipcRenderer.send('point:back-hide'); },
+  getHotkey: (): Promise<IslandHotkeyStatus> => ipcRenderer.invoke('point:get-hotkey'),
+  setHotkey: (shortcut: string | null): Promise<IslandHotkeyStatus> => ipcRenderer.invoke('point:set-hotkey', shortcut),
+  suspendHotkey: (suspended: boolean): Promise<void> => ipcRenderer.invoke('point:suspend-hotkey', suspended),
+  onHotkeyChanged: (callback: (status: IslandHotkeyStatus) => void): (() => void) => onPointEvent('point:hotkey-changed', callback),
+};
+
+/** The see-through page over a display; main refuses these calls from anywhere else. */
+const pointOverlayAPI = {
+  ready: (): Promise<PointOverlayInit> => ipcRenderer.invoke('point-overlay:ready'),
+  elements: (key: string): Promise<{ els: { id: string; role: string; name: string; rect: PointRect }[] } | { blocked: true } | { none: PointLimit }> =>
+    ipcRenderer.invoke('point-overlay:elements', key),
+  pick: (pick: PointOverlayPick): Promise<{ ok: true } | { ok: false; why: 'blocked' | 'gone' }> => ipcRenderer.invoke('point-overlay:pick', pick),
+  cancel: (): void => { ipcRenderer.send('point-overlay:cancel'); },
+  onUpdate: (callback: (update: PointOverlayUpdate) => void): (() => void) => onPointEvent('point-overlay:update', callback),
+};
+
 // ─── Island bar (lane 28) ─────────────────────────────────────────────────────
 // Global hotkey + bar window (main/island-hotkey.ts, main/island-bar-window.ts).
 // Shortcuts use the Settings recorder's spelling ("alt+space", "mod+shift+k").
@@ -496,7 +562,11 @@ interface IslandHotkeyStatus {
   shortcut: string;
   active: string | null;
   reason: 'ok' | 'fallback' | 'taken' | 'wayland' | 'off';
-  rejected?: { shortcut: string; why: 'taken' | 'invalid' };
+  rejected?: { shortcut: string; why: 'taken' | 'invalid'; heldBy?: 'gizzi' | 'islandBar' };
+  default?: string;
+  fallback?: string;
+  /** The picked key is not live because the other feature holds it. */
+  heldBy?: 'gizzi' | 'islandBar';
 }
 
 const islandBarAPI = {
@@ -945,9 +1015,9 @@ const meetingsAPI = {
 // The renderer never receives a presence proof; main mints and attaches those
 // itself. Renderer type: allternit-ai src/lib/globals.d.ts `window.allternit.presence`.
 
-export type PresenceMethod = 'touch-id' | 'windows-hello' | 'none';
+export type PresenceMethod = 'touch-id' | 'windows-hello' | 'os-passcode' | 'none';
 export type PresenceConfirmResult =
-  | { ok: true; method: 'touch-id' | 'windows-hello' }
+  | { ok: true; method: 'touch-id' | 'windows-hello' | 'os-passcode' }
   | { ok: false; reason: 'unavailable' | 'cancelled' | 'busy' | 'rate-limited' | 'refused'; detail: string };
 export type PresenceSystemEvent = { type: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'; at: number };
 export interface PresenceBridge {
@@ -1223,6 +1293,7 @@ const appsAPI = {
   /** Opens the app in its own window (its own Dock helper on macOS). handoff = one-time session token (D15). */
   open: (slug: string, options?: { handoff?: string | null; url?: string | null }): Promise<{ ok: boolean; mode?: 'helper' | 'window'; error?: string }> =>
     ipcRenderer.invoke('apps:open', slug, options),
+  reveal: (slug: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('apps:reveal', slug),
   status: (slug: string): Promise<{ enabled: boolean; installed: InstalledAppInfo | null }> => ipcRenderer.invoke('apps:status', slug),
 };
 
@@ -1661,6 +1732,8 @@ const allternitDesktopAPI = {
   filesDrive: filesDriveAPI,
   shell: shellAPI,
   islandBar: islandBarAPI,
+  point: pointAPI,
+  pointOverlay: pointOverlayAPI,
   /** `window.allternit.stopAllHotkey` — Stop all hotkey status for Safety settings. */
   stopAllHotkey: stopAllHotkeyAPI,
   /** Short form for the Safety settings: the Stop all hotkey's current status. */
@@ -1718,6 +1791,14 @@ const allternitDesktopAPI = {
 
 // OS host (plan D7): `window.allternit.os` exists only when main says it is the
 // AllternitOS host. Everywhere else the key is absent.
+// Device accounts (plan D8, main/os-accounts.ts): the passcode goes to main
+// and on to the in-image authority. The osp1 person proof stays in main (it
+// is attached to approvals and consents there); verify answers only
+// {ok, locked?, retryAfterSecs?}. onPasscodeRequest: main asks the lock UI for the passcode when an
+// approve or consent needs a person; answer with account.verify(passcode),
+// or cancelPasscode(id) when the person dismisses the prompt.
+type OsAccountFailure = { ok: false; reason: string; retry_after_secs?: number };
+type OsAccountSummary = { account_id: string; name: string; created_at: number };
 const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
   ? {
       host: 'os' as const,
@@ -1725,6 +1806,23 @@ const osHostAPI = ipcRenderer.sendSync('os:is-host') === true
       bootLog: (): Promise<string[]> => ipcRenderer.invoke('os:boot-log'),
       /** One `d2: ` console line (main refuses anything else). */
       log: (line: string): void => { ipcRenderer.send('os:log', line); },
+      account: {
+        list: (): Promise<{ ok: true; accounts: OsAccountSummary[] } | OsAccountFailure> => ipcRenderer.invoke('os:account-list'),
+        create: (passcode: string, name?: string): Promise<({ ok: true; signedIn: boolean } & OsAccountSummary) | OsAccountFailure> =>
+          ipcRenderer.invoke('os:account-create', passcode, name),
+        verify: (passcode: string, accountId?: string): Promise<{ ok: boolean; locked?: boolean; retryAfterSecs?: number }> =>
+          ipcRenderer.invoke('os:account-verify', passcode, accountId),
+      },
+      setKeyboardLayout: (layout: string): Promise<{ ok: true } | { ok: false; reason: string }> =>
+        ipcRenderer.invoke('os:set-keyboard-layout', layout),
+      /** The paired runtime id that computer:<id> control leases name; null before pairing. */
+      machineId: (): Promise<string | null> => ipcRenderer.invoke('os:machine-id'),
+      onPasscodeRequest: (callback: (request: { id: string; reason: string }) => void): (() => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, request: { id: string; reason: string }) => callback(request);
+        ipcRenderer.on('os:passcode-request', listener);
+        return () => { ipcRenderer.removeListener('os:passcode-request', listener); };
+      },
+      cancelPasscode: (id: string): void => { ipcRenderer.send('os:passcode-cancel', id); },
     }
   : null;
 

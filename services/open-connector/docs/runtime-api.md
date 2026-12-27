@@ -55,6 +55,8 @@ under a write guard, so it also carries `readOnlyHint: true`:
   and the run fails with `read_only_refused`. The guard wraps `context.fetcher`
   and, through an AsyncLocalStorage scope, `globalThis.fetch`. A concurrent
   `execute_action` is not affected.
+- Actions whose name starts with a change (`delete_…`, `create_…`, `send_…`) are
+  refused before they run, because some services make changes through `GET`.
 - Reads done by `POST` (GraphQL, search-by-POST) are refused too. Use
   `execute_action`, with the user's approval, for those.
 - Providers that can send through a transport the guard cannot see (raw sockets,

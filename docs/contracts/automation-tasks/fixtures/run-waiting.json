@@ -1,0 +1,244 @@
+{
+  "run": {
+    "id": "run_waiting01",
+    "automationId": "atm_chaseinv01",
+    "automationName": "Chase unpaid invoices",
+    "definitionVersion": 3,
+    "state": "waiting",
+    "test": false,
+    "start": {
+      "kind": "time"
+    },
+    "runsOn": "computer_studio01",
+    "createdAt": "2026-12-26T15:00:00Z",
+    "startedAt": "2026-12-26T15:00:01Z",
+    "endedAt": null,
+    "waiting": {
+      "reason": "event",
+      "stepId": "replies",
+      "until": "2026-12-27T15:00:00Z",
+      "message": "Waiting for a reply."
+    },
+    "definition": {
+      "format": 1,
+      "id": "atm_chaseinv01",
+      "name": "Chase unpaid invoices",
+      "version": 3,
+      "enabled": true,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "start": {
+        "kind": "time",
+        "schedule": {
+          "type": "cron",
+          "expression": "0 8 * * 4",
+          "timezone": "America/Chicago"
+        }
+      },
+      "inputs": [],
+      "limits": {
+        "maxRunsPerDay": 20,
+        "maxStepsPerRun": 100
+      },
+      "steps": [
+        {
+          "id": "find",
+          "kind": "app",
+          "title": "Find unpaid invoices",
+          "after": [],
+          "connectorId": "stripe",
+          "tool": "invoices.list",
+          "args": {
+            "status": "open"
+          }
+        },
+        {
+          "id": "drafts",
+          "kind": "draft",
+          "title": "Write the reminders",
+          "after": [
+            "find"
+          ],
+          "for": "text",
+          "to": "{{item.phone}}",
+          "body": "Hi {{item.name}}, invoice {{item.number}} for {{item.amount}} is due. Can you pay it this week?",
+          "forEach": "{{steps.find.output.invoices}}"
+        },
+        {
+          "id": "say_yes",
+          "kind": "ask",
+          "title": "You say yes",
+          "after": [
+            "drafts"
+          ],
+          "covers": [
+            "send"
+          ],
+          "sendBackTo": "drafts",
+          "ifNoAnswer": "wait",
+          "stopAfterHours": 72
+        },
+        {
+          "id": "send",
+          "kind": "text",
+          "title": "Text each customer",
+          "after": [
+            "say_yes"
+          ],
+          "from": "bot_number",
+          "botId": "bot_writer01",
+          "to": "{{item.to}}",
+          "body": "{{item.text}}",
+          "forEach": "{{steps.drafts.items}}"
+        },
+        {
+          "id": "replies",
+          "kind": "wait",
+          "title": "Wait for a reply",
+          "after": [
+            "send"
+          ],
+          "event": {
+            "type": "reply",
+            "ofStep": "send"
+          },
+          "timeoutMinutes": 1440
+        },
+        {
+          "id": "say_call",
+          "kind": "ask",
+          "title": "You say yes",
+          "after": [
+            "replies"
+          ],
+          "covers": [
+            "call"
+          ],
+          "ifNoAnswer": "stop",
+          "stopAfterHours": 24
+        },
+        {
+          "id": "call",
+          "kind": "call",
+          "title": "Call who did not reply",
+          "after": [
+            "say_call"
+          ],
+          "fromBot": "bot_scout01",
+          "to": "{{item.to}}",
+          "purpose": "Ask when the open invoice will be paid.",
+          "maxMinutes": 5,
+          "tries": 2,
+          "forEach": "{{steps.replies.unreplied}}"
+        },
+        {
+          "id": "note",
+          "kind": "bot",
+          "title": "Write up what happened",
+          "after": [
+            "call"
+          ],
+          "botId": "bot_writer01",
+          "instructions": "Write a short note from these calls: {{steps.call.items}}"
+        }
+      ],
+      "migratedFrom": null
+    },
+    "inputs": {},
+    "steps": [
+      {
+        "stepId": "find",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {},
+        "error": null
+      },
+      {
+        "stepId": "drafts",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {},
+        "error": null
+      },
+      {
+        "stepId": "say_yes",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "answer": "approved"
+        },
+        "error": null
+      },
+      {
+        "stepId": "send",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "items": []
+        },
+        "error": null
+      },
+      {
+        "stepId": "replies",
+        "state": "waiting",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      },
+      {
+        "stepId": "say_call",
+        "state": "pending",
+        "tries": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      },
+      {
+        "stepId": "call",
+        "state": "pending",
+        "tries": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      },
+      {
+        "stepId": "note",
+        "state": "pending",
+        "tries": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      }
+    ],
+    "effects": [
+      {
+        "effectId": "eff_text000001",
+        "stepId": "send",
+        "state": "sent"
+      },
+      {
+        "effectId": "eff_text000002",
+        "stepId": "send",
+        "state": "sent"
+      },
+      {
+        "effectId": "eff_text000003",
+        "stepId": "send",
+        "state": "sent"
+      }
+    ]
+  }
+}

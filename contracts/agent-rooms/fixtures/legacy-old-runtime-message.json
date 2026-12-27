@@ -1,0 +1,33 @@
+{
+  "name": "legacy-old-runtime-message",
+  "endpoint": "POST /api/v1/bot-routing/message",
+  "caller": "cloud",
+  "note": "At most 10 per 10 minutes.",
+  "request": {
+    "schema": "LegacyMessageRequest",
+    "body": {
+      "from_kind": "team",
+      "trust": "team",
+      "from": {
+        "userId": "user_eoj",
+        "display": "Eoj"
+      },
+      "target": "sam/api-codex",
+      "message": "Tests are green.",
+      "replyTo": null,
+      "idempotencyKey": "msg_01"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "LegacyMessageResponse",
+    "body": {
+      "state": "delivered",
+      "status": "delivered",
+      "tier": "push",
+      "hopId": "hop_h1",
+      "note": "Delivered.",
+      "target": "api-codex"
+    }
+  }
+}

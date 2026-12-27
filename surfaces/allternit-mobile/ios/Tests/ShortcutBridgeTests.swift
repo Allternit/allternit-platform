@@ -148,17 +148,67 @@ final class ShortcutBridgeTests: XCTestCase {
         XCTAssertEqual((stopped["detail"] as? [String: Any])?["error"] as? String, "cancelled")
     }
 
-    func testOnlyAllternitShortcutsGetTheRequestIdInTheirJSONInput() throws {
-        guard case .text(let own) = ShortcutBridge.inputText(["action": "notes.create"], name: "Allternit Actions", requestId: "r9") else {
-            return XCTFail("object input should become JSON text")
-        }
-        let ownObject = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(own.utf8)) as? [String: Any])
-        XCTAssertEqual(ownObject["request_id"] as? String, "r9")
-        XCTAssertEqual(ownObject["action"] as? String, "notes.create")
+    // MARK: - Allternit's own shortcuts fetch their input
 
-        XCTAssertEqual(ShortcutBridge.inputText(["a": 1], name: "My Morning", requestId: "r9"), .text("{\"a\":1}"))
-        XCTAssertEqual(ShortcutBridge.inputText("hi", name: "Allternit Actions", requestId: "r9"), .text("hi"))
-        XCTAssertEqual(ShortcutBridge.inputText(nil, name: "x", requestId: "r9"), ShortcutBridge.InputText.none)
-        XCTAssertEqual(ShortcutBridge.inputText(String(repeating: "x", count: 40_000), name: "x", requestId: "r"), .tooLarge)
+    private func startOwn(_ b: ShortcutBridge) async throws -> (Task<Envelope, Never>, String) {
+        let task = Task {
+            Envelope(await b.run(name: "Allternit Actions", input: ["action": "messages.send", "params": ["text": "secret"]]))
+        }
+        for _ in 0..<200 where opened.isEmpty { await Task.yield() }
+        return (task, try XCTUnwrap(b.pendingIds.first))
+    }
+
+    func testTheURLOfAnAllternitShortcutHoldsOnlyTheRequestId() async throws {
+        let b = bridge()
+        let (task, id) = try await startOwn(b)
+        let url = try XCTUnwrap(opened.first)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "text" }?.value, "{\"request_id\":\"\(id)\"}")
+        XCTAssertFalse(url.absoluteString.contains("secret"))
+        XCTAssertFalse(url.absoluteString.contains("messages.send"))
+        b.deliver(result: "done", requestId: id)
+        _ = await task.value
+    }
+
+    func testTheInputIsHandedOutOnceAndOnlyToItsOwnShortcut() async throws {
+        let b = bridge()
+        let (task, id) = try await startOwn(b)
+        XCTAssertEqual(b.takeInput(requestId: "not-a-pending-id", shortcut: "Allternit Actions"), "")
+        XCTAssertEqual(b.takeInput(requestId: nil, shortcut: "Allternit Actions"), "")
+        XCTAssertEqual(b.takeInput(requestId: id, shortcut: "Allternit Slack"), "")
+        XCTAssertEqual(b.takeInput(requestId: id, shortcut: "Allternit Actions"),
+                       "{\"action\":\"messages.send\",\"params\":{\"text\":\"secret\"}}")
+        XCTAssertEqual(b.takeInput(requestId: id, shortcut: "Allternit Actions"), "", "a second run gets nothing")
+        XCTAssertTrue(b.deliver(result: "done", requestId: id), "the run still takes its answer")
+        _ = await task.value
+    }
+
+    func testATimedOutRunHandsOutNothingEvenWhenItsTimerIsLate() async throws {
+        let b = bridge()
+        let (task, id) = try await startOwn(b)
+        // The app was suspended behind Shortcuts, so the timer has not fired yet.
+        b.now = { Date().addingTimeInterval(60) }
+        XCTAssertEqual(b.takeInput(requestId: id, shortcut: "Allternit Actions"), "")
+        let envelope = await task.value.value
+        XCTAssertEqual((envelope["detail"] as? [String: Any])?["error"] as? String, "timeout")
+        XCTAssertEqual(b.pendingCount, 0)
+    }
+
+    func testAnAllternitShortcutThatNeverFetchedIsNotReportedAsDone() async throws {
+        let b = bridge()
+        let (task, id) = try await startOwn(b)
+        b.handle(url: callback(id, "status=success"))
+        let envelope = await task.value.value
+        XCTAssertEqual(envelope["ok"] as? Bool, false)
+    }
+
+    func testAPersonsOwnShortcutStillGetsItsInputInTheURL() async throws {
+        XCTAssertEqual(ShortcutBridge.inputText(["a": 1]), .text("{\"a\":1}"))
+        XCTAssertEqual(ShortcutBridge.inputText(nil), ShortcutBridge.InputText.none)
+        XCTAssertEqual(ShortcutBridge.inputText(String(repeating: "x", count: 40_000)), .tooLarge)
+        let b = bridge(opens: false)
+        _ = await b.run(name: "My Morning", input: "hi")
+        let items = URLComponents(url: try XCTUnwrap(opened.first), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "text" }?.value, "hi")
     }
 }

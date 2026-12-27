@@ -607,6 +607,39 @@ pub(crate) async fn stop_job(host: &StudioHost, id: &str, cancel: bool) {
     host.0.active.lock().unwrap().remove(id);
 }
 
+// A successful retry for a submitted job must take the same reattach path
+// as a successful first probe. Never repeat the probe inside the cleanup arm.
+async fn recovery_probe<F, Fut>(mut probe: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if probe().await {
+        return true;
+    }
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    probe().await
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn studio_recovery_retries_one_missed_probe() {
+    for (answers, expected, count) in [
+        ([true, false], true, 1),
+        ([false, true], true, 2),
+        ([false, false], false, 2),
+    ] {
+        let mut calls = 0;
+        let ok = recovery_probe(|| {
+            let answer = answers[calls];
+            calls += 1;
+            std::future::ready(answer)
+        })
+        .await;
+        assert_eq!((ok, calls), (expected, count));
+    }
+}
+
 /// See [`StudioHost::recover`].
 pub(crate) async fn recover(host: &StudioHost) {
     for id in host.non_terminal_ids() {
@@ -617,8 +650,10 @@ pub(crate) async fn recover(host: &StudioHost) {
             );
             continue;
         };
-        let alive = pid_alive(p.pid);
-        if alive && p.engine_job_id.is_some() && engine_answers(host, &p).await {
+        let responding = pid_alive(p.pid)
+            && recovery_probe(|| async { pid_alive(p.pid) && engine_answers(host, &p).await }).await
+            && pid_alive(p.pid);
+        if responding && p.engine_job_id.is_some() {
             tracing::info!(job = %id, pid = p.pid, "studio: reattached to running engine");
             host.push_event(
                 &id,
@@ -638,20 +673,17 @@ pub(crate) async fn recover(host: &StudioHost) {
             let handle = tokio::spawn(poll(host.clone(), id.clone()));
             *a.task.lock().unwrap() = Some(handle);
         } else {
-            if alive {
-                // A process with that pid exists but is not our engine, or it
-                // never got the job: stop it only if it answers with our token.
-                if engine_answers(host, &p).await {
-                    kill_engine(
-                        RunningEngine {
-                            proc_: p.clone(),
-                            child: None,
-                            guard: None,
-                        },
-                        host.0.cfg.kill_grace,
-                    )
-                    .await;
-                }
+            // Only a responding engine without a submitted job can be stopped here.
+            if responding {
+                kill_engine(
+                    RunningEngine {
+                        proc_: p.clone(),
+                        child: None,
+                        guard: None,
+                    },
+                    host.0.cfg.kill_grace,
+                )
+                .await;
             }
             host.fail(
                 &id,

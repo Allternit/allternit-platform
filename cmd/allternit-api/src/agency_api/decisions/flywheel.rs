@@ -104,6 +104,12 @@ pub trait Head: Send + Sync {
     fn deterministic(&self) -> bool {
         true
     }
+    /// Whether it answers decisions it has never seen. Such a head must also
+    /// beat the most common answer, over distinct decisions. An exact-match
+    /// lookup only repeats confirmed answers, so repeats are its evidence.
+    fn generalizes(&self) -> bool {
+        true
+    }
     /// Trained heads: versions are stored per kind (`training`), numbered
     /// 1, 2, ...; `version()` does not name them.
     fn stored_versions(&self) -> bool {
@@ -126,6 +132,9 @@ pub struct LookupHead;
 impl Head for LookupHead {
     fn name(&self) -> &'static str {
         "head.lookup"
+    }
+    fn generalizes(&self) -> bool {
+        false
     }
     fn applies(&self, _kind: &str) -> bool {
         true
@@ -199,6 +208,9 @@ pub struct Bar {
     pub min_samples: u64,
     /// Accuracy against outcomes needed to go live.
     pub promote_at: f64,
+    /// One-sided 95% upper bound on the error rate needed to go live (the
+    /// same bound and limit as the Q26 gate in `tools/system-one-local`).
+    pub max_error_upper: f64,
     /// Live accuracy under this demotes (hysteresis: below `promote_at`).
     pub demote_at: f64,
     /// Labelled live answers needed before a demotion is judged.
@@ -218,7 +230,7 @@ pub struct Bar {
 
 impl Default for Bar {
     fn default() -> Self {
-        Self { min_samples: 200, promote_at: 0.97, demote_at: 0.93, min_demote_samples: 50, window: 1000, max_overconfidence: 0.05, auto_promote: true, replay_epsilon: 0.01, replay_k: 5 }
+        Self { min_samples: 200, promote_at: 0.97, max_error_upper: 0.05, demote_at: 0.93, min_demote_samples: 50, window: 1000, max_overconfidence: 0.05, auto_promote: true, replay_epsilon: 0.01, replay_k: 5 }
     }
 }
 
@@ -287,6 +299,11 @@ pub struct Metrics {
     pub coverage: Option<f64>,
     pub agreement: Option<f64>,
     pub accuracy: Option<f64>,
+    /// Accuracy of always giving the most common right answer on the same
+    /// labelled rows, and how many distinct decisions those rows are.
+    /// Only for heads that generalize.
+    pub baseline: Option<f64>,
+    pub distinct: Option<u64>,
     /// Mean confidence on labelled answers minus accuracy (> 0: overconfident).
     pub overconfidence: Option<f64>,
     pub p50_latency_ms: Option<f64>,
@@ -300,6 +317,7 @@ pub type Sample = (Option<String>, Option<f64>, Option<String>, Option<String>, 
 pub fn score(rows: &[Sample]) -> Metrics {
     let mut m = Metrics { decisions: rows.len() as u64, ..Default::default() };
     let mut conf_sum = 0.0;
+    let mut truths: HashMap<String, u64> = HashMap::new();
     let mut lat: Vec<f64> = rows.iter().map(|r| r.5).collect();
     for (head, conf, served, status, label) in rows.iter().map(|r| (&r.0, r.1, &r.2, &r.3, &r.4)) {
         let Some(head) = head else { continue };
@@ -309,7 +327,11 @@ pub fn score(rows: &[Sample]) -> Metrics {
             m.agreed += (s == head) as u64;
         }
         let right = match truth(served.as_deref(), status.as_deref(), label.as_deref()) {
-            Truth::Right(t) => Some(&t == head),
+            Truth::Right(t) => {
+                let ok = &t == head;
+                *truths.entry(t).or_default() += 1;
+                Some(ok)
+            }
             Truth::Wrong(w) if &w == head => Some(false),
             _ => None,
         };
@@ -323,6 +345,7 @@ pub fn score(rows: &[Sample]) -> Metrics {
     m.coverage = ratio(m.answered, m.decisions);
     m.agreement = ratio(m.agreed, m.compared);
     m.accuracy = ratio(m.correct, m.labelled);
+    m.baseline = ratio(truths.values().copied().max().unwrap_or(0), m.labelled);
     m.overconfidence = m.accuracy.map(|a| conf_sum / m.labelled as f64 - a);
     lat.sort_by(f64::total_cmp);
     let pct = |p: f64| (!lat.is_empty()).then(|| lat[((lat.len() - 1) as f64 * p).round() as usize]);
@@ -341,7 +364,47 @@ pub fn metrics(conn: &Connection, head: &str, kind: &str, since: &str, window: u
     let rows = stmt
         .query_map(params![head, kind, since, window as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<rusqlite::Result<Vec<Sample>>>()?;
-    Ok(score(&rows))
+    let mut m = score(&rows);
+    if head_by_name(head).is_some_and(|h| !h.generalizes()) {
+        m.baseline = None;
+        return Ok(m);
+    }
+    let distinct: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT key_hash) FROM (
+           SELECT k.key_hash FROM decision_shadow s
+           JOIN decisions d ON d.id = s.decision_id
+           JOIN decision_keys k ON k.decision_id = s.decision_id
+           WHERE s.head = ?1 AND s.kind = ?2 AND s.created_at >= ?3
+             AND s.choice IS NOT NULL AND d.outcome_status IN ('success', 'failure')
+           ORDER BY s.created_at DESC LIMIT ?4)",
+        params![head, kind, since, window as i64],
+        |r| r.get(0),
+    )?;
+    m.distinct = Some(distinct as u64);
+    Ok(m)
+}
+
+/// One-sided 95% Clopper-Pearson upper bound on the error rate for `wrong` of `n`.
+pub fn error_upper(wrong: u64, n: u64) -> f64 {
+    if n == 0 || wrong >= n {
+        return 1.0;
+    }
+    // P(X <= wrong | n, p), summed in log space so large n does not underflow.
+    let cdf = |p: f64| {
+        let mut ln_term = n as f64 * (-p).ln_1p();
+        let mut sum = ln_term.exp();
+        for i in 0..wrong {
+            ln_term += ((n - i) as f64 / (i + 1) as f64).ln() + p.ln() - (-p).ln_1p();
+            sum += ln_term.exp();
+        }
+        sum
+    };
+    let (mut lo, mut hi) = (wrong as f64 / n as f64, 1.0);
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0;
+        if cdf(mid) > 0.05 { lo = mid } else { hi = mid }
+    }
+    hi
 }
 
 /// The automatic transition the metrics call for, if any.
@@ -351,6 +414,9 @@ pub fn next_state(state: &str, m: &Metrics, b: &Bar) -> Option<(&'static str, St
         SHADOW if b.auto_promote
             && m.labelled >= b.min_samples
             && acc >= b.promote_at
+            && error_upper(m.labelled - m.correct, m.labelled) <= b.max_error_upper
+            && m.baseline.map_or(true, |x| acc > x)
+            && m.distinct.map_or(true, |d| d >= b.min_samples)
             && m.overconfidence.unwrap_or(0.0) <= b.max_overconfidence =>
         {
             Some((LIVE, format!("accuracy {acc:.4} ≥ {} over {} labelled", b.promote_at, m.labelled)))

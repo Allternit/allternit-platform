@@ -82,7 +82,7 @@ struct SaveTestCaseSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if wentWrong {
                         Text("WHAT WENT WRONG?")
-                            .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                            .font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                         VStack(spacing: 0) {
                             ForEach(Array(QuickCheckReason.allCases.enumerated()), id: \.element) { index, reason in
                                 if index > 0 { Divider() }
@@ -154,7 +154,7 @@ struct SaveTestCaseSheet: View {
         VStack(alignment: .leading, spacing: 2) {
             Label(title, systemImage: symbol).font(.system(size: 15, weight: .medium))
             if let detail {
-                Text(detail).font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                Text(detail).font(.system(size: 13)).foregroundColor(Color.lookTertiary)
             }
         }
         .foregroundColor(Color("TextPrimary"))

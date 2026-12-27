@@ -1,16 +1,17 @@
 import AppIntents
 import Foundation
 
-// Memory and Schedule groups: Remember this, Create a routine.
+// Memory and Schedule groups: Remember this, Create a task or routine.
 
 enum RoutineRepeatChoice: String, AppEnum {
-    case daily, weekdays, everyFewHours
+    case daily, weekdays, everyFewHours, whenStarted
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Repeat"
     static let caseDisplayRepresentations: [RoutineRepeatChoice: DisplayRepresentation] = [
         .daily: "Every day at a time",
         .weekdays: "Weekdays at a time",
         .everyFewHours: "Every few hours",
+        .whenStarted: "Only when I start it",
     ]
 }
 
@@ -33,6 +34,8 @@ enum RoutineSchedule {
                 throw IntentFailure.failed("Routines can repeat every 1, 2, 3 or 4 hours. Pick one of those, or set a custom schedule in Allternit.")
             }
             return "0 0-23/\(n) * * *"
+        case .whenStarted:
+            throw IntentFailure.failed("A task you start yourself has no schedule.")
         }
     }
 
@@ -45,6 +48,7 @@ enum RoutineSchedule {
         case .daily: return "every day at \(clock())"
         case .weekdays: return "weekdays at \(clock())"
         case .everyFewHours: return "every \(everyHours ?? 1) hour\(everyHours == 1 ? "" : "s")"
+        case .whenStarted: return "ready when you start it"
         }
     }
 }
@@ -74,9 +78,9 @@ struct RememberThisIntent: AppIntent {
 }
 
 struct CreateRoutineIntent: AppIntent {
-    static let title: LocalizedStringResource = "Create a routine"
+    static let title: LocalizedStringResource = "Create a task or routine"
     static let description = IntentDescription(
-        "Creates a routine that runs your instructions on a schedule: every day or on weekdays at a time, or every 1 to 4 hours.",
+        "Creates a task that runs your instructions every day or on weekdays at a time, every 1 to 4 hours, or only when you start it. Pick a bot to do it and it shows in Automation Tasks; without a bot it is a routine.",
         categoryName: "Schedule")
 
     @Parameter(title: "Name")
@@ -84,6 +88,9 @@ struct CreateRoutineIntent: AppIntent {
 
     @Parameter(title: "Instructions")
     var instructions: String
+
+    @Parameter(title: "Bot", description: "Does the task. Needed for a task you start yourself.")
+    var bot: BotEntity?
 
     @Parameter(title: "Repeat", default: .daily)
     var repeatKind: RoutineRepeatChoice
@@ -95,18 +102,30 @@ struct CreateRoutineIntent: AppIntent {
     var everyHours: Int
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Create routine \(\.$name): \(\.$instructions), \(\.$repeatKind) at \(\.$time) or every \(\.$everyHours) hours")
+        Summary("Create \(\.$name): \(\.$instructions), \(\.$repeatKind) at \(\.$time) or every \(\.$everyHours) hours") {
+            \.$bot
+        }
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<RoutineEntity> & ProvidesDialog {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let steps = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !steps.isEmpty else { throw IntentFailure.failed("A routine needs a name and instructions.") }
+        guard !title.isEmpty, !steps.isEmpty else { throw IntentFailure.failed("A task needs a name and instructions.") }
         let comps = time.map { Calendar.current.dateComponents([.hour, .minute], from: $0) }
-        let cron = try RoutineSchedule.cron(kind: repeatKind, hour: comps?.hour, minute: comps?.minute, everyHours: everyHours)
+        let cron: String? = try repeatKind == .whenStarted
+            ? nil
+            : RoutineSchedule.cron(kind: repeatKind, hour: comps?.hour, minute: comps?.minute, everyHours: everyHours)
         let when = RoutineSchedule.words(kind: repeatKind, hour: comps?.hour, minute: comps?.minute, everyHours: everyHours)
-        let info = try await IntentGate.run { svc in
-            try await svc.createRoutine(name: title, instructions: steps, schedule: cron)
+        let info: RoutineInfo
+        if let botId = bot?.id {
+            info = try await TaskIntentRun.run { svc in
+                try await svc.createTask(name: title, instructions: steps, botId: botId, cron: cron)
+            }
+        } else {
+            guard let cron else { throw $bot.needsValueError("Which bot should do it?") }
+            info = try await IntentGate.run { svc in
+                try await svc.createRoutine(name: title, instructions: steps, schedule: cron)
+            }
         }
         return .result(value: RoutineEntity(info),
                        dialog: IntentDialog(stringLiteral: "Created \(info.name), \(when)."))

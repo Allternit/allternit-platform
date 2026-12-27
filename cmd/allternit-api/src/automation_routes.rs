@@ -56,6 +56,23 @@ impl axum::response::IntoResponse for RoutineApiError {
 pub const AGENT_REQUIRED_MESSAGE: &str =
     "Pick a bot for this routine. A routine runs as a turn in a bot's chat, so it needs one.";
 
+/// The rules for a routine's own brain (docs/contracts/CONTRACT-automation-tasks.md section 7),
+/// answered in that contract's error form. `consents::look` comes first.
+fn check_brain(db: &crate::db::DbHandle, owner: &str, config: &serde_json::Value, always_on: bool) -> Result<(), RoutineApiError> {
+    let Some(brain) = crate::routine_local_scheduler::chosen_brain(config) else {
+        return Ok(());
+    };
+    // The always-on scheduler can't see what was accepted, so ChatGPT's own sign-in never answers it.
+    let chatgpt_there = always_on && brain.starts_with("chatgpt/");
+    let refused = crate::flow::consents::refused(db, owner, brain).or(chatgpt_there.then_some("brain_chat_only"));
+    let Some(code) = refused else {
+        return Ok(());
+    };
+    let error = crate::flow::errors::FlowError::new(code);
+    let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::FORBIDDEN);
+    Err(RoutineApiError(status, Some(error.body())))
+}
+
 /// `agent_id` must name an existing agent. Empty strings count as missing.
 fn check_agent(conn: &rusqlite::Connection, agent_id: Option<&str>) -> Result<Option<String>, RoutineApiError> {
     let Some(id) = agent_id.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -650,7 +667,8 @@ pub(crate) fn parse_interval_seconds(expression: &str) -> Option<i64> {
         "d" | "day" | "days" => 60 * 60 * 24,
         _ => return None,
     };
-    Some(num * multiplier)
+    // A huge number must not wrap round to a small interval.
+    num.checked_mul(multiplier)
 }
 
 /// Build the schedule payload expected by Gizzi's CronService.
@@ -684,6 +702,8 @@ async fn resolve_agent_harness(
             )
             .ok()?;
         serde_json::from_str::<serde_json::Value>(&harness).ok()
+            // gizzi reads only the mode; the keys stay in the secret store.
+            .map(crate::agent_routes::shareable_harness)
     })
     .await
     .ok()
@@ -1262,6 +1282,8 @@ async fn create_routine(
     };
     let config = req.config.unwrap_or_else(|| json!({}));
     refuse_project_delivery(&config)?;
+    crate::flow::consents::look(&state.db, &user.user_id, crate::routine_local_scheduler::chosen_brain(&config)).await;
+    check_brain(&state.db, &user.user_id, &config, uses_cloud_scheduler(&execution_domain))?;
     // A scheduled task that posts into one session (`config.delivery.sessionId`)
     // needs no bot: the scheduler posts the turn there itself. Only on this
     // computer's scheduler: the cloud daemon still runs routines as a bot.
@@ -1367,6 +1389,18 @@ async fn get_routine(
     Ok(Json(routine))
 }
 
+/// A routine that became an automation task can't be changed, resumed or run again.
+fn refuse_moved(conn: &rusqlite::Connection, id: &str) -> Result<(), RoutineApiError> {
+    match crate::routine_local_scheduler::moved_to(conn, id) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(RoutineApiError::new(StatusCode::CONFLICT, "routine_moved", crate::routine_local_scheduler::MOVED_MESSAGE)),
+        Err(e) => {
+            warn!("db error: {}", e);
+            Err(StatusCode::INTERNAL_SERVER_ERROR.into())
+        }
+    }
+}
+
 async fn update_routine(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1374,6 +1408,8 @@ async fn update_routine(
     Json(req): Json<UpdateRoutineRequest>,
 ) -> Result<Json<Routine>, RoutineApiError> {
     let user = get_user(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let brain = req.config.as_ref().and_then(crate::routine_local_scheduler::chosen_brain);
+    crate::flow::consents::look(&state.db, &user.user_id, brain).await;
     let conn = state.db.connect().map_err(|e| {
         warn!("db error: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
@@ -1394,8 +1430,10 @@ async fn update_routine(
             },
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
+    refuse_moved(&conn, &id)?;
 
     let mut config: serde_json::Value = serde_json::from_str(&existing.0).unwrap_or_default();
+    let new_config_sent = req.config.is_some();
     if let Some(new_config) = req.config {
         refuse_project_delivery(&new_config)?;
         config = new_config;
@@ -1411,11 +1449,16 @@ async fn update_routine(
         .execution_domain
         .as_ref()
         .map(|d| normalize_execution_domain(Some(d.clone())));
+    // Turning a routine off or renaming it never depends on its brain.
+    if new_config_sent || new_execution_domain.is_some() {
+        let domain = new_execution_domain.as_deref().unwrap_or(&existing.2);
+        check_brain(&state.db, &user.user_id, &config, uses_cloud_scheduler(domain))?;
+    }
 
     let now = chrono::Utc::now().to_rfc3339();
 
-    conn.execute(
-        "UPDATE routines SET
+    let changed = conn.execute(
+        &format!("UPDATE routines SET
             name = COALESCE(?1, name),
             description = COALESCE(?2, description),
             status = COALESCE(?3, status),
@@ -1438,7 +1481,7 @@ async fn update_routine(
             next_run_at = CASE WHEN ?3 IS NOT NULL OR ?4 IS NOT NULL OR ?5 IS NOT NULL OR ?7 IS NOT NULL OR ?17 IS NOT NULL
                                THEN NULL ELSE next_run_at END,
             last_run_at = CASE WHEN ?4 IS NOT NULL OR ?5 IS NOT NULL THEN NULL ELSE last_run_at END
-         WHERE id = ?15 AND user_id = ?16",
+         WHERE id = ?15 AND user_id = ?16 AND {not_moved}", not_moved = crate::routine_local_scheduler::NOT_MOVED),
         params![
             req.name.as_ref(),
             req.description.as_ref(),
@@ -1466,6 +1509,11 @@ async fn update_routine(
         warn!("update routine failed: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
+    if changed == 0 {
+        // It became a task between the check and the write.
+        refuse_moved(&conn, &id)?;
+        return Err(StatusCode::NOT_FOUND.into());
+    }
     // Server-owned run bookkeeping: a new bot clears the "Needs a bot" flag,
     // and assigning or resuming starts the failure streak over (so a
     // resumed routine gets a fresh set of tries before auto-pausing again).
@@ -1604,6 +1652,7 @@ async fn run_routine(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
+    refuse_moved(&conn, &id)?;
 
     if !uses_cloud_scheduler(&execution_domain) {
         // Local routines run on this API (routine_local_scheduler). Answer
@@ -2561,6 +2610,23 @@ pub fn automation_router() -> Router<Arc<AppState>> {
         .route("/automation/loops/:id/live", get(live_loop_run))
         // Local scheduler poll endpoint
         .route("/automation/local-schedules", get(list_local_schedules))
+        .route_layer(axum::middleware::from_fn(key_reads_and_runs))
+}
+
+/// An API key reads goals, routines and loops and runs them, nothing else, as with tasks
+/// (docs/contracts/CONTRACT-automation-tasks.md section 10). A key that comes through the cloud's
+/// relay isn't seen here, so cloud-api holds it to the same (`key_may_relay`).
+async fn key_reads_and_runs(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::http::Method;
+    let key = request.extensions().get::<crate::enterprise_auth::CredentialContext>().is_some();
+    let method = request.method();
+    let allowed = method == Method::GET
+        || method == Method::HEAD
+        || (method == Method::POST && request.uri().path().ends_with("/run"));
+    if key && !allowed {
+        return axum::response::IntoResponse::into_response(crate::flow::errors::FlowError::new("forbidden_caller"));
+    }
+    next.run(request).await
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2591,6 +2657,33 @@ mod tests {
 
     fn cleanup(path: &str) {
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn an_api_key_starts_and_reads_routines_but_never_changes_them() {
+        use axum::{body::Body, http::Request, Extension};
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_helpers::app_state(dir.path()).await;
+        let key = crate::enterprise_auth::CredentialContext {
+            credential_id: "key-1".into(),
+            kind: "access",
+            scopes: vec!["*".into()],
+        };
+        let app = automation_router().layer(Extension(key)).with_state(state);
+        for (method, path, refused) in [
+            ("POST", "/automation/routines", true),
+            ("PUT", "/automation/loops/l1", true),
+            ("DELETE", "/automation/goals/g1", true),
+            ("PUT", "/automation/routines/run", true),
+            ("POST", "/automation/routines/r1/runs/x1/cancel", true),
+            ("GET", "/automation/routines", false),
+            ("POST", "/automation/routines/none/run", false),
+        ] {
+            let request = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
+            let status = app.clone().oneshot(request).await.unwrap().status();
+            assert_eq!(status == StatusCode::FORBIDDEN, refused, "{method} {path}: {status}");
+        }
     }
 
     fn insert_test_routine(conn: &rusqlite::Connection, id: &str, user_id: &str) {

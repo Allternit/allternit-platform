@@ -90,7 +90,7 @@ private struct FormSchemaListView: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -114,19 +114,19 @@ private struct FormSchemaListView: View {
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
 
                                 Text(schema.description)
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
 
                                 HStack {
                                     Text("\(schema.fieldCount) fields")
                                         .font(.caption2)
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                     Spacer()
                                     HStack(spacing: 4) {
                                         Image(systemName: "clock")
@@ -134,7 +134,7 @@ private struct FormSchemaListView: View {
                                         Text(schema.lastUsed)
                                             .font(.caption2)
                                     }
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                 }
                             }
                             .padding(14)
@@ -192,7 +192,7 @@ private struct FormSchemaDetailView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(schema.description)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
 
                     ForEach(schema.fields) { field in
                         FormFieldRow(field: field, value: binding(for: field), modelStore: modelStore)
@@ -368,7 +368,7 @@ private struct FormFieldRow: View {
                     )
                     Text(String(format: "%.2f", value.numberValue))
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 44, alignment: .trailing)
                 }
 
@@ -388,7 +388,7 @@ private struct FormFieldRow: View {
                             HStack(spacing: 10) {
                                 Image(systemName: selected ? "checkmark.square.fill" : "square")
                                     .font(.system(size: 16))
-                                    .foregroundColor(selected ? Color("AccentPrimary") : Color("TextSecondary"))
+                                    .foregroundColor(selected ? Color("AccentPrimary") : Color.lookSecondary)
                                 Text(option)
                                     .font(.system(size: 14))
                                     .foregroundColor(Color("TextPrimary"))
@@ -407,7 +407,7 @@ private struct FormFieldRow: View {
                             HStack(spacing: 10) {
                                 Image(systemName: selected ? "record.circle.fill" : "circle")
                                     .font(.system(size: 16))
-                                    .foregroundColor(selected ? Color("AccentPrimary") : Color("TextSecondary"))
+                                    .foregroundColor(selected ? Color("AccentPrimary") : Color.lookSecondary)
                                 Text(option)
                                     .font(.system(size: 14))
                                     .foregroundColor(Color("TextPrimary"))
