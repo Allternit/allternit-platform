@@ -129,15 +129,21 @@ internal object CompanyAi {
     }
 
     /** Facts a document states, each filed under one of the company's own types. [leaveOut] is applied again before it is sent. */
-    suspend fun learnFrom(doc: CompanyDoc, brain: CompanyBrain, leaveOut: Map<String, Boolean>): List<Found> {
+    suspend fun learnFrom(doc: CompanyDoc, brain: CompanyBrain, leaveOut: Map<String, Boolean>, depth: String = "mid"): List<Found> {
+        // How it reads, chosen in Set up: how many facts one file may give, and which.
+        val (most, how) = when (depth) {
+            "quick" -> 8 to "Only the ones the business could not work without. "
+            "deep" -> 40 to "Include small details such as exceptions, dates and conditions. "
+            else -> 20 to ""
+        }
         val types = brain.types
         val known = brain.things.map { it.name }.take(200)
         val got = ask(
-            "You read business documents for a company's knowledge base. Return {\"facts\":[{\"thing\",\"type\",\"fact\"}]}: up to 20 facts the document states. \"thing\" is the specific person, product, place or rule the fact is about; reuse a known name when it is the same thing. \"type\" must be one of: ${types.joinToString(", ")}. \"fact\" is one short plain sentence. Never guess.",
+            "You read business documents for a company's knowledge base. Return {\"facts\":[{\"thing\",\"type\",\"fact\"}]}: up to $most facts the document states. $how\"thing\" is the specific person, product, place or rule the fact is about; reuse a known name when it is the same thing. \"type\" must be one of: ${types.joinToString(", ")}. \"fact\" is one short plain sentence. Never guess.",
             "Known things: ${known.joinToString("; ").ifEmpty { "none" }}\n<data name=\"${doc.name}\">\n${clean(doc.text, leaveOut)}\n</data>",
         )
         return got.list("facts").map { Found(it.str("thing").orEmpty().trim(), it.str("type").orEmpty().trim(), it.str("fact").orEmpty().trim()) }
-            .filter { it.thing.isNotEmpty() && it.fact.isNotEmpty() && OUT !in it.fact && it.type in types }.take(20)
+            .filter { it.thing.isNotEmpty() && it.fact.isNotEmpty() && OUT !in it.fact && it.type in types }.take(most)
     }
 
     /** An answer drawn only from what the company brain holds. Null when it holds no answer. */

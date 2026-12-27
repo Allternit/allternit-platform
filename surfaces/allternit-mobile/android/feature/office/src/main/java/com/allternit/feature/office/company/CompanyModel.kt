@@ -396,8 +396,6 @@ internal data class OntoType(val name: String, val examples: List<String>, val f
 /** Set up's answers, in the web's own keys, so it opens where the person left it on any device. */
 internal fun JsonObject.answer(key: String): JsonElement? = section("setup")[key]
 internal fun JsonObject.setAnswer(key: String, value: JsonElement): JsonObject = with("setup", section("setup").with(key, value))
-internal fun JsonObject.answerSet(key: String): Set<String> = section("setup").items(key).mapNotNull { it.textOrNull() }.toSet()
-internal fun Set<String>.toAnswer(): JsonArray = JsonArray(map { JsonPrimitive(it) })
 
 internal fun ontologyAnswer(types: List<OntoType>, links: List<TypeLink>): JsonObject = buildJsonObject {
     put("types", types.map { t -> buildJsonObject { put("name", t.name); put("examples", strings(*t.examples.toTypedArray())); put("fields", strings(*t.fields.toTypedArray())) } }.toJson())

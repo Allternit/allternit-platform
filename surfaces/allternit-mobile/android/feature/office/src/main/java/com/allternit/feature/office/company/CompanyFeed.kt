@@ -16,7 +16,7 @@ import kotlinx.serialization.json.put
 
 /*
  * The company as the 3D office may see it: names, states and short labels, never what a document, a fact or a renewal says
- * (web feed.ts, iOS CompanyFeed; contract: COMPANY-FEED.md version 2, all but `setup`).
+ * (web feed.ts, iOS CompanyFeed; contract: COMPANY-FEED.md version 2; `setup` is in CompanyDraft.kt).
  */
 
 internal enum class FeedStatus(val id: String) { None("none"), Loading("loading"), Ready("ready") }
@@ -41,7 +41,7 @@ internal val FEED_COLS = listOf("To do", "Working", "Needs you", "Done")
 internal const val OTHER_BOTS = "yours"
 
 /** What this app does when 3D asks, each with the cap of a 3D that reads its answer. */
-private val ANSWERS = listOf("say" to "chats", "watch-screen" to "screen")
+private val ANSWERS = listOf("say" to "chats", "watch-screen" to "screen", "setup" to "setup")
 
 private fun texts(list: List<String>) = JsonArray(list.map { JsonPrimitive(it) })
 private fun List<JsonElement>.ids(): Set<String> = mapNotNull { (it as? JsonObject)?.get("id").textOrNull() }.toSet()
@@ -282,7 +282,7 @@ internal class OfficeSayBook {
     }
 }
 
-/** What 3D says. Everything it may ask opens something here, except for words in a room and looking at a bot's screen. */
+/** What 3D says. Everything it may ask opens something here, except for words in a room, looking at a bot's screen and choices for Set up. */
 internal sealed interface OfficeWord {
     data class OpenBot(val id: String) : OfficeWord
     data class OpenRoom(val id: String) : OfficeWord
@@ -293,6 +293,12 @@ internal sealed interface OfficeWord {
     data class Watch(val bot: String?) : OfficeWord
     /** Words for a room. [wrong]: they can't go, and why. */
     data class Say(val n: Long, val room: String, val text: String, val wrong: GroupNotSaid.Reason?) : OfficeWord
+    /** Choices for Set up's draft, from the lists it was sent. */
+    data class Choose(val key: SetupKey, val value: List<String>) : OfficeWord
+    /** Shows the app's own Create question. It never creates. */
+    data object AskToCreate : OfficeWord
+    /** Makes one part again that could not be made. */
+    data class MakeAgain(val id: String) : OfficeWord
 
     companion object {
         /** As the web counts. */
@@ -306,10 +312,26 @@ internal sealed interface OfficeWord {
 
         /**
          * Reads a message from 3D. An id that was not in the last send, a page this app doesn't know, a request whose cap this 3D
-         * doesn't have, or any other request (such as `answer`) is null. Only `say` always gets an answer.
+         * doesn't have, or any other request (such as `answer`) is null. Only `say` always gets an answer. [setup] is the last
+         * `company-setup` this page was sent.
          */
-        fun read(d: JsonObject, sent: JsonObject?, caps: Set<String>): OfficeWord? {
+        fun read(d: JsonObject, sent: JsonObject?, caps: Set<String>, setup: JsonObject? = null): OfficeWord? {
+            val open = setup?.takeIf { "setup" in caps && it.num("step") != null }
             when (d["type"].textOrNull()) {
+                "setup-set" -> {
+                    val key = SetupKey.of(d["key"].textOrNull()) ?: return null
+                    val known = open?.section("options")?.items(key.id)?.ids() ?: return null
+                    val value = d["value"]
+                    val picked = if (key.list) (value as? JsonArray ?: return null).map { it.textOrNull() } else listOf(value.textOrNull())
+                    val ids = picked.map { id -> if (id != null && id in known) id else return null }
+                    return Choose(key, ids.distinct())
+                }
+                "setup-ask-create" -> return if (open != null) AskToCreate else null
+                "setup-retry" -> {
+                    val id = d["id"].textOrNull() ?: return null
+                    val failed = open?.items("build").orEmpty().any { p -> (p as? JsonObject).let { it.str("id") == id && it.str("state") == "failed" } }
+                    return if (failed) MakeAgain(id) else null
+                }
                 "company-at" -> return Arrived(d.num("n")?.toInt() ?: return null, d.bool("ok") ?: return null)
                 "watch-screen" -> {
                     if ("screen" !in caps) return null

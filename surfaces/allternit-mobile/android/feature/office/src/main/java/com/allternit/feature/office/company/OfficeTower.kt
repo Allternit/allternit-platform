@@ -56,6 +56,13 @@ internal object OfficeTower {
     /** Puts words in a room, as the room's own message box does. Null when they are in it. */
     var say: suspend (text: String, room: String) -> GroupNotSaid? = { _, _ -> GroupNotSaid(null, "") }
 
+    /** Does what 3D asked for Set up: a choice, the Create question, or one part again. */
+    var setUp: (OfficeWord) -> Unit = {}
+    /** Set up is open in 3D: it was entered from that page, or something was chosen there. */
+    var settingUp by mutableStateOf(false); private set
+    /** This 3D page can show Set up. */
+    val showsSetup: Boolean get() = state == State.Ready && "setup" in caps
+
     private val main = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private val leave = Runnable { drop() }
@@ -66,8 +73,9 @@ internal object OfficeTower {
     private var leftAt: Long? = null
     private var feed: JsonObject? = null
     private var roster: JsonObject? = null
+    private var setup: JsonObject? = null
     /** What this 3D page can show, from its ready message. */
-    private var caps = emptySet<String>()
+    private var caps by mutableStateOf(emptySet<String>())
     /** The words this page asked to send. [talk] changes when it starts over, so a late answer never reaches the next one. */
     private var said = OfficeSayBook()
     private var talk = 0
@@ -76,7 +84,9 @@ internal object OfficeTower {
     /** What this page was sent last. An id 3D sends back has to be in it. */
     private var sent: JsonObject? = null
     private var sentRoster: JsonObject? = null
+    private var sentSetup: JsonObject? = null
     private var version = 0
+    private var setups = 0
     private var place = OfficePlace.LOBBY
     private var goes = 0
     private var went = false
@@ -126,7 +136,7 @@ internal object OfficeTower {
         startOver()
         val page = web
         web = null
-        sent = null; sentRoster = null; leftAt = null; went = false; caps = emptySet()
+        sent = null; sentRoster = null; sentSetup = null; leftAt = null; went = false; caps = emptySet()
         state = State.Off
         if (page != null) {
             (page.parent as? ViewGroup)?.removeView(page)
@@ -139,7 +149,7 @@ internal object OfficeTower {
     /** Sign-out or another person: nothing of this company stays, not even what was waiting to be sent. */
     fun forget() {
         drop()
-        feed = null; roster = null; place = OfficePlace.LOBBY; account = null
+        feed = null; roster = null; setup = null; settingUp = false; place = OfficePlace.LOBBY; account = null
     }
 
     /** No picture and no answer goes on to a page that is gone or starts again. */
@@ -154,17 +164,20 @@ internal object OfficeTower {
     /** Where to be in the 3D office. The newest one wins, also while it loads. */
     fun go(place: OfficePlace) {
         this.place = place
+        settingUp = place.kind == "setup"
         went = false
         flush()
     }
 
-    fun send(feed: JsonObject, roster: JsonObject) {
+    /** [setup]: Set up's draft, that none is open, or null while this person has none to show. */
+    fun send(feed: JsonObject, roster: JsonObject, setup: JsonObject?) {
         this.feed = feed
         this.roster = roster
+        this.setup = setup
         flush()
     }
 
-    /** Sends what changed, the company before the place in it. */
+    /** Sends what changed: the company, then its set up, then the place in it. */
     private fun flush() {
         if (!shown || state != State.Ready) return
         roster?.takeIf { it != sentRoster }?.let { sentRoster = it; post(it) }
@@ -174,6 +187,11 @@ internal object OfficeTower {
             sent = feed
             post(buildJsonObject { put("type", "company"); put("version", version); feed.forEach { (k, v) -> put(k, v) } })
             watched?.let { (bot, _) -> if (feed.items("bots").none { (it as? JsonObject)?.get("id").textOrNull() == bot }) watch(null) }
+        }
+        setup?.takeIf { it != sentSetup && "setup" in caps }?.let { next ->
+            setups += 1
+            sentSetup = next
+            post(buildJsonObject { put("type", "company-setup"); put("n", setups); next.forEach { (k, v) -> put(k, v) } })
         }
         // Whether 3D may hear of a thing is known only once the company is.
         if (!went && (place.kind != "thing" || feed["status"].textOrNull() != FeedStatus.Loading.id)) {
@@ -272,7 +290,7 @@ internal object OfficeTower {
         if ("company" !in caps || "places" !in caps) { drop(); state = State.Updating; return }
         // A new ready message starts over: it was told nothing yet.
         startOver()
-        sent = null; sentRoster = null; went = false; this.caps = caps.toSet()
+        sent = null; sentRoster = null; sentSetup = null; went = false; this.caps = caps.toSet()
         state = State.Ready
         // Who walks around is kept by the app, never by the frame's own storage.
         val visitor = parse(prefs(page).getString(visitorKey, null))
@@ -283,13 +301,14 @@ internal object OfficeTower {
 
     private fun heard(d: JsonObject) {
         if (state != State.Ready || !shown) return
-        when (val word = OfficeWord.read(d, sent, caps)) {
+        when (val word = OfficeWord.read(d, sent, caps, sentSetup)) {
             null -> Unit
             // A place that isn't there: a reload opens in the lobby, not on the same missing place again.
             is OfficeWord.Arrived -> if (word.n == goes && !word.ok) place = OfficePlace.LOBBY
             is OfficeWord.Watch -> watch(word.bot)
             is OfficeWord.Say -> hear(word)
             is OfficeWord.OpenBot, is OfficeWord.OpenRoom, is OfficeWord.OpenPage -> open(word)
+            is OfficeWord.Choose, OfficeWord.AskToCreate, is OfficeWord.MakeAgain -> { settingUp = true; setUp(word) }
         }
     }
 
@@ -312,7 +331,7 @@ addEventListener('message', (e) => {
   else if (d.type === 'allternit:facility:visitor' && d.version === 1) app({ type: 'visitor', visitor: d.visitor });
   else if (d.type === 'allternit:workspace:action' && typeof d.botId === 'string') app({ type: 'said', text: JSON.stringify({ type: 'company-action', action: 'open-bot', botId: d.botId }) });
   else if (d.type === 'say') app({ type: 'said', text: JSON.stringify({ type: 'say', n: d.n, roomId: typeof d.roomId === 'string' ? d.roomId.slice(0, 500) : null, text: typeof d.text !== 'string' ? '' : d.text.trim().length > ${OfficeWord.LONGEST} ? '-'.repeat(${OfficeWord.LONGEST + 1}) : d.text.trim() }) });
-  else if (d.type === 'company-action' || d.type === 'company-at' || d.type === 'watch-screen') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
+  else if (d.type === 'company-action' || d.type === 'company-at' || d.type === 'watch-screen' || d.type === 'setup-set' || d.type === 'setup-ask-create' || d.type === 'setup-retry') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
 });
 </script></body></html>
 """.trimIndent()

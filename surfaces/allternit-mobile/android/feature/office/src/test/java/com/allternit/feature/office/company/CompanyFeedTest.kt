@@ -119,8 +119,7 @@ class CompanyFeedTest {
         val old = feed.fitted(setOf("company", "places"))
         for (key in listOf("brains", "docs", "channels", "appCaps")) assertNull(key, old[key])
         assertEquals(texts(listOf("watch-screen")), feed.fitted(setOf("company", "places", "screen"))["appCaps"])
-        // Setup is on the web only for now, so it is never offered.
-        assertEquals(texts(listOf("say", "watch-screen")), feed.fitted(ALL_CAPS)["appCaps"])
+        assertEquals(texts(listOf("say", "watch-screen", "setup")), feed.fitted(ALL_CAPS)["appCaps"])
     }
 
     @Test fun `a room is a meeting while its bots talk`() {
@@ -172,14 +171,14 @@ class CompanyFeedTest {
     @Test fun `does only what was sent`() {
         val asks = cases.section("toApp")
         val sent = cases.items("company").map { it as JsonObject }.first { it.str("name") == asks.str("after") }.section("message")
+        val setup = cases.section("toFloor").items("company-setup").map { it as JsonObject }.first { it["build"] is JsonArray }
         for (ask in asks.items("ok")) {
-            val word = OfficeWord.read(ask as JsonObject, sent, ALL_CAPS)
-            // Set up is on the web only, so its choices are dropped here.
-            assertEquals(ask.toString(), ask.str("type") == "setup-set", word == null)
+            val word = OfficeWord.read(ask as JsonObject, sent, ALL_CAPS, setup)
+            assertTrue(ask.toString(), word != null)
             if (word is OfficeWord.Say) assertNull(ask.toString(), word.wrong)
         }
         val dropped = asks.items("dropped").map { it as JsonObject }
-        for (ask in dropped.filter { it.str("type") != "say" }) assertNull(ask.toString().take(200), OfficeWord.read(ask, sent, ALL_CAPS))
+        for (ask in dropped.filter { it.str("type") != "say" }) assertNull(ask.toString().take(200), OfficeWord.read(ask, sent, ALL_CAPS, setup))
         // Words always get an answer, also when they can't go.
         val refused = dropped.filter { it.str("type") == "say" }.mapNotNull { OfficeWord.read(it, sent, ALL_CAPS) as? OfficeWord.Say }.map { it.wrong }
         assertEquals(listOf(GroupNotSaid.Reason.Room, GroupNotSaid.Reason.Empty, GroupNotSaid.Reason.TooLong), refused.take(3))
@@ -200,6 +199,27 @@ class CompanyFeedTest {
         assertNull(OfficeWord.read(watch("nobody"), sent, ALL_CAPS))
         assertNull(OfficeWord.read(watch("planner"), sent, setOf("company", "places", "chats")))
         assertNull(OfficeWord.read(buildJsonObject { put("type", "company-action"); put("action", "open-bot"); put("botId", "planner") }, null, ALL_CAPS))
+    }
+
+    @Test fun `takes only choices the open setup was sent`() {
+        val (open, building, closed) = cases.section("toFloor").items("company-setup").map { it as JsonObject }
+        fun set(key: String, value: Any?) = obj("type" to "setup-set", "key" to key, "value" to value)
+        fun reads(ask: JsonObject, setup: JsonObject? = open, caps: Set<String> = ALL_CAPS) = OfficeWord.read(ask, null, caps, setup)
+        assertEquals(OfficeWord.Choose(SetupKey.Business, listOf("shop")), reads(set("business", "shop")))
+        assertEquals(OfficeWord.Choose(SetupKey.Types, listOf("dish", "booking")), reads(set("types", texts(listOf("dish", "booking", "dish")))))
+        assertEquals(OfficeWord.Choose(SetupKey.Teams, emptyList()), reads(set("teams", texts(emptyList()))))
+        for (bad in listOf(set("name", "Evil"), set("business", "not-in-options"), set("business", texts(listOf("shop"))), set("types", "dish"), set("types", texts(listOf("dish", "made-up"))), set("size", null), set("limit", "5000"))) {
+            assertNull(bad.toString(), reads(bad))
+        }
+        val create = obj("type" to "setup-ask-create")
+        assertEquals(OfficeWord.AskToCreate, reads(create))
+        for (ask in listOf(create, set("business", "shop"))) {
+            assertNull(reads(ask, closed)); assertNull(reads(ask, null)); assertNull(reads(ask, caps = setOf("company", "places")))
+        }
+        fun retry(id: String) = reads(obj("type" to "setup-retry", "id" to id), building)
+        assertEquals(OfficeWord.MakeAgain("brain"), retry("brain"))
+        assertNull(retry("hiring"))
+        assertNull(retry("nobody"))
     }
 
     @Test fun `the same words never go out twice`() {

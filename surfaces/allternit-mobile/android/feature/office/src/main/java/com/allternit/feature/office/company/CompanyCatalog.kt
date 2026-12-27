@@ -112,6 +112,9 @@ internal class CompanyCatalog(raw: JsonObject) {
         return types to links
     }
 
+    /** The plain word for each of those types, in the same order. */
+    fun typeWords(b: Business): List<String> = rows(words.section(b.kind), "ks").map { it.str("n").orEmpty() }
+
     /** "I run a bakery": the businesses whose name or words match what was said. */
     fun searchBusinesses(text: String): List<Business> {
         val said = text.lowercase(Locale.ROOT).split(Regex("[^a-zé]+")).filter { it.length > 2 && it !in setOf("run", "own", "have", "the", "and", "for", "our", "shop") }
