@@ -1,0 +1,240 @@
+package com.allternit.feature.office.company
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.allternit.core.api.FeatureFlags
+import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.AuthState
+import com.allternit.core.design.AllternitTheme
+import com.allternit.core.design.FriendlyState
+import com.allternit.core.design.FriendlyStyle
+import com.allternit.core.design.R as DesignR
+import com.allternit.core.design.SlidingSegmented
+import com.allternit.feature.artifacts.LibrarySpinner
+import com.allternit.feature.artifacts.child
+import com.allternit.feature.artifacts.list
+import com.allternit.feature.artifacts.obj
+import com.allternit.feature.artifacts.str
+import com.allternit.feature.bots.BotGroupChat
+import com.allternit.feature.bots.BotThread
+import com.allternit.feature.bots.floorEntries
+import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.office.OfficeNeed
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** The 3D office in [CompanyStore.path], over the page it was opened from. */
+internal const val TOWER_PAGE = "tower"
+
+/** "Pages" or "3D", at the top right of every Office page and of the 3D office itself. */
+@Composable
+internal fun OfficeSwitch(in3D: Boolean, onChange: (in3D: Boolean) -> Unit) {
+    SlidingSegmented(listOf("Pages", "3D"), if (in3D) 1 else 0, { onChange(it == 1) }, Modifier.width(128.dp), itemTag = { if (it == 1) "officeSwitch3D" else "officeSwitchPages" })
+}
+
+/** 3D goes on top of the page the person is on, so Pages and Back both return to that page. */
+internal fun CompanyStore.showTower(at: OfficePlace) {
+    OfficeTower.go(at)
+    path = path.filter { it.page != TOWER_PAGE } + CompanyPlace(TOWER_PAGE)
+}
+
+/** The switch for a room and a bot's computer, which Bots draws: opened from Office, they are places in 3D too. */
+@Composable
+internal fun OfficeSwitchRow(kind: String, id: String, toOffice: () -> Unit) {
+    val context = LocalContext.current
+    if (!FeatureFlags.isOn(context, FeatureFlags.OFFICE_FLOOR)) return
+    val account = (AllternitAuth.state.value as? AuthState.SignedIn)?.account ?: return
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), contentAlignment = Alignment.CenterEnd) {
+        OfficeSwitch(in3D = false) {
+            CompanyStore.of(context, account.userId, account.organizationId, account.displayName).showTower(OfficePlace(kind, id))
+            toOffice()
+        }
+    }
+}
+
+/** The 3D office with the company in it. What it opens goes on top, and Back returns to it. */
+@Composable
+internal fun TowerPage(ctx: CompanyContext) {
+    val c = AllternitTheme.colors
+    val context = LocalContext.current
+    val dark = c.bgPrimary.luminance() < 0.5f
+    val now by rememberUpdatedState(ctx)
+    // The words of waiting mail, so they can be taken out. Null until the inbox was read once.
+    var mail by remember(ctx.store) { mutableStateOf<List<String>?>(null) }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(ctx.store, lifecycle, dark) {
+        val account = "${ctx.store.user}:${ctx.store.org}"
+        OfficeTower.open = { word ->
+            when (word) {
+                is OfficeWord.OpenBot -> now.kit.openComputer(word.id)
+                is OfficeWord.OpenRoom -> now.kit.openGroup(word.id)
+                is OfficeWord.OpenPage -> now.go(word.page.page, word.page.item)
+                is OfficeWord.Arrived -> Unit
+            }
+        }
+        val seen = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) OfficeTower.show(context, account, dark) else if (event == Lifecycle.Event.ON_STOP) OfficeTower.hide()
+        }
+        // An observer added now is told ON_START at once when the app is in front.
+        lifecycle.addObserver(seen)
+        onDispose {
+            lifecycle.removeObserver(seen)
+            OfficeTower.open = {}
+            OfficeTower.hide()
+        }
+    }
+    LaunchedEffect(ctx.store) {
+        while (true) {
+            now.bots.refreshGroups()
+            mail = waitingMail(now) ?: mail.orEmpty()
+            delay(15_000)
+        }
+    }
+    val scrub by remember(ctx.store) { derivedStateOf { mail?.let { m -> CompanyScrubber(now.company, m) } } }
+    LaunchedEffect(ctx.store) {
+        snapshotFlow {
+            val s = scrub
+            if (s == null) companyFeed(FeedSource(FeedStatus.Loading, JsonObject(emptyMap()), now.catalog), CompanyScrubber(JsonObject(emptyMap()), emptyList())) to towerRoster(now, null)
+            else companyFeed(towerSource(now), s) to towerRoster(now, s)
+        }.collect { (feed, roster) -> OfficeTower.send(feed, roster) }
+    }
+
+    Box(Modifier.fillMaxSize().background(c.bgPrimary).testTag("officeTower"), contentAlignment = Alignment.Center) {
+        val web = OfficeTower.web
+        if (web != null) androidx.compose.runtime.key(web) {
+            // The page belongs to OfficeTower, so leaving this screen only takes it out of sight.
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { FrameLayout(it).apply { (web.parent as? ViewGroup)?.removeView(web); addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } },
+                onRelease = { it.removeAllViews() },
+            )
+        }
+        when (OfficeTower.state) {
+            OfficeTower.State.Off, OfficeTower.State.Loading -> Box(Modifier.clip(RoundedCornerShape(12.dp)).background(c.bgSecondary).padding(16.dp)) { LibrarySpinner("Opening the 3D office") }
+            OfficeTower.State.Updating -> FriendlyState(
+                title = "3D office is updating", message = "Your pages work as usual. Try 3D again in a few minutes.",
+                actionTitle = "Back to Pages", onAction = { ctx.store.back() }, gizzi = true,
+            )
+            OfficeTower.State.Failed -> FriendlyState(
+                FriendlyStyle.Offline, "The 3D office didn’t load", "Check your connection and try again.", actionTitle = "Try again", onAction = { OfficeTower.retry(context, dark) },
+            ) { Icon(painterResource(DesignR.drawable.ph_warning), null, tint = c.textSecondary) }
+            OfficeTower.State.Ready -> Unit
+        }
+    }
+}
+
+/** The words of every mail and draft in the inbox. Null when it could not be read. */
+private suspend fun waitingMail(ctx: CompanyContext): List<String>? {
+    val r = ctx.kit.backend.runtimeJson("GET", "/api/v1/inbox?scope=needs_you") as? RuntimeCall.Ok ?: return null
+    return r.body.obj.list("needsYou").filter { i ->
+        val from = i.child("provenance")
+        i.str("kind") in setOf("email_draft", "held_send") || listOf(from.str("source"), from.str("sourceKind")).any { it?.contains("mail", ignoreCase = true) == true }
+    }.mapNotNull { i -> i.str("text") }
+}
+
+/** The bots as the 3D page's own character list reads them: a name and a look, nothing about their work. Nobody before the first feed. */
+private fun towerRoster(ctx: CompanyContext, scrub: CompanyScrubber?): JsonObject = buildJsonObject {
+    put("type", "allternit:workspace")
+    put("bots", JsonArray(if (scrub == null) emptyList() else ctx.bots.floorEntries().map { b ->
+        buildJsonObject {
+            put("id", b.id); put("name", scrub(b.name, 40, "Bot")); put("color", b.colorHex); put("status", "idle"); put("task", ""); put("chief", b.chief)
+            b.avatarSheet?.let { sheet -> put("avatar", buildJsonObject { put("sheet", sheet); if (b.avatarStill) put("layout", "still") }) }
+        }
+    }))
+}
+
+private fun lineOf(t: BotThread) = t.statusLine?.takeIf { it.isNotBlank() } ?: t.displayTitle
+private fun labelOf(t: BotThread) = when { t.waitingOnYou -> "Waiting for you"; t.group == "working" -> "Working on it"; t.group == "resolved" -> "Finished"; else -> "Not started" }
+private fun timeOf(text: String): Instant? = runCatching { Instant.parse(text) }.getOrNull() ?: runCatching { OffsetDateTime.parse(text).toInstant() }.getOrNull()
+
+/** The company as Office's pages show it now, before anything private is taken out. */
+private fun towerSource(ctx: CompanyContext): FeedSource {
+    val threads = ctx.bots.threads
+    val quiet = threads.filter { it.incognito }
+    // What Today lists: the bots' questions, then finished work that waits for a yes. Each with the thread it is about.
+    val asked = ctx.needs.items.map { need ->
+        val name = ctx.bots.bot(need.botId)?.displayName ?: "A bot"
+        val (title, session) = when (need) {
+            is OfficeNeed.Approval -> "$name wants to ${need.ask.permission}" to need.ask.sessionId
+            is OfficeNeed.Question -> need.ask.questions.firstOrNull()?.question.orEmpty() to need.ask.sessionId
+            is OfficeNeed.Suggestion -> "$name suggests: ${need.thread.displayTitle}" to need.thread.currentSessionId
+        }
+        val thread = (need as? OfficeNeed.Suggestion)?.thread ?: threads.firstOrNull { session != null && it.currentSessionId == session }
+        FeedNeed(need.id, need.botId, title, quiet = thread?.incognito == true || quiet.any { session != null && it.currentSessionId == session }) to thread?.id
+    }
+    val askers = asked.map { it.first.bot }.toSet()
+    val review = threads.filter { !it.incognito && it.waitingOnYou && it.botId !in askers && ctx.bots.bot(it.botId) != null }.map { FeedNeed("w:${it.id}", it.botId, lineOf(it)) to it.id }
+    val needs = asked + review
+
+    val today = LocalDate.now()
+    val zone = ZoneId.systemDefault()
+    val looks = ctx.bots.floorEntries().associateBy { it.id }
+    val bots = ctx.bots.bots.map { b ->
+        // The words of an incognito thread stay in the app, so its bot is only "Working".
+        val own = threads.filter { it.botId == b.id }
+        val state = when { own.any { it.waitingOnYou } -> "waiting"; own.any { it.group == "working" } -> "working"; else -> "idle" }
+        val task = own.firstOrNull { it.group == "working" && !it.incognito }?.let(::lineOf) ?: if (state == "idle") "Nothing right now" else "Working"
+        val steps = own.filter { !it.incognito }.mapNotNull { t -> timeOf(t.lastActivityAt)?.takeIf { it.atZone(zone).toLocalDate() == today }?.let { it to labelOf(t) } }.sortedBy { it.first }.takeLast(8)
+        val look = looks[b.id]
+        FeedBot(b.id, b.displayName, if (look?.chief == true) "brand/orb" else artOf(look?.avatarSheet), state, task, steps.map { (at, label) -> Duration.between(steps.first().first, at).toMinutes().toInt() to label })
+    }
+    val cards = threads.filter { !it.incognito && it.kind == "task" }.sortedByDescending { it.lastActivityAt }.take(200).map { t ->
+        val col = when { t.waitingOnYou -> 2; t.group == "working" -> 1; t.group == "resolved" -> 3; else -> 0 }
+        val percent = if (t.progress.size > 1 && t.progress[1] > 0) t.progress[0] * 100 / t.progress[1] else 0
+        FeedCard(t.id, t.botId, col, t.displayTitle, t.statusLine?.takeIf { it.isNotBlank() } ?: labelOf(t), percent, needs.firstOrNull { it.second == t.id }?.first?.id)
+    }
+    val status = if (ctx.company.flag("made") || ctx.company.joined().isNotEmpty()) FeedStatus.Ready else FeedStatus.None
+    return FeedSource(status, ctx.company, ctx.catalog, bots, cards, needs.map { it.first }, ctx.bots.groups.map { roomOf(it, zone, today) })
+}
+
+private fun roomOf(g: BotGroupChat, zone: ZoneId, today: LocalDate): FeedRoom = FeedRoom(
+    g.id, g.name, g.memberIds,
+    g.room?.log.orEmpty().takeLast(12).map { m ->
+        val at = timeOf(m.timestamp)?.atZone(zone)
+        val day = at?.toLocalDate()
+        val time = when { at == null -> ""; day == today -> at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)); else -> at.format(DateTimeFormatter.ofPattern("MMM d", Locale.US)) }
+        Triple(if (m.from == "user") "you" else m.botId ?: "bot", m.text, time)
+    },
+)

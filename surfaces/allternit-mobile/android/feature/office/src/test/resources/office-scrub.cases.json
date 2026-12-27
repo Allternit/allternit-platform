@@ -1,0 +1,407 @@
+{
+ "madeBy": "web private-text.ts scrubber()",
+ "company": {
+  "docs": [
+   {
+    "id": "d",
+    "n": "Lease.pdf",
+    "s": "",
+    "from": "",
+    "b": [
+     [
+      "text",
+      "",
+      "Intro. The Harbor lease ends in March and the landlord wants twelve percent more. More.",
+      []
+     ],
+     [
+      "text",
+      "",
+      "Ночная смена начинается ровно в девять часов вечера каждый день",
+      []
+     ]
+    ]
+   }
+  ],
+  "brains": {
+   "main": {
+    "name": "",
+    "home": "c",
+    "kinds": {},
+    "s": [],
+    "l": [],
+    "n": {
+     "c": [
+      "Harbor Cafe",
+      "Customer",
+      "all",
+      [
+       [
+        "Pays late",
+        "You wrote it"
+       ],
+       [
+        "Vegan",
+        "You wrote it"
+       ],
+       [
+        "4417",
+        "You wrote it"
+       ]
+      ]
+     ]
+    },
+    "before": {
+     "c": [
+      [
+       "Paid on time once",
+       "Mail"
+      ]
+     ]
+    },
+    "qa": [
+     [
+      "Who?",
+      [],
+      "Ask Priya before you ship anything to Oslo",
+      []
+     ]
+    ]
+   },
+   "second": {
+    "name": "Second",
+    "home": "x",
+    "kinds": {},
+    "s": [],
+    "l": [],
+    "n": {
+     "x": [
+      "Mill",
+      "Supplier",
+      "all",
+      [
+       [
+        "Flour’s short in May",
+        "You wrote it"
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  "renewals": [
+   {
+    "id": "r1",
+    "n": "Figma",
+    "d": 3,
+    "a": 45
+   },
+   {
+    "id": "r2",
+    "n": "Oven plan",
+    "d": 3,
+    "a": 14.5
+   }
+  ]
+ },
+ "needs": [
+  {
+   "mail": "Dear Sam, our offer for the shop on Pine Street is final",
+   "draft": "We can meet you at the shop on Friday morning"
+  }
+ ],
+ "texts": [
+  {
+   "text": "He said the harbor lease ends in march and the landlord wants twelve percent more today",
+   "max": 160,
+   "out": "He said [left out] today"
+  },
+  {
+   "text": "The landlord wants twelve percent, she said",
+   "max": 160,
+   "out": "The landlord wants twelve percent, she said"
+  },
+  {
+   "text": "wants twelve percent more",
+   "max": 160,
+   "out": "wants twelve percent more"
+  },
+  {
+   "text": "It says Dear Sam, our offer for the shop on Pine Street is final",
+   "max": 160,
+   "out": "It says [left out]"
+  },
+  {
+   "text": "Told them we can meet you at the shop on Friday, fine",
+   "max": 160,
+   "out": "Told them [left out], fine"
+  },
+  {
+   "text": "Harbor Cafe pays late, chase them",
+   "max": 90,
+   "out": "Harbor Cafe [left out], chase them"
+  },
+  {
+   "text": "PAYS LATE",
+   "max": 90,
+   "out": "Private"
+  },
+  {
+   "text": "Harbor Cafe is vegan",
+   "max": 90,
+   "out": "Harbor Cafe is vegan"
+  },
+  {
+   "text": "Room 4417 is free",
+   "max": 90,
+   "out": "Room [left out] is free"
+  },
+  {
+   "text": "It paid on time once",
+   "max": 90,
+   "out": "It [left out]"
+  },
+  {
+   "text": "Ask Priya before you ship anything today",
+   "max": 90,
+   "out": "[left out] today"
+  },
+  {
+   "text": "Flour's short in May again",
+   "max": 90,
+   "out": "[left out] again"
+  },
+  {
+   "text": "Смена: Ночная смена начинается ровно в девять часов",
+   "max": 90,
+   "out": "Смена: [left out]"
+  },
+  {
+   "text": "Figma goes up to $45 a month",
+   "max": 80,
+   "out": "Figma goes up to [left out] a month"
+  },
+  {
+   "text": "Renew Figma at 45",
+   "max": 80,
+   "out": "Renew Figma at [left out]"
+  },
+  {
+   "text": "Figma has 450 seats and 45.5 hours",
+   "max": 80,
+   "out": "Figma has 450 seats and 45.5 hours"
+  },
+  {
+   "text": "Renew the oven plan at 14.5 or 14.50 USD",
+   "max": 80,
+   "out": "Renew the oven plan at [left out] or [left out]"
+  },
+  {
+   "text": "Refund $90 for a double charge?",
+   "max": 80,
+   "out": "Refund $90 for a double charge?"
+  },
+  {
+   "text": "Figma went from €1,200.50 to 300 dollars",
+   "max": 80,
+   "out": "Figma went from [left out] to [left out]"
+  },
+  {
+   "text": "password: hunter2 and more",
+   "max": 80,
+   "out": "password: [left out]"
+  },
+  {
+   "text": "The API key = abc def",
+   "max": 80,
+   "out": "The API key = [left out]"
+  },
+  {
+   "text": "Use sk-abcdefghijklmnop1234 now",
+   "max": 80,
+   "out": "Use [left out] now"
+  },
+  {
+   "text": "Card 4111 1111 1111 1111 on file",
+   "max": 80,
+   "out": "Card [left out] on file"
+  },
+  {
+   "text": "SSN 123-45-6789 on file",
+   "max": 80,
+   "out": "SSN [left out] on file"
+  },
+  {
+   "text": "é123-45-6789é",
+   "max": 80,
+   "out": "é[left out]é"
+  },
+  {
+   "text": "Passport no: X1234567 ok",
+   "max": 80,
+   "out": "Passport no: [left out] ok"
+  },
+  {
+   "text": "Account number: 12345678 ok",
+   "max": 80,
+   "out": "Account number: [left out]ok"
+  },
+  {
+   "text": "IBAN DE89 3704 0044 0532 0130 00 ok",
+   "max": 80,
+   "out": "IBAN DE89 [left out] ok"
+  },
+  {
+   "text": "Her salary goes up in May",
+   "max": 80,
+   "out": "Private"
+  },
+  {
+   "text": "Refill the prescription",
+   "max": 80,
+   "out": "Private"
+  },
+  {
+   "text": "Two lines\nSalary is 5\nand a third",
+   "max": 80,
+   "out": "Two lines [left out] and a third"
+  },
+  {
+   "text": "Mail joe@harbor.test about it",
+   "max": 80,
+   "out": "Mail [left out] about it"
+  },
+  {
+   "text": "See https://x.test/s?key=abc now",
+   "max": 80,
+   "out": "See a link now"
+  },
+  {
+   "text": "Look data:image/png;base64,AAAA here",
+   "max": 80,
+   "out": "Look [left out] here"
+  },
+  {
+   "text": "Writing the export",
+   "max": 90,
+   "out": "Writing the export"
+  },
+  {
+   "text": "   spaces   and\n\nlines  ",
+   "max": 90,
+   "out": "spaces and lines"
+  },
+  {
+   "text": "",
+   "max": 90,
+   "out": ""
+  },
+  {
+   "text": "   ",
+   "max": 90,
+   "out": ""
+  },
+  {
+   "text": "-",
+   "max": 90,
+   "out": "Private"
+  },
+  {
+   "text": "Planning the calendar sync for every person in the whole company",
+   "max": 30,
+   "out": "Planning the calendar sync fo…"
+  },
+  {
+   "text": "مراجعة الطلبات الجديدة اليوم",
+   "max": 90,
+   "out": "مراجعة الطلبات الجديدة اليوم"
+  },
+  {
+   "text": "Fix 🐛 in the 日本語 page",
+   "max": 90,
+   "out": "Fix 🐛 in the 日本語 page"
+  }
+ ],
+ "strict": [
+  {
+   "text": "Gold plan $1,250.50 a month",
+   "max": 60,
+   "out": "Gold plan [left out] a month"
+  },
+  {
+   "text": "Deal worth 9000 dollars",
+   "max": 60,
+   "out": "Deal worth [left out]"
+  },
+  {
+   "text": "Refund up to €300 today",
+   "max": 60,
+   "out": "Refund up to [left out] today"
+  },
+  {
+   "text": "Budget $75k",
+   "max": 60,
+   "out": "Budget [left out]"
+  },
+  {
+   "text": "12 million euros deal",
+   "max": 60,
+   "out": "[left out] deal"
+  },
+  {
+   "text": "Costs £3 million",
+   "max": 60,
+   "out": "Costs [left out]"
+  },
+  {
+   "text": "usd 40 fee",
+   "max": 60,
+   "out": "[left out] fee"
+  },
+  {
+   "text": "Office at 12 Pine Street",
+   "max": 60,
+   "out": "Office at [left out]"
+  },
+  {
+   "text": "48B Old Mill Road, Leeds",
+   "max": 60,
+   "out": "[left out], Leeds"
+  },
+  {
+   "text": "5 5th Ave. shop",
+   "max": 60,
+   "out": "[left out] shop"
+  },
+  {
+   "text": "12 pine street",
+   "max": 60,
+   "out": "12 pine street"
+  },
+  {
+   "text": "9 Éclair Rue Ln",
+   "max": 60,
+   "out": "Private"
+  },
+  {
+   "text": "Support manager",
+   "max": 60,
+   "out": "Support manager"
+  },
+  {
+   "text": "24 hours",
+   "max": 60,
+   "out": "24 hours"
+  },
+  {
+   "text": "Pay ¥900 or ₹20bn",
+   "max": 60,
+   "out": "Pay [left out] or [left out]"
+  },
+  {
+   "text": "Mail joe@harbor.test, 7 High St",
+   "max": 60,
+   "out": "Mail [left out], [left out]"
+  }
+ ]
+}

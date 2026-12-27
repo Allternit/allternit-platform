@@ -29,20 +29,51 @@ internal fun plainProblem(said: String?, or: String = "That did not work. Try ag
     return if (text.isEmpty() || Regex("^HTTP \\d{3}$", RegexOption.IGNORE_CASE).matches(text)) or else text
 }
 
-private const val OUT = "[left out]"
+internal const val OUT = "[left out]"
 /** The most of one document that is kept, so the whole company fits in the account. */
 private const val MAX_TEXT = 12_000
-private val I = RegexOption.IGNORE_CASE
-private val SECRET_LINE = Regex("\\b((?:password|passcode|passwd|pwd|api[ _-]?key|secret|access[ _-]?token|private key)\\s*[:=]\\s*).+", I)
-private val SECRET_KEY = Regex("\\b(?:sk|pk|rk|ghp|xox[abp])[-_][A-Za-z0-9_-]{12,}")
-private val SSN = Regex("\\b\\d{3}-\\d{2}-\\d{4}\\b")
-private val ID_LINE = Regex("\\b((?:passport|driver'?s? licen[cs]e|social security|ssn|national id|tax id)[^\\n:]{0,20}[:#]\\s*)\\S+", I)
-private val CARD = Regex("\\b(?:\\d[ -]?){12,18}\\d\\b")
-private val IBAN = Regex("\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){3,7}\\b")
-private val BANK_LINE = Regex("\\b((?:account|routing|sort code|iban)[^\\n:]{0,20}[:#]\\s*)[\\d -]{5,}", I)
+/** What the web's `\s` matches. */
+private const val WEB_SPACE = "\\t\\n\\x0B\\f\\r\\p{Z}\\x{FEFF}"
+
+/**
+ * A pattern written for the web, reading the same here. Android's `\b` counts every letter and the web's only a-z, so a number
+ * next to an accented letter was missed; a computer's Java, where the tests run, reads `\s` and `\b` another way again.
+ */
+internal fun webRegex(pattern: String, anyCase: Boolean = true): Regex {
+    val out = StringBuilder()
+    var inSet = false
+    var i = 0
+    while (i < pattern.length) {
+        val c = pattern[i]
+        if (c == '\\' && i + 1 < pattern.length) {
+            when (val e = pattern[i + 1]) {
+                'b' -> out.append("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))")
+                'd' -> out.append(if (inSet) "0-9" else "[0-9]")
+                'w' -> out.append(if (inSet) "A-Za-z0-9_" else "[A-Za-z0-9_]")
+                's' -> out.append(if (inSet) WEB_SPACE else "[$WEB_SPACE]")
+                'S' -> out.append("[^$WEB_SPACE]")
+                else -> out.append(c).append(e)
+            }
+            i += 2
+            continue
+        }
+        if (c == '[') inSet = true else if (c == ']') inSet = false
+        out.append(c)
+        i++
+    }
+    return if (anyCase) Regex(out.toString(), RegexOption.IGNORE_CASE) else Regex(out.toString())
+}
+
+private val SECRET_LINE = webRegex("""\b((?:password|passcode|passwd|pwd|api[ _-]?key|secret|access[ _-]?token|private key)\s*[:=]\s*)[^\n\r\u2028\u2029]+""")
+private val SECRET_KEY = webRegex("""\b(?:sk|pk|rk|ghp|xox[abp])[-_][A-Za-z0-9_-]{12,}""", anyCase = false)
+private val SSN = webRegex("""\b\d{3}-\d{2}-\d{4}\b""")
+private val ID_LINE = webRegex("""\b((?:passport|driver'?s? licen[cs]e|social security|ssn|national id|tax id)[^\n:]{0,20}[:#]\s*)\S+""")
+private val CARD = webRegex("""\b(?:\d[ -]?){12,18}\d\b""")
+private val IBAN = webRegex("""\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b""", anyCase = false)
+private val BANK_LINE = webRegex("""\b((?:account|routing|sort code|iban)[^\n:]{0,20}[:#]\s*)[\d -]{5,}""")
 private val WHOLE_LINE = mapOf(
-    "pay" to Regex("\\b(salary|salaries|payroll|wage|wages|hourly rate|compensation)\\b", I),
-    "health" to Regex("\\b(diagnos\\w*|prescription|medication|patient id|medical record|allerg\\w*)\\b", I),
+    "pay" to webRegex("""\b(salary|salaries|payroll|wage|wages|hourly rate|compensation)\b"""),
+    "health" to webRegex("""\b(diagnos\w*|prescription|medication|patient id|medical record|allerg\w*)\b"""),
 )
 
 /** Takes out what the person chose to leave out, before anything is saved or read by a model. Passwords and keys always go. */

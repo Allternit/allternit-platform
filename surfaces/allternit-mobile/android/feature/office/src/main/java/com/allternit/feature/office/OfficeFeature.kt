@@ -9,6 +9,7 @@ import com.allternit.feature.bots.BotsOfficeKit
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.office.company.CompanyScreen
 import com.allternit.feature.office.company.CompanyStore
+import com.allternit.feature.office.company.OfficeSwitchRow
 
 /** The entry points :feature:shell wires: the artifact hooks (Sign PDF, sectioned documents, the library's Allternit Office) and the bots floor. */
 object OfficeFeature {
@@ -31,7 +32,10 @@ object OfficeFeature {
     val floor: @Composable (store: BotModeStore, backend: ChatBackend, openBot: (String) -> Unit, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
         { store, backend, openBot, _, kit -> OfficeFloorScreen(store, backend, openBot, kit = kit) }
 
-    /** `BotsHost.officeCompany`: what Office opens on, or "Your company" in the 3D floor's menu when that is on. */
+    /** `BotsHost.officeSwitch`: Pages / 3D over a room or a bot's computer that Office opened. */
+    val switch: @Composable (kind: String, id: String, toOffice: () -> Unit) -> Unit = { kind, id, toOffice -> OfficeSwitchRow(kind, id, toOffice) }
+
+    /** `BotsHost.officeCompany`: what Office opens on. */
     val company: @Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit =
         { store, onBack, kit -> CompanyScreen(store, kit, onBack) }
 
