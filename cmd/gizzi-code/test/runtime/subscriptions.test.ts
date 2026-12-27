@@ -19,7 +19,7 @@ test("handoff skips system, tool and reasoning blocks and the current request", 
 })
 
 test("different threads and tools do not share choices", async () => {
-  await saveSelection("ses_first", "claude-cli", "main")
+  await saveSelection("ses_first", "claude-cli", { name: "main" })
   expect((await selection("ses_first", "claude-cli"))?.name).toBe("main")
   expect(await selection("ses_first", "codex-cli")).toBeUndefined()
   expect(await selection("ses_second", "claude-cli")).toBeUndefined()

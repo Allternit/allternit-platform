@@ -12,6 +12,7 @@
  */
 
 import { readFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import path from "node:path"
 import { Log } from "@/shared/util/log"
@@ -36,6 +37,37 @@ export interface ProviderQuota {
   plan?: string
   windows: QuotaWindow[]
   fetchedAt: number
+  /**
+   * When the numbers were true (epoch ms), which can be long before they were
+   * read; undefined = not known. Codex and Claude's fallback take it from the
+   * record itself.
+   */
+  observedAt?: number
+  /** live = asked now; last_run = what the CLI recorded on its last run; page = the provider's own page. */
+  origin?: "live" | "last_run" | "page"
+}
+
+/**
+ * Whose usage to read. Absent = the login a plain turn uses (the CLI's own
+ * variable when gizzi was started with one, else its stock folder).
+ * `stock` = the stock folder even then. `home` = an added account's folder.
+ */
+export interface QuotaAccount {
+  id: string
+  home?: string
+  stock?: boolean
+}
+
+/** The sign-in folder a reader looks in. `added` = not the CLI's stock one. */
+function signInHome(account: QuotaAccount | undefined, variable: string, stock: string): { dir: string; added: boolean } {
+  if (account?.home) return { dir: account.home, added: true }
+  const inherited = account?.stock ? undefined : process.env[variable]
+  return inherited ? { dir: inherited, added: true } : { dir: path.join(homedir(), stock), added: false }
+}
+
+/** One provider's one login. Readings are never shared between two of these. */
+function readingKey(providerID: string, account: QuotaAccount | undefined): string {
+  return JSON.stringify([providerID, account?.home ?? (account?.stock ? "stock" : (account?.id ?? ""))])
 }
 
 function titleCase(value: string) {
@@ -56,9 +88,9 @@ export function claudePlanLabel(account: { organizationRateLimitTier?: unknown; 
   return kind ? titleCase(kind) : undefined
 }
 
-async function claudePlan(): Promise<string | undefined> {
-  const dir = process.env.CLAUDE_CONFIG_DIR
-  const file = dir ? path.join(dir, ".claude.json") : path.join(homedir(), ".claude.json")
+async function claudePlan(account?: QuotaAccount): Promise<string | undefined> {
+  const { dir, added } = signInHome(account, "CLAUDE_CONFIG_DIR", ".claude")
+  const file = added ? path.join(dir, ".claude.json") : path.join(homedir(), ".claude.json")
   try {
     return claudePlanLabel(JSON.parse(await readFile(file, "utf8"))?.oauthAccount)
   } catch {
@@ -76,17 +108,13 @@ export type QuotaResult =
   | { status: "unsupported" }
   | { status: "signed-out" | "expired" | "error"; message: string }
 
-type Fetcher = () => Promise<QuotaResult>
+type Fetcher = (account?: QuotaAccount) => Promise<QuotaResult>
 
 const CACHE_MS = 60_000
 const cache = new Map<string, { at: number; result: QuotaResult }>()
 
 // ── Kimi For Coding (kimi-cli) ────────────────────────────────────────────
 // Same endpoint and sign-in the Kimi CLI uses for its own usage view.
-function kimiHome(): string {
-  return process.env.KIMI_CODE_HOME ?? path.join(homedir(), ".kimi-code")
-}
-
 function kimiBaseUrl(): string {
   return (process.env.KIMI_CODE_BASE_URL ?? "https://api.kimi.com/coding/v1").replace(/\/+$/, "")
 }
@@ -114,11 +142,11 @@ export function parseKimiUsages(payload: any): QuotaWindow[] {
   return windows
 }
 
-const kimi: Fetcher = async () => {
+const kimi: Fetcher = async (account) => {
   let token: string | undefined
   let expiresAt: number | undefined
   try {
-    const raw = JSON.parse(await readFile(path.join(kimiHome(), "credentials", "kimi-code.json"), "utf8"))
+    const raw = JSON.parse(await readFile(path.join(signInHome(account, "KIMI_CODE_HOME", ".kimi-code").dir, "credentials", "kimi-code.json"), "utf8"))
     token = typeof raw?.access_token === "string" ? raw.access_token : undefined
     expiresAt = typeof raw?.expires_at === "number" ? raw.expires_at : undefined
   } catch {
@@ -146,6 +174,8 @@ const kimi: Fetcher = async () => {
         source: "Kimi For Coding",
         windows: parseKimiUsages(payload),
         fetchedAt: Date.now(),
+        observedAt: Date.now(),
+        origin: "live",
       },
     }
   } catch (err) {
@@ -285,8 +315,23 @@ async function tail(file: string, maxBytes = 512 * 1024): Promise<string> {
   }
 }
 
-/** The last JSON object value of `"key": {...}` in a JSONL tail that passes `accept`. */
-function lastObject(text: string, key: string, accept: (value: any) => boolean = () => true): any {
+/** When the JSONL line around `index` was written, from its own `timestamp`. */
+function recordTime(text: string, index: number): number | undefined {
+  const end = text.indexOf("\n", index)
+  try {
+    const at = Date.parse(JSON.parse(text.slice(text.lastIndexOf("\n", index) + 1, end < 0 ? undefined : end))?.timestamp)
+    return Number.isFinite(at) ? at : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The last JSON object value of `"key": {...}` in a JSONL tail that passes `accept`, and when it was recorded. */
+export function lastRecord(
+  text: string,
+  key: string,
+  accept: (value: any) => boolean = () => true,
+): { value: any; at?: number } | undefined {
   const needle = `"${key}":{`
   let i = text.lastIndexOf(needle)
   while (i >= 0) {
@@ -297,7 +342,7 @@ function lastObject(text: string, key: string, accept: (value: any) => boolean =
       else if (text[j] === "}" && --depth === 0) {
         try {
           const value = JSON.parse(text.slice(from, j + 1))
-          if (accept(value)) return value
+          if (accept(value)) return { value, at: recordTime(text, i) }
         } catch {}
         break
       }
@@ -332,20 +377,21 @@ export function hasCodexWindows(limits: any): boolean {
   return Boolean(limits?.primary || limits?.secondary)
 }
 
-const codex: Fetcher = async () => {
-  const home = process.env.CODEX_HOME ?? path.join(homedir(), ".codex")
+const codex: Fetcher = async (account) => {
+  const home = signInHome(account, "CODEX_HOME", ".codex").dir
   const files = await newestFiles(path.join(home, "sessions"), (n) => n.startsWith("rollout-") && n.endsWith(".jsonl"))
   if (files.length === 0) return { status: "signed-out", message: "Run Codex once to see its plan usage." }
   try {
-    let limits: any
-    let fallback: any
+    let record: ReturnType<typeof lastRecord>
+    let fallback: ReturnType<typeof lastRecord>
     for (const file of files) {
       const text = await tail(file)
-      limits = lastObject(text, "rate_limits", hasCodexWindows)
-      if (limits) break
-      fallback ??= lastObject(text, "rate_limits")
+      record = lastRecord(text, "rate_limits", hasCodexWindows)
+      if (record) break
+      fallback ??= lastRecord(text, "rate_limits")
     }
-    limits ??= fallback
+    record ??= fallback
+    const limits = record?.value
     return {
       status: "ok",
       quota: {
@@ -354,6 +400,8 @@ const codex: Fetcher = async () => {
         plan: codexPlanLabel(limits),
         windows: limits ? parseCodexRateLimits(limits) : [],
         fetchedAt: Date.now(),
+        ...(record?.at ? { observedAt: record.at } : {}),
+        origin: "last_run",
       },
     }
   } catch (err) {
@@ -402,7 +450,17 @@ export function parseClaudeUsage(payload: any): QuotaWindow[] {
   return out
 }
 
-async function claudeAccessToken(): Promise<string | undefined> {
+/**
+ * The macOS Keychain entry Claude Code keeps a sign-in under: the plain name
+ * for its stock folder, else that plus the first 8 hex of sha256(folder path).
+ */
+export function claudeKeychainService(home?: string): string {
+  const base = "Claude Code-credentials"
+  return home ? `${base}-${createHash("sha256").update(home).digest("hex").slice(0, 8)}` : base
+}
+
+async function claudeAccessToken(account?: QuotaAccount): Promise<string | undefined> {
+  const { dir, added } = signInHome(account, "CLAUDE_CONFIG_DIR", ".claude")
   const read = (raw: string | undefined) => {
     try {
       const auth = JSON.parse(raw ?? "")?.claudeAiOauth
@@ -413,22 +471,21 @@ async function claudeAccessToken(): Promise<string | undefined> {
       return undefined
     }
   }
-  if (process.platform === "darwin" && !process.env.CLAUDE_CONFIG_DIR) {
+  if (process.platform === "darwin") {
     const { execFile } = await import("node:child_process")
     const raw = await new Promise<string | undefined>((resolve) =>
-      execFile("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { timeout: 3000 }, (err, stdout) =>
+      execFile("security", ["find-generic-password", "-s", claudeKeychainService(added ? dir : undefined), "-w"], { timeout: 3000 }, (err, stdout) =>
         resolve(err ? undefined : stdout.trim()),
       ),
     )
     const token = read(raw)
     if (token) return token
   }
-  const dir = process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude")
   return read(await readFile(path.join(dir, ".credentials.json"), "utf8").catch(() => undefined))
 }
 
-async function claudeUsageWindows(): Promise<QuotaWindow[] | undefined> {
-  const token = await claudeAccessToken()
+async function claudeUsageWindows(account?: QuotaAccount): Promise<QuotaWindow[] | undefined> {
+  const token = await claudeAccessToken(account)
   if (!token) return undefined
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8000)
@@ -446,24 +503,27 @@ async function claudeUsageWindows(): Promise<QuotaWindow[] | undefined> {
   }
 }
 
-const claude: Fetcher = async () => {
-  const live = await claudeUsageWindows()
+const claude: Fetcher = async (account) => {
+  const live = await claudeUsageWindows(account)
   if (live) {
-    return { status: "ok", quota: { providerID: "claude-cli", source: "Claude", plan: await claudePlan(), windows: live, fetchedAt: Date.now() } }
+    return { status: "ok", quota: { providerID: "claude-cli", source: "Claude", plan: await claudePlan(account), windows: live, fetchedAt: Date.now(), observedAt: Date.now(), origin: "live" } }
   }
   // Fallback: transcripts carry `quotaLimits` only near or at a limit.
-  const root = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude"), "projects")
+  const root = path.join(signInHome(account, "CLAUDE_CONFIG_DIR", ".claude").dir, "projects")
   const files = await newestFiles(root, (n) => n.endsWith(".jsonl"), 1, 8)
   if (files.length === 0) return { status: "signed-out", message: "Run Claude Code once to see its plan usage." }
   try {
     let windows: QuotaWindow[] = []
+    let observedAt: number | undefined
     for (const file of files) {
-      windows = parseClaudeQuotaLimits(lastObject(await tail(file), "quotaLimits"))
+      const record = lastRecord(await tail(file), "quotaLimits")
+      windows = parseClaudeQuotaLimits(record?.value)
+      observedAt = record?.at
       if (windows.length > 0) break
     }
     return {
       status: "ok",
-      quota: { providerID: "claude-cli", source: "Claude", plan: await claudePlan(), windows, fetchedAt: Date.now() },
+      quota: { providerID: "claude-cli", source: "Claude", plan: await claudePlan(account), windows, fetchedAt: Date.now(), ...(observedAt ? { observedAt } : {}), origin: "last_run" },
     }
   } catch (err) {
     log.warn("claude quota read failed", { error: err instanceof Error ? err.message : String(err) })
@@ -636,14 +696,14 @@ function mergeWindows(base: QuotaWindow[], extra: QuotaWindow[]): QuotaWindow[] 
   return [...byId.values()]
 }
 
-function withLive(providerID: string, result: QuotaResult | undefined, now = Date.now()): QuotaResult | undefined {
-  const hit = live.get(providerID)
+function withLive(providerID: string, account: QuotaAccount | undefined, result: QuotaResult | undefined, now = Date.now()): QuotaResult | undefined {
+  const hit = live.get(readingKey(providerID, account))
   const fresh = hit && now - hit.at < LIVE_MS ? hit.windows.filter((w) => !w.resetAt || Date.parse(w.resetAt) > now) : []
   if (fresh.length === 0) return result
   if (result?.status === "ok") {
     return { status: "ok", quota: { ...result.quota, windows: mergeWindows(result.quota.windows, fresh) } }
   }
-  return { status: "ok", quota: { providerID, source: providerID, windows: fresh, fetchedAt: hit!.at } }
+  return { status: "ok", quota: { providerID, source: providerID, windows: fresh, fetchedAt: hit!.at, observedAt: hit!.at, origin: "live" } }
 }
 
 const FETCHERS: Record<string, Fetcher> = {
@@ -654,36 +714,50 @@ const FETCHERS: Record<string, Fetcher> = {
   allternit,
 }
 
+const inflight = new Map<string, Promise<QuotaResult>>()
+
 export namespace ProviderQuotas {
-  export async function get(providerID: string): Promise<QuotaResult> {
+  /** `account` = whose usage (see QuotaAccount); absent = the login a plain turn uses. */
+  export async function get(providerID: string, account?: QuotaAccount): Promise<QuotaResult> {
     const fetcher = FETCHERS[providerID]
-    if (!fetcher) return withLive(providerID, undefined) ?? { status: "unsupported" }
-    const hit = cache.get(providerID)
-    if (hit && Date.now() - hit.at < CACHE_MS) return withLive(providerID, hit.result)!
-    const result = await fetcher()
-    cache.set(providerID, { at: Date.now(), result })
-    return withLive(providerID, result)!
+    if (!fetcher) return withLive(providerID, account, undefined) ?? { status: "unsupported" }
+    const key = readingKey(providerID, account)
+    const hit = cache.get(key)
+    if (hit && Date.now() - hit.at < CACHE_MS) return withLive(providerID, account, hit.result)!
+    // One read per login at a time: a card and a turn asking together share it.
+    let reading = inflight.get(key)
+    if (!reading) {
+      reading = fetcher(account).then((result) => {
+        if (inflight.get(key) === reading) cache.set(key, { at: Date.now(), result })
+        return result
+      }).finally(() => {
+        if (inflight.get(key) === reading) inflight.delete(key)
+      })
+      inflight.set(key, reading)
+    }
+    return withLive(providerID, account, await reading)!
   }
 
   /**
    * What is already known, without fetching: the last read plus any live
    * header windows. For a running turn that must not wait on the network.
    */
-  export function peek(providerID: string): QuotaResult | undefined {
-    return withLive(providerID, cache.get(providerID)?.result)
+  export function peek(providerID: string, account?: QuotaAccount): QuotaResult | undefined {
+    return withLive(providerID, account, cache.get(readingKey(providerID, account))?.result)
   }
 
   /** Record windows a provider reported on a response (see parseLimitHeaders). */
-  export function record(providerID: string, windows: QuotaWindow[], now = Date.now()): void {
+  export function record(providerID: string, windows: QuotaWindow[], now = Date.now(), account?: QuotaAccount): void {
     if (windows.length === 0) return
-    const prev = live.get(providerID)
-    live.set(providerID, { at: now, windows: mergeWindows(prev && now - prev.at < LIVE_MS ? prev.windows : [], windows) })
+    const key = readingKey(providerID, account)
+    const prev = live.get(key)
+    live.set(key, { at: now, windows: mergeWindows(prev && now - prev.at < LIVE_MS ? prev.windows : [], windows) })
   }
 
   /** Record limit windows from a response's headers, if it carries any. */
-  export function recordHeaders(providerID: string, headers: Headers): void {
+  export function recordHeaders(providerID: string, headers: Headers, account?: QuotaAccount): void {
     try {
-      record(providerID, parseLimitHeaders(headers))
+      record(providerID, parseLimitHeaders(headers), Date.now(), account)
     } catch (err) {
       log.warn("limit header parse failed", { providerID, error: err instanceof Error ? err.message : String(err) })
     }
@@ -697,5 +771,6 @@ export namespace ProviderQuotas {
   export function clearCache(): void {
     cache.clear()
     live.clear()
+    inflight.clear()
   }
 }

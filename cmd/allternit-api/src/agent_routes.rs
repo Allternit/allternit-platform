@@ -988,11 +988,17 @@ pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body
 async fn create_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Json(body): Json<CreateAgentBody>,
 ) -> impl IntoResponse {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, None, config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
     // Runtime + brain rules, only when the request names a runtime itself.
     if let Err(rejection) = crate::bot_brain::validate_explicit_runtime(
@@ -1625,12 +1631,18 @@ async fn list_subagents(
 async fn create_subagent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(parent_id): Path<String>,
     Json(mut body): Json<CreateAgentBody>,
 ) -> impl IntoResponse {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, None, config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -2926,7 +2938,7 @@ fn validate_agent_update_body(body: &UpdateAgentBody) -> Result<(), axum::respon
 async fn update_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<UpdateAgentBody>,
 ) -> impl IntoResponse {
@@ -2935,6 +2947,12 @@ async fn update_agent(
     }
     if let Err(response) = check_bot_brain_change(&state, &id, &user.user_id, &body).await {
         return response;
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, Some(&id), config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
     let install_warnings = crate::bot_brain::install_warnings(
         body.config.as_ref(),
@@ -3003,7 +3021,7 @@ async fn update_agent(
 async fn patch_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<UpdateAgentBody>,
 ) -> impl IntoResponse {
@@ -3012,6 +3030,12 @@ async fn patch_agent(
     }
     if let Err(response) = check_bot_brain_change(&state, &id, &user.user_id, &body).await {
         return response;
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, Some(&id), config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
     let install_warnings = crate::bot_brain::install_warnings(
         body.config.as_ref(),

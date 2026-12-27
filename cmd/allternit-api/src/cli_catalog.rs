@@ -110,6 +110,20 @@ pub(crate) struct InstallRecipe {
     pub extra_args: Vec<String>,
 }
 
+/// The catalog's `account` block. `homeEnvCandidate` and `usage` are gizzi's.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct AccountRules {
+    /// `verified` (a separate sign-in folder was proved to work) |
+    /// `unverified` | `none`.
+    pub isolation: String,
+    /// The sign-in file(s), as paths under the account's folder.
+    pub login_file: Vec<String>,
+    /// Env vars removed when the CLI runs on a chosen account: an API key in
+    /// the environment would win over the account's sign-in.
+    pub clear_env: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CliTool {
@@ -162,6 +176,10 @@ pub(crate) struct CliTool {
     /// Absent = the CLI stays single-account.
     #[serde(default)]
     pub account_home_env: Option<String>,
+    /// How a second sign-in works (catalog v4). Absent in an older catalog,
+    /// where `account_home_env` alone marks a multi-account CLI.
+    #[serde(default)]
+    pub account: Option<AccountRules>,
     #[serde(default)]
     pub install: Option<InstallRecipe>,
     #[serde(default)]
@@ -171,6 +189,21 @@ pub(crate) struct CliTool {
 }
 
 impl CliTool {
+    /// The env var that puts this CLI on another account's folder, only when
+    /// separate folders are proved to work. `None` = one account.
+    pub fn account_env(&self) -> Option<&str> {
+        let verified = self.account.as_ref().is_none_or(|a| a.isolation == "verified");
+        self.account_home_env.as_deref().filter(|_| verified)
+    }
+
+    pub fn login_files(&self) -> &[String] {
+        self.account.as_ref().map(|a| a.login_file.as_slice()).unwrap_or_default()
+    }
+
+    pub fn clear_env(&self) -> &[String] {
+        self.account.as_ref().map(|a| a.clear_env.as_slice()).unwrap_or_default()
+    }
+
     /// The CLI's default model: the one flagged `default`, else the first in
     /// vendor order, else "default" (a tool that lists none).
     pub fn default_model(&self) -> &str {

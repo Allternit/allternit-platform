@@ -49,7 +49,7 @@ import os from "node:os"
 import path from "node:path"
 import { Readable, Writable } from "node:stream"
 import { CliBackgroundTasks } from "@/runtime/session/cli-background-tasks"
-import { isolate } from "./subscriptions"
+import { isolateAccounts } from "./subscriptions"
 import { CliAccounts } from "@/runtime/drivers/cli-accounts"
 import { ProcessRegistry } from "@/runtime/process-registry"
 import { acpGateDecision } from "@/runtime/drivers/acp-gate"
@@ -209,8 +209,13 @@ export class LocalCliDriver implements RuntimeDriver {
     // CLIs whose records lack what they send: their provider calls pass through BrainRelay.
     const relay = task?.sessionID && adapter.relayEnv ? adapter.relayEnv(task.sessionID) : undefined
     const baseEnv = adapter.env || relay ? { ...adapter.env, ...relay, ...task?.env } : task?.env
-    // A signed-in account other than the stock one: the CLI's own config dir (default sets nothing).
-    const accountEnv = CliAccounts.env(this.cliName, task?.cliAccountId, task?.bot?.cliAccountId)
+    // The account this turn runs on (thread pick, request, bot, user default). One that
+    // can't be used throws here, before anything is spawned: never another login.
+    const { env: accountEnv } = await CliAccounts.resolve(this.cliName, {
+      sessionID: task?.sessionID,
+      requested: task?.cliAccountId,
+      bot: task?.bot?.cliAccountId,
+    })
     const env = accountEnv ? { ...baseEnv, ...accountEnv } : baseEnv
 
     let failed = false
@@ -1888,7 +1893,7 @@ export class LocalCliDriver implements RuntimeDriver {
       const sessionID = this.tasks.get(handle.taskId)?.sessionID
       if (sessionID && lastCodexContext) {
         const status = await Promise.race([mcpStatus, new Promise<undefined>((r) => setTimeout(() => r(undefined), 5_000))])
-        recordCodexContext({ threadId, sessionID, providerID: this.cliName, modelID: model ?? "codex", cwd, codexHome: env?.CODEX_HOME, mcpStatus: status, context: lastCodexContext })
+        recordCodexContext({ threadId, sessionID, providerID: this.cliName, modelID: model ?? "codex", cwd, codexHome: env?.CODEX_HOME || undefined, mcpStatus: status, context: lastCodexContext })
       }
     } catch (err) {
       log.error("codex app-server request failed", { error: err, taskId: handle.taskId })
@@ -2846,9 +2851,7 @@ function mergeEnv(base: NodeJS.ProcessEnv, extra?: Record<string, string>): Node
     for (const [key, value] of Object.entries(extra)) {
       env[key] = value
     }
-    for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) {
-      if (extra[key] !== undefined) isolate(env, key, extra[key])
-    }
+    isolateAccounts(env, extra)
   }
   return env
 }

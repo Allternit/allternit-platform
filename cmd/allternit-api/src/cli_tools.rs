@@ -516,6 +516,19 @@ pub(crate) async fn start_login_with_env(
     hint: Option<String>,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> Result<Value, String> {
+    start_login_isolated(key, binary, argv, hint, env, &[]).await
+}
+
+/// [`start_login_with_env`] without the inherited variables in `clear` (an
+/// added account's sign-in must not pick up an API key from this process).
+pub(crate) async fn start_login_isolated(
+    key: &str,
+    binary: &std::path::Path,
+    argv: &[&str],
+    hint: Option<String>,
+    env: &[(&str, &std::ffi::OsStr)],
+    clear: &[String],
+) -> Result<Value, String> {
     if let Some(old) = LOGINS.lock().unwrap().remove(key) {
         if let Ok(mut old) = old.try_lock() {
             if let Some(kill) = old.kill.take() {
@@ -523,7 +536,11 @@ pub(crate) async fn start_login_with_env(
             }
         }
     }
-    let mut child = tokio::process::Command::new(binary)
+    let mut command = tokio::process::Command::new(binary);
+    for name in clear {
+        command.env_remove(name);
+    }
+    let mut child = command
         .args(argv)
         .env("NO_COLOR", "1")
         .env("TERM", "dumb")

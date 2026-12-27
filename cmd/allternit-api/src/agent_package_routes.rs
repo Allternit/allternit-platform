@@ -54,11 +54,13 @@ const JSON_COLUMNS: [&str; 11] = [
 /// Config keys that hold credentials or per-computer bindings (inbound email,
 /// numbers, chat channels, signed-in sessions). Matched case-insensitively
 /// as substrings.
-const PRIVATE_CONFIG_MARKERS: [&str; 15] = [
+const PRIVATE_CONFIG_MARKERS: [&str; 16] = [
     "secret", "token", "password", "credential", "apikey", "api_key", "phone", "email",
     "channel", "binding", "messaging", "webhook", "vmoperator", "session",
     // Always on / failover is about the home computer; on the cloud copy it would point at itself.
     "availability",
+    // `cli_account_id` is a sign-in on one computer; elsewhere every turn would fail on it.
+    "cli_account",
 ];
 
 /// The config with credentials and per-computer bindings removed (top level).
@@ -354,7 +356,7 @@ mod tests {
         let c = strip_private_config(json!({
             "botBrain": "claude", "availability": {"alwaysOn": true}, "isBot": true,
             "messagingConfig": {}, "identityChannels": [], "connectorBindings": [], "secretRefs": [],
-            "emailAddress": "a@b", "phoneNumber": "+1", "token": "t"
+            "emailAddress": "a@b", "phoneNumber": "+1", "token": "t", "cli_account_id": "ca_1"
         }));
         assert_eq!(c, json!({"botBrain": "claude", "isBot": true}));
     }

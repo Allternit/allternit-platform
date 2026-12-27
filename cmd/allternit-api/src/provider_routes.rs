@@ -2,7 +2,7 @@
 
 use axum::extract::Extension;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
@@ -13,8 +13,10 @@ use serde_json::json;
 use std::{collections::HashSet, sync::Arc};
 use tracing::warn;
 
+use crate::agent_session_routes::{not_personal_runtime, personal_runtime};
 use crate::auth::get_user;
 use crate::auth::AuthUser;
+use crate::cli_accounts::{self, SignIn, Support};
 use crate::config::gizzi_user_config_path;
 use crate::AppState;
 
@@ -37,6 +39,8 @@ fn db_error(e: impl std::fmt::Display) -> axum::response::Response {
 pub fn provider_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/providers", get(list_providers))
+        // Static segment: the router prefers it over `:id` below.
+        .route("/providers/accounts", get(list_all_accounts))
         .route("/providers/:id", get(get_provider))
         .route("/providers/:id/auth/status", get(get_provider_auth_status))
         .route("/providers/:id/quota", get(get_provider_quota))
@@ -63,6 +67,7 @@ pub fn provider_router() -> Router<Arc<AppState>> {
             "/providers/:id/accounts/:acc/status",
             get(cli_account_status),
         )
+        .route("/providers/:id/accounts/:acc/connect", post(reconnect_cli_account))
         .route(
             "/providers/:id/accounts/:acc/connect/code",
             post(submit_cli_account_code),
@@ -1621,16 +1626,47 @@ fn is_gizzi_subprocess(provider: &serde_json::Value) -> bool {
 /// subscription provider, relayed from the gizzi runtime, which reads them
 /// with the provider CLI's own sign-in. Always 200 with a `status` so the
 /// client can show "signed out" / "unsupported" instead of an error.
+/// `?account=<id>` reads one account instead of the default login.
 async fn get_provider_quota(
+    State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Extension(_user): Extension<AuthUser>,
+    Query(query): Query<QuotaQuery>,
+    Extension(user): Extension<AuthUser>,
+    human: Option<Extension<crate::auth::InteractiveOwner>>,
+    relay: Option<Extension<crate::auth::VerifiedDataPlane>>,
     headers: HeaderMap,
 ) -> Response {
-    let url = format!(
+    let mut url = format!(
         "{}/provider/{}/quota",
         crate::agent_session_routes::gizzi_base(),
         urlencoding::encode(&id)
     );
+    if let Some(account) = query.account.as_deref().filter(|a| !a.is_empty() && *a != "default") {
+        if !personal_runtime(&state, &headers, human.is_some() || relay.is_some()) {
+            return not_personal_runtime();
+        }
+        if account.starts_with("ca_") {
+            let tool = subscription_provider(&id).map_or(id.as_str(), |(_, meta)| meta.id);
+            let row = match state.db.connect() {
+                Ok(conn) => cli_account_row(&conn, &user.user_id, tool, account),
+                Err(e) => return db_error(e),
+            };
+            match row {
+                Ok(Some(_)) => {}
+                Ok(None) => return account_not_found(),
+                Err(e) => return db_error(e),
+            }
+        }
+        // An older gizzi ignores `account` and would answer for the default login.
+        match cli_accounts::support(&headers).await {
+            Support::Yes => {}
+            Support::No => return Json(json!({"status": "unsupported"})).into_response(),
+            Support::Unknown => {
+                return Json(json!({"status": "error", "message": "runtime unreachable"})).into_response()
+            }
+        }
+        url.push_str(&format!("?account={}", urlencoding::encode(account)));
+    }
     match crate::agent_session_routes::gizzi_client(&headers)
         .get(url)
         .timeout(std::time::Duration::from_secs(12))
@@ -1644,6 +1680,12 @@ async fn get_provider_quota(
         Ok(res) => Json(json!({"status": "error", "message": format!("runtime returned {}", res.status())})).into_response(),
         Err(e) => Json(json!({"status": "error", "message": format!("runtime unreachable: {e}")})).into_response(),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct QuotaQuery {
+    #[serde(default)]
+    account: Option<String>,
 }
 
 async fn get_provider_auth_status(
@@ -2169,47 +2211,70 @@ async fn connect_provider(
         .into_response();
     }
 
+    start_default_login(&id, binary, &meta, remote, None).await
+}
+
+/// Start the CLI's own sign-in on its stock login. Never touches the default
+/// brain: `/providers/:id/connect` does that for onboarding.
+/// `account` is added to the reply for the account routes.
+async fn start_default_login(
+    id: &str,
+    binary: &str,
+    meta: &SubscriptionProvider,
+    remote: bool,
+    account: Option<serde_json::Value>,
+) -> Response {
     let Some(binary_path) = crate::cli_tools::resolve_binary(binary) else {
-        return Json(json!({
-            "status": "not_installed",
-            "provider": id,
-            "label": meta.label,
-            "binary": binary,
-            "page": meta.page,
-            "install": crate::cli_tools::install_json(&id, binary),
-        }))
-        .into_response();
+        return not_installed(id, binary, meta);
     };
-
-    if meta.login.is_empty() {
-        // No CLI sign-in command: the user signs in by the vendor's own means.
-        return Json(json!({
-            "status": "started",
-            "provider": id,
-            "label": meta.label,
-            "page": meta.page,
-        }))
-        .into_response();
+    let mut reply = json!({
+        "status": "started",
+        "provider": id,
+        "label": meta.label,
+        "page": meta.page,
+    });
+    if let Some(account) = account {
+        reply["account"] = account;
     }
-
-    // Keep the CLI's own sign-in running with its output captured, so the
-    // link / device code / paste prompt reach the UI on any device.
-    let login = login_argv(meta.id, meta.login, remote);
-    match crate::cli_tools::start_login_with_env(meta.id, &binary_path, &login.argv, login.hint, &login.env).await {
-        Ok(login) => Json(json!({
-            "status": "started",
-            "provider": id,
-            "label": meta.label,
-            "page": meta.page,
-            "login": login,
-        }))
-        .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": "spawn_failed", "details": e, "page": meta.page})),
-        )
-            .into_response(),
+    // No CLI sign-in command: the user signs in by the vendor's own means.
+    if !meta.login.is_empty() {
+        // Keep the CLI's own sign-in running with its output captured, so the
+        // link / device code / paste prompt reach the UI on any device.
+        let login = login_argv(meta.id, meta.login, remote);
+        match crate::cli_tools::start_login_with_env(meta.id, &binary_path, &login.argv, login.hint, &login.env).await {
+            Ok(login) => reply["login"] = login,
+            Err(e) => return spawn_failed(meta, e),
+        }
     }
+    Json(reply).into_response()
+}
+
+fn not_installed(id: &str, binary: &str, meta: &SubscriptionProvider) -> Response {
+    Json(json!({
+        "status": "not_installed",
+        "provider": id,
+        "label": meta.label,
+        "binary": binary,
+        "page": meta.page,
+        "install": crate::cli_tools::install_json(id, binary),
+    }))
+    .into_response()
+}
+
+/// Where the sign-in waiting under `key` has got to.
+async fn login_progress(id: &str, meta: &SubscriptionProvider, key: &str, connected: bool) -> serde_json::Value {
+    if connected {
+        crate::cli_tools::note_signed_in(key).await;
+    }
+    let login = crate::cli_tools::login_view(key).await;
+    // A sign-in that ended without the CLI reporting signed in failed.
+    let failed = !connected && matches!(login, Some((_, true, _)));
+    json!({
+        "status": if connected { "success" } else if failed { "failed" } else { "pending" },
+        "provider": id,
+        "label": meta.label,
+        "login": login.map(|(view, ..)| view),
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -2262,18 +2327,8 @@ async fn connect_provider_status(
         crate::onboarding_routes::persist_cli_default(
             &state, meta.id, meta.label, binary, meta.model,
         );
-        crate::cli_tools::note_signed_in(meta.id).await;
     }
-    let login = crate::cli_tools::login_view(meta.id).await;
-    // A sign-in that ended without the CLI reporting signed in failed.
-    let failed = !connected && matches!(login, Some((_, true, _)));
-    Json(json!({
-        "status": if connected { "success" } else if failed { "failed" } else { "pending" },
-        "provider": id,
-        "label": meta.label,
-        "login": login.map(|(view, ..)| view),
-    }))
-    .into_response()
+    Json(login_progress(&id, &meta, meta.id, connected).await).into_response()
 }
 
 async fn confirm_provider_connect(
@@ -2303,21 +2358,17 @@ async fn confirm_provider_connect(
 // ─── Coding CLI accounts ──────────────────────────────────────────────────────
 //
 // More than one signed-in account per coding CLI. The default account is the
-// CLI's stock home (no row); an added account is a `cli_accounts` row (V279)
-// with its own home under ~/.allternit/cli-homes/<id>, which gizzi's driver
-// (drivers/cli-accounts.ts) points the CLI at with the catalog's
-// `accountHomeEnv`. Only CLIs that list one are multi-account; the rest stay
-// single-account and `multi` is false.
-
-fn cli_homes_root() -> std::path::PathBuf {
-    home_file(&[".allternit", "cli-homes"])
-}
+// CLI's stock home (no row); every other account is a `cli_accounts` row with
+// its own home, which gizzi points the CLI at with the catalog's
+// `accountHomeEnv`. `cli_accounts.rs` has the store: homes we make, sign-in
+// folders adopted where they are, and the files gizzi reads. A CLI without a
+// proved separate home stays single-account (`tier: "single"`).
 
 /// The catalog CLI for `id` when it can hold more than one account.
 fn multi_account_tool(id: &str) -> Option<&'static crate::cli_catalog::CliTool> {
     crate::cli_catalog::find(id)
         .or_else(|| crate::cli_catalog::tools().iter().find(|t| t.bin == id))
-        .filter(|t| t.account_home_env.is_some())
+        .filter(|t| t.account_env().is_some())
 }
 
 struct CliAccountRow {
@@ -2335,7 +2386,7 @@ fn cli_account_rows(
 ) -> rusqlite::Result<Vec<CliAccountRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, label, home_dir, identity, is_default FROM cli_accounts
-         WHERE user_id = ?1 AND tool_id = ?2 ORDER BY created_at, rowid",
+         WHERE user_id = ?1 AND tool_id = ?2 AND hidden = 0 ORDER BY created_at, rowid",
     )?;
     let rows = stmt.query_map(rusqlite::params![user_id, tool_id], |r| {
         Ok(CliAccountRow {
@@ -2360,51 +2411,30 @@ fn cli_account_row(
         .find(|r| r.id == acc))
 }
 
-/// Tell gizzi which added account is each CLI's default: its driver has no
-/// database, so it reads `defaults.json` (`{tool_id: account_id}`) in the homes
-/// root. A CLI with no default row is absent, meaning the stock home.
-fn write_cli_account_defaults(conn: &rusqlite::Connection) {
-    let mut map = serde_json::Map::new();
-    let rows: rusqlite::Result<Vec<(String, String)>> = (|| {
-        let mut stmt = conn.prepare("SELECT tool_id, id FROM cli_accounts WHERE is_default = 1 ORDER BY updated_at")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        rows.collect()
-    })();
-    match rows {
-        Ok(rows) => {
-            for (tool, id) in rows {
-                map.insert(tool, json!(id));
-            }
-        }
-        Err(e) => return warn!("cli account defaults not written: {e}"),
-    }
-    let root = cli_homes_root();
-    let written = std::fs::create_dir_all(&root)
-        .and_then(|_| std::fs::write(root.join("defaults.json"), serde_json::Value::Object(map).to_string()));
-    if let Err(e) = written {
-        warn!("cli account defaults not written: {e}");
-    }
+fn cli_account_json(row: &CliAccountRow, state: SignIn, usage: Option<(serde_json::Value, serde_json::Value)>) -> serde_json::Value {
+    let identity = state.identity.clone().or_else(|| row.identity.clone());
+    account_json(&row.id, &row.label, identity, row.is_default, state, usage)
 }
 
-/// `(signed in, who)` for an added account: the CLI run against its home.
-fn cli_account_login_status(tool: &crate::cli_catalog::CliTool, binary: &str, home: &std::path::Path) -> (bool, Option<String>) {
-    match tool.id.as_str() {
-        "claude-cli" => claude_cli_status(binary, Some(home)),
-        "codex-cli" => (
-            cli_alive(binary, &["--version"], Some("codex")) && home.join("auth.json").exists(),
-            None,
-        ),
-        _ => (false, None),
-    }
-}
-
-fn cli_account_json(row: &CliAccountRow, authenticated: bool, identity: Option<String>) -> serde_json::Value {
+/// The contract's Account. gizzi's reading wins for the plan; no reading is
+/// said as such, never guessed.
+fn account_json(
+    id: &str,
+    label: &str,
+    identity: Option<String>,
+    is_default: bool,
+    state: SignIn,
+    usage: Option<(serde_json::Value, serde_json::Value)>,
+) -> serde_json::Value {
+    let (plan, usage) = usage.unwrap_or_default();
     json!({
-        "id": row.id,
-        "label": row.label,
-        "identity": identity.or_else(|| row.identity.clone()),
-        "authenticated": authenticated,
-        "is_default": row.is_default,
+        "id": id,
+        "label": label,
+        "identity": identity,
+        "authenticated": state.signed_in,
+        "is_default": is_default,
+        "plan": if plan.is_null() { json!(state.plan) } else { plan },
+        "usage": if usage.is_null() { cli_accounts::no_usage("unavailable") } else { usage },
     })
 }
 
@@ -2412,11 +2442,66 @@ fn account_not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({"error": "account_not_found"}))).into_response()
 }
 
-/// `{"accounts":[{id,label,identity,authenticated,is_default}], "multi":bool}`:
-/// the implicit default account first, then the added ones.
+/// `GET /providers/accounts`: every subscription provider and its accounts,
+/// from gizzi's `GET /v1/accounts`. 404 when this gizzi has no such route.
+async fn list_all_accounts(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    human: Option<Extension<crate::auth::InteractiveOwner>>,
+    relay: Option<Extension<crate::auth::VerifiedDataPlane>>,
+    headers: HeaderMap,
+) -> Response {
+    if !personal_runtime(&state, &headers, human.is_some() || relay.is_some()) {
+        return not_personal_runtime();
+    }
+    let overview = match cli_accounts::adopt(&state.db, &user.user_id, &headers).await {
+        Support::Yes => cli_accounts::overview(&headers).await,
+        other => Err(other),
+    };
+    let mut body = match overview {
+        Ok(body) => body,
+        Err(support) => return accounts_unavailable(support),
+    };
+    let own = match cli_accounts::own_ids(&state.db, &user.user_id).await {
+        Ok(own) => own,
+        Err(e) => return db_error(e),
+    };
+    for group in body.get_mut("groups").and_then(|g| g.as_array_mut()).into_iter().flatten() {
+        cli_accounts::keep_own(group.get_mut("accounts"), &own);
+    }
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+/// gizzi has no accounts route (404, so clients fall back to the older
+/// routes), or could not be asked (502).
+pub(crate) fn accounts_unavailable(support: Support) -> Response {
+    if support == Support::No {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "accounts_not_supported"}))).into_response();
+    }
+    (StatusCode::BAD_GATEWAY, Json(json!({"error": "runtime_unreachable"}))).into_response()
+}
+
+/// The stock login's state.
+async fn default_sign_in(id: &str, binary: &'static str, tool: Option<&'static crate::cli_catalog::CliTool>) -> SignIn {
+    if let Some(tool) = tool {
+        // Kimi has no status command: its login file says it.
+        let home = (tool.id == "kimi-cli").then(|| home_file(&[".kimi-code"]));
+        return cli_accounts::sign_in(tool, home.as_deref()).await;
+    }
+    let id = id.to_string();
+    let signed_in = tokio::task::spawn_blocking(move || subscription_auth_check(&id, binary)).await.unwrap_or(false);
+    SignIn { signed_in, ..SignIn::default() }
+}
+
+/// `{"accounts":[Account], "multi":bool, "tier":"multi"|"single", "can_add":bool}`:
+/// the implicit default account first, then the user's own. On the owner's
+/// computer their existing sign-in folders are adopted first and gizzi's usage
+/// readings are added.
 async fn list_cli_accounts(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    human: Option<Extension<crate::auth::InteractiveOwner>>,
+    relay: Option<Extension<crate::auth::VerifiedDataPlane>>,
     headers: HeaderMap,
 ) -> Response {
     let Some(user) = get_user(&headers) else {
@@ -2426,7 +2511,12 @@ async fn list_cli_accounts(
         return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown_provider"}))).into_response();
     };
     let tool = multi_account_tool(meta.id);
-    let rows = match (&tool, state.db.connect()) {
+    let support = if personal_runtime(&state, &headers, human.is_some() || relay.is_some()) {
+        cli_accounts::adopt(&state.db, &user.user_id, &headers).await
+    } else {
+        Support::No
+    };
+    let mut rows = match (&tool, state.db.connect()) {
         (Some(_), Ok(conn)) => match cli_account_rows(&conn, &user.user_id, meta.id) {
             Ok(rows) => rows,
             Err(e) => return db_error(e),
@@ -2434,25 +2524,45 @@ async fn list_cli_accounts(
         (Some(_), Err(e)) => return db_error(e),
         (None, _) => Vec::new(),
     };
-    let default_identity = if tool.is_some() && meta.id == "claude-cli" {
-        claude_cli_status(binary, None).1
-    } else {
-        None
-    };
-    let mut accounts = vec![json!({
-        "id": "default",
-        "label": "Default",
-        "identity": default_identity,
-        "authenticated": subscription_auth_check(&id, binary),
-        "is_default": !rows.iter().any(|r| r.is_default),
-    })];
-    if let Some(tool) = tool {
-        for row in &rows {
-            let (ok, who) = cli_account_login_status(tool, binary, std::path::Path::new(&row.home_dir));
-            accounts.push(cli_account_json(row, ok, who));
-        }
+    if support != Support::Yes {
+        // This gizzi would run an adopted account on the default login.
+        rows.retain(|r| !cli_accounts::is_adopted(&r.home_dir));
     }
-    Json(json!({ "accounts": accounts, "multi": tool.is_some() })).into_response()
+    let homes: Vec<std::path::PathBuf> = rows.iter().map(|r| r.home_dir.clone().into()).collect();
+    let states = futures::future::join_all(homes.iter().map(|home| async move {
+        match tool {
+            Some(tool) => cli_accounts::sign_in(tool, Some(home.as_path())).await,
+            None => SignIn::default(),
+        }
+    }));
+    let overview = async {
+        match support {
+            Support::Yes => cli_accounts::overview(&headers).await,
+            other => Err(other),
+        }
+    };
+    let (default_state, states, overview) = tokio::join!(default_sign_in(&id, binary, tool), states, overview);
+    let usage = |account: &str| match &overview {
+        Ok(body) => cli_accounts::plan_and_usage(body, meta.id, binary, account),
+        Err(Support::Unknown) => Some((serde_json::Value::Null, cli_accounts::no_usage("error"))),
+        Err(_) => None,
+    };
+    let mut accounts = vec![account_json(
+        "default",
+        "Default",
+        default_state.identity.clone(),
+        !rows.iter().any(|r| r.is_default),
+        default_state,
+        usage("default"),
+    )];
+    accounts.extend(rows.iter().zip(states).map(|(row, state)| cli_account_json(row, state, usage(&row.id))));
+    Json(json!({
+        "accounts": accounts,
+        "multi": tool.is_some(),
+        "tier": if tool.is_some() { "multi" } else { "single" },
+        "can_add": tool.is_some(),
+    }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -2481,25 +2591,16 @@ async fn add_cli_account(
     let Some(tool) = multi_account_tool(meta.id) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "single_account_only"}))).into_response();
     };
-    let env_name = tool.account_home_env.as_deref().unwrap_or_default();
     let label = body.label.trim().to_string();
     if label.is_empty() || label.chars().count() > 60 || label.eq_ignore_ascii_case("default") {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_label"}))).into_response();
     }
     let Some(binary_path) = crate::cli_tools::resolve_binary(binary) else {
-        return Json(json!({
-            "status": "not_installed",
-            "provider": id,
-            "label": meta.label,
-            "binary": binary,
-            "page": meta.page,
-            "install": crate::cli_tools::install_json(&id, binary),
-        }))
-        .into_response();
+        return not_installed(&id, binary, &meta);
     };
 
-    let acc_id = format!("ca_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    let home = cli_homes_root().join(&acc_id);
+    let acc_id = cli_accounts::new_id();
+    let home = cli_accounts::homes_root().join(&acc_id);
     let conn = match state.db.connect() {
         Ok(c) => c,
         Err(e) => return db_error(e),
@@ -2520,8 +2621,9 @@ async fn add_cli_account(
     let rollback = |conn: &rusqlite::Connection| {
         let _ = conn.execute("DELETE FROM cli_accounts WHERE id = ?1", rusqlite::params![acc_id]);
         let _ = std::fs::remove_dir_all(&home);
+        cli_accounts::rows_changed(conn);
     };
-    if let Err(e) = std::fs::create_dir_all(&home) {
+    if let Err(e) = cli_accounts::make_home(&home, meta.id) {
         rollback(&conn);
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -2529,51 +2631,131 @@ async fn add_cli_account(
         )
             .into_response();
     }
-    // Which CLI the home belongs to, so gizzi never starts another CLI on it
-    // (a bot's `cli_account_id` survives a switch from Claude to Codex).
-    let _ = std::fs::write(home.join(".allternit-cli-tool"), &meta.id);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700));
-    }
+    cli_accounts::rows_changed(&conn);
 
-    if meta.login.is_empty() {
-        return Json(json!({
-            "status": "started",
-            "provider": id,
-            "label": meta.label,
-            "page": meta.page,
-            "account": {"id": acc_id, "label": label},
-        }))
-        .into_response();
-    }
-    let mut login = login_argv(meta.id, meta.login, body.remote);
-    let key = format!("{}:{}", meta.id, acc_id);
-    let mut env: Vec<(&str, &std::ffi::OsStr)> = std::mem::take(&mut login.env);
-    env.push((env_name, home.as_os_str()));
-    match crate::cli_tools::start_login_with_env(&key, &binary_path, &login.argv, login.hint, &env).await {
-        Ok(login) => Json(json!({
-            "status": "started",
-            "provider": id,
-            "label": meta.label,
-            "page": meta.page,
-            "login": login,
-            "account": {"id": acc_id, "label": label},
-        }))
-        .into_response(),
+    match start_account_login(&id, &meta, tool, &binary_path, (&acc_id, &label), &home, body.remote).await {
+        Ok(started) => Json(started).into_response(),
         Err(e) => {
             rollback(&conn);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "spawn_failed", "details": e, "page": meta.page})),
-            )
-                .into_response()
+            spawn_failed(&meta, e)
         }
     }
 }
 
-/// Same shape as `/providers/:id/connect/status`, for one added account's sign-in.
+fn spawn_failed(meta: &SubscriptionProvider, error: String) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({"error": "spawn_failed", "details": error, "page": meta.page})),
+    )
+        .into_response()
+}
+
+/// Start the CLI's own sign-in in an account's folder. The reply is
+/// `/providers/:id/connect`'s, plus `account:{id,label}`.
+async fn start_account_login(
+    id: &str,
+    meta: &SubscriptionProvider,
+    tool: &crate::cli_catalog::CliTool,
+    binary: &std::path::Path,
+    (acc_id, label): (&str, &str),
+    home: &std::path::Path,
+    remote: bool,
+) -> Result<serde_json::Value, String> {
+    let mut reply = json!({
+        "status": "started",
+        "provider": id,
+        "label": meta.label,
+        "page": meta.page,
+        "account": {"id": acc_id, "label": label},
+    });
+    if !meta.login.is_empty() {
+        let login = login_argv(meta.id, meta.login, remote);
+        let mut env: Vec<(&str, &std::ffi::OsStr)> = login.env;
+        env.push((tool.account_env().ok_or("single_account_only")?, home.as_os_str()));
+        let key = format!("{}:{acc_id}", meta.id);
+        reply["login"] =
+            crate::cli_tools::start_login_isolated(&key, binary, &login.argv, login.hint, &env, tool.clear_env()).await?;
+    }
+    Ok(reply)
+}
+
+/// `POST /providers/:id/accounts/:acc/connect {remote?}`: sign in again to an
+/// account that is signed out, in its own folder (an adopted folder stays where
+/// it is and is never replaced). Then `/status` and `/connect/code`. `default`
+/// is the stock login, on single-account CLIs too: unlike
+/// `/providers/:id/connect`, this never changes the default brain.
+async fn reconnect_cli_account(
+    State(state): State<Arc<AppState>>,
+    Path((id, acc)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Option<Json<ConnectBody>>,
+) -> Response {
+    let Some(user) = get_user(&headers) else {
+        return unauthorized();
+    };
+    let Some((binary, meta)) = subscription_provider(&id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown_provider"}))).into_response();
+    };
+    let remote = body.map(|Json(b)| b.remote).unwrap_or(false);
+    if acc == "default" {
+        if meta.api_key_only {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "api_key_only"}))).into_response();
+        }
+        if default_sign_in(&id, binary, multi_account_tool(meta.id)).await.signed_in {
+            return already_signed_in();
+        }
+        let account = json!({"id": "default", "label": "Default"});
+        return start_default_login(&id, binary, &meta, remote, Some(account)).await;
+    }
+    let Some(tool) = multi_account_tool(meta.id) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "single_account_only"}))).into_response();
+    };
+    let row = match state.db.connect() {
+        Ok(conn) => cli_account_row(&conn, &user.user_id, meta.id, &acc),
+        Err(e) => return db_error(e),
+    };
+    let row = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => return account_not_found(),
+        Err(e) => return db_error(e),
+    };
+    let home = std::path::PathBuf::from(&row.home_dir);
+    if cli_accounts::is_adopted(&row.home_dir) {
+        if cli_accounts::support(&headers).await != Support::Yes {
+            return (StatusCode::CONFLICT, Json(json!({"error": "gizzi_update_needed"}))).into_response();
+        }
+    } else if std::fs::symlink_metadata(&home).is_err() {
+        // Our own folder is gone: a sign-in can start in a new one.
+        if let Err(e) = cli_accounts::make_home(&home, meta.id) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "home_create_failed", "details": e.to_string()})),
+            )
+                .into_response();
+        }
+    }
+    if !cli_accounts::private_dir(&home) {
+        // Missing, a link, or open to other users: no credentials go in there.
+        return (StatusCode::CONFLICT, Json(json!({"error": "account_unavailable"}))).into_response();
+    }
+    let Some(binary_path) = crate::cli_tools::resolve_binary(binary) else {
+        return not_installed(&id, binary, &meta);
+    };
+    if cli_accounts::sign_in(tool, Some(&home)).await.signed_in {
+        return already_signed_in();
+    }
+    match start_account_login(&id, &meta, tool, &binary_path, (&row.id, &row.label), &home, remote).await {
+        Ok(started) => Json(started).into_response(),
+        Err(e) => spawn_failed(&meta, e),
+    }
+}
+
+fn already_signed_in() -> Response {
+    (StatusCode::CONFLICT, Json(json!({"error": "already_signed_in"}))).into_response()
+}
+
+/// Same shape as `/providers/:id/connect/status` plus `account`, for one
+/// account's sign-in. `default` is the stock login; the default brain stays.
 async fn cli_account_status(
     State(state): State<Arc<AppState>>,
     Path((id, acc)): Path<(String, String)>,
@@ -2585,6 +2767,21 @@ async fn cli_account_status(
     let Some((binary, meta)) = subscription_provider(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown_provider"}))).into_response();
     };
+    if acc == "default" {
+        let tool = multi_account_tool(meta.id);
+        let sign_in = default_sign_in(&id, binary, tool).await;
+        let rows = match state.db.connect() {
+            Ok(conn) => cli_account_rows(&conn, &user.user_id, meta.id),
+            Err(e) => return db_error(e),
+        };
+        let is_default = match rows {
+            Ok(rows) => !rows.iter().any(|r| r.is_default),
+            Err(e) => return db_error(e),
+        };
+        let mut reply = login_progress(&id, &meta, meta.id, sign_in.signed_in).await;
+        reply["account"] = account_json("default", "Default", sign_in.identity.clone(), is_default, sign_in, None);
+        return Json(reply).into_response();
+    }
     let Some(tool) = multi_account_tool(meta.id) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "single_account_only"}))).into_response();
     };
@@ -2597,30 +2794,23 @@ async fn cli_account_status(
         Ok(None) => return account_not_found(),
         Err(e) => return db_error(e),
     };
-    let (connected, who) = cli_account_login_status(tool, binary, std::path::Path::new(&row.home_dir));
+    let sign_in = cli_accounts::sign_in(tool, Some(std::path::Path::new(&row.home_dir))).await;
+    let connected = sign_in.signed_in;
     let key = format!("{}:{}", meta.id, row.id);
     if connected {
-        if let Some(who) = who.as_deref().filter(|w| row.identity.as_deref() != Some(*w)) {
+        if let Some(who) = sign_in.identity.as_deref().filter(|w| row.identity.as_deref() != Some(*w)) {
             let _ = conn.execute(
                 "UPDATE cli_accounts SET identity = ?1, updated_at = ?2 WHERE id = ?3 AND user_id = ?4",
                 rusqlite::params![who, chrono::Utc::now().to_rfc3339(), row.id, user.user_id],
             );
         }
-        crate::cli_tools::note_signed_in(&key).await;
     }
-    let login = crate::cli_tools::login_view(&key).await;
-    let failed = !connected && matches!(login, Some((_, true, _)));
-    Json(json!({
-        "status": if connected { "success" } else if failed { "failed" } else { "pending" },
-        "provider": id,
-        "label": meta.label,
-        "account": cli_account_json(&row, connected, who),
-        "login": login.map(|(view, ..)| view),
-    }))
-    .into_response()
+    let mut reply = login_progress(&id, &meta, &key, connected).await;
+    reply["account"] = cli_account_json(&row, sign_in, None);
+    Json(reply).into_response()
 }
 
-/// Paste the sign-in code into an added account's waiting CLI (Claude).
+/// Paste the sign-in code into an account's waiting CLI (Claude).
 async fn submit_cli_account_code(
     State(state): State<Arc<AppState>>,
     Path((id, acc)): Path<(String, String)>,
@@ -2636,16 +2826,20 @@ async fn submit_cli_account_code(
     if body.code.trim().is_empty() || body.code.len() > 4096 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_code"}))).into_response();
     }
-    let conn = match state.db.connect() {
-        Ok(c) => c,
-        Err(e) => return db_error(e),
+    let key = if acc == "default" {
+        meta.id.to_string()
+    } else {
+        let row = match state.db.connect() {
+            Ok(conn) => cli_account_row(&conn, &user.user_id, meta.id, &acc),
+            Err(e) => return db_error(e),
+        };
+        match row {
+            Ok(Some(row)) => format!("{}:{}", meta.id, row.id),
+            Ok(None) => return account_not_found(),
+            Err(e) => return db_error(e),
+        }
     };
-    match cli_account_row(&conn, &user.user_id, meta.id, &acc) {
-        Ok(Some(_)) => {}
-        Ok(None) => return account_not_found(),
-        Err(e) => return db_error(e),
-    }
-    match crate::cli_tools::submit_code(&format!("{}:{}", meta.id, acc), &body.code).await {
+    match crate::cli_tools::submit_code(&key, &body.code).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(error) => (StatusCode::CONFLICT, Json(json!({"error": error}))).into_response(),
     }
@@ -2692,11 +2886,19 @@ async fn update_cli_account(
         ) {
             return db_error(e);
         }
-        write_cli_account_defaults(&conn);
+        cli_accounts::rows_changed(&conn);
         return Json(json!({"ok": true})).into_response();
     }
-    match cli_account_row(&conn, &user.user_id, meta.id, &acc) {
-        Ok(Some(_)) => {}
+    let row = cli_account_row(&conn, &user.user_id, meta.id, &acc);
+    match row {
+        Ok(Some(row)) => {
+            if body.default == Some(true)
+                && cli_accounts::is_adopted(&row.home_dir)
+                && cli_accounts::support(&headers).await != Support::Yes
+            {
+                return (StatusCode::CONFLICT, Json(json!({"error": "gizzi_update_needed"}))).into_response();
+            }
+        }
         Ok(None) => return account_not_found(),
         Err(e) => return db_error(e),
     }
@@ -2737,13 +2939,15 @@ async fn update_cli_account(
         if let Err(e) = result {
             return db_error(e);
         }
-        write_cli_account_defaults(&conn);
     }
+    cli_accounts::rows_changed(&conn);
     Json(json!({"ok": true})).into_response()
 }
 
-/// Remove an added account: its row and its home dir (so its sign-in goes
-/// too). The default account cannot be removed.
+/// Remove an account. One we made goes with its home dir (so its sign-in goes
+/// too); an adopted one is only hidden, and its folder stays as it is. Bots
+/// that had it saved go back to the user's default. The default account cannot
+/// be removed.
 async fn delete_cli_account(
     State(state): State<Arc<AppState>>,
     Path((id, acc)): Path<(String, String)>,
@@ -2770,18 +2974,11 @@ async fn delete_cli_account(
         Ok(None) => return account_not_found(),
         Err(e) => return db_error(e),
     };
-    if let Err(e) = conn.execute(
-        "DELETE FROM cli_accounts WHERE id = ?1 AND user_id = ?2",
-        rusqlite::params![row.id, user.user_id],
-    ) {
+    // A sign-in still waiting in the folder must not write to it afterwards.
+    crate::cli_tools::stop_login(&format!("{}:{}", meta.id, row.id)).await;
+    if let Err(e) = cli_accounts::remove(&conn, &user.user_id, &row.id, &row.home_dir) {
         return db_error(e);
     }
-    // Only ever delete inside the homes root, whatever the row says.
-    let home = std::path::PathBuf::from(&row.home_dir);
-    if home.starts_with(cli_homes_root()) && home != cli_homes_root() {
-        let _ = std::fs::remove_dir_all(&home);
-    }
-    write_cli_account_defaults(&conn);
     Json(json!({"ok": true})).into_response()
 }
 

@@ -547,6 +547,7 @@
               "cli/studio",
               "cli/authentication",
               "cli/connect",
+              "cli/accounts",
               "cli/runtime",
               "cli/bot",
               "cli/headless-execution",

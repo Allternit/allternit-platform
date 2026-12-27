@@ -983,6 +983,8 @@ internal fun WorkspaceShell(account: Account?, openSettingsOnStart: Boolean = fa
         openInbox = { inboxOpen = true },
         officeFloor = com.allternit.feature.office.OfficeFeature.floor,
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
+        accountSignIn = { provider, vendor, accountId, onDone, onDismiss -> com.allternit.feature.shell.firstrun.AddCliAccountSheet(provider, vendor, accountId, onDone, onDismiss) },
+        openAccountSettings = { settingsStart = "subscriptions"; page = ShellPage.Settings },
         openSettingsPage = { id -> settingsStart = id; page = ShellPage.Settings },
         openComputers = { page = ShellPage.Section(RailRow("computers", "Computers", DesignR.drawable.ph_desktop)) },
     )
