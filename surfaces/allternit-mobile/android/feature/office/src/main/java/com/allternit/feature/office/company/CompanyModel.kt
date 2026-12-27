@@ -282,7 +282,26 @@ private fun JsonArray.replace(at: Int, value: JsonElement) = JsonArray(mapIndexe
 /** The first brain, the one the company writes to. */
 internal fun JsonObject.brain(): CompanyBrain? = section("brains").entries.firstOrNull { it.value is JsonObject }?.let { CompanyBrain(it.key, it.value as JsonObject) }
 
-internal fun JsonObject.changeBrain(change: (JsonObject) -> JsonObject): JsonObject {
+/**
+ * A thing's name outside its own brain. The pages list the first brain and 3D shows them all, so a thing opened there can be in
+ * another. Two brains can each have a thing with the same id, so a shared one gets its brain's in front.
+ */
+internal fun JsonObject.outsideName(key: String, id: String): String =
+    if (section("brains").any { (k, b) -> k != key && b is JsonObject && CompanyBrain(k, b).thing(id) != null }) "$key/$id" else id
+
+/** The brain and the thing such a name means. */
+internal fun JsonObject.findThing(name: String): Pair<CompanyBrain, BrainThing>? {
+    val all = section("brains").mapNotNull { (key, b) -> (b as? JsonObject)?.let { CompanyBrain(key, it) } }
+    for (b in all) if (name.startsWith("${b.key}/")) b.thing(name.removePrefix("${b.key}/"))?.let { return b to it }
+    return all.firstNotNullOfOrNull { b -> b.thing(name)?.let { b to it } }
+}
+
+/** Changes the first brain, or the one called [key]. */
+internal fun JsonObject.changeBrain(key: String? = null, change: (JsonObject) -> JsonObject): JsonObject {
+    if (key != null) {
+        val b = section("brains")[key] as? JsonObject ?: return this
+        return with("brains", section("brains").with(key, change(b)))
+    }
     // A record without a brain gets the empty one, so what the person adds is never dropped.
     val b = brain() ?: return with("brains", section("brains").with("main", change(blankCompany("").section("brains").section("main"))))
     return with("brains", section("brains").with(b.key, change(b.raw)))
@@ -311,10 +330,10 @@ internal fun JsonObject.addThing(name: String, type: String): Pair<JsonObject, S
     return out to id
 }
 
-internal fun JsonObject.addFact(thing: String, text: String): JsonObject = changeBrain { b -> b.changeThing(thing) { it.addFact(strings(text, "You wrote it")) } }
+internal fun JsonObject.addFact(thing: String, text: String, brain: String? = null): JsonObject = changeBrain(brain) { b -> b.changeThing(thing) { it.addFact(strings(text, "You wrote it")) } }
 
 /** Changes one fact, keeping what it said before. */
-internal fun JsonObject.editFact(thing: String, row: Int, text: String): JsonObject = changeBrain { b ->
+internal fun JsonObject.editFact(thing: String, row: Int, text: String, brain: String? = null): JsonObject = changeBrain(brain) { b ->
     val facts = ((b.section("n")[thing] as? JsonArray)?.getOrNull(3) as? JsonArray) ?: return@changeBrain b
     val old = facts.getOrNull(row) as? JsonArray ?: return@changeBrain b
     val was = strings(old.getOrNull(0).textOrNull().orEmpty(), old.getOrNull(1).textOrNull().orEmpty())
@@ -323,12 +342,12 @@ internal fun JsonObject.editFact(thing: String, row: Int, text: String): JsonObj
         .with("before", before.with(thing, (listOf<JsonElement>(was) + before.items(thing)).toJson()))
 }
 
-internal fun JsonObject.connect(from: String, label: String, to: String): JsonObject = changeBrain { b ->
+internal fun JsonObject.connect(from: String, label: String, to: String, brain: String? = null): JsonObject = changeBrain(brain) { b ->
     val link = strings(from, to, label)
     if (link in b.items("l")) b else b.with("l", b.items("l").plusElement(link).toJson())
 }
 
-internal fun JsonObject.removeThing(id: String): JsonObject = changeBrain { b ->
+internal fun JsonObject.removeThing(id: String, brain: String? = null): JsonObject = changeBrain(brain) { b ->
     b.with("n", b.section("n").with(id, null as JsonElement?))
         .with("l", b.items("l").filter { l -> (l as? JsonArray).orEmpty().take(2).none { it.textOrNull() == id } }.toJson())
 }

@@ -104,7 +104,7 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
         LibraryHeader(title = title, onBack = ::back, backTag = "companyBack") {
             if (ctx != null && FeatureFlags.isOn(context, FeatureFlags.OFFICE_FLOOR)) {
                 val in3D = place?.page == TOWER_PAGE
-                OfficeSwitch(in3D) { if (it) store.showTower(OfficePlace.of(place)) else store.back() }
+                OfficeSwitch(in3D) { if (it) store.showTower(OfficePlace.of(place, ctx.company)) else store.back() }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -131,7 +131,7 @@ private fun titleOf(ctx: CompanyContext, place: CompanyPlace): String = when (pl
     "team" -> ctx.catalog.team(place.item)?.let { ctx.teamName(it) } ?: "Team"
     "bot" -> ctx.bots.bot(place.item.orEmpty().substringAfter('/'))?.displayName ?: "Bot"
     "seat" -> ctx.seats.firstOrNull { it.id == place.item }?.title ?: "Seat"
-    "thing" -> ctx.company.brain()?.thing(place.item)?.name ?: "Company brain"
+    "thing" -> ctx.company.findThing(place.item.orEmpty())?.second?.name ?: "Company brain"
     "ontology" -> "Ontology"
     "document" -> ctx.company.docs().firstOrNull { it.id == place.item }?.name ?: "Document"
     "kind" -> ctx.catalog.business(place.item)?.name ?: "Your business"

@@ -142,6 +142,12 @@ internal fun RoomsPage(ctx: CompanyContext) {
         item("new") { CompanyButton("New room", "companyRoomNew", main = true, enabled = ctx.bots.bots.size >= 2) { making = true } }
         if (ctx.bots.bots.size < 2) item("two") { CompanyText("You need two bots for a room. Add a team first.", quiet = true) }
         if (ctx.bots.groups.isEmpty()) item("none") { CompanyEmpty(ctx, "No rooms yet", "Put two or more bots in a room to work something out.", EmptyArtKind.People) }
+        val live = ctx.bots.groups.filter { ctx.kit.inSession(it.id) }
+        if (live.isNotEmpty()) {
+            item("live") { CompanyTitle("In session") }
+            live.forEach { g -> item("live-${g.id}") { CompanyLine(g.name, g.memberNames.joinToString(", "), "companyRoomLive", onClick = { ctx.kit.openGroup(g.id) }) { CompanyIcon(DesignR.drawable.ph_chats_circle) } } }
+            item("chats") { CompanyTitle("Group chats") }
+        }
         ctx.bots.groups.forEach { g ->
             item("g-${g.id}") { CompanyLine(g.name, g.lastLine?.takeIf { it.isNotBlank() } ?: "Nothing said yet. ${g.memberNames.joinToString(", ")}", "companyRoom", onClick = { ctx.kit.openGroup(g.id) }) { CompanyIcon(DesignR.drawable.ph_chats_circle) } }
         }

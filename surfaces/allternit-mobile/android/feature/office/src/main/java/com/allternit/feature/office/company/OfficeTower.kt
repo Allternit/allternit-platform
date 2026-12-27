@@ -19,6 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.allternit.feature.bots.GroupNotSaid
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -49,8 +53,11 @@ internal object OfficeTower {
     var web by mutableStateOf<WebView?>(null); private set
     /** Opens the screen 3D asked for. */
     var open: (OfficeWord) -> Unit = {}
+    /** Puts words in a room, as the room's own message box does. Null when they are in it. */
+    var say: suspend (text: String, room: String) -> GroupNotSaid? = { _, _ -> GroupNotSaid(null, "") }
 
     private val main = Handler(Looper.getMainLooper())
+    private val scope = MainScope()
     private val leave = Runnable { drop() }
     private val giveUp = Runnable { if (state == State.Loading) { drop(); state = State.Failed } }
 
@@ -59,6 +66,13 @@ internal object OfficeTower {
     private var leftAt: Long? = null
     private var feed: JsonObject? = null
     private var roster: JsonObject? = null
+    /** What this 3D page can show, from its ready message. */
+    private var caps = emptySet<String>()
+    /** The words this page asked to send. [talk] changes when it starts over, so a late answer never reaches the next one. */
+    private var said = OfficeSayBook()
+    private var talk = 0
+    /** The bot whose screen it shows, and the looking. */
+    private var watched: Pair<String, Job>? = null
     /** What this page was sent last. An id 3D sends back has to be in it. */
     private var sent: JsonObject? = null
     private var sentRoster: JsonObject? = null
@@ -88,6 +102,7 @@ internal object OfficeTower {
     fun hide() {
         if (!shown) return
         shown = false
+        watch(null)
         val page = web ?: return
         // Still loading, or the wrong page: nothing worth keeping.
         if (state != State.Ready) return drop()
@@ -108,9 +123,10 @@ internal object OfficeTower {
     fun drop() {
         main.removeCallbacks(leave)
         main.removeCallbacks(giveUp)
+        startOver()
         val page = web
         web = null
-        sent = null; sentRoster = null; leftAt = null; went = false
+        sent = null; sentRoster = null; leftAt = null; went = false; caps = emptySet()
         state = State.Off
         if (page != null) {
             (page.parent as? ViewGroup)?.removeView(page)
@@ -124,6 +140,13 @@ internal object OfficeTower {
     fun forget() {
         drop()
         feed = null; roster = null; place = OfficePlace.LOBBY; account = null
+    }
+
+    /** No picture and no answer goes on to a page that is gone or starts again. */
+    private fun startOver() {
+        watch(null)
+        talk += 1
+        said = OfficeSayBook()
     }
 
     // MARK: To 3D
@@ -145,16 +168,18 @@ internal object OfficeTower {
     private fun flush() {
         if (!shown || state != State.Ready) return
         roster?.takeIf { it != sentRoster }?.let { sentRoster = it; post(it) }
-        val feed = feed ?: return
+        val feed = feed?.fitted(caps) ?: return
         if (feed != sent) {
             version += 1
             sent = feed
             post(buildJsonObject { put("type", "company"); put("version", version); feed.forEach { (k, v) -> put(k, v) } })
+            watched?.let { (bot, _) -> if (feed.items("bots").none { (it as? JsonObject)?.get("id").textOrNull() == bot }) watch(null) }
         }
-        if (!went) {
+        // Whether 3D may hear of a thing is known only once the company is.
+        if (!went && (place.kind != "thing" || feed["status"].textOrNull() != FeedStatus.Loading.id)) {
             went = true
             goes += 1
-            post(buildJsonObject { put("type", "company-go"); put("n", goes); put("place", place.json()) })
+            post(buildJsonObject { put("type", "company-go"); put("n", goes); put("place", place.within(sent).json()) })
         }
     }
 
@@ -162,6 +187,35 @@ internal object OfficeTower {
         if (state != State.Ready) return
         // Two characters JSON allows and older JavaScript does not.
         web?.evaluateJavascript("window.feed(${message.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")})", null)
+    }
+
+    /** Sends pictures of one bot's screen, or stops. Each one is handed over and forgotten. */
+    private fun watch(bot: String?) {
+        if (bot == watched?.first) return
+        watched?.second?.cancel()
+        watched = bot?.let {
+            it to scope.launch { watchBotScreen(it) { image -> post(buildJsonObject { put("type", "company-screen"); put("botId", it); put("image", image) }) } }
+        }
+    }
+
+    /** Words for a room, always answered. Never sent twice, and one at a time. */
+    private fun hear(word: OfficeWord.Say) {
+        when (val turn = said.take(word.n)) {
+            OfficeSayBook.Turn.Wait -> return
+            is OfficeSayBook.Turn.Answer -> return post(turn.said.json())
+            OfficeSayBook.Turn.Send -> Unit
+        }
+        val mine = talk
+        fun end(answer: OfficeSaid) {
+            if (talk != mine) return
+            said.done(answer)
+            post(answer.json())
+        }
+        if (word.wrong != null) return end(OfficeSaid(word.n, reason = word.wrong))
+        scope.launch {
+            val refused = say(word.text, word.room)
+            end(OfficeSaid(word.n, ok = refused == null, reason = refused?.reason))
+        }
     }
 
     // MARK: The page
@@ -217,7 +271,8 @@ internal object OfficeTower {
         // Without these it could only show a sample company, so there is no page at all.
         if ("company" !in caps || "places" !in caps) { drop(); state = State.Updating; return }
         // A new ready message starts over: it was told nothing yet.
-        sent = null; sentRoster = null; went = false
+        startOver()
+        sent = null; sentRoster = null; went = false; this.caps = caps.toSet()
         state = State.Ready
         // Who walks around is kept by the app, never by the frame's own storage.
         val visitor = parse(prefs(page).getString(visitorKey, null))
@@ -228,11 +283,13 @@ internal object OfficeTower {
 
     private fun heard(d: JsonObject) {
         if (state != State.Ready || !shown) return
-        when (val word = OfficeWord.read(d, sent)) {
+        when (val word = OfficeWord.read(d, sent, caps)) {
             null -> Unit
             // A place that isn't there: a reload opens in the lobby, not on the same missing place again.
             is OfficeWord.Arrived -> if (word.n == goes && !word.ok) place = OfficePlace.LOBBY
-            else -> open(word)
+            is OfficeWord.Watch -> watch(word.bot)
+            is OfficeWord.Say -> hear(word)
+            is OfficeWord.OpenBot, is OfficeWord.OpenRoom, is OfficeWord.OpenPage -> open(word)
         }
     }
 
@@ -254,7 +311,8 @@ addEventListener('message', (e) => {
   if ((d.type === 'allternit:facility:ready' && d.version === 1) || d.type === 'allternit:workspace:ready') app({ type: 'ready', caps: Array.isArray(d.caps) ? d.caps.filter((c) => typeof c === 'string').slice(0, 32) : [] });
   else if (d.type === 'allternit:facility:visitor' && d.version === 1) app({ type: 'visitor', visitor: d.visitor });
   else if (d.type === 'allternit:workspace:action' && typeof d.botId === 'string') app({ type: 'said', text: JSON.stringify({ type: 'company-action', action: 'open-bot', botId: d.botId }) });
-  else if (d.type === 'company-action' || d.type === 'company-at') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
+  else if (d.type === 'say') app({ type: 'said', text: JSON.stringify({ type: 'say', n: d.n, roomId: typeof d.roomId === 'string' ? d.roomId.slice(0, 500) : null, text: typeof d.text !== 'string' ? '' : d.text.trim().length > ${OfficeWord.LONGEST} ? '-'.repeat(${OfficeWord.LONGEST + 1}) : d.text.trim() }) });
+  else if (d.type === 'company-action' || d.type === 'company-at' || d.type === 'watch-screen') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
 });
 </script></body></html>
 """.trimIndent()

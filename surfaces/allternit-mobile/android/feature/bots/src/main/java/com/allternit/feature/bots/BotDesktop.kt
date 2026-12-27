@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.allternit.core.api.ApiCall
 import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
@@ -51,7 +52,10 @@ import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A bot's desktop sandbox (iOS BotDesktopStatus, `/api/v1/bots/:id/desktop`). */
 data class BotDesktopStatus(val status: String, val controlState: String, val wsUrl: String?, val sandboxId: String) {
@@ -115,6 +119,21 @@ object BotDesktopStore {
                 update(botId) { it.copy(status = BotDesktopStatus("off", "bot_controls", null, ""), loading = false) }
             } else update(botId) { it.copy(loading = false, error = r.friendly("load the desktop")) }
             else -> update(botId) { it.copy(loading = false, error = r.friendly("load the desktop")) }
+        }
+    }
+
+    // Pictures of a screen: for the person looking now, never kept. The client has no cache, and gives up on a computer that hangs.
+    private val pictures by lazy { LibraryNet.okHttp.newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
+
+    /** The id of the computer this bot has running now. */
+    suspend fun running(botId: String): String? = (LibraryNet.get(base(botId)) as? ApiResult.Ok)?.value.obj
+        ?.takeIf { it.str("status") == "running" }?.str("sandbox_id")?.takeIf { it.isNotEmpty() }
+
+    /** That computer's screen as it is now, a PNG. */
+    suspend fun picture(botId: String, sandboxId: String): ByteArray? {
+        val request = ApiCall.request("GET", LibraryNet.url("${base(botId)}/screenshot${sandboxQuery(sandboxId)}"), null, accept = "image/png")
+        return withContext(Dispatchers.IO) {
+            runCatching { pictures.newCall(request).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null } }.getOrNull()
         }
     }
 

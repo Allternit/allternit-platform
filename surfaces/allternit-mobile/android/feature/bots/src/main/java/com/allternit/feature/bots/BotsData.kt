@@ -724,7 +724,7 @@ internal suspend fun ChatBackend.runtimeResult(method: String, path: String, bod
  * Bots mode's shared state (iOS BotModeStore + AgentHubStore.agents): the account's bots, every
  * thread, group chats and bot projects; pins and the canonical main-chat ids live on the device.
  */
-class BotModeStore(private val context: Context) {
+class BotModeStore(internal val context: Context) {
     private val prefs = context.getSharedPreferences("allternit_bots", Context.MODE_PRIVATE)
 
     var agents by mutableStateOf<List<BotRecord>>(emptyList()); private set
@@ -825,12 +825,14 @@ class BotModeStore(private val context: Context) {
         }
     }
 
-    suspend fun refreshGroups() { BotsApi.listGroups().orNull()?.let { groups = it.sortedByDescending { g -> g.updatedAt } } }
+    /** A room whose bots are talking keeps what was said here, which the account may not have yet. */
+    suspend fun refreshGroups() { BotsApi.listGroups().orNull()?.let { all -> groups = all.map { GroupChatRounds.room(it.id)?.summary() ?: it }.sortedByDescending { g -> g.updatedAt } } }
 
     // Groups (iOS BotModeStore createGroup / saveGroup / deleteGroup)
     fun group(id: String): GroupRoom? = groups.firstOrNull { it.id == id }?.room
 
-    private fun putGroup(room: GroupRoom) {
+    /** Puts the room as it is now on screen, without saving it. */
+    internal fun putGroup(room: GroupRoom) {
         val row = room.summary()
         groups = if (groups.any { it.id == room.id }) groups.map { if (it.id == room.id) row else it } else listOf(row) + groups
     }

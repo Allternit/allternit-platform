@@ -136,11 +136,13 @@ internal fun connection(links: List<BrainLink>, from: String, to: String): List<
     return null
 }
 
+/** [at]: its name outside its own brain, as 3D and the links here use it. */
 @Composable
-internal fun ThingPage(ctx: CompanyContext, id: String) {
-    val brain = ctx.company.brain()
-    val thing = brain?.thing(id)
+internal fun ThingPage(ctx: CompanyContext, at: String) {
+    val (brain, thing) = ctx.company.findThing(at) ?: (null to null)
     if (brain == null || thing == null) { CompanyText("This is not in the company brain any more.", quiet = true, modifier = Modifier.padding(16.dp)); return }
+    val id = thing.id
+    fun open(other: String) = ctx.go("thing", ctx.company.outsideName(brain.key, other))
     var editing by remember { mutableStateOf<Int?>(null) }
     var linking by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
@@ -154,10 +156,10 @@ internal fun ThingPage(ctx: CompanyContext, id: String) {
         item("know") { CompanyTitle("What we know", "Tap a fact to change it.") }
         if (thing.facts.isEmpty()) item("none") { CompanyText("Nothing yet.", quiet = true) }
         thing.facts.forEachIndexed { i, f -> item("f-$i") { CompanyLine(f.text, f.source, "companyFact", onClick = { editing = i }) } }
-        item("add") { CompanyAdd("Open on Sundays", "Add a fact", "companyFactAdd") { t, clear -> ctx.edit { it.addFact(id, t) }; clear() } }
+        item("add") { CompanyAdd("Open on Sundays", "Add a fact", "companyFactAdd") { t, clear -> ctx.edit { it.addFact(id, t, brain.key) }; clear() } }
         if (before.isNotEmpty()) { item("before") { CompanyTitle("What it said before") }; before.forEachIndexed { i, f -> item("b-$i") { CompanyLine(f.text, f.source) } } }
         item("links") { CompanyTitle("Connected to") }
-        links.forEachIndexed { i, l -> item("l-$i") { val other = if (l.from == id) l.to else l.from; CompanyLine(name(other), "${name(l.from)} ${l.label} ${name(l.to)}", onClick = { ctx.go("thing", other) }) } }
+        links.forEachIndexed { i, l -> item("l-$i") { val other = if (l.from == id) l.to else l.from; CompanyLine(name(other), "${name(l.from)} ${l.label} ${name(l.to)}", onClick = { open(other) }) } }
         item("connect") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (brain.things.size > 1) {
@@ -175,7 +177,7 @@ internal fun ThingPage(ctx: CompanyContext, id: String) {
                         CompanyText("How they connect, in ${many(way.size - 1, "step")}", quiet = true)
                         way.forEachIndexed { i, x ->
                             val l = way.getOrNull(i + 1)?.let { n -> brain.links.firstOrNull { (it.from == x && it.to == n) || (it.from == n && it.to == x) } }
-                            CompanyLine(name(x), l?.let { "${name(it.from)} ${it.label} ${name(it.to)}" }, onClick = { ctx.go("thing", x) })
+                            CompanyLine(name(x), l?.let { "${name(it.from)} ${it.label} ${name(it.to)}" }, onClick = { open(x) })
                         }
                     }
                 }
@@ -186,19 +188,19 @@ internal fun ThingPage(ctx: CompanyContext, id: String) {
             CompanyTitle("Who can read it")
             CompanyText(if (thing.readers == "all") "Every team" else thing.readers.split(' ').filter { it.isNotEmpty() }.joinToString(", ") { t -> ctx.catalog.team(t)?.let { ctx.teamName(it) } ?: t })
         }
-        if (id != brain.home) item("remove") { CompanyButton("Remove ${thing.name}", "companyThingRemove", Modifier.padding(top = 24.dp)) { ctx.store.back(); ctx.edit { it.removeThing(id) } } }
+        if (id != brain.home) item("remove") { CompanyButton("Remove ${thing.name}", "companyThingRemove", Modifier.padding(top = 24.dp)) { ctx.store.back(); ctx.edit { it.removeThing(id, brain.key) } } }
     }
     val fact = editing?.let { thing.facts.getOrNull(it) }
     val row = editing
     if (fact != null && row != null) LibrarySheet("Change this fact", "companyFactSheet", { editing = null }, leading = LibrarySheetAction("Cancel", onClick = { editing = null })) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            CompanyEdit("What it should say", fact.text, "companyFactText", singleLine = false) { v -> ctx.edit { it.editFact(id, row, v) }; editing = null; null }
+            CompanyEdit("What it should say", fact.text, "companyFactText", singleLine = false) { v -> ctx.edit { it.editFact(id, row, v, brain.key) }; editing = null; null }
             CompanyText("From ${fact.source}. What it says now is kept under What it said before.", quiet = true)
         }
     }
     val others = brain.things.filter { it.id != id }.map { it.id to it.name }
     if (finding) ChoiceSheet("Connect ${thing.name} to", others, target, { finding = false }) { target = it }
-    if (linking) LinkSheet("Connect ${thing.name}", others, onDismiss = { linking = false }) { label, to -> ctx.edit { it.connect(id, label, to) }; linking = false }
+    if (linking) LinkSheet("Connect ${thing.name}", others, onDismiss = { linking = false }) { label, to -> ctx.edit { it.connect(id, label, to, brain.key) }; linking = false }
 }
 
 /** How two things, or two types, connect: the words and the other end. */
