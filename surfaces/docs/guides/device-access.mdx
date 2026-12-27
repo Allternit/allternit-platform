@@ -56,7 +56,7 @@ A Mac write is held until you approve it on a full review screen that shows ever
 
 - **iPhone and Android**: the review sheet in the inbox.
 - **Desktop and web**: the inbox.
-- **Gizzi**: `gizzi device approve <id>` (see [gizzi device](/cli/device)).
+- **Gizzi**: `gizzi device approve <id>` shows the request and opens it in the app. `gizzi device deny <id>` refuses it in the terminal (see [gizzi device](/cli/device)).
 
 A notification, widget, Siri or Shortcuts cannot approve it. They can only deny. A hold expires after 30 minutes. After that nothing runs and the bot has to ask again. If the review text changed since you looked, the approval is refused and you review it again. A held write runs once, on the Mac, when Allternit Desktop is running.
 

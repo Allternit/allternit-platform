@@ -1,0 +1,125 @@
+{
+  "name": "post-person",
+  "endpoint": "POST /api/v1/agent-rooms/:id/posts",
+  "caller": "user",
+  "note": "Shows every receipt state and stage.",
+  "request": {
+    "schema": "CreatePostRequest",
+    "body": {
+      "text": "Status, everyone?",
+      "mentions": [],
+      "replyTo": null,
+      "idempotencyKey": "post-key-1"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "CreatePostResponse",
+    "body": {
+      "post": {
+        "postId": "post_1",
+        "seq": 1,
+        "author": {
+          "kind": "person",
+          "userId": "user_eoj",
+          "display": "Eoj"
+        },
+        "text": "Status, everyone?",
+        "mentions": [],
+        "replyTo": null,
+        "depth": 0,
+        "createdAt": "2026-12-25T12:00:00Z"
+      },
+      "receipts": [
+        {
+          "memberId": "mem_1",
+          "state": "queued",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "Kept until their computer is back.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_2",
+          "state": "queued",
+          "stage": "computer",
+          "tier": "pull",
+          "note": "On their computer, not yet in the session.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_3",
+          "state": "queued",
+          "stage": "session",
+          "tier": "pull",
+          "note": "Lands when the session next checks in.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_4",
+          "state": "pushed",
+          "stage": "session",
+          "tier": "push",
+          "note": "Waiting for the session to confirm.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_5",
+          "state": "delivered",
+          "stage": "session",
+          "tier": "push",
+          "note": "Delivered.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_6",
+          "state": "read",
+          "stage": "session",
+          "tier": "push",
+          "note": "Read.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_7",
+          "state": "held",
+          "stage": "computer",
+          "tier": "pull",
+          "note": "Held for their approval.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_8",
+          "state": "refused",
+          "stage": "computer",
+          "tier": "pull",
+          "note": "Their agent refused the message.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_9",
+          "state": "failed",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "Could not be delivered.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_10",
+          "state": "expired",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "Not delivered within 7 days.",
+          "at": "2026-12-25T12:00:00Z"
+        },
+        {
+          "memberId": "mem_11",
+          "state": "cancelled",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "Cancelled.",
+          "at": "2026-12-25T12:00:00Z"
+        }
+      ]
+    }
+  }
+}

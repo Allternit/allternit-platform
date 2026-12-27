@@ -45,8 +45,8 @@ async function waitForDone(id: string, row: Row, login: Login) {
 
 /**
  * An id the built-in list does not know: look it up in the live catalog (§11).
- * A `<provider>-key` entry runs the key flow; an app needs a computer, which
- * Gizzi Code has no connector flow for, so it says where to connect it.
+ * A `<provider>-key` entry runs the key flow; an app is connected on this
+ * computer (`connectApp`). Anything else says where to connect it.
  */
 async function entryFromCatalog(id: string): Promise<{ entry: Entry; row: Row } | "handled" | undefined> {
   const res = await fetchCatalog({ q: id, limit: 60 })
@@ -54,9 +54,89 @@ async function entryFromCatalog(id: string): Promise<{ entry: Entry; row: Row } 
   if (!hit) return undefined
   const entry: Entry = { id: hit.id, group: hit.group, name: hit.name, blurb: hit.blurb, runsOn: hit.runs_on }
   if (hit.group === "brains" && hit.id.endsWith("-key")) return { entry, row: { id: hit.id, state: "off", runs_on: "server" } }
+  if (hit.group === "apps") {
+    await connectApp(hit.id, hit.name)
+    return "handled"
+  }
   say(`${hit.name}: Runs on a computer. Open Settings \u203a Connections in Allternit to connect it.`)
   process.exitCode = 1
   return "handled"
+}
+
+type AppConnect = {
+  status?: string
+  error?: string
+  message?: string
+  account?: string
+  authorize_url?: string
+  user_code?: string
+  verification_uri?: string
+}
+
+const APP_WAIT_MS = 5 * 60_000
+
+/**
+ * Connect an app on this computer through allternit-api:
+ * `POST /api/v1/connectors/:id/connect`, then the browser sign-in, then
+ * `GET /api/v1/connectors/:id` (or `POST …/poll` for a device code) until it
+ * reads connected. A typed key is hidden and never printed.
+ */
+async function connectApp(id: string, name: string) {
+  const { platformFetch } = await import("@/runtime/bots/platform-api")
+  const path = `/api/v1/connectors/${encodeURIComponent(id)}`
+  async function call(method: "GET" | "POST", suffix = "", body?: object) {
+    const res = await platformFetch(method, path + suffix, body, { timeoutMs: 60_000 }).catch((e) => {
+      if ((e as Error).name === "PlatformSignedOutError") throw e
+      throw new ConnectFailure(`${name} runs on a computer, and Allternit isn't running on this one. Start the desktop app or \`gizzi serve\`, then try again.`)
+    })
+    const doc = (await res.json().catch(() => ({}))) as AppConnect & { connection?: { status?: string; account?: string } }
+    return { ok: res.ok, doc }
+  }
+  const done = (account?: string) => say(`${name}: Connected${account ? ` · ${account}` : ""}`)
+  const connection = async () => (await call("GET")).doc.connection
+
+  const before = await connection()
+  if (before?.status === "connected") return done(before.account)
+
+  let { ok, doc } = await call("POST", "/connect", {})
+  if (doc.error === "api_key_required") {
+    const key = await readSecret(`Paste the ${name} key (hidden)`, true)
+    if (!key) throw new ConnectFailure("No key given.")
+    ;({ ok, doc } = await call("POST", "/connect", { api_key: key }))
+    // A provider may repeat what it was sent in its refusal.
+    if (doc.message) doc.message = doc.message.split(key).join("[key]")
+  }
+  if (doc.error === "custom_credential_requires_values")
+    throw new ConnectFailure(`${name} needs several values. Connect it in Allternit, under Settings \u203a Connections.`)
+  if (ok && doc.status === "connected") return done(doc.account)
+
+  const device = doc.status === "device_authorization_required"
+  const url = device ? doc.verification_uri : doc.authorize_url
+  if (!ok || !url || (!device && doc.status !== "authorization_required"))
+    throw new ConnectFailure(doc.message ?? `${name} could not be connected (${doc.error ?? doc.status ?? "no answer"}).`)
+  if (!/^https?:\/\//i.test(url)) throw new ConnectFailure(`${name} gave a sign-in address that is not a web page.`)
+  if (device && doc.user_code) {
+    say(`Code: ${doc.user_code}`)
+    if (await copyToClipboard(doc.user_code)) say("The code is copied. Paste it on the page.")
+  }
+  say(`Open: ${url}`)
+  const { default: open } = await import("open")
+  await open(url).catch(() => undefined)
+
+  say("Waiting for you to finish. Press Ctrl+C to stop.")
+  const deadline = Date.now() + APP_WAIT_MS
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000))
+    if (device) {
+      const poll = (await call("POST", "/poll")).doc
+      if (poll.status === "connected") return done(poll.account)
+      if (poll.status === "error" || poll.error) throw new ConnectFailure(`${name} was not approved. Run the command again.`)
+    } else {
+      const now = await connection()
+      if (now?.status === "connected") return done(now.account)
+    }
+  }
+  throw new ConnectFailure(`${name} is not connected yet. Run the command again after you approve it.`)
 }
 
 async function connectOne(id: string, rows: Row[]) {

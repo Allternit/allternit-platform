@@ -4,6 +4,7 @@
  *   GET  /api/v1/apps                       shelf {yours, servers}
  *   POST /api/v1/apps/:kind/:ref/install    {granted_tier, consent?}
  *   GET|PUT /api/v2/artifacts/:id/app
+ *   GET /api/v2/artifacts/:id/data-access   (changes need a signed-in person, never this client)
  *   GET|POST /api/v1/share-links, DELETE /:id, POST /:id/pause
  */
 import { cloudInferenceToken, cloudOrigin } from "@/runtime/providers/discovery/allternit-cloud"
@@ -134,6 +135,56 @@ export function formatLinks(links: ShareLink[]): string {
   ])
 }
 
+/** One row of `GET /api/v2/artifacts/:id/data-access`: counts, field names and rules, never a value. */
+export type DataResource = {
+  id: string
+  enabled: boolean
+  read: string
+  write: string
+  entries?: number | null
+  people?: number | null
+  fields?: string[]
+  fields_truncated?: boolean
+}
+
+/** The web page of an app, where its owner changes who can reach its data. */
+export const appAccessPage = (artifactId: string) => `https://ai.allternit.com/?artifact=${encodeURIComponent(artifactId)}`
+
+const DATA_NAMES: Record<string, string> = {
+  shared_data: "Shared data",
+  personal_data: "Each person's own data",
+  form_answers: "Form answers",
+  site: "Public website",
+}
+
+const AUDIENCE_NAMES: Record<string, string> = {
+  invited: "people the app is shared with",
+  owner: "only you",
+  self: "each their own",
+  workspace: "your business workspace",
+  anyone: "anyone on the internet",
+  nobody: "nobody",
+}
+
+/** Key names can come from anyone the app is shared with: no control codes reach the terminal. */
+const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+
+export function formatAccess(name: string, resources: DataResource[]): string {
+  const rows = resources.map(r => {
+    const count = r.entries == null ? "-" : `${r.entries}${r.people ? ` from ${r.people} ${r.people === 1 ? "person" : "people"}` : ""}`
+    return [
+      (DATA_NAMES[r.id] ?? r.id) + (r.enabled ? "" : " (off)"),
+      count,
+      AUDIENCE_NAMES[r.read] ?? r.read,
+      AUDIENCE_NAMES[r.write] ?? r.write,
+    ]
+  })
+  const fields = resources
+    .filter(r => r.fields?.length)
+    .map(r => `${DATA_NAMES[r.id] ?? r.id} fields: ${r.fields!.map(plain).join(", ")}${r.fields_truncated ? ", and more" : ""}`)
+  return [`Who can reach the data of ${name}`, "", pad([["DATA", "ENTRIES", "CAN READ", "CAN WRITE"], ...rows]), ...(fields.length ? ["", ...fields] : [])].join("\n")
+}
+
 export function consentLines(r: { requested_tier?: string; added_capabilities?: string[] }): string[] {
   const lines = [`This app asks for the "${r.requested_tier ?? "browser"}" level.`]
   const caps = r.added_capabilities ?? []
@@ -151,3 +202,15 @@ export function fail(e: unknown): never {
   process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`)
   process.exit(1)
 }
+
+export type PersonShare = { principal_type: string; principal_id: string; level: string; display?: string | null }
+export type Sharing = { visibility: string; shares: PersonShare[] }
+
+export const getSharing = (id: string) => cloud<Sharing>("GET", `/api/v2/artifacts/${encodeURIComponent(id)}/sharing`)
+export const putSharing = (id: string, s: Sharing) =>
+  cloud<Sharing>("PUT", `/api/v2/artifacts/${encodeURIComponent(id)}/sharing`, {
+    visibility: s.visibility,
+    shares: s.shares.map(x => ({ principal_type: x.principal_type, principal_id: x.principal_id, level: x.level })),
+  })
+
+export const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)

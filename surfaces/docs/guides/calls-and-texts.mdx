@@ -78,6 +78,10 @@ On **ai.allternit.com** on a phone and in the **m.allternit.com** app:
 - Text composers are sized so the phone does not zoom when you tap them.
 - **New text**, **Have &lt;bot&gt; call…** and the thread's **Call** button are full-height touch targets, and their fields are sized so the phone does not zoom.
 
+## When a bot asks before it calls
+
+If a bot's own call is held for your yes, the yes is for that person and that purpose. A different purpose asks again.
+
 ## Texts on your own phone
 
 Texts on your own iPhone are a different feature from a bot's phone number. With Native Bridge, your agents can read the chats you share and ask to send a text from your iPhone. Every text waits for your approval. On Android, these texts are SMS through the Desktop phone link. See [Messages on your iPhone for your agents](/guides/iphone-native-bridge).
@@ -87,3 +91,7 @@ Texts on your own iPhone are a different feature from a bot's phone number. With
 A separate feature lets your bot operate a **spare Android phone** (see its screen, tap, type, send a text or place a call from the phone's SIM). That needs Allternit Desktop. On a phone, Settings → Computers → Phones shows "Connect a phone from Allternit Desktop." Once connected, the bot can use the phone from any of your devices. Full guide: [A phone for your bot (Android)](/guides/phone-for-your-bot).
 
 With a call cable from that phone to the Mac running Allternit Desktop, the bot also answers calls on the phone and talks on them. Those calls show in the thread and on the call screen the same way as calls on a number, with the phone's name in the header ("on Moto"). Keypad, transfer and hold aren't available on those calls. See [Let your bot talk on its own phone](/guides/bot-voice-on-linked-phone).
+
+## Texts and calls from a task
+
+A [task or workflow](/guides/automation-tasks) can text or call. It asks you every time, on a screen that shows every recipient and every text in full. A yes lasts 24 hours, including time your computer is off. Each approved text goes out once. STOP and consent are checked before you are asked. A call gets a second try only if you approved it, and stopping the task hangs up.

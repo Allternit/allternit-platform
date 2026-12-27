@@ -184,7 +184,7 @@ struct AgentHubView: View {
             NavigationLink(destination: MarketplaceView()) {
                 Image(systemName: "storefront")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())
@@ -197,7 +197,7 @@ struct AgentHubView: View {
             }) {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())
@@ -230,7 +230,7 @@ struct AgentHubView: View {
         }) {
             Text(tab.label)
                 .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                .foregroundColor(isSelected ? Color("TextPrimary") : Color("TextSecondary"))
+                .foregroundColor(isSelected ? Color("TextPrimary") : Color.lookSecondary)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .overlay(
                     Rectangle()
@@ -370,7 +370,7 @@ struct AgentHubView: View {
                         .lineLimit(1)
                 }
             }
-            .foregroundColor(isOn ? Color("AccentPrimary") : Color("TextSecondary"))
+            .foregroundColor(isOn ? Color("AccentPrimary") : Color.lookSecondary)
             .padding(.horizontal, 12)
             .frame(height: 32)
             .background(isOn ? Color("AccentPrimary").opacity(0.12) : Color("BgPanel"))
@@ -406,7 +406,7 @@ struct AgentHubView: View {
                             Text(mode.label)
                                 .font(.system(size: 12, weight: selected == mode ? .semibold : .medium))
                         }
-                        .foregroundColor(selected == mode ? Color("AccentPrimary") : Color("TextSecondary"))
+                        .foregroundColor(selected == mode ? Color("AccentPrimary") : Color.lookSecondary)
                         .padding(.horizontal, 10)
                         .frame(height: 28)
                         .background(selected == mode ? Color("AccentPrimary").opacity(0.12) : Color.clear)
@@ -431,7 +431,7 @@ struct AgentHubView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 TextField("Search agents | bots", text: $searchText)
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))
@@ -441,7 +441,7 @@ struct AgentHubView: View {
                     Button(action: { searchText = "" }) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -592,7 +592,7 @@ struct AgentHubView: View {
         }) {
             Text(label)
                 .font(.system(size: 12, weight: isActive ? .semibold : .medium))
-                .foregroundColor(isActive ? Color("AccentPrimary") : Color("TextSecondary"))
+                .foregroundColor(isActive ? Color("AccentPrimary") : Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
                 .background(isActive ? Color("AccentPrimary").opacity(0.12) : Color("BgPanel"))
@@ -624,7 +624,7 @@ struct AgentHubView: View {
                             .lineLimit(1)
                         Text(bot.botTagline ?? "No description")
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
@@ -636,7 +636,7 @@ struct AgentHubView: View {
                     if let category = bot.botProfile?.botCategory {
                         Text(category.label)
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2.5)
                             .background(Color("BgSecondary"))
@@ -645,7 +645,7 @@ struct AgentHubView: View {
                     }
                     Text(sessionCount == 0 ? "No sessions" : "\(sessionCount) session\(sessionCount == 1 ? "" : "s")")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(Color("TextSecondary").opacity(0.85))
+                        .foregroundColor(Color.lookSecondary.opacity(0.85))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -774,7 +774,7 @@ struct AgentHubView: View {
                     .lineLimit(1)
                 Text("\(session.messageCount) message\(session.messageCount == 1 ? "" : "s") · \(session.updatedAt.prefix(10))")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
 
             Spacer(minLength: 0)
@@ -823,7 +823,7 @@ struct AgentHubView: View {
             } else {
                 Text("Select an agent or bot to inspect its workspace")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 40)
                     .padding(.top, 40)
@@ -843,13 +843,13 @@ struct AgentHubView: View {
                                         .lineLimit(1)
                                     Text(agent.description ?? "No description")
                                         .font(.caption)
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .padding(12)
                             .background(Color("BgPanel"))
@@ -948,14 +948,14 @@ struct AgentHubView: View {
                     if let description = agent.description, !description.isEmpty {
                         Text(description)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                     }
                     HStack(spacing: 6) {
                         if !agent.model.isEmpty {
                             Text(agent.model)
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2.5)
                                 .background(Color("BgSecondary"))
@@ -965,7 +965,7 @@ struct AgentHubView: View {
                         if let parentName = crewParentName(for: agent) {
                             Text("crew of \(parentName)")
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(Color("TextSecondary").opacity(0.85))
+                                .foregroundColor(Color.lookSecondary.opacity(0.85))
                                 .lineLimit(1)
                         }
                     }
@@ -974,7 +974,7 @@ struct AgentHubView: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, 4)
             }
             .padding(12)
@@ -1015,7 +1015,7 @@ struct AgentHubView: View {
                          ? "Research, review, write, and more"
                          : hubStore.templates.map(\.name).joined(separator: " · "))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -1036,7 +1036,7 @@ struct AgentHubView: View {
         let isActive = ["active", "running", "busy"].contains(agent.status.lowercased())
         return HStack(spacing: 4) {
             Circle()
-                .fill(isActive ? Theme.statusSuccess : Color("TextSecondary").opacity(0.6))
+                .fill(isActive ? Theme.statusSuccess : Color.lookSecondary.opacity(0.6))
                 .frame(width: 7, height: 7)
             if isActive {
                 Text("Active")
@@ -1051,7 +1051,7 @@ struct AgentHubView: View {
             Text(title.uppercased())
                 .font(.system(size: 11, weight: .bold))
                 .tracking(1)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .textCase(nil)
             Spacer()
         }
@@ -1065,7 +1065,7 @@ struct AgentHubView: View {
                     .foregroundColor(Color("AccentPrimary"))
                 Text(label)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Text(value)
                 .font(.system(.title2, design: .serif))
@@ -1073,7 +1073,7 @@ struct AgentHubView: View {
                 .foregroundColor(Color("TextPrimary"))
             Text(subtitle)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1103,13 +1103,13 @@ struct AgentHubView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(12)
             .background(Color("BgPanel"))
@@ -1197,7 +1197,7 @@ private struct HubTabButton: View {
         }) {
             Text(tab.label)
                 .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                .foregroundColor(isSelected ? Color("TextPrimary") : Color("TextSecondary"))
+                .foregroundColor(isSelected ? Color("TextPrimary") : Color.lookSecondary)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .overlay(
                     Rectangle()
@@ -1232,7 +1232,7 @@ struct BotSelectionSheet: View {
                         Text("CHOOSE AGENT | BOT")
                             .font(.system(size: 11, weight: .bold))
                             .tracking(1)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Spacer()
                     }
                     .padding(.horizontal, 4)
@@ -1319,7 +1319,7 @@ struct BotSelectionSheet: View {
                     }
                     Text(agent?.description ?? "The platform's built-in behavior")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
 
@@ -1507,11 +1507,11 @@ struct AgentTemplateSheet: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(team.tagline)
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(2)
                                 Text(team.bots.count == 1 ? "1 bot" : "\(team.bots.count) bots")
                                     .font(.system(size: 11))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .padding(.vertical, 4)
                         }
@@ -1565,12 +1565,12 @@ struct AgentTemplateSheet: View {
                             if let description = template.description, !description.isEmpty {
                                 Text(description)
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(2)
                             }
                             Text(template.pattern ?? template.category)
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2.5)
                                 .background(Color("BgSecondary"))

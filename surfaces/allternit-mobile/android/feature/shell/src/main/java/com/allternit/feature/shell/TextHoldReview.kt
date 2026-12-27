@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.personProof
+import com.allternit.feature.chat.sendProblem
 import java.net.URLEncoder
 import java.time.Instant
 import kotlinx.coroutines.delay
@@ -46,19 +48,21 @@ import com.allternit.core.design.R as DesignR
  * The held-text review sheet (Native Bridge step A1; iOS PhoneHoldReviewSheet is the model: same header, the same
  * label-and-value rows, the same outcome cards, the same two buttons). A text is approved only here: the exact
  * recipient, the whole text, the group label and the time left are all on screen. Send posts approve with
- * `surface: "android_sheet"` and the `payloadHash` the sheet showed (contract section 5.1); Don't Send denies. The text
+ * `surface: "android_sheet"` and the `payloadHash` the sheet showed (contract section 5.1); Don't send denies. The text
  * is never written to a log, a notification or a preference. Android texts are SMS through the Desktop phone link and
  * land here as `subkind: "text_send"`, `channel: "sms"`.
  */
 
-/** Phases of the sheet: the text waiting, then how it ended. */
-internal enum class TextHoldPhase { Shown, Sent, Denied, Changed, Expired, ReviewRequired }
+/** Phases of the sheet: the text waiting, then how it ended. [Closed]: decided before or unclear; the computer's message says which. */
+internal enum class TextHoldPhase { Shown, Sent, Denied, Changed, Expired, ReviewRequired, Closed }
 
-/** How a Send or Don't Send answered. [Rejected] is a 409 with the contract's code. */
+/** How a Send or Don't send answered. [Rejected] is a 409 with the contract's code. */
 internal sealed interface TextDecision {
     data object Done : TextDecision
     data class Rejected(val phase: TextHoldPhase) : TextDecision
     data class Failed(val message: String) : TextDecision
+    /** Decided before, or it may have gone out: no second try. */
+    data class Closed(val message: String) : TextDecision
 }
 
 /** Maps a 409 error code from the runtime (`changed`, `expired`, `review_required`) to a phase; unknown words read as changed. */
@@ -80,7 +84,7 @@ internal fun textHoldSecondsLeft(expiresAt: String?, nowMs: Long = System.curren
 /** "27:41" for the countdown line. */
 internal fun textHoldClock(seconds: Long): String = "%d:%02d".format(seconds / 60, seconds % 60)
 
-/** Send (approve with the shown hash) or Don't Send (deny). Deny works with any hold state; approve never carries a content-free surface. */
+/** Send (approve with the shown hash) or Don't send (deny). Deny works with any hold state; approve never carries a content-free surface. */
 internal suspend fun InboxStore.decideTextSend(item: InboxItem, approve: Boolean): TextDecision {
     val escaped = URLEncoder.encode(item.id, "UTF-8").replace("+", "%20")
     val body = if (approve) buildJsonObject {
@@ -91,7 +95,9 @@ internal suspend fun InboxStore.decideTextSend(item: InboxItem, approve: Boolean
         put("decision", "deny")
         put("surface", "android_sheet")
     }
-    return when (val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString())) {
+    val r = backend.runtimeJson("POST", "/api/v1/inbox/$escaped/approve", body.toString(), headers = if (approve) personProof() else emptyMap())
+    sendProblem(r, approve)?.let { return if (settle(item.id, it)) TextDecision.Closed(it.message) else TextDecision.Failed(it.message) }
+    return when (r) {
         is RuntimeCall.Ok -> TextDecision.Done.also { removeLocally(item.id) }
         is RuntimeCall.Http -> when (r.status) {
             409 -> TextDecision.Rejected(textHoldPhaseFor(r.code ?: r.message))
@@ -136,6 +142,7 @@ internal fun TextHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
                 TextDecision.Done -> phase = if (approve) TextHoldPhase.Sent else TextHoldPhase.Denied
                 is TextDecision.Rejected -> phase = r.phase
                 is TextDecision.Failed -> error = r.message
+                is TextDecision.Closed -> { error = r.message; phase = TextHoldPhase.Closed }
             }
             busy = false
         }
@@ -176,6 +183,7 @@ internal fun TextHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
                 TextHoldPhase.Expired -> HoldOutcome(DesignR.drawable.ph_clock, c.textSecondary, "Expired. Nobody answered in 30 minutes, so nothing was sent.")
                 TextHoldPhase.Changed -> HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "Changed. The text moved since your bot asked, so nothing was sent. Open it again from your inbox to read the new text.")
                 TextHoldPhase.ReviewRequired -> HoldOutcome(DesignR.drawable.ph_arrows_down_up, AllternitStatic.StatusWarning, "This text can only be sent from its full review screen. Open it from your inbox to read it first.")
+                TextHoldPhase.Closed -> HoldOutcome(DesignR.drawable.ph_warning, AllternitStatic.StatusWarning, error.orEmpty())
                 TextHoldPhase.Shown -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!canSend && left != 0L) Text("Send turns on when the whole text is showing.", color = c.textSecondary, fontSize = 13.sp)
                     error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp) }
@@ -186,7 +194,7 @@ internal fun TextHoldReviewSheet(item: InboxItem, store: InboxStore, onClose: ()
     }
 }
 
-/** Don't Send (outlined) and Send (ink on paper in both themes), the iOS pair with the contract's words. */
+/** Don't send (outlined) and Send (ink on paper in both themes), the iOS pair with the contract's words. */
 @Composable
 private fun TextHoldButtons(sendEnabled: Boolean, busy: Boolean, onDontSend: () -> Unit, onSend: () -> Unit) {
     val c = AllternitTheme.colors
@@ -196,7 +204,7 @@ private fun TextHoldButtons(sendEnabled: Boolean, busy: Boolean, onDontSend: () 
             Modifier.weight(1f).heightIn(min = 44.dp).clip(shape).background(c.fillNeutral).border(1.dp, c.borderSubtle, shape)
                 .testTag("inboxReviewDeny").clickable(enabled = !busy, role = Role.Button, onClick = onDontSend),
             contentAlignment = Alignment.Center,
-        ) { Text("Don't Send", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        ) { Text("Don't send", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         Box(
             Modifier.weight(1f).heightIn(min = 44.dp).clip(shape).background(c.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.28f))
                 .testTag("inboxReviewApprove").clickable(enabled = sendEnabled && !busy, role = Role.Button, onClick = onSend)

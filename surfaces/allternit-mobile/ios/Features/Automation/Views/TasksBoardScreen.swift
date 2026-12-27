@@ -40,7 +40,7 @@ struct TasksBoardScreen: View {
             }
             .refreshable { await load() }
         }
-        .background(Color("BgPrimary").ignoresSafeArea())
+        .lookClearPage()
         .task { await load() }
     }
 
@@ -51,7 +51,7 @@ struct TasksBoardScreen: View {
             if let actionError {
                 Text(actionError)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, 10)
             }
             switch view {
@@ -94,7 +94,7 @@ struct TasksBoardScreen: View {
                         }
                     }
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    .foregroundColor(selected ? Color("TextPrimary") : Color("TextSecondary"))
+                    .foregroundColor(selected ? Color("TextPrimary") : Color.lookSecondary)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 44)
                     .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color("FillNeutral") : Color.clear))
@@ -123,7 +123,7 @@ struct TasksBoardScreen: View {
                     Text("\(column.label) · \(inColumn.count)".uppercased())
                         .font(.system(size: 13, weight: .semibold))
                         .tracking(0.4)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     cardGrid(inColumn)
                 }
                 .padding(.top, 16)
@@ -132,7 +132,7 @@ struct TasksBoardScreen: View {
         if let status, !cards.isEmpty, !cards.contains(where: { $0.column == status }) {
             Text("No tasks in this state.")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.top, 14)
         }
     }
@@ -160,7 +160,7 @@ struct TasksBoardScreen: View {
                 Text("\(group.name) · \(group.cards.count)".uppercased())
                     .font(.system(size: 13, weight: .semibold))
                     .tracking(0.4)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 cardGrid(group.cards)
             }
             .padding(.top, 16)
@@ -191,7 +191,7 @@ struct TasksBoardScreen: View {
             }
             Button("Scheduled ↗") { modeStore.selectBarItem(.automation) }
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(minHeight: 44)
                 .padding(.horizontal, 8)
         }
@@ -200,8 +200,8 @@ struct TasksBoardScreen: View {
     private func filterChip(_ title: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Text(title).foregroundColor(selected ? Color("TextPrimary") : Color("TextSecondary"))
-                Text("\(count)").foregroundColor(Color("TextTertiary"))
+                Text(title).foregroundColor(selected ? Color("TextPrimary") : Color.lookSecondary)
+                Text("\(count)").foregroundColor(Color.lookTertiary)
             }
             .font(.system(size: 12))
             .padding(.horizontal, 12)
@@ -221,7 +221,7 @@ struct TasksBoardScreen: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(card.detailLine)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if card.isBlocked {
                 BlockedBadge(text: card.blockedLabel)

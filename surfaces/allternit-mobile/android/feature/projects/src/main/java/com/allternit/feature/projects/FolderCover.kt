@@ -3,37 +3,12 @@ package com.allternit.feature.projects
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,25 +23,11 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.allternit.core.design.AllternitStatic
-import com.allternit.core.design.AllternitTheme
-import com.allternit.feature.artifacts.FilterLabel
-import com.allternit.feature.artifacts.LibraryField
-import com.allternit.feature.artifacts.LibrarySheet
-import com.allternit.feature.artifacts.LibrarySheetAction
-import com.allternit.feature.artifacts.PillRow
 import java.io.ByteArrayOutputStream
-import kotlinx.coroutines.Dispatchers
-import com.allternit.core.api.launchDeleteBound as launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonPrimitive
 
 /** `#rrggbb` → Color (fallback the default folder blue). */
 internal fun hexColor(hex: String?, fallback: Color = Color(0xFF397AD5)): Color {
@@ -210,126 +171,21 @@ private fun DrawScope.drawPattern(pattern: String, ink: Color, k: Float) {
     }
 }
 
-// MARK: - Folder look sheet
+// MARK: - Presets and images (used by Customize)
 
-private data class Preset(val id: String, val name: String, val color: String?, val art: String, val font: String, val place: String, val pattern: String, val frame: String, val edge: String)
+internal data class CoverPreset(val id: String, val name: String, val color: String?, val art: String, val font: String, val place: String, val pattern: String, val frame: String, val edge: String)
 
-private val presets = listOf(
-    Preset("classic", "Classic", null, "title", "mono", "center", "grain", "dotted", "ink"),
-    Preset("blueprint", "Blueprint", "#1F4FA8", "title", "mono", "top", "blueprint", "none", "ink"),
-    Preset("notebook", "Notebook", "#F4F1EA", "title", "typewriter", "top", "grid", "none", "soft"),
-    Preset("editorial", "Editorial", "#D2453A", "title", "serif", "bottom", "grain", "double", "ink"),
-    Preset("circuit", "Circuit", "#2FA7A0", "title", "mono", "center", "circuit", "dotted", "ink"),
-    Preset("badge", "Badge", "#9B6BD6", "symbol", "sans", "center", "dots", "none", "shadow"),
+internal val coverPresets = listOf(
+    CoverPreset("classic", "Classic", null, "title", "mono", "center", "grain", "dotted", "ink"),
+    CoverPreset("blueprint", "Blueprint", "#1F4FA8", "title", "mono", "top", "blueprint", "none", "ink"),
+    CoverPreset("notebook", "Notebook", "#F4F1EA", "title", "typewriter", "top", "grid", "none", "soft"),
+    CoverPreset("editorial", "Editorial", "#D2453A", "title", "serif", "bottom", "grain", "double", "ink"),
+    CoverPreset("circuit", "Circuit", "#2FA7A0", "title", "mono", "center", "circuit", "dotted", "ink"),
+    CoverPreset("badge", "Badge", "#9B6BD6", "symbol", "sans", "center", "dots", "none", "shadow"),
 )
 
-/** A custom look: no preset pill is selected. */
-private val NoPreset = Preset("", "", null, "", "", "", "", "", "")
-
-/**
- * iOS FolderLookSheet: preview, presets, colours, cover art (title / symbol / text / image /
- * none), cover style (font, position, pattern, frame, edge, sheets), the tab and the mode label.
- * Save puts `{appearance}` and reports the iOS 503 / 404 copy. [extras] is the caller's
- * "Project" section (settings, pad, details, archive, delete).
- */
-@Composable
-fun FolderLookSheet(
-    project: LibraryProject,
-    initial: Appearance?,
-    onSaved: (Appearance) -> Unit,
-    onDismiss: () -> Unit,
-    fullScreen: Boolean = false,
-    extras: (@Composable () -> Unit)? = null,
-) {
-    val c = AllternitTheme.colors
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var draft by remember { mutableStateOf(initial ?: Appearance.Default) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            val url = withContext(Dispatchers.IO) { encodeCoverImage(context, uri) }
-            if (url == null) error = "That image could not be used. Try another one." else draft = draft.withField("image", JsonPrimitive(url)).withCover("art", JsonPrimitive("image"))
-        }
-    }
-    fun cover(key: String, value: String) { draft = draft.withCover(key, JsonPrimitive(value)) }
-    ProjectEditorFrame(
-        fullScreen = fullScreen,
-        title = "Folder look", testTag = "folderLookSheet", onDismiss = onDismiss,
-        leading = LibrarySheetAction("Cancel", testTag = "folderLookCancel", onClick = onDismiss),
-        trailing = LibrarySheetAction(if (saving) "Saving" else "Save", enabled = !saving && !(draft.art == "image" && draft.image == null), bold = true, testTag = "folderLookSave") {
-            saving = true
-            error = null
-            scope.launch {
-                when (val r = AppearanceClient.put(project.mode, project.nativeId, draft)) {
-                    AppearanceSave.Ok -> { saving = false; onSaved(draft); onDismiss() }
-                    is AppearanceSave.Failed -> { saving = false; error = r.message }
-                }
-            }
-        },
-    ) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                FolderCover(draft, project.title, project.mode, width = 150.dp, modifier = Modifier.semantics { contentDescription = "Folder preview for ${project.title}" })
-            }
-            error?.let { Text(it, color = AllternitStatic.StatusError, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp)) }
-            FilterLabel("Presets")
-            PillRow(presets, presets.firstOrNull { it.id == draft.cover.strOrNull("preset") } ?: NoPreset, { it.name }, { "folderPreset${it.id}" }) { p ->
-                var d = draft
-                p.color?.let { d = d.withField("color", JsonPrimitive(it)) }
-                listOf("art" to p.art, "font" to p.font, "place" to p.place, "pattern" to p.pattern, "frame" to p.frame, "edge" to p.edge).forEach { (k, v) -> d = d.withCover(k, JsonPrimitive(v)) }
-                draft = d.withCover("preset", JsonPrimitive(p.id))
-            }
-            FilterLabel("Color")
-            ColorWellRow("Folder color", draft.color, "folderColor") { draft = draft.withField("color", JsonPrimitive(it)) }
-            ColorWellRow("Paper color", draft.paperColor, "folderPaper") { draft = draft.withField("paperColor", JsonPrimitive(it)) }
-            FilterLabel("Cover art")
-            PillRow(listOf("title", "symbol", "text", "image", "none"), draft.art, { it.replaceFirstChar { ch -> ch.uppercase() } }, { "folderArt$it" }) { cover("art", it) }
-            when (draft.art) {
-                "symbol" -> Column(Modifier.padding(top = 8.dp)) {
-                    PillRow(folderSymbols.keys.toList(), draft.symbol, { "${folderSymbols[it]}  $it" }, { "folderSymbol$it" }) { draft = draft.withField("symbol", JsonPrimitive(it)) }
-                }
-                "text" -> Box(Modifier.padding(top = 8.dp)) {
-                    LibraryField("", draft.text, "Text or emoji (12 characters)", "folderCoverText") { draft = draft.withField("text", JsonPrimitive(it.take(12))) }
-                }
-                "image" -> Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.testTag("folderChooseImage")) {
-                        Text(if (draft.image != null) "Change image" else "Choose image")
-                    }
-                    val removingImage = draft.image
-                    if (removingImage != null) com.allternit.core.design.HoldDeleteButton(localCancellationKey = "cover:${com.allternit.feature.artifacts.WorkspaceRuntime.accountKey}:$removingImage", localTitle = "Remove cover image", onClick = { if (draft.image == removingImage) draft = Appearance(kotlinx.serialization.json.JsonObject(draft.raw - "image")) }) { Text("Remove image", color = AllternitStatic.StatusError) }
-                }
-            }
-            if (draft.art == "image" && draft.image == null) Text("Choose an image to use it as cover art.", color = c.textSecondary, fontSize = 13.sp)
-            FilterLabel("Font")
-            PillRow(listOf("mono", "serif", "sans", "typewriter"), draft.font, { it.replaceFirstChar { ch -> ch.uppercase() } }, { "folderFont$it" }) { cover("font", it) }
-            FilterLabel("Position")
-            PillRow(listOf("top", "center", "bottom"), draft.place, { it.replaceFirstChar { ch -> ch.uppercase() } }, { "folderPlace$it" }) { cover("place", it) }
-            FilterLabel("Pattern")
-            PillRow(listOf("plain", "grain", "linen", "grid", "dots", "stripes", "blueprint", "circuit"), draft.pattern, { it.replaceFirstChar { ch -> ch.uppercase() } }, { "folderPattern$it" }) { cover("pattern", it) }
-            FilterLabel("Frame")
-            PillRow(listOf("none", "dotted", "double"), draft.frame, { it.replaceFirstChar { ch -> ch.uppercase() } }, { "folderFrame$it" }) { cover("frame", it) }
-            FilterLabel("Edge")
-            PillRow(listOf("ink", "soft", "shadow"), draft.edge, { it.replaceFirstChar { ch -> ch.uppercase() } }, { "folderEdge$it" }) { cover("edge", it) }
-            FilterLabel("Sheets of paper: ${draft.sheets}")
-            PillRow(listOf(0, 1, 2, 3), draft.sheets, { "$it" }, { "folderSheets$it" }) { draft = draft.withCover("sheets", JsonPrimitive(it)) }
-            FilterLabel("Tab")
-            ColorWellRow("Tab color", draft.tabColor, "folderTab") { cover("tabColor", it) }
-            Box(Modifier.padding(top = 8.dp)) {
-                LibraryField("", draft.tabLabel, "Tab label (up to 8 characters)", "folderTabLabel") { cover("tabLabel", it.take(8)) }
-            }
-            FilterLabel("Show mode label")
-            PillRow(listOf(true, false), draft.showMode, { if (it) "On" else "Off" }, { "folderShowMode$it" }) { draft = draft.withCover("showMode", JsonPrimitive(it)) }
-            extras?.let { Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { FilterLabel("Project"); it() } }
-        }
-    }
-}
-
-private fun kotlinx.serialization.json.JsonObject?.strOrNull(key: String): String? = (this?.get(key) as? JsonPrimitive)?.content
-
 /** iOS: scale to 256, then 192, then 128 px PNG until the data URL is under 128,000 characters. */
-private fun encodeCoverImage(context: android.content.Context, uri: Uri): String? {
+internal fun encodeCoverImage(context: android.content.Context, uri: Uri): String? {
     val src = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
     for (side in listOf(256, 192, 128)) {
         val scale = side.toFloat() / maxOf(src.width, src.height)

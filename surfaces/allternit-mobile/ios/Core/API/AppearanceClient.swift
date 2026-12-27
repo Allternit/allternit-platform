@@ -181,14 +181,20 @@ final class AppearanceClient: @unchecked Sendable {
     /// unavailable (no computer paired, 503) or too old (404). Callers use the
     /// palette default for nil.
     func appearance(key: [String]) async throws -> Appearance? {
-        let request = try await makeRequest(key: key, method: "GET")
         do {
-            let (data, response) = try await client.send(request)
-            try client.validate(response, data: data)
-            return try Self.decode(data)
+            return try await savedAppearance(key: key)
         } catch APIError.httpError(let status, _) where status == 503 || status == 404 {
             return nil
         }
+    }
+
+    /// The same, but an unavailable or too old runtime throws, so an editor
+    /// never takes "could not read" for "nothing saved".
+    func savedAppearance(key: [String]) async throws -> Appearance? {
+        let request = try await makeRequest(key: key, method: "GET")
+        let (data, response) = try await client.send(request)
+        try client.validate(response, data: data)
+        return try Self.decode(data)
     }
 
     /// `PUT /appearance/<key>` with `{appearance}`. The cover and the old

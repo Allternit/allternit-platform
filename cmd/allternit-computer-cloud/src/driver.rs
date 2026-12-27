@@ -43,6 +43,9 @@ pub struct IncusDriver {
     vnc_ports: std::sync::Mutex<HashMap<String, u16>>,
     /// Optional mesh VPN configuration injected into every spawned desktop.
     mesh: Option<MeshConfig>,
+    /// Instances whose proxy setup answered "computer not found": consecutive
+    /// failures and the time before which we do not ask again.
+    gone_backoff: std::sync::Mutex<HashMap<String, (u32, std::time::Instant)>>,
 }
 
 impl IncusDriver {
@@ -61,6 +64,7 @@ impl IncusDriver {
             next_port: AtomicU32::new(PROXY_PORT_BASE),
             vnc_ports: std::sync::Mutex::new(HashMap::new()),
             mesh: None,
+            gone_backoff: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -243,6 +247,12 @@ impl IncusDriver {
                 .await
             {
                 Ok(()) => return Ok(port),
+                // The computer is gone: no other port can work, stop at once.
+                Err(SubstrateError::NotFound(_)) => {
+                    return Err(DriverError::NotFound {
+                        id: native_id.to_string(),
+                    });
+                }
                 Err(e) => {
                     warn!(native_id, port, error = %e, "failed to add proxy device, trying next port");
                 }
@@ -893,6 +903,15 @@ impl ExecutionDriver for IncusDriver {
         let native_id = native_id(handle)?;
         let host = self.pool.host_for_handle(handle);
         let reachable = self.reachable_host(&host);
+        // Back off a computer that is gone (capped delay), so a poller does
+        // not hammer the substrate; log once per backoff cycle.
+        if let Some((_, until)) = self.gone_backoff.lock().unwrap().get(native_id) {
+            if std::time::Instant::now() < *until {
+                return Err(DriverError::NotFound {
+                    id: native_id.to_string(),
+                });
+            }
+        }
         // Reuse an existing proxy device for this guest port when one exists.
         if let Some(port) = self
             .existing_proxy_port(&host.substrate, native_id, guest_port)
@@ -901,9 +920,28 @@ impl ExecutionDriver for IncusDriver {
             return Ok(format!("http://{}:{}", reachable, port));
         }
         let device_name = format!("svc{}", guest_port);
-        let port = self
+        let port = match self
             .expose_port_on(&host.substrate, native_id, &device_name, guest_port)
-            .await?;
+            .await
+        {
+            Ok(port) => {
+                self.gone_backoff.lock().unwrap().remove(native_id);
+                port
+            }
+            Err(e @ DriverError::NotFound { .. }) => {
+                let mut map = self.gone_backoff.lock().unwrap();
+                let now = std::time::Instant::now();
+                if map.len() >= 1024 {
+                    map.retain(|_, (_, until)| *until > now);
+                }
+                let failures = map.get(native_id).map_or(0, |(n, _)| *n).saturating_add(1);
+                let delay = Duration::from_secs((1u64 << failures.min(6)).min(60));
+                map.insert(native_id.to_string(), (failures, std::time::Instant::now() + delay));
+                warn!(native_id, failures, retry_in_secs = delay.as_secs(), "computer not found while exposing a guest port; backing off");
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         Ok(format!("http://{}:{}", reachable, port))
     }
 }
@@ -1346,5 +1384,21 @@ mod phase_two_http_tests {
         assert_eq!(patch["devices"]["svc6010"]["type"], "proxy");
         assert_eq!(patch["devices"]["svc6010"]["listen"], "tcp:0.0.0.0:30000");
         assert_eq!(patch["devices"]["svc6010"]["connect"], "tcp:127.0.0.1:6010");
+    }
+
+    #[tokio::test]
+    async fn guest_service_url_stops_at_once_when_computer_not_found() {
+        // GET config (404, no existing proxy) then one PATCH (404): no port loop,
+        // and a second call inside the backoff makes no substrate call.
+        let (driver, calls) = driver(vec![
+            (404, json!({"error":"not found"})),
+            (404, json!({"error":"not found"})),
+        ]);
+        let err = driver.guest_service_url(&handle(), 6010).await.unwrap_err();
+        assert!(matches!(err, DriverError::NotFound { .. }), "{err:?}");
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        let err = driver.guest_service_url(&handle(), 6010).await.unwrap_err();
+        assert!(matches!(err, DriverError::NotFound { .. }));
+        assert_eq!(calls.lock().unwrap().len(), 2, "inside the backoff no substrate call is made");
     }
 }

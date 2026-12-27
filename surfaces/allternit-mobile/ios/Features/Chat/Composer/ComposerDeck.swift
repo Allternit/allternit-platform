@@ -194,7 +194,7 @@ struct ComposerDeckBand: View {
             }
             Text("|")
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .opacity(0.4)
                 .accessibilityHidden(true)
             templatesButton
@@ -214,7 +214,7 @@ struct ComposerDeckBand: View {
             Text(kind.label)
                 .font(.system(size: 13, weight: .semibold))
         }
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .fixedSize()
         .accessibilityElement(children: .combine)
     }
@@ -241,7 +241,7 @@ struct ComposerDeckBand: View {
                 if let tag = line.tag {
                     Text(tag)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -257,7 +257,7 @@ struct ComposerDeckBand: View {
     private func detailText(_ detail: String, size: CGFloat) -> some View {
         Text(detail)
             .font(.system(size: size))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .lineLimit(1)
             .fixedSize()
     }
@@ -680,7 +680,7 @@ struct DeckArtifactsSheet: View {
                                 + Text("Pin to deck").fontWeight(.semibold).foregroundColor(Color("TextPrimary"))
                                 + Text("."))
                                 .font(.system(size: 12.5))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
@@ -718,7 +718,7 @@ struct DeckArtifactsSheet: View {
                                 .font(.system(size: 12))
                         }
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 8)
                     }
@@ -759,7 +759,7 @@ struct DeckArtifactsSheet: View {
                     .lineLimit(1)
                 Text(ArtifactV2Kind(rawValue: pin.kind)?.noun ?? pin.kind.capitalized)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 12)
@@ -775,7 +775,7 @@ struct DeckArtifactsSheet: View {
         Text(label.uppercased())
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.5)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .padding(.horizontal, 4)
             .padding(.bottom, 8)
     }
@@ -820,7 +820,7 @@ struct DeckArtifactsSheet: View {
                 Text(label)
             }
             .font(.system(size: 12.5, weight: .medium))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(maxWidth: .infinity, minHeight: 32)
             .background(Color("FillNeutral"))
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -832,7 +832,7 @@ struct DeckArtifactsSheet: View {
     private func statusLine(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 12.5))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .padding(.horizontal, 4)
     }
 
@@ -853,7 +853,7 @@ struct DeckArtifactsSheet: View {
                     .lineLimit(1)
                 Text(meta(artifact))
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 12)

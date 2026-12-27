@@ -21,9 +21,9 @@ gizzi device deny <id>
 | `off <serial> <capability>` | Turns `calendar`, `reminders`, `contacts` or `location` off. Bots lose access at once. |
 | `on` | Prints where to turn it on. It does nothing else. |
 | `holds` | Mac writes (calendar and reminders) that bots want to make and that wait for your OK. |
-| `approve <id>` | Shows the whole request, then asks you to confirm before it approves. |
+| `approve <id>` | Shows the whole request, then opens it in the Allternit app, where you approve it. |
 | `deny <id>` | Refuses a held write. |
 
-Approving a Mac write needs a full review screen, and `gizzi device approve` is one. The request runs once, on the Mac, when Allternit Desktop is running. A hold expires after 30 minutes. If it expired or was changed after you looked, nothing runs and you review it again.
+Only you can approve a Mac write, signed in to an Allternit app. The request runs once, on the Mac, when Allternit Desktop is running. A hold expires after 30 minutes. If it expired or was changed after you looked, nothing runs and you review it again.
 
 You need to be signed in (`gizzi login`) and Allternit Desktop or `gizzi serve` must be reachable.

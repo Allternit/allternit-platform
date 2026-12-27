@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.allternit.core.design.AllternitTheme
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -38,6 +39,19 @@ import kotlin.math.sin
 
 enum class BackdropSize { Full, Compact, Tile }
 
+/** How the Look draws a backdrop (shell/look), in place of the options in [StageBackdropStore]. */
+internal data class BackdropArt(
+    val colour: AsciiColourMode,
+    val chars: AsciiCharMode,
+    val charSize: AsciiCharSize,
+    val density: Double,
+    /** Speed: 1 is as designed, 0 draws one still frame. */
+    val rate: Double,
+    /** false holds the picture where it is, and moves on from there. */
+    val running: Boolean,
+    val frameMillis: Long,
+)
+
 /**
  * The animated background behind a bot screen (iOS StageBackdropView). Everything moves slowly on
  * purpose so it never pulls the eye from the conversation. Colours come from the screen: a bot's
@@ -45,7 +59,7 @@ enum class BackdropSize { Full, Compact, Tile }
  * [still] draw one frame. Hidden from accessibility and never takes touches.
  */
 @Composable
-fun StageBackdrop(
+internal fun StageBackdrop(
     variant: String,
     modifier: Modifier = Modifier,
     colors: List<String?> = emptyList(),
@@ -55,6 +69,8 @@ fun StageBackdrop(
     minVeil: Float = 0f,
     veilColor: Color = AllternitTheme.colors.bgPrimary,
     darkOverride: Boolean? = null,
+    /** Null: the person's Settings, as before the Look. */
+    art: BackdropArt? = null,
 ) {
     val context = LocalContext.current
     val store = remember(context) { StageBackdropStore.get(context) }
@@ -62,24 +78,29 @@ fun StageBackdrop(
     val systemReduceMotion = remember(context) {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    val isStill = still || systemReduceMotion || store.motion == BackdropMotion.Still
-    val rate = if (store.motion == BackdropMotion.Slow) 0.5 else 1.0
+    val isStill = still || systemReduceMotion || (if (art != null) art.rate == 0.0 else store.motion == BackdropMotion.Still)
+    val rate = art?.rate ?: if (store.motion == BackdropMotion.Slow) 0.5 else 1.0
+    val running = art?.running ?: true
+    val frameMillis = art?.frameMillis
     val isDark = darkOverride ?: (AllternitTheme.colors.bgPrimary.luminance() < 0.5f)
     val accentColor = AllternitTheme.colors.accentPrimary
 
     // The clock: t = 3 s at rest (still), else 3 s + elapsed * rate at ~30 fps.
     var clock by remember { mutableStateOf(3.0) }
-    LaunchedEffect(isStill, rate) {
+    LaunchedEffect(isStill, rate, running, frameMillis) {
         if (isStill) {
             clock = 3.0
-        } else {
+        } else if (running) {
+            // The Look moves on from where it stopped; without it the clock starts over, as always.
+            val from = if (art == null) 3.0 else clock
             val startNs = withFrameNanos { it }
             var last = 0L
             while (true) {
+                if (frameMillis != null) delay(frameMillis)
                 withFrameNanos { now ->
                     if (now - last >= FRAME_NANOS) {
                         last = now
-                        clock = 3.0 + (now - startNs) / 1_000_000_000.0 * rate
+                        clock = from + (now - startNs) / 1_000_000_000.0 * rate
                     }
                 }
             }
@@ -96,10 +117,10 @@ fun StageBackdrop(
                     BackdropSize.Tile -> 5.0
                 }
                 val options = AsciiRenderOptions(
-                    fontPx = max(4.0, Ascii.round(baseFont * store.fontScale)),
-                    density = store.density,
-                    colour = store.colour,
-                    chars = store.chars,
+                    fontPx = max(4.0, Ascii.round(baseFont * (art?.charSize ?: store.charSize).scale)),
+                    density = art?.density ?: store.density,
+                    colour = art?.colour ?: store.colour,
+                    chars = art?.chars ?: store.chars,
                     accent = colors.filterNotNull().firstOrNull() ?: "#D97757",
                     dark = isDark,
                 )

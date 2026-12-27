@@ -28,3 +28,7 @@ On macOS a watchdog requires a frame at least every 5 seconds while capture runs
 ## Where the change ships
 
 The server is part of the Desktop app bundle, not a runtime package. Desktop users get changes with the next app build; cloud computers get them with the next cloud computer image.
+
+## Distinguishing capture from remote control
+
+A successful screenshot or an available relay does not establish a working interactive screen. For Control over RFB, check the selected computer, token grant, socket readiness, target lookup and host connection separately. The instrumented proxy limits target lookup to eight seconds and TCP connection to five seconds. Only VM-backed computers require a VM driver. Check the local Screen Sharing service for host routes and paired network reachability for mesh routes. See [connection diagnostics](/dev/computers-console-contract#diagnosing-a-control-connection).

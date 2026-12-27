@@ -24,7 +24,7 @@ struct ACIAgentReplayView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Replay").font(.system(size: 17, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     Text([agent.displayName, agent.app].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
                 Spacer()
                 Button { dismiss() } label: {
@@ -63,7 +63,7 @@ struct ACIAgentReplayView: View {
                 if let data = current?.thumbnailData, let img = UIImage(data: data) {
                     Image(uiImage: img).resizable().scaledToFit()
                 } else {
-                    Text("No screen for this step").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text("No screen for this step").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
             }
             .aspectRatio(16.0 / 10.0, contentMode: .fit)
@@ -107,7 +107,7 @@ struct ACIAgentReplayView: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+        Text(text).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 40)
     }
 

@@ -5,6 +5,7 @@ import { BackgroundTask } from "@/runtime/session/background-task"
 import { MessageV2 } from "@/runtime/session/message-v2"
 import { Database, inArray } from "@/runtime/session/storage/db"
 import { SessionTable } from "@/runtime/session/session.sql"
+import { FOLLOWUP_PREFIX, RESULT_INSTRUCTION, parseResultBlock } from "@/runtime/tools/builtins/subagent-result"
 
 // One list of everything a session has delegated: durable background tasks
 // (shells, background subagents) plus foreground subagents, which exist only
@@ -20,6 +21,16 @@ import { SessionTable } from "@/runtime/session/session.sql"
 export namespace SessionTasks {
   /** Nested subagents are listed this many levels below the requested session. */
   export const MAX_DEPTH = 3
+
+  export const MESSAGE_MAX = 200
+
+  /** The newest line between a subagent and its parent. `from` and `to` are name paths, or a session id when unnamed. */
+  export interface Message {
+    from: string
+    to: string
+    text: string
+    at: number
+  }
 
   export interface Item {
     id: string
@@ -48,6 +59,8 @@ export namespace SessionTasks {
     cost: number | null
     /** Summed assistant tokens (output includes reasoning; cache reads are not input). */
     tokens: { input: number; output: number } | null
+    /** Absent for shells, and when nothing has been said yet. */
+    lastMessage?: Message
     /** The child session's own tasks, up to MAX_DEPTH below the requested session. */
     children: Item[]
   }
@@ -75,6 +88,7 @@ export namespace SessionTasks {
       model: z.string().nullable(),
       cost: z.number().nullable(),
       tokens: z.object({ input: z.number(), output: z.number() }).nullable(),
+      lastMessage: z.object({ from: z.string(), to: z.string(), text: z.string(), at: z.number() }).optional(),
       get children() {
         return z.array(Item)
       },
@@ -116,6 +130,33 @@ export namespace SessionTasks {
       "Failed"
     const text = String(raw).replace(/\s+/g, " ").trim()
     return text.length > ERROR_MAX ? text.slice(0, ERROR_MAX - 1) + "…" : text
+  }
+
+  /** One line, at most MESSAGE_MAX characters, without the scaffolding gizzi adds around a hand-out or hand-back. */
+  export function messageLine(raw: string): string {
+    const said = parseResultBlock(raw.replace(RESULT_INSTRUCTION, "").replace(FOLLOWUP_PREFIX, ""))
+    const line = (said.result?.summary ?? said.body).replace(/\s+/g, " ").trim()
+    return line.length > MESSAGE_MAX ? line.slice(0, MESSAGE_MAX - 1) + "…" : line
+  }
+
+  // While the child runs, its own text is work narration, not yet a message to the parent.
+  async function lastMessage(childID: string, child: string, parent: string, running: boolean): Promise<Message | undefined> {
+    try {
+      const infos = MessageV2.infos(childID)
+      for (let i = infos.length - 1; i >= 0; i--) {
+        const info = infos[i]
+        const handBack = info.role === "assistant"
+        if (handBack && running) continue
+        const parts = await MessageV2.parts(info.id)
+        const part = parts.findLast((p): p is MessageV2.TextPart => p.type === "text" && !p.synthetic && !p.ignored)
+        const text = part ? messageLine(part.text) : ""
+        if (!text) continue
+        return { from: handBack ? child : parent, to: handBack ? parent : child, text, at: info.time.created }
+      }
+    } catch {
+      return undefined
+    }
+    return undefined
   }
 
   interface Rollup {
@@ -269,6 +310,9 @@ export namespace SessionTasks {
     ])
     const byChild = new Map(children.map((child) => [child.id, child]))
     const named = paths(children.map((child) => child.id))
+    const parent = paths([sessionID]).get(sessionID) ?? (depth === 1 ? "root" : sessionID)
+    const said = (childID: string, status: BackgroundTask.Status) =>
+      lastMessage(childID, named.get(childID) ?? childID, parent, status === "running" || status === "queued")
     const items: Item[] = await Promise.all(
       groupRuns(tasks).map(async ({ task, runs, firstCreated }) => {
         const { lastError: _ignored, ...extra } = await detail(task.childSessionID, depth)
@@ -288,6 +332,7 @@ export namespace SessionTasks {
           output: task.output ?? null,
           error: task.error ?? null,
           time: { created: firstCreated, updated: task.time.updated, finished: task.time.finished ?? null },
+          lastMessage: task.childSessionID ? await said(task.childSessionID, task.status) : undefined,
           ...extra,
         }
         return item
@@ -322,6 +367,7 @@ export namespace SessionTasks {
         output: null,
         error: busy ? null : errorText(lastError),
         time: { created: child.time.created, updated: child.time.updated, finished: busy ? null : child.time.updated },
+        lastMessage: await said(child.id, status),
         ...extra,
       })
     }

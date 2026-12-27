@@ -272,7 +272,7 @@ struct FileCitationChip: View {
                     .lineLimit(1)
                 Text(citation.lines)
                     .monospacedDigit()
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundColor(Color("TextPrimary"))
@@ -379,10 +379,10 @@ private struct FileCitationSheet: View {
                         }
                         Text("Lines \(detail.citation.lines.dropFirst())")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Text(detail.citation.ref)
                             .font(.system(.footnote, design: .monospaced))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .textSelection(.enabled)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -390,7 +390,7 @@ private struct FileCitationSheet: View {
                         if let problem = detail.problem {
                             Text(problem)
                                 .font(.footnote)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         Spacer(minLength: 0)
                     }

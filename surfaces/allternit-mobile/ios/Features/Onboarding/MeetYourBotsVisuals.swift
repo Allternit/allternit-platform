@@ -182,6 +182,8 @@ struct MeetLoopingVideo: UIViewRepresentable {
 struct MeetTeamGrid: View {
     let members: [String]
     let catalog: MeetBotCatalog
+    /// Template id → the character its bot wears.
+    let sprites: [String: URL]
     /// The main bot's tile, or nil for the dashed placeholder.
     let center: AnyView?
     let centerName: String
@@ -278,7 +280,7 @@ struct MeetTeamGrid: View {
 
     private func node(_ t: MeetBotTemplate, locked: Bool) -> some View {
         VStack(spacing: 4) {
-            MeetTemplateTile(color: t.color, spriteURL: t.spriteURL, size: size, live: true, label: t.id)
+            MeetTemplateTile(color: t.color, spriteURL: sprites[t.id] ?? t.spriteURL, size: size, live: true, label: t.id)
             name(t.name, bold: false).frame(maxWidth: size * 1.9)
         }
         .overlay(alignment: .topTrailing) {

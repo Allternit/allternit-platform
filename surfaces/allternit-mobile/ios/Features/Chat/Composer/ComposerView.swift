@@ -30,6 +30,8 @@ struct ComposerView: View {
     @State private var mentionQuery: String? = nil
     /// Escape closed the picker for this "@".
     @State private var mentionDismissed = false
+    /// The app whose Connect was tapped in the @ picker: its connect sheet is open.
+    @State private var connectingApp: MentionPickerItem? = nil
     /// Staged attachments from the "+" sheet — rendered as the preview strip
     /// above the text, uploaded on send. Owned by ChatContentView (next to the
     /// view model that uploads them).
@@ -110,6 +112,7 @@ struct ComposerView: View {
     @EnvironmentObject private var agentModeStore: AgentModeStore
     /// A bot chat: the runtime, brain and bot chips take the model chip's place.
     @Environment(\.chatBot) private var chatBot
+    @Environment(\.guidanceHost) private var guidanceHost
     @StateObject private var modelStore = ModelStore.shared
     @ObservedObject private var usageStore = UsageStore.shared
     @ObservedObject private var storefront = StorefrontGate.shared
@@ -275,7 +278,11 @@ struct ComposerView: View {
                         Haptics.light()
                         ComposerTokens.pick(item)
                     },
-                    onOpenInBotMode: chatBotGate ? { botId in openInBotMode(botId) } : nil
+                    onOpenInBotMode: chatBotGate ? { botId in openInBotMode(botId) } : nil,
+                    onConnect: { item in
+                        Haptics.light()
+                        connectingApp = item
+                    }
                 )
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
@@ -335,7 +342,7 @@ struct ComposerView: View {
                 if runtimeFilesBlocked {
                     Text(RuntimeTextOnly.hint)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 6)
@@ -354,7 +361,7 @@ struct ComposerView: View {
             if let dictationError = dictation.errorMessage {
                 Text(plainErrorText(message: dictationError))
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 6)
@@ -470,6 +477,14 @@ struct ComposerView: View {
         }
         .sheet(isPresented: $isModelPickerPresented) {
             ModelPickerSheet(modelStore: modelStore)
+        }
+        // Connect from @: the draft and its "@query" stay in the editor, so the
+        // picker is back, with the new state, when this closes.
+        .sheet(item: $connectingApp, onDismiss: {
+            Task { await MentionPickerSource.shared.reloadConnectors() }
+            _ = ComposerEditorView.active?.becomeFirstResponder()
+        }) { app in
+            ConnectorsListView(initialConnectorId: app.key)
         }
         .task(id: "\(sessionId ?? "")|\(isStreaming)|\(subscriptionPhase)") {
             if subscriptionPhase == .active {
@@ -794,7 +809,7 @@ struct ComposerView: View {
         Button(action: openPlusSheet) {
             Image(systemName: "plus")
                 .font(.system(size: size > 40 ? 20 : 17, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 // The plus turns into an x while its sheet is open (the
                 // sheet zooms out of this same button).
                 .rotationEffect(.degrees(isPlusSheetPresented ? 45 : 0))
@@ -849,6 +864,8 @@ struct ComposerView: View {
             if deck != .none, !isTerminal {
                 toolsButton
             }
+            // Guidance lives in the + sheet; the tag shows only when it isn't Full.
+            if guidanceHost != nil, !isTerminal { GuidanceTag() }
             // Play lives in the + sheet now; the button stays mounted, hidden.
             gamesButton
                 .opacity(0)
@@ -868,7 +885,7 @@ struct ComposerView: View {
         Button { setDeckCollapsed(!deckCollapsed) } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -946,7 +963,7 @@ struct ComposerView: View {
         Button(action: toggleDictation) {
             Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(dictation.isRecording ? Color("AccentPrimary") : Color("TextSecondary"))
+                .foregroundColor(dictation.isRecording ? Color("AccentPrimary") : Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
@@ -989,7 +1006,7 @@ struct ComposerView: View {
             HStack(spacing: 8) {
                 Image(systemName: usageStore.isAtLimit ? "exclamationmark.triangle" : "circle.lefthalf.filled")
                     .font(.system(size: 13))
-                    .foregroundColor(usageStore.isAtLimit ? Theme.statusWarning : Color("TextSecondary"))
+                    .foregroundColor(usageStore.isAtLimit ? Theme.statusWarning : Color.lookSecondary)
                 Text(limitText)
                     .font(.system(size: 13))
                     .foregroundColor(Color("TextPrimary"))
@@ -1012,7 +1029,7 @@ struct ComposerView: View {
                     Button(action: { usageStore.dismissBannerForToday() }) {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
@@ -1162,7 +1179,7 @@ struct ComposerView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(6)
             .frame(width: 56, height: 56)
 
@@ -1347,7 +1364,7 @@ struct ComposerTextView: UIViewRepresentable {
 
         let placeholderLabel = context.coordinator.placeholderLabel
         placeholderLabel.font = uiFont
-        placeholderLabel.textColor = terminal ? UIColor(TerminalTheme.dim) : UIColor(named: "TextTertiary")
+        placeholderLabel.textColor = terminal ? UIColor(TerminalTheme.dim) : UIColor.lookTertiary
         placeholderLabel.numberOfLines = 0
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         textView.addSubview(placeholderLabel)
@@ -1376,7 +1393,7 @@ struct ComposerTextView: UIViewRepresentable {
         placeholderStyle.lineBreakMode = truncates ? .byTruncatingTail : .byWordWrapping
         context.coordinator.placeholderLabel.attributedText = NSAttributedString(string: placeholder, attributes: [
             .font: uiFont,
-            .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor(named: "TextTertiary") ?? .placeholderText),
+            .foregroundColor: terminal ? UIColor(TerminalTheme.dim) : (UIColor.lookTertiary),
             .paragraphStyle: placeholderStyle,
         ])
         textView.textContainer.maximumNumberOfLines = truncates ? 1 : 0
@@ -1845,7 +1862,7 @@ final class ComposerTokenAttachment: NSTextAttachment {
             UIColor(named: name, in: nil, compatibleWith: traits) ?? fallback
         }
         let textColor = color("TextPrimary", .label)
-        let secondary = color("TextSecondary", .secondaryLabel)
+        let secondary = UIColor.lookSecondary.resolvedColor(with: traits)
         let fill = color("FillNeutral", .secondarySystemFill)
         let border = color("BorderSubtle", .separator)
 
@@ -2126,6 +2143,8 @@ struct MentionPickerItem: Identifiable {
     /// Artifact kind (icon asset) when this is an artifact.
     var artifactKind: String? = nil
     var connectorURL: String? = nil
+    /// An app that can be connected and isn't yet: its row gets a Connect button.
+    var needsConnect = false
     var id: String { "\(tab.rawValue)|\(key)" }
 
     var symbol: String {
@@ -2161,12 +2180,22 @@ final class MentionPickerSource: ObservableObject {
             async let skillRows = try? CapabilitiesClient.shared.scanSkills()
             async let pluginRows = try? CapabilitiesClient.shared.scanPlugins()
             let (c, s, p) = await (connectorRows, skillRows, pluginRows)
-            if let c { connectors = c.sorted { ($0.isConnected ? 0 : 1, $0.name) < ($1.isConnected ? 0 : 1, $1.name) } }
+            if let c { setConnectors(c) }
             if let s { installedSkills = s.filter(\.enabled) }
             if let p { plugins = p.filter(\.enabled) }
             fetchedAt = Date()
             inflight = false
         }
+    }
+
+    /// Reads the apps again now (a connect sheet just closed). A failed read keeps the rows.
+    func reloadConnectors() async {
+        if let rows = try? await ConnectorsClient().listConnectors() { setConnectors(rows) }
+    }
+
+    /// Connected apps first, then by name.
+    private func setConnectors(_ rows: [Connector]) {
+        connectors = rows.sorted { ($0.isConnected ? 0 : 1, $0.name) < ($1.isConnected ? 0 : 1, $1.name) }
     }
 
     func items(_ tab: MentionPickerTab) -> [MentionPickerItem] {
@@ -2176,9 +2205,10 @@ final class MentionPickerSource: ObservableObject {
             return connectors.map {
                 MentionPickerItem(
                     tab: .connectors, key: $0.id, title: $0.name,
-                    subtitle: $0.isConnected ? "Connected" : ($0.description ?? ""),
+                    subtitle: $0.isConnected ? "Connected" : $0.connectable ? "Not connected" : ($0.description ?? ""),
                     payload: .mention(ComposerMention(kind: .connector, id: $0.id, name: $0.name)),
-                    connectorURL: $0.baseURL)
+                    connectorURL: $0.baseURL,
+                    needsConnect: !$0.isConnected && $0.connectable)
             }
         case .skills:
             var seen = Set<String>()
@@ -2257,14 +2287,14 @@ struct MentionPickerRow: View {
                     Image(asset).resizable().scaledToFit().frame(width: 22, height: 22)
                 } else {
                     Image(systemName: item.symbol).font(.system(size: 15))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                 if !item.subtitle.isEmpty {
-                    Text(item.subtitle).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text(item.subtitle).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -2286,10 +2316,10 @@ private struct MentionEmptyArt: View {
         VStack(spacing: 10) {
             Image("ph-magnifying-glass").renderingMode(.template).resizable().scaledToFit()
                 .frame(width: 34, height: 34)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .rotationEffect(.degrees(swing ? 14 : -14), anchor: .bottomTrailing)
                 .offset(x: swing ? 5 : -5)
-            Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            Text(message).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
@@ -2308,6 +2338,8 @@ struct AtMentionPicker: View {
     /// Set in plain chat (web `botGate`): bots other than the main bot are
     /// dimmed, a tap opens them in Bot mode, and a notice says why.
     var onOpenInBotMode: ((String?) -> Void)? = nil
+    /// Opens the connect flow for an app that isn't connected (nil = no button).
+    var onConnect: ((MentionPickerItem) -> Void)? = nil
 
     @ObservedObject private var source = MentionPickerSource.shared
     @ObservedObject private var skills = ServerSkillsStore.shared
@@ -2316,7 +2348,8 @@ struct AtMentionPicker: View {
     @ObservedObject private var runtimes = RuntimeRegistryStore.shared
     @State private var tab: MentionPickerTab
 
-    init(query: String, onPick: @escaping (MentionPickerItem) -> Void, onOpenInBotMode: ((String?) -> Void)? = nil, initialTab: MentionPickerTab = .all) {
+    init(query: String, onPick: @escaping (MentionPickerItem) -> Void, onOpenInBotMode: ((String?) -> Void)? = nil, onConnect: ((MentionPickerItem) -> Void)? = nil, initialTab: MentionPickerTab = .all) {
+        self.onConnect = onConnect
         self.query = query
         self.onPick = onPick
         self.onOpenInBotMode = onOpenInBotMode
@@ -2360,7 +2393,7 @@ struct AtMentionPicker: View {
                 HStack(spacing: 8) {
                     Text("Chats run as your main bot. Other bots answer in Bot mode.")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { onOpenInBotMode(nil) } label: {
@@ -2385,16 +2418,35 @@ struct AtMentionPicker: View {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { item in
                             let gated = isGated(item)
-                            Button {
-                                if gated, case .mention(let mention) = item.payload {
-                                    onOpenInBotMode?(mention.id)
-                                } else {
-                                    onPick(item)
+                            HStack(spacing: 0) {
+                                Button {
+                                    if gated, case .mention(let mention) = item.payload {
+                                        onOpenInBotMode?(mention.id)
+                                    } else {
+                                        onPick(item)
+                                    }
+                                } label: { MentionPickerRow(item: item).opacity(gated ? 0.55 : 1) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(item.title), \(item.tab.rawValue.dropLast())")
+                                    .accessibilityValue(item.tab == .connectors ? item.subtitle : "")
+                                    .accessibilityHint(gated ? "Opens in Bot mode" : "")
+                                // Its own button: the row still mentions the app.
+                                if item.needsConnect, let onConnect {
+                                    Button { onConnect(item) } label: {
+                                        Text("Connect")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(Color("TextPrimary"))
+                                            .padding(.horizontal, 12).padding(.vertical, 6)
+                                            .background(Color("FillNeutral"), in: Capsule())
+                                            .overlay(Capsule().stroke(Color("BorderSubtle")))
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.trailing, 12)
+                                    .accessibilityLabel("Connect \(item.title)")
                                 }
-                            } label: { MentionPickerRow(item: item).opacity(gated ? 0.55 : 1) }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("\(item.title), \(item.tab.rawValue.dropLast())")
-                                .accessibilityHint(gated ? "Opens in Bot mode" : "")
+                            }
                         }
                     }
                 }

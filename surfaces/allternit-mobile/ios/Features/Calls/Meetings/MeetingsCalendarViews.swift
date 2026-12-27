@@ -34,7 +34,7 @@ struct MeetingsCalendarConnectCard: View {
                                 ? "Gizzi joins your Meet, Zoom and Teams calls by itself."
                                 : "Gizzi joins your Meet, Zoom and Teams calls by itself. You pick which calls next.")
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -87,7 +87,7 @@ struct MeetingsAutoJoinPicker: View {
                 Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.statusSuccess)
                 Text("Calendar connected")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Text("Which calls should Gizzi join?")
                 .font(.system(size: 16, weight: .semibold))
@@ -173,7 +173,7 @@ struct MeetingsCalendarLinkSheet: View {
     private func help(title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            Text(text).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+            Text(text).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -1527,12 +1527,34 @@ async fn control(
     Path(call_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    let user = crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?;
+    let user_id = match super::runtime_pairing::device_token_from_headers(&headers) {
+        Some(token) => runtime_may_hang_up(&state.db, token, &call_id, &body).await?,
+        None => crate::auth::resolve_user_scoped(&state.db, &headers, "compute").await?.id,
+    };
     let Some(config) = LiveKitConfig::from_env() else {
         return Ok(livekit_not_configured());
     };
     let livekit = LiveKitHttpAdmin::new(config);
-    control_inner(&state, &user.id, &call_id, body, &livekit).await
+    control_inner(&state, &user_id, &call_id, body, &livekit).await
+}
+
+/// A runtime's own token may end a call of that runtime (an automation that was stopped) and do
+/// nothing else here: no listening, no takeover, no transfer. Returns the owner.
+async fn runtime_may_hang_up(db: &sqlx::PgPool, token: &str, call_id: &str, body: &Value) -> Result<String, ApiError> {
+    let device = super::runtime_pairing::runtime_device_for_token(db, token, None).await?;
+    if body["action"] != "hangup" {
+        return Err(ApiError::Forbidden("this computer may only end a call".to_string()));
+    }
+    let own: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM voice_calls WHERE call_id = $1 AND user_id = $2 AND runtime_id = $3)")
+        .bind(call_id)
+        .bind(&device.user_id)
+        .bind(&device.id)
+        .fetch_one(db)
+        .await?;
+    if !own {
+        return Err(ApiError::NotFound("call not found".to_string()));
+    }
+    Ok(device.user_id)
 }
 
 async fn control_inner(
@@ -2620,6 +2642,33 @@ mod tests {
         .execute(&state.db)
         .await
         .unwrap();
+    }
+
+    /// A stopped automation ends the call it placed; the same token can do nothing else here.
+    #[tokio::test]
+    async fn a_runtime_may_only_hang_up_its_own_calls() {
+        let state = voice_test_state().await;
+        seed_call(&state).await;
+        let token = |id: &str| format!("{}{id}", super::super::runtime_pairing::DEVICE_TOKEN_PREFIX);
+        for (id, user) in [("rt-1", "user-1"), ("rt-2", "user-1"), ("rt-3", "user-2")] {
+            sqlx::query("INSERT INTO runtime_devices (id, user_id, name, credential_hash, credential_expires_at) VALUES ($1, $2, 'Mac', $3, now() + interval '1 day')")
+                .bind(id)
+                .bind(user)
+                .bind(super::super::runtime_pairing::sha256_hex(token(id).as_bytes()))
+                .execute(&state.db)
+                .await
+                .unwrap();
+        }
+        let hangup = json!({ "action": "hangup" });
+        assert_eq!(runtime_may_hang_up(&state.db, &token("rt-1"), "call-1", &hangup).await.unwrap(), "user-1");
+        for other in ["rt-2", "rt-3"] {
+            let answer = runtime_may_hang_up(&state.db, &token(other), "call-1", &hangup).await;
+            assert!(matches!(answer, Err(ApiError::NotFound(_))), "{other}");
+        }
+        for action in ["listen", "takeover", "transfer", "dtmf", "say"] {
+            let answer = runtime_may_hang_up(&state.db, &token("rt-1"), "call-1", &json!({ "action": action })).await;
+            assert!(matches!(answer, Err(ApiError::Forbidden(_))), "{action}");
+        }
     }
 
     async fn body_json(response: Response) -> Value {

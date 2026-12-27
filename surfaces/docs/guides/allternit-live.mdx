@@ -44,6 +44,16 @@ When an agent needs a decision, the Island shows an item such as "Mail needs you
 - Send, delete and pay always go through approval. A grant works once and is tied to that exact action.
 - After you approve a send, delete or pay, a countdown pause of 5 seconds runs before it happens. Choose not yet during the pause and it does not run. The pause never approves anything by itself.
 
+### When an app needs you
+
+Sometimes a step is yours, such as a sign-in or a code. The card says which app, for example "Safari needs you".
+
+- On the Mac doing the work, press **Bring Safari here**. Only that app comes to your screen. Do the step, then press **Click when done**. It goes back, and you return to what you were doing.
+- On a phone or another computer, you see a picture of that app. Tap and type into it, then press **Click when done**.
+- **Stop** ends the run.
+
+Windows and Linux differ, and password asks work as before. This needs the version of Allternit that ships it. See [Human hand-off](/tools/computer-toolset#human-hand-off).
+
 ## Stop
 
 There are three ways to stop, and each stops every agent within a second:
@@ -58,7 +68,7 @@ Results arrive as cards: **Held** (drafted or reserved and kept), **Done**, **Wa
 
 ## Phones
 
-- **iPhone** is a remote and handoff device. The Live Activity shows the run state, the agent count and Needs you, with Send and Edit buttons that act on the oldest ask. The voice call steers a running run with a spoken turn, and result cards appear in the call. The iPhone app does not tap or type inside other apps.
+- **iPhone** is a remote and handoff device. The Live Activity shows the run state, the agent count and Needs you, with Send and Edit buttons that act on the oldest ask. The voice call steers a running run with a spoken turn, and result cards appear in the call. When an app on your Mac needs you, the Live Activity shows it by name ("Safari needs you"), and the run screen shows that app's picture to tap and type into. The iPhone app does not tap or type inside other apps on the iPhone.
 - **Android** does the same, and also has Live on this phone. That needs the Allternit helper (`com.allternit.app.helper`) and is sideload only, not on Google Play. It shows the control level and a Stop button.
 - **Phone layout and the m.allternit.com app** have a Live remote with Approve, Edit, Not yet, Stop and Watch live. It needs a paired or cloud computer, never the browser's own host.
 

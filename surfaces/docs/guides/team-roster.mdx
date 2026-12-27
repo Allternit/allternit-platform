@@ -23,6 +23,18 @@ The list refreshes every 30 seconds. Sessions that have not reported for 24 hour
 
 Choose **Message** on a row, write the message (up to 64 KiB) and send. The reply under the box says what happened in one sentence, for example "pushed into the running Claude Code turn" or "queued, lands at its next tool call". Messages from the roster arrive at the other side as coming from a teammate, are fenced as inbound text, and count toward the usual loop limit (12 per 10 minutes per pair).
 
+## When their computer is off
+
+A message to a computer that is off is **kept** and delivered when that computer comes back, oldest first. You see **Kept until their computer is back**, and you can **Cancel** it until delivery starts.
+
+- It is kept for 7 days, then expires.
+- The session may have been restarted by then. The message goes to the same session if it is still there, otherwise to the same address with the note "sent to an earlier session in this folder".
+- Permission is checked again at delivery. If you no longer share an organization, or the computer was removed, the message is refused and you are told.
+- Waiting messages are capped: 50 from you to one address, 200 (or 5 MB) from you in total, and 500 (or 10 MB) for one computer. Past a cap the send fails and says so. Nothing older is dropped.
+- A computer that is on but whose session has ended gets no new message: the send fails and says so.
+
+Kept messages are stored encrypted in Allternit's cloud. This is not end-to-end encryption. The message text is erased once it is delivered, refused, cancelled or expired; the receipt stays for 7 days. If the server has no encryption key set up, it does not keep messages and the send fails.
+
 ## States you may see
 
 | What you see | Why |
@@ -36,12 +48,15 @@ Choose **Message** on a row, write the message (up to 64 KiB) and send. The repl
 gizzi team list                              # people → computers → sessions and bots
 gizzi team list --json                       # raw JSON
 gizzi team send eoj/allternit-claude "Can you review PR 12?"
+gizzi team sent --state queued               # what is still waiting
+gizzi team cancel msg_123
 ```
 
-`send` prints the delivery state, tier and the same one-sentence note.
+`send` prints the delivery state, tier and the same one-sentence note, plus the message id and expiry when it was kept.
 
 ## For developers
 
 - `GET /api/v1/team/roster` returns `{org, people: [{userId, display, me, unread, held, machines: [{runtimeId, name, online, sessions, bots, unread, held}]}]}`, scoped to the caller's Clerk organization. With no organization it returns the caller's own computers.
-- `POST /api/v1/team/send {to, message, replyTo?}` resolves `person/session` to the owner's runtime, relays it signed to the runtime's `POST /bot-routing/message` with `from_kind: "team"` (trust: Team), and returns `{hopId, state, tier, note}`.
+- `POST /api/v1/team/send {to, message, replyTo?, idempotencyKey?}` resolves `person/session` to the owner's runtime and relays it signed to that runtime. It returns `{hopId, state, tier, note}`, plus `kept`, `messageId`, `expiresAt`, `stage` and `code` where they apply. `hopId` is null while the cloud holds the message.
+- `GET /api/v1/team/messages?state=` lists what you sent, without the text. `DELETE /api/v1/team/messages/:id` cancels one; it answers 409 once delivery has started.
 - Runtimes report sessions in the presence heartbeat (`sessions: LiveSession[]`). The cloud stores them in `team_sessions` and the members it has seen in `team_members_seen` (migration 096).

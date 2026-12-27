@@ -420,7 +420,7 @@ export function customSubprocessSpecs(file = customCliFile()): SubprocessSpec[] 
       ...tool,
       adapter: "text",
       custom: true,
-      models: [{ id: "default", name: `${tool.name} default`, context: 128000, output: 16384 }],
+      models: [{ id: "default", name: `${tool.name} default`, context: 128000, contextAssumed: true, output: 16384 }],
       // A version command, when given, must print something; else presence is enough.
       probe: versionArgs.length > 0 ? { args: versionArgs, expect: "\\S" } : undefined,
     })

@@ -8,6 +8,10 @@
 //!   record are refused (set them in the app, never in the ledger).
 //! - A bot workspace file or a file in an installed skill is written where
 //!   the bot or skill reads it.
+//! - An edit that would loosen a bot's envelope or spend limit needs the
+//!   person's own session (`autonomy::by_person`); [`edit`] never has one, so
+//!   a change synced in from a copy can't loosen them. A new bot file that no
+//!   person saved makes a bot that starts limited (`new_bot_limits`).
 //! - `README.md` and `connected-apps.json` are written by Allternit and
 //!   can't be edited.
 //!
@@ -15,7 +19,7 @@
 //! supported yet; edits only.
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
+use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 
 use crate::ledger::{Kind, KINDS, LEFT_OUT};
@@ -151,7 +155,7 @@ fn insert_error(e: rusqlite::Error) -> ServiceError {
 
 /// A new record file creates the thing. Scheduled kinds start paused.
 /// Returns (summary, the file's path in the ledger from now on).
-fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, content: &str) -> Result<(String, String)> {
+fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, content: &str, by_person: bool) -> Result<(String, String)> {
     let mut row: Value = serde_json::from_str(content).map_err(|e| say(format!("That isn't valid JSON: {e}.")))?;
     if let Some(key) = typed_credential(&row) {
         return Err(say(format!("Keep keys and passwords out of the ledger ({key}). Set them in Allternit after creating it.")));
@@ -184,7 +188,7 @@ fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, conten
     if kind.table == "agents" {
         row.insert("is_bot".into(), Value::from(i64::from(kind.dir == "bots")));
     }
-    crate::ledger_restore::insert_new(conn, owner, kind.table, &row).map_err(insert_error)?;
+    crate::ledger_restore::insert_new(conn, owner, kind.table, &row, by_person).map_err(insert_error)?;
     let name = ["name", "title"].iter().find_map(|k| row.get(*k).and_then(|v| v.as_str())).unwrap_or("untitled").to_string();
     let stem = crate::ledger::file_name(&name, &id);
     let new_path = match kind.dir {
@@ -197,7 +201,7 @@ fn create_record(conn: &Connection, owner: &str, kind: &Kind, path: &str, conten
     Ok((format!("Created {name}{}.", if paused { " (paused; set it running when you're ready)" } else { "" }), new_path))
 }
 
-fn edit_record(conn: &Connection, owner: &str, repo: &LedgerRepo, kind: &Kind, path: &str, content: &str) -> Result<String> {
+fn edit_record(conn: &Connection, owner: &str, repo: &LedgerRepo, kind: &Kind, path: &str, content: &str, by_person: bool) -> Result<String> {
     let current = repo.read(path, None).map_err(|e| say(e.to_string()))?.ok_or_else(|| say("That file isn't in your ledger."))?;
     let current: Value = serde_json::from_slice(&current).map_err(|_| say("The saved file isn't readable; save the ledger again first."))?;
     let mut edited: Value = serde_json::from_str(content).map_err(|e| say(format!("That isn't valid JSON: {e}.")))?;
@@ -211,9 +215,27 @@ fn edit_record(conn: &Connection, owner: &str, repo: &LedgerRepo, kind: &Kind, p
     if let Some(key) = typed_credential(&edited) {
         return Err(say(format!("Keep keys and passwords out of the ledger ({key}). Set them in Allternit's settings for this {}.", kind.dir.trim_end_matches('s'))));
     }
-    let stored = stored_row(conn, kind, owner, &id)?.ok_or_else(|| say("That isn't in this account any more."))?;
+    // One transaction, so the row that is compared is the row that changes.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let stored = stored_row(&tx, kind, owner, &id)?.ok_or_else(|| say("That isn't in this account any more."))?;
     keep_left_out(&mut edited, Some(&Value::Object(stored.clone())));
-    let Value::Object(edited) = edited else { unreachable!() };
+    let Value::Object(mut edited) = edited else { unreachable!() };
+    if kind.table == "agents" {
+        // A config sent as JSON text is stored as the object it holds, so what is compared
+        // below is what the limits are read from (text could name one key twice).
+        if let Some(config) = edited.get_mut("config") {
+            if let Some(parsed) = config.as_str().map(|s| serde_json::from_str(s).unwrap_or(Value::Null)) {
+                *config = parsed;
+            }
+        }
+    }
+    if kind.table == "agents" && !by_person {
+        if let Some(config) = edited.get("config") {
+            if crate::autonomy::config_loosens(stored.get("config").unwrap_or(&Value::Null), config) {
+                return Err(ServiceError::PersonRequired);
+            }
+        }
+    }
 
     let mut sets = Vec::new();
     let mut params: Vec<SqlValue> = Vec::new();
@@ -236,7 +258,8 @@ fn edit_record(conn: &Connection, owner: &str, repo: &LedgerRepo, kind: &Kind, p
     }
     params.push(SqlValue::Text(id));
     params.push(SqlValue::Text(owner.into()));
-    conn.execute(&format!("UPDATE {} SET {} WHERE {} = ? AND user_id = ?", kind.table, sets.join(", "), kind.id), params_from_iter(params))?;
+    tx.execute(&format!("UPDATE {} SET {} WHERE {} = ? AND user_id = ?", kind.table, sets.join(", "), kind.id), params_from_iter(params))?;
+    tx.commit()?;
     Ok(format!("Changed {}.", changed.join(", ")))
 }
 
@@ -267,6 +290,26 @@ pub fn edit(
     skills_root: Option<&Path>,
     bot_workspace: impl Fn(&str) -> PathBuf,
 ) -> Result<String> {
+    edit_as(conn, owner, repo, path, content, skills_root, bot_workspace, false)
+}
+
+/// Could an edit of `path` touch a bot's limits? Only then is `by_person` worth looking up.
+pub fn edits_a_bot(path: &str) -> bool {
+    kind_for(path).is_some_and(|k| k.table == "agents")
+}
+
+/// [`edit`], saying whether a signed-in person made it.
+#[allow(clippy::too_many_arguments)]
+pub fn edit_as(
+    conn: &Connection,
+    owner: &str,
+    repo: &LedgerRepo,
+    path: &str,
+    content: &str,
+    skills_root: Option<&Path>,
+    bot_workspace: impl Fn(&str) -> PathBuf,
+    by_person: bool,
+) -> Result<String> {
     if !crate::ledger_repo::valid_path(path) {
         return Err(say("That isn't a ledger path."));
     }
@@ -282,9 +325,9 @@ pub fn edit(
     if let Some(kind) = kind_for(path) {
         let exists = repo.read(path, None).map_err(|e| say(e.to_string()))?.is_some();
         return if exists {
-            edit_record(conn, owner, repo, kind, path, content)
+            edit_record(conn, owner, repo, kind, path, content, by_person)
         } else {
-            create_record(conn, owner, kind, path, content).map(|(summary, _)| summary)
+            create_record(conn, owner, kind, path, content, by_person).map(|(summary, _)| summary)
         };
     }
     let parts: Vec<&str> = path.splitn(4, '/').collect();
@@ -437,6 +480,36 @@ mod tests {
         edit(&conn, "u1", &repo, "routines/daily-rt1.json", &rt.to_string(), None, ws).unwrap();
         assert_eq!(conn.query_row("SELECT status FROM routines WHERE id='rt_1'", [], |r| r.get::<_, String>(0)).unwrap(), "active");
         assert_eq!(edit(&conn, "u1", &repo, "routines/daily-rt1.json", &rt.to_string(), None, ws).unwrap(), "No changes.");
+    }
+
+    #[test]
+    fn only_a_person_loosens_a_bots_limits_through_its_file() {
+        let (conn, tmp, repo) = setup();
+        let ws = |id: &str| tmp.path().join("ws").join(id);
+        let path = "bots/matt-ag1/bot.json";
+        let save = |config: Value, by_person: bool| {
+            let mut bot = file(&repo, path);
+            bot["config"] = config;
+            edit_as(&conn, "u1", &repo, path, &bot.to_string(), None, ws, by_person)
+        };
+        let stored = || -> Value {
+            serde_json::from_str(&conn.query_row("SELECT config FROM agents WHERE id='ag_1'", [], |r| r.get::<_, String>(0)).unwrap()).unwrap()
+        };
+        let limited = serde_json::json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } });
+        save(limited.clone(), false).unwrap();
+        let looser = serde_json::json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 50 } });
+        let twice = r#"{"envelope":"act_within_scope","envelope":"draft","spendLimit":{"monthlyUsd":20}}"#;
+        save(twice.into(), false).unwrap();
+        assert_eq!(stored(), limited);
+        let raw: String = conn.query_row("SELECT config FROM agents WHERE id='ag_1'", [], |r| r.get(0)).unwrap();
+        assert!(!raw.contains("act_within_scope"), "the text itself is not stored: {raw}");
+        for config in [looser.clone(), Value::String(looser.to_string()), Value::Null, serde_json::json!({})] {
+            assert!(matches!(save(config.clone(), false), Err(ServiceError::PersonRequired)), "{config}");
+            assert_eq!(stored(), limited, "a refused edit writes nothing");
+        }
+        save(serde_json::json!({ "envelope": "read_only", "spendLimit": { "monthlyUsd": 20 } }), false).unwrap();
+        save(looser.clone(), true).unwrap();
+        assert_eq!(stored(), looser);
     }
 
     #[test]

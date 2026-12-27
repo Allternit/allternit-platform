@@ -9,6 +9,14 @@ these up front, and you approve them the first time it uses one.
 
 Pages that don't need any of this keep working as plain pages.
 
+## Opening your private app
+
+Sign in with the account that owns the app and open it from **Apps**.
+On a phone, the app can open in a separate view with a one-time sign-in link.
+If the page says the app is missing, close that view and open it again from
+the owner's Apps list. The temporary link expires after use. A copied address
+does not give someone else access. Keep the app private when reconnecting.
+
 ## What a page can do
 
 | Capability | What it means |
@@ -75,7 +83,7 @@ Choose **App** in the mode list (the composer's Agent mode menu, or **+ New** on
 
 The Make an app page opens with a hero. The A:// icon assembles into an app window, and a prompt field types sample ideas in a loop (Flashcards, Budget, Quiz, Customer FAQ) beside a **Build** button. **Build** shows a shimmering preview, then the app, and starts App mode with your prompt. With Reduce Motion on, the hero shows its final frame.
 
-Under the hero, **Start from a template** has the tabs All, Everyday, Learning, Business and Fun. Each card has a name, a one-line description, a small live preview and **Uses Gizzi** when the app calls the model while it runs. Tap a card to fill the starter prompt, then change it and build. A template that saves data says **resets on reload** while app storage is off for your account. There are 12 templates:
+Under the hero, **Start from a template** has the tabs All, Everyday, Learning, Business and Fun. Each card has a name, a one-line description, a small live preview and **Uses Gizzi** when the app calls the model while it runs. Tap a card to fill the starter prompt, then change it and build. A template that saves data says **resets on reload** while app storage is off for your account. There are 16 templates:
 
 | Template | Group | Uses Gizzi | Saves data |
 | --- | --- | --- | --- |
@@ -89,6 +97,10 @@ Under the hero, **Start from a template** has the tabs All, Everyday, Learning, 
 | Data explorer | Business | Yes | The file |
 | Customer FAQ assistant | Business | Yes | The pasted text |
 | Quote builder | Business | No | Yes |
+| Booking page | Business | No | Yes |
+| Café orders | Business | No | Yes |
+| Task board | Business | No | Yes |
+| Map search | Everyday | No | Yes |
 | Story game | Fun | Yes | No |
 | Generative art studio | Fun | No | No |
 
@@ -99,6 +111,12 @@ It is on Desktop, the phone layout, the m.allternit.com app, the iPhone app and 
 **Your apps** in Artifacts shows apps you made or received alongside apps installed from connected servers. Choose **Open** to launch one. Use **Apps** to browse the full shelf. **See all** on desktop and web stays in Artifacts. Use the catalog to discover new connections and **Make an app** to start a new one.
 
 Opening an app shows it inside Allternit: in an app window on Desktop, and in the artifact window on the web, the phone layout and the PWA. It doesn't open a browser tab. The artifact window's Share dialog has **Install app** for a page you own.
+
+In the compact app header, the sliders icon beside Gizzi opens **App settings**. If the app has extra panes, choose Chat, Browser or Computer in the same bar. On smaller screens, use the **Workspace pane** selector and choose **App** to return. The app keeps its own navigation below the bar.
+
+If you see **This app is private, or your Allternit sign-in ended**, choose **Sign in** and use an account with access. Desktop may still show a remembered account after cloud sign-in expires.
+
+If the link won’t open, check the account in the workspace menu. Choose the account that owns the app, finish signing in, then reopen the link. If Desktop keeps returning to your previous account, open the app link in a private browser window and sign in there. This leaves your Desktop session in place. A missing link can also mean the owner removed access or deleted the app.
 
 ## Making a page that uses these
 
@@ -157,3 +175,9 @@ On a release with **Account saves**, turn it on in the bar above the game on eac
 When the copies differ, compare the times. **Load account** replaces this device’s progress and restarts the game. **Use device** replaces the account copy after confirmation. **Stay local** turns sync off. **Previous save**, when available, loads the preceding account copy for review. Choose **Use device** to keep that copy on your account.
 
 If a save pauses, reconnect and choose **Retry**. Check the account and available storage if it still fails. A different tab may have updated the game. Reload only after checking for unsaved progress. A device-only save belongs to this browser and release. Sync before updating or clearing browser data.
+
+## Who can open an app
+
+Use **People** to grant access to specific accounts. A recipient must sign in with the invited identity. After signing in, check Apps and reopen the app. Outside email invitations expire after 30 days unless accepted. Removing an invitation does not remove access through a separate group, organization or public link. Choose **Private** to restrict app opening to the owner. Personal app storage stays separate for each person.
+
+See the [CLI sharing commands](/cli/apps) for adding and removing recipients.

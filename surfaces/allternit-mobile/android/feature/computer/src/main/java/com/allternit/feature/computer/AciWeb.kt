@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.allternit.core.api.ApiConfig
 import com.allternit.core.auth.AllternitAuth
 import com.allternit.feature.artifacts.ArtifactWeb
+import com.allternit.feature.artifacts.rememberWebAppDevice
 import org.json.JSONObject
 
 internal fun openExternal(context: Context, url: String) {
@@ -170,16 +171,19 @@ internal fun AppScreenSection(target: AppScreenTarget, onConnect: (() -> Unit)? 
     }
 }
 
-/** A plain in-app web page (iOS MiniAppRuntimeView's WebView). */
+/** A plain in-app web page (iOS MiniAppRuntimeView's WebView). It can pick files, use the microphone and save files ([rememberWebAppDevice]). */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun AciPlainWebView(url: String, modifier: Modifier = Modifier, reload: Int = 0, onFail: (() -> Unit)? = null) {
+    val device = rememberWebAppDevice(url)
     AndroidView(modifier = modifier, factory = { ctx ->
         WebView(ctx).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
+            device.attach(this)
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, u: String?, favicon: android.graphics.Bitmap?) { device.reset() }
                 // The page itself failed to load (not a sub-resource): the caller shows "Try again".
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                     if (request.isForMainFrame) onFail?.invoke()
@@ -190,5 +194,5 @@ internal fun AciPlainWebView(url: String, modifier: Modifier = Modifier, reload:
         }
     }, update = { view ->
         if (view.tag != reload) { view.tag = reload; view.loadUrl(url) }
-    }, onRelease = { it.destroy() })
+    }, onRelease = { device.reset(); it.destroy() })
 }

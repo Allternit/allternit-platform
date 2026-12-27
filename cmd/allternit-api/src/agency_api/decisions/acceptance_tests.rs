@@ -95,7 +95,7 @@ fn earn_promotion(db: &crate::db::DbHandle) {
 #[test]
 fn decisions_promotion_needs_passing_replay_evidence_and_audits_its_id() {
     let db = db();
-    let b = Bar { min_samples: 3, min_demote_samples: 3, ..Bar::default() };
+    let b = Bar { min_samples: 3, min_demote_samples: 3, max_error_upper: 1.0, ..Bar::default() };
     let conn = db.connect().unwrap();
     earn_promotion(&db);
     // The latest replay set says the head is worse than what is served: held in shadow.
@@ -124,7 +124,7 @@ fn decisions_promotion_needs_passing_replay_evidence_and_audits_its_id() {
 #[test]
 fn decisions_promotion_without_a_replay_set_keeps_the_live_bar_alone() {
     let db = db();
-    let b = Bar { min_samples: 3, min_demote_samples: 3, ..Bar::default() };
+    let b = Bar { min_samples: 3, min_demote_samples: 3, max_error_upper: 1.0, ..Bar::default() };
     let conn = db.connect().unwrap();
     earn_promotion(&db);
     let x = acceptance::explain_with(&conn, "head.lookup", "element", &b).unwrap();

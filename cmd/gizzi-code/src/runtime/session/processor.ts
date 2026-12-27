@@ -18,6 +18,7 @@ import { Question } from "@/runtime/integrations/question"
 import { SessionUsage } from "@/runtime/session/usage"
 import { describeProviderError } from "@/shared/util/provider-error"
 import { SessionTrace } from "@/runtime/session/trace"
+import { PromptSegments } from "@/runtime/session/prompt-segments"
 import { ContextProjector } from "@/runtime/session/context-projector"
 import { consumeRetryHint } from "@/runtime/providers/retry-hint"
 import { SessionContext } from "./context-event"
@@ -45,6 +46,8 @@ export namespace SessionProcessor {
     model: Provider.Model
     abort: AbortSignal
     fallbackModels?: { providerID: string; modelID: string }[]
+    /** The brain was picked for this turn: the gateway's hint of another model is not taken. */
+    pinned?: boolean
     /** O12: the turn's guard. Tool calls and observations feed it; a trip ends the turn after this step. */
     guard?: Guardrails.TurnGuard
     /** Routed answers stay private until the turn boundary validates them. */
@@ -1018,7 +1021,7 @@ export namespace SessionProcessor {
             const retryHint = consumeRetryHint(input.sessionID)
             if (retryHint?.retryable && !retryHintConsumed && !input.abort.aborted) {
               retryHintConsumed = true
-              if (retryHint.next_fallback) {
+              if (retryHint.next_fallback && !input.pinned) {
                 streamInput.model = {
                   ...input.model,
                   id: `${input.model.id}#retry-hint`,
@@ -1085,6 +1088,19 @@ export namespace SessionProcessor {
               SessionTrace.append({ sessionID: input.sessionID, kind: "request.failed",
                 messageID: input.assistantMessage.id, data: { recovery: "emulated_async_tools", reason: repair } })
               continue
+            }
+            const status = error.data?.statusCode ?? e?.statusCode
+            if ((status === 400 || status === 422) && !responseStarted && !input.abort.aborted &&
+                streamInput.onRejected && !MessageV2.ContextOverflowError.isInstance(error)) {
+              const note = await streamInput.onRejected(error.data?.message ?? rawError)
+              if (note) {
+                streamInput.tail = [...(streamInput.tail ?? []), note]
+                input.assistantMessage.tail = PromptSegments.tailText(streamInput.tail)
+                await refreshHistory()
+                SessionTrace.append({ sessionID: input.sessionID, kind: "request.failed",
+                  messageID: input.assistantMessage.id, data: { recovery: "context_edit_restored", reason: error.data?.message ?? rawError } })
+                continue
+              }
             }
             if (MessageV2.ContextOverflowError.isInstance(error)) {
               log.warn("context overflow detected, triggering compaction", {

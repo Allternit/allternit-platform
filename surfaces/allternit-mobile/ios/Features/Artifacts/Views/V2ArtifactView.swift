@@ -37,7 +37,10 @@ import SwiftUI
 /// `ArtifactSharePanel` (Share | Export); comments open `ArtifactCommentsSheet`.
 struct V2ArtifactView: View {
     let artifactId: String
+    var verification: AgentChatEvent.VerifiedResult.Library? = nil
     var initialTitle: String? = nil
+    /// An older version to look at, read only; nil = the latest.
+    var version: Int? = nil
     /// Open the Share panel as soon as the record loads (the library card's Share).
     var startOnShare = false
     /// Called after an archive or delete so the caller can drop the row.
@@ -45,6 +48,8 @@ struct V2ArtifactView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var artifact: ArtifactV2?
+    /// "Open latest" was tapped on an older version.
+    @State private var showsLatest = false
     @State private var error: String?
     @State private var isLoading = true
     @State private var confirmDelete = false
@@ -168,13 +173,36 @@ struct V2ArtifactView: View {
 
     /// Whether this record opens in the web's artifact window.
     private var usesWebWindow: Bool {
-        guard let artifact else { return false }
+        guard let artifact, olderVersion == nil else { return false }
         #if DEBUG
         // The calm viewer launch arguments screenshot the native viewer bar.
         if CalmArtifactLaunch.isActive { return false }
         #endif
+        if verification != nil || (artifact.kind == "image" && artifact.currentVersion > 1 && artifact.canEdit) { return false }
         if artifact.kind == "pdf", !artifact.canEdit, artifact.version.bodyFormat == "application/pdf" { return false }
         return artifact.id.hasPrefix("art_") || SampleWorkspace.isEnabled
+    }
+
+    private var olderVersion: Int? { showsLatest ? nil : version }
+
+    /// The web window shows the latest only, so an older version is drawn here.
+    private func olderBanner(_ number: Int) -> some View {
+        HStack(spacing: 12) {
+            Text("You're looking at version \(number).")
+                .font(.subheadline)
+                .foregroundColor(Color("TextPrimary"))
+            Spacer(minLength: 0)
+            Button("Open latest") {
+                showsLatest = true
+                artifact = nil
+                Task { await load() }
+            }
+            .buttonStyle(QuestionCardButtonStyle(kind: .quiet))
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.vertical, 4)
+        .background(Color("FillNeutral"))
     }
 
     // MARK: - Viewer bar
@@ -291,9 +319,11 @@ struct V2ArtifactView: View {
             shareTab = .export
             showingShare = true
         } label: { Label("Export", systemImage: "square.and.arrow.down") }
-        Button {
-            Task { await archive() }
-        } label: { Label("Archive", systemImage: "archivebox") }
+        if olderVersion == nil {
+            Button {
+                Task { await archive() }
+            } label: { Label("Archive", systemImage: "archivebox") }
+        }
         if artifact.isMine {
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
         }
@@ -384,7 +414,8 @@ struct V2ArtifactView: View {
                 .ignoresSafeArea()
         } else if let artifact {
             VStack(spacing: 0) {
-                if artifact.origin?.legacySource == "sectioned", artifact.origin?.legacyId != nil,
+                if let olderVersion { olderBanner(olderVersion) }
+                if olderVersion == nil, artifact.origin?.legacySource == "sectioned", artifact.origin?.legacyId != nil,
                    ["doc", "sheet", "slides", "pdf"].contains(artifact.kind) {
                     legacyEditorBanner
                 }
@@ -472,7 +503,11 @@ struct V2ArtifactView: View {
             if case .string("video")? = a.version.meta?["media"], let url = ArtifactBodyDecoder.firstURI(body) {
                 ArtifactVideoView(urlString: url, fit: fit, poster: ByteLoading.poster(meta: a.version.meta))
             } else if let url = ArtifactBodyDecoder.firstURI(body) {
-                ArtifactImageView(urlString: url, fit: fit, poster: ByteLoading.poster(meta: a.version.meta))
+                if a.canEdit && a.currentVersion > 1 && a.version.version == a.currentVersion {
+                    RevisionImage(artifact: a, url: url, fit: fit).id("\(a.id)-\(a.currentVersion)")
+                } else {
+                    ArtifactImageView(urlString: url, fit: fit, poster: ByteLoading.poster(meta: a.version.meta))
+                }
             } else {
                 unreadable("image")
             }
@@ -594,8 +629,23 @@ struct V2ArtifactView: View {
 
     private func load() async {
         isLoading = artifact == nil
+        defer { isLoading = false }
         do {
-            artifact = try await ArtifactsV2Client.shared.get(id: artifactId)
+            let record = try await ArtifactsV2Client.shared.get(id: artifactId)
+            if let verification, record.id != verification.id || record.myAccess != "owner" ||
+                record.origin?.sessionId != verification.sessionId || record.currentVersion != verification.version ||
+                record.version.version != verification.version {
+                artifact = nil
+                error = "The verified version has changed or is unavailable in this account."
+                return
+            }
+            let latest = record
+            if let olderVersion, olderVersion != latest.currentVersion {
+                artifact = latest.showing(try await ArtifactsV2Client.shared.version(id: artifactId, number: olderVersion))
+            } else {
+                showsLatest = true
+                artifact = latest
+            }
             error = nil
             needsSignIn = false
         } catch is CancellationError {
@@ -604,7 +654,6 @@ struct V2ArtifactView: View {
             needsSignIn = (error as? APIError)?.httpStatus == 401
             self.error = error.localizedDescription
         }
-        isLoading = false
     }
 
     private func archive() async {
@@ -695,7 +744,7 @@ private struct SlidesListView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("\(index + 1) / \(slides.count)")
                             .font(.caption2.monospacedDigit())
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         if let title = slide.title, !title.isEmpty {
                             Text(title).font(.title3.weight(.semibold)).foregroundColor(Color("TextPrimary"))
                         }
@@ -951,3 +1000,70 @@ enum CalmArtifactLaunch {
     }
 }
 #endif
+
+
+private struct RevisionImage: View {
+    let artifact: ArtifactV2
+    let url: String
+    let fit: ArtifactFit
+    @State private var selection: Int?
+    @State private var pair: (UIImage, UIImage)?
+    @State private var failed = false
+    @State private var position = 0.5
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack {
+            if let selection {
+                if let pair {
+                    GeometryReader { area in
+                        ZStack(alignment: .leading) {
+                            picture(pair.1, area.size)
+                            picture(pair.0, area.size)
+                                .mask(alignment: .leading) { Rectangle().frame(width: area.size.width * position) }
+                            Rectangle().fill(.primary).frame(width: 2).offset(x: area.size.width * position)
+                        }.clipped()
+                    }
+                    HStack {
+                        Text("v\(selection)")
+                        Slider(value: $position).accessibilityLabel("Image comparison")
+                        Text("v\(artifact.currentVersion)")
+                    }.padding(.horizontal)
+                } else if failed {
+                    Text("Couldn’t load both images.")
+                    Button("Retry") { attempt += 1 }
+                } else { ProgressView("Loading images") }
+                Button("Show latest") { self.selection = nil }
+            } else {
+                ArtifactImageView(urlString: url, fit: fit, poster: ByteLoading.poster(meta: artifact.version.meta))
+                Menu("Compare with latest") {
+                    ForEach((1..<artifact.currentVersion).reversed(), id: \.self) { version in
+                        Button("Version \(version)") { selection = version }
+                    }
+                }
+            }
+        }
+        .task(id: "\(selection ?? 0)-\(attempt)") {
+            pair = nil
+            failed = false
+            position = 0.5
+            guard let selection else { return }
+            do {
+                let prior = try await ArtifactsV2Client.shared.imageRevision(id: artifact.id, version: selection)
+                guard prior.version == selection, prior.metaString("media") != "video",
+                      let before = ArtifactBodyDecoder.firstURI(prior.body) else { throw URLError(.cannotDecodeContentData) }
+                let oldData = try await ArtifactMediaLoader.data(for: before)
+                try Task.checkCancellation()
+                let newData = try await ArtifactMediaLoader.data(for: url)
+                try Task.checkCancellation()
+                guard let old = UIImage(data: oldData), let new = UIImage(data: newData) else { throw URLError(.cannotDecodeContentData) }
+                pair = (old, new)
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    private func picture(_ image: UIImage, _ size: CGSize) -> some View {
+        Image(uiImage: image).resizable().scaledToFit()
+            .frame(width: size.width, height: size.height).background(Color("BgPrimary"))
+    }
+}

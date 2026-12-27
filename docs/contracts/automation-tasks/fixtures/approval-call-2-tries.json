@@ -1,0 +1,52 @@
+{
+  "approval": {
+    "id": "apv_call000001",
+    "runId": "run_calls00001",
+    "automationId": "atm_chaseinv01",
+    "automationName": "Chase unpaid invoices",
+    "definitionVersion": 3,
+    "runtimeId": "rt_studio01",
+    "stepId": "say_call",
+    "state": "pending",
+    "test": false,
+    "title": "Call Sam Ortiz?",
+    "items": [
+      {
+        "effectId": "eff_call000001",
+        "stepId": "call",
+        "kind": "call",
+        "display": {
+          "fromLabel": "Scout, from your Allternit number +1 612 555 0100",
+          "recipients": [
+            {
+              "name": "Sam Ortiz",
+              "address": "+16125550142"
+            }
+          ]
+        },
+        "action": {
+          "type": "call",
+          "botId": "bot_scout01",
+          "numberId": "num_studio01",
+          "to": "+16125550142",
+          "purpose": "Ask when the open invoice will be paid.",
+          "maxMinutes": 5,
+          "tries": 2
+        },
+        "actionHash": "sha256:038ae28c9e4c948cb3307b46b9fbba4638fdcbd292dc73677b96548c1458f096"
+      }
+    ],
+    "notices": [
+      "If your computer is off, this yes is kept for 24 hours and it still goes out.",
+      "Up to 2 tries. The second only if nobody answers.",
+      "If a machine answers, it leaves a short message."
+    ],
+    "hash": "sha256:4c7771d097e81c019400acdc10013827687e38b5eb2099c1239754387b0a031f",
+    "createdAt": "2026-12-26T15:01:00Z",
+    "expiresAt": null,
+    "decidedAt": null,
+    "validUntil": null,
+    "note": null,
+    "canSendBack": false
+  }
+}

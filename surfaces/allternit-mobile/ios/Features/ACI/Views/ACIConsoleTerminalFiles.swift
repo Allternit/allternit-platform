@@ -30,20 +30,20 @@ struct ACIConsoleTerminalTab: View {
                             .frame(height: 380)
                             .clipShape(RoundedRectangle(cornerRadius: 16))
                         Button("Close terminal") { self.session = nil }
-                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary")).frame(minHeight: 44)
+                            .font(.system(size: 14)).foregroundColor(Color.lookSecondary).frame(minHeight: 44)
                     }
                 } else {
                     consoleCard {
                         Text("Terminal").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                         if canOpen {
                             Text("A shell on \(computer.name). It closes when you leave this screen or the app goes to the background. The shell keeps running on the computer.")
-                                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             ACIPillButton(title: "Open terminal") { open() }
                         } else {
                             Text(computer.isAsleep
                                  ? "\(computer.name) is asleep. Opening a terminal would wake it, so it stays closed. Wake it from the Overview first."
                                  : "\(computer.name) isn't reachable right now.")
-                                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
@@ -95,7 +95,7 @@ struct ACIConsoleTerminalTab: View {
                             .background(Color("TextPrimary").opacity(0.08))
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         if let d = snippet.description, !d.isEmpty {
-                            Text(d).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            Text(d).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                         }
                         ACIPillButton(title: "Run on \(computer.name)") { runSnippet = snippet }
                             .disabled(!computer.isOnline)
@@ -255,14 +255,14 @@ struct ACIConsoleSpaceView: View {
     private func diskCard(_ disks: [(String, Double, Double)], note: String?) -> some View {
         consoleCard {
             Text("Disk use").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            if disks.isEmpty { Text("No disks reported.").font(.system(size: 13)).foregroundColor(Color("TextSecondary")) }
+            if disks.isEmpty { Text("No disks reported.").font(.system(size: 13)).foregroundColor(Color.lookSecondary) }
             ForEach(Array(disks.enumerated()), id: \.offset) { _, d in
                 let frac = d.2 > 0 ? min(max(d.1 / d.2, 0), 1) : 0
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(d.0).font(.system(size: 13, design: .monospaced)).foregroundColor(Color("TextPrimary"))
                         Spacer()
-                        Text("\(consoleBytes(d.1)) of \(consoleBytes(d.2))").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        Text("\(consoleBytes(d.1)) of \(consoleBytes(d.2))").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     }
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -276,7 +276,7 @@ struct ACIConsoleSpaceView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(d.0), \(Int(frac * 100)) percent used, \(consoleBytes(d.1)) of \(consoleBytes(d.2))")
             }
-            if let note { Text(note).font(.system(size: 12)).foregroundColor(Color("TextTertiary")) }
+            if let note { Text(note).font(.system(size: 12)).foregroundColor(Color.lookTertiary) }
         }
     }
 
@@ -295,7 +295,7 @@ struct ACIConsoleSpaceView: View {
                 ForEach(items) { item in
                     consoleCard {
                         Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                        Text(item.detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        Text(item.detail).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                         ACIPillButton(title: "Clean") { cleaning = item }
                     }
                 }

@@ -86,8 +86,8 @@ internal enum class ChannelProvider(val label: String, val blurb: String) {
     Whatsapp("WhatsApp", "Your bots answer on a WhatsApp Business number, connected through Meta."),
 }
 
-internal suspend fun call(method: String, path: String, body: JsonElement? = null, doing: String): Pair<JsonElement?, String?> {
-    val r = if (method == "GET") LibraryNet.get(path) else LibraryNet.send(method, path, body)
+internal suspend fun call(method: String, path: String, body: JsonElement? = null, doing: String, asPerson: Boolean = false): Pair<JsonElement?, String?> {
+    val r = if (method == "GET") LibraryNet.get(path) else if (asPerson) LibraryNet.sendAsPerson(method, path, body) else LibraryNet.send(method, path, body)
     return when (r) {
         is ApiResult.Ok -> r.value to null
         is ApiResult.HttpError -> null to (if (r.status == 404) "unavailable" else r.friendly(doing))
@@ -305,7 +305,7 @@ private fun VendorProductScreen(product: ConnectProduct, onBack: () -> Unit, onR
             if (accept) put("acceptTerms", true)
             fields.forEach { (k, v) -> if (v.isNotBlank()) put(k, v.trim()) }
         }
-        val (v, e) = call("POST", "gateway/connect", body, "connect")
+        val (v, e) = call("POST", "gateway/connect", body, "connect", asPerson = true)
         busy = false
         if (e != null || v == null) { error = e ?: "Couldn't connect. Try again."; return@LaunchedEffect }
         val o = v.obj

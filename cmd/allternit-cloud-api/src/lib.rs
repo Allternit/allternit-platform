@@ -494,6 +494,8 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         .merge(routes::start_options::routes())
         // Team roster + send (agent network phase 2, WP13).
         .merge(routes::team::routes())
+        // Agent rooms (contracts/agent-rooms): a user token or a runtime signature, checked per request.
+        .merge(routes::agent_rooms::routes())
         // MCP Events client (P6): public Standard Webhooks receiver for events from a user's
         // connected MCP servers + the runtime's signed subscription registration.
         .merge(routes::mcp_event_callbacks::routes())
@@ -618,6 +620,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Account preferences (project pad templates + per-mode default);
         // Clerk session or `account` API token per-request, never gated on compute.
         .merge(routes::account_prefs::routes())
+        // Look document and wallpaper photos; Clerk session or `account` API
+        // token per-request, never gated on compute.
+        .merge(routes::account_look::routes())
         // Status (online / autopilot / dnd / away); dnd, away and autopilot hold non-urgent pushes.
         .merge(routes::me_status::routes())
         .merge(routes::web_search::routes())
@@ -666,6 +671,9 @@ pub fn create_router(state: Arc<ApiState>) -> Router {
         // Account projects (migration 149): Clerk session or a paired
         // runtime's signed request; never gated on compute.
         .merge(routes::account_projects::routes())
+        // Automation tasks (migration 209): Clerk session or a paired runtime's
+        // signed request; deciding an approval is Clerk session only.
+        .merge(routes::account_automations::routes())
         .merge(routes::drive_google::routes())
         // Spaces beta (migration 181): Clerk session or a paired runtime's
         // signed request; membership checked on every route.

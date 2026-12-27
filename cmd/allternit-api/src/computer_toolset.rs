@@ -468,7 +468,9 @@ pub struct ToolsetRequest {
     pub project_id: Option<String>,
     /// The chat session the run belongs to, for the Agents wall's "this
     /// chat" filter (`computer_agents`). Display only: stored on the run row
-    /// only when it is one of the caller's own sessions; never an authority.
+    /// only when it is one of the caller's own sessions. It never lets a call
+    /// through alone: a Vault rule needs it to be a chat of the bot that owns
+    /// the computer (`vault_rule_bot`).
     #[serde(default)]
     pub session_id: Option<String>,
     /// The run this run re-runs (a blocked cloud run started again on the
@@ -2161,6 +2163,18 @@ pub fn descriptor_for(computer_id: &str, toolset: Toolset, member: &str, input: 
 // The executor.
 // ---------------------------------------------------------------------------
 
+const ONE_OFF_RUN: &str = "toolset-";
+
+/// The id a call gets when it names no run.
+fn one_off_run_id() -> String {
+    format!("{ONE_OFF_RUN}{}", uuid::Uuid::new_v4().simple())
+}
+
+/// Is this an id [`one_off_run_id`] made? No later call can name that run.
+pub(crate) fn is_one_off_run(run_id: &str) -> bool {
+    run_id.strip_prefix(ONE_OFF_RUN).is_some_and(|id| id.len() == 32 && uuid::Uuid::try_parse(id).is_ok())
+}
+
 /// Run one toolset call. Returns the HTTP status and the result body.
 /// One toolset call, its result masked by the authority kernel's redactor before it can reach a
 /// model (plan step 10): the account's vault secrets, every value the kernel attached (a
@@ -2227,6 +2241,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     if let Some(block) = crate::computer_breaker::gate(state, &user.user_id, req.run_id.as_deref(), Some(&computer.id)).await {
         return respond(StatusCode::CONFLICT, error_result(block.code(), block.message(), None));
     }
+    crate::computer_agents::note_call(&user.user_id, &req);
     let batch_key = req.turn_id.as_deref().map(|t| format!("{}:{}:{}", user.user_id, computer.id, t));
     let index = req.call_index.unwrap_or(0);
     if let Some(key) = &batch_key {
@@ -2319,7 +2334,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         Target::Browser { session_id, .. } => format!("browser:{session_id}"),
         _ => computer.id.clone(),
     };
-    let run_id = req.run_id.clone().unwrap_or_else(|| format!("toolset-{}", uuid::Uuid::new_v4().simple()));
+    let run_id = req.run_id.clone().unwrap_or_else(one_off_run_id);
     if let Some(prior) = crate::computer_block::clean_run_id(req.rerun_of.as_deref()) {
         crate::computer_block::remember_rerun_of(&run_id, &prior);
     }
@@ -2404,6 +2419,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             let (name, domain) = credential_ask(user, &req.input);
             crate::aci_credentials::RUN_CREDENTIAL_ALLOWS.allowed(&user.user_id, run, &name, domain.as_deref())
         });
+    // A Vault rule ("For a day", "Always") for the bot at work on its own computer, on the page the
+    // server saw. Watch mode, the safety monitor and every irreversible class but the login itself
+    // still ask, and so does a login from outside the Vault.
+    let rule_allowed = !run_allowed && vault_rule_covers(state, user, &computer, &target, &req, &safety);
+    let login_covered = run_allowed || rule_allowed;
     // "For this task" (plan D9), checked before the confirmation: a live
     // grant for this run, this computer and this call's class (member + op +
     // app or domain, computed here from the screen) lets the call go on
@@ -2412,7 +2432,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     // already presents a grant, or a delete / payment / sign class.
     let action_class = crate::task_grants::computer_class(&req.member, &scaled, &safety.context, safety.irreversible, &safety.step);
     let grant_may_cover = crate::task_grants::computer_grant_may_cover(&req.member, &safety, action_class.as_ref());
-    let task_grant = if !run_allowed && grant_may_cover && req.approval_grant.is_none() {
+    let task_grant = if !login_covered && grant_may_cover && req.approval_grant.is_none() {
         req.run_id
             .as_deref()
             .zip(action_class.as_ref())
@@ -2423,7 +2443,7 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
     if let Some(grant) = &task_grant {
         tracing::info!(grant = %grant, member = %req.member, run_id = ?req.run_id, "toolset call runs under a \"For this task\" grant");
     }
-    if !run_allowed && task_grant.is_none() && (safety_confirm
+    if !login_covered && task_grant.is_none() && (safety_confirm
         || (req.within_subtask.is_none()
             && !access_exempt
             && (needs_approval(spec, target.sandboxed())
@@ -2556,7 +2576,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         let outcome = match req.member.as_str() {
             "run_subtask" => crate::computer_subtask::run(state, user, &computer, &target, &req.input, &run_id).await,
             "run_skill" => crate::computer_subtask::run_skill(state, user, &computer, &target, &req.input, &run_id).await,
-            _ => crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id).await,
+            _ => {
+                // Nobody approves a fill a Vault rule covers, so it may land only on the page the rule matched.
+                let only_on = safety.context.host.as_deref().filter(|_| rule_allowed);
+                crate::computer_v2::execute_v2(state, user, &computer, &target, &req.member, &req.input, &run_id, only_on).await
+            }
         };
         emit_action(&computer, req.toolset, &req.member, None, None, req.run_id.as_deref(), &actor, outcome.is_ok());
         let frame = crate::computer_history::record(state, &target, &computer.id, &run_id, &req.member, outcome.is_ok(), &safety.settings, &secrets).await;
@@ -2565,6 +2589,11 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
         return match outcome {
             Ok(mut result) => {
                 settle(!result.is_error);
+                if req.member == "use_credential" && !result.is_error {
+                    if let Some(name) = vault_login(user, &req.input) {
+                        crate::allternit_vault::vault_items::mark_login_used(&state.db, &user.user_id, &name);
+                    }
+                }
                 if crate::computer_safety::observation_member(&req.member) {
                     crate::computer_safety::mark_untrusted(&req.member, &mut result.content, &secrets);
                 }
@@ -2630,6 +2659,47 @@ async fn execute_unredacted(state: &Arc<AppState>, user: &AuthUser, id: &str, he
             respond(StatusCode::OK, r)
         }
     }
+}
+
+/// The Vault login a `use_credential` call fills, or `None` when the value comes from the
+/// keychain, Bitwarden or 1Password, which have no Vault rules.
+fn vault_login(user: &AuthUser, input: &Value) -> Option<String> {
+    let source = input.get("source").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let (name, _) = credential_ask(user, input);
+    (matches!(source, None | Some("vault")) && crate::aci_credentials::CREDENTIALS.get_metadata(&user.user_id, &name).is_some()).then_some(name)
+}
+
+/// The bot whose Vault rules answer for this call: the bot of the owner's chat the run belongs to,
+/// when that bot also owns the computer. Without a chat the server knows, or when either bot or the
+/// call's own `agent_id` differs, nobody's rules apply and the fill asks: a bot at work on another
+/// bot's computer must not use that bot's logins.
+fn vault_rule_bot<'a>(db: &crate::db::DbHandle, user_id: &str, computer_bot: Option<&'a str>, session_id: Option<&str>, agent_id: Option<&str>) -> Option<&'a str> {
+    let owner = computer_bot.map(str::trim).filter(|b| !b.is_empty())?;
+    let (_, acting) = crate::task_grants::thread_for_session(db, user_id, session_id.map(str::trim)?)?;
+    let named = agent_id.map(str::trim).filter(|a| !a.is_empty());
+    (acting == owner && named.map_or(true, |a| a == owner)).then_some(owner)
+}
+
+/// Whether a Vault rule lets this `use_credential` call run without asking. The bot is
+/// [`vault_rule_bot`], and the page is the one the server observed, never the declared `domain`. A call that names an element asks: the element can be in another
+/// window than that page. Only a run's own Chrome on a Linux guest can be filled this way
+/// (`computer_login_page`), so every other target asks, even one that reports its page.
+fn vault_rule_covers(state: &Arc<AppState>, user: &AuthUser, computer: &ComputerResponse, target: &Target, req: &ToolsetRequest, safety: &crate::computer_safety::Assessment) -> bool {
+    let own_chrome = matches!(target, Target::Guest { os, agent_display: Some(_), .. } if os != "windows");
+    if req.member != "use_credential"
+        || !own_chrome
+        || safety.watch.is_some()
+        || !matches!(safety.irreversible, None | Some(crate::computer_safety::Irreversible::Credentials))
+        || safety.monitor.as_ref().is_some_and(|m| matches!(m.verdict.as_str(), "confirm" | "pause" | "unsure" | "failed"))
+        || !safety.context.known
+        || req.input.get("element_id").and_then(Value::as_str).is_some_and(|e| !e.trim().is_empty())
+    {
+        return false;
+    }
+    vault_login(user, &req.input).is_some_and(|name| {
+        let bot = vault_rule_bot(&state.db, &user.user_id, computer.bot_id.as_deref(), req.session_id.as_deref(), req.agent_id.as_deref());
+        crate::allternit_vault::vault_items::login_fill_allowed(&state.db, &user.user_id, bot, &name, safety.context.host.as_deref())
+    })
 }
 
 /// The person's approval for one call: `Err((status, body))` with the
@@ -2921,7 +2991,10 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/computers/:id/toolset/preflight", post(post_preflight))
         .route("/computers/:id/toolset/schema", get(get_toolset_schema))
         .route("/computers/:id/toolset/events", get(get_toolset_events))
-        .route("/computers/:id/human-done", post(post_human_done))
+        .route("/computers/:id/human-done", post(crate::computer_v2::post_human_done))
+        .route("/computers/:id/human-window", post(crate::computer_v2::post_human_window).get(crate::computer_v2::get_human_window))
+        .route("/computers/:id/human-window/picture", get(crate::computer_v2::get_human_picture))
+        .route("/computers/:id/human-window/input", post(crate::computer_v2::post_human_input))
         .route("/computers/:id/block-resolve", post(post_block_resolve))
         // Start an agent run on this computer (re-run on my Mac): aci_routes.
         .route("/computers/:id/runs", post(crate::aci_routes::start_computer_run))
@@ -3252,39 +3325,24 @@ async fn post_preflight(
     (status, Json(body)).into_response()
 }
 
-/// The person signals the human window is complete (CAPTCHA done, 2FA
-/// answered). Wakes the pending `request_human` call, if any; the agent
-/// session resumes on the same run.
-async fn post_human_done(
-    State(state): State<Arc<AppState>>,
-    Extension(user): Extension<AuthUser>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let computer = match resolve_computer(&state, &user, &id, &headers).await {
-        Ok(c) => c,
-        Err((status, message)) => return (status, Json(json!({ "error": "computer_unavailable", "message": message }))).into_response(),
-    };
-    let found = crate::computer_v2::human_gate_done(&computer.id);
-    Json(json!({ "ok": true, "window_open": found })).into_response()
-}
-
 /// Body of `POST /computers/:id/block-resolve`.
 #[derive(Debug, Deserialize)]
-struct BlockResolveBody {
+pub(crate) struct BlockResolveBody {
     action: String,
     #[serde(default)]
     rerun_target: Option<String>,
 }
 
 /// The person answers a `computer.block_detected` hold: `continue` (they
-/// signed in or solved it; the run goes on), `stop` (the run ends), or
+/// signed in or solved it; the run goes on), `stop` (the run ends, stored
+/// before this answers), or
 /// `rerun` (the run ends; the client starts a new run on `rerun_target`, one
 /// of the event's `rerun_targets`, with `rerun_of` = the returned
 /// `run_id`). 409 when no hold is waiting.
-async fn post_block_resolve(
+pub(crate) async fn post_block_resolve(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<BlockResolveBody>,
@@ -3304,7 +3362,8 @@ async fn post_block_resolve(
         }
     };
     let name = action.as_str();
-    match crate::computer_block::resolve(&computer.id, action) {
+    let by = crate::computer_breaker::actor_for(&headers, credential.is_some(), &user);
+    match crate::computer_block::answer(&state, &computer.id, action, by).await {
         Ok(r) => Json(json!({
             "ok": true,
             "action": name,
@@ -3987,6 +4046,25 @@ mod computer_batch_approval {
                 rusqlite::params![run, owner, at],
             )
             .unwrap();
+    }
+
+    /// Bot A at work on bot B's computer must not use bot B's Vault rules.
+    #[tokio::test]
+    async fn a_vault_rule_follows_the_bot_at_work() {
+        let st = app("rule-bot").await;
+        let conn = st.db.connect().unwrap();
+        for (thread, bot, session) in [("th-a", "bot-a", "ses_a"), ("th-b", "bot-b", "ses_b")] {
+            conn.execute("INSERT INTO bot_threads (id, user_id, bot_id, title, status, last_activity_at, created_at, updated_at) VALUES (?1, 'owner-a', ?2, 'Plans', 'idle', 't', 't', 't')", [thread, bot]).unwrap();
+            conn.execute("INSERT INTO bot_thread_sessions (thread_id, generation, session_id, started_at) VALUES (?1, 1, ?2, 't')", [thread, session]).unwrap();
+        }
+        let bot = |owner: &str, session: Option<&str>, agent: Option<&str>| super::vault_rule_bot(&st.db, owner, Some("bot-b"), session, agent);
+        assert_eq!(bot("owner-a", Some("ses_b"), None), Some("bot-b"));
+        assert_eq!(bot("owner-a", Some("ses_b"), Some("bot-b")), Some("bot-b"));
+        assert_eq!(bot("owner-a", Some("ses_a"), None), None, "another bot's chat");
+        assert_eq!(bot("owner-a", Some("ses_b"), Some("bot-a")), None, "the call names another bot");
+        assert_eq!(bot("owner-a", None, Some("bot-b")), None, "the caller's word alone");
+        assert_eq!(bot("owner-z", Some("ses_b"), None), None, "not this owner's chat");
+        assert_eq!(super::vault_rule_bot(&st.db, "owner-a", None, Some("ses_b"), None), None, "the computer has no bot");
     }
 
     #[tokio::test]

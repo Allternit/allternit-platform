@@ -126,6 +126,9 @@ class MainActivity : ComponentActivity() {
         com.allternit.feature.settings.SettingsPersonData.start(applicationContext)
         // Product activity: flush the queue while the leaving account's token still works, then clear it.
         AllternitAuth.addSignOutHook { com.allternit.core.api.ActivityClient.detach() }
+        // The Office's company: its last changes are saved while the token still works, then its copy on this phone goes with the account.
+        AllternitAuth.addSaveBeforeLeaving { com.allternit.feature.office.OfficeFeature.saveBeforeLeaving(applicationContext) }
+        AllternitAuth.addSignOutHook { com.allternit.feature.office.OfficeFeature.signOut(applicationContext) }
         AllternitAuth.addSignOutHook {
             com.allternit.feature.delivery.DeliverySender.signOut(applicationContext)
             com.allternit.feature.delivery.DeliveryTracking.stop(applicationContext)
@@ -283,7 +286,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * An `allternit://` link from the widget, a Quick Settings tile or a shortcut (iOS DeepLinkRouter): `inbox`,
-     * `inbox/<id>`, `bot/<id>/chat`, `bot/main/chat`, `call/main`, `handoff`, `routines`. The workspace applies it
+     * `inbox/<id>`, `bot/<id>/chat`, `bot/main/chat`, `call/main`, `handoff`, `routines`, `billing`. The workspace applies it
      * through [ShellLaunch.nonce] like a notification tap.
      */
     private fun readSystemLink(intent: Intent) {
@@ -316,6 +319,8 @@ class MainActivity : ComponentActivity() {
             "call" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, openMain = true, nonce = nonce)
             "handoff" -> ShellLaunch(mode = ShellMode.Home, botsRail = true, nonce = nonce)
             "routines", "routine" -> ShellLaunch(tab = "automation-tasks", nonce = nonce)
+            // The renewals widget: Settings > Billing.
+            "billing" -> ShellLaunch(tab = "settings", settingsPage = "billing", nonce = nonce)
             // iOS DeepLink.computerConsole: allternit://computers/<id> opens that computer's console detail.
             "computers" -> ShellLaunch(mode = ShellMode.Aci, tab = "computers", computerId = segments.getOrNull(1), nonce = nonce)
             else -> ShellLaunch(mode = ShellMode.Home, nonce = nonce)

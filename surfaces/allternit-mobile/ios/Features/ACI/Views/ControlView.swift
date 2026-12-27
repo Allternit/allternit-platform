@@ -137,14 +137,14 @@ struct ControlView: View {
         switch model.phase {
         case .loading:
             Text("Loading Control…")
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
         case .notLive:
             consoleCard {
                 Text("Places and live health")
                     .font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 Text(ControlCopy.notLive)
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ACIPillButton(title: "Try again") { Task { await model.load() } }
                     .accessibilityIdentifier("controlNotLiveRetry")
@@ -173,7 +173,7 @@ struct ControlView: View {
                     Circle().fill(Theme.statusWarning).frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                        Text(a.detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        Text(a.detail).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -209,7 +209,7 @@ struct ControlView: View {
             sectionLabel("Places")
             if places.isEmpty {
                 Text("No places yet. Group computers, bots and people into places in Control on the web.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(places) { place in
@@ -220,7 +220,7 @@ struct ControlView: View {
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color("BgPrimary")))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(place.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                        Text(place.countsLine).font(.system(size: 12.5)).foregroundColor(Color("TextTertiary"))
+                        Text(place.countsLine).font(.system(size: 12.5)).foregroundColor(Color.lookTertiary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -265,11 +265,11 @@ struct ControlView: View {
 
     private func rowLabel(icon: String, title: String, line: String?, trailing: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16)).foregroundColor(Color("TextSecondary")).frame(width: 24)
+            Image(systemName: icon).font(.system(size: 16)).foregroundColor(Color.lookSecondary).frame(width: 24)
             Text(title).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
             Spacer(minLength: 8)
-            if let line { Text(line).font(.system(size: 14)).foregroundColor(Color("TextTertiary")) }
-            Image(systemName: trailing).font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+            if let line { Text(line).font(.system(size: 14)).foregroundColor(Color.lookTertiary) }
+            Image(systemName: trailing).font(.system(size: 12, weight: .semibold)).foregroundColor(Color.lookTertiary)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 50)
@@ -298,7 +298,7 @@ private func sectionLabel(_ text: String) -> some View {
     Text(text.uppercased())
         .font(.system(size: 12, weight: .semibold))
         .tracking(0.6)
-        .foregroundColor(Color("TextTertiary"))
+        .foregroundColor(Color.lookTertiary)
         .accessibilityAddTraits(.isHeader)
 }
 
@@ -475,12 +475,12 @@ struct ControlTile: View {
         VStack(alignment: .leading, spacing: 2) {
             Image(systemName: icon)
                 .font(.system(size: 17))
-                .foregroundColor(warn ? Theme.statusWarning : Color("TextSecondary"))
+                .foregroundColor(warn ? Theme.statusWarning : Color.lookSecondary)
                 .frame(height: 22, alignment: .leading)
                 .padding(.bottom, 6)
             Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-            Text(line).font(.system(size: 12.5)).foregroundColor(Color("TextSecondary")).lineLimit(2)
-            if let detail { Text(detail).font(.system(size: 11)).foregroundColor(Color("TextTertiary")).lineLimit(1) }
+            Text(line).font(.system(size: 12.5)).foregroundColor(Color.lookSecondary).lineLimit(2)
+            if let detail { Text(detail).font(.system(size: 11)).foregroundColor(Color.lookTertiary).lineLimit(1) }
             Spacer(minLength: 0)
         }
         .padding(14)
@@ -516,7 +516,7 @@ struct ControlRequestCard: View {
                     Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                         .fixedSize(horizontal: false, vertical: true)
                     Text([item.requesterRole?.capitalized, Self.ago(item.askedAt)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
                 Spacer(minLength: 0)
             }
@@ -567,7 +567,7 @@ struct ControlRequestCard: View {
                     .accessibilityLabel("Stop this grant")
             }
         case .declined:
-            Text("Declined").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            Text("Declined").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         case .paired:
             Text("Allowed. The phone is paired.")
                 .font(.system(size: 13, weight: .semibold))
@@ -595,14 +595,14 @@ struct ControlRequestCard: View {
                 .disabled(state == .busy)
             } else {
                 Text(item.kind == "pairing" ? "This ask has no code to compare. Answer it on the phone being paired." : "Open it in Inbox to answer.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
         }
     }
 
     private func line(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(k).font(.system(size: 13)).foregroundColor(Color("TextTertiary")).frame(width: 52, alignment: .leading)
+            Text(k).font(.system(size: 13)).foregroundColor(Color.lookTertiary).frame(width: 52, alignment: .leading)
             Text(v).font(.system(size: 13)).foregroundColor(Color("TextPrimary")).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -646,15 +646,15 @@ struct ControlComputersList: View {
             Section {
                 if devices.isEmpty {
                     Text("No computers paired yet. Add one from Computers.")
-                        .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 }
                 ForEach(devices) { d in
                     NavigationLink(value: ControlRoute.computer(id: d.id, name: d.displayName)) {
                         HStack(spacing: 10) {
-                            Circle().fill(d.isOnline ? Theme.statusSuccess : Color("TextTertiary")).frame(width: 8, height: 8)
+                            Circle().fill(d.isOnline ? Theme.statusSuccess : Color.lookTertiary).frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(d.displayName).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                                Text(d.isOnline ? "Online" : d.status.capitalized).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                                Text(d.isOnline ? "Online" : d.status.capitalized).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             }
                         }
                     }
@@ -681,7 +681,7 @@ struct ControlComputersList: View {
         Section {
             switch targets {
             case .loading:
-                Text("Loading…").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Text("Loading…").font(.system(size: 14)).foregroundColor(Color.lookTertiary)
             case .notLive:
                 retryRow("Wake-on-LAN devices show here once Control is on your account.")
             case .failed(let message):
@@ -689,7 +689,7 @@ struct ControlComputersList: View {
             case .ready(let list):
                 if list.isEmpty {
                     Text("Add a NAS, a desk PC or anything else with Wake-on-LAN. A computer in the same place sends the wake.")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(list) { t in targetRow(t) }
@@ -714,7 +714,7 @@ struct ControlComputersList: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     Text([t.mac, places.first { $0.id == t.placeId }?.name].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 12, design: .monospaced)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 12, design: .monospaced)).foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 8)
                 ACIPillButton(title: waker.busy == target ? "Waking…" : "Wake", accessibilityLabel: "Wake \(t.name)") {
@@ -722,7 +722,7 @@ struct ControlComputersList: View {
                 }
                 .disabled(waker.busy != nil)
                 Button { remove(t) } label: {
-                    Image(systemName: "trash").font(.system(size: 15)).foregroundColor(Color("TextSecondary"))
+                    Image(systemName: "trash").font(.system(size: 15)).foregroundColor(Color.lookSecondary)
                         .frame(width: 36, height: 44)
                 }
                 .buttonStyle(.plain)
@@ -735,7 +735,7 @@ struct ControlComputersList: View {
 
     private func retryRow(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.system(size: 13)).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button("Try again") { Task { await loadTargets() } }.font(.system(size: 13, weight: .semibold))
         }
@@ -889,8 +889,8 @@ struct ControlWakeNoteView: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: note.ok ? "checkmark" : "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
-                .foregroundColor(note.ok ? Color("TextSecondary") : Theme.statusWarning)
-            Text(note.text).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .foregroundColor(note.ok ? Color.lookSecondary : Theme.statusWarning)
+            Text(note.text).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -911,7 +911,7 @@ struct ControlWakeHostSheet: View {
                 .font(.system(size: 20, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 .accessibilityAddTraits(.isHeader)
             Text(pick.message)
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
                 ForEach(pick.hosts) { h in
@@ -920,10 +920,10 @@ struct ControlWakeHostSheet: View {
                         HStack(spacing: 12) {
                             Image(systemName: on ? "largecircle.fill.circle" : "circle")
                                 .font(.system(size: 18))
-                                .foregroundColor(on ? Color("TextPrimary") : Color("TextTertiary"))
+                                .foregroundColor(on ? Color("TextPrimary") : Color.lookTertiary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(h.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                                Text(h.networkLine).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                                Text(h.networkLine).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             }
                             Spacer(minLength: 0)
                         }
@@ -948,7 +948,7 @@ struct ControlWakeHostSheet: View {
                     Task { await waker.wake(target, name: name, via: host) }
                 } label: {
                     Text("Send wake").font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(chosen == nil ? Color("TextTertiary") : Color("OnAccent"))
+                        .foregroundColor(chosen == nil ? Color.lookTertiary : Color("OnAccent"))
                         .padding(.horizontal, 18).frame(minHeight: 44)
                         .background(Capsule().fill(chosen == nil ? Color("FillNeutral") : Color("AccentPrimary")))
                 }
@@ -990,7 +990,7 @@ struct ControlAddWakeTargetSheet: View {
                 if places.isEmpty {
                     Section {
                         Text("Wake-on-LAN devices belong to a place. Make a place in Control on the web first.")
-                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     }
                 } else {
                     Section {
@@ -1102,18 +1102,18 @@ struct ControlComputerControls: View {
     private var sessionRows: some View {
         switch session {
         case .loading:
-            Text("Checking who’s on it…").font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+            Text("Checking who’s on it…").font(.system(size: 13)).foregroundColor(Color.lookTertiary)
         case .notLive:
             HStack(alignment: .firstTextBaseline) {
                 Text("Who’s on it, live viewers and time limits show here once Control is on your account.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Try again") { attempt += 1 }.font(.system(size: 13, weight: .semibold))
             }
         case .failed(let message):
             HStack(alignment: .firstTextBaseline) {
-                Text(message).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                Text(message).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Try again") { attempt += 1 }.font(.system(size: 13, weight: .semibold))
@@ -1210,7 +1210,7 @@ struct ControlAskSheet: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.system(size: 16)).foregroundColor(Color("TextSecondary"))
+                        Image(systemName: "xmark").font(.system(size: 16)).foregroundColor(Color.lookSecondary)
                             .frame(width: 44, height: 44).contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -1238,7 +1238,7 @@ struct ControlAskSheet: View {
     @ViewBuilder
     private var form: some View {
         label("Why")
-        TextField("", text: $reason, prompt: Text("What you need it for").foregroundColor(Color("TextTertiary")), axis: .vertical)
+        TextField("", text: $reason, prompt: Text("What you need it for").foregroundColor(Color.lookTertiary), axis: .vertical)
             .font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
             .lineLimit(2...4)
             .focused($reasonFocused)
@@ -1275,7 +1275,7 @@ struct ControlAskSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("Shared control", systemImage: "person.2").font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
                     Text("The owner keeps control too. Their own keyboard always works.")
-                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -1283,8 +1283,8 @@ struct ControlAskSheet: View {
         .tint(Theme.statusSuccess)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color("FillNeutral")))
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("Cannot").font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
-            Text(ControlCopy.cannotLine).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            Text("Cannot").font(.system(size: 13)).foregroundColor(Color.lookTertiary)
+            Text(ControlCopy.cannotLine).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         }
         if case .failed(let message) = phase {
             Text(message).font(.system(size: 13)).foregroundColor(Theme.statusError)
@@ -1296,7 +1296,7 @@ struct ControlAskSheet: View {
             .padding(.top, 4)
             .accessibilityIdentifier("controlAskSend")
         Text("The time limit is enforced by Allternit. You can stop any time.")
-            .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
     }
 
     private var waiting: some View {
@@ -1306,7 +1306,7 @@ struct ControlAskSheet: View {
                 Text("Asked. Waiting for an answer…").font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             }
             Text("The owner gets a notification with Allow and Decline. You can close this; the answer shows on the computer.")
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack { Spacer(); ACIPillButton(title: "Done") { dismiss() } }
         }
@@ -1315,7 +1315,7 @@ struct ControlAskSheet: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+        Text(text).font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookSecondary)
     }
 
     private func send() {
@@ -1364,9 +1364,9 @@ struct ControlPeopleList: View {
     var body: some View {
         List {
             if model.team == nil {
-                Text(model.teamError ?? "Loading…").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text(model.teamError ?? "Loading…").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             } else if model.people.isEmpty {
-                Text("Only you so far. Invite people from Control on the web.").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text("Only you so far. Invite people from Control on the web.").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
             if !model.people.isEmpty {
                 Section("People") { ForEach(model.people) { row($0) } }
@@ -1390,11 +1390,11 @@ struct ControlPeopleList: View {
                 .frame(width: 30, height: 30).background(Circle().fill(Color("BgPrimary")))
             VStack(alignment: .leading, spacing: 2) {
                 Text(n.name).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
-                Text(n.subtitle).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                Text(n.subtitle).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 0)
             Text(n.state.replacingOccurrences(of: "_", with: " ").capitalized)
-                .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -1408,7 +1408,7 @@ struct ControlSubsList: View {
             if let subs = model.subs {
                 if subs.isEmpty {
                     Text("No subscriptions linked. Link a Claude, ChatGPT or Gemini plan in Settings › Subscriptions.")
-                        .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 }
                 ForEach(subs) { s in
                     HStack(spacing: 10) {
@@ -1416,14 +1416,14 @@ struct ControlSubsList: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.label).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
                             Text([s.identity, s.isReady ? "Ready" : "Needs sign-in again"].compactMap { $0 }.joined(separator: " · "))
-                                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                         }
                     }
                     .accessibilityElement(children: .combine)
                 }
                 .listRowBackground(Color("FillNeutral"))
             } else {
-                Text(model.subsError ?? "Loading…").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text(model.subsError ?? "Loading…").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
         }
         .filesListStyle()
@@ -1441,16 +1441,16 @@ struct ControlToolsList: View {
         List {
             switch load {
             case .loading:
-                Text("Loading…").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text("Loading…").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             case .notLive:
-                Text(ControlCopy.notLive).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text(ControlCopy.notLive).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     .accessibilityIdentifier("controlToolsNotLive")
                 Button("Try again") { Task { await read() } }.font(.system(size: 14, weight: .semibold))
             case .failed(let message):
-                Text(message).font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text(message).font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 Button("Try again") { Task { await read() } }.font(.system(size: 14, weight: .semibold))
             case .ready(let tools) where tools.isEmpty:
-                Text("No connectors, keys or SSH hosts yet.").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Text("No connectors, keys or SSH hosts yet.").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             case .ready(let tools):
                 ForEach(ControlTool.groups) { group in
                     let rows = tools.filter { $0.kind == group.kind }
@@ -1459,7 +1459,7 @@ struct ControlToolsList: View {
                             ForEach(rows) { t in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(t.name).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
-                                    Text(Self.line(t)).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                                    Text(Self.line(t)).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                                 }
                                 .accessibilityElement(children: .combine)
                             }

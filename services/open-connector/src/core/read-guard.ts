@@ -7,12 +7,14 @@ import { readGuardRefusedServices } from "./read-guard-refused.ts";
  * `read_action` runs the same provider executor as `execute_action`, but every
  * outbound HTTP request made while it runs must be GET, HEAD or OPTIONS. Any
  * other method is refused before the request is sent. The guard holds by
- * construction, not by action naming:
+ * construction; action names can only refuse more, never allow more:
  *
  * - `context.fetcher` is replaced with a guarded fetcher for the run;
  * - `globalThis.fetch` is wrapped once, and the wrapper refuses writes while an
  *   AsyncLocalStorage read scope is active. Code outside a read scope (for
  *   example a concurrent `execute_action`) passes straight through;
+ * - actions named after a change (`delete_bookmark`, `create_invoice`) are refused
+ *   up front, because some services make changes through GET;
  * - providers that can send through a transport the guard cannot see (raw
  *   sockets, SMTP/IMAP, SDKs with their own HTTP stack, MCP clients) are refused
  *   up front, from the generated list in `read-guard-refused.ts`.
@@ -21,6 +23,16 @@ import { readGuardRefusedServices } from "./read-guard-refused.ts";
 const readMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 const methodOverrideHeaders = ["x-http-method-override", "x-http-method", "x-method-override"];
 const guardMarker = Symbol.for("open-connector.read-guard.fetch");
+
+/** First words of action names that say the action changes something. */
+const writeVerbs = new Set(
+  (
+    "accept activate add approve archive assign attach block book buy cancel clear close complete create deactivate " +
+    "decline delete detach disable edit enable forward invite mark merge move patch pay pause publish purchase purge " +
+    "refund reject remove rename replace reply reset restart restore resume revoke schedule send set start stop submit " +
+    "subscribe transfer trigger unarchive unsubscribe update upload upsert void"
+  ).split(" "),
+);
 
 interface ReadGuardScope {
   /** Refusals recorded during the run, even if the executor swallowed the error. */
@@ -50,6 +62,16 @@ export class ReadGuardError extends Error {
  */
 export function isReadGuardRefusedService(service: string): boolean {
   return readGuardRefusedServices.has(service);
+}
+
+/**
+ * Return true when an action's own name (`service.verb_object`) says it changes
+ * something. Such an action never runs under `read_action`, even if it only
+ * sends GET requests.
+ */
+export function isWriteNamedAction(actionId: string): boolean {
+  const name = actionId.slice(actionId.indexOf(".") + 1);
+  return writeVerbs.has(name.split("_")[0].toLowerCase());
 }
 
 /**

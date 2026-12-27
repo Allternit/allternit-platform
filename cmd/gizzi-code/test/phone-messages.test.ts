@@ -39,12 +39,14 @@ const hold = (): TextHold => textHolds([item()])[0]!
 function io(answer: string | undefined, status = 200, error?: string) {
   const said: string[] = []
   const posts: Array<[string, any]> = []
+  const opened: string[] = []
   const h: TextIO = {
     say: (l) => said.push(l),
     ask: async () => answer,
     post: async (id, body) => (posts.push([id, body]), { status, error }),
+    open: async (id) => (opened.push(id), `open ${id}`),
   }
-  return { h, said, posts }
+  return { h, said, posts, opened }
 }
 
 describe("textHolds", () => {
@@ -72,28 +74,19 @@ describe("review output", () => {
 })
 
 describe("approve prompt", () => {
-  test("y approves with surface gizzi and the shown payloadHash", async () => {
-    const { h, said, posts } = io("y")
-    expect(await approveText(hold(), h)).toBe("approved")
-    expect(posts).toEqual([["approval:ap1", { decision: "approve", surface: "gizzi", payloadHash: "h1" }]])
+  test("a yes shows the whole text and opens it in the app; the terminal never approves", async () => {
+    const { h, said, posts, opened } = io("y")
+    expect(await approveText(hold(), h)).toBe("opened")
+    expect(opened).toEqual(["approval:ap1"])
+    expect(posts).toEqual([])
     expect(said.join("\n")).toContain("on my way")
   })
-  test("anything but y, or no terminal, posts nothing", async () => {
-    for (const a of ["", "n", "maybe", undefined]) {
-      const { h, posts } = io(a)
+  test("n, or no terminal, opens and posts nothing", async () => {
+    for (const a of ["n", undefined]) {
+      const { h, posts, opened } = io(a)
       expect(await approveText(hold(), h)).toBe("left")
-      expect(posts).toEqual([])
+      expect([...posts, ...opened]).toEqual([])
     }
-  })
-  test("409 changed, expired and review_required each get their own words", async () => {
-    const said = async (e: string) => {
-      const { h, said } = io("y", 409, e)
-      expect(await approveText(hold(), h)).toBe("failed")
-      return said.at(-1)!
-    }
-    expect(await said("changed")).toContain("changed after you reviewed")
-    expect(await said("expired")).toContain("expired")
-    expect(await said("review_required")).toContain("full review screen")
   })
   test("deny never prompts", async () => {
     const { h, posts } = io(undefined)

@@ -93,9 +93,9 @@ struct ACIQuickConnectField: View {
         HStack(spacing: 8) {
             Image(systemName: "terminal")
                 .font(.system(size: 16))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
-            TextField("", text: $text, prompt: Text("Quick connect: user@host").foregroundColor(Color("TextTertiary")))
+            TextField("", text: $text, prompt: Text("Quick connect: user@host").foregroundColor(Color.lookTertiary))
                 .font(.system(size: 15, design: .monospaced))
                 .foregroundColor(Color("TextPrimary"))
                 .keyboardType(.URL)
@@ -219,7 +219,7 @@ struct ACIAddComputerSheet: View {
                 field
                 if !text.trimmingCharacters(in: .whitespaces).isEmpty && parsed == nil {
                     Text("Type a host, like deploy@box.example.com:2200.")
-                        .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                 }
                 if let parsed {
                     chips(parsed)
@@ -291,7 +291,7 @@ struct ACIAddComputerSheet: View {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 16))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
@@ -303,10 +303,10 @@ struct ACIAddComputerSheet: View {
     private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "terminal")
-                .font(.system(size: 16)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 16)).foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
             TextField("", text: Binding(get: { text }, set: edit),
-                      prompt: Text("user@host, IP, or a name").foregroundColor(Color("TextTertiary")))
+                      prompt: Text("user@host, IP, or a name").foregroundColor(Color.lookTertiary))
                 .font(.system(size: 15, design: .monospaced))
                 .foregroundColor(Color("TextPrimary"))
                 .keyboardType(.URL)
@@ -366,9 +366,9 @@ struct ACIAddComputerSheet: View {
     private func chip(_ k: String, _ v: String, mono: Bool = true) -> some View {
         HStack(spacing: 4) {
             if k == "Key" {
-                Image(systemName: "key").font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "key").font(.system(size: 11)).foregroundColor(Color.lookTertiary)
             }
-            Text(k).font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+            Text(k).font(.system(size: 13)).foregroundColor(Color.lookTertiary)
             Text(v)
                 .font(.system(size: 13, weight: .medium, design: mono ? .monospaced : .default))
                 .foregroundColor(Color("TextPrimary"))
@@ -398,7 +398,7 @@ struct ACIAddComputerSheet: View {
         } else if busy, let p = parsed {
             stateCard("aciAddStateBusy") {
                 Text(phase == .saving ? "Saving \(p.user)@\(p.host)…" : "Connecting to \(p.host)… this can take up to 8 seconds.")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
         } else if let r = shown {
             resultCard(r, host: parsed?.host ?? "", hasKey: current?.keyId != nil)
@@ -414,14 +414,14 @@ struct ACIAddComputerSheet: View {
                     Text("Connected to \(host)")
                         .font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 }
-                if let m = r.message { Text(m).font(.system(size: 14)).foregroundColor(Color("TextSecondary")) }
+                if let m = r.message { Text(m).font(.system(size: 14)).foregroundColor(Color.lookSecondary) }
                 if r.keyInstalled && r.message == nil {
                     Text("Your public key was added to ~/.ssh/authorized_keys on the host.")
-                        .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 }
                 if let f = r.fingerprint { mono("Host key \(f)") }
                 Text("It is listed in Computers as “\(ACISavedServers.label)”.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookTertiary)
             }
         } else if r.status == "auth_failed" || (r.status == "error" && !hasKey) {
             stateCard("aciAddStateAuthFailed") {
@@ -431,9 +431,9 @@ struct ACIAddComputerSheet: View {
                      + (hasKey ? "Allternit adds your vault key to the host, so next time the key signs in."
                                : "Pick a vault key first if you want the key added for next time.")
                      + " The password is not saved.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                SecureField("", text: $otp, prompt: Text("Password for this sign-in only").foregroundColor(Color("TextTertiary")))
+                SecureField("", text: $otp, prompt: Text("Password for this sign-in only").foregroundColor(Color.lookTertiary))
                     .textContentType(.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -459,8 +459,8 @@ struct ACIAddComputerSheet: View {
                 if let copy {
                     if copy.ok {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "checkmark").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
-                            Text(copy.words).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            Image(systemName: "checkmark").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
+                            Text(copy.words).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                         }
                     } else {
                         mono(copy.words, secondary: true)
@@ -486,7 +486,7 @@ struct ACIAddComputerSheet: View {
                         mono("New \(seen)", secondary: true)
                         if let f = r.expectedFingerprint { mono("Trusted until now \(f)") }
                         Text("Only trust it if you changed this server’s key.")
-                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
                             ACIPillButton(title: trustBusy ? "Trusting…" : "Trust new key") { trustNewKey(seen) }
@@ -525,11 +525,11 @@ struct ACIAddComputerSheet: View {
         switch found {
         case .loading:
             Text("Looking on your network…")
-                .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                 .accessibilityIdentifier("aciAddFoundScanning")
         case .off(let off):
             VStack(alignment: .leading, spacing: 8) {
-                Text(off.message).font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                Text(off.message).font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("aciAddFoundOff")
                 if !off.turnedOff { ACIPillButton(title: "Scan again") { scanNonce += 1 } }
@@ -537,7 +537,7 @@ struct ACIAddComputerSheet: View {
         case .ok(let list) where list.isEmpty:
             VStack(alignment: .leading, spacing: 8) {
                 Text("Nothing found. Computers with Remote Login (SSH) turned on show up here.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookTertiary)
                     .accessibilityIdentifier("aciAddFoundEmpty")
                 ACIPillButton(title: "Scan again") { scanNonce += 1 }
             }
@@ -624,7 +624,7 @@ struct ACIAddComputerSheet: View {
                     Text(title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 }
                 Text(sub)
-                    .font(.system(size: 11.5)).foregroundColor(Color("TextTertiary"))
+                    .font(.system(size: 11.5)).foregroundColor(Color.lookTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
@@ -645,14 +645,14 @@ struct ACIAddComputerSheet: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 if let icon {
-                    Image(systemName: icon).font(.system(size: 16)).foregroundColor(Color("TextSecondary"))
+                    Image(systemName: icon).font(.system(size: 16)).foregroundColor(Color.lookSecondary)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 15)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                    Text(sub).font(.system(size: 12, design: .monospaced)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                    Text(sub).font(.system(size: 12, design: .monospaced)).foregroundColor(Color.lookTertiary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "plus").font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                Image(systemName: "plus").font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
             .frame(minHeight: 52)
             .contentShape(Rectangle())
@@ -666,7 +666,7 @@ struct ACIAddComputerSheet: View {
         Text(text.uppercased())
             .font(.system(size: 11, design: .monospaced))
             .tracking(0.8)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .padding(.top, 8)
             .accessibilityAddTraits(.isHeader)
     }
@@ -695,7 +695,7 @@ struct ACIAddComputerSheet: View {
     private func mono(_ text: String, secondary: Bool = false) -> some View {
         Text(text)
             .font(.system(size: 12, design: .monospaced))
-            .foregroundColor(secondary ? Color("TextSecondary") : Color("TextTertiary"))
+            .foregroundColor(secondary ? Color.lookSecondary : Color.lookTertiary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -846,7 +846,7 @@ struct ACIPairCodeSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(expiryLine).font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            Text(expiryLine).font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             codeRow
             osPicker
             steps
@@ -876,7 +876,7 @@ struct ACIPairCodeSection: View {
                 Text(code.code)
                     .font(.system(size: 17, weight: .medium, design: .monospaced))
                     .tracking(2)
-                    .foregroundColor(expired ? Color("TextTertiary") : Color("TextPrimary"))
+                    .foregroundColor(expired ? Color.lookTertiary : Color("TextPrimary"))
                     .textSelection(.enabled)
                     .accessibilityLabel("Pairing code \(code.code.map(String.init).joined(separator: " "))")
                 Spacer(minLength: 8)
@@ -893,12 +893,12 @@ struct ACIPairCodeSection: View {
                     .accessibilityIdentifier("aciAddPairCopy")
                 }
             } else if let error {
-                Text(error).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                Text(error).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Try again") { nonce += 1 }.font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             } else {
-                Text("Getting a code…").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Text("Getting a code…").font(.system(size: 14)).foregroundColor(Color.lookTertiary)
                 Spacer()
             }
         }
@@ -966,7 +966,7 @@ struct ACIPairCodeSection: View {
          + Text("[Download Allternit Desktop](https://www.allternit.com/download)")
          + Text(" · macOS 14+, Windows 11, Ubuntu 22.04+"))
             .font(.system(size: 12))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .tint(Color("TextPrimary"))
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -984,7 +984,7 @@ struct ACIPairCodeSection: View {
             HStack(spacing: 8) {
                 ControlPulseDot()
                 Text("Waiting for the computer to enter the code…")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
             .accessibilityIdentifier("aciAddPairWaiting")
         }

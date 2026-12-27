@@ -703,6 +703,19 @@ export const SessionRoutes = lazy(() =>
       },
     )
     .get(
+      "/:sessionID/task-anchor/:messageID",
+      describeRoute({
+        summary: "Check a task source without returning transcript content",
+        operationId: "session.taskAnchor",
+        responses: { 200: { description: "Message belongs to this session", content: { "application/json": { schema: resolver(z.object({ present: z.boolean() })) } } } },
+      }),
+      validator("param", z.object({ sessionID: z.string().min(1).max(200), messageID: z.string().min(1).max(200) })),
+      async (c) => {
+        const { sessionID, messageID } = c.req.valid("param")
+        return c.json({ present: MessageV2.hasTaskAnchor(sessionID, messageID) })
+      },
+    )
+    .get(
       "/:sessionID/messages",
       describeRoute({
         summary: "List session messages",

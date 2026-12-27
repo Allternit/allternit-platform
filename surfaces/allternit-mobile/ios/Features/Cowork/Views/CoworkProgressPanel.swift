@@ -74,7 +74,7 @@ struct CoworkProgressPanel: View {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: task.isDone ? "checkmark.square.fill" : "square")
                                 .font(.system(size: 13))
-                                .foregroundColor(task.isDone ? Color("AccentPrimary") : Color("TextSecondary"))
+                                .foregroundColor(task.isDone ? Color("AccentPrimary") : Color.lookSecondary)
 
                             Text(task.text)
                                 .font(.system(size: 13))
@@ -104,7 +104,7 @@ struct CoworkProgressPanel: View {
                         HStack(spacing: 6) {
                             Image(systemName: "doc.text")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
 
                             Text(path)
                                 .font(.system(size: 12, weight: .medium))
@@ -123,7 +123,7 @@ struct CoworkProgressPanel: View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             Text(text)
                 .font(.system(size: 13, weight: .semibold))

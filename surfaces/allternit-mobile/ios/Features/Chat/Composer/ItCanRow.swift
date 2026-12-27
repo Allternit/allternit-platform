@@ -95,7 +95,7 @@ struct ItCanRow: View {
             ProgressView().controlSize(.small).padding(.horizontal, 8)
         } else if tools.tools.isEmpty {
             Text(tools.phase == .failed ? "Couldn't load your tools." : "No connected tools yet. Connect some in Settings.")
-                .font(.system(size: 12)).foregroundColor(Color("TextTertiary")).padding(.horizontal, 8)
+                .font(.system(size: 12)).foregroundColor(Color.lookTertiary).padding(.horizontal, 8)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -132,7 +132,7 @@ struct ItCanRow: View {
             Text("IT CAN")
                 .font(.system(size: 10, weight: .bold))
                 .tracking(0.6)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .accessibilityHidden(true)
             if entry.connectors != .none {
                 toggle("Use my tools", on: choices.connectors) {
@@ -167,7 +167,7 @@ struct ItCanRow: View {
                     }
                 Text(label)
                     .font(.system(size: 12, weight: on ? .bold : .regular))
-                    .foregroundColor(Color(on ? "TextPrimary" : "TextSecondary"))
+                    .foregroundColor(Color.lookNamed(on ? "TextPrimary" : "TextSecondary"))
                     .fixedSize()
             }
             .frame(minHeight: 32)

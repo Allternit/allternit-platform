@@ -9,6 +9,8 @@ import { redactForExport, redactPrivate, scanWorkspaceTar, type TraceEntry } fro
 import { EvalRunner } from "@/runtime/eval/runner"
 import { estimate as estimateRun, loadSuite, type Estimate } from "@/runtime/eval/estimate"
 import * as EvalJobs from "@/runtime/eval/jobs"
+import { AUTO_MAX_LOSS, AUTO_MIN_TASKS, compareSuite, type SuiteComparison } from "@/runtime/eval/guidance-comparison"
+import { spent } from "@/runtime/eval/live"
 import { mulberry32 } from "@/runtime/eval/stats"
 import { recordedTrajectory } from "@/runtime/eval/trajectory"
 import { SessionTrace } from "@/runtime/session/trace"
@@ -277,6 +279,9 @@ export function printReport(report: any, out: Out, labels?: Map<string, string>)
     rows.push([r.id, r.label ?? labels?.get(r.id) ?? "-", r.pass ? "yes" : "no", `${r.passes}/${r.attempts}`, fmtTokens(r.tokens ?? 0), fmtMs(r.ms ?? 0)])
   }
   if (rows.length > 1) printTable(out, rows)
+  for (const r of report.extra?.per_case ?? []) {
+    if (r.invalid) out(`${r.id}: ${r.invalid} of ${r.attempts} runs measured nothing (${(r.invalid_reasons ?? []).join(", ")})`)
+  }
   for (const [name, s] of Object.entries<any>(report.suites ?? {})) {
     const ci = s.ci95 ? ` (95% range ${s.ci95.low} to ${s.ci95.high})` : ""
     out(`${name}: ${s.passed}/${s.graded} passed, pass rate ${s.pass_rate ?? "n/a"}${ci}${s.skipped ? `, ${s.skipped} skipped` : ""}`)
@@ -382,7 +387,7 @@ export async function runRun(args: RunArgs, out: Out = stdout, deps: Partial<Run
           break
         }
         if (v.state === "failed")
-          throw new EvalCliError(v.error === "price_check" ? "Stopped: the first run cost more than the price shown." : `The run failed: ${v.error ?? "unknown error"}`)
+          throw new EvalCliError(v.error === "price_check" ? "Stopped: the first run cost more than the price shown." : v.error === "price_unknown" ? "Stopped after one run: the price of this model is unknown, so the rest could not be costed." : `The run failed: ${v.error ?? "unknown error"}`)
         if (v.state === "cancelled") throw new EvalCliError("The run was cancelled.")
         await new Promise((r) => setTimeout(r, d.pollMs))
       }
@@ -437,6 +442,136 @@ export async function runRun(args: RunArgs, out: Out = stdout, deps: Partial<Run
     }
   }
   return { report, ok }
+}
+
+export interface CompareArgs extends SelectArgs {
+  model?: string
+  pairs?: number
+  maxUsd?: number
+  allowEffects?: boolean
+  json?: boolean
+  yes?: boolean
+}
+
+const STOPPED: Record<string, string> = {
+  cancelled: "Cancelled. The report holds the pairs that finished.",
+  declined: "Stopped after the first pair, as you asked.",
+  price_unknown: "Stopped after the first pair: nothing shows what it cost, so the rest could not be costed.",
+  price_check: "Stopped after the first pair: at that price the run costs more than 1.5 times the estimate.",
+  no_price: "Stopped after the first pair: there was no estimate to check it against. Set --max-usd to allow the rest.",
+  max_usd: "Stopped: the next pair could go over --max-usd.",
+}
+
+/** Reasons that come from the machine, the model or the login, not from one case. */
+const SETUP_PROBLEMS: ReadonlySet<string> = new Set(["not_started", "no_session", "no_trace", "wrong_profile"])
+
+export function printComparison(r: SuiteComparison, out: Out) {
+  const s = r.summary
+  const pct = (x: number | null) => (x === null ? "-" : `${(x * 100).toFixed(1)}%`)
+  const points = (x: number) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(1)}`
+  printTable(out, [
+    ["", "PASS RATE", "INVALID", "COST", "TOKENS", "TIME"],
+    ...(["full", "lean"] as const).map((arm) => {
+      const a = s[arm]
+      return [arm === "full" ? "Full" : "Lean", pct(a.pass_rate), `${a.invalid}/${a.attempts}`, a.cost_usd === null ? "unknown" : `$${a.cost_usd.toFixed(4)}`, a.tokens === null ? "unknown" : fmtTokens(a.tokens), fmtMs(a.ms)]
+    }),
+  ])
+  for (const arm of ["full", "lean"] as const) {
+    const reasons = Object.entries(s[arm].invalid_reasons)
+    if (reasons.length) out(`${arm === "full" ? "Full" : "Lean"} runs that measured nothing: ${reasons.map(([k, n]) => `${k} ${n}`).join(", ")}`)
+  }
+  if (s.difference === null) out("No task was measured in both modes, so there is nothing to compare.")
+  else out(`Lean against Full: ${points(s.difference)} points${s.ci95 ? ` (95% range ${points(s.ci95.low)} to ${points(s.ci95.high)})` : ""}, over ${s.tasks} task${s.tasks === 1 ? "" : "s"}`)
+  if (s.cost_ratio !== null) out(`Lean cost ${pct(s.cost_ratio)} of Full`)
+  if (s.warnings.includes("too_few_tasks")) out("Too few tasks to say which mode is better.")
+  if (s.warnings.some((w) => w.startsWith("invalid"))) out("Too many runs measured nothing, or more in one mode than the other. Fix those before trusting the rates.")
+  out(
+    s.within_auto_limit
+      ? `Lean is within the ${AUTO_MAX_LOSS * 100}-point limit for Auto.`
+      : `Not shown to be within the ${AUTO_MAX_LOSS * 100}-point limit for Auto, which needs ${AUTO_MIN_TASKS} tasks.`,
+  )
+  out("This does not change Auto.")
+}
+
+export async function runCompare(args: CompareArgs, out: Out = stdout, deps: Partial<RunDeps> & { outRoot?: string } = {}): Promise<SuiteComparison> {
+  const d = { ...realRunDeps(), ...deps }
+  const model = args.model?.trim()
+  const pairs = args.pairs ?? 1
+  // Named, because Full and Lean must run on the same model and the default can change.
+  if (!model?.includes("/")) throw new EvalCliError("Name the model with --model provider/model.")
+  if (!Number.isInteger(pairs) || pairs < 1) throw new EvalCliError("--pairs must be a whole number, 1 or more.")
+  if (args.maxUsd !== undefined && !(args.maxUsd > 0)) throw new EvalCliError("--max-usd must be above 0.")
+  const sel = await selectCases(args)
+  const est = await d.estimate({ suite: args.suite, suiteDir: args.suiteDir, caseIds: sel.ids, k: pairs * 2, model })
+  const loaded = await loadSuite({ suite: args.suite, suiteDir: args.suiteDir, caseIds: est.case_ids })
+  if (loaded.cases.length === 0) throw new EvalCliError("That suite has no cases to run.")
+  const blocked = loaded.cases.filter((c) => c.case.effects === "allow")
+  if (blocked.length && !args.allowEffects) throw new EvalCliError(`These cases may act outside the test folder: ${blocked.map((c) => c.id).join(", ")}. Add --allow-effects to run them twice, or leave them out with --skip-case.`)
+
+  // Progress and prices go to stderr with --json so stdout stays one JSON document.
+  const say: Out = args.json ? (l) => console.error(l) : out
+  say(estimateLine(est))
+  if (!args.yes) {
+    if (!d.isTTY) throw new EvalCliError("This run uses your model. Add --yes to start it without asking.")
+    if (!(await d.confirm(`Run the first pair? ${est.attempts > 2 ? "You see its real cost before the rest. " : ""}[y/N] `))) throw new EvalCliError("Run cancelled. Nothing was started.")
+  }
+
+  const dir = path.join(d.outRoot ?? path.join(EvalStore.root(), "comparisons"), `cmp_${Date.now().toString(36)}`)
+  const abort = new AbortController()
+  const onSigint = () => abort.abort()
+  process.once("SIGINT", onSigint)
+  let largest = 0
+  try {
+    const report = await compareSuite({
+      ...d.live,
+      suite: est.suite,
+      cases: loaded.cases,
+      model,
+      pairs,
+      seed: args.seed ?? 1,
+      environmentID: `${process.platform}-${process.arch}`,
+      providerConfigID: `${model.split("/")[0]}:${est.billing}`,
+      allowEffects: args.allowEffects,
+      signal: abort.signal,
+      outDir: dir,
+      afterPair: async ({ pair, done, total, spent: used }) => {
+        say(`Progress: ${done}/${total} pairs${used === null ? "" : ` · $${used.toFixed(4)} so far`}`)
+        if (done === 1) {
+          // A set-up problem would repeat in every pair, and each one costs money.
+          const broken = [pair.full, pair.lean].find((a) => a?.verdict === "invalid" && SETUP_PROBLEMS.has(a.reason ?? ""))
+          if (broken) return `setup: ${broken.reason}`
+        }
+        if (done === total) return
+        // A plan has no charge per run to check, unless a dollar limit was asked for.
+        if (est.billing === "plan" && args.maxUsd === undefined) {
+          if (done === 1 && !args.yes && !(await d.confirm(`Run the other ${total - 1} pairs? [y/N] `))) return "declined"
+          return
+        }
+        if (used === null) return "price_unknown"
+        largest = Math.max(largest, (pair.full ? spent(pair.full).cost ?? 0 : 0) + (pair.lean ? spent(pair.lean).cost ?? 0 : 0))
+        if (args.maxUsd !== undefined && used + largest > args.maxUsd) return "max_usd"
+        if (done > 1) return
+        const projected = used * total
+        say(`The first pair cost $${used.toFixed(4)}. All ${total} would cost about $${projected.toFixed(2)}.`)
+        if (!args.yes) return (await d.confirm(`Run the other ${total - 1} pairs? [y/N] `)) ? undefined : "declined"
+        if (args.maxUsd !== undefined) return
+        if (est.usd_est === undefined) return "no_price"
+        if (projected > EvalJobs.PRICE_CHECK_FACTOR * est.usd_est) return "price_check"
+      },
+    })
+    if (args.json) out(JSON.stringify(report, null, 2))
+    else printComparison(report, out)
+    if (report.stopped) say(
+        STOPPED[report.stopped] ??
+          (report.stopped === "setup: wrong_profile"
+            ? "Stopped after the first pair: this model did not run the mode that was asked for. Lean needs a model that Gizzi runs itself."
+            : `Stopped after the first pair (${report.stopped}). The same problem would repeat in every pair.`),
+      )
+    say(`Saved in ${dir}`)
+    return report
+  } finally {
+    process.off("SIGINT", onSigint)
+  }
 }
 
 export async function runReport(args: { runID: string; json?: boolean }, out: Out = stdout) {
@@ -571,6 +706,29 @@ const EstimateCommand = cmd({
   }),
 })
 
+const CompareCommand = cmd({
+  command: "compare",
+  describe: "run a suite with Full and Lean Guidance and compare them",
+  builder: (y: Argv) =>
+    y
+      .option("suite", { type: "string", describe: "suite id in your test cases" })
+      .option("suite-dir", { type: "string", describe: "path to a suite folder" })
+      .option("model", { type: "string", demandOption: true, describe: "provider/model, used for both modes" })
+      .option("pairs", { type: "number", default: 1, describe: "Full and Lean pairs per case" })
+      .option("max-usd", { type: "number", describe: "stop before a pair that could go over this" })
+      .option("allow-effects", { type: "boolean", describe: "also run cases that may act outside the test folder" })
+      .option("fraction", { type: "number", describe: "share of the cases to run, 0 to 1" })
+      .option("seed", { type: "number", describe: "seed for the sample and the range" })
+      .option("split", { type: "string", choices: ["dev", "holdout", "all"], describe: "which cases to use" })
+      .option("skip-case", { type: "string", array: true, describe: "leave this case id out (repeatable)" })
+      .option("json", { type: "boolean" })
+      .option("yes", { type: "boolean", describe: "start without asking; stops after one pair if the price is off or unknown" }),
+  handler: guarded(async (a: any) => {
+    const r = await runCompare({ ...a, suiteDir: a.suiteDir ?? a["suite-dir"], skipCases: a.skipCase ?? a["skip-case"], maxUsd: a.maxUsd ?? a["max-usd"], allowEffects: a.allowEffects ?? a["allow-effects"] })
+    if (!r.complete) process.exit(1)
+  }),
+})
+
 const ReportCommand = cmd({
   command: "report <runID>",
   describe: "show the results of a run",
@@ -596,6 +754,6 @@ const BaselineCommand = cmd({
 export const EvalCommand = cmd({
   command: "eval",
   describe: "test cases and checks for Gizzi",
-  builder: (y: Argv) => y.command(CaseCommand).command(RunCommand).command(EstimateCommand).command(ReportCommand).command(BaselineCommand).demandCommand(),
+  builder: (y: Argv) => y.command(CaseCommand).command(RunCommand).command(EstimateCommand).command(CompareCommand).command(ReportCommand).command(BaselineCommand).demandCommand(),
   async handler() {},
 })

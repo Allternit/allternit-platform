@@ -101,7 +101,7 @@ struct ModelPickerSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 15))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 TextField("Search every model", text: $query)
                     .font(.system(size: 16))
                     .foregroundColor(Color("TextPrimary"))
@@ -122,7 +122,7 @@ struct ModelPickerSheet: View {
                         } label: {
                             Text(f.rawValue)
                                 .font(.system(size: 12))
-                                .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+                                .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
                                 .padding(.horizontal, 10).padding(.vertical, 3)
                                 .background(on ? Color("FillNeutral") : Color.clear, in: Capsule())
                                 .overlay(Capsule().stroke(on ? Color("AccentPrimary").opacity(0.5) : Color("BorderSubtle"), lineWidth: 1))
@@ -187,7 +187,7 @@ struct ModelPickerSheet: View {
                 icon.frame(width: 28, height: 28).foregroundColor(active ? Color("BgPrimary") : Color("TextPrimary"))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(active ? Color("BgPrimary") : Color("TextPrimary"))
-                    Text(detail).font(.system(size: 10.5)).foregroundColor(active ? Color("BgPrimary").opacity(0.65) : Color("TextTertiary"))
+                    Text(detail).font(.system(size: 10.5)).foregroundColor(active ? Color("BgPrimary").opacity(0.65) : Color.lookTertiary)
                 }
             }
             .padding(.leading, 6)
@@ -212,11 +212,11 @@ struct ModelPickerSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.name).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                    Text(accountSummary(model.provider)).font(.system(size: 11.5)).foregroundColor(Color("TextTertiary")).lineLimit(2)
+                    Text(accountSummary(model.provider)).font(.system(size: 11.5)).foregroundColor(Color.lookTertiary).lineLimit(2)
                     ForEach(windows) { w in
                         VStack(alignment: .leading, spacing: 3) {
                             HStack {
-                                Text(w.displayLabel).font(.system(size: 11)).foregroundColor(Color("TextSecondary"))
+                                Text(w.displayLabel).font(.system(size: 11)).foregroundColor(Color.lookSecondary)
                                 Spacer()
                                 Text("\(Int((w.usedRatio * 100).rounded()))%\(w.resetDate.map { " · resets " + $0.formatted(.dateTime.weekday().hour().minute()) } ?? "")")
                                     .font(.system(size: 11)).foregroundColor(Color("TextPrimary")).monospacedDigit()
@@ -235,13 +235,13 @@ struct ModelPickerSheet: View {
                         HStack(spacing: 10) {
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 13))
-                                .foregroundColor(modelStore.fastMode ? .white : Color("TextSecondary"))
+                                .foregroundColor(modelStore.fastMode ? .white : Color.lookSecondary)
                                 .frame(width: 28, height: 28)
                                 .background(modelStore.fastMode ? Color(red: 0.851, green: 0.467, blue: 0.341) : Color("FillNeutral"), in: Circle())
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Fast").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                                 Text(modelStore.fastMode ? "Priority · faster replies, more usage" : "Standard speed")
-                                    .font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                                    .font(.system(size: 11)).foregroundColor(Color.lookTertiary)
                             }
                         }
                     }
@@ -253,7 +253,7 @@ struct ModelPickerSheet: View {
             } else {
                 Text("This model has no thinking setting.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -311,10 +311,10 @@ struct ModelPickerSheet: View {
     private func deviceGroup(_ title: String, icon: String, rows: [DeviceRow]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).frame(width: 15)
-                Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundColor(Color("TextSecondary"))
+                Image(systemName: icon).font(.system(size: 12)).foregroundColor(Color.lookSecondary).frame(width: 15)
+                Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundColor(Color.lookSecondary)
                 Spacer()
-                Text("\(rows.count)").font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                Text("\(rows.count)").font(.system(size: 11)).foregroundColor(Color.lookTertiary)
             }
             .padding(.horizontal, 6).padding(.top, 14).padding(.bottom, 4)
             VStack(spacing: 0) {
@@ -340,11 +340,11 @@ struct ModelPickerSheet: View {
                     if row.offline {
                         HStack(spacing: 3) {
                             Circle().fill(Theme.statusSuccess).frame(width: 5, height: 5)
-                            Text("works offline").font(.system(size: 10.5)).foregroundColor(Color("TextTertiary"))
+                            Text("works offline").font(.system(size: 10.5)).foregroundColor(Color.lookTertiary)
                         }
                     }
                 }
-                Text(row.detail).font(.system(size: 11)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                Text(row.detail).font(.system(size: 11)).foregroundColor(Color.lookTertiary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if selected {
@@ -484,10 +484,10 @@ struct ModelPickerSheet: View {
                     Text(group.title.uppercased())
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(0.8)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                     Spacer()
-                    Text("\(group.rows.count)").font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
+                    Text("\(group.rows.count)").font(.system(size: 11)).foregroundColor(Color.lookTertiary)
                 }
                 .padding(.horizontal, 6)
                 .padding(.top, 14)
@@ -522,7 +522,7 @@ struct ModelPickerSheet: View {
                 // Desktop row: the one-line description, else the provider.
                 Text(rowSubtitle(model))
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if PersonModels.providerNames[model.provider] != nil { rowBadge("Subscription") }
@@ -533,7 +533,7 @@ struct ModelPickerSheet: View {
                         Image(systemName: "lock.fill").font(.system(size: 9.5, weight: .semibold))
                         Text(modelStore.lockReason(for: model.id) ?? "Needs credits").font(.system(size: 11, weight: .medium))
                     }
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer(minLength: 4)
@@ -543,7 +543,7 @@ struct ModelPickerSheet: View {
             Button(action: { toggleFavorite(model.id) }) {
                 Image(systemName: favorite ? "star.fill" : "star")
                     .font(.system(size: 14))
-                    .foregroundColor(favorite ? Color("AccentPrimary") : Color("TextTertiary"))
+                    .foregroundColor(favorite ? Color("AccentPrimary") : Color.lookTertiary)
                     .frame(width: 30, height: 30)
                     .contentShape(Rectangle())
             }
@@ -564,7 +564,7 @@ struct ModelPickerSheet: View {
     private func rowBadge(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 10))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .background(Color("FillNeutral"), in: RoundedRectangle(cornerRadius: 4))
@@ -762,7 +762,7 @@ struct ModelProviderMark: View {
             } else {
                 Image(systemName: "terminal")
                     .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(width: size, height: size)

@@ -40,6 +40,11 @@ pub enum ApiError {
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
+    /// Only the person may do this, from their own signed-in app: never an
+    /// agent, a computer, an API key or an OAuth token. 403 `person_required`.
+    #[error("Person required: {0}")]
+    PersonRequired(String),
+
     /// Payment required — e.g. a credits transfer the wallet cannot cover.
     #[error("Payment required: {0}")]
     PaymentRequired(String),
@@ -184,6 +189,9 @@ impl IntoResponse for ApiError {
                 "Unauthorized".to_string(),
             ),
             ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, "FORBIDDEN", msg.clone()),
+            ApiError::PersonRequired(msg) => {
+                (StatusCode::FORBIDDEN, "person_required", msg.clone())
+            }
             ApiError::PaymentRequired(msg) => (
                 StatusCode::PAYMENT_REQUIRED,
                 "PAYMENT_REQUIRED",

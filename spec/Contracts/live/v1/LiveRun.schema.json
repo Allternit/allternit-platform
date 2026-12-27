@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.allternit.com/live/1.1.0/LiveRun.schema.json",
+  "$id": "https://schemas.allternit.com/live/1.2.0/LiveRun.schema.json",
   "title": "Allternit Live run contract live_run.v1",
   "$comment": "Human-readable contract: handoffs/allternit-live-2026-12-19/CONTRACT.md. Wire is camelCase; enum values are snake_case. Writers match this schema exactly (every object is additionalProperties:false). Readers ignore unknown fields (CONTRACT.md 6). The root validates a LiveRun; the event, commands and relay are under $defs.",
   "$ref": "#/$defs/LiveRun",
@@ -176,6 +176,45 @@
         }
       }
     },
+    "HumanAsk": {
+      "$comment": "Contract 1.2.0. An open request_human ask in this run: the agent waits until the person did a step themselves. Nothing is approved here, so it is not a needsYou item and it does not change state. A secret ask is never listed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "actorId", "computerId", "title", "phase", "canBring", "picture", "timeoutAt"],
+      "properties": {
+        "id": {
+          "$comment": "The ask_id of computer.human_requested and of POST /computers/:id/human-window.",
+          "$ref": "#/$defs/Id"
+        },
+        "actorId": { "$ref": "#/$defs/Id" },
+        "computerId": { "$ref": "#/$defs/Id" },
+        "app": {
+          "$comment": "The app the person must use. Omitted = unknown; never guessed from the frontmost app.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+            "bundleId": { "type": "string", "minLength": 1, "maxLength": 200 }
+          }
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "phase": {
+          "$comment": "asked = waiting for the person; here = the person brought the app to their screen.",
+          "enum": ["asked", "here"]
+        },
+        "canBring": {
+          "$comment": "bring_here can work for this app. Only Desktop on that same Mac may send it.",
+          "type": "boolean"
+        },
+        "picture": {
+          "$comment": "GET /computers/:id/human-window/picture can show the app's window. The picture itself is never in the run.",
+          "type": "boolean"
+        },
+        "timeoutAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
     "ResultRow": {
       "type": "object",
       "additionalProperties": false,
@@ -269,6 +308,11 @@
         "needsYou": {
           "type": "array",
           "items": { "$ref": "#/$defs/NeedsYou" }
+        },
+        "humanAsks": {
+          "$comment": "Contract 1.2.0, optional. Omitted or empty = no open ask.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/HumanAsk" }
         },
         "results": {
           "type": "array",
@@ -396,6 +440,18 @@
         "action": { "$ref": "#/$defs/ResultAction" }
       }
     },
+    "HumanCommand": {
+      "$comment": "Contract 1.2.0. The person's answer to a humanAsks item, with the same checks as POST /computers/:id/human-window (its action bring is bring_here here).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "runId", "askId", "action"],
+      "properties": {
+        "command": { "const": "human" },
+        "runId": { "$ref": "#/$defs/Id" },
+        "askId": { "$ref": "#/$defs/Id" },
+        "action": { "enum": ["bring_here", "done", "stop"] }
+      }
+    },
     "LiveRunCommand": {
       "title": "LiveRunCommand",
       "oneOf": [
@@ -404,7 +460,8 @@
         { "$ref": "#/$defs/StopCommand" },
         { "$ref": "#/$defs/SetDisplayCommand" },
         { "$ref": "#/$defs/AnswerCommand" },
-        { "$ref": "#/$defs/ResultActionCommand" }
+        { "$ref": "#/$defs/ResultActionCommand" },
+        { "$ref": "#/$defs/HumanCommand" }
       ]
     },
     "LiveRunRelay": {

@@ -1,0 +1,14 @@
+{
+  "name": "cancel-not-yours-404",
+  "endpoint": "DELETE /api/v1/team/messages/:id",
+  "caller": "user",
+  "response": {
+    "status": 404,
+    "schema": "ApiError",
+    "body": {
+      "error": "NOT_FOUND",
+      "message": "No such message.",
+      "code": "NOT_FOUND"
+    }
+  }
+}

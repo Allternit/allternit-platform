@@ -61,6 +61,26 @@ Every op is a JSON-RPC method on the sidecar's socket.
 
 `run_batch` stops at the first failed step or check and then reads once. After it, the engine that didn't run the steps confirms the last `expect`: on macOS that is arc's freshness check (a fresh, uncached walk), elsewhere Cua's `verify_state`. This catches a batch that "succeeded" without the app reacting.
 
+### One app for a person
+
+`human_window` carries a person's own actions while an agent waits for them ([Human hand-off](/tools/computer-toolset#human-hand-off)). It is a control method, not an agent tool. Params: `{ op, app? | pid?, window_id?, prev_front_pid?, was_own?, x?, y?, kind?, text?, key?, dy? }`.
+
+| `op` | Does | Answer |
+|---|---|---|
+| `probe` | Finds the app and window. Moves nothing. | `{ ok, app, can_bring, was_own, picture, reason? }` |
+| `bring` | Records the front app, brings the window back from the agents' own screen if it is there, then raises it. | `{ ok, was_own, prev_front_pid, reason? }` |
+| `return` | Moves it back to the own screen if it came from there, then gives focus back to what you were using before. | `{ ok, app_returned, front_restored, return_note? }` |
+| `picture` | A PNG of that window only. | `{ ok, png_base64, width, height, hash, reason? }` |
+| `input` | One tap, text, key or scroll into that window, in the background. | `{ ok, reason? }` |
+
+`kind` is `tap`, `type`, `key` or `scroll`. `key` is one of `ENTER`, `TAB`, `BACKSPACE`, `DELETE`, `ESCAPE`, `SPACE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, in upper case, with no modifier combinations. `dy` is a fraction of the picture's height: positive scrolls down, and it is clamped to the range -5 to 5.
+
+`prev_front_pid` is never Allternit Desktop, and is null when unknown. It can be the target app itself, when you were already using your own window of it; `return` then gives focus back to that window and never leaves the agent's window focused.
+
+With `window_id`, only that window moves or rises; if that is not possible, `can_bring` is false. A failure answers `ok: false` with `unsupported`, `app_not_running`, `window_gone`, `cannot_raise` or `driver_error`. `text` and `key` are never logged, returned or stored.
+
+macOS does all five. On Windows a window can come to the front and stays there, and `picture` and `input` are `unsupported`. Linux is `unsupported`. This needs the Allternit version that ships it.
+
 ## Element ids and map versions
 
 - An element's id is a hash of its role, its name and its tree path. A path segment is `role:n`, where `n` counts only earlier siblings with the same role **and** name, so a new row with another name doesn't shift anyone's id. Identical twins under one parent also mix in their bbox, measured from the window's corner and rounded to 8 pt, so moving the window doesn't change ids.

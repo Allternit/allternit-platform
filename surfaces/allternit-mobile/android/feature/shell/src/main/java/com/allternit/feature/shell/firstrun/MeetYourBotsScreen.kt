@@ -48,6 +48,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableStateOf
@@ -67,8 +68,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.allternit.feature.bots.NewBotCharacter
 import com.allternit.feature.shell.ModelStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.json.JsonObject
 import com.allternit.core.api.launchDeleteBound as launch
 
 /**
@@ -226,7 +229,31 @@ internal class MeetYourBotsModel(context: Context, private val scope: CoroutineS
     private fun input(): MeetFinishInput {
         val text = jobText.trim()
         return MeetFinishInput(entry, members, mainChoice, primaryName.trim().ifEmpty { null }, routines,
-            jobKey?.let { k -> if (text.isEmpty()) null else k to text })
+            jobKey?.let { k -> if (text.isEmpty()) null else k to text }, templateSheets)
+    }
+
+    /**
+     * The sheet each template's bot wears, or would get if added now: what its tile shows and what the run saves.
+     * The team resolves together, in order.
+     */
+    val templateSheets: Map<String, String> by derivedStateOf {
+        // Setting up A:// changes its look, so the pick replaces what it wears now.
+        val dresses = entry == MeetEntry.Setup && mainChoice !is MeetMainChoice.Bot
+        val worn = roster.filter { !(dresses && it.templateId == catalog.primary.id) }.mapNotNull { it.wornSheet }.toMutableList()
+        (mainChoice as? MeetMainChoice.Look)?.takeIf { entry == MeetEntry.Setup }?.let { worn += NewBotCharacter.sheet("gizzi-youtube/${it.id}") }
+        fun resolve(id: String): String? {
+            roster.firstOrNull { it.templateId == id }?.let { return it.wornSheet }
+            val own = NewBotCharacter.wornSheet((catalog.template(id)?.createBody as? JsonObject)?.get("config") as? JsonObject) ?: return null
+            return NewBotCharacter.pick(worn, own)
+        }
+        buildMap {
+            for (id in members) {
+                val sheet = resolve(id) ?: continue
+                put(id, sheet)
+                if (id !in existingTemplateIds) worn += sheet
+            }
+            for (t in catalog.templates) if (t.id !in members) resolve(t.id)?.let { put(t.id, it) }
+        }
     }
 
     fun startJob() {
@@ -280,7 +307,7 @@ internal class MeetYourBotsModel(context: Context, private val scope: CoroutineS
             add(MeetFinishItem("bot:$id", t.name, MeetItemStatus.Pending))
             if (drafts.isNotEmpty()) add(MeetFinishItem("routines", "Routines", MeetItemStatus.Pending))
         }
-        run(MeetFinishInput(entry, listOf(id), mainChoice, null, drafts, null), prior) {
+        run(MeetFinishInput(entry, listOf(id), mainChoice, null, drafts, null, templateSheets), prior) {
             if (state.botIds[id] != null) {
                 teamAtStart = teamAtStart + id
                 if (id !in members) members = members + id
@@ -471,7 +498,7 @@ private fun MeetVisual(model: MeetYourBotsModel, step: MeetYourBotsModel.Step, n
         MeetYourBotsModel.Step.Team -> {
             val n = model.members.size
             MeetTeamGrid(model.members, model.catalog, if (hasLeader) ({ LeaderTile(model, 68.dp, live = true) }) else null, model.leader,
-                if (n > 0) "$n bot${if (n > 1) "s" else ""} · tap to take one off" else "Tap a card to add a bot", model.existingTemplateIds, model::toggle)
+                if (n > 0) "$n bot${if (n > 1) "s" else ""} · tap to take one off" else "Tap a card to add a bot", model.existingTemplateIds, model::toggle, sheets = model.templateSheets)
         }
         MeetYourBotsModel.Step.Main -> MeetMainStage(leaderField(model), "${model.leader} idle") { LeaderTile(model, 150.dp, live = true) }
         MeetYourBotsModel.Step.Routines -> MeetRoutinesPicture(model)
@@ -496,7 +523,7 @@ private fun MeetVisual(model: MeetYourBotsModel, step: MeetYourBotsModel.Step, n
             val n = model.members.size
             MeetTeamGrid(model.members, model.catalog, { LeaderTile(model, 68.dp, live = true) }, model.leader,
                 "${model.leader.replaceFirstChar { it.uppercase() }} leads $n bot${if (n == 1) "" else "s"}",
-                model.existingTemplateIds + model.members.filter(model::isMade), model::toggle)
+                model.existingTemplateIds + model.members.filter(model::isMade), model::toggle, sheets = model.templateSheets)
         }
     }
 }
@@ -526,7 +553,7 @@ private fun LeaderTile(model: MeetYourBotsModel, size: androidx.compose.ui.unit.
 @Composable
 private fun KeyTile(model: MeetYourBotsModel, key: String, size: androidx.compose.ui.unit.Dp) {
     if (key == MEET_MAIN_KEY) LeaderTile(model, size)
-    else model.catalog.template(key)?.let { MeetTemplateTile(it.color, it.look, it.name, size) }
+    else model.catalog.template(key)?.let { MeetTemplateTile(it.color, it.look, it.name, size, model.templateSheets[it.id]) }
 }
 
 // Pieces
@@ -620,7 +647,7 @@ private fun TeamStep(model: MeetYourBotsModel) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         model.shownTemplates.forEach { t ->
-            TemplateCard(t, on = t.id in model.members, have = t.id in model.existingTemplateIds) { model.toggle(t.id) }
+            TemplateCard(t, on = t.id in model.members, have = t.id in model.existingTemplateIds, sheet = model.templateSheets[t.id]) { model.toggle(t.id) }
         }
     }
 }
@@ -633,7 +660,7 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TemplateCard(t: MeetBotTemplate, on: Boolean, have: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun TemplateCard(t: MeetBotTemplate, on: Boolean, have: Boolean = false, enabled: Boolean = true, sheet: String? = null, onClick: () -> Unit) {
     val c = setupColors
     Row(
         Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(14.dp))
@@ -641,7 +668,7 @@ private fun TemplateCard(t: MeetBotTemplate, on: Boolean, have: Boolean = false,
             .clickable(enabled = enabled, onClick = onClick).padding(12.dp).testTag("meet-template-${t.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        MeetTemplateTile(t.color, t.look, t.name, 44.dp)
+        MeetTemplateTile(t.color, t.look, t.name, 44.dp, sheet)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(t.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
             Text(if (have) "Already on your account" else t.tagline, fontSize = 12.5.sp, color = c.sub, maxLines = 2)
@@ -924,7 +951,7 @@ private fun DoneStep(model: MeetYourBotsModel) {
                         Text("Adding ${t.name}…", fontSize = 13.sp, color = c.sub)
                     }
                 } else {
-                    TemplateCard(t, on = model.isMade(t.id), enabled = !model.running && !model.mainFailed) { if (!model.isMade(t.id)) model.addLater(t.id) }
+                    TemplateCard(t, on = model.isMade(t.id), enabled = !model.running && !model.mainFailed, sheet = model.templateSheets[t.id]) { if (!model.isMade(t.id)) model.addLater(t.id) }
                 }
             }
         }

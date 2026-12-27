@@ -1,54 +1,54 @@
-//! Agent-sessions compatibility layer for the Allternit iOS app.
-//!
-//! The app speaks the platform protocol implemented by allternit-api
-//! (cmd/allternit-api/src/agent_session_routes.rs +
-//! cmd/allternit-api/src/v1_routes.rs agent_chat_bridge):
-//!
-//!   GET    /api/v1/agent-sessions              → { sessions, count }
-//!   POST   /api/v1/agent-sessions              → 201 session record
-//!   GET    /api/v1/agent-sessions/sync         → SSE session/event feed
-//!   GET    /api/v1/agent-sessions/:id          → session record
-//!   PATCH  /api/v1/agent-sessions/:id          → session record
-//!   DELETE /api/v1/agent-sessions/:id          → 204
-//!   GET    /api/v1/agent-sessions/:id/messages → bare message array
-//!   POST   /api/v1/agent-sessions/:id/messages → message record
-//!   POST   /api/v1/agent-sessions/:id/abort    → { success: true }
-//!   POST   /api/v1/agent-sessions/:id/revert   → session record
-//!   POST   /api/v1/agent-sessions/:id/unrevert → session record
-//!   POST   /api/v1/agent-sessions/:id/compact  → summary result
-//!   POST   /api/agent-chat                     → SSE reply stream
-//!
-//! allternit-api implements this as a thin gateway that translates the app
-//! contract into gizzi's native session/event contract over HTTP. This module
-//! is the same translation, but running INSIDE gizzi-code: it calls the
-//! session engine (Session/SessionPrompt/Bus) in-process instead of looping
-//! back over HTTP, so any gizzi instance can serve as the app's "agent brain"
-//! directly. Response shapes mirror the Rust handlers field-for-field; the
-//! consumer is AgentChatClient.swift (unchanged).
-//!
-//! Deliberate differences from the Rust bridge:
-//!
-//! - System instructions: the Rust bridge composes persona files (SOUL.md,
-//!   STYLE.md, registry system_prompt, response-style prefs) server-side and
-//!   wraps them in <system-instructions>. Here we rely on gizzi's native
-//!   context loading (InstructionPrompt.system() in session/instruction.ts
-//!   resolves GIZZI.md/CLAUDE.md/AGENTS.md/CONTEXT.md per directory level and
-//!   injects them into every turn) instead of duplicating that composition. A
-//!   client-sent systemPrompt is still honored via the same
-//!   <system-instructions>/<user-request> wrap the bridge uses.
-//!
-//! - The platform agent registry (allternit-api's sqlite: enabled_modes
-//!   surface allow-list, harness_config, SOUL/STYLE workspace files) does not
-//!   exist inside gizzi-code. `agent_id` is stored on the session natively
-//!   (Session.Info.agentID) but there is no registry lookup, no per-surface
-//!   allow-list check, and no harness push — the engine's own configured
-//!   providers/models are the brain.
-//!
-//! - Ephemeral (incognito) sessions and cowork `metadata.projectId` stamps are
-//!   kept in process memory (the Rust API keeps them in its own sqlite;
-//!   gizzi's session table has no columns for them). A process restart
-//!   forgets the flags; abandoned ephemeral sessions would reappear in list
-//!   responses until deleted.
+// Agent-sessions compatibility layer for the Allternit iOS app.
+//
+// The app speaks the platform protocol implemented by allternit-api
+// (cmd/allternit-api/src/agent_session_routes.rs +
+// cmd/allternit-api/src/v1_routes.rs agent_chat_bridge):
+//
+//   GET    /api/v1/agent-sessions              → { sessions, count }
+//   POST   /api/v1/agent-sessions              → 201 session record
+//   GET    /api/v1/agent-sessions/sync         → SSE session/event feed
+//   GET    /api/v1/agent-sessions/:id          → session record
+//   PATCH  /api/v1/agent-sessions/:id          → session record
+//   DELETE /api/v1/agent-sessions/:id          → 204
+//   GET    /api/v1/agent-sessions/:id/messages → bare message array
+//   POST   /api/v1/agent-sessions/:id/messages → message record
+//   POST   /api/v1/agent-sessions/:id/abort    → { success: true }
+//   POST   /api/v1/agent-sessions/:id/revert   → session record
+//   POST   /api/v1/agent-sessions/:id/unrevert → session record
+//   POST   /api/v1/agent-sessions/:id/compact  → summary result
+//   POST   /api/agent-chat                     → SSE reply stream
+//
+// allternit-api implements this as a thin gateway that translates the app
+// contract into gizzi's native session/event contract over HTTP. This module
+// is the same translation, but running INSIDE gizzi-code: it calls the
+// session engine (Session/SessionPrompt/Bus) in-process instead of looping
+// back over HTTP, so any gizzi instance can serve as the app's "agent brain"
+// directly. Response shapes mirror the Rust handlers field-for-field; the
+// consumer is AgentChatClient.swift (unchanged).
+//
+// Deliberate differences from the Rust bridge:
+//
+// - System instructions: the Rust bridge composes persona files (SOUL.md,
+//   STYLE.md, registry system_prompt, response-style prefs) server-side and
+//   wraps them in <system-instructions>. Here we rely on gizzi's native
+//   context loading (InstructionPrompt.system() in session/instruction.ts
+//   resolves GIZZI.md/CLAUDE.md/AGENTS.md/CONTEXT.md per directory level and
+//   injects them into every turn) instead of duplicating that composition. A
+//   client-sent systemPrompt is still honored via the same
+//   <system-instructions>/<user-request> wrap the bridge uses.
+//
+// - The platform agent registry (allternit-api's sqlite: enabled_modes
+//   surface allow-list, harness_config, SOUL/STYLE workspace files) does not
+//   exist inside gizzi-code. `agent_id` is stored on the session natively
+//   (Session.Info.agentID) but there is no registry lookup, no per-surface
+//   allow-list check, and no harness push — the engine's own configured
+//   providers/models are the brain.
+//
+// - Ephemeral (incognito) sessions and cowork `metadata.projectId` stamps are
+//   kept in process memory (the Rust API keeps them in its own sqlite;
+//   gizzi's session table has no columns for them). A process restart
+//   forgets the flags; abandoned ephemeral sessions would reappear in list
+//   responses until deleted.
 import { saveActivity, readActivity } from "@/runtime/session/code-activity"
 import { ModelThinking } from "@/runtime/providers/discovery/model-thinking"
 import { VendorMessage } from "@/runtime/session/vendor-message"

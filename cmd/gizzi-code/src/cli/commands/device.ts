@@ -14,6 +14,7 @@ import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { UI } from "@/cli/ui"
 import { platformFetch, PlatformSignedOutError } from "@/runtime/bots/platform-api"
+import { openInApp } from "@/runtime/services/api/inbox"
 
 class DeviceError extends Error {}
 
@@ -192,19 +193,6 @@ export function describeDeviceHold(h: DeviceHold): string[] {
 
 const holdId = (id: string) => (id.startsWith("approval:") ? id : `approval:${id}`)
 
-function holdFailure(r: Reply): string {
-  switch (r.body?.error) {
-    case "expired":
-      return "This request expired. Nothing was done. Ask the agent to try again."
-    case "changed":
-      return "The request changed after you reviewed it, or it was already answered. Nothing was approved. Run `gizzi device holds` and review it again."
-    case "review_required":
-      return "This approval needs a full review screen. Review it in Allternit Desktop."
-    default:
-      return `Couldn't answer it: ${reason(r)}`
-  }
-}
-
 async function loadDeviceHolds(): Promise<DeviceHold[]> {
   const r = await call("GET", "/api/v1/inbox?scope=needs_you")
   if (r.status === 401 || r.status === 403) throw new DeviceError("You're signed out. Run `gizzi login` first.")
@@ -237,7 +225,7 @@ const HoldsCmd = cmd({
 
 const ApproveCmd = cmd({
   command: "approve <id>",
-  describe: "review a held Mac write in full, then allow it or not",
+  describe: "read a held Mac write in full, then open it in the app to approve it",
   builder: (y: Argv) => y.positional("id", { type: "string", demandOption: true }),
   handler: (args) =>
     guard(async () => {
@@ -245,17 +233,11 @@ const ApproveCmd = cmd({
       const h = (await loadDeviceHolds()).find((x) => x.id === want)
       if (!h) throw new DeviceError("No waiting Mac request has that id. It may have expired or been answered. Run `gizzi device holds`.")
       for (const l of describeDeviceHold(h)) out(l)
-      const a = await ask("Allow this? [y/N] ")
-      if (a === undefined) return out("No terminal to ask on, so I left it. Review it in Allternit Desktop.")
-      if (!/^y(es)?$/i.test(a.trim())) return out("Not approved. It is still waiting. Deny it with: gizzi device deny <id>")
-      const r = await call("POST", `/api/v1/inbox/${encodeURIComponent(h.id)}/approve`, {
-        decision: "approve",
-        surface: "gizzi",
-        payloadHash: h.payloadHash,
-      })
-      if (r.status === 200) return out("Approved. It runs on the Mac when Allternit Desktop is open.")
-      process.exitCode = 1
-      out(r.status === 409 ? holdFailure(r) : `Couldn't answer it: ${reason(r)}`)
+      const a = await ask("Open it in the Allternit app to approve? [Y/n] ")
+      if (a === undefined) return out("No terminal to ask on, so I left it. Review it in the Allternit app.")
+      if (/^n(o)?$/i.test(a.trim())) return out("Not approved. It is still waiting. Deny it with: gizzi device deny <id>")
+      // Only the person's own sign-in approves a write on their Mac, and a terminal doesn't have it.
+      out(await openInApp(h.id))
     }),
 })
 

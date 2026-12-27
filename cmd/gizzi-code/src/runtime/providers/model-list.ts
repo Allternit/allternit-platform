@@ -62,6 +62,8 @@ export namespace ModelList {
     /** Position in the vendor's order, 0 = first. */
     rank?: number
     context?: number
+    /** `context` is a stand-in, not a figure the provider reported; print a dash. */
+    contextAssumed?: true
     output?: number
     /** A retired alias shown only because it is running (or with `all`). */
     hidden?: boolean
@@ -159,7 +161,7 @@ export namespace ModelList {
     providerID: string,
     modelID: string,
     discovered?: DiscoveredProvider,
-  ): { default: boolean; rank?: number; hidden?: boolean } {
+  ): { default: boolean; rank?: number; hidden?: boolean; contextAssumed?: true } {
     const index = discovered ? discovered.models.findIndex((m) => m.id === modelID) : -1
     const found = index >= 0 ? discovered!.models[index] : undefined
     const catalog = catalogModel(providerID, modelID)
@@ -167,7 +169,7 @@ export namespace ModelList {
     const discoveryFlags = discovered?.models.some((m) => m.default) ?? false
     const isDefault = discoveryFlags ? Boolean(found?.default) : Boolean(found?.default ?? catalog?.default)
     const rank = found?.rank ?? catalog?.rank ?? (index >= 0 ? index : undefined)
-    return { default: isDefault, rank, ...(found?.hidden ? { hidden: true } : {}) }
+    return { default: isDefault, rank, ...(found?.hidden ? { hidden: true } : {}), ...(found?.contextAssumed ? { contextAssumed: true } : {}) }
   }
 
   const EMBEDDING = /embed/i
@@ -206,6 +208,7 @@ export namespace ModelList {
       const row: Row = { ref, providerID: id, modelID: draft.id, name: draft.name, default: flags.default, current }
       if (flags.rank !== undefined) row.rank = flags.rank
       if (draft.context !== undefined) row.context = draft.context
+      if (flags.contextAssumed) row.contextAssumed = true
       if (draft.output !== undefined) row.output = draft.output
       if (flags.hidden) row.hidden = true
       const lockedBy = dp?.models.find((m) => m.id === draft.id)?.locked

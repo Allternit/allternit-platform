@@ -409,7 +409,7 @@ private fun AciBrowserLanding(onOpen: (String) -> Unit, onRunGoal: (String) -> U
                 }
                 Spacer(Modifier.height(32.dp))
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
-                    Text(if (editMode) "Done" else "Customize", color = if (editMode) c.textPrimary else c.textSecondary, fontSize = 12.sp,
+                    Text(if (editMode) "Done" else "Edit", color = if (editMode) c.textPrimary else c.textSecondary, fontSize = 12.sp,
                         textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { editMode = !editMode }.padding(4.dp).testTag("aciCustomize"))
                 }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 4) {

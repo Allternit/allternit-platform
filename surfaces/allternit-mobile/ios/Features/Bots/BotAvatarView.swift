@@ -7,9 +7,10 @@ import SwiftDraw
 /// `config.avatar` (what Edit bot writes) → the `avatar` column → fallback.
 /// Both may be a JSON object or a JSON string of one.
 ///
-/// - `pet.spriteUrl`: a Codex-style sprite sheet (192×208 frames, 8×9);
-///   the first row plays as the "living" idle loop (static under Reduce Motion).
-/// - `type: "image"` with `uri`, or `data.url`: an uploaded / photo avatar.
+/// - `pet.spriteUrl`: a Codex-style sprite sheet (192×208 cells); the row for
+///   what the bot is doing plays (`BotAvatarState`), still under Reduce Motion.
+/// - `type: "image"` with `uri`, or `data.url`: an uploaded / photo avatar. A
+///   built-in pack portrait plays its `<id>-sheet.webp` the same way.
 /// - an emoji avatar: `AgentAvatarView`.
 /// - anything else, or nothing saved: the Gizzi mascot (the web's fallback).
 ///
@@ -26,6 +27,9 @@ struct BotAvatarView: View {
     var working: Bool = false
     /// The web's framed tile (rounded square, hairline, card fill) for the A:// orb.
     var framed: Bool = false
+    /// What the caller knows the bot is doing (a streaming chat, a waiting
+    /// prompt). nil: read from the bot's threads and operational status.
+    var state: BotAvatarState? = nil
 
     var body: some View {
         if bot.isPrimaryTemplateBot {
@@ -46,12 +50,16 @@ struct BotAvatarView: View {
     @ViewBuilder private var resolved: some View {
         switch BotAvatarSource.resolve(bot) {
         case .sprite(let url):
-            SpriteAvatar(url: url, size: size, live: live)
-                .frame(width: size, height: size)
+            BotSheetAvatar(bot: bot, sheet: url, portrait: nil, size: size, working: working, said: state)
                 .accessibilityLabel("\(bot.botDisplayName) avatar")
         case .image(let url):
-            PortraitAvatar(url: url, size: size)
-                .accessibilityLabel("\(bot.botDisplayName) avatar")
+            if let sheet = PetSheet.sheetURL(forPortrait: url) {
+                BotSheetAvatar(bot: bot, sheet: sheet, portrait: url, size: size, working: working, said: state)
+                    .accessibilityLabel("\(bot.botDisplayName) avatar")
+            } else {
+                PortraitAvatar(url: url, size: size)
+                    .accessibilityLabel("\(bot.botDisplayName) avatar")
+            }
         case .gizzi:
             SetupGizzi(size: size * 0.86, emotion: live ? .pleased : .focused)
                 .frame(width: size, height: size)
@@ -90,7 +98,7 @@ struct BotStatusAvatar: View {
     private var face: some View {
         // Every look is trimmed to its drawn pixels and fitted the same way
         // (web avatar-framing), so no kind of art is drawn larger than its frame.
-        BotAvatarView(bot: bot, size: size, live: live, working: working)
+        BotAvatarView(bot: bot, size: size, live: live, working: working, state: waiting ? .waiting : nil)
             .frame(width: size, height: size)
     }
 }
@@ -262,6 +270,9 @@ enum AvatarArt {
         let w = Int(area.width), h = Int(area.height)
         let whole = CGRect(x: 0, y: 0, width: area.width, height: area.height)
         guard let px = pixels(image, area) else { return whole }
+        // Light neutral pixels are paper only when a corner is opaque; art with clear
+        // corners is measured whole, or a white character would lose its edge.
+        let paper = [0, w - 1, (h - 1) * w, h * w - 1].contains { px[$0 * 4 + 3] >= 40 }
         var left = w, top = h, right = -1, bottom = -1
         for y in 0..<h {
             // A bitmap context's memory starts at the image's top row.
@@ -272,7 +283,7 @@ enum AvatarArt {
                 if a < 40 { continue }
                 let r = Int(px[i]) * 255 / a, g = Int(px[i + 1]) * 255 / a, b = Int(px[i + 2]) * 255 / a
                 let lo = min(r, g, b), hi = max(r, g, b)
-                if lo > 205 && hi - lo < 28 { continue }
+                if paper && lo > 205 && hi - lo < 28 { continue }
                 left = min(left, x); right = max(right, x)
                 top = min(top, y); bottom = max(bottom, y)
             }
@@ -296,106 +307,343 @@ enum AvatarArt {
     }
 }
 
+/// What a bot is doing, as far as its face shows it.
+enum BotAvatarState: String, CaseIterable, Sendable {
+    case idle, working, thinking, waiting, done, error, asleep
+
+    /// How long a finished run is celebrated, and a failed thread shown.
+    static let doneSeconds: TimeInterval = 30
+    static let errorSeconds: TimeInterval = 600
+
+    /// `said` is the caller's own knowledge; otherwise a question to the person
+    /// comes first, then work in hand, then how the newest thread ended. The
+    /// operational status is only known for subscribed bots; threads cover all.
+    static func resolve(said: BotAvatarState?, working: Bool, status: BotOperationalStatus,
+                        waitingThreads: Int, workingThreads: Int,
+                        latestStatus: String?, latestAt: Date?, statusAt: Date?,
+                        botStatus: String, now: Date = Date()) -> BotAvatarState {
+        if let said { return said }
+        if waitingThreads > 0 || status == .waitingApproval || status == .waitingInput || status == .blocked {
+            return .waiting
+        }
+        if working || workingThreads > 0 || status == .working { return .working }
+        func within(_ date: Date?, _ seconds: TimeInterval) -> Bool {
+            date.map { now.timeIntervalSince($0) < seconds } ?? false
+        }
+        if status == .failed || status == .degraded || (latestStatus == "failed" && within(latestAt, errorSeconds)) {
+            return .error
+        }
+        if (status == .completed && within(statusAt, doneSeconds)) || (latestStatus == "done" && within(latestAt, doneSeconds)) {
+            return .done
+        }
+        if status == .offline || botStatus == "paused" { return .asleep }
+        return .idle
+    }
+}
+
+/// Pet sheets: 8 columns of 192×208 cells, one animation per row (allternit-ai
+/// src/lib/agents/pet-sheet.ts; keep the two in step).
+enum PetSheet {
+    static let columns = 8
+
+    enum Layout: Equatable, Sendable {
+        /// 11 drawn rows in Petdex order.
+        case petdexV2
+        /// Older 8×9 pack and character-builder sheets.
+        case legacyPack
+        /// Gizzi Brawl 8×9 sheets.
+        case legacyBrawl
+    }
+
+    struct Row: Equatable, Sendable {
+        let row: Int
+        /// Frame durations in ms; their count is how many columns the row uses.
+        let ms: [Int]
+        /// No locomotion frames on the sheet, so the character hops.
+        let hop: Bool
+    }
+
+    static func layout(url: URL, rows: Int) -> Layout {
+        if rows >= 11 { return .petdexV2 }
+        return url.absoluteString.contains("/gizzi-brawl/") ? .legacyBrawl : .legacyPack
+    }
+
+    static func row(_ layout: Layout, _ state: BotAvatarState) -> Row {
+        func uniform(_ n: Int, _ ms: Int, _ last: Int) -> [Int] { Array(repeating: ms, count: n - 1) + [last] }
+        let v2: (row: Int, ms: [Int])
+        switch state {
+        case .idle: v2 = (0, [280, 110, 110, 140, 140, 320])
+        case .working: v2 = (7, uniform(6, 120, 220))
+        case .thinking: v2 = (8, uniform(6, 150, 280))
+        case .waiting: v2 = (6, uniform(6, 150, 260))
+        case .done: v2 = (3, uniform(4, 140, 280))
+        case .error: v2 = (5, uniform(8, 140, 240))
+        case .asleep: v2 = (9, uniform(8, 160, 260))
+        }
+        if layout == .petdexV2 { return Row(row: v2.row, ms: v2.ms, hop: false) }
+        let brawl = layout == .legacyBrawl
+        let legacy: Int
+        switch state {
+        case .idle, .working: legacy = 0
+        case .thinking: legacy = brawl ? 5 : 1
+        case .waiting: legacy = 7
+        case .done: legacy = brawl ? 2 : 8
+        case .error: legacy = brawl ? 8 : 5
+        case .asleep: legacy = 6
+        }
+        let hop = state == .working
+        return Row(row: legacy, ms: uniform(columns, hop ? 140 : v2.ms[0], hop ? 140 : v2.ms[v2.ms.count - 1]), hop: hop)
+    }
+
+    /// `/avatar-packs/<pack>/<id>.(webp|png|svg)` → `<id>-sheet.webp`; nil for
+    /// anything else (uploads, data URLs), which stays a picture.
+    static func sheetURL(forPortrait url: URL) -> URL? {
+        guard url.scheme == "https" || url.scheme == "http",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        let path = parts.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard path.count == 3, path[0] == "avatar-packs" else { return nil }
+        let file = path[2] as NSString
+        let name = file.deletingPathExtension
+        guard ["webp", "png", "svg"].contains(file.pathExtension.lowercased()),
+              !name.isEmpty, !name.hasSuffix("-sheet") else { return nil }
+        parts.path = "/avatar-packs/\(path[1])/\(name)-sheet.webp"
+        return parts.url
+    }
+
+    /// Index of the frame showing `elapsed` ms into a looping row.
+    static func frame(_ ms: [Int], at elapsed: Int) -> Int {
+        let total = ms.reduce(0, +)
+        guard total > 0 else { return 0 }
+        var t = ((elapsed % total) + total) % total
+        for (i, d) in ms.enumerated() {
+            if t < d { return i }
+            t -= d
+        }
+        return ms.count - 1
+    }
+
+    /// One hop every 420 ms (web petHopAt): lift as a fraction of the size, and the squash.
+    static func hop(at elapsed: Int) -> (lift: CGFloat, scaleX: CGFloat, scaleY: CGFloat) {
+        let p = CGFloat(elapsed % 420) / 420
+        let lift = sin(p * .pi) * 0.1
+        let squash: CGFloat = p < 0.12 ? 1 - p / 0.12 : p > 0.88 ? (p - 0.88) / 0.12 : 0
+        return (lift, 1 + squash * 0.1, 1 - squash * 0.1 + (1 - squash) * lift * 0.4)
+    }
+
+    /// A stable per-bot time offset (FNV-1a), so a list never moves in step.
+    static func phase(_ seed: String) -> Int {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in seed.utf8 { h = (h ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return Int(h % 60_000)
+    }
+}
+
 /// CGImages cross the detached decode task; they are immutable.
 private struct SpriteFrames: @unchecked Sendable {
     let images: [CGImage]
+    let ms: [Int]
+    let hop: Bool
     /// The resting frame's drawn box inside the frames (web spriteDestination
     /// `neutral`), which sets the character's size and position.
     let neutral: CGRect
 }
 
-/// Frames of a sprite sheet, cached per URL.
+private final class SpriteBox {
+    let frames: SpriteFrames
+    init(_ frames: SpriteFrames) { self.frames = frames }
+}
+
+private enum SpriteLoad: Sendable {
+    case frames(SpriteFrames)
+    /// No sheet at this URL (404 or not an image): don't ask again.
+    case missing
+    case failed
+}
+
+/// One state's cropped cells per sheet. Full sheets (about 14 MB decoded) are
+/// never held; the crops are capped by bytes.
 @MainActor
 private final class SpriteFrameCache {
     static let shared = SpriteFrameCache()
-    private var frames: [URL: SpriteFrames] = [:]
-    private var loading: [URL: Task<SpriteFrames, Never>] = [:]
+    private let cache: NSCache<NSString, SpriteBox> = {
+        let cache = NSCache<NSString, SpriteBox>()
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+    private var loading: [String: Task<SpriteLoad, Never>] = [:]
+    private var missing: Set<URL> = []
 
-    /// The idle loop of a pet sheet, cut like the web's AnimatedBotSprite:
-    /// cells are 192×208 (×k on a 2× sheet; sheets have 9 or more rows, so
-    /// the height is never divided by a row count), row 0 is idle, blank
-    /// cells at the row's end are skipped (they flashed as a blink). Every
-    /// frame is cut to the union of the row's drawn boxes, so a raised arm
-    /// is drawn instead of cropped, and the resting frame's box is kept to
-    /// size and place the character (web spriteDestination).
-    nonisolated static func idleFrames(of image: CGImage) -> SpriteFrames {
-        let empty = SpriteFrames(images: [], neutral: .zero)
-        let columns = 8
-        let k = max(1, image.width / (columns * 192))
-        let cellW = 192 * k, cellH = 208 * k
-        guard image.width >= cellW * columns, image.height >= cellH else { return empty }
-        let cell = CGRect(x: 0, y: 0, width: cellW, height: cellH)
-        var boxes: [(column: Int, box: CGRect)] = []
-        for column in 0..<columns {
-            let rect = cell.offsetBy(dx: CGFloat(column * cellW), dy: 0)
-            let box = AvatarArt.contentBounds(image, in: rect)
-            // A blank cell measures as the whole cell.
-            if box.size != cell.size { boxes.append((column, box)) }
-        }
-        guard let first = boxes.first else { return empty }
-        let union = boxes.dropFirst().reduce(first.box) { $0.union($1.box) }
-        let images = boxes.compactMap { AvatarArt.copy(image, union.offsetBy(dx: CGFloat($0.column * cellW), dy: 0)) }
-        let neutral = first.box.offsetBy(dx: -union.minX, dy: -union.minY)
-        return SpriteFrames(images: images, neutral: neutral)
-    }
+    private func key(_ url: URL, _ state: BotAvatarState) -> String { "\(state.rawValue) \(url.absoluteString)" }
 
     /// Frames already loaded, so a redrawn avatar starts on its face
     /// instead of blank (it blinked on every parent refresh).
-    fileprivate func cached(_ url: URL) -> SpriteFrames? { frames[url] }
+    fileprivate func cached(_ url: URL, _ state: BotAvatarState) -> SpriteFrames? {
+        cache.object(forKey: key(url, state) as NSString)?.frames
+    }
 
-    fileprivate func frames(for url: URL) async -> SpriteFrames? {
-        if let cached = frames[url] { return cached }
-        if let running = loading[url] { let result = await running.value; return result.images.isEmpty ? nil : result }
-        let task = Task.detached(priority: .utility) { () -> SpriteFrames in
-            guard let data = await AvatarArt.data(url),
-                  let image = AvatarArt.decode(data, url: url) else { return SpriteFrames(images: [], neutral: .zero) }
-            return SpriteFrameCache.idleFrames(of: image)
+    fileprivate func load(_ url: URL, _ state: BotAvatarState) async -> SpriteLoad {
+        if let cached = cached(url, state) { return .frames(cached) }
+        if missing.contains(url) { return .missing }
+        let key = key(url, state)
+        if let running = loading[key] { return await running.value }
+        let task = Task.detached(priority: .utility) { () -> SpriteLoad in
+            guard let (data, response) = try? await URLSession.shared.data(from: url) else { return .failed }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return http.statusCode == 404 ? .missing : .failed
+            }
+            guard let image = AvatarArt.decode(data, url: url),
+                  let frames = SpriteFrameCache.cut(image, url: url, state: state) else { return .missing }
+            return .frames(frames)
         }
-        loading[url] = task
+        loading[key] = task
         let result = await task.value
-        loading[url] = nil
+        loading[key] = nil
+        switch result {
+        case .frames(let frames):
+            let cost = frames.images.reduce(0) { $0 + $1.bytesPerRow * $1.height }
+            cache.setObject(SpriteBox(frames), forKey: key as NSString, cost: cost)
+        case .missing: missing.insert(url)
         // A failed load isn't kept, so the next appearance tries again.
-        guard !result.images.isEmpty else { return nil }
-        frames[url] = result
+        case .failed: break
+        }
         return result
+    }
+
+    /// The state's row, cut like the web's AnimatedBotSprite: cells are 192×208
+    /// (×k on a 2× sheet; sheets have 9 or more rows, so the height is never
+    /// divided by a row count) and blank cells are skipped (they flashed as a
+    /// blink). Every frame is cut to the union of the row's drawn boxes and the
+    /// idle resting box, so a raised arm is drawn instead of cropped and the
+    /// character keeps one size across states.
+    nonisolated static func cut(_ image: CGImage, url: URL, state: BotAvatarState) -> SpriteFrames? {
+        let columns = PetSheet.columns
+        let k = max(1, image.width / (columns * 192))
+        let cellW = 192 * k, cellH = 208 * k
+        guard image.width >= cellW * columns, image.height >= cellH else { return nil }
+        let layout = PetSheet.layout(url: url, rows: image.height / cellH)
+        let size = CGSize(width: cellW, height: cellH)
+        func boxes(_ row: PetSheet.Row) -> [(column: Int, box: CGRect)] {
+            guard (row.row + 1) * cellH <= image.height else { return [] }
+            return (0..<min(columns, row.ms.count)).compactMap { column in
+                let rect = CGRect(origin: CGPoint(x: column * cellW, y: row.row * cellH), size: size)
+                let box = AvatarArt.contentBounds(image, in: rect)
+                // A blank cell measures as the whole cell.
+                return box.size == size ? nil : (column, box)
+            }
+        }
+        let idle = PetSheet.row(layout, .idle)
+        let resting = boxes(idle)
+        guard let rest = resting.first?.box else { return nil }
+        var row = PetSheet.row(layout, state)
+        var cells = state == .idle ? resting : boxes(row)
+        if cells.isEmpty { row = idle; cells = resting }
+        let union = cells.reduce(rest) { $0.union($1.box) }
+        var images: [CGImage] = [], ms: [Int] = []
+        for cell in cells {
+            let rect = union.offsetBy(dx: CGFloat(cell.column * cellW), dy: CGFloat(row.row * cellH))
+            guard let copy = AvatarArt.copy(image, rect) else { continue }
+            images.append(copy)
+            ms.append(row.ms[cell.column])
+        }
+        guard !images.isEmpty else { return nil }
+        return SpriteFrames(images: images, ms: ms, hop: row.hop, neutral: rest.offsetBy(dx: -union.minX, dy: -union.minY))
     }
 }
 
-/// A sprite-sheet avatar (row 0 is the idle loop). Also used by the Meet
-/// your bots flow for template looks.
+/// A bot's sheet in the state its threads and operational status give.
+private struct BotSheetAvatar: View {
+    let bot: AgentRecord
+    let sheet: URL
+    let portrait: URL?
+    let size: CGFloat
+    let working: Bool
+    let said: BotAvatarState?
+    @ObservedObject private var threads = BotModeStore.shared
+    @ObservedObject private var status = BotStatusStore.shared
+    /// Bumped when a "done" or "error" has run its time, to draw the bot idle again.
+    @State private var expired = 0
+
+    var body: some View {
+        let operational = status.entries[bot.id]?.state
+        let statusAt = operational.flatMap { Self.date($0.updatedAt) }
+        let latest = threads.threads.filter { $0.botId == bot.id }.max { $0.lastActivityAt < $1.lastActivityAt }
+        let latestAt = latest.flatMap { Self.date($0.lastActivityAt) }
+        let state = BotAvatarState.resolve(
+            said: said, working: working, status: operational?.status ?? .idle,
+            waitingThreads: threads.waitingCount(for: bot.id), workingThreads: threads.workingCount(for: bot.id),
+            latestStatus: latest?.status, latestAt: latestAt, statusAt: statusAt, botStatus: bot.status)
+        let until: Date? = state == .done ? [statusAt, latestAt].compactMap { $0 }.max()?.addingTimeInterval(BotAvatarState.doneSeconds)
+            : state == .error ? latestAt?.addingTimeInterval(BotAvatarState.errorSeconds) : nil
+        SpriteAvatar(url: sheet, size: size, live: true, state: state, seed: bot.id, portrait: portrait)
+            .id(sheet)
+            .task(id: until) {
+                guard let until, until > Date() else { return }
+                try? await Task.sleep(for: .seconds(until.timeIntervalSinceNow + 0.5))
+                expired += 1
+            }
+            .accessibilityValue(state == .idle ? "" : state.rawValue)
+    }
+
+    private static func date(_ text: String) -> Date? {
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        plain.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return plain.date(from: text)
+    }
+}
+
+/// A sprite-sheet avatar: the row for `state`, still under Reduce Motion and
+/// paused off screen. Also used by the Meet your bots flow for template looks.
 struct SpriteAvatar: View {
     let url: URL
     let size: CGFloat
     let live: Bool
+    var state: BotAvatarState = .idle
+    var seed: String = ""
+    /// Drawn until the sheet loads, and for good when there is none.
+    var portrait: URL? = nil
     @State private var sprite: SpriteFrames?
+    @State private var onScreen = true
     @ReducedMotion private var reduceMotion
 
-    init(url: URL, size: CGFloat, live: Bool) {
+    init(url: URL, size: CGFloat, live: Bool, state: BotAvatarState = .idle, seed: String = "", portrait: URL? = nil) {
         self.url = url
         self.size = size
         self.live = live
-        _sprite = State(initialValue: SpriteFrameCache.shared.cached(url))
+        self.state = state
+        self.seed = seed
+        self.portrait = portrait
+        _sprite = State(initialValue: SpriteFrameCache.shared.cached(url, state))
     }
 
     var body: some View {
+        let screen = UIScreen.main.bounds
         Group {
-            if let sprite, !sprite.images.isEmpty {
-                let frames = sprite.images
-                if live && !reduceMotion && frames.count > 1 {
-                    TimelineView(.periodic(from: .now, by: 0.12)) { context in
-                        let index = Int(context.date.timeIntervalSinceReferenceDate / 0.12) % frames.count
-                        placed(frames[index], neutral: sprite.neutral)
+            if let sprite {
+                if live && !reduceMotion && (sprite.images.count > 1 || sprite.hop) {
+                    let phase = PetSheet.phase(seed.isEmpty ? url.absoluteString : seed)
+                    TimelineView(.animation(minimumInterval: sprite.hop ? 1.0 / 30 : 0.05, paused: !onScreen)) { context in
+                        let t = Int(context.date.timeIntervalSinceReferenceDate * 1000) + phase
+                        let hop = sprite.hop ? PetSheet.hop(at: t) : (lift: 0, scaleX: 1, scaleY: 1)
+                        placed(sprite.images[PetSheet.frame(sprite.ms, at: t)], neutral: sprite.neutral)
+                            .scaleEffect(x: hop.scaleX, y: hop.scaleY, anchor: .bottom)
+                            .offset(y: -hop.lift * size)
                     }
                 } else {
-                    placed(frames[0], neutral: sprite.neutral)
+                    placed(sprite.images[0], neutral: sprite.neutral)
                 }
+            } else if let portrait {
+                PortraitAvatar(url: portrait, size: size)
             } else {
                 Color.clear
             }
         }
         .frame(width: size, height: size)
-        .task(id: url) {
-            if let loaded = await SpriteFrameCache.shared.frames(for: url) { sprite = loaded }
+        .onGeometryChange(for: Bool.self, of: { $0.frame(in: .global).intersects(screen) }) { onScreen = $0 }
+        .onAppear { onScreen = true }
+        .onDisappear { onScreen = false }
+        .task(id: "\(state.rawValue) \(url.absoluteString)") {
+            if case .frames(let loaded) = await SpriteFrameCache.shared.load(url, state) { sprite = loaded }
         }
     }
 

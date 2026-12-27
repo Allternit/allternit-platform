@@ -63,6 +63,24 @@ describe("Guidance durable execution profile", () => {
     await Session.remove(session.id)
   }))
 
+  test("a Lean parent's child runs Lean only with evidence for its own model", async () => {
+    await using tmp = await tmpdir({ git: true, config: { guidance: { autoEvidence: [
+      { version: 1, id: "reviewed-v1", providerID: "p", modelID: "proven", task: "unspecified", environment: "local", profile: "lean" },
+    ] } } as any })
+    await Instance.provide({ directory: tmp.path, fn: async () => {
+      const on = (modelID: string) => ({ providerID: "p", modelID, task: "unspecified", environment: "local" })
+      const parent = await Session.create({ guidance: "lean" })
+      const proven = await Session.create({ parentID: parent.id })
+      const small = await Session.create({ parentID: parent.id })
+      expect(await Guidance.begin(proven.id, on("proven"))).toMatchObject({ requested: "auto", effective: "lean", evaluationID: "reviewed-v1" })
+      expect(await Guidance.begin(small.id, on("small"))).toMatchObject({ requested: "auto", effective: "full", reason: "no_evaluation_evidence" })
+      const full = await Session.create({ guidance: "full" })
+      expect(await Guidance.get((await Session.create({ parentID: full.id })).id)).toMatchObject({ requested: "full", effective: "full" })
+      await Session.remove(parent.id)
+      await Session.remove(full.id)
+    } })
+  })
+
   test("Auto evidence requires exact version/model/task/environment without name inference", () => {
     const evidence = [{ version: 1 as const, id: "reviewed-v1", providerID: "p", modelID: "m", task: "edit", environment: "local", profile: "lean" as const }]
     expect(Guidance.resolveAuto(evidence, { providerID: "p", modelID: "m", task: "edit", environment: "local" })?.id).toBe("reviewed-v1")

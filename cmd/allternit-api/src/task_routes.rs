@@ -113,8 +113,14 @@ pub struct ListTasksQuery {
 
 // ─── Router ─────────────────────────────────────────────────────────────────
 
+mod origins;
+
 pub fn task_router() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/task-links/from-message", post(origins::create))
+        .route("/task-links/message", get(origins::links))
+        .route("/tasks/:id/source", get(origins::source))
+        .route("/task-links/activity", get(origins::activity))
         .route("/tasks", get(list_tasks))
         .route("/tasks", post(create_task))
         .route("/tasks/:id", get(get_task))

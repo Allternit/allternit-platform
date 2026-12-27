@@ -5,10 +5,10 @@ import SwiftUI
 /// is a section of the Device Access page.
 ///
 /// Apple gives apps no way to install a shortcut or list installed ones, so
-/// each row opens the shortcut's iCloud link and the person taps Add
-/// Shortcut once. A row says "Added" after that shortcut first returns a
-/// result here. Links are published by the owner (gate G3); until then a row
-/// shows "Link coming".
+/// each row shares the signed file the app ships, as the Messages shortcuts
+/// do, and the person taps Add Shortcut once. A published iCloud link, if the
+/// catalog has one, opens the same shortcut directly. A row says "Added"
+/// after that shortcut first returns a result here.
 struct PhoneActionsSettingsSection: View {
     @ObservedObject private var access = DeviceAccessStore.shared
     @Environment(\.openURL) private var openURL
@@ -24,7 +24,7 @@ struct PhoneActionsSettingsSection: View {
         homeCard
 
         SettingsSectionHeading(text: "Add shortcuts")
-        SettingsDescription(text: "Each shortcut opens in the Shortcuts app; tap Add Shortcut once. The app shortcuts are optional: add the ones for apps you use.")
+        SettingsDescription(text: "Tap Add, choose Shortcuts in the share sheet, then tap Add Shortcut. The app shortcuts are optional: add the ones for apps you use.")
 
         SettingsCardBox {
             shortcutRow(
@@ -80,10 +80,12 @@ struct PhoneActionsSettingsSection: View {
                 Button("Add") { openURL(link) }
                     .buttonStyle(SettingsQuietButtonStyle())
                     .accessibilityLabel("Add the \(name) shortcut")
-            } else {
-                Text("Link coming")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+            } else if let file = MessagesShortcutSetupView.shortcutFile(name) {
+                ShareLink(item: file, preview: SharePreview(name)) {
+                    Text("Add")
+                }
+                .buttonStyle(SettingsQuietButtonStyle())
+                .accessibilityLabel("Add the \(name) shortcut")
             }
         }
     }

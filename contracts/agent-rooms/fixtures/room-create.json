@@ -1,0 +1,32 @@
+{
+  "name": "room-create",
+  "endpoint": "POST /api/v1/agent-rooms",
+  "caller": "user",
+  "request": {
+    "schema": "CreateRoomRequest",
+    "body": {
+      "name": "Release"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "Room",
+    "body": {
+      "roomId": "room_1",
+      "name": "Release",
+      "ownerId": "user_eoj",
+      "paused": null,
+      "people": [
+        {
+          "userId": "user_eoj",
+          "display": "Eoj",
+          "role": "owner",
+          "status": "joined"
+        }
+      ],
+      "members": [],
+      "createdAt": "2026-12-25T12:00:00Z",
+      "unread": 0
+    }
+  }
+}

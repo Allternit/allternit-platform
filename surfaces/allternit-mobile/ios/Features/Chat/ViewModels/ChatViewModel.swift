@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -174,6 +175,8 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
     @Published private(set) var editedVersions: [String: [MessageBranch]] = [:]
     /// Set by an edit-resend so the branch list reloads once its reply lands.
     private var reloadBranchesAfterStream = false
+    let verifiedResults = PassthroughSubject<AgentChatEvent.VerifiedResult, Never>()
+    private var shownVerifications = Set<String>()
     @Published var currentSessionId: String? = nil
     /// The session `ensureSessionId` made for this model (nil when it joined an existing one).
     private(set) var createdSession: AgentSession? = nil
@@ -1719,6 +1722,14 @@ final class ChatViewModel: ObservableObject {    @Published var messages: [Messa
             }
 
         case .toolResult(let payload):
+            if let report = payload.verifiedReport, let currentSessionId,
+               messages.contains(where: { $0.id == messageId && $0.isStreaming }),
+               !payload.toolCallId.isEmpty, report.library.version > 0, !report.library.sessionId.isEmpty,
+               report.library.id.range(of: "^art_[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil,
+               report.certificateId.range(of: "^vrf_[0-9]+_[a-z0-9]+$", options: .regularExpression) != nil,
+               shownVerifications.insert(currentSessionId + "/" + report.certificateId).inserted {
+                verifiedResults.send(report)
+            }
             updateMessage(messageId) { message in
                 var detail = payload.detail
                 // Rail title: metadata `label` (already in detail.title), else

@@ -1,0 +1,25 @@
+{
+  "name": "send-to-runtime-not-found",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "note": "That address is not on that computer. Same answer as an unknown address.",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "eoj/web-claude",
+      "message": "Pull main first.",
+      "toRuntimeId": "rt_other"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": null,
+      "state": "failed",
+      "tier": "pull",
+      "note": "No teammate session with that address is reporting right now.",
+      "code": "not_found"
+    }
+  }
+}

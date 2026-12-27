@@ -437,6 +437,12 @@ data class ProviderList(
 data class ProviderModel(
     @SerialName("id") val id: String,
     @SerialName("name") val name: String,
+    /** Tokens. Omitted when unknown and on Allternit Cloud rows (read /v1/models). */
+    @SerialName("context_window") val contextWindow: Long? = null,
+    /** List price, USD per 1M input tokens. Omitted when unknown and on Allternit Cloud rows. */
+    @SerialName("input_per_1m_usd") val inputPer1mUsd: Double? = null,
+    /** List price, USD per 1M output tokens. Omitted when unknown and on Allternit Cloud rows. */
+    @SerialName("output_per_1m_usd") val outputPer1mUsd: Double? = null,
 )
 
 /** apns.rs `RegisterBody` (serde rename_all camelCase). */

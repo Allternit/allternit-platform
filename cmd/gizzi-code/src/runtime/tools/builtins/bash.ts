@@ -1,4 +1,5 @@
 import { GuidanceShell } from "@/runtime/session/guidance-shell"
+import { GuidanceContext } from "@/runtime/session/guidance-context"
 import z from "zod/v4"
 import { LabelField } from "@/runtime/primitives/gap-types"
 import { spawn } from "child_process"
@@ -33,6 +34,7 @@ import { AsyncCalls } from "@/runtime/session/async/calls"
 import { BackgroundTask } from "@/runtime/session/background-task"
 import { Identifier } from "@/shared/id/id"
 import { EnvironmentRuntime } from "@/runtime/session/environment/runtime-state"
+import { BotToolSecrets } from "@/runtime/session/bot-tool-secrets"
 import { FolderGrants } from "@/runtime/tools/builtins/external-directory"
 import fs, { type Stats } from "fs"
 
@@ -143,7 +145,18 @@ export const BashTool = Tool.define("bash", async () => {
       // error on a command naming a guarded program as a denial.
       const floor = Catastrophic.check(params.command, { parseError: tree.rootNode.hasError })
       if (floor) throw new PermissionNext.FloorError(floor.reason, params.command)
+      // A command that reads a bot key this turn doesn't have must not run half-working. This comes
+      // before the permission asks: nobody should approve a command that won't run.
+      const noKey = await BotToolSecrets.refuse(ctx.sessionID, params.command, ctx.abort)
+      if (noKey) {
+        return { title: params.description, metadata: { output: noKey, description: params.description }, output: noKey }
+      }
       const directories = new Set<string>()
+      // Lean: the model's own editable context is not an outside folder. Only
+      // this session's, and only for path checks; the command itself still asks.
+      const contextDirectory = ctx.extra?.guidanceContext === true
+        ? await fs.promises.realpath(GuidanceContext.directory(ctx.sessionID)).catch(() => undefined)
+        : undefined
       // Folders granted with folder_access skip the external_directory ask.
       if (!Instance.containsPath(cwd) && !FolderGrants.find(ctx.sessionID, cwd)) directories.add(cwd)
       const patterns = new Set<string>()
@@ -188,7 +201,9 @@ export const BashTool = Tool.define("bash", async () => {
                 process.platform === "win32" && resolved.match(/^\/[a-z]\//)
                   ? resolved.replace(/^\/([a-z])\//, (_, drive) => `${drive.toUpperCase()}:\\`).replace(/\//g, "\\")
                   : resolved
-              if (!Instance.containsPath(normalized) && !FolderGrants.find(ctx.sessionID, normalized)) {
+              const ownContext = contextDirectory !== undefined &&
+                (normalized === contextDirectory || normalized.startsWith(contextDirectory + path.sep))
+              if (!ownContext && !Instance.containsPath(normalized) && !FolderGrants.find(ctx.sessionID, normalized)) {
                 const dir = (await Filesystem.isDir(normalized)) ? normalized : path.dirname(normalized)
                 directories.add(dir)
               }
@@ -279,12 +294,18 @@ export const BashTool = Tool.define("bash", async () => {
       // A cloud code environment adds its .env vars, secrets and network-policy
       // proxy here ({} for local sessions).
       const sessionEnv = EnvironmentRuntime.toolEnv(ctx.sessionID)
+      // The bot's own keys for this turn ({} for every other session). Read
+      // once: a background command keeps its mask after the turn ends.
+      const botKeys = BotToolSecrets.env(ctx.sessionID)
       ctx.abort.throwIfAborted()
       const bridge = ctx.extra?.guidanceCapabilityToken ? await GuidanceShell.transport(ctx) : undefined
       await using _bridge = { [Symbol.asyncDispose]: async () => { await bridge?.dispose() } }
-      const childEnv = ShellEnv.child(process.env, { ...shellEnv.env, ...sessionEnv }, passthrough, approvedSecrets)
+      const childEnv = ShellEnv.child(process.env, { ...shellEnv.env, ...botKeys, ...sessionEnv }, passthrough, approvedSecrets)
       if (bridge) Object.assign(childEnv, bridge.env, { PATH: `${bridge.env.ALLTERNIT_GUIDANCE_BIN}${path.delimiter}${childEnv.PATH ?? process.env.PATH ?? ""}` })
-      redactor = new SecretRedactor(ShellEnv.secretValues(childEnv))
+      redactor = new SecretRedactor([...ShellEnv.secretValues(childEnv), ...Object.values(botKeys)])
+
+      // The marker Gizzi's other shells set (ink-app/utils/Shell.ts): a command can tell an agent runs it.
+      childEnv.GIZZI_CODE = "1"
 
       // ── VM Session execution ───────────────────────────────────────────────
       // When GIZZI_VM_SESSIONS is enabled (or the session has an active VM),
@@ -333,8 +354,8 @@ export const BashTool = Tool.define("bash", async () => {
               })()
             : undefined
 
-          const vmEnv = { ...(shellEnv.env as Record<string, string>), ...EnvironmentRuntime.toolEnv(ctx.sessionID, { proxy: false }) }
-          redactor = new SecretRedactor([...ShellEnv.secretValues(childEnv), ...ShellEnv.secretValues(vmEnv)])
+          const vmEnv = { ...(shellEnv.env as Record<string, string>), ...botKeys, ...EnvironmentRuntime.toolEnv(ctx.sessionID, { proxy: false }) }
+          redactor = new SecretRedactor([...ShellEnv.secretValues(childEnv), ...ShellEnv.secretValues(vmEnv), ...Object.values(botKeys)])
           const vmResult = await VmSession.exec(
             ctx.sessionID,
             params.command,
@@ -403,6 +424,10 @@ export const BashTool = Tool.define("bash", async () => {
       const grants = FolderGrants.list(ctx.sessionID)
       if (sandboxState?.enabled && grants.length > 0) {
         for (const g of grants) FolderGrants.allowSandboxWrites(ctx.sessionID, g.root)
+        sandboxState = SessionSandbox.getEffective(ctx.sessionID) ?? sandboxState
+      }
+      if (sandboxState?.enabled && contextDirectory !== undefined) {
+        FolderGrants.allowSandboxWrites(ctx.sessionID, contextDirectory)
         sandboxState = SessionSandbox.getEffective(ctx.sessionID) ?? sandboxState
       }
       const sandboxEnabled = sandboxState?.enabled ?? false

@@ -41,12 +41,12 @@ struct McpTaskCardView: View {
                         .accessibilityHidden(true)
                 }
                 if let label = task.progress?.label, task.isRunning {
-                    Text(label).font(.caption).foregroundColor(Color("TextSecondary"))
+                    Text(label).font(.caption).foregroundColor(Color.lookSecondary)
                 }
                 if let source = task.source, !source.isEmpty {
                     Text("Runs on \(source)")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 if task.isFailed, let text = task.errorText, !text.isEmpty {
                     Text(text).font(.caption).foregroundColor(.red)
@@ -81,11 +81,11 @@ struct McpTaskCardView: View {
     @ViewBuilder
     private func leading(_ task: McpTaskPart) -> some View {
         if task.isDone {
-            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundColor(Color("TextSecondary"))
+            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundColor(Color.lookSecondary)
         } else if task.isFailed {
             Image(systemName: "exclamationmark.circle.fill").font(.title3).foregroundColor(.red)
         } else if task.isCancelled {
-            Image(systemName: "stop.circle").font(.title3).foregroundColor(Color("TextSecondary"))
+            Image(systemName: "stop.circle").font(.title3).foregroundColor(Color.lookSecondary)
         } else {
             ThinkingOrb(state: task.isInputNeeded ? .listening : .working, size: .inline, paused: task.isInputNeeded)
                 .frame(width: 24, height: 24)
@@ -102,7 +102,7 @@ struct McpTaskCardView: View {
                 }
             }
             .font(.caption)
-            .foregroundColor(task.isInputNeeded ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundColor(task.isInputNeeded ? Color("TextPrimary") : Color.lookSecondary)
         }
     }
 
@@ -194,7 +194,7 @@ struct McpElicitationFormView: View {
                     Text(request.source.map { "\($0) is asking" } ?? "The server is asking")
                         .font(.caption.weight(.semibold))
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 if !request.message.isEmpty {
                     Text(request.message)
                         .font(.subheadline)
@@ -229,7 +229,7 @@ struct McpElicitationFormView: View {
             Button("Decline") { send("decline") }
                 .buttonStyle(QuestionCardButtonStyle(kind: .quiet))
             if let url = request.url {
-                Text(url.host ?? "").font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                Text(url.host ?? "").font(.caption).foregroundColor(Color.lookSecondary).lineLimit(1)
                 Spacer(minLength: 0)
                 Button("Open page") {
                     Haptics.light()
@@ -250,7 +250,7 @@ struct McpElicitationFormView: View {
         if request.hasSecretField {
             Text("This asks for a secret. Allternit never collects secrets in a form. Use the server's own sign-in page or a connector instead.")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Decline") { send("decline") }
                 .buttonStyle(QuestionCardButtonStyle(kind: .quiet))
@@ -280,7 +280,7 @@ struct McpElicitationFormView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(field.required ? field.title : "\(field.title) (optional)")
                 .font(.caption.weight(.medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             switch field.kind {
             case .boolean:
                 Toggle(field.detail ?? field.title, isOn: Binding(
@@ -308,7 +308,7 @@ struct McpElicitationFormView: View {
                 .lineLimit(field.multiline ? 3...6 : 1...1)
             }
             if field.kind != .boolean, let detail = field.detail, !detail.isEmpty {
-                Text(detail).font(.caption2).foregroundColor(Color("TextSecondary"))
+                Text(detail).font(.caption2).foregroundColor(Color.lookSecondary)
             }
         }
     }

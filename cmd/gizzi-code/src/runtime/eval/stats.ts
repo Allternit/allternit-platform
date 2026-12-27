@@ -24,6 +24,20 @@ export function round4(x: number) {
   return Math.round(x * 10_000) / 10_000
 }
 
+/** Percentile bootstrap 95% interval of a mean, drawing whole tasks. null below two tasks. */
+export function bootstrapMeanCi95(values: number[], seed = 1, resamples = DEFAULT_RESAMPLES): { low: number; high: number } | null {
+  const n = values.length
+  if (n < 2) return null
+  const b = Math.min(Math.max(resamples, 100), MAX_RESAMPLES)
+  const rnd = mulberry32(seed)
+  const means = Array.from({ length: b }, () => {
+    let sum = 0
+    for (let j = 0; j < n; j++) sum += values[Math.floor(rnd() * n)]!
+    return sum / n
+  }).sort((x, y) => x - y)
+  return { low: round4(means[Math.floor(0.025 * b)]!), high: round4(means[Math.ceil(0.975 * b) - 1]!) }
+}
+
 /** Percentile bootstrap 95% interval of the pass rate. null for no cases. */
 export function bootstrapCi95(
   outcomes: boolean[],

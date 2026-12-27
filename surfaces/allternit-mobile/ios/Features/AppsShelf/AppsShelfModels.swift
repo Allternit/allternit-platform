@@ -51,11 +51,25 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     let ref: String
     let link: String?
     let slug: String
+    let artifactRef: String?
     let icon: String?
     let name: String
 
     var id: String { "\(kind):\(slug)" }
     var appTier: AppsTier { AppsTier.from(tier) }
+
+    var setupAddress: URL? {
+        guard kind == "artifact",
+              slug.range(of: "^[a-z][a-z0-9]{0,15}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://ai.allternit.com/app/\(slug)?settings=1&setup=1")
+    }
+
+    var artwork: Data? {
+        let prefix = "data:image/png;base64,"
+        guard kind == "artifact", let raw = icon, raw.hasPrefix(prefix), raw.utf8.count < 100_100
+        else { return nil }
+        return Data(base64Encoded: String(raw.dropFirst(prefix.count)))
+    }
 
     private enum CodingKeys: String, CodingKey { case kind, provenance, tier, installed, pinned, link, slug, icon, name, ref
         case navigationPinned = "navigation_pinned"
@@ -72,6 +86,7 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
         slug = try c.decodeIfPresent(String.self, forKey: .slug) ?? ""
         ref = try c.decodeIfPresent(String.self, forKey: .ref) ?? slug
         navigationPinned = try c.decodeIfPresent(Bool.self, forKey: .navigationPinned) ?? false
+        artifactRef = try c.decodeIfPresent(String.self, forKey: .ref)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? slug
     }
@@ -79,7 +94,7 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
     init(kind: String, provenance: String?, tier: String?, installed: Bool, pinned: Bool,
          link: String?, slug: String, icon: String?, name: String) {
         self.kind = kind; self.provenance = provenance; self.tier = tier; self.installed = installed
-        self.ref = slug; self.navigationPinned = false
+        self.artifactRef = nil; self.ref = slug; self.navigationPinned = false
         self.pinned = pinned; self.link = link; self.slug = slug; self.icon = icon; self.name = name
     }
 

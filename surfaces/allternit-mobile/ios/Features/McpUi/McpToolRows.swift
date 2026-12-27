@@ -22,9 +22,9 @@ struct McpScriptRowView: View {
                     Text(meta.collapsedTitle).font(.subheadline.weight(.medium))
                     Spacer(minLength: 4)
                     Text(String(format: "%.1f s", Double(meta.durationMs) / 1000))
-                        .font(.caption).foregroundColor(Color("TextSecondary"))
+                        .font(.caption).foregroundColor(Color.lookSecondary)
                     Image(systemName: open ? "chevron.up" : "chevron.down")
-                        .font(.caption).foregroundColor(Color("TextSecondary"))
+                        .font(.caption).foregroundColor(Color.lookSecondary)
                 }
                 .foregroundColor(Color("TextPrimary"))
                 .frame(minHeight: 44)
@@ -39,7 +39,7 @@ struct McpScriptRowView: View {
                     if let status = meta.displayStatus {
                         Label(status.label, systemImage: meta.needsAttention ? "exclamationmark.triangle" : "checkmark.circle")
                             .font(.footnote)
-                            .foregroundColor(meta.needsAttention ? Theme.statusError : Color("TextSecondary"))
+                            .foregroundColor(meta.needsAttention ? Theme.statusError : Color.lookSecondary)
                     }
                     if let message = meta.attentionMessage {
                         Text(message).font(.footnote).foregroundColor(Theme.statusError)
@@ -52,16 +52,16 @@ struct McpScriptRowView: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: c.symbol)
                                         .font(.caption2)
-                                        .foregroundColor(c.succeeded ? Color("TextSecondary") : Theme.statusError)
+                                        .foregroundColor(c.succeeded ? Color.lookSecondary : Theme.statusError)
                                     Text("\(c.server) \(c.tool)").font(.footnote)
                                     Spacer(minLength: 4)
                                     Text(c.statusLabel).font(.caption)
-                                    Text("\(c.ms) ms").font(.caption).foregroundColor(Color("TextSecondary"))
+                                    Text("\(c.ms) ms").font(.caption).foregroundColor(Color.lookSecondary)
                                 }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(c.server) \(c.tool), \(c.statusLabel), \(c.ms) milliseconds")
                                 if let invocationId = c.invocationId {
-                                    Text(invocationId).font(.caption2.monospaced()).foregroundColor(Color("TextSecondary"))
+                                    Text(invocationId).font(.caption2.monospaced()).foregroundColor(Color.lookSecondary)
                                         .textSelection(.enabled)
                                 }
                                 if let e = c.error {
@@ -90,7 +90,7 @@ struct McpScriptRowView: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
+            Text(title).font(.caption.weight(.semibold)).foregroundColor(Color.lookSecondary)
             content()
         }
     }
@@ -128,7 +128,7 @@ struct McpTypedResultView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(meta.connectorName ?? meta.server) · \(meta.tool)").font(.caption).foregroundColor(Color("TextSecondary"))
+                Text("\(meta.connectorName ?? meta.server) · \(meta.tool)").font(.caption).foregroundColor(Color.lookSecondary)
                 Spacer()
                 HStack(spacing: 0) {
                     chip("Table", selected: !raw) { raw = false }
@@ -170,7 +170,7 @@ struct McpTypedResultView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(obj.keys.sorted(), id: \.self) { key in
                 HStack(alignment: .top) {
-                    Text(key).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(key).font(.footnote).foregroundColor(Color.lookSecondary)
                         .frame(width: 96, alignment: .leading)
                     Text(McpMetaReader.cell(obj[key])).font(.footnote)
                         .foregroundColor(Color("TextPrimary")).textSelection(.enabled)
@@ -185,7 +185,7 @@ struct McpTypedResultView: View {
         for r in rows { for k in r.keys.sorted() where !cols.contains(k) { cols.append(k) } }
         return ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                GridRow { ForEach(cols, id: \.self) { Text($0).font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary")) } }
+                GridRow { ForEach(cols, id: \.self) { Text($0).font(.caption.weight(.semibold)).foregroundColor(Color.lookSecondary) } }
                 ForEach(Array(rows.prefix(50).enumerated()), id: \.offset) { _, r in
                     GridRow { ForEach(cols, id: \.self) { Text(McpMetaReader.cell(r[$0])).font(.footnote) } }
                 }
@@ -197,7 +197,7 @@ struct McpTypedResultView: View {
         switch reportState {
         case .sent:
             Label("Thanks, sent to the server", systemImage: "checkmark")
-                .font(.footnote).foregroundColor(Color("TextSecondary")).frame(minHeight: 44)
+                .font(.footnote).foregroundColor(Color.lookSecondary).frame(minHeight: 44)
         case .failed:
             Text("Couldn't send. This server may not accept reports.")
                 .font(.footnote).foregroundColor(Theme.statusError).frame(minHeight: 44)
@@ -218,7 +218,7 @@ struct McpTypedResultView: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .disabled(reportState == .sending)
         }
     }

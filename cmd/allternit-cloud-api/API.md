@@ -18,6 +18,7 @@ Complete REST API documentation for the Cowork Runtime system.
 - [Code Environments](#code-environments)
 - [Account Flags](#account-flags)
 - [Account Preferences](#account-preferences)
+- [Account Look](#account-look)
 - [Common Types](#common-types)
 - [Error Responses](#error-responses)
 
@@ -1068,6 +1069,52 @@ with a plain `message`, nothing saved):
 - `modeDefaults`: exactly the keys `chat`, `code`, `design`, `bot`. Each value
   is a built-in template (`launch`, `client`, `build`, `research`,
   `launchpad`) or the `id` of a template in the same body.
+
+---
+
+## Account Look
+
+The person's wallpaper, glass and logo settings, following them across devices
+with no computer. Code: `src/routes/account_look.rs`. Contract fixture:
+`contracts/look.example.json`.
+
+**Auth:** a Clerk session or an `allternit_*` API token with the `account`
+scope; none is 401, a token without the scope is 403. Responses are
+`Cache-Control: private, no-store`. Erased with the account.
+
+### The document
+
+```http
+GET /api/v1/account/look
+PUT /api/v1/account/look
+```
+
+`GET` answers the saved document, or `null`. `PUT` takes `{ "baseRev": 0, "doc": { ... } }`
+and answers the saved document with `rev = baseRev + 1` (`baseRev` is 0 when
+nothing is saved). A stale `baseRev` answers **409** with the current document
+(or `null`) as the body; nothing is changed.
+
+`doc` needs `v: 1`, a `screens` object (at most 128 entries) and a `photos`
+array (at most 12), else 400. Over 64 KB is 413 `look-too-large`. Other fields
+are kept as sent.
+
+### Wallpaper photos
+
+```http
+POST   /api/v1/account/look/photos
+GET    /api/v1/account/look/photos/:id
+DELETE /api/v1/account/look/photos/:id
+```
+
+`POST` takes the raw JPEG bytes and answers **201** `{ "id": "<uuid>" }`. 400
+when the body is not a JPEG; 413 `photo-too-large` over 2 MB; 409 `photo-limit`
+at 12 photos; the file storage refusals also apply (413
+`storage-quota-exceeded`, 507 `storage-full`, 503 `storage-unavailable`, 502
+`storage-error`). Photos count against the plan's file storage.
+
+`GET` answers `image/jpeg` with `nosniff`; `DELETE` answers 204. Both reach only
+photos the caller uploaded through this route; any other id, including another
+of the caller's files, is 404.
 
 ---
 

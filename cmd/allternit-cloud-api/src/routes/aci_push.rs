@@ -5,7 +5,8 @@
 //!
 //! * `aci_approval`: `{kind, run_id, computer_id, approval_id, approval_kind: "action"|"credential"|"batch",
 //!   credential?: {name, domain}, count? (batch: how many calls), message}`. APNs category `ACI_APPROVAL` (APPROVE needs auth, DENY is destructive).
-//! * `aci_human`: `{kind, run_id, computer_id, reason, secret}`. Category `ACI_HUMAN` (CONTINUE, STOP).
+//! * `aci_human`: `{kind, run_id, computer_id, reason, secret, ask_id?, app_name?}`. Category `ACI_HUMAN` (CONTINUE, STOP).
+//!   With `app_name` the title is "<App> needs you", else "<Bot> needs you". Both are left out of a secret ask.
 //! * `aci_blocked`: `{kind, run_id, computer_id, domain, block_kind, rerun_targets}`. Category `ACI_BLOCKED` (OPEN).
 //!
 //! MCP Events (C6) adds three more through the same route and `build`:
@@ -326,12 +327,19 @@ pub fn build(raw: &Value, bot: &str) -> Option<PushMessage> {
         "aci_human" => {
             let reason = clip(raw.get("reason"), 300);
             let secret = raw.get("secret").and_then(Value::as_bool).unwrap_or(false);
-            (
-                format!("{bot} needs you"),
-                reason.clone(),
-                json!({ "kind": kind, "run_id": run_id, "computer_id": computer_id, "reason": reason, "secret": secret }),
-                format!("aci-human-{run_id}"),
-            )
+            let mut data = json!({ "kind": kind, "run_id": run_id, "computer_id": computer_id, "reason": reason, "secret": secret });
+            let mut who = bot;
+            if !secret {
+                let (ask_id, app_name) = (clip(raw.get("ask_id"), 128), clip(raw.get("app_name"), 60));
+                if !ask_id.is_empty() {
+                    data["ask_id"] = json!(ask_id);
+                }
+                if !app_name.is_empty() {
+                    data["app_name"] = json!(app_name);
+                    who = app_name;
+                }
+            }
+            (format!("{who} needs you"), reason, data, format!("aci-human-{run_id}"))
         }
         _ => {
             let domain = clip(raw.get("domain"), 120);
@@ -513,6 +521,28 @@ mod tests {
         assert!(!all.contains("hunter2-secret") && m.data.get("value").is_none() && m.data.get("password").is_none());
         // The FCM and APNs bodies are built from this same data.
         assert!(!fcm::message(&m, "tok").to_string().contains("hunter2-secret"));
+    }
+
+    /// Needs you, one app: the app names the push; a push from an older runtime, or for a masked box, is unchanged.
+    #[test]
+    fn a_human_ask_names_its_app_and_an_older_one_builds_as_before() {
+        let old = json!({ "kind": "aci_human", "run_id": "r", "computer_id": "c", "reason": "Enter the code", "secret": false });
+        let m = build(&old, "Scout").unwrap();
+        assert_eq!((m.title.as_str(), m.body.as_str(), m.tag.as_str()), ("Scout needs you", "Enter the code", "aci-human-r"));
+        assert!(m.data.get("ask_id").is_none() && m.data.get("app_name").is_none());
+
+        let mut new = old.clone();
+        new["ask_id"] = json!("ask_1");
+        new["app_name"] = json!("Safari");
+        new["text"] = json!("hunter2");
+        let m = build(&new, "Scout").unwrap();
+        assert_eq!((m.title.as_str(), &m.data["ask_id"], &m.data["app_name"]), ("Safari needs you", &json!("ask_1"), &json!("Safari")));
+        assert!(m.data.get("text").is_none(), "only allowlisted fields reach a phone");
+
+        new["secret"] = json!(true);
+        let m = build(&new, "Scout").unwrap();
+        assert_eq!(m.title, "Scout needs you");
+        assert!(m.data.get("ask_id").is_none() && m.data.get("app_name").is_none());
     }
 
     /// A grouped approval (B3 sends `approval_kind: "batch"` + `count`, the title in

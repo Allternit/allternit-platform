@@ -152,6 +152,8 @@ export namespace Pairing {
   export async function clear() {
     // Best-effort unpair; a leftover file only reuses a stale token.
     await Filesystem.remove(filepath()).catch(() => {})
+    // Signing this computer out also drops its copy of the account's company (`gizzi company`).
+    await fs.rm(path.join(Global.Path.data, "company"), { recursive: true, force: true }).catch(() => {})
   }
 
   // A stored token counts as usable until its exact expiry; the caller decides

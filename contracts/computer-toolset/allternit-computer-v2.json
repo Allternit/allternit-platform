@@ -1046,6 +1046,10 @@
             "type": "string",
             "description": "What the person should do, shown in the live view (e.g. 'Complete the CAPTCHA')."
           },
+          "app": {
+            "type": "string",
+            "description": "The app the person must use, by name or bundle id (e.g. 'Safari' or 'com.apple.Safari'). The person can bring only that app to their screen, and it goes back when they are done. Leave it out when you don't know it."
+          },
           "timeout_ms": {
             "type": "integer",
             "description": "How long to wait for the person (default 300000, max 1800000)."

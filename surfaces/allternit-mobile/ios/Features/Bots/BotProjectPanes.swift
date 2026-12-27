@@ -150,7 +150,7 @@ struct ProjectThreadsPane: View {
                             Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12))
                             Text("Graph").font(.system(size: 12.5))
                         }
-                        .foregroundColor(threads.isEmpty ? Color("TextTertiary") : Color("TextPrimary"))
+                        .foregroundColor(threads.isEmpty ? Color.lookTertiary : Color("TextPrimary"))
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
@@ -226,7 +226,7 @@ struct ProjectActivitySparkline: View {
                     if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
                 }
             }
-            .stroke(Color("TextTertiary"), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            .stroke(Color.lookTertiary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
         .frame(width: 72, height: 20)
         .accessibilityElement(children: .ignore)
@@ -329,13 +329,13 @@ struct BotProjectThreadPage: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .accessibilityLabel("Dismiss branch bar")
                 }
                 if let barNote {
                     Text(barNote)
                         .font(.system(size: 12))
-                        .foregroundColor(barNoteIsError ? Theme.statusError : Color("TextSecondary"))
+                        .foregroundColor(barNoteIsError ? Theme.statusError : Color.lookSecondary)
                 }
             }
             .padding(.leading, 16).padding(.trailing, 4)
@@ -351,7 +351,7 @@ struct BotProjectThreadPage: View {
             if let state = pr.state, !state.isEmpty { Text(state.capitalized) }
             if let checks = pr.checks, checks != "none", !checks.isEmpty {
                 Image(systemName: checks == "passing" ? "checkmark.circle.fill" : checks == "failing" ? "xmark.circle.fill" : "circle.dotted")
-                    .foregroundColor(checks == "passing" ? Theme.statusSuccess : checks == "failing" ? Theme.statusError : Color("TextTertiary"))
+                    .foregroundColor(checks == "passing" ? Theme.statusSuccess : checks == "failing" ? Theme.statusError : Color.lookTertiary)
             }
         }
         .font(.system(size: 12.5, weight: .medium))
@@ -412,7 +412,7 @@ struct BotProjectThreadPage: View {
                 if let line = thread.statusLine, !line.isEmpty {
                     Text(line)
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let todo = thread.todo, !todo.isEmpty {
@@ -422,7 +422,7 @@ struct BotProjectThreadPage: View {
                                 Image(systemName: item.state == "done" ? "checkmark.circle.fill"
                                       : item.state == "active" ? "circle.dotted" : "circle")
                                     .font(.system(size: 13))
-                                    .foregroundColor(item.state == "done" ? Theme.statusSuccess : Color("TextTertiary"))
+                                    .foregroundColor(item.state == "done" ? Theme.statusSuccess : Color.lookTertiary)
                                 Text(item.text)
                                     .font(.system(size: 13))
                                     .foregroundColor(Color("TextPrimary"))
@@ -433,7 +433,7 @@ struct BotProjectThreadPage: View {
                 }
                 Text("This thread hasn't started yet. It opens here once it has.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
                     .padding(.top, 16)
@@ -474,6 +474,8 @@ struct BotThreadDetailsSheet: View {
     let status: String
     let kind: String
     let botName: String
+    /// Shown only when the server sent one.
+    var orderedBy: OrderedBy? = nil
     let environmentState: LoadState
     let environment: ThreadEnvironment?
     let resolvable: Bool
@@ -497,6 +499,7 @@ struct BotThreadDetailsSheet: View {
                     LabeledContent("Bot", value: botName)
                     if !kind.isEmpty { LabeledContent("Type", value: kind.capitalized) }
                     if !status.isEmpty { LabeledContent("Status", value: status.capitalized) }
+                    if let orderedBy { LabeledContent("Ordered by", value: orderedBy.text) }
                 }
                 if environmentState == .loading {
                     Section { HStack(spacing: 8) { ProgressView(); Text("Loading details…").foregroundColor(.secondary) } }
@@ -668,7 +671,7 @@ struct ProjectThreadGraphSheet: View {
                                 .lineLimit(2)
                             Text([mark.text, bot?.botDisplayName, thread.progressLabel].compactMap { $0 }.joined(separator: " · "))
                                 .font(.system(size: 11.5))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 4)
@@ -721,7 +724,7 @@ struct ProjectThreadGraphSheet: View {
                 .font(.system(size: 12))
                 .lineLimit(1)
         }
-        .foregroundColor(Color("TextTertiary"))
+        .foregroundColor(Color.lookTertiary)
         .padding(.leading, 26)
         .accessibilityElement(children: .combine)
     }
@@ -795,7 +798,7 @@ private struct StepMark: View {
     var body: some View {
         Image(systemName: icon)
             .font(.system(size: 14))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
             .frame(width: 18, height: 20)
             .opacity(pulsing && !reduceMotion && dim ? 0.4 : 1)
             .animation(pulsing && !reduceMotion ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true) : nil, value: dim)
@@ -856,7 +859,7 @@ struct ProjectStepDetailSheet: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: mark.icon)
                         .font(.system(size: 16))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .accessibilityHidden(true)
                     Text(title)
                         .font(.system(size: 17, weight: .semibold))
@@ -865,7 +868,7 @@ struct ProjectStepDetailSheet: View {
                 }
                 Text([mark.text, estimateText].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 if let result { section("Result", result) }
                 if !waits.isEmpty {
                     section("Waits for", waits.map { "• \($0.title)" }.joined(separator: "\n"))
@@ -903,7 +906,7 @@ struct ProjectStepDetailSheet: View {
 
     private func section(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextTertiary"))
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookTertiary)
             Text(text)
                 .font(.system(size: 14))
                 .foregroundColor(Color("TextPrimary"))
@@ -1039,12 +1042,12 @@ struct ProjectDelegatePane: View {
         HStack {
             Text(board.auto ? "New tasks go to whoever is free first" : "Tap Assign to hand a task to a worker")
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer(minLength: 8)
             Toggle("Auto", isOn: Binding(get: { board.auto }, set: { on in setAuto(on) }))
                 .labelsHidden()
                 .disabled(busy)
-            Text("Auto").font(.system(size: 12.5)).foregroundColor(Color("TextSecondary"))
+            Text("Auto").font(.system(size: 12.5)).foregroundColor(Color.lookSecondary)
         }
         SlidingSegmented(items: Mode.allCases.map { .init(id: $0, title: $0.title) }, selection: $mode)
         addRow
@@ -1057,12 +1060,12 @@ struct ProjectDelegatePane: View {
         .transition(.opacity)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: mode)
         if let note {
-            Text(note).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+            Text(note).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
         }
         if let queued = board.queuedCostCents {
             Text("≈ \(DelegateWords.cents(queued)) in lanes · estimate")
                 .font(.system(size: 11.5).monospacedDigit())
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
     }
 
@@ -1083,7 +1086,7 @@ struct ProjectDelegatePane: View {
             } else {
                 Text("Add a bot to this project to hand tasks to.")
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         ForEach(team) { worker in
@@ -1092,7 +1095,7 @@ struct ProjectDelegatePane: View {
             if lane.isEmpty {
                 Text("Nothing in this lane.")
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             ForEach(lane) { card in cardView(card, board: board) }
         }
@@ -1100,9 +1103,9 @@ struct ProjectDelegatePane: View {
 
     private func sectionHeader(_ title: String, detail: String) -> some View {
         HStack {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextTertiary"))
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookTertiary)
             Spacer()
-            Text(detail).font(.system(size: 12).monospacedDigit()).foregroundColor(Color("TextTertiary"))
+            Text(detail).font(.system(size: 12).monospacedDigit()).foregroundColor(Color.lookTertiary)
         }
         .padding(.top, 8)
         .accessibilityElement(children: .combine)
@@ -1121,17 +1124,17 @@ struct ProjectDelegatePane: View {
                     BotNameText(store.bot(worker.id)?.botDisplayName ?? worker.name, size: 13.5)
                     Text([worker.kindLabel, cost].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(DelegateWords.load(lane, now: now))
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text("\(running) running · \(inLine) in line")
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
             }
             .frame(minHeight: 44)
@@ -1170,7 +1173,7 @@ struct ProjectDelegatePane: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: mark.icon)
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .frame(width: 18, height: 20)
                             .accessibilityHidden(true)
                         Text(card.title)
@@ -1182,14 +1185,14 @@ struct ProjectDelegatePane: View {
                     if let result = card.resultText {
                         Text(result)
                             .font(.system(size: 12.5))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .multilineTextAlignment(.leading)
                             .lineLimit(3)
                     }
                     Text([mark.text, card.estimate.map(DelegateWords.minutes), showWorker ? worker?.name : nil]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1317,7 +1320,7 @@ struct ProjectDelegatePane: View {
                     Image(systemName: "chevron.down").font(.system(size: 9))
                 }
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -1435,7 +1438,7 @@ struct ProjectLibraryPane: View {
                 } else if items.isEmpty {
                     Text("Documents, sites and files the threads make show here.")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(maxWidth: .infinity)
                         .multilineTextAlignment(.center)
                         .padding(.vertical, 40)
@@ -1498,10 +1501,10 @@ struct ProjectRoutinesPane: View {
                     VStack(spacing: 12) {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 22))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                         Text("Use routines to schedule recurring work in this project, like a morning summary or a weekly report.")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .multilineTextAlignment(.center)
                         addButton
                     }
@@ -1515,7 +1518,7 @@ struct ProjectRoutinesPane: View {
                                 .foregroundColor(Color("TextPrimary"))
                             Text(routine.scheduleLine)
                                 .font(.system(size: 11.5))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                             if let event = routine.eventTrigger, let botId = routine.agentId,
                                webhooks.hasLoaded, webhooks.loadError == nil,
                                !EventRoutine.hasWebhook(botId: botId, event: event, triggers: webhooks.triggers) {
@@ -1679,7 +1682,7 @@ private struct ProjectPaneHeading: View {
     var body: some View {
         Text(text)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.top, 10)
     }
 }
@@ -1691,6 +1694,7 @@ struct ProjectNodePageView: View {
     let title: String
 
     @State private var page: FactoryNodePage?
+    @State private var prs: [ThreadPrRef] = []
     @State private var isLoading = true
     @State private var error: String?
 
@@ -1705,6 +1709,10 @@ struct ProjectNodePageView: View {
                     Text([page.card.statusLabel, page.card.assignee].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 12.5))
                         .foregroundColor(Color("TextSecondary"))
+                    Text("Ordered by: \(page.card.orderedBy?.text ?? "Not recorded")")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Color("TextSecondary"))
+                    ForEach(prs, id: \.self) { pullRequest($0) }
                     if let intent = page.spec?.intent, !intent.isEmpty {
                         Text(intent)
                             .font(.system(size: 13.5))
@@ -1744,11 +1752,29 @@ struct ProjectNodePageView: View {
         .task { await load() }
     }
 
+    @ViewBuilder
+    private func pullRequest(_ pr: ThreadPrRef) -> some View {
+        let label = HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.pull").font(.system(size: 12))
+            Text("PR #\(String(pr.number))").foregroundColor(Color("TextPrimary")) + Text("  \(pr.statusText)").foregroundColor(Color("TextSecondary"))
+        }
+        .font(.system(size: 13))
+        .foregroundColor(Color("TextPrimary"))
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        if let url = pr.url.flatMap(URL.init(string:)), url.scheme == "https" {
+            Link(destination: url) { label }.accessibilityHint("Opens the pull request")
+        } else {
+            label
+        }
+    }
+
     private func load() async {
         defer { isLoading = false }
         do {
             page = try await BotProjectClient.shared.node(dagId: dagId, nodeId: nodeId)
             error = nil
+            prs = await BotProjectClient.shared.jobFacts(dagId: dagId)?.prs(nodeId) ?? []
         } catch is CancellationError {
         } catch {
             self.error = "Couldn't load this node. \(FriendlyErrorMessage.from(error.localizedDescription))"
@@ -1757,79 +1783,6 @@ struct ProjectNodePageView: View {
 }
 
 // MARK: - Sheets
-
-/// Project settings (P-settings): Appearance and the coordinator's instructions.
-struct ProjectSettingsSheet: View {
-    let projectId: String
-    let scope: BackdropScope
-    let colors: [String?]
-    let note: String
-    let placeholder: String
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var instructions = ""
-    @State private var loaded = false
-    @State private var saving = false
-    @State private var error: String?
-    @State private var appearanceOpen = false
-
-    var body: some View {
-        NavigationStack {
-            DockingTitleList(title: "Project settings", grouped: true) {
-                Section("Appearance") {
-                    Button("Background") { appearanceOpen = true }
-                        .foregroundColor(Color("TextPrimary"))
-                }
-                Section {
-                    if loaded {
-                        TextField(placeholder, text: $instructions, axis: .vertical)
-                            .lineLimit(5...12)
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity)
-                    }
-                } header: {
-                    Text("Coordinator instructions")
-                } footer: {
-                    Text(note)
-                }
-                if let error {
-                    Text(error).font(.caption).foregroundColor(Theme.statusError)
-                }
-            }
-            .navigationTitle("Project settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .dockSheetBar(leadingText: true, trailingText: true)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "Saving…" : "Done") { save() }
-                        .disabled(saving || !loaded)
-                }
-            }
-            .sheet(isPresented: $appearanceOpen) {
-                StageBackdropScopeSheet(scope: scope, title: "Customize appearance", colors: colors)
-            }
-            .task {
-                instructions = (try? await BotProjectClient.shared.instructions(projectId: projectId)) ?? ""
-                loaded = true
-            }
-        }
-    }
-
-    private func save() {
-        saving = true
-        error = nil
-        Task {
-            defer { saving = false }
-            do {
-                try await BotProjectClient.shared.saveInstructions(projectId: projectId, instructions: instructions)
-                dismiss()
-            } catch {
-                self.error = "Couldn't save the instructions. Try again."
-            }
-        }
-    }
-}
 
 struct ProjectEditDetailsSheet: View {
     let onSave: @MainActor (String, String) async throws -> Void
@@ -2083,7 +2036,7 @@ struct ProjectNeedsYouSheet: View {
                             Text([store.bot(thread.botId)?.botDisplayName, thread.statusLine ?? "Waiting on you"]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.system(size: 11.5))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .lineLimit(1)
                         }
                     }
@@ -2177,7 +2130,7 @@ struct ProjectStatusSheet: View {
                     .disabled(saving)
                 }
                 if !status.nextAction.isEmpty {
-                    (Text("Next · ").foregroundColor(Color("TextTertiary")) + Text(status.nextAction))
+                    (Text("Next · ").foregroundColor(Color.lookTertiary) + Text(status.nextAction))
                         .font(.system(size: 14))
                 }
                 if isEmptyPage(status) {
@@ -2259,7 +2212,7 @@ struct ProjectStatusSheet: View {
                     if let value, !value.updatedBy.isEmpty {
                         Text("\(value.updatedBy) · \(BotTime.relative(value.updatedAt))")
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                 }
             }
@@ -2309,7 +2262,7 @@ struct ProjectStatusSheet: View {
                 Text(entry.note.replacingOccurrences(of: "_", with: " ")).font(.system(size: 13))
                 Text("\(entry.by) · \(BotTime.relative(entry.at))")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             Spacer(minLength: 0)
             if let link = entry.proofLink {
@@ -2333,16 +2286,16 @@ struct ProjectStatusSheet: View {
         if closing {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Outcome").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    Text("Outcome").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     TextField("Outcome", text: $outcome, axis: .vertical).lineLimit(2...6)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Lessons").font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    Text("Lessons").font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     TextField("Lessons", text: $lessons, axis: .vertical).lineLimit(2...6)
                 }
                 Text("Closing pauses this project's routines.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 HStack {
                     Button("Cancel") { closing = false }
                         .buttonStyle(.borderless)

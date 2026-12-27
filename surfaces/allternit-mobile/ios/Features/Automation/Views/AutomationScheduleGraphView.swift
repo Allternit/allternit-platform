@@ -93,7 +93,7 @@ struct AutomationTasksGraph: View {
             } else {
                 Text("Loading \(kind == nil ? "tasks" : noun)…")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -172,7 +172,7 @@ struct AutomationTasksGraph: View {
                         .lineLimit(1)
                     Text("\(count) task\(count == 1 ? "" : "s")")
                         .font(.system(size: 11))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
             }
         }
@@ -247,14 +247,14 @@ struct AutomationTasksGraph: View {
                     Text("\(t.type.label) · \(AutomationScheduleLogic.scheduleLine(t))").lineLimit(1)
                 }
                 .font(.system(size: 10.5))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 Text(t.name)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1)
                 Text(AutomationScheduleLogic.lastRunLine(t.lastRun))
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 HStack {
                     Spacer(minLength: 0)
@@ -274,7 +274,7 @@ struct AutomationTasksGraph: View {
                     Text("Goal · \(AutomationScheduleLogic.scheduleLine(g))").lineLimit(1)
                 }
                 .font(.system(size: 10.5))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 Text(g.name)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
@@ -303,7 +303,7 @@ struct AutomationProgressBar: View {
             .frame(height: 4)
             Text("\(percent)%")
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
     }
 }
@@ -383,7 +383,7 @@ struct AutomationRoutinesGraph: View {
             } else {
                 Text("Loading routines…")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         } else {
             VStack(spacing: 8) {
@@ -436,14 +436,14 @@ struct AutomationRoutinesGraph: View {
                     Text(r.triggerLine).lineLimit(1)
                 }
                 .font(.system(size: 10.5))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 Text(displayName(r))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1)
                 Text(r.scheduleLabel)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                 HStack {
                     Spacer(minLength: 0)
@@ -467,7 +467,7 @@ struct AutomationRoutinesGraph: View {
                         .foregroundColor(resultColor(result))
                     Text(r.resultLine)
                         .lineLimit(1)
-                        .foregroundColor(result == .none ? Color("TextTertiary") : resultColor(result))
+                        .foregroundColor(result == .none ? Color.lookTertiary : resultColor(result))
                 }
                 .font(.system(size: 11.5))
                 Text(displayName(r))

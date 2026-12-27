@@ -23,12 +23,13 @@ use crate::cli::work::{run_work_command, WorkCmd, WorkContext};
 use crate::observer;
 use crate::core::ids::{create_event_id, create_lease_id};
 use crate::core::io::{ensure_dir, write_json_atomic};
+use crate::core::order::OrderedBy;
 use crate::dependencies::load_graph;
 use crate::drive::hooks::NoHooks;
 use crate::drive::{DriveOptions, Driver};
 use crate::gate::gate::{GateOptions, WihPickupOptions};
 use crate::gate::GateError;
-use crate::templates::{parse_param_args, plan_from_template, TemplateStore};
+use crate::templates::{parse_param_args, plan_from_template_ordered, TemplateStore};
 use crate::wait_gates::{GateOutcome, WaitGateKind};
 use crate::work::needs_you::pending_manual_gates;
 use crate::leases::leases::LeasesOptions;
@@ -924,7 +925,7 @@ where
                         let template = store.resolve(&template_ref)?;
                         let params = parse_param_args(&params)?;
                         let result =
-                            plan_from_template(&gate, &template, &params, text.as_deref(), None)
+                            plan_from_template_ordered(&gate, &template, &params, text.as_deref(), None, None, None, Some(&OrderedBy::unknown_via("terminal")))
                                 .await?;
                         println!(
                             "prompt_id: {}\ndag_id: {}\nnode_id: {}\ndelta_id: {}\ntemplate: {}",
@@ -944,7 +945,7 @@ where
                             bail!("--param requires --template");
                         }
                         let text = text.context("plan new needs <text> or --template")?;
-                        let (prompt_id, dag_id, node_id) = gate.plan_new(&text, None).await?;
+                        let (prompt_id, dag_id, node_id) = gate.plan_new_ordered(&text, None, None, Some(&OrderedBy::unknown_via("terminal"))).await?;
                         println!("prompt_id: {prompt_id}\ndag_id: {dag_id}\nnode_id: {node_id}");
                         observe_plan_hook(&root, &ledger, &dag_id).await;
                     }

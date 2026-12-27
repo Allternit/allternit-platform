@@ -1,0 +1,25 @@
+{
+  "name": "post-everyone-limit-429",
+  "endpoint": "POST /api/v1/agent-rooms/:id/posts",
+  "caller": "runtime",
+  "request": {
+    "schema": "CreatePostRequest",
+    "body": {
+      "text": "All stop.",
+      "mentions": [
+        "everyone"
+      ],
+      "idempotencyKey": "post-key-3",
+      "memberId": "mem_2"
+    }
+  },
+  "response": {
+    "status": 429,
+    "schema": "ApiError",
+    "body": {
+      "error": "RATE_LIMITED",
+      "message": "An agent can use @everyone once per 10 minutes.",
+      "code": "RATE_LIMITED"
+    }
+  }
+}

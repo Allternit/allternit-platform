@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,8 +100,8 @@ import com.allternit.core.design.R as DesignR
  * (opens ACI) mounted at the bottom with no divider and a soft fade, and the footer: account (Settings),
  * Search and the New pill (its menu opens upward). Views (Projects, Artifacts, ...) live in ACI and
  * the wordmark pages menu, not as drawer rows. Your sections (A3, RailSections.kt) sit between Pinned and
- * Recents on Home and Code; More's ⋯ starts customize; Recents shows 3/5/10 (setting). ACI views added in customize's
- * "Add to rail" (A7, web W3b) are plain rows under Pinned and above the sections (`allternit:rail:views`).
+ * Recents on Home and Code; Recents shows 3/5/10 (setting). The person's tabs (Settings > Customize > Sidebar) are plain
+ * rows at the top of the list or pinned at the bottom, above ACI (Home, Code) or Group chats (Bots).
  */
 @Composable
 internal fun ShellDrawer(
@@ -164,30 +166,30 @@ internal fun ShellDrawer(
     val pinned = base.filter { it.id in pins }
     val rest = base.filter { it.id !in pins }
     // Rail sections and the Recents count: device-local prefs (A3). Sections and customize are Home and Code only.
-    val railPrefs = remember { pinContext.getSharedPreferences(RailSectionsPrefs.FILE, android.content.Context.MODE_PRIVATE) }
-    var sections by remember { mutableStateOf(RailSectionsPrefs.load(railPrefs)) }
-    // The editor and arrange header share this drawer's Recents count.
+    val sections = RailSectionsStore.current(pinContext)
+    // The sidebar editor sets this drawer's Recents count.
     val editMode = com.allternit.feature.computer.DrawerEditMode.of(mode.raw).id
     val recentsCount = com.allternit.feature.computer.ShellEditPrefs.drawerRecents(pinContext, editMode)
     var customizing by remember { mutableStateOf(false) }
     var pendingChat by remember { mutableStateOf<AgentSession?>(null) }
     var renamingId by remember { mutableStateOf<String?>(null) }
     var pickerFor by remember { mutableStateOf<String?>(null) }
-    var deleteFor by remember { mutableStateOf<String?>(null) }
     val hasSections = mode == ShellMode.Home || mode == ShellMode.Code
     val isCustomizing = customizing && hasSections
     // The ACI store supplies its tab rows; each other drawer reads its own view and widget choices.
     val aciViews = com.allternit.feature.computer.AciViewsStore.current(pinContext)
-    val railViewRows = com.allternit.feature.computer.ShellEditPrefs.drawerViews(pinContext, editMode)
+    val tabs = com.allternit.feature.computer.ShellEditPrefs.tabs(pinContext, editMode)
     val drawerWidgets = com.allternit.feature.computer.ShellEditPrefs.drawerWidgets(pinContext, editMode)
     LaunchedEffect(mode, account?.userId) {
         if (mode == ShellMode.Aci) com.allternit.feature.computer.AciComputersStore.refresh(account != null)
     }
-    // Edit > Rail > "Put chats into sections": enter the drawer's arrange mode.
-    LaunchedEffect(com.allternit.feature.computer.EditSheetHost.arrange) {
-        if (com.allternit.feature.computer.EditSheetHost.arrange) { customizing = true; com.allternit.feature.computer.EditSheetHost.arrange = false }
+    // Closing the drawer leaves the arrange mode.
+    LaunchedEffect(settledOpen) { if (!settledOpen) { customizing = false; pendingChat = null } }
+    // Customize > Sidebar > "Put chats into sections": enter the drawer's arrange mode, which shows only sections and chats.
+    LaunchedEffect(com.allternit.feature.computer.DrawerArrange.asked) {
+        if (com.allternit.feature.computer.DrawerArrange.asked) { customizing = true; com.allternit.feature.computer.DrawerArrange.asked = false }
     }
-    fun editSections(next: List<RailSection>) { sections = next; RailSectionsPrefs.save(railPrefs, next) }
+    fun editSections(next: List<RailSection>) = RailSectionsStore.save(pinContext, next)
     fun newSection() {
         val next = RailSectionsPrefs.add(sections, RailSectionsPrefs.DEFAULT_NAME)
         editSections(next)
@@ -278,8 +280,8 @@ internal fun ShellDrawer(
             val rail = if (mode == ShellMode.Bots && account != null) botsRail else null
             Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().nestedScroll(pullConnection)) {
-              if (mode != ShellMode.Aci) {
-                items(railViewRows, key = { "rv-$it" }) { id -> AciViewRow(id, lit = false, onClick = { onOpenView(id) }) }
+              if (mode != ShellMode.Aci && !isCustomizing) {
+                items(tabs.top, key = { "rv-$it" }) { id -> AciViewRow(id, lit = false, onClick = { onOpenView(id) }) }
                 drawerWidgets.chunked(2).forEachIndexed { i, pair ->
                     item(key = "drawer-widgets-$i") {
                         Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -293,7 +295,7 @@ internal fun ShellDrawer(
                     }
                 }
               }
-              if (mode == ShellMode.Home || mode == ShellMode.Aci) {
+              if ((mode == ShellMode.Home || mode == ShellMode.Aci) && !isCustomizing) {
                   item(key = "pinned-shelf-apps") {
                       com.allternit.feature.artifacts.NavigationAppShortcuts(account?.userId, settledOpen)
                   }
@@ -305,14 +307,9 @@ internal fun ShellDrawer(
                     playKeys = aciPlayKeys,
                     onOpen = onOpenView,
                 ) else {
-                // Views added in Edit > Rail: plain rows, one per view (Eoj 12-07: not a folder).
                 if (isCustomizing) railCustomizeHeader(
-                    pendingChat = pendingChat,
-                    recentsCount = recentsCount,
-                    onRecentsCount = { com.allternit.feature.computer.ShellEditPrefs.setDrawerRecents(pinContext, editMode, it) },
-                    onNewSection = ::newSection,
-                    onDone = { customizing = false; pendingChat = null; renamingId = null },
-                    onClearPending = { pendingChat = null },
+                    hasSections = sections.isNotEmpty(),
+                    onDone = { customizing = false; pendingChat = null },
                 )
                 if (pinned.isNotEmpty()) {
                     item(key = "pinned-label") {
@@ -333,9 +330,7 @@ internal fun ShellDrawer(
                         pendingChat = pendingChat,
                         renamingId = renamingId,
                         onToggle = { editSections(RailSectionsPrefs.toggle(sections, it)) },
-                        onStartRename = { renamingId = it },
                         onRename = { id, name -> editSections(RailSectionsPrefs.rename(sections, id, name)); renamingId = null },
-                        onMoveSection = { from, to -> editSections(RailSectionsPrefs.move(sections, from, to)) },
                         onMoveItem = { id, from, to -> editSections(RailSectionsPrefs.moveItem(sections, id, from, to)) },
                         onOpenView = onOpenView,
                         onOpenSession = onOpenSession,
@@ -344,7 +339,6 @@ internal fun ShellDrawer(
                             pendingChat = null
                         },
                         onOpenPicker = { pickerFor = it },
-                        onDeleteSection = { deleteFor = it },
                         onRemoveItem = { id, item -> editSections(RailSectionsPrefs.removeItem(sections, id, item)) },
                     ),
                 )
@@ -418,7 +412,7 @@ internal fun ShellDrawer(
                 // Code: coding-agent sessions running outside Allternit on the computer (R45.3), fetched on each
                 // reveal (the recents load). Hidden signed out, on a runtime without the route (404), or when empty.
                 val liveRows = live?.rows.orEmpty()
-                if (mode == ShellMode.Code && account != null && liveRows.isNotEmpty() && live != null) {
+                if (mode == ShellMode.Code && !isCustomizing && account != null && liveRows.isNotEmpty() && live != null) {
                     item(key = "live-label") {
                         Text(
                             com.allternit.feature.code.OnYourComputer.sectionTitle(liveRows),
@@ -434,9 +428,6 @@ internal fun ShellDrawer(
                         }
                     }
                 }
-                // The end of the drawer's sections: Add to rail opens the Edit sheet on Rail (Eoj 12-05 E2, 12-07 one editor). Bots is the row at the
-                // top and ACI the mounted row at the bottom, so neither repeats here.
-                item(key = "rail-add") { DrawerActionRow("Add to rail", DesignR.drawable.ph_plus, "railAdd") { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail } }
               }
                 item(key = "list-end") { Spacer(Modifier.height(12.dp)) }
             }
@@ -446,8 +437,9 @@ internal fun ShellDrawer(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, c.bgPrimary))),
             )
             }
-            // Fixed bottom row: ACI on Home and Code, Group chats on Bots, then the footer.
-            if (mode == ShellMode.Home || mode == ShellMode.Code) MoreRow(onClick = onMore, onCustomize = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
+            // Fixed bottom: the person's bottom tabs, then ACI on Home and Code or Group chats on Bots, then the footer.
+            if (tabs.bottom.isNotEmpty() && !isCustomizing) BottomTabs(tabs.bottom, active = if (mode == ShellMode.Aci) aciActiveView else null, onOpen = onOpenView)
+            if (hasSections && !isCustomizing) MoreRow(onClick = onMore)
             // Bots rail: Group chats is the one bottom row (A4), same mounting as More.
             if (mode == ShellMode.Bots) botsBottom?.invoke()
             DrawerFooter(
@@ -459,7 +451,7 @@ internal fun ShellDrawer(
                 newOptions = newOptions,
                 onNewSection = if (hasSections) ({ customizing = false; newSection() }) else null,
             )
-            // The + picker and the delete confirm for a section.
+            // The + picker for a section.
             pickerFor?.let { id ->
                 sections.firstOrNull { it.id == id }?.let { section ->
                     RailAddPicker(
@@ -472,17 +464,37 @@ internal fun ShellDrawer(
                     )
                 }
             }
-            deleteFor?.let { id ->
-                sections.firstOrNull { it.id == id }?.let { section ->
-                    RailDeleteSectionDialog(
-                        section,
-                        onConfirm = { editSections(RailSectionsPrefs.remove(sections, id)); deleteFor = null },
-                        onDismiss = { deleteFor = null },
-                    )
-                }
-            }
         }
     }
+}
+
+/**
+ * The tabs the person keeps at the bottom of the drawer. They take at most 30% of its height, so the list above keeps
+ * its room; past that they scroll inside themselves, with a soft fade at an edge that has more.
+ */
+@Composable
+private fun BottomTabs(ids: List<String>, active: String?, onOpen: (String) -> Unit) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val cap = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.3f).dp
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = cap)
+            // The fade is cut out of the rows themselves, so it is right over any wallpaper.
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val edge = 20.dp.toPx().coerceAtMost(size.height / 2)
+                if (scroll.value > 0) drawRect(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = edge),
+                    size = androidx.compose.ui.geometry.Size(size.width, edge), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+                if (scroll.value < scroll.maxValue) drawRect(
+                    Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - edge, endY = size.height),
+                    topLeft = Offset(0f, size.height - edge), size = androidx.compose.ui.geometry.Size(size.width, edge),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+            }
+            .verticalScroll(scroll).testTag("drawerBottomTabs"),
+    ) { ids.forEach { id -> androidx.compose.runtime.key(id) { AciViewRow(id, lit = id == active, onClick = { onOpen(id) }) } } }
 }
 
 /** One drawer row the same size as a recent: glyph, title, optional trailing text (iOS railActionRow). */
@@ -508,8 +520,8 @@ private val ShellMode.seeAllLabel: String
 /**
  * The ACI drawer has all tab rows in saved order, followed by two independent widgets (live line:
  * "Recent: host" for Browser, "2 of 3 online" for Computers). The one
- * on screen lit. ⋯ opens the one Edit sheet on its Rail tab (Eoj 12-07), the same sheet as ACI home's ✎.
- * Test ids: `drawerAciViewsLabel`, `drawerAciEdit`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`.
+ * on screen lit. Tabs kept at the bottom are drawn by [BottomTabs].
+ * Test ids: `drawerAciViewsLabel`, `drawerAciBig_<id>`, `drawerAciBigPreview_<id>`, `drawerAciRow_<id>`.
  */
 private fun LazyListScope.aciRailViews(
     views: com.allternit.feature.computer.AciViewsState,
@@ -525,16 +537,9 @@ private fun LazyListScope.aciRailViews(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Views", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).testTag("drawerAciEdit")
-                        .clickable(role = Role.Button, onClickLabel = "Edit", onClick = { com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail })
-                        .semantics { contentDescription = "Edit" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
         }
     }
-    val shown = views.visible
-    items(shown, key = { "aci-row-$it" }) { id ->
+    items(views.tabs.top, key = { "aci-row-$it" }) { id ->
         AciViewRow(id, lit = active == id, onClick = { onOpen(id) })
     }
     val big = views.big.filter { it in com.allternit.feature.computer.AciViews.ids }.take(2)
@@ -683,7 +688,7 @@ private fun SeeAllRow(label: String, onClick: () -> Unit) {
 
 /** More: the one bottom row; opens ACI, which holds every view (test id `drawerMore`). */
 @Composable
-private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
+private fun MoreRow(onClick: () -> Unit) {
     val c = AllternitTheme.colors
     Row(
         modifier = Modifier
@@ -706,13 +711,6 @@ private fun MoreRow(onClick: () -> Unit, onCustomize: () -> Unit) {
             Icon(painterResource(DesignR.drawable.ph_squares_four), contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
             Text("ACI", color = c.textPrimary, fontSize = 16.sp)
         }
-        // The ⋯ starts customize: sections, views, recents (a visible tap, no long-press).
-        Box(
-            Modifier.size(44.dp).clip(CircleShape).testTag("drawerMoreCustomize")
-                .clickable(role = Role.Button, onClickLabel = "Edit", onClick = onCustomize)
-                .semantics { contentDescription = "Edit" },
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(DesignR.drawable.ph_dots_three), contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -1091,10 +1089,6 @@ private fun DrawerFooter(
                     )
                 }
                 androidx.compose.material3.HorizontalDivider()
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text("Edit drawer", color = c.textPrimary, fontSize = 15.sp) },
-                    onClick = { statusMenu = false; com.allternit.feature.computer.EditSheetHost.open = com.allternit.feature.computer.EditTab.Rail },
-                )
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text("Account settings", color = c.textPrimary, fontSize = 15.sp) },
                     onClick = { statusMenu = false; onSettings() },

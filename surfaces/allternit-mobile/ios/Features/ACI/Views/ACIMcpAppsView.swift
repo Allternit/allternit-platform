@@ -259,7 +259,7 @@ struct ACIMcpAppsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Dismiss") { model.notice = nil; connect.note = nil }
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .underline()
             }
             .padding(.horizontal, 16)
@@ -355,7 +355,7 @@ struct ACIMcpAppsView: View {
                 if q.isEmpty { MakeMcpAppCard { isMakerOpen = true } }
                 if let failure = model.failure {
                     HStack(spacing: 8) {
-                        Text(failure.message).foregroundColor(Color("TextSecondary"))
+                        Text(failure.message).foregroundColor(Color.lookSecondary)
                         Button("Retry") { Task { await model.refresh() } }
                             .fontWeight(.medium)
                             .foregroundColor(Color("TextPrimary"))
@@ -419,7 +419,7 @@ struct ACIMcpAppsView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text(entries.count.formatted())
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 PolishCardGrid {
                     ForEach(entries) { entry in
@@ -503,7 +503,7 @@ struct ACIMcpAppsView: View {
                     if app.readOnly {
                         Text("Managed in Connectors")
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .padding(.vertical, 6)
                     } else {
                         ACIPermissionMenu(app: app, model: model)
@@ -541,7 +541,7 @@ struct ACIMcpAppsView: View {
                 // catalog is not an error (N12). The requirement shows on install.
                 if model.catalogState == .failed, !model.catalogNeedsComputer {
                     HStack(spacing: 8) {
-                        Text(model.catalogMessage ?? "Couldn’t load apps.").foregroundColor(Color("TextSecondary"))
+                        Text(model.catalogMessage ?? "Couldn’t load apps.").foregroundColor(Color.lookSecondary)
                         Button("Retry") { Task { await model.loadCatalog() } }
                             .fontWeight(.medium)
                             .foregroundColor(Color("TextPrimary"))
@@ -605,7 +605,7 @@ struct ACIMcpAppsView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(list.count.formatted())
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             paged(list, emptyText: "Nothing here yet.")
         }
@@ -624,7 +624,7 @@ struct ACIMcpAppsView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(list.count.formatted())
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             paged(list, emptyText: q.isEmpty ? "Nothing here yet." : "Nothing matches “\(query.trimmingCharacters(in: .whitespaces))”.")
         }
@@ -1022,7 +1022,7 @@ private struct ACIAddByURLSheet: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Paste the address of an MCP server. You’ll sign in to it next.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             TextField("https://example.com/mcp", text: $url)
                 .font(.system(size: 15))
@@ -1039,13 +1039,13 @@ private struct ACIAddByURLSheet: View {
             if let error {
                 Text(error)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 14)
                     .frame(height: 36)
                 Button { submit() } label: {
@@ -1115,13 +1115,13 @@ private struct ACIInstalledAppSheet: View {
                         Text(description)
                             .font(.system(size: 14))
                             .lineSpacing(4)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if current.readOnly {
                         Text("This service is connected through Connectors. Manage or disconnect it there.")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     } else {
                         permission
                         toolList
@@ -1188,7 +1188,7 @@ private struct ACIInstalledAppSheet: View {
                 }
                 Text(current.official ? "Official server" : current.readOnly ? "Styled by Allternit" : (current.host ?? "Added by you"))
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -1200,7 +1200,7 @@ private struct ACIInstalledAppSheet: View {
                 .frame(width: 8, height: 8)
             Text(current.connected ? "Connected" : "Sign-in expired")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             if !current.connected && !current.readOnly {
                 Button("Reconnect") {
@@ -1265,7 +1265,7 @@ private struct ACIInstalledAppSheet: View {
                 if let tools, !tools.isEmpty {
                     Text("· \(tools.count)")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
             }
             if let tools {
@@ -1287,7 +1287,7 @@ private struct ACIInstalledAppSheet: View {
                                     if let description = tool.description, !description.isEmpty {
                                         Text(description)
                                             .font(.system(size: 12))
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                             .lineLimit(2)
                                     }
                                 }
@@ -1316,7 +1316,7 @@ private struct ACIInstalledAppSheet: View {
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 13))
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
     }
 
     /// EffectTag.
@@ -1324,7 +1324,7 @@ private struct ACIInstalledAppSheet: View {
         let important = effect == "important"
         return Text(effect == "reads" ? "Reads" : important ? "Important" : "Changes")
             .font(.system(size: 11, weight: .medium))
-            .foregroundColor(important ? Color("BgPanel") : Color("TextSecondary"))
+            .foregroundColor(important ? Color("BgPanel") : Color.lookSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(Capsule().fill(important ? Color("TextPrimary") : Color("FillNeutral")))
@@ -1398,12 +1398,12 @@ private struct ACIMcpBuildTab: View {
                                         Spacer()
                                         Text(Self.stateLabel(record.state))
                                             .font(.system(size: 12))
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                     }
                                     if let reason = record.rejectionReason, !reason.isEmpty {
                                         Text(reason)
                                             .font(.system(size: 12))
-                                            .foregroundColor(Color("TextSecondary"))
+                                            .foregroundColor(Color.lookSecondary)
                                     }
                                 }
                                 .padding(16)
@@ -1424,8 +1424,8 @@ private struct ACIMcpBuildTab: View {
                  + Text("[MCP Apps docs](https://docs.allternit.com/mini-apps)").underline()
                  + Text("."))
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
-                    .tint(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
+                    .tint(Color.lookSecondary)
             }
             .padding(.horizontal, embedded ? 14 : 24)
             .padding(.vertical, 20)
@@ -1549,13 +1549,13 @@ struct MakeMcpAppCard: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Describe it. Gizzi builds the server and its screen in a chat.")
                         .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color("BgPanel")))
@@ -1601,7 +1601,7 @@ struct McpAppMakerSheet: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Say what the app should show and do. Gizzi writes the MCP server and the screen that opens in the chat.")
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     TextField("An app that…", text: $text, axis: .vertical)
                         .lineLimit(3...6)
@@ -1642,7 +1642,7 @@ struct McpAppMakerSheet: View {
                     .disabled(!ready)
                     Text("Starts a new chat. Nothing runs until you send it.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 .padding(20)
             }

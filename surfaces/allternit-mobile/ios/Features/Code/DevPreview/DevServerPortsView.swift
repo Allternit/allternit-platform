@@ -107,7 +107,7 @@ struct DevServerPortsView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text(":\(port.port)")
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer()
             if mintingPort == port.port {
@@ -115,7 +115,7 @@ struct DevServerPortsView: View {
             } else {
                 Image(systemName: "chevron.right")
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .padding(.vertical, 4)

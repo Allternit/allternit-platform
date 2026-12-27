@@ -1,3 +1,4 @@
+import { takeVerifiedCall } from "../../loop/verification/live-report"
 /** Tool-part → chat SSE frame mapping shared by the agent-chat bridge. */
 
 /**
@@ -27,9 +28,10 @@ export function toolFramesForPart(
     sent.set(callID, "start")
   }
   if (settled) {
+    const verifiedReport = toolName === "verify" && status === "completed" ? takeVerifiedCall(part) : undefined
     frames.push(
       status === "completed"
-        ? { type: "tool_result", messageId, toolCallId: callID, toolName, result: part?.state?.output ?? "" }
+        ? { type: "tool_result", messageId, toolCallId: callID, toolName, result: part?.state?.output ?? "", ...(verifiedReport ? { verifiedReport } : {}) }
         : { type: "tool_error", messageId, toolCallId: callID, toolName, error: String(part?.state?.error ?? "Tool execution failed") },
     )
     sent.set(callID, "end")

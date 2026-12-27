@@ -102,4 +102,15 @@ final class AppearanceClientTests: XCTestCase {
         XCTAssertEqual(back.cover?.pattern, .dots)
         XCTAssertEqual(back.cover?.edge, .shadow)
     }
+
+    /// web `patchAppearance`: an older field changed on its own takes the cover with it.
+    func testOlderFieldsCarryTheCover() {
+        var a = FolderLookEdit.patchCover(Appearance()) { $0.art = .symbol; $0.sheets = 0 }
+        a = FolderLookEdit.patch(a) { $0.overlay = "none"; $0.documents = true }
+        XCTAssertEqual(a.cover?.art, .title)
+        XCTAssertEqual(a.cover?.sheets, 2)
+        a = FolderLookEdit.patch(a) { $0.color = "#0EA5E9" }
+        XCTAssertEqual(a.cover?.art, .title)
+        XCTAssertEqual(a.color, "#0EA5E9")
+    }
 }

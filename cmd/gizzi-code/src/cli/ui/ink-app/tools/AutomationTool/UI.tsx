@@ -5,8 +5,8 @@ import { Box, Text } from '../../ink';
 import type { Output } from './AutomationTool';
 import type { Row } from './local';
 
-export function renderToolUseMessage(input: { action?: string; title?: string; id?: string }): React.ReactNode {
-  return [input.action === 'run_now' ? 'run now' : input.action, input.title, input.id].filter(Boolean).join(' · ');
+export function renderToolUseMessage(input: { action?: string; title?: string; id?: string; task?: string; run?: string }): React.ReactNode {
+  return [input.action === 'run_now' ? 'run now' : input.action?.replace('_', ' '), input.title, input.id, input.task, input.run].filter(Boolean).join(' · ');
 }
 
 const WHERE_LABEL: Record<Row['where'], string> = {

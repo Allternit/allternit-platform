@@ -65,12 +65,16 @@ export const ProviderRoutes = lazy(() =>
             ...provider,
             ...(dp?.signedIn !== undefined ? { signedIn: dp.signedIn } : {}),
             models: mapValues(provider.models, (model) => {
+              // Discovery listed the model without a context and the registry has none either: `limit.context` is a stand-in.
+              const found = dp?.models.find((m) => m.id === model.id)
+              const unreported = found && found.context === undefined && !filteredProviders[provider.id]?.models?.[model.id]
               const flags = ModelList.modelFlags(provider.id, model.id, dp)
               return {
                 ...model,
                 ...(flags.default ? { default: true } : {}),
                 ...(flags.rank !== undefined ? { rank: flags.rank } : {}),
                 ...(flags.hidden ? { hidden: true } : {}),
+                ...(flags.contextAssumed || unreported ? { context_assumed: true } : {}),
               }
             }),
           }

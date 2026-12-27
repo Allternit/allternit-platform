@@ -10,6 +10,7 @@ export namespace SessionTrace {
     "guidance.updated",
     "guidance.meter",
     "guidance.capability",
+    "guidance.context",
     "answer.validation",
     "message.updated",
     "message.removed",

@@ -9,6 +9,9 @@ import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.mayHaveLeft
+import com.allternit.feature.chat.sendProblem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -331,14 +334,14 @@ object TeamMapClient {
 
     suspend fun map(): TeamResult<TeamMap> = wrap(LibraryNet.get("team/map")) { TeamMap.parse(it) }
 
-    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.send("PUT", "team/grants", buildJsonObject {
+    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("PUT", "team/grants", buildJsonObject {
         put("bot_kind", grant.botKind); put("bot_id", grant.botId); put("app_kind", grant.app.kind); put("app_ref", grant.app.ref); put("level", level)
     }))
 
     suspend fun setReportsTo(userId: String, managerUserId: String?): TeamResult<Unit> =
-        unit(LibraryNet.send("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
+        unit(LibraryNet.sendAsPerson("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
 
-    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.send("POST", "team/rules", input.json()))
+    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("POST", "team/rules", input.json()))
 
     /** `GET /team/rules`: every rule with all its fields. */
     suspend fun rules(): TeamResult<List<TeamFullRule>> = wrap(LibraryNet.get("team/rules")) { e ->
@@ -351,20 +354,20 @@ object TeamMapClient {
 
     /** `PATCH /team/rules/:id` (org owner/admin): cleared blanks are sent as null. */
     suspend fun updateRule(id: String, input: TeamRuleInput): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
+        unit(LibraryNet.sendAsPerson("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
 
     /** `PATCH /team/rules/:id` with only `enabled` (the row's On/Off). */
     suspend fun setRuleEnabled(id: String, enabled: Boolean): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
+        unit(LibraryNet.sendAsPerson("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
 
     /** `DELETE /team/grants?bot_kind&bot_id&app_kind&app_ref` (bot owner, org owner, admin). */
-    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.send(
+    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.sendAsPerson(
         "DELETE",
         "team/grants?bot_kind=${LibraryNet.escape(grant.botKind)}&bot_id=${LibraryNet.escape(grant.botId)}" +
             "&app_kind=${LibraryNet.escape(grant.app.kind)}&app_ref=${LibraryNet.escape(grant.app.ref)}",
     ))
 
-    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.send("DELETE", "team/rules/${LibraryNet.escape(id)}"))
+    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("DELETE", "team/rules/${LibraryNet.escape(id)}"))
 
     /** Each store's own route from `ask.resolve`, with `decision` added (no new write path). */
     suspend fun resolve(ask: TeamAsk, approve: Boolean): TeamResult<Unit> {
@@ -373,8 +376,19 @@ object TeamMapClient {
         val url = (if (resolve.path.startsWith("/")) LibraryNet.absolute(resolve.path) else LibraryNet.url(resolve.path).toString()).toHttpUrlOrNull()
             ?: return TeamResult.Failed(TeamMapError.StoreUnavailable)
         val body = JsonObject((resolve.body ?: JsonObject(emptyMap())) + ("decision" to JsonPrimitive(if (approve) "approve" else "deny")))
-        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString())
-        return when (val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())) {
+        val proof = if (approve) com.allternit.feature.chat.personProof() else emptyMap()
+        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString()).newBuilder()
+            .apply { proof.forEach { (k, v) -> header(k, v) } }.build()
+        val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())
+        // What became of the send: an older computer's 200 can still mean it did not go out.
+        val answer = when (r) {
+            is ApiResult.Ok -> RuntimeCall.Ok(r.value)
+            is ApiResult.HttpError -> RuntimeCall.Http(r.status, r.code, r.message)
+            is ApiResult.Network -> RuntimeCall.Failed("", mayHaveRun = mayHaveLeft(r.cause))
+            is ApiResult.Decode -> null
+        }
+        answer?.let { sendProblem(it, approve) }?.let { return TeamResult.Failed(TeamMapError.Refused(it.message)) }
+        return when (r) {
             is ApiResult.Decode -> TeamResult.Ok(Unit)
             else -> unit(r)
         }

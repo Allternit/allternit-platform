@@ -136,7 +136,7 @@ struct MessageActionBar: View {
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 30, height: 30)
                         .contentShape(Rectangle())
                 }
@@ -177,7 +177,7 @@ struct MessageActionBar: View {
         }) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }

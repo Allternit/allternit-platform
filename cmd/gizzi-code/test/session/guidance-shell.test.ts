@@ -162,7 +162,7 @@ describe("Guidance scoped shell transport", () => {
   test("context mutation is visibly unsupported", async () => {
     const scope = GuidanceShell.register("codec", [], false)
     const result = await GuidanceShell.execute('guidance {"op":"context","action":"clear"}', context("codec", scope.token))
-    expect(JSON.parse(result!)).toEqual({ status: "unsupported", reason: "provider_safe_context_codec_required", nextAction: "new_session" })
+    expect(JSON.parse(result!)).toEqual({ status: "unsupported", reason: "context_file_or_new_session", nextAction: "new_session" })
     GuidanceShell.revoke("codec")
   })
   test("requested command time is capped by remaining time and exhaustion refuses", () => {

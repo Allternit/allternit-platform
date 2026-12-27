@@ -408,10 +408,11 @@ async fn decide_h(State(state): State<Arc<AppState>>, Path((account, approval)):
     // keeps that record (`platform_approvals`, moved onto the kernel in step 11b). The kernel row
     // here is withdrawn with that reason on its receipt instead of approved.
     let gate = crate::authority::adapters::delegated("Platform API decision relayed from cloud-api (no Allternit person on a Platform runtime)");
-    match crate::gateway_runner::respond_approval_and_run(&state, &auth.owner, &approval, &body.decision, ("user", &actor), &gate).await {
+    match crate::gateway_runner::respond_platform_approval(&state, &auth.owner, &approval, &body.decision, ("user", &actor), &gate).await {
         Ok(_) => {}
         Err(e) if e.status == 409 => return fail(StatusCode::CONFLICT, "approval_already_resolved", "This approval is already resolved."),
         Err(e) if e.status == 400 => return fail(StatusCode::BAD_REQUEST, "invalid_decision", "decision must be approve or deny."),
+        Err(e) if e.code == "PERSON_REQUIRED" => return fail(StatusCode::FORBIDDEN, "person_required", &e.message),
         Err(e) => return fail(StatusCode::BAD_GATEWAY, "approval_failed", &e.message),
     }
     let conn = match state.db.connect() {

@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>waiting</title>
+<button id="go">Search flights</button>
+<div id="out">No results yet</div>
+<script>
+  new EventSource('/events').onmessage = () => {};
+  setInterval(() => fetch('/poll'), 1000);
+  document.getElementById('go').addEventListener('click', () => {
+    document.getElementById('out').textContent = 'RESULT-READY';
+    document.title = 'RESULT-READY';
+  });
+</script>

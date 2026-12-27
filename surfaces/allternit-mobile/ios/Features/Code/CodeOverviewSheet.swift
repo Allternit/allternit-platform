@@ -520,7 +520,7 @@ struct CodeSessionsOverview: View {
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .frame(width: 28, height: 28)
                         }
                         .accessibilityLabel("More actions for \(title)")
@@ -581,7 +581,7 @@ struct CodeSessionsOverview: View {
         HStack {
             Text(text)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             if let trailing { trailing }
         }
@@ -636,17 +636,17 @@ struct CodeSessionsOverview: View {
                         .lineLimit(1)
                     Text(line)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 Circle()
-                    .fill(device.isOnline ? Theme.statusSuccess : Color("TextTertiary").opacity(0.5))
+                    .fill(device.isOnline ? Theme.statusSuccess : Color.lookTertiary.opacity(0.5))
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
             .frame(minHeight: 52)
             .contentShape(Rectangle())
@@ -718,13 +718,13 @@ struct CodeSessionStatusRow: View {
                     if !age.isEmpty {
                         Text(age)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .lineLimit(1)
                     }
                 }
                 Text(line)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
             if unread {
@@ -764,7 +764,7 @@ struct CodeSessionStatusIcon: View {
                 .foregroundColor(Theme.statusSuccess)
         case .idle, .archived:
             Circle()
-                .strokeBorder(Color("TextTertiary"), lineWidth: 1.5)
+                .strokeBorder(Color.lookTertiary, lineWidth: 1.5)
                 .frame(width: 10, height: 10)
         }
     }
@@ -856,7 +856,7 @@ struct CodeDeviceSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("FillNeutral"), in: Circle())
                         .frame(width: 44, height: 44)
@@ -875,11 +875,11 @@ struct CodeDeviceSheet: View {
             }
             Text(statusLine)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Folder")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 HStack(spacing: 8) {
                     Image(systemName: "folder").font(.system(size: 14))
                     Text(folderText).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
@@ -962,7 +962,7 @@ struct CodeScheduledScreen: View {
                         HStack(spacing: 12) {
                             Image(systemName: "clock")
                                 .font(.system(size: 15))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(routine.name)
@@ -971,7 +971,7 @@ struct CodeScheduledScreen: View {
                                     .lineLimit(1)
                                 Text(Self.line(routine))
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .lineLimit(1)
                             }
                         }
@@ -998,7 +998,7 @@ EmptyBox(icon: "clock", title: "No scheduled tasks",
             if let createError {
                 Text(createError)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 72)
             }

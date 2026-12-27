@@ -22,7 +22,7 @@ enum SendOutcome: String, Sendable, CaseIterable {
 /// which fills it. Intents never decide approval; they only read what the
 /// send lane already approved and report what the Shortcut did.
 protocol MessagesSendQueue: AnyObject {
-    /// Approved, not-yet-completed sends, oldest first.
+    /// Approved, unexpired sends, oldest first. Each is handed out once.
     func pendingSends() async throws -> [PendingSend]
     /// Records what the Shortcut did for one job. `detail` is free text from
     /// the Shortcut and must never be logged.

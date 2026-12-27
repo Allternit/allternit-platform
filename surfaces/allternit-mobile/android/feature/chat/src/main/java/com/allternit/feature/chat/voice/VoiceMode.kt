@@ -1342,8 +1342,9 @@ class LiveRunClient(private val backend: ChatBackend, private val targetRuntimeI
         return ((r.body as? JsonObject)?.get("runs") as? JsonArray).orEmpty().mapNotNull { LiveRunJson.parse(it as? JsonObject) }
     }
 
-    private suspend fun command(runId: String, body: JsonObject): LiveRunView? {
-        val r = backend.runtimeJson("POST", "/api/v1/live/runs/" + android.net.Uri.encode(runId) + "/commands", body.toString(), targetRuntimeId)
+    private suspend fun command(runId: String, body: JsonObject, yes: Boolean = false): LiveRunView? {
+        val r = backend.runtimeJson("POST", "/api/v1/live/runs/" + android.net.Uri.encode(runId) + "/commands", body.toString(), targetRuntimeId,
+            headers = if (yes) com.allternit.feature.chat.personProof() else emptyMap())
         return (r as? RuntimeCall.Ok)?.let { LiveRunJson.parse(it.body as? JsonObject) }
     }
 
@@ -1360,11 +1361,11 @@ class LiveRunClient(private val backend: ChatBackend, private val targetRuntimeI
         command(runId, buildJsonObject {
             put("command", "answer"); put("runId", runId); put("needsYouId", needsYouId); put("action", action)
             if (text != null) put("text", text)
-        }) != null
+        }, yes = action == "approve") != null
 
     /** [action] is send, edit or open. `send` on a waiting card still goes through its approval. */
     suspend fun resultAction(runId: String, resultId: String, action: String): Boolean =
-        command(runId, buildJsonObject { put("command", "result_action"); put("runId", runId); put("resultId", resultId); put("action", action) }) != null
+        command(runId, buildJsonObject { put("command", "result_action"); put("runId", runId); put("resultId", resultId); put("action", action) }, yes = action == "send") != null
 
     fun events(): Flow<LiveRunView> = flow {
         backend.runtimeEvents("/api/v1/events/stream", targetRuntimeId).collect { e -> LiveRunJson.parseEvent(e.data)?.let { emit(it) } }

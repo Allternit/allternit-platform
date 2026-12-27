@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDoubleEscape,
+  createGlobalHotkey,
+  createHotkeyClaims,
   createIslandHotkey,
   createLiveTypeToggle,
   islandHotkeyLabel,
+  migrateIslandDefault,
   toAccelerator,
+  type HotkeyOwner,
   type IslandHotkeyDeps,
 } from './island-hotkey.js';
+
+const ISLAND = { default: 'alt+shift+space', fallback: 'ctrl+alt+shift+space' };
 
 /** A fake OS keyboard: `taken` keys belong to another app; `held` are ours. */
 function fakeOs(opts: { taken?: string[]; saved?: string; platform?: string; sessionType?: string } = {}) {
@@ -35,20 +41,20 @@ function fakeOs(opts: { taken?: string[]; saved?: string; platform?: string; ses
 }
 
 describe('island bar hotkey', () => {
-  it('registers ⌥Space by default', () => {
+  it('registers ⌥⇧Space by default', () => {
     const os = fakeOs();
     const s = createIslandHotkey(os.deps).start();
-    expect(s).toEqual({ shortcut: 'alt+space', active: 'alt+space', reason: 'ok' });
-    expect([...os.held]).toEqual(['Alt+Space']);
+    expect(s).toEqual({ shortcut: 'alt+shift+space', active: 'alt+shift+space', reason: 'ok', ...ISLAND });
+    expect([...os.held]).toEqual(['Alt+Shift+Space']);
     expect(os.notices).toEqual([]);
   });
 
-  it('falls back to ⌥⇧Space when another app holds ⌥Space, and says so once', () => {
-    const os = fakeOs({ taken: ['Alt+Space'] });
+  it('falls back to ⌃⌥⇧Space when another app holds ⌥⇧Space, and says so once', () => {
+    const os = fakeOs({ taken: ['Alt+Shift+Space'] });
     const s = createIslandHotkey(os.deps).start();
-    expect(s).toEqual({ shortcut: 'alt+space', active: 'alt+shift+space', reason: 'fallback' });
-    expect([...os.held]).toEqual(['Alt+Shift+Space']);
-    expect(os.notices).toEqual(['⌥Space is used by another app, so ⌥⇧Space opens the Island bar. Pick your shortcut in Settings > Shortcuts.']);
+    expect(s).toEqual({ shortcut: 'alt+shift+space', active: 'ctrl+alt+shift+space', reason: 'fallback', ...ISLAND });
+    expect([...os.held]).toEqual(['Control+Alt+Shift+Space']);
+    expect(os.notices).toEqual(['⌥⇧Space is used by another app, so ⌃⌥⇧Space opens the Island bar. Pick your shortcut in Settings > About > Keyboard shortcuts.']);
 
     // Next launch, same conflict: no second notice.
     os.held.clear();
@@ -57,10 +63,10 @@ describe('island bar hotkey', () => {
   });
 
   it('reports taken with nothing live when both keys are held elsewhere', () => {
-    const os = fakeOs({ taken: ['Alt+Space', 'Alt+Shift+Space'], platform: 'win32' });
+    const os = fakeOs({ taken: ['Alt+Shift+Space', 'Control+Alt+Shift+Space'], platform: 'win32' });
     const s = createIslandHotkey(os.deps).start();
-    expect(s).toEqual({ shortcut: 'alt+space', active: null, reason: 'taken' });
-    expect(os.notices[0]).toContain('Alt+Space is used by another app, so the Island bar has no shortcut.');
+    expect(s).toEqual({ shortcut: 'alt+shift+space', active: null, reason: 'taken', ...ISLAND });
+    expect(os.notices[0]).toContain('Alt+Shift+Space is used by another app, so the Island bar has no shortcut.');
   });
 
   it('treats a register() that throws as taken', () => {
@@ -71,9 +77,9 @@ describe('island bar hotkey', () => {
 
   it('uses the saved pick first, then the default when the pick is taken', () => {
     expect(createIslandHotkey(fakeOs({ saved: 'mod+shift+k' }).deps).start())
-      .toEqual({ shortcut: 'mod+shift+k', active: 'mod+shift+k', reason: 'ok' });
+      .toEqual({ shortcut: 'mod+shift+k', active: 'mod+shift+k', reason: 'ok', ...ISLAND });
     expect(createIslandHotkey(fakeOs({ saved: 'mod+shift+k', taken: ['CommandOrControl+Shift+K'] }).deps).start())
-      .toEqual({ shortcut: 'mod+shift+k', active: 'alt+space', reason: 'fallback' });
+      .toEqual({ shortcut: 'mod+shift+k', active: 'alt+shift+space', reason: 'fallback', ...ISLAND });
   });
 
   it('keeps the old key live when the key picked in Settings is taken', () => {
@@ -81,21 +87,21 @@ describe('island bar hotkey', () => {
     const hk = createIslandHotkey(os.deps);
     hk.start();
     const s = hk.set('mod+k');
-    expect(s).toEqual({ shortcut: 'alt+space', active: 'alt+space', reason: 'ok', rejected: { shortcut: 'mod+k', why: 'taken' } });
-    expect([...os.held]).toEqual(['Alt+Space']);
+    expect(s).toEqual({ shortcut: 'alt+shift+space', active: 'alt+shift+space', reason: 'ok', ...ISLAND, rejected: { shortcut: 'mod+k', why: 'taken' } });
+    expect([...os.held]).toEqual(['Alt+Shift+Space']);
     expect(os.saved()).toBeUndefined();
   });
 
   it('swaps to a free key picked in Settings and saves it; null restores the default', () => {
-    const os = fakeOs({ taken: ['Alt+Space'] });
+    const os = fakeOs({ taken: ['Alt+Shift+Space'] });
     const hk = createIslandHotkey(os.deps);
     hk.start();
-    expect(hk.set('ctrl+alt+b')).toEqual({ shortcut: 'ctrl+alt+b', active: 'ctrl+alt+b', reason: 'ok' });
+    expect(hk.set('ctrl+alt+b')).toEqual({ shortcut: 'ctrl+alt+b', active: 'ctrl+alt+b', reason: 'ok', ...ISLAND });
     expect([...os.held]).toEqual(['Control+Alt+B']);
     expect(os.saved()).toBe('ctrl+alt+b');
 
-    os.taken.delete('Alt+Space');
-    expect(hk.set(null)).toEqual({ shortcut: 'alt+space', active: 'alt+space', reason: 'ok' });
+    os.taken.delete('Alt+Shift+Space');
+    expect(hk.set(null)).toEqual({ shortcut: 'alt+shift+space', active: 'alt+shift+space', reason: 'ok', ...ISLAND });
     expect(os.saved()).toBeUndefined();
   });
 
@@ -122,16 +128,76 @@ describe('island bar hotkey', () => {
   it('holds nothing while the bar is off, and lets go when it turns off', () => {
     const os = fakeOs();
     const hk = createIslandHotkey(os.deps);
-    expect(hk.status()).toEqual({ shortcut: 'alt+space', active: null, reason: 'off' });
+    expect(hk.status()).toEqual({ shortcut: 'alt+shift+space', active: null, reason: 'off', ...ISLAND });
     expect(hk.set('mod+j').reason).toBe('off');
     expect(os.held.size).toBe(0);
     hk.start();
-    expect(hk.stop()).toEqual({ shortcut: 'alt+space', active: null, reason: 'off' });
+    expect(hk.stop()).toEqual({ shortcut: 'alt+shift+space', active: null, reason: 'off', ...ISLAND });
     expect(os.held.size).toBe(0);
   });
 
   it('says wayland on Linux Wayland', () => {
     expect(createIslandHotkey(fakeOs({ platform: 'linux', sessionType: 'wayland' }).deps).start().reason).toBe('wayland');
+  });
+});
+
+/** Gizzi and the Island bar on one keyboard, sharing a claims table. */
+function both(islandSaved?: string) {
+  const os = fakeOs({ saved: islandSaved });
+  const claims = createHotkeyClaims();
+  const make = (owner: HotkeyOwner, deps: IslandHotkeyDeps) => createGlobalHotkey({ ...deps, owner, claims });
+  const gizziOs = fakeOs();
+  const gizzi = make('gizzi', { ...gizziOs.deps, register: os.deps.register, unregister: os.deps.unregister });
+  const island = make('islandBar', os.deps);
+  return { os, gizziOs, gizzi, island };
+}
+
+describe('Call Gizzi and the Island bar', () => {
+  it('writes ⌥Space once for an Island bar user who never saved a key', () => {
+    expect(migrateIslandDefault({ migrated: false, barIslandOn: true, saved: undefined })).toBe('alt+space');
+    expect(migrateIslandDefault({ migrated: false, barIslandOn: false, saved: undefined })).toBeUndefined();
+    expect(migrateIslandDefault({ migrated: false, barIslandOn: true, saved: 'mod+j' })).toBeUndefined();
+    expect(migrateIslandDefault({ migrated: true, barIslandOn: true, saved: undefined })).toBeUndefined();
+  });
+
+  it('gives the saved Island key priority in either start order, and says why', () => {
+    for (const gizziFirst of [true, false]) {
+      const { gizzi, gizziOs, island } = both('alt+space');
+      const order = gizziFirst ? [gizzi, island] : [island, gizzi];
+      order.forEach((hk) => hk.start());
+      expect(island.status().active).toBe('alt+space');
+      expect(gizzi.status()).toMatchObject({ active: 'alt+shift+g', reason: 'fallback', heldBy: 'islandBar' });
+      expect(gizziOs.notices).toEqual(['⌥Space is used by the Island bar, so ⌥⇧G calls Gizzi. Pick your shortcut in Settings > About > Keyboard shortcuts.']);
+    }
+  });
+
+  it('refuses the other feature\'s key and names it', () => {
+    const { os, gizzi, island } = both();
+    gizzi.start();
+    island.start();
+    expect(island.set('alt+space').rejected).toEqual({ shortcut: 'alt+space', why: 'taken', heldBy: 'gizzi' });
+    expect([...os.held].sort()).toEqual(['Alt+Shift+Space', 'Alt+Space']);
+  });
+
+  it('gives a freed key back when the other turns off or picks another', () => {
+    const off = both('alt+space');
+    off.island.start();
+    off.gizzi.start();
+    off.island.stop();
+    expect(off.gizzi.status()).toMatchObject({ active: 'alt+space', reason: 'ok' });
+    expect([...off.os.held]).toEqual(['Alt+Space']);
+
+    const moved = both('alt+space');
+    moved.gizzi.start();
+    moved.island.start();
+    moved.gizzi.suspend(true);
+    moved.island.suspend(true);
+    moved.island.set(null);
+    expect(moved.os.held.size).toBe(0);
+    moved.gizzi.suspend(false);
+    moved.island.suspend(false);
+    expect(moved.gizzi.status()).toMatchObject({ active: 'alt+space', reason: 'ok' });
+    expect([...moved.os.held].sort()).toEqual(['Alt+Shift+Space', 'Alt+Space']);
   });
 });
 

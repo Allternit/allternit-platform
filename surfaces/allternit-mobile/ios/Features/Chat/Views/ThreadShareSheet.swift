@@ -108,12 +108,12 @@ struct ThreadShareSheet: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            HStack(spacing: 10) { ProgressView(); Text("Checking…").foregroundColor(Color("TextSecondary")) }
+            HStack(spacing: 10) { ProgressView(); Text("Checking…").foregroundColor(Color.lookSecondary) }
         case .notShared:
             VStack(alignment: .leading, spacing: 14) {
                 Text("This chat isn't shared. Creating a link makes a public snapshot of the messages and the names of tools used. Anyone with the link can see it. New messages are not added until you update the link, and you can stop sharing at any time.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Button { Task { await model.create() } } label: {
                     Label("Create link", systemImage: "link").frame(maxWidth: .infinity)
                 }
@@ -136,10 +136,10 @@ struct ThreadShareSheet: View {
                     .textSelection(.enabled)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color("TextSecondary").opacity(0.08)))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.lookSecondary.opacity(0.08)))
                 Text("Anyone with this link can see a snapshot of this chat: the messages and the names of tools used, as of the last update. New messages are not added until you update the link.")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Button { showActivity = true } label: {
                     Label("Share link", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
@@ -155,7 +155,7 @@ struct ThreadShareSheet: View {
                 }
                 .disabled(model.busy)
                 if let notice = model.notice {
-                    Text(notice).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(notice).font(.footnote).foregroundColor(Color.lookSecondary)
                 }
             }
             .sheet(isPresented: $showActivity) { ThreadShareActivityView(items: [entry.url]) }

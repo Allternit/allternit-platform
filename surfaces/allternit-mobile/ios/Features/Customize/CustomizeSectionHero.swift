@@ -265,7 +265,7 @@ struct CatalogVideoHero: View {
             Text(line)
                 .font(.system(size: 13.5))
                 .lineSpacing(2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
         }
@@ -320,7 +320,7 @@ struct CatalogTabHero: View {
             Text(line)
                 .font(.system(size: 13.5))
                 .lineSpacing(2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
 
@@ -365,12 +365,12 @@ struct CatalogTabHero: View {
                         .lineLimit(1)
                     Text(spot.kind)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .lineLimit(1)
                 }
                 Text(spot.line)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     // Two lines always reserved, so a one-line item doesn't change the
                     // card's height and move the doors below when the spotlight turns.
                     .lineLimit(2, reservesSpace: true)
@@ -404,7 +404,7 @@ struct CatalogTabHero: View {
                 stepButton("chevron.right", label: "Next featured item") { step(1) }
                 Text("\(index + 1) / \(spots.count)")
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .accessibilityLabel("Item \(index + 1) of \(spots.count)")
             }
             Spacer(minLength: 0)
@@ -419,7 +419,7 @@ struct CatalogTabHero: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Color("FillNeutral")))
                 .frame(width: 44, height: 44)
@@ -456,7 +456,7 @@ struct CatalogSpotIcon: View {
                     .background(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).fill(Color("TextPrimary")))
             case .ph(let name):
                 PhIcon(name, size: size * 0.45)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: size, height: size)
                     .overlay(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
             }
@@ -514,17 +514,17 @@ struct CatalogSpotScene: View {
                     HStack(spacing: 6) {
                         CatalogSpotIcon(icon: logo, size: 16)
                         Text(name ?? "App").font(.system(size: 11, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                        Text(category).font(.system(size: 10)).foregroundColor(Color("TextTertiary"))
+                        Text(category).font(.system(size: 10)).foregroundColor(Color.lookTertiary)
                         Spacer(minLength: 0)
-                        Text("MCP app").font(.system(size: 9.5)).foregroundColor(Color("TextSecondary"))
+                        Text("MCP app").font(.system(size: 9.5)).foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Capsule().fill(Color("FillNeutral")))
                     }
                     ForEach(0..<3, id: \.self) { i in
                         HStack(spacing: 6) {
-                            Circle().fill(i == 0 ? Self.coral : Color("TextTertiary").opacity(0.5)).frame(width: 6, height: 6)
+                            Circle().fill(i == 0 ? Self.coral : Color.lookTertiary.opacity(0.5)).frame(width: 6, height: 6)
                             bar([0.62, 0.48, 0.55][i])
-                            Capsule().fill(Color("TextTertiary").opacity(0.35)).frame(width: 28, height: 4)
+                            Capsule().fill(Color.lookTertiary.opacity(0.35)).frame(width: 28, height: 4)
                         }
                     }
                 }
@@ -538,12 +538,12 @@ struct CatalogSpotScene: View {
         case .skill(let slug, let description):
             window(title: "SKILL.md") {
                 VStack(alignment: .leading, spacing: 3) {
-                    mono("---", Color("TextTertiary"))
-                    (Text("name: ").foregroundColor(Color("TextTertiary")) + Text(slug).foregroundColor(Color("TextPrimary")).bold())
+                    mono("---", Color.lookTertiary)
+                    (Text("name: ").foregroundColor(Color.lookTertiary) + Text(slug).foregroundColor(Color("TextPrimary")).bold())
                         .font(.system(size: 10.5, design: .monospaced)).lineLimit(1)
-                    (Text("description: ").foregroundColor(Color("TextTertiary")) + Text(description).foregroundColor(Color("TextSecondary")))
+                    (Text("description: ").foregroundColor(Color.lookTertiary) + Text(description).foregroundColor(Color.lookSecondary))
                         .font(.system(size: 10.5, design: .monospaced)).lineLimit(3)
-                    mono("---", Color("TextTertiary"))
+                    mono("---", Color.lookTertiary)
                 }
             }
         case .office(let kind):
@@ -587,7 +587,7 @@ struct CatalogSpotScene: View {
                     HStack(spacing: 10) {
                         Text("/\(t.0)").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(Color("TextPrimary"))
                             .frame(width: 76, alignment: .leading).lineLimit(1)
-                        Text(t.1).font(.system(size: 10.5)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        Text(t.1).font(.system(size: 10.5)).foregroundColor(Color.lookSecondary).lineLimit(1)
                     }
                     .padding(.horizontal, 8).frame(height: 24)
                     .background(RoundedRectangle(cornerRadius: 6).fill(t.0 == picked ? Color("FillNeutral") : .clear))
@@ -660,7 +660,7 @@ struct CatalogSpotScene: View {
         }
     }
 
-    private func bar(_ fraction: CGFloat, height: CGFloat = 4, color: Color = Color("TextTertiary").opacity(0.35)) -> some View {
+    private func bar(_ fraction: CGFloat, height: CGFloat = 4, color: Color = Color.lookTertiary.opacity(0.35)) -> some View {
         GeometryReader { g in
             Capsule().fill(color).frame(width: g.size.width * fraction)
         }
@@ -676,7 +676,7 @@ struct CatalogSpotScene: View {
             icon.frame(width: 24, height: 24).background(RoundedRectangle(cornerRadius: 6).fill(Color("FillNeutral")))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 11, weight: .medium)).foregroundColor(Color("TextPrimary"))
-                Text(sub).font(.system(size: 9.5)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                Text(sub).font(.system(size: 9.5)).foregroundColor(Color.lookTertiary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -687,9 +687,9 @@ struct CatalogSpotScene: View {
     private func window<Body: View>(title: String, icon: AnyView? = nil, @ViewBuilder body: () -> Body) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { _ in Circle().fill(Color("TextTertiary").opacity(0.35)).frame(width: 5, height: 5) }
+                ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.lookTertiary.opacity(0.35)).frame(width: 5, height: 5) }
                 if let icon { icon.padding(.leading, 4) }
-                Text(title).font(.system(size: 10, design: .monospaced)).foregroundColor(Color("TextTertiary")).padding(.leading, icon == nil ? 4 : 0)
+                Text(title).font(.system(size: 10, design: .monospaced)).foregroundColor(Color.lookTertiary).padding(.leading, icon == nil ? 4 : 0)
             }
             Rectangle().fill(Color("BorderSubtle")).frame(height: 1)
             body()

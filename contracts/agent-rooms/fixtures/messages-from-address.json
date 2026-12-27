@@ -1,0 +1,25 @@
+{
+  "name": "messages-from-address",
+  "endpoint": "GET /api/v1/team/messages",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "TeamMessagesResponse",
+    "body": {
+      "messages": [
+        {
+          "messageId": "msg_03",
+          "to": "sam/api-codex",
+          "fromAddress": "eoj/web-claude",
+          "state": "queued",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "Kept until their computer is back.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "expiresAt": "2027-01-01T12:00:00Z",
+          "updatedAt": "2026-12-25T12:01:05Z"
+        }
+      ]
+    }
+  }
+}

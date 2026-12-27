@@ -97,6 +97,9 @@ fn guarded_client(url: &str) -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// How [`ReqwestSend::post_json`] starts its error when no connection was made, so nothing was sent.
+pub const NOT_CONNECTED: &str = "not connected: ";
+
 #[async_trait]
 impl HttpSend for ReqwestSend {
     async fn post_json(&self, req: HttpReq) -> Result<HttpResp, String> {
@@ -106,7 +109,7 @@ impl HttpSend for ReqwestSend {
         for (k, v) in &req.headers {
             r = r.header(k, v);
         }
-        let resp = r.send().await.map_err(|e| e.to_string())?;
+        let resp = r.send().await.map_err(|e| if e.is_connect() { format!("{NOT_CONNECTED}{e}") } else { e.to_string() })?;
         let status = resp.status().as_u16();
         let retry_after = retry_after_header(resp.headers());
         let body = resp.json::<Value>().await.unwrap_or(Value::Null);

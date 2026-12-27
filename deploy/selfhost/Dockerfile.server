@@ -18,7 +18,7 @@
 #                     out of memory on small builders; 2 is safe on a 16 GB box.
 
 ARG RUST_VERSION=1.94.1
-ARG BUN_VERSION=1.3.14
+ARG BUN_VERSION=1.5.0
 ARG DEBIAN_RELEASE=bookworm
 
 # ─────────────────────────────────────────────────────────────────────────────

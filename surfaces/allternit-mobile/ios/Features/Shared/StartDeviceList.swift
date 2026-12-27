@@ -382,7 +382,7 @@ struct StartDeviceList: View {
             } else {
                 Text("Your next message runs on the computer you pick: a real session with your files and tools.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 6)
             }
         }

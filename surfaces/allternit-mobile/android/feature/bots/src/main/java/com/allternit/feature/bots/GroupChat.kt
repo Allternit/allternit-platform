@@ -3,6 +3,15 @@ package com.allternit.feature.bots
 import com.allternit.feature.artifacts.LibraryNewPill
 import com.allternit.core.api.gen.AttachmentRef
 import android.content.Context
+import com.allternit.feature.bots.rooms.AgentPick
+import com.allternit.feature.bots.rooms.RoomAgentsSection
+import com.allternit.feature.bots.rooms.RoomCards
+import com.allternit.feature.bots.rooms.RoomDefaults
+import com.allternit.feature.bots.rooms.RoomResult
+import com.allternit.feature.bots.rooms.RoomRowsAfter
+import com.allternit.feature.bots.rooms.RoomRowsBefore
+import com.allternit.feature.bots.rooms.RoomsStore
+import com.allternit.feature.bots.rooms.matchingRooms
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,6 +27,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -590,6 +603,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
         loading = false
     }
     LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { RoomsStore.refresh() }
     var searching by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
     var botFilter by remember { mutableStateOf<String?>(null) }
@@ -598,6 +612,9 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
     val q = query.trim().lowercase()
     val shown = store.groups.filter { (q.isEmpty() || it.name.lowercase().contains(q)) && (botFilter == null || botFilter in it.memberIds) }
     val scroll = rememberScrollState()
+    val rooms = matchingRooms(q, botFilter)
+    val groupTimes = shown.map { it.updatedAt }
+    val none = store.groups.isEmpty() && RoomsStore.rooms.isEmpty()
     Box(Modifier.fillMaxSize()) {
     ProvideDockScroll(scroll) {
     BotScreen("Group chats", nav, testTag = "groupsListScreen", trailing = {
@@ -620,9 +637,11 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                 Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", query, "Search group chats", "groupsSearch") { query = it } }
                 Gap(8.dp)
             }
-            if (store.groups.isEmpty() && !loading && error == null) {
+            // Rooms keep the list non-empty, so a failed group load has to say so itself.
+            if (!none && store.groups.isEmpty()) error?.let { ErrorLine(it) }
+            if (none && !loading && error == null) {
                 EmptyBox("No group chats yet.", "Pick two or more bots and start a room.", Modifier.padding(horizontal = 16.dp).testTag("groupsEmptyNew"), onClick = { creating = true }, art = com.allternit.core.design.EmptyArtKind.Envelope)
-            } else if (!ListState(loading && store.groups.isEmpty(), error, store.groups.isEmpty(), "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {
+            } else if (!ListState(loading && none, error, none, "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {
                 if (layout == RosterLayout.Grid) {
                     shown.chunked(2).forEach { pair ->
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -636,8 +655,10 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                             if (pair.size == 1) Box(Modifier.weight(1f))
                         }
                     }
+                    RoomCards(rooms, nav)
                 } else Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgPanel).border(BorderStroke(1.dp, c.borderSubtle), RoundedCornerShape(20.dp))) {
                     shown.forEachIndexed { i, g ->
+                        RoomRowsBefore(rooms, groupTimes, i, nav)
                         SwipeDeleteRow("groupRow${g.id}", onDelete = { confirmDelete = g }) {
                             Row(Modifier.fillMaxWidth().observedPressScale(0.98f).clickable { nav.open(BotRoute.Group(g.id)) }.testTag("groupRow${g.id}").padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GroupFaces(store, g.memberIds, 26.dp)
@@ -650,6 +671,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
                         }
                         if (i < shown.lastIndex) Hairline()
                     }
+                    RoomRowsAfter(rooms, groupTimes, nav)
                 }
             }
         }
@@ -657,7 +679,7 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
     }
     LibraryNewPill("New group chat", "groupsNewPill", hidden = false) { creating = true }
     }
-    if (creating) NewGroupChatSheet(store, onDismiss = { creating = false }) { room -> creating = false; nav.open(BotRoute.Group(room.id)) }
+    if (creating) NewGroupChatSheet(store, onDismiss = { creating = false }, onCreatedRoom = { creating = false; nav.open(BotRoute.AgentRoom(it)) }) { room -> creating = false; nav.open(BotRoute.Group(room.id)) }
     confirmDelete?.let { g ->
         ConfirmSheet("Delete # ${g.name}?", "The room and its messages are deleted on every device. The bots stay.", "Delete", "groupDeleteConfirm", onDismiss = { confirmDelete = null }) {
             confirmDelete = null
@@ -738,7 +760,7 @@ private val GROUP_TOPICS = listOf("Daily standup", "Research and findings", "Con
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCreated: (GroupRoom) -> Unit) {
+internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCreatedRoom: ((String) -> Unit)? = null, onCreated: (GroupRoom) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -748,14 +770,38 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
     var folder by remember { mutableStateOf("") }
     var responder by remember { mutableStateOf("") }
     var respOpen by remember { mutableStateOf(false) }
+    val memberRows = remember { mutableMapOf<String, LayoutCoordinates>() }
+    var pairTarget by remember { mutableStateOf<String?>(null) }
+    var pairLimit by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var vendors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saving by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(store.bots.size) { vendors = VendorGroupTurn.labels(store.bots.map { it.id }) }
+    // Coding agents picked: the chat is a room. Bots join it by their session.
+    val agents = remember { mutableStateListOf<AgentPick>() }
+    LaunchedEffect(Unit) { if (onCreatedRoom != null) RoomsStore.refresh() }
+    fun createRoom() {
+        val picks = agents.toMutableList()
+        store.bots.filter { it.id in selected }.forEach { b ->
+            picks.add(RoomsStore.pick(b.id) ?: run { error = "${b.displayName} isn't running on your computer, so it can't join a chat with coding agents."; return })
+        }
+        saving = true
+        scope.launch {
+            when (val r = RoomsStore.create(name.trim(), picks)) {
+                is RoomResult.Ok -> r.value.let { (id, problem) ->
+                    if (problem != null) android.widget.Toast.makeText(ctx, problem, android.widget.Toast.LENGTH_LONG).show()
+                    onCreatedRoom?.invoke(id)
+                }
+                is RoomResult.Failed -> error = r.message
+            }
+            saving = false
+        }
+    }
     fun create() {
         if (name.isBlank()) { nameError = true; return }
+        if (agents.isNotEmpty()) { createRoom(); return }
         if (selected.size < 2) { error = "Pick at least two bots."; return }
         saving = true
         scope.launch {
@@ -784,17 +830,68 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
             Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", memberQuery, "Search bots", "newGroupMemberSearch") { memberQuery = it } }
             val mq = memberQuery.trim().lowercase()
             val shown = store.bots.filter { mq.isEmpty() || it.displayName.lowercase().contains(mq) }
+            val visibleIds = shown.map { it.id }
+            Text(
+                if (pairLimit) "Choose up to six bots. Remove a member to add this pair."
+                else "Tap members or hold one avatar and drag it onto another.",
+                color = c.textSecondary, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
             Gap(6.dp)
             RowGroup {
                 shown.forEachIndexed { i, b ->
+                    DisposableEffect(b.id) {
+                        onDispose { memberRows.remove(b.id) }
+                    }
                     val on = b.id in selected
                     Row(
-                        Modifier.fillMaxWidth().clickable {
-                            if (on) { selected.remove(b.id); if (responder == b.id) responder = "" } else if (selected.size < 6) selected.add(b.id)
-                        }.testTag("newGroupMember${b.id}").padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth()
+                            .onGloballyPositioned { memberRows[b.id] = it }
+                            .background(if (pairTarget == b.id) c.fillNeutral else Color.Transparent)
+                            .clickable(enabled = !saving) {
+                                pairLimit = false
+                                if (on) {
+                                    selected.remove(b.id)
+                                    if (responder == b.id) responder = ""
+                                } else if (selected.size < 6) {
+                                    selected.add(b.id)
+                                }
+                            }.testTag("newGroupMember${b.id}").padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        BotAvatar(b, 28.dp)
+                        // Restrict long press to the avatar. Names stay scrollable and tappable.
+                        var avatar by remember(b.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                        Box(Modifier.onGloballyPositioned { avatar = it }
+                            .pointerInput(b.id, visibleIds, saving) {
+                                if (saving) return@pointerInput
+                                fun hit(point: Offset): String? = visibleIds.firstOrNull { id ->
+                                    val row = memberRows[id]
+                                    id != b.id && row != null && row.isAttached && row.boundsInRoot().contains(point)
+                                }
+                                var point = Offset.Unspecified
+                                try {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { point = Offset.Unspecified; pairLimit = false },
+                                        onDragCancel = { pairTarget = null },
+                                        onDragEnd = {
+                                            val dest = if (point == Offset.Unspecified) null else hit(point)
+                                            pairTarget = null
+                                            if (dest != null) {
+                                                val additions = listOf(b.id, dest).filterNot { it in selected }
+                                                pairLimit = selected.size + additions.size > 6
+                                                if (!pairLimit) selected.addAll(additions)
+                                            }
+                                        },
+                                    ) { change, _ ->
+                                        val origin = avatar
+                                        point = if (origin != null && origin.isAttached) origin.localToRoot(change.position) else Offset.Unspecified
+                                        pairTarget = if (point == Offset.Unspecified) null else hit(point)
+                                        change.consume()
+                                    }
+                                } finally {
+                                    pairTarget = null
+                                }
+                            }) { BotAvatar(b, 28.dp) }
                         Column(Modifier.weight(1f)) {
                             com.allternit.core.design.BotNameText(b.displayName, color = c.textPrimary, fontSize = 15.sp)
                             Text("@${BotModeStore.slugify(b.displayName)}", color = c.textSecondary, fontSize = 12.sp)
@@ -806,7 +903,11 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
                     if (i < shown.lastIndex) Hairline()
                 }
             }
-            Text(if (selected.size < 2) "Pick at least two" else "${selected.size} selected", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("newGroupCount"))
+            Text(if (selected.size < 2 && agents.isEmpty()) "Pick at least two" else "${selected.size} selected", color = c.textTertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("newGroupCount"))
+            if (onCreatedRoom != null && RoomsStore.available) RoomAgentsSection(agents)
+            // Today's group settings; a chat with coding agents has none of them.
+            if (agents.isNotEmpty()) Text(RoomDefaults.WAKE_RULE, color = c.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            else {
             SectionHeader("Default responder")
             Box(Modifier.padding(horizontal = 16.dp)) {
                 val label = store.bots.firstOrNull { it.id == responder && it.id in selected }?.displayName ?: "First available"
@@ -832,6 +933,7 @@ internal fun NewGroupChatSheet(store: BotModeStore, onDismiss: () -> Unit, onCre
             }
             SectionHeader("Working folder")
             Box(Modifier.padding(horizontal = 16.dp)) { LibraryField("", folder, "None chosen", "newGroupFolder") { folder = it } }
+            }
             error?.let { ErrorLine(it) }
         }
     }
@@ -924,6 +1026,15 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
             Text("Group not found. This room was deleted on another device.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
         }
         return
+    }
+    // The room's own Look, in its members' colours.
+    val publishLook = com.allternit.core.design.LocalLookChrome.current.publish
+    val lookScreen = com.allternit.core.design.LookScreen(
+        com.allternit.core.design.LookSurface.Group, "group:$groupId", room.members.map { store.bot(it.botId)?.accentHex },
+    )
+    DisposableEffect(lookScreen, publishLook) {
+        val undo = publishLook(lookScreen)
+        onDispose { undo() }
     }
     var prefill by remember { mutableStateOf<String?>(null) }
     var restore by remember { mutableStateOf<List<com.allternit.feature.chat.ChatAttachmentInput>?>(null) }

@@ -33,7 +33,7 @@ private struct GalleryPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(title).font(.caption.weight(.semibold)).foregroundColor(Color("TextSecondary"))
+                Text(title).font(.caption.weight(.semibold)).foregroundColor(Color.lookSecondary)
                 content
             }
             .padding(.horizontal, 12)
@@ -126,7 +126,7 @@ private struct GalleryPage: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).font(.caption2).foregroundColor(Color("TextTertiary"))
+        Text(text).font(.caption2).foregroundColor(Color.lookTertiary)
     }
 }
 
@@ -135,7 +135,7 @@ private struct ReduceMotionNote: View {
     @ReducedMotion private var reduceMotion
     var body: some View {
         Text("Reduce Motion: \(reduceMotion ? "on (static orb, opacity only)" : "off")")
-            .font(.caption2).foregroundColor(Color("TextTertiary"))
+            .font(.caption2).foregroundColor(Color.lookTertiary)
     }
 }
 
@@ -144,7 +144,7 @@ private struct InboxRowPreview: View {
     let item: InboxItem
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("APPROVAL · PHONE  \(item.botName)").font(.system(size: 11, weight: .semibold)).foregroundColor(Color("TextSecondary"))
+            Text("APPROVAL · PHONE  \(item.botName)").font(.system(size: 11, weight: .semibold)).foregroundColor(Color.lookSecondary)
             Text(item.summary).font(.subheadline).foregroundColor(Color("TextPrimary"))
             HStack {
                 Button("Review") {}.buttonStyle(.borderedProminent).tint(Color("AccentPrimary")).controlSize(.small)

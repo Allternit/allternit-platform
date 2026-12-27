@@ -1,0 +1,12 @@
+{
+  "name": "member-remove",
+  "endpoint": "DELETE /api/v1/agent-rooms/:id/members/:memberId",
+  "caller": "user or runtime",
+  "response": {
+    "status": 200,
+    "schema": "Ok",
+    "body": {
+      "ok": true
+    }
+  }
+}

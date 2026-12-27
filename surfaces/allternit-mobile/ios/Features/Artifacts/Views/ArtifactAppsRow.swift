@@ -36,7 +36,7 @@ struct ArtifactAppsRow: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Your apps")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     if !model.loaded && model.failure == nil {
@@ -45,13 +45,26 @@ struct ArtifactAppsRow: View {
                             .frame(width: Self.cardWidth, height: 64)
                             .accessibilityLabel("Loading your apps")
                     }
-                    ForEach(model.artifactShelf) { row in appCard(row) }
+                    ForEach(model.artifactShelf) { row in
+                        VStack(alignment: .leading, spacing: 0) {
+                            appCard(row)
+                            if row.kind == "artifact", row.provenance == "you",
+                               let id = row.artifactRef,
+                               id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+                               let url = URL(string: "https://ai.allternit.com/publish/\(id)/domains") {
+                                Link("Domains & publishing", destination: url)
+                                    .font(.subheadline)
+                                    .frame(minHeight: 44)
+                                    .accessibilityLabel("Manage domains for \(row.name)")
+                            }
+                        }
+                    }
                 }
             }
             if let failure = model.failure, model.artifactShelf.isEmpty {
                 HStack(spacing: 6) {
                     Text("Couldn’t load your apps.")
-                        .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     Button("Retry") { Task { await model.refresh() } }
                         .font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextPrimary")).underline()
                         .frame(minHeight: 44)
@@ -64,17 +77,22 @@ struct ArtifactAppsRow: View {
     private func appCard(_ row: AppsShelfRow) -> some View {
         Button { Haptics.light(); onOpen(row) } label: {
             HStack(spacing: 12) {
-                Text(String(row.name.prefix(1)).uppercased())
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("FillNeutral")))
+                if let bytes = row.artwork, let image = UIImage(data: bytes) {
+                    Image(uiImage: image).resizable().frame(width: 34, height: 34)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else {
+                    Text(String(row.name.prefix(1)).uppercased())
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Color("TextSecondary"))
+                        .frame(width: 34, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color("FillNeutral")))
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.name).font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                    Text(Self.subtitle(row, meta: meta)).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text(Self.subtitle(row, meta: meta)).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if row.navigationPinned { Image(systemName: "pin.fill").foregroundColor(Color("TextSecondary")) }
+                if row.navigationPinned { Image(systemName: "pin.fill").foregroundColor(Color.lookSecondary) }
             }
             .padding(.horizontal, 12)
             .frame(width: Self.cardWidth, height: 64)
@@ -226,6 +244,7 @@ private struct AccountWorkspaceSettings: View {
     @State private var pendingMessage: String?
     @State private var widgetMessage: String?
     @State private var widgetChoices: [ArtifactsV2Client.WidgetChoice] = []
+    @State private var showingReach = false
 
     private func picker(_ name: String, _ selection: Binding<String>, _ choices: [String]) -> some View {
         Picker(name, selection: selection) {
@@ -246,6 +265,13 @@ private struct AccountWorkspaceSettings: View {
                     Button("Reload settings") { Task { await load() } }
                 } else if let current {
                     Section {
+                        if current.owner {
+                            Button { showingReach = true } label: {
+                                Label("Who can reach this", systemImage: "checkmark.shield")
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }
+                            .accessibilityIdentifier("artifactAppWhoCanReach")
+                        }
                         Text("Panes open here. Design, docking and chat resume apply on web and desktop.")
                         if current.owner {
                             Picker("Settings", selection: $ownerMode) {
@@ -256,6 +282,9 @@ private struct AccountWorkspaceSettings: View {
                         }
                     }
                     Section("Home screen widget") {
+                        if let url = row.setupAddress {
+                            Link(current.owner ? "App setup, widgets and publishing" : "Create or edit a widget", destination: url)
+                        }
                         Text("Choose one widget. This replaces the current selection on this phone for 30 days.")
                         Button("Load my widgets") {
                             busy = true
@@ -320,6 +349,7 @@ private struct AccountWorkspaceSettings: View {
             .toolbar { Button("Close") { dismiss() }.disabled(busy) }
         }
         .interactiveDismissDisabled(busy)
+        .sheet(isPresented: $showingReach) { WhoCanReachSheet(artifactId: row.ref, name: row.name) }
         .task { await load() }
     }
 

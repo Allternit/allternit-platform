@@ -12,6 +12,7 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::campaign::project_campaigns;
+use crate::core::order::OrderedBy;
 use crate::core::types::AllternitEvent;
 use crate::judge::status as judge_status;
 use crate::wait_gates::WaitGateKind;
@@ -65,6 +66,9 @@ pub struct NodeCard {
     /// Longest blocked_by chain above this node.
     pub depth: u32,
     pub gate: Option<CardGate>,
+    /// Who gave the order for this job (`kind: unknown` = not recorded).
+    #[serde(default)]
+    pub ordered_by: OrderedBy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +226,7 @@ pub fn node_card(
         blocked_by,
         depth,
         gate,
+        ordered_by: OrderedBy::of_dag(events, &dag.dag_id),
     }
 }
 

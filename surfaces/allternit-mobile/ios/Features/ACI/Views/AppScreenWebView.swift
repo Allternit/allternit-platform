@@ -68,7 +68,7 @@ struct AppScreenSection: View {
                     VStack(spacing: 8) {
                         Text("Couldn’t load \(target.name)’s screen.")
                             .font(.system(size: 13))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Button("Try again") { failed = false; height = 0; reload += 1 }
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(Color("TextPrimary"))

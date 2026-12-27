@@ -1,0 +1,43 @@
+---
+title: Workspace interactions
+description: Review a handoff, inspect a local run, revisit saved results and read your own activity.
+---
+
+These controls depend on your installed client and service version. Mobile clients have distinct controls. A missing measurement means the runtime did not supply it.
+
+## Work with bots and projects
+
+In the group picker, drag one eligible bot onto another or select both individually. Review the members before creating or saving the group. In a standard bot thread, open the avatar on the right to switch bots. On iOS and Android, choose **Switch bot** in the thread menu. The destination keeps its own history.
+
+When creating a project, check its name and appearance in the preview before saving. If a bot proposes sending work to another project, read the destination and the full message. **Send** can start work under that project's permissions. **Don't send** declines that request. The receiving project gets the message, so include any context you want it to see.
+
+During a Chat or Code run, enter `/progress` by itself to see the latest reported plan without interrupting the run. On iOS and Android, expand **What’s running?** in a live reply to see reported tool activity. If there is no plan, you will see that no steps have been reported. Other messages can steer the run or queue for delivery. Collapse an inline app with its minus button or **Collapse inline app**. Reopen it with the plus button. Collapsing an app does not stop a running tool or approve an action.
+
+## Check work before acting
+
+- In Code environment settings, inspect repository and allowed host changes before saving. Existing sessions keep their environment.
+- Use the organization control in the rail when more than one account is available. Switching reloads the workspace. Save any unsent work first.
+- In Sign, place the marks and choose **Review signed copy**. Check each page, return to editing if needed, then use **Save signed PDF** to save a copy.
+- In an active Code session, After a passing check with a saved certificate, Gizzi can open the exact saved result attached to that check in the shared workspace. If the file has changed, review the current version manually. Retry a failed lookup without rerunning the check. When no file is attached, the workspace can show the local report. Check the method. A reasoning-based check alone gives no evidence of test execution. The report does not upload a file.
+
+## Reopen and compare artifacts
+
+Pin a recent item in the composer deck to keep it within reach. Opening multiple items adds tabs to the artifact window. Resolve any save conflict before switching. In the native phone apps, return to the library to see tabs for items you have opened. Closing a tab leaves the underlying file intact.
+
+For an editable, saved image with history, select an earlier version and choose **Compare with latest**. Move the divider with the slider or arrow keys. Return to the latest version to resume edits. The two images are versions of one item. The control does not establish that either image passed a check.
+
+## Read local inference measurements
+
+Open [Model Lab](/surfaces/model-lab) to inspect the speed of a local reply. A running runtime can show memory and context use together with its reported token rate. The graph uses observed changes. In chat, expand the run details for a device that reports speed. Estimated readings carry an approximation mark.
+
+## Year in review
+
+Open **Usage** and choose **Year in review**. Select this year or last year. Move through the story with the on-screen controls. In the web workspace you can also swipe down or use the up and down arrow keys. In Gizzi Code run `/usage year` or append the previous four-digit year.
+
+Your recap covers recorded calls in the active workspace under your own account. Dates are UTC. A day with one or more finished ledger entries counts once. The busiest day has the most calls, with ties going to the earliest day. Token totals include input and output. Failed calls may still have recorded usage. Missing history cannot be used to calculate time spent. If activity is unavailable, check your account and connection and retry.
+
+## Developer contract
+
+`GET /api/v1/usage/year?year=YYYY` requires an authenticated member of the active organization. It accepts a single year from 2000 through the current UTC year. The response contains `year`, `user_id`, `organization_id` and ascending `days` with `day`, `calls` and `tokens`. The route excludes in-progress rows. It sets private, no-store on successful responses. Match the profile and year before rendering. Never use an organization invoice as a personal fallback.
+
+A Gizzi tool result may include a one-use `verifiedReport` for a completed built-in verify call. The runtime binds it to the session, message and tool call after the certificate is stored and the confidence and consensus checks pass. For a saved result, the verifier accepts an explicit library object with id and version from a successful artifact_create or artifact_update in this session. It reads the current record before checking and records the binding with the certificate. The visible Code view rechecks ownership, origin session, access and current revision before opening. It falls back to plain text only when no binding was supplied. History replay, a tool's output text, missing certificates and failed checks do not trigger navigation. No Library ID is inferred from a certificate ID.

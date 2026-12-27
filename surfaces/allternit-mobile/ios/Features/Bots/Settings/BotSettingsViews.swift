@@ -7,12 +7,13 @@ import SwiftUI
 // Knowledge and files = the workspace editor, Look = the Look sheet).
 
 enum BotSettingsPage: String, Hashable, CaseIterable {
-    case behavior, abilities, triggers, limits, runsOn = "runs-on"
+    case behavior, abilities, canUse = "can-use", triggers, limits, runsOn = "runs-on"
 
     var title: String {
         switch self {
         case .behavior: return "Behavior"
         case .abilities: return "Abilities"
+        case .canUse: return "Can use"
         case .triggers: return "Triggers"
         case .limits: return "Limits"
         case .runsOn: return "Runs on"
@@ -65,7 +66,7 @@ struct BotSettingsLoadState<T>: View {
             Text(title).font(.body.weight(.semibold)).foregroundColor(Color("TextPrimary"))
             Text(message)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let action {
@@ -83,6 +84,8 @@ private struct BotSettingsRowLabel: View {
     let title: String
     var icon: String? = nil
     var sub: String? = nil
+    /// Like `sub`, with room for a whole rule note (three lines).
+    var longSub: String? = nil
     var value: String? = nil
     var chevron = true
 
@@ -92,15 +95,18 @@ private struct BotSettingsRowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
                 if let sub, !sub.isEmpty {
-                    Text(sub).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                    Text(sub).font(.footnote).foregroundColor(Color.lookSecondary).lineLimit(2)
+                }
+                if let longSub, !longSub.isEmpty {
+                    Text(longSub).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(3)
                 }
             }
             Spacer(minLength: 8)
             if let value {
-                Text(value).font(.system(size: 14)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                Text(value).font(.system(size: 14)).foregroundColor(Color.lookTertiary).lineLimit(1)
             }
             if chevron {
-                Image(systemName: "chevron.right").font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "chevron.right").font(.system(size: 13)).foregroundColor(Color.lookTertiary)
             }
         }
         .frame(minHeight: 44)
@@ -116,7 +122,7 @@ private struct BotSettingsInlineEmpty: View {
     var body: some View {
         HStack(spacing: 12) {
             EmptyArt(kind: kind, size: .inline, paper: Color("BgPanel"))
-            Text(text).font(.footnote).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.footnote).foregroundColor(Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
@@ -129,7 +135,6 @@ struct BotSettingsHubCard: View {
     let bot: AgentRecord
     /// The Memory tile's count ("n saved"), from the bot summary.
     let memoryValue: String?
-    let onLook: () -> Void
 
     @EnvironmentObject private var navigator: BotNavigator
     @ObservedObject private var desktop = BotDesktopStore.shared
@@ -140,17 +145,17 @@ struct BotSettingsHubCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Settings")
                 .font(.footnote.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 28)
             VStack(spacing: 0) {
                 row("Behavior", icon: "text.bubble", value: nil) { navigator.open(.botSettings(bot.id, .behavior)) }
                 row("Memory", icon: "brain", value: memoryValue) { navigator.open(.memory(bot.id)) }
                 row("Abilities", icon: "puzzlepiece.extension", value: abilitiesValue) { navigator.open(.botSettings(bot.id, .abilities)) }
+                row("Can use", icon: "key", value: nil) { navigator.open(.botSettings(bot.id, .canUse)) }
                 row("Triggers", icon: "bolt", value: triggersValue) { navigator.open(.botSettings(bot.id, .triggers)) }
                 row("Knowledge and files", icon: "folder", value: nil) { navigator.open(.settings(bot.id)) }
                 row("Limits", icon: "checkmark.shield", value: abilities.value?.permissionLevel.label) { navigator.open(.botSettings(bot.id, .limits)) }
-                row("Runs on", icon: "cpu", value: runsOnValue) { navigator.open(.botSettings(bot.id, .runsOn)) }
-                row("Look", icon: "paintpalette", value: nil, last: true, action: onLook)
+                row("Runs on", icon: "cpu", value: runsOnValue, last: true) { navigator.open(.botSettings(bot.id, .runsOn)) }
             }
             .background(Color("BgPanel"))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -221,6 +226,7 @@ struct BotSettingsPageView: View {
         switch page {
         case .behavior: BotBehaviorPage(bot: bot)
         case .abilities: BotAbilitiesPage(bot: bot)
+        case .canUse: BotCanUsePage(bot: bot)
         case .triggers: BotTriggersPage(bot: bot)
         case .limits: BotLimitsPage(bot: bot)
         case .runsOn: BotRunsOnPage(bot: bot)
@@ -261,7 +267,7 @@ struct BotBehaviorPage: View {
                     if let error {
                         Text(error).foregroundColor(Theme.statusError)
                     } else if saved {
-                        Label("Saved", systemImage: "bolt").foregroundColor(Color("TextSecondary"))
+                        Label("Saved", systemImage: "bolt").foregroundColor(Color.lookSecondary)
                     } else {
                         Text("Saved in \(bot.botDisplayName)'s SOUL.md.")
                     }
@@ -285,7 +291,7 @@ struct BotBehaviorPage: View {
             HStack {
                 Text(field.label).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary"))
                 Spacer()
-                Text(field.word(stop)).font(.footnote).foregroundColor(Color("TextSecondary"))
+                Text(field.word(stop)).font(.footnote).foregroundColor(Color.lookSecondary)
             }
             Slider(value: Binding(get: { index }, set: { v in
                 let next = BehaviorStop.allCases[Int(v.rounded())]
@@ -298,7 +304,7 @@ struct BotBehaviorPage: View {
                 Text(field.less); Spacer(); Text("Default"); Spacer(); Text(field.more)
             }
             .font(.caption2)
-            .foregroundColor(Color("TextTertiary"))
+            .foregroundColor(Color.lookTertiary)
         }
         .padding(.vertical, 4)
     }
@@ -382,7 +388,7 @@ struct BotAbilitiesPage: View {
                                     Spacer()
                                     if kind != .mcp && kind != .tools {
                                         Button { Task { await remove(kind, item.id, a) } } label: {
-                                            Image(systemName: "minus.circle").foregroundColor(Color("TextSecondary"))
+                                            Image(systemName: "minus.circle").foregroundColor(Color.lookSecondary)
                                         }
                                         .buttonStyle(.plain)
                                         .frame(minWidth: 44, minHeight: 44)
@@ -469,7 +475,7 @@ struct BotAddFromCatalogSheet: View {
                             Button { kind = k } label: {
                                 Text(k.label)
                                     .font(.subheadline.weight(kind == k ? .semibold : .regular))
-                                    .foregroundColor(Color(kind == k ? "TextPrimary" : "TextSecondary"))
+                                    .foregroundColor(Color.lookNamed(kind == k ? "TextPrimary" : "TextSecondary"))
                                     .padding(.horizontal, 14)
                                     .frame(minHeight: 36)
                                     .background(Capsule().fill(Color(kind == k ? "FillNeutral" : "BgPanel")))
@@ -495,7 +501,7 @@ struct BotAddFromCatalogSheet: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(entry.name).foregroundColor(Color("TextPrimary"))
                                             if !entry.blurb.isEmpty {
-                                                Text(entry.blurb).font(.footnote).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                                                Text(entry.blurb).font(.footnote).foregroundColor(Color.lookSecondary).lineLimit(1)
                                             }
                                         }
                                     }
@@ -544,7 +550,7 @@ struct BotAddFromCatalogSheet: View {
             } else {
                 Image(systemName: on ? "checkmark.circle.fill" : "plus.circle")
                     .font(.system(size: 20))
-                    .foregroundColor(Color(on ? "TextPrimary" : "TextSecondary"))
+                    .foregroundColor(Color.lookNamed(on ? "TextPrimary" : "TextSecondary"))
             }
         }
         .buttonStyle(.plain)
@@ -673,6 +679,84 @@ struct BotTriggersPage: View {
 
 /// Permission level (row + picker sheet, M2) and Quiet hours, which stays one
 /// account-wide setting (Eoj 12-06): the row shows it and opens Notifications.
+/// The logins, keys and apps this bot can use, with its own rule for each
+/// (Vault). Adding and replacing happens in Settings › Vault.
+struct BotCanUsePage: View {
+    let bot: AgentRecord
+    @State private var load: BotLoad<[VaultItem]> = .loading
+    @State private var error: String? = nil
+    @State private var isVaultPresented = false
+    @State private var isConnectionsPresented = false
+
+    var body: some View {
+        BotDockList(title: "Can use") {
+            if case .ready(let items) = load {
+                if items.isEmpty {
+                    Section { BotSettingsInlineEmpty(kind: .key, text: "\(bot.botDisplayName) has no logins, keys or apps yet.") }
+                }
+                ForEach([("login", "Logins"), ("key", "Keys"), ("app", "App access")], id: \.0) { kind, title in
+                    let rows = items.filter { $0.kind == kind }
+                    if !rows.isEmpty {
+                        Section(title) { ForEach(rows) { row($0) } }
+                    }
+                }
+                Section {
+                    if let error { Text(error).font(.footnote).foregroundColor(Theme.statusError) }
+                    Button { isVaultPresented = true } label: { BotSettingsRowLabel(title: "Open Vault", icon: "key") }
+                        .buttonStyle(.plain)
+                } footer: {
+                    Text(items.contains(where: \.isKey) ? "\(VaultPolicy.ruleScope) \(VaultPolicy.keyInSession)" : VaultPolicy.ruleScope)
+                }
+            } else {
+                Section { BotSettingsLoadState(load: load, what: "what this bot can use") { load = .loading; Task { await reload() } } }
+            }
+        }
+        .task { await reload() }
+        .sheet(isPresented: $isVaultPresented, onDismiss: { Task { await reload() } }) {
+            NavigationStack {
+                VaultSettingsPage()
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { isVaultPresented = false } } }
+            }
+        }
+        .sheet(isPresented: $isConnectionsPresented, onDismiss: { Task { await reload() } }) { ConnectorsListView() }
+    }
+
+    @ViewBuilder
+    private func row(_ item: VaultItem) -> some View {
+        if item.isApp {
+            Button { isConnectionsPresented = true } label: {
+                BotSettingsRowLabel(title: item.title, icon: "powerplug", sub: "Set in Connections")
+            }
+            .buttonStyle(.plain)
+        } else if let mine = item.botList.first(where: { $0.botId == bot.id }) {
+            HStack(spacing: 8) {
+                BotSettingsRowLabel(title: item.title, icon: item.isKey ? "key" : "globe",
+                                    longSub: mine.note ?? item.username ?? item.hint, chevron: false)
+                VaultRuleMenu(item: item, bot: mine, onError: { error = $0 }, onSaved: { await reload(after: item.id) })
+            }
+        }
+    }
+
+    /// `ruleOf` is the item whose rule for this bot was just sent.
+    private func reload(after ruleOf: String? = nil) async {
+        switch await VaultClient.load() {
+        case .ready(let items): load = .ready(items.filter { item in item.botList.contains { $0.botId == bot.id } })
+        case .signedOut: load = .signedOut
+        case .oldComputer: load = .unavailable
+        case .noComputer: load = .failed("Connect a computer first. Logins and keys are saved on it.")
+        case .failed(let message):
+            // A failed refresh keeps the rows and says so.
+            if let items = load.value {
+                error = message
+                if let ruleOf { load = .ready(items.map { $0.id == ruleOf ? $0.withUnknownRule(for: bot.id) : $0 }) }
+            } else {
+                load = .failed(message)
+            }
+        case .loading: break
+        }
+    }
+}
+
 struct BotLimitsPage: View {
     let bot: AgentRecord
     @EnvironmentObject private var navigator: BotNavigator
@@ -773,7 +857,7 @@ struct BotPermissionLevelSheet: View {
                                 }
                                 Button("Cancel") { confirmAll = false }
                                     .font(.subheadline)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .frame(minHeight: 40)
                             }
                             .disabled(busy != nil)
@@ -803,13 +887,13 @@ struct BotPermissionLevelSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 18))
-                    .foregroundColor(Color(on ? "TextPrimary" : "TextTertiary"))
+                    .foregroundColor(Color.lookNamed(on ? "TextPrimary" : "TextTertiary"))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(level.label).font(.subheadline.weight(.medium)).foregroundColor(Color("TextPrimary"))
-                        if busy == level { Text("Saving…").font(.caption).foregroundColor(Color("TextTertiary")) }
+                        if busy == level { Text("Saving…").font(.caption).foregroundColor(Color.lookTertiary) }
                     }
-                    Text(level.line).font(.footnote).foregroundColor(Color("TextSecondary"))
+                    Text(level.line).font(.footnote).foregroundColor(Color.lookSecondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }

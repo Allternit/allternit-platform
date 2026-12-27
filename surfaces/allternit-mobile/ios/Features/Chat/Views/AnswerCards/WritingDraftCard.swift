@@ -31,7 +31,7 @@ struct WritingDraftCard: View {
             HStack(spacing: 8) {
                 Text(draft.variantLabel)
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(Color("FillNeutral")))
@@ -91,7 +91,7 @@ struct WritingDraftCard: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(label)
                 .font(.caption.weight(.semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text(value)
                 .font(.subheadline)
                 .foregroundColor(Color("TextPrimary"))
@@ -116,7 +116,7 @@ struct WritingDraftCard: View {
         Button(action: action) {
             Text(label)
                 .font(.caption.weight(.medium))
-                .foregroundColor(selected ? Color("TextPrimary") : Color("TextSecondary"))
+                .foregroundColor(selected ? Color("TextPrimary") : Color.lookSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(Capsule().fill(selected ? Color("FillNeutral") : Color.clear))

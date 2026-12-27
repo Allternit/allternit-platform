@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,15 +79,21 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
+import com.allternit.feature.chat.RuntimeCall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
@@ -221,6 +228,120 @@ class AciRunModel(
             } catch (_: Throwable) {
             }
         }
+        // A screen opened late (from a notification) missed the event: ask what is open.
+        refreshHumanAsk()
+    }
+
+    /** Back in the foreground: reconnect a dropped event stream, and ask again what is open. */
+    fun onForeground() {
+        val run = runId ?: return
+        if (eventsJob?.isActive == false) listenToComputer(run) else refreshHumanAsk()
+    }
+
+    private fun refreshHumanAsk() {
+        val id = computerId ?: return
+        val t = target
+        scope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { client.humanAsk(id, t) }.getOrNull() } ?: return@launch
+            if (id != computerId) return@launch
+            val ask = found.ask?.takeIf { it.runId == null || it.runId == runId }
+            val current = gate
+            val oneApp = current is AciRunGate.NeedsYou && current.askId != null
+            if (ask != null) {
+                if (current == null || oneApp) gate = ask
+            } else if (oneApp) gate = null
+        }
+    }
+
+    /** A one-app ask whose sheet the person swiped away; the bottom bar brings it back. */
+    var hiddenAskId by mutableStateOf<String?>(null)
+        private set
+    /** A "Click when done" is on its way. */
+    var humanBusy by mutableStateOf(false)
+        private set
+    var humanError by mutableStateOf<String?>(null)
+        private set
+    /** Inputs go out one at a time, in the order they were made. */
+    private val inputOrder = Mutex()
+
+    fun showAsk() { hiddenAskId = null }
+
+    internal suspend fun humanPicture(askId: String, after: String?): AciHumanPicture {
+        val id = computerId ?: return AciHumanPicture.Lost
+        val t = target
+        return try {
+            withContext(Dispatchers.IO) { client.humanPicture(id, askId, after, t) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            AciHumanPicture.Lost
+        }
+    }
+
+    /** The server says this ask is over. */
+    fun humanClosed(askId: String) {
+        if ((gate as? AciRunGate.NeedsYou)?.askId != askId) return
+        gate = null
+        refreshHumanAsk()
+    }
+
+    fun humanTap(askId: String, x: Float, y: Float) = sendHumanInput(askId, "tap", x = x, y = y)
+    fun humanType(askId: String, text: String) = sendHumanInput(askId, "type", text = text)
+    fun humanKey(askId: String, key: String) = sendHumanInput(askId, "key", key = key)
+
+    private fun sendHumanInput(askId: String, kind: String, x: Float? = null, y: Float? = null, text: String? = null, key: String? = null) {
+        scope.launch { deliverHumanInput(askId, kind, x, y, text, key) }
+    }
+
+    private class HumanScroll(val askId: String, val x: Float, val y: Float, val dy: Float)
+    private var pendingScroll: HumanScroll? = null
+    private var scrollJob: Job? = null
+
+    /** A drag sends many moves: they add up while one request is in flight, so there is never more than one. */
+    fun humanScroll(askId: String, x: Float, y: Float, dy: Float) {
+        if (dy == 0f) return
+        val waiting = pendingScroll?.takeIf { it.askId == askId }
+        pendingScroll = HumanScroll(askId, x, y, ((waiting?.dy ?: 0f) + dy).coerceIn(-5f, 5f))
+        if (scrollJob?.isActive == true) return
+        scrollJob = scope.launch {
+            while (true) {
+                val next = pendingScroll ?: break
+                pendingScroll = null
+                deliverHumanInput(next.askId, "scroll", x = next.x, y = next.y, dy = next.dy)
+            }
+        }
+    }
+
+    private suspend fun deliverHumanInput(
+        askId: String, kind: String, x: Float? = null, y: Float? = null, text: String? = null, key: String? = null, dy: Float? = null,
+    ) {
+        val id = computerId ?: return
+        val t = target
+        val r = inputOrder.withLock {
+            withContext(Dispatchers.IO) { runCatching { client.humanInput(id, askId, kind, t, x, y, text, key, dy) }.getOrNull() }
+        }
+        if (r is RuntimeCall.Ok) humanError = null
+        else if (r is RuntimeCall.Http && (r.code == "no_open_ask" || r.code == "ask_changed")) humanClosed(askId)
+        else humanError = "That didn't reach your computer. Try again."
+    }
+
+    private fun finishAsk(askId: String) {
+        val id = computerId ?: return
+        if (humanBusy) return
+        humanBusy = true
+        humanError = null
+        val t = target
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { client.humanWindow(id, askId, "done", t) }.getOrNull() }
+            when {
+                // The next ask may already be up: close only this one.
+                r is RuntimeCall.Ok -> if ((gate as? AciRunGate.NeedsYou)?.askId == askId) gate = null
+                r is RuntimeCall.Http && (r.code == "no_open_ask" || r.code == "ask_changed") -> humanClosed(askId)
+                r is RuntimeCall.Http && (r.status == 401 || r.status == 403) -> humanError = "Sign in to Allternit again, then try again."
+                else -> humanError = "Couldn't reach your computer. Try again."
+            }
+            humanBusy = false
+        }
     }
 
     private fun applyComputer(e: AciComputerEvent) {
@@ -247,8 +368,18 @@ class AciRunModel(
                 }
             }
             is AciComputerEvent.ConfirmationRequired -> gate = AciRunGate.Approval(e)
-            is AciComputerEvent.HumanRequested -> gate = AciRunGate.NeedsYou(e.runId, e.reason, e.secret, e.kind, e.steps)
-            is AciComputerEvent.HumanResumed -> if (gate is AciRunGate.NeedsYou) gate = null
+            is AciComputerEvent.HumanRequested -> {
+                humanError = null
+                gate = AciRunGate.NeedsYou(e.runId, e.reason, e.secret, e.kind, e.steps, e.askId, e.app, e.picture)
+            }
+            is AciComputerEvent.HumanResumed -> {
+                val g = gate as? AciRunGate.NeedsYou
+                if (g != null && (e.askId == null || g.askId == null || g.askId == e.askId)) gate = null
+            }
+            is AciComputerEvent.HumanWindowChanged -> {
+                val g = gate as? AciRunGate.NeedsYou
+                if (g == null) refreshHumanAsk() else if (g.askId == e.askId) gate = g.copy(app = e.app ?: g.app)
+            }
             is AciComputerEvent.BlockDetected -> gate = AciRunGate.Blocked(e)
             is AciComputerEvent.BlockResolved -> if (gate is AciRunGate.Blocked) gate = null
             is AciComputerEvent.AgentDisplay -> {
@@ -267,7 +398,10 @@ class AciRunModel(
         io { client.submitSecret(id, text, saveAs, t) }
     }
 
-    fun dismissGate() { gate = null }
+    fun dismissGate() {
+        val askId = (gate as? AciRunGate.NeedsYou)?.askId
+        if (askId != null) hiddenAskId = askId else gate = null
+    }
 
     /** Approve (once, or `scope = "run"`). The sheet has already confirmed with the device lock. */
     fun approveGate(scope: String?) {
@@ -290,6 +424,7 @@ class AciRunModel(
     /** Continue after "needs you" (human-done) or after a block (block-resolve continue). */
     fun continueGate() {
         val g = gate ?: return
+        if (g is AciRunGate.NeedsYou && g.askId != null) { finishAsk(g.askId); return }
         gate = null
         val id = computerId ?: return
         io { if (g is AciRunGate.Blocked) client.blockResolve(id, "continue", target = target) else client.humanDone(id, target) }
@@ -302,6 +437,8 @@ class AciRunModel(
         val t = target
         if (g is AciRunGate.Blocked && id != null) io { client.blockResolve(id, "stop", target = t) }
         if (g is AciRunGate.NeedsYou && g.secret && id != null) io { client.cancelSecret(id, t) }
+        val askId = (g as? AciRunGate.NeedsYou)?.askId
+        if (askId != null && id != null) io { client.humanWindow(id, askId, "stop", t) }
         stop()
     }
 
@@ -523,6 +660,12 @@ internal fun AciAgentRunView(
         model.start()
         onDispose { model.leave() }
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(model, lifecycle) {
+        val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_START) model.onForeground() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     BackHandler { onExit() }
     val dot = when (model.status) {
         AciRunStatus.Running -> AllternitStatic.StatusSuccess
@@ -562,7 +705,11 @@ internal fun AciAgentRunView(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val shot = model.screenshot
             val err = model.errorMessage
+            // While one app is being asked for, the whole desktop stays off this screen.
+            val ask = (model.gate as? AciRunGate.NeedsYou)?.takeIf { it.askId != null && it.picture }
             when {
+                ask != null && err == null -> Text("Only ${ask.app ?: "that app"} is shown while you're needed.", color = c.textSecondary,
+                    fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
                 err != null -> Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(painterResource(DesignR.drawable.ph_warning), null, tint = c.textSecondary, modifier = Modifier.size(24.dp))
                     Text(err, color = Red, fontSize = 11.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
@@ -701,6 +848,12 @@ internal fun AciAgentRunView(
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(AllternitStatic.StatusWarning).clickable { model.approve(deny = false) }
                         .padding(horizontal = 14.dp, vertical = 7.dp).testTag("aciRunApprove"))
             }
+            val hidden = (model.gate as? AciRunGate.NeedsYou)?.takeIf { it.askId != null && it.askId == model.hiddenAskId }
+            if (hidden != null) {
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    OutlineButton("${hidden.app ?: model.botName} needs you", c.textPrimary, "aciRunShowAsk") { model.showAsk() }
+                }
+            }
             Spacer(Modifier.weight(1f))
             if (model.isActive && !(model.status == AciRunStatus.Running && (model.actor != null || runId != null))) OutlineButton("■ Stop", Red, "aciRunStop") { model.stop() }
         }
@@ -732,12 +885,15 @@ private fun RunGateHost(model: AciRunModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     model.lastMessage?.let { m -> LaunchedEffect(m) { android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show(); model.lastMessage = null } }
     val g = model.gate ?: return
+    if (g is AciRunGate.NeedsYou && g.askId != null && g.askId == model.hiddenAskId) return
     AciRunGateSheet(
         gate = g, botName = model.botName,
         onApprove = { model.approveGate(it) }, onDeny = { model.denyGate() },
         onContinue = { model.continueGate() }, onStop = { model.stopGate() },
         onRerun = { model.rerun(it) }, onSecret = { text, saveAs -> model.submitSecret(text, saveAs) },
         onDismiss = { model.dismissGate() },
+        humanBusy = model.humanBusy, humanError = model.humanError,
+        humanAsk = { AciHumanAskContent(model, it) },
     )
 }
 

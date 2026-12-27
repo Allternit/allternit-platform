@@ -49,7 +49,7 @@ struct QuietSessionRow<Leading: View, Status: View>: View {
                 Text(time)
                     .font(.system(size: 12))
                     .monospacedDigit()
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
         }
@@ -82,7 +82,7 @@ struct QuietSessionGlyph: View {
     var body: some View {
         Image(systemName: name)
             .font(.system(size: metrics == .nav ? 19 : 16))
-            .foregroundColor(metrics == .nav ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundColor(metrics == .nav ? Color("TextPrimary") : Color.lookSecondary)
             .frame(width: metrics == .nav ? 24 : 20)
     }
 }
@@ -164,7 +164,7 @@ struct SessionCardView<Title: View, Menu: View, Footer: View>: View {
         case .working: return accent
         case .waiting: return Theme.statusWarning
         case .suggested: return Theme.statusInfo
-        case .done, .idle: return Color("TextTertiary")
+        case .done, .idle: return Color.lookTertiary
         }
     }
 
@@ -177,12 +177,12 @@ struct SessionCardView<Title: View, Menu: View, Footer: View>: View {
                     HStack(spacing: 6) {
                         Text(model.subtitle)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                         if let time = model.time {
                             Text(time)
                                 .font(.system(size: 11).monospacedDigit())
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                         }
                     }
                 }
@@ -194,7 +194,7 @@ struct SessionCardView<Title: View, Menu: View, Footer: View>: View {
                 // Light output preview, not a black terminal tile.
                 Text(preview)
                     .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(deck ? 10 : (list ? 2 : 4))
                     .multilineTextAlignment(.leading)
                     .padding(8)
@@ -207,7 +207,7 @@ struct SessionCardView<Title: View, Menu: View, Footer: View>: View {
                         ForEach(Array(model.chips.enumerated()), id: \.offset) { _, chip in
                             Text(chip)
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color("BgTertiary")))
@@ -459,13 +459,13 @@ struct SessionMiniChat: View {
                     Text("No messages yet")
                         .font(.system(size: 13))
                 }
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(maxWidth: .infinity)
                 .frame(height: max(0, height))
             } else {
                 Text("No messages yet")
                     .font(.system(size: fontSize))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .ready(let lines):
@@ -484,7 +484,7 @@ struct SessionMiniChat: View {
                     } else {
                         Text(line.text)
                             .font(.system(size: fontSize))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(assistantLines)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -541,7 +541,7 @@ struct SessionChatCard<Title: View, Menu: View>: View {
                 }
             }
             .font(.system(size: 12))
-            .foregroundStyle(Color("TextSecondary"))
+            .foregroundStyle(Color.lookSecondary)
             .lineLimit(1)
             .padding(.bottom, 2)
             SessionMiniChat(phase: store.phase(sessionId), maxLines: deck ? 8 : 3, assistantLines: deck ? nil : 2,
@@ -588,12 +588,12 @@ struct SessionHoldPreview: View {
             case .empty:
                 Text("No messages yet.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             case .ready(let lines):
                 ForEach(Array(lines.suffix(3))) { line in
                     Text(line.text)
                         .font(.system(size: 14))
-                        .foregroundColor(Color(line.isUser ? "TextSecondary" : "TextPrimary"))
+                        .foregroundColor(Color.lookNamed(line.isUser ? "TextSecondary" : "TextPrimary"))
                         .lineLimit(line.isUser ? 1 : 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

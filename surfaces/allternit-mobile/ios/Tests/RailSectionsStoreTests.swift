@@ -138,4 +138,62 @@ final class RailSectionsStoreTests: XCTestCase {
         store.removeSection("a")
         XCTAssertEqual(RailSectionsStore(defaults: defaults).sections.map(\.id), ["b"])
     }
+
+    // MARK: Tabs at the bottom, hidden modes (Customize > Sidebar)
+
+    private func json(_ key: String) throws -> [String: Any] {
+        let text = try XCTUnwrap(defaults.string(forKey: key))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    /// A layout saved before `bottom` reads the same, and a save keeps fields this build does not know.
+    func testOldLayoutDecodesAndUnknownFieldsSurvive() throws {
+        let key = "allternit:rail:mode-layouts"
+        defaults.set(#"{"chat":{"views":["files","projects"],"recentsCount":5,"drawerWidgets":["code",null]}}"#, forKey: key)
+        let store = RailViewsStore(defaults: defaults)
+        var tabs = store.tabs(for: .home)
+        XCTAssertEqual(tabs.top, ["files", "projects"])
+        XCTAssertEqual(tabs.bottom, [])
+        XCTAssertEqual(store.recentsCount(for: .home), 5)
+
+        tabs.flip("files")
+        store.setTabs(tabs, in: .home)
+        let chat = try XCTUnwrap(json(key)["chat"] as? [String: Any])
+        XCTAssertEqual(chat["views"] as? [String], ["projects", "files"])
+        XCTAssertEqual(chat["bottom"] as? [String], ["files"])
+        XCTAssertNotNil(chat["drawerWidgets"])
+        XCTAssertEqual(RailViewsStore(defaults: defaults).tabs(for: .home), tabs)
+    }
+
+    /// ACI: hidden tabs stay hidden, a dragged tab changes group, and the dock follows top then bottom.
+    func testAciBottomTabsOrderTheDock() {
+        defaults.set(true, forKey: "allternit:aci:modesShown1207")
+        defaults.set(#"{"order":["browser","computers","projects"],"hidden":["computers"],"big":[]}"#, forKey: ShellIA.Keys.aciViews)
+        let store = ACIHomeStore(defaults: defaults)
+        var tabs = store.tabs
+        XCTAssertEqual(Array(tabs.top.prefix(2)), ["browser", "projects"])
+        tabs.move(fromOffsets: IndexSet(integer: 0), toOffset: tabs.rows.count)
+        store.setTabs(tabs)
+        XCTAssertEqual(store.tabs.bottom, ["browser"])
+        XCTAssertEqual(store.dockPins.last, "browser")
+        XCTAssertTrue(store.isHidden("computers"))
+        XCTAssertEqual(ACIHomeStore(defaults: defaults).tabs, store.tabs)
+    }
+
+    /// `hidden` counts only once the hide control wrote it, and the last shown mode stays.
+    func testHiddenModesNeedHideSet() throws {
+        defaults.set(#"{"order":["code","chat"],"hidden":["bot"],"later":1}"#, forKey: ModesPrefs.key)
+        let old = ModesPrefs(defaults: defaults)
+        XCTAssertEqual(old.hidden, [])
+        XCTAssertEqual(old.order, [.code, .home, .bots, .aci])
+
+        for mode in ModesPrefs.all { old.toggleHidden(mode) }
+        XCTAssertEqual(old.shown, [.aci])
+        XCTAssertFalse(old.canHide(.aci))
+        let saved = try json(ModesPrefs.key)
+        XCTAssertEqual(saved["hideSet"] as? Bool, true)
+        XCTAssertEqual(saved["hidden"] as? [String], ["chat", "code", "bot"])
+        XCTAssertEqual(saved["later"] as? Int, 1)
+        XCTAssertEqual(ModesPrefs(defaults: defaults).hidden, [.home, .code, .bots])
+    }
 }

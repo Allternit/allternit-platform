@@ -66,6 +66,7 @@ import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.str
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -132,7 +133,7 @@ internal data class SshKey(val id: String, val label: String, val fingerprint: S
 }
 
 internal data class CloudBackup(val id: String, val createdAt: String, val sizeBytes: Double?, val kind: String? = null) {
-    val instant: Instant? get() = runCatching { Instant.parse(createdAt) }.getOrNull()
+    val instant: Instant? get() = consoleInstant(createdAt)
 
     companion object {
         fun parse(o: JsonObject): CloudBackup? {
@@ -149,10 +150,13 @@ internal fun JsonElement.rows(key: String): List<JsonObject> = when (this) {
     else -> emptyList()
 }
 
-/** Newest backup newer than 24 hours, or null (iOS consoleFreshBackup). */
+/** An ISO 8601 time. The server writes "+00:00", which `Instant.parse` refuses before Android 14. */
+internal fun consoleInstant(raw: String): Instant? = runCatching { OffsetDateTime.parse(raw).toInstant() }.getOrNull()
+
+/** Newest backup newer than 48 hours (the server's own limit), or null (iOS consoleFreshBackup). */
 internal fun consoleFreshBackup(backups: List<CloudBackup>, now: Instant = Instant.now()): CloudBackup? =
     backups.mapNotNull { b -> b.instant?.let { b to it } }
-        .filter { Duration.between(it.second, now).seconds < 24 * 3600 }
+        .filter { Duration.between(it.second, now).seconds < 48 * 3600 }
         .maxByOrNull { it.second }?.first
 
 /** Public-key form check for Add a key: refuses private keys, needs ssh- / ecdsa- / sk-. */
@@ -164,12 +168,12 @@ internal fun consoleKeyValid(label: String, key: String): Boolean {
 }
 
 internal fun consoleWhen(raw: String): String {
-    val at = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    val at = consoleInstant(raw) ?: return raw
     return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(at)
 }
 
 internal fun consoleAgo(raw: String, now: Instant = Instant.now()): String {
-    val at = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw
+    val at = consoleInstant(raw) ?: return raw
     val m = Duration.between(at, now).toMinutes().coerceAtLeast(0)
     return when {
         m < 1 -> "just now"
@@ -577,7 +581,7 @@ private fun RestoreStatus(computer: ConsoleComputer, restore: HostLoad<List<Clou
         is HostRead.Ok -> {
             val fresh = consoleFreshBackup(s.value)
             if (fresh != null) CText("Backup from ${consoleAgo(fresh.createdAt)}. A change record is written too.")
-            else CText("No backup newer than 24 hours. You can still approve, but this change could not be rolled back from a backup.", color = AllternitStatic.StatusWarning)
+            else CText("No backup newer than 48 hours. You can still approve, but this change could not be rolled back from a backup.", color = AllternitStatic.StatusWarning)
         }
         is HostRead.Asleep -> CText("Asleep, not woken. Backups can't be checked right now.")
         HostRead.Unavailable, is HostRead.Failed -> CText("Couldn't check backups. A change record is still written first.", color = AllternitStatic.StatusWarning)
@@ -629,7 +633,7 @@ internal fun consoleLocationKey(region: String?): String? {
 }
 
 @Composable
-internal fun SettingsTab(computer: ConsoleComputer, onChanged: () -> Unit, onGone: () -> Unit, onWholeDisk: (WholeDisk) -> Unit = {}) {
+internal fun SettingsTab(computer: ConsoleComputer, onChanged: () -> Unit, onGone: () -> Unit, onOpenFiles: () -> Unit, onWholeDisk: (WholeDisk) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
@@ -663,6 +667,7 @@ internal fun SettingsTab(computer: ConsoleComputer, onChanged: () -> Unit, onGon
         else -> CNote("This is the computer you are holding. Manage it from Allternit Desktop.")
     }
     StatusLine(message, isError)
+    StartOverCard(computer, onChanged, onOpenFiles)
 }
 
 /** The `wholeDisk` of the PATCH answer; when it is unreadable, the state that was asked for. */
@@ -704,7 +709,6 @@ private fun CloudSettings(computer: ConsoleComputer, busy: Boolean, perform: (St
     val current = consoleLocationKey(computer.region)
     var location by remember { mutableStateOf(current.orEmpty()) }
     var confirmRestart by remember { mutableStateOf(false) }
-    val backups = rememberHostLoad(computer.id) { consoleBackups(computer.id) }
     CCard {
         CTitle("Location")
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -731,11 +735,6 @@ private fun CloudSettings(computer: ConsoleComputer, busy: Boolean, perform: (St
         Box(Modifier.alpha(if (busy) 0.45f else 1f)) { AciPillButton("Restart", "aciConsoleRestart") { if (!busy) confirmRestart = true } }
     }
     CCard {
-        CTitle("Rebuild")
-        CText("Rebuild erases the disk and sets the computer up again from the Ubuntu image, in the same location. Files you pinned on a device stay there.")
-        RebuildGate(computer, backups, busy, perform)
-    }
-    CCard {
         CTitle("Coming soon")
         listOf("Resize", "Grow disk", "Clone").forEach { item ->
             Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { disabled() }, verticalAlignment = Alignment.CenterVertically) {
@@ -756,32 +755,6 @@ private fun CloudSettings(computer: ConsoleComputer, busy: Boolean, perform: (St
         },
         dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun RebuildGate(computer: ConsoleComputer, backups: HostLoad<List<CloudBackup>>, busy: Boolean, perform: (String, suspend () -> ConsoleWrite) -> Unit) {
-    val warn = AllternitStatic.StatusWarning
-    when (val s = backups.state) {
-        null -> CText("Checking backups…")
-        is HostRead.Ok -> {
-            val fresh = consoleFreshBackup(s.value)
-            if (fresh != null) {
-                CText("Backup from ${consoleAgo(fresh.createdAt)}.")
-                AciHoldButton("Hold to rebuild · can't undo", "aciConsoleHoldRebuild", danger = true, enabled = !busy) {
-                    perform("Rebuilding. This takes a few minutes.") { AciApi.consoleWrite("POST", computer.id, "rebuild", JsonObject(mapOf("confirm" to JsonPrimitive(true)))) }
-                }
-            } else {
-                CText("Rebuild is held. There is no backup newer than 24 hours, and a rebuild erases the only copy of the disk.", color = warn)
-                AciHoldButton("Hold to rebuild · can't undo", "aciConsoleHoldRebuild", danger = true, enabled = false) {}
-            }
-        }
-        is HostRead.Asleep -> {
-            CText("Asleep, not woken. Rebuild is held until the backup check can run.")
-            AciHoldButton("Hold to rebuild · can't undo", "aciConsoleHoldRebuild", danger = true, enabled = false) {}
-        }
-        HostRead.Unavailable -> CText("Rebuild isn't available for this computer yet.")
-        is HostRead.Failed -> CText("${s.message} Rebuild is held until the backup check works.", color = warn)
-    }
 }
 
 @Composable

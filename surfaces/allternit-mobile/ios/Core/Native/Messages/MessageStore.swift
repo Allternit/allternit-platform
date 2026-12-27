@@ -263,6 +263,16 @@ final class MessageStore: @unchecked Sendable {
         }
     }
 
+    /// The imported one-to-one chats with this number (`+` and digits),
+    /// shared or not. For a task's typed numbers only: what may leave the
+    /// phone from them is decided in `MessagesProvider.readTyped`.
+    func conversations(withNumber number: String) throws -> [StoredConversation] {
+        try conversations(sharedOnly: false).filter { chat in
+            guard !chat.isGroup, let handle = try recipientHandle(conversationId: chat.id) else { return false }
+            return TypedNumber.matches(handle, number)
+        }
+    }
+
     private func conversation(_ stmt: MessageStatement, _ crypto: MessageCrypto) throws -> StoredConversation {
         let id = stmt.text(0)
         return StoredConversation(

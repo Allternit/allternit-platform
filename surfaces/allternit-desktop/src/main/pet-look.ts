@@ -2,7 +2,8 @@
 // app's window through the bundled Allternit Driver (arc on macOS, UIA on
 // Windows) and hand back its text for the Notice step (pet-notice.ts).
 //
-// Order of checks (plan decision 4). Each step stops the look:
+// Order of checks (plan decision 4). Each step stops the look (steps 1 and 2 are
+// lookGate, which pointing at a window (point-marks.ts) goes through too):
 //   1. App block list and mute list, from the OS window list alone. A blocked
 //      app is never sent to the driver at all.
 //   2. Driver `context`: the real app name, bundle id, window title and page URL.
@@ -171,19 +172,61 @@ export class LookMemo {
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
-/** One look at `target`. Resolves with the window's text, or the reason it stopped. Never throws. */
-export async function lookAt(
+export type GateSkip = Exclude<LookSkip, 'platform' | 'recent' | 'no_text'>;
+
+export interface GatePass {
+  app: string;
+  appId: string;
+  title: string;
+}
+
+/** The rules that need a window title (and, when the driver gave one, a page host). */
+function titleSkip(app: string, appId: string, title: string, host: string, url: string): GateSkip | null {
+  if (privateWindowTitle(title)) return 'private_window';
+  if (host && bankingHost(host)) return 'blocked_host';
+  const browser = isBrowser(app, appId) || Boolean(url);
+  if (browser && !title.trim()) return 'browser_no_title';
+  // No page URL (Windows never gives one): a bank's name in the tab title blocks it.
+  if (browser && !host && PET_OFFER_BLOCK_DEFAULTS.bankingNameKeywords.some(k => wordIn(lower(title), k.toLowerCase()))) return 'blocked_host';
+  return null;
+}
+
+/**
+ * The privacy checks that need only the OS window list, for when no driver read
+ * is possible (Linux, or macOS with Accessibility off). It cannot see the page
+ * URL or host, so a banking site is caught only when its browser tab title says
+ * so, and it cannot see secure fields at all: no text may be read on this path.
+ */
+export function nameGate(
   target: LookWindow,
-  settings: PetOfferSettings,
-  memo: LookMemo,
-  deps: LookDeps,
-  now = Date.now(),
-): Promise<LookResult | { skip: LookSkip }> {
+  blockList: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): GateSkip | null {
+  if (appBlocked(target.app, target.appId, blockList, platform)) return 'blocked_app';
+  return titleSkip(target.app, target.appId, target.title, '', '');
+}
+
+/**
+ * Steps 1 and 2 of a look: may this window be read at all? Never throws.
+ * `muted` is about offers, so only lookAt passes it.
+ * macOS and Windows ask the driver for the real title and URL; `no_driver` means
+ * the question could not be answered. Linux has no driver read (see the header),
+ * so it gets nameGate alone.
+ */
+export async function lookGate(
+  target: LookWindow,
+  blockList: readonly string[],
+  deps: Pick<LookDeps, 'driver' | 'platform'>,
+  muted: readonly string[] = [],
+): Promise<GatePass | { skip: GateSkip }> {
   const platform = deps.platform ?? process.platform;
-  if (platform !== 'darwin' && platform !== 'win32') return { skip: 'platform' };
   // 1. Before any driver call.
-  if (appBlocked(target.app, target.appId, settings.blockList, platform)) return { skip: 'blocked_app' };
-  if (listNamesApp(settings.muted, target.app, target.appId)) return { skip: 'muted' };
+  if (appBlocked(target.app, target.appId, blockList, platform)) return { skip: 'blocked_app' };
+  if (listNamesApp(muted, target.app, target.appId)) return { skip: 'muted' };
+  if (platform !== 'darwin' && platform !== 'win32') {
+    const skip = nameGate(target, blockList, platform);
+    return skip ? { skip } : { app: target.app, appId: target.appId, title: target.title };
+  }
 
   // 2. Title and URL.
   let ctx: Record<string, unknown>;
@@ -200,16 +243,27 @@ export async function lookAt(
   const exe = platform === 'win32' && /\.exe$/i.test(str(ctx.app)) ? str(ctx.app) : '';
   const app = exe ? target.app || exe : str(ctx.app) || target.app;
   const appId = exe || str(ctx.bundle_id) || target.appId;
-  if (appBlocked(app, appId, settings.blockList, platform)) return { skip: 'blocked_app' };
-  if (listNamesApp(settings.muted, app, appId)) return { skip: 'muted' };
+  if (appBlocked(app, appId, blockList, platform)) return { skip: 'blocked_app' };
+  if (listNamesApp(muted, app, appId)) return { skip: 'muted' };
   const title = str(ctx.title) || target.title;
-  if (privateWindowTitle(title)) return { skip: 'private_window' };
-  const host = str(ctx.host);
-  if (host && bankingHost(host)) return { skip: 'blocked_host' };
-  const browser = isBrowser(app, appId) || Boolean(str(ctx.url));
-  if (browser && !title.trim()) return { skip: 'browser_no_title' };
-  // No page URL (Windows never gives one): a bank's name in the tab title blocks it.
-  if (browser && !host && PET_OFFER_BLOCK_DEFAULTS.bankingNameKeywords.some(k => wordIn(lower(title), k.toLowerCase()))) return { skip: 'blocked_host' };
+  const skip = titleSkip(app, appId, title, str(ctx.host), str(ctx.url));
+  return skip ? { skip } : { app, appId, title };
+}
+
+/** One look at `target`. Resolves with the window's text, or the reason it stopped. Never throws. */
+export async function lookAt(
+  target: LookWindow,
+  settings: PetOfferSettings,
+  memo: LookMemo,
+  deps: LookDeps,
+  now = Date.now(),
+): Promise<LookResult | { skip: LookSkip }> {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== 'darwin' && platform !== 'win32') return { skip: 'platform' };
+  // 1 and 2.
+  const gate = await lookGate(target, settings.blockList, { driver: deps.driver, platform }, settings.muted);
+  if ('skip' in gate) return gate;
+  const { app, appId, title } = gate;
 
   // 3. Same window, same title, under 30 s ago.
   const windowKey = offerWindowKey(appId || app, title);

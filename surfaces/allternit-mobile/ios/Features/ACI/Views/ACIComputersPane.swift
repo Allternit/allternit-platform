@@ -14,8 +14,19 @@ struct ACIComputersPane: View {
     @ObservedObject private var relay = RuntimeRelayStore.shared
     @ObservedObject private var files = FilesDrive.shared
     @State private var isPairOpen = false
-    @State private var isScreenPickerOpen = false
+    private struct ScreenPicker: Identifiable {
+        let id = UUID()
+        let runtimeId: String?
+    }
+    @State private var screenPicker: ScreenPicker?
     @State private var openComputer: ComputerRecord? = nil
+    @State private var openingScreen: String?
+    private var quickScreen: RelayRuntimeDevice? {
+        let online = relay.devices.filter(\.isOnline)
+        let id = ComputerScreenRoute.shortcut(online: online.map(\.id),
+            selected: relay.selectedRuntimeId ?? EnvironmentStore.shared.pairedRuntimeId)
+        return online.first { $0.id == id }
+    }
     /// A computer with the Files drive on opens its detail (design 4A).
     @State private var detailComputer: RelayRuntimeDevice? = nil
     @State private var toast: ACIToast.Message? = nil
@@ -127,12 +138,27 @@ struct ACIComputersPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if agentsStore.isSlowFirstLoad && agentsStore.agents.isEmpty {
                         Text("Checking for running agents…")
-                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .padding(.bottom, 8)
                     }
                     if agentsStore.hasActive || !agentsStore.endedAgents.isEmpty { agentsSection }
-                    ACIWideButton(systemName: "display", title: "View a computer's screen") { isScreenPickerOpen = true }
+                    if let device = quickScreen {
+                        ACIWideButton(systemName: "display", title: openingScreen == nil
+                            ? "View " + device.displayName : "Connecting…") {
+                            Task { await openDesktop(device) }
+                        }
+                        .disabled(openingScreen != nil)
+                        Button("Other screens") {
+                            screenPicker = ScreenPicker(runtimeId: device.id)
+                        }
+                        .font(.footnote).padding(.bottom, 12)
+                    } else {
+                        ACIWideButton(systemName: "display", title: "View a computer's screen") {
+                            screenPicker = ScreenPicker(runtimeId: relay.selectedRuntimeId
+                                ?? EnvironmentStore.shared.pairedRuntimeId ?? relay.activeRuntimeId)
+                        }
+                    }
                     // Termius-style Quick connect (I6): user@host parses live; Connect opens the add sheet with it.
                     if auth.isSignedIn { ACIQuickConnectField { addRequest = AddRequest(text: $0) } }
                     if auth.isSignedIn && BrowserComputerModel.isLive { browserComputerRow }
@@ -261,7 +287,9 @@ struct ACIComputersPane: View {
         }
         // The existing hosted-computer flow (the add sheet's Cloud tile).
         .sheet(isPresented: $isCloudOpen) { ComputeGateSheet() }
-        .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet() }
+        .sheet(item: $screenPicker) { picker in
+            ACIComputerScreenSheet(runtimeId: picker.runtimeId)
+        }
         .fullScreenCover(item: $openComputer) { computer in
             ACIComputerDesktopCover(computer: computer, backTitle: "Computers")
         }
@@ -377,7 +405,7 @@ struct ACIComputersPane: View {
                 Text("Agents").font(.system(size: 17, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 if agentsStore.hasActive {
                     Text("\(agentsStore.counts.active) running")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -395,9 +423,9 @@ struct ACIComputersPane: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("Recent (\(agentsStore.endedAgents.count))")
-                            .font(.system(size: 14, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 14, weight: .medium)).foregroundColor(Color.lookSecondary)
                         Image(systemName: showEndedAgents ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                            .font(.system(size: 11, weight: .semibold)).foregroundColor(Color.lookTertiary)
                         Spacer(minLength: 0)
                     }
                     .frame(minHeight: 44).contentShape(Rectangle())
@@ -470,7 +498,7 @@ struct ACIComputersPane: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Runs inside this app")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.vertical, 16)
@@ -490,7 +518,7 @@ struct ACIComputersPane: View {
         if loading {
             Text("Loading computers…")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 48)
         } else if relay.devices.isEmpty {
@@ -504,7 +532,7 @@ struct ACIComputersPane: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Try a different filter or search")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 32)
@@ -536,13 +564,13 @@ struct ACIComputersPane: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(device.displayName)
+                Text(openingScreen == device.id ? "Connecting…" : device.displayName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 7) {
                     Circle()
-                        .fill(online ? Theme.statusSuccess : Color("TextTertiary"))
+                        .fill(online ? Theme.statusSuccess : Color.lookTertiary)
                         .frame(width: 8, height: 8)
                     Text(online ? "Online" : "Offline")
                         .font(.system(size: 14))
@@ -550,7 +578,7 @@ struct ACIComputersPane: View {
                 }
                 Text(Self.lastSeen(device.lastSeenAt))
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.vertical, 16)
@@ -569,16 +597,17 @@ struct ACIComputersPane: View {
         return "Last seen \(text)"
     }
 
-    /// The web opens the computer's live desktop (PhoneDesktopOverlay). The
-    /// app's desktop viewer is keyed by the computers registry, so find the
-    /// paired computer's record there; without one, offer the screen picker.
     private func openDesktop(_ device: RelayRuntimeDevice) async {
-        let computers = (try? await BotModeClient.shared.listComputers()) ?? []
-        if let match = computers.first(where: { $0.id == device.id })
-            ?? computers.first(where: { $0.name == device.displayName || ($0.host != nil && $0.host == device.hostname) }) {
-            openComputer = match
+        guard openingScreen == nil else { return }
+        openingScreen = device.id
+        defer { openingScreen = nil }
+        let account = NativeAccountSessionIdentity.current
+        let records = try? await ComputerScreenRoute.list(on: device.id)
+        guard !Task.isCancelled, account == .current, detailComputer == nil, screenPicker == nil else { return }
+        if let host = ComputerScreenRoute.host(in: records ?? []) {
+            openComputer = host
         } else {
-            isScreenPickerOpen = true
+            screenPicker = ScreenPicker(runtimeId: device.id)
         }
     }
 }
@@ -619,7 +648,7 @@ struct ACIToast: View {
                     if let detail = message.detail, !detail.isEmpty {
                         Text(detail)
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(3)
                     }
                 }
@@ -627,7 +656,7 @@ struct ACIToast: View {
                 Button { self.message = nil } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
@@ -660,7 +689,7 @@ struct ACIToast: View {
         switch kind {
         case .error: return Theme.statusError
         case .success: return Theme.statusSuccess
-        case .info: return Color("TextSecondary")
+        case .info: return Color.lookSecondary
         }
     }
 }
@@ -680,7 +709,7 @@ struct ACIPairComputerSheet: View {
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 18))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 44, height: 44)
                                 .background(Color("BgPrimary"))
                                 .clipShape(Circle())
@@ -697,7 +726,7 @@ struct ACIPairComputerSheet: View {
                     Text("Connect a computer to open its desktop from your phone.")
                         .font(.system(size: 17))
                         .lineSpacing(4)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     VStack(alignment: .leading, spacing: 12) {
                         step(1, Text("Install Allternit Desktop on the computer."))
                         step(2, Text("Open it and sign in with the same account you use on this phone. Or open a terminal on the computer and run ")
@@ -737,6 +766,8 @@ struct ACIPairComputerSheet: View {
 /// "View a computer's screen" (PhoneComputerViewOverlay): pick any computer
 /// — cloud, a bot's, or a paired Mac — and watch or drive its live screen.
 struct ACIComputerScreenSheet: View {
+    @State private var resolvedRuntime: String?
+    let runtimeId: String?
     @Environment(\.dismiss) private var dismiss
     @State private var computers: [ComputerRecord] = []
     @State private var isLoading = true
@@ -788,7 +819,21 @@ struct ACIComputerScreenSheet: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            computers = try await BotModeClient.shared.listComputers()
+            // The sheet can open before the first device refresh completes.
+            // Once resolved, keep this picker on the same Mac through retries.
+            let account = NativeAccountSessionIdentity.current
+            if resolvedRuntime == nil {
+                if let runtimeId {
+                    resolvedRuntime = runtimeId
+                } else {
+                    let active = await RuntimeRelayStore.shared.resolveActiveRuntimeId()
+                    try Task.checkCancellation()
+                    guard account == .current else { throw CancellationError() }
+                    resolvedRuntime = active
+                }
+            }
+            guard let resolvedRuntime else { throw RuntimeRelayError.noComputer }
+            computers = try await ComputerScreenRoute.list(on: resolvedRuntime)
             error = nil
         } catch is CancellationError {
         } catch {
@@ -805,7 +850,7 @@ struct ACIComputerDesktopCover: View {
 
     var body: some View {
         NavigationStack {
-            ComputerDriveView(computer: computer)
+            ComputerDriveView(computer: computer, closeCover: { dismiss() })
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { dismiss() } label: {
@@ -842,12 +887,12 @@ struct ACILinkedPhonesSection: View {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "iphone")
                             .font(.system(size: 26))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .accessibilityHidden(true)
                         Text(Self.setupCopy)
                             .font(.system(size: 14))
                             .lineSpacing(3)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(16)
@@ -856,7 +901,7 @@ struct ACILinkedPhonesSection: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Phones")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.bottom, 4)
                         .accessibilityAddTraits(.isHeader)
                     if let error {
@@ -873,7 +918,7 @@ struct ACILinkedPhonesSection: View {
                     } else {
                         Text("Loading phones…")
                             .font(.system(size: 14))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.vertical, 12)
                     }
                 }
@@ -892,7 +937,7 @@ struct ACILinkedPhonesSection: View {
                     .foregroundColor(Color("TextPrimary"))
                 HStack(spacing: 7) {
                     Circle()
-                        .fill(phone.isLive ? Theme.statusSuccess : Color("TextTertiary"))
+                        .fill(phone.isLive ? Theme.statusSuccess : Color.lookTertiary)
                         .frame(width: 8, height: 8)
                     Text(phone.isAndroidApp
                          ? (phone.online ? (phone.canTap == true ? "Screen and taps" : "Screen only") : "Phone app offline")
@@ -904,19 +949,19 @@ struct ACILinkedPhonesSection: View {
                 if phone.isAndroidApp && !phone.online {
                     Text("Open the Allternit app on the phone")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else if phone.isKeyboard {
                     Text("A Bluetooth keyboard and mouse, not another phone")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else if phone.isAppPhone && !phone.isLive {
                     Text("Open the Allternit app on your iPhone and tap Share screen")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else if !phone.model.isEmpty {
                     Text(phone.model)
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -969,7 +1014,7 @@ private struct ACICallAudioSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Text("Bot answers calls")
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     Spacer()
                     Text(answers)
                         .foregroundColor(Color("TextPrimary"))
@@ -977,7 +1022,7 @@ private struct ACICallAudioSheet: View {
                 .font(.system(size: 14))
                 Text("Changing it needs Allternit Desktop on the Mac the phone is wired to, because the audio devices are on that Mac.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
             }
             .padding(20)
@@ -1015,7 +1060,7 @@ struct ACICloudBackupsSection: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("Your cloud computer is also backed up off-site every night, encrypted.")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 12))
@@ -1030,7 +1075,7 @@ struct ACICloudBackupsSection: View {
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(Color("TextTertiary"))
+                                        .foregroundColor(Color.lookTertiary)
                                 }
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 44)
@@ -1085,12 +1130,12 @@ struct ACIWorkflowsSection: View {
             if let runtime {
                 Text("On \(runtime.displayName)")
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 specList
             } else {
                 Text("Workflows run on a paired computer running Allternit Desktop.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1105,12 +1150,12 @@ struct ACIWorkflowsSection: View {
                 Text("WORKFLOW SPECS")
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(0.4)
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 Spacer()
                 Button { Task { await load() } } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.plain)
@@ -1121,13 +1166,13 @@ struct ACIWorkflowsSection: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Color("BorderStrong")).frame(height: 1) }
             Group {
                 if loading {
-                    Text("Loading…").foregroundColor(Color("TextTertiary"))
+                    Text("Loading…").foregroundColor(Color.lookTertiary)
                 } else if let error {
                     // A failed load reads like the machines list's: a neutral
                     // line and a retry, never a red status string.
                     VStack(alignment: .leading, spacing: 10) {
                         Text(error)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Button { Task { await load() } } label: {
                             Text("Try again")
@@ -1144,7 +1189,7 @@ struct ACIWorkflowsSection: View {
                     }
                 } else if specs.isEmpty {
                     Text("No compiled workflow specs on the gateway yet. Compile a recording first (POST /v1/browser-skills/from-recording).")
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(specs) { spec in
@@ -1166,7 +1211,7 @@ struct ACIWorkflowsSection: View {
                                     Text("NO TRACE")
                                         .font(.system(size: 10))
                                         .tracking(0.6)
-                                        .foregroundColor(Color("TextTertiary"))
+                                        .foregroundColor(Color.lookTertiary)
                                 }
                             }
                             .padding(.vertical, 8)
@@ -1230,7 +1275,7 @@ struct ACIConsoleSection: View {
             guard readsSavedServers else { return }
             saved = await SSHConnectionsClient().savedServers().map(ACISavedServers.row)
         }
-        .sheet(item: $selected) { ACIConsoleDetailView(computer: $0) }
+        .sheet(item: $selected) { ACIConsoleDetailView(computer: $0, onListChanged: { Task { await load() } }) }
     }
 
     @ViewBuilder
@@ -1238,7 +1283,7 @@ struct ACIConsoleSection: View {
         switch phase {
         case .loading:
             Text("Loading computers…")
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 32)
         case .unavailable:
             note("Computers console isn't available on your account yet.")
@@ -1253,7 +1298,7 @@ struct ACIConsoleSection: View {
             let rows = ACISavedServers.merge(cloud: cloud, saved: saved)
             let online = rows.filter(\.isOnline).count
             Text("\(rows.count) computers · \(online) online")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             let flagged = rows.filter { !$0.attention.isEmpty }
             if !flagged.isEmpty {
                 Text("Needs attention")
@@ -1293,7 +1338,7 @@ struct ACIConsoleSection: View {
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.vertical, 24)
     }
@@ -1301,31 +1346,31 @@ struct ACIConsoleSection: View {
     private func card(_ c: ACIComputersClient.ConsoleComputer) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Circle().fill(c.isOnline ? Theme.statusSuccess : Color("TextTertiary")).frame(width: 8, height: 8)
+                Circle().fill(c.isOnline ? Theme.statusSuccess : Color.lookTertiary).frame(width: 8, height: 8)
                 Text(c.name).font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 Spacer(minLength: 0)
                 Text(c.isAsleep ? "Asleep" : (c.isOnline ? "Online" : "Offline"))
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
             Text([c.provider, c.region, c.os].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             if ACISavedServers.isSaved(c) {
                 // Saved over SSH: no Allternit runtime, so no health sample to wait for.
                 Text(ACISavedServers.noRuntime)
-                    .font(.system(size: 13)).foregroundColor(Color("TextTertiary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookTertiary)
             } else if let s = c.lastSample {
                 meter("CPU", s.cpu.percent)
                 meter("Memory", s.memoryPercent)
                 meter("Disk", s.diskPercent)
                 if c.isAsleep {
                     Text("Last sample while awake. We never wake it to read it.")
-                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
             } else {
                 FriendlyInlineStateView(title: "No health sample yet", art: .chart)
             }
             if let n = c.servicesCount {
-                Text("\(n) services").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                Text("\(n) services").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
         }
         .padding(16)
@@ -1339,7 +1384,7 @@ struct ACIConsoleSection: View {
     private func meter(_ label: String, _ percent: Double) -> some View {
         let p = min(max(percent, 0), 100)
         return HStack(spacing: 10) {
-            Text(label).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).frame(width: 56, alignment: .leading)
+            Text(label).font(.system(size: 13)).foregroundColor(Color.lookSecondary).frame(width: 56, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color("TextPrimary").opacity(0.1))
@@ -1355,8 +1400,8 @@ struct ACIConsoleSection: View {
     }
 
     private func load() async {
-        // A re-read after a save keeps the list on screen instead of flashing the loading line.
-        if case .ready = phase, reloadKey > 0 {} else { phase = .loading }
+        // A re-read keeps the list on screen instead of flashing the loading line.
+        if case .ready = phase {} else { phase = .loading }
         do {
             phase = .ready(try await ACIComputersClient.shared.listConsole())
         } catch ACIComputersClient.Failure.notAvailable {
@@ -1372,7 +1417,7 @@ struct ACIConsoleSection: View {
 /// One computer's detail: Overview, Services (+ live logs), Usage, Ports,
 /// Access, Backups, Health (approve a fix) and Settings.
 /// Reads `GET /api/v1/computers/:id/host/*` and `/metrics` through the
-/// cloud relay. Changes (a Health fix, restore, restart, move, rebuild,
+/// cloud relay. Changes (a Health fix, restore, restart, move, erase,
 /// SSH keys, rename, unpair) always ask first. A 409 means the computer is
 /// asleep, so the last sample shows with "Asleep, not woken" and nothing
 /// is retried; 404/501 shows "not available". Live logs run only while
@@ -1381,9 +1426,11 @@ struct ACIConsoleDetailView: View {
     /// The row with any whole-disk change the Settings switch made, so Files updates at once.
     @State private var computer: ACIComputersClient.ConsoleComputer
     @Environment(\.dismiss) private var dismiss
+    private let onListChanged: () -> Void
 
-    init(computer: ACIComputersClient.ConsoleComputer) {
+    init(computer: ACIComputersClient.ConsoleComputer, onListChanged: @escaping () -> Void = {}) {
         _computer = State(initialValue: computer)
+        self.onListChanged = onListChanged
     }
 
     private enum Section: String, CaseIterable, Identifiable {
@@ -1417,7 +1464,7 @@ struct ACIConsoleDetailView: View {
                             .font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                             .accessibilityAddTraits(.isHeader)
                         Text("Allternit reaches this server over SSH. Live health, services, files and settings show here once the Allternit runtime runs on it.")
-                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     consoleCard {
@@ -1475,7 +1522,8 @@ struct ACIConsoleDetailView: View {
                         case .backups: ACIConsoleBackupsTab(computer: computer)
                         case .health: ACIConsoleHealthTab(computer: computer)
                         case .settings:
-                            ACIConsoleSettingsTab(computer: computer, onWholeDisk: { computer.wholeDisk = $0 })
+                            ACIConsoleSettingsTab(computer: computer, onWholeDisk: { computer.wholeDisk = $0 },
+                                                  openFiles: { section = .files }, onListChanged: onListChanged)
                         }
                     }
                     .padding(16)
@@ -1509,7 +1557,7 @@ enum ACIConsoleLoad<T> {
 
 func consoleNote(_ text: String) -> some View {
     Text(text)
-        .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+        .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity).padding(.vertical, 24)
 }
@@ -1526,7 +1574,7 @@ func consoleCard<C: View>(@ViewBuilder _ content: () -> C) -> some View {
 private func consoleMeter(_ label: String, _ percent: Double) -> some View {
     let p = min(max(percent, 0), 100)
     return HStack(spacing: 10) {
-        Text(label).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).frame(width: 56, alignment: .leading)
+        Text(label).font(.system(size: 13)).foregroundColor(Color.lookSecondary).frame(width: 56, alignment: .leading)
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color("TextPrimary").opacity(0.1))
@@ -1543,7 +1591,7 @@ private func consoleMeter(_ label: String, _ percent: Double) -> some View {
 
 func consoleRow(_ k: String, _ v: String) -> some View {
     HStack(alignment: .firstTextBaseline) {
-        Text(k).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+        Text(k).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         Spacer(minLength: 12)
         Text(v).font(.system(size: 14)).foregroundColor(Color("TextPrimary")).multilineTextAlignment(.trailing)
     }
@@ -1638,11 +1686,11 @@ private struct ACIConsoleServicesTab: View {
                             Circle().fill(color(svc.state)).frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(svc.name).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary"))
-                                Text(svc.description ?? svc.unit).font(.system(size: 12)).foregroundColor(Color("TextTertiary")).lineLimit(1)
+                                Text(svc.description ?? svc.unit).font(.system(size: 12)).foregroundColor(Color.lookTertiary).lineLimit(1)
                             }
                             Spacer(minLength: 0)
-                            Text(svc.state.capitalized).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                            Image(systemName: "chevron.right").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                            Text(svc.state.capitalized).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
+                            Image(systemName: "chevron.right").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                         }
                         .padding(14)
                         .background(Color("FillNeutral"))
@@ -1662,7 +1710,7 @@ private struct ACIConsoleServicesTab: View {
         switch state {
         case "running": return Theme.statusSuccess
         case "failed": return Theme.statusWarning
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 }
@@ -1780,7 +1828,7 @@ private struct ACIConsoleUsageTab: View {
                     Text("\(title) · 24 hours").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     Spacer(minLength: 0)
                     Text(percent ? "\(Int(values.last ?? 0))%" : "\(consoleBytes(values.last ?? 0))/s")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
                 HStack(alignment: .bottom, spacing: 2) {
                     ForEach(Array(bars.enumerated()), id: \.offset) { _, v in
@@ -1827,12 +1875,12 @@ private struct ACIConsolePortsTab: View {
                 ForEach(rows.sorted { $0.port < $1.port }) { p in
                     HStack(spacing: 10) {
                         Text("\(p.port)").font(.system(size: 15, weight: .medium, design: .monospaced)).foregroundColor(Color("TextPrimary"))
-                        Text(p.protocol.uppercased()).font(.system(size: 11)).foregroundColor(Color("TextTertiary"))
-                        Text(p.process ?? "Unknown program").font(.system(size: 14)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        Text(p.protocol.uppercased()).font(.system(size: 11)).foregroundColor(Color.lookTertiary)
+                        Text(p.process ?? "Unknown program").font(.system(size: 14)).foregroundColor(Color.lookSecondary).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(label(p.exposure))
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(p.exposure == "public" ? Theme.statusWarning : Color("TextSecondary"))
+                            .foregroundColor(p.exposure == "public" ? Theme.statusWarning : Color.lookSecondary)
                     }
                     .padding(14)
                     .background(Color("FillNeutral"))
@@ -1875,10 +1923,10 @@ private func consoleWhen(_ raw: String) -> String {
     return date.formatted(date: .abbreviated, time: .shortened)
 }
 
-/// Newest backup newer than 24 hours, or nil.
+/// Newest backup newer than 48 hours (the server's own limit), or nil.
 private func consoleFreshBackup(_ backups: [ACIComputersClient.CloudBackup]) -> ACIComputersClient.CloudBackup? {
     backups.compactMap { b in ACIDates.parse(b.createdAt).map { (b, $0) } }
-        .filter { Date().timeIntervalSince($0.1) < 24 * 3600 }
+        .filter { Date().timeIntervalSince($0.1) < 48 * 3600 }
         .max { $0.1 < $1.1 }?.0
 }
 
@@ -1886,7 +1934,7 @@ private func consoleStatusLine(_ text: String?, error: Bool = false) -> some Vie
     Group {
         if let text {
             Text(text).font(.system(size: 13))
-                .foregroundColor(error ? Theme.statusError : Color("TextSecondary"))
+                .foregroundColor(error ? Theme.statusError : Color.lookSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -1909,24 +1957,24 @@ private struct ACIConsoleAccessTab: View {
                 if computer.group == "Shared with you" {
                     consoleRow("You", "Member")
                     Text("It was shared with you. The owner decides who else can use it.")
-                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 } else {
                     consoleRow("You", "Owner")
                     Text("Members of your organization can use it when it is shared with them. Agents ask before they change anything.")
-                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
             }
             if computer.kind == "cloud" {
                 consoleCard {
                     Text("Hosted by Allternit").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     Text("Part of your plan. You reach it through the Allternit relay. Nothing is opened to the internet.")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
             } else {
                 consoleCard {
                     Text("Pairing").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     Text("To pair another computer, install Gizzi there and run:")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     Text("gizzi pair").font(.system(size: 13, design: .monospaced))
                         .foregroundColor(Color("TextPrimary"))
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -1935,7 +1983,7 @@ private struct ACIConsoleAccessTab: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .textSelection(.enabled)
                     Text("Install: npm install -g @allternit/gizzi-code")
-                        .font(.system(size: 12)).foregroundColor(Color("TextTertiary")).textSelection(.enabled)
+                        .font(.system(size: 12)).foregroundColor(Color.lookTertiary).textSelection(.enabled)
                 }
             }
             keysCard
@@ -1969,11 +2017,11 @@ private struct ACIConsoleAccessTab: View {
                 } else {
                     ForEach(keys) { key in
                         HStack(spacing: 10) {
-                            Image(systemName: "key").foregroundColor(Color("TextTertiary"))
+                            Image(systemName: "key").foregroundColor(Color.lookTertiary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(key.label).font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
                                 Text(key.kind == "agent" ? "Short-lived, rotates on its own" : (key.fingerprint ?? ""))
-                                    .font(.system(size: 11, design: .monospaced)).foregroundColor(Color("TextTertiary"))
+                                    .font(.system(size: 11, design: .monospaced)).foregroundColor(Color.lookTertiary)
                                     .lineLimit(1).truncationMode(.middle)
                             }
                             Spacer()
@@ -2072,13 +2120,13 @@ private struct ACIConsoleBackupsTab: View {
                 consoleCard {
                     Text("Change records only").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                     Text("Allternit does not copy the disk of a paired computer. Every fix writes a change record before it runs, so you can see what changed and undo it from Health.")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
             }
             consoleCard {
                 Text("Snapshots on demand").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 Text("Taking a snapshot yourself isn't supported yet. Daily backups and change records are what protect a fix.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
         }
         .sheet(isPresented: $showPoints) { NavigationStack { CloudComputerBackupsView() } }
@@ -2106,7 +2154,7 @@ private struct ACIConsoleBackupsTab: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(consoleWhen(b.createdAt)).font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
                             Text([consoleAgo(b.createdAt), b.sizeBytes.map(consoleBytes)].compactMap { $0 }.joined(separator: " · "))
-                                .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                                .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                         }
                         Spacer()
                         if canRestore {
@@ -2131,7 +2179,7 @@ private struct ACIConsoleBackupsTab: View {
         consoleCard {
             Text("Restore points and copies").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             Text("Your existing restore points and \"Download a copy\" stay here.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             ACIPillButton(title: "Open") { showPoints = true }
         }
     }
@@ -2171,7 +2219,7 @@ private struct ACIConsoleHealthTab: View {
                                 Circle().fill(tint(f.severity)).frame(width: 8, height: 8)
                                 Text(f.title).font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                             }
-                            Text(f.detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            Text(f.detail).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             if f.suggestedAction != nil {
                                 ACIPillButton(title: "Fix", accessibilityLabel: "Fix: \(f.title)") { fixing = f }
                             }
@@ -2188,7 +2236,7 @@ private struct ACIConsoleHealthTab: View {
         switch severity {
         case "critical": return Theme.statusError
         case "warning": return Theme.statusWarning
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 }
@@ -2223,7 +2271,7 @@ struct ACIConsoleFixSheet: View {
                     consoleCard {
                         Text(heading).font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                         Text(finding.title).font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-                        Text(finding.detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        Text(finding.detail).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     }
                     if let action {
                         consoleCard {
@@ -2263,21 +2311,21 @@ struct ACIConsoleFixSheet: View {
     @ViewBuilder private var restoreStatus: some View {
         if computer.kind != "cloud" {
             Text("A change record is written first, so you can see exactly what changed and undo it.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
         } else {
             switch restore {
-            case .loading: Text("Checking backups…").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+            case .loading: Text("Checking backups…").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             case .ready(let list):
                 if let fresh = consoleFreshBackup(list) {
                     Label("Backup from \(consoleAgo(fresh.createdAt)). A change record is written too.", systemImage: "checkmark.circle")
-                        .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                        .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 } else {
-                    Label("No backup newer than 24 hours. You can still approve, but this change could not be rolled back from a backup.",
+                    Label("No backup newer than 48 hours. You can still approve, but this change could not be rolled back from a backup.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 13)).foregroundColor(Theme.statusWarning)
                 }
             case .asleep:
-                Text("Asleep, not woken. Backups can't be checked right now.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                Text("Asleep, not woken. Backups can't be checked right now.").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             case .unavailable, .failed:
                 Label("Couldn't check backups. A change record is still written first.", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 13)).foregroundColor(Theme.statusWarning)
@@ -2290,17 +2338,17 @@ struct ACIConsoleFixSheet: View {
         case .review:
             VStack(spacing: 10) {
                 ACIHoldButton(title: "Hold to approve") { Task { await run(action, undoing: false) } }
-                Button("Not now") { dismiss() }.font(.system(size: 14)).foregroundColor(Color("TextSecondary")).frame(minHeight: 44)
+                Button("Not now") { dismiss() }.font(.system(size: 14)).foregroundColor(Color.lookSecondary).frame(minHeight: 44)
             }
         case .running:
-            HStack(spacing: 8) { ProgressView(); Text("Running…").font(.system(size: 14)).foregroundColor(Color("TextSecondary")) }
+            HStack(spacing: 8) { ProgressView(); Text("Running…").font(.system(size: 14)).foregroundColor(Color.lookSecondary) }
         case .done(let changeId, let undo):
             consoleCard {
                 Label("Approved by you. It ran.", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 consoleRow("Change", changeId)
                 if let undo {
-                    Text("You can undo this. Undo needs its own approval.").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    Text("You can undo this. Undo needs its own approval.").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                     ACIHoldButton(title: "Hold to undo") { Task { await run(undo, undoing: true) } }
                 }
             }
@@ -2314,7 +2362,7 @@ struct ACIConsoleFixSheet: View {
             consoleCard {
                 Label("One-time setup needed", systemImage: "lock.shield").font(.system(size: 14, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 Text("This change needs administrator rights, and the helper that grants them isn't set up on \(computer.name). You set it up once, on that computer. It asks for the admin password one time and never stores it. Nothing was changed. Come back and approve again after the setup.")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             }
         case .failed(let message):
             consoleCard {
@@ -2344,6 +2392,9 @@ struct ACIConsoleFixSheet: View {
 private struct ACIConsoleSettingsTab: View {
     let computer: ACIComputersClient.ConsoleComputer
     var onWholeDisk: (ACIComputersClient.WholeDisk) -> Void = { _ in }
+    var openFiles: () -> Void = {}
+    /// The computer's row changed (or its id did): re-read the list behind this page.
+    var onListChanged: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var askingWholeDisk = false
     @State private var message: String? = nil
@@ -2355,7 +2406,6 @@ private struct ACIConsoleSettingsTab: View {
     private static func cityName(_ code: String) -> String { locations.first { $0.0 == code }?.1 ?? code }
     @State private var location = ""
     @State private var confirmRestart = false
-    @State private var backups: ACIConsoleLoad<[ACIComputersClient.CloudBackup]> = .loading
 
     // paired
     @State private var name = ""
@@ -2382,9 +2432,9 @@ private struct ACIConsoleSettingsTab: View {
             consoleCard {
                 Text("Browse the whole disk").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 if !disk.available {
-                    Text(disk.reasonCopy).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text(disk.reasonCopy).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 } else if disk.enabled {
-                    Text("On. Files can open any folder on this computer.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text("On. Files can open any folder on this computer.").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     ACIPillButton(title: "Turn off") { Task { await setWholeDisk(false) } }.disabled(busy)
                 } else if askingWholeDisk {
                     Text(ACIComputersClient.wholeDiskWarning).font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
@@ -2393,7 +2443,7 @@ private struct ACIConsoleSettingsTab: View {
                     }
                     ACIPillButton(title: "Cancel") { askingWholeDisk = false }
                 } else {
-                    Text("Off. Files shows only the Files drive.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text("Off. Files shows only the Files drive.").font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     ACIPillButton(title: "Turn on") { askingWholeDisk = true }.disabled(busy)
                 }
             }
@@ -2422,7 +2472,7 @@ private struct ACIConsoleSettingsTab: View {
             }
             .pickerStyle(.menu)
             Text("A cloud computer stays in the city it was made in. Moving makes a fresh computer in the city you pick and erases this one's files. Files you pinned on a device stay there. Save anything you need first.")
-                .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             ACIHoldButton(title: "Hold to move to \(Self.cityName(location))", danger: true,
                           disabled: busy || location.isEmpty || location == currentLocation) {
                 Task { await perform("Moving. A fresh computer is being set up in \(Self.cityName(location)). This takes a few minutes.") { try await ACIComputersClient.shared.moveCloud(id: computer.id, location: location) } }
@@ -2432,7 +2482,7 @@ private struct ACIConsoleSettingsTab: View {
 
         consoleCard {
             Text("Restart").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            Text("Running work stops. Saved files stay.").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            Text("Running work stops. Saved files stay.").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             ACIPillButton(title: "Restart") { confirmRestart = true }.disabled(busy)
         }
         .confirmationDialog("Restart this computer?", isPresented: $confirmRestart, titleVisibility: .visible) {
@@ -2443,55 +2493,21 @@ private struct ACIConsoleSettingsTab: View {
         }
 
         consoleCard {
-            Text("Rebuild").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            Text("Rebuild erases the disk and sets the computer up again from the Ubuntu image, in the same location. Files you pinned on a device stay there.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-            rebuildGate
-        }
-        .task {
-            backups = await .run { try await ACIComputersClient.shared.cloudBackups(id: computer.id) }
-        }
-
-        consoleCard {
             Text("Coming soon").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             ForEach(["Resize", "Grow disk", "Clone"], id: \.self) { item in
                 HStack {
-                    Text(item).font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                    Text(item).font(.system(size: 14)).foregroundColor(Color.lookTertiary)
                     Spacer()
-                    Text("Coming soon").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    Text("Coming soon").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isStaticText)
                 .accessibilityHint("Not available yet")
             }
-            Text("Prices show before you confirm, once they are set.").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+            Text("Prices show before you confirm, once they are set.").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
         }
-    }
 
-    @ViewBuilder private var rebuildGate: some View {
-        switch backups {
-        case .loading:
-            Text("Checking backups…").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-        case .ready(let list):
-            if let fresh = consoleFreshBackup(list) {
-                Label("Backup from \(consoleAgo(fresh.createdAt)).", systemImage: "checkmark.circle")
-                    .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-                ACIHoldButton(title: "Hold to rebuild", danger: true, disabled: busy) {
-                    Task { await perform("Rebuilding. This takes a few minutes.") { try await ACIComputersClient.shared.rebuildCloud(id: computer.id) } }
-                }
-            } else {
-                Label("Rebuild is held. There is no backup newer than 24 hours, and a rebuild erases the only copy of the disk.",
-                      systemImage: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(Theme.statusWarning)
-                ACIHoldButton(title: "Hold to rebuild", danger: true, disabled: true) {}
-            }
-        case .asleep:
-            Text("Asleep, not woken. Rebuild is held until the backup check can run.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-            ACIHoldButton(title: "Hold to rebuild", danger: true, disabled: true) {}
-        case .unavailable:
-            Text("Rebuild isn't available for this computer yet.").font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
-        case .failed(let m):
-            Text("\(m) Rebuild is held until the backup check works.").font(.system(size: 13)).foregroundColor(Theme.statusWarning)
-        }
+        ACIStartOverCard(computer: computer, openFiles: openFiles, onChanged: onListChanged)
     }
 
     private var currentLocation: String? {
@@ -2515,7 +2531,7 @@ private struct ACIConsoleSettingsTab: View {
         consoleCard {
             Text("Remove").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             Text("Unpair to take it off your account and away from every agent. The computer itself keeps running at \(computer.provider).")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             ACIHoldButton(title: "Hold to unpair", danger: true, disabled: busy) {
                 Task {
                     await perform("Unpaired.") { try await ACIComputersClient.shared.unpair(id: computer.id) }
@@ -2529,5 +2545,241 @@ private struct ACIConsoleSettingsTab: View {
         busy = true; defer { busy = false }
         do { try await work(); message = success; isError = false }
         catch { message = consoleFailureText(error); isError = true }
+    }
+}
+
+// MARK: Start over
+
+/// Erase a cloud computer and get a fresh one (platform #4025; web StartOverCard.tsx). It lives in
+/// the computer's Settings, never in Health.
+///
+/// The server decides everything: whether an erase may run, the plain reason when not, and the name
+/// to type. After a lost or unclear answer the card reads the state again and never sends by itself.
+struct ACIStartOverCard: View {
+    let computer: ACIComputersClient.ConsoleComputer
+    let openFiles: () -> Void
+    let onChanged: () -> Void
+
+    private struct Answer: Equatable { let text: String; var code: String? = nil; var isUnclear = false; var isGone = false }
+
+    @ObservedObject private var drive = FilesDrive.shared
+    @State private var check: ACIComputersClient.EraseCheck? = nil
+    @State private var readError: ACIComputersClient.EraseFailure? = nil
+    @State private var reading = false
+    @State private var sending = false
+    /// 202: erased, and the new computer is starting.
+    @State private var done = false
+    /// What the last erase said when it didn't go through.
+    @State private var answer: Answer? = nil
+    @State private var typed = ""
+    @State private var isStarting = false
+
+    private static let gone = "This computer's entry has changed, so your list was reloaded. Open the computer from the list again."
+    private var finishing: Bool { check?.unfinished == true }
+    private var running: Bool { done || check?.code == "erase_running" }
+    private var isHidden: Bool { answer == nil && (check?.code == "not_supported" || readError == .unavailable) }
+
+    var body: some View {
+        Group {
+            if !isHidden {
+                consoleCard {
+                    Text(finishing ? "Finish the erase" : "Start over").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
+                    if !finishing && !running && answer?.isGone != true && readError != .gone {
+                        secondary("Erase deletes every file and sign-in on this computer, then starts a fresh one with the same size and city.")
+                    }
+                    content
+                }
+            }
+        }
+        .task {
+            if let sent = ACIEraseRunner.shared.current(computer.id) { await follow(sent) } else { await load() }
+        }
+        .task(id: running && !sending) {
+            guard running, !sending else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                if !Task.isCancelled { await load() }
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if sending {
+            progress(finishing ? "Starting the new computer…" : "Erasing…", "This can take a minute. It keeps going if you leave this page.")
+        } else if answer?.isGone == true || readError == .gone {
+            secondary(Self.gone)
+        } else if running {
+            if !done, let answer, answer.code == "erase_unknown" {
+                warning(answer.text)
+            } else {
+                progress(done ? "Erased. The new computer is starting. This takes a few minutes." : check?.reason ?? "This computer is being erased. Its new one takes a few minutes to start.")
+            }
+            checkAgain
+        } else if let check, !(answer?.isUnclear == true && check.allowed) {
+            form(check)
+        } else if check == nil && readError == nil && answer == nil {
+            secondary("Checking…")
+        } else {
+            secondary(answer?.text ?? readErrorText)
+            checkAgain
+        }
+    }
+
+    @ViewBuilder private func form(_ check: ACIComputersClient.EraseCheck) -> some View {
+        let matches = ACIComputersClient.eraseNameMatches(typed, check.name)
+        if finishing {
+            warning((answer?.code == "erase_unfinished" ? answer?.text : nil)
+                    ?? "This computer was erased and its files are gone, but its new one didn't start.",
+                    "Finishing only starts the new computer. Nothing more is deleted.")
+        } else {
+            let hasFiles = drive.hasFiles(computer.relayId)
+            warning("This can't be undone. Download what you need first.",
+                    (hasFiles ? "In Files, open a file, then share it somewhere safe." : "Open this computer and save your files somewhere else.")
+                    + " Its backups can't be used after an erase.")
+            if hasFiles { ACIPillButton(title: "Open Files", action: openFiles) }
+            if let last = check.lastBackupAt {
+                secondary("Last backup: \(consoleWhen(last)) (\(consoleAgo(last))).")
+            } else if check.code == "no_recent_backup" {
+                secondary("Last backup: none yet.")
+            }
+        }
+        if let answer, answer.code != "erase_unfinished", answer.text != check.reason {
+            Text(answer.text).font(.system(size: 13)).foregroundColor(Theme.statusError)
+        }
+        if check.allowed {
+            (Text("Type ") + Text(verbatim: check.name).bold() + Text(finishing ? " to finish" : " to erase it"))
+                .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
+            TextField("Computer name", text: $typed)
+                .font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(Color("BgPrimary"), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color("BorderSubtle"), lineWidth: 1))
+                .accessibilityLabel("Type \(check.name)")
+            if !matches, !typed.isEmpty, typed.trimmingCharacters(in: .whitespaces).count >= check.name.trimmingCharacters(in: .whitespaces).count {
+                Text("That isn't the name. Capitals count.").font(.system(size: 12)).foregroundColor(Theme.statusError)
+            }
+        } else {
+            Text(check.reason ?? "This computer can't be erased right now.").font(.system(size: 13)).foregroundColor(Color("TextPrimary"))
+        }
+        ACIHoldButton(title: finishing ? "Hold to finish" : "Hold to erase", danger: !finishing, disabled: !check.allowed || !matches) {
+            // A hold that lands after the state changed must not send.
+            guard !sending, self.check == check else { return }
+            let sent = ACIEraseRunner.shared.erase(id: computer.id, name: check.name)
+            Task { await follow(sent) }
+        }
+        if !check.allowed { checkAgain }
+    }
+
+    // MARK: Pieces
+
+    private var checkAgain: some View {
+        ACIPillButton(title: reading ? "Checking…" : "Check again") {
+            answer = nil
+            Task { await load() }
+        }
+        .disabled(reading)
+    }
+
+    private var readErrorText: String {
+        switch readError {
+        case .signedOut: return "You're signed out. Sign in to Allternit, then check again."
+        case .refused(_, let message): return message
+        default: return "Couldn't reach Allternit. Check your connection, then check again."
+        }
+    }
+
+    private func secondary(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundColor(Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func progress(_ title: String, _ detail: String? = nil) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                if let detail { secondary(detail) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func warning(_ title: String, _ detail: String? = nil) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(Theme.statusWarning)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(Color("TextPrimary"))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail { secondary(detail) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: State
+
+    /// Reads the server's state. True when it answered.
+    @discardableResult
+    private func load() async -> Bool {
+        reading = true
+        let result = await ACIComputersClient.shared.eraseCheck(id: computer.id)
+        guard !Task.isCancelled else { return false }
+        reading = false
+        switch result {
+        case .failure(let failure):
+            readError = failure
+            // A failed read keeps "being erased" on screen; anything else must not leave an old "allowed" behind.
+            if check?.code != "erase_running" { check = nil }
+            if failure == .gone { onChanged() }
+            return false
+        case .success(let next):
+            readError = nil
+            check = next
+            if next.code == "erase_running" { isStarting = true }
+            // While the new computer starts, the server answers one of these.
+            if next.code == "erase_running" || next.code == "busy" { return true }
+            if isStarting {
+                isStarting = false
+                done = false
+                answer = nil
+                onChanged()
+            }
+            return true
+        }
+    }
+
+    /// Follows one sent erase to its end: the one just started, or one a closed card left running.
+    private func follow(_ sent: ACIEraseRunner.Sent) async {
+        sending = true
+        answer = nil
+        let result = await sent.value
+        typed = ""
+        switch result {
+        case .success:
+            isStarting = true
+            check = nil
+            done = true
+            sending = false
+            onChanged()
+            await load()
+            return
+        case .failure(.gone):
+            answer = Answer(text: Self.gone, isGone: true)
+            sending = false
+            onChanged()
+            return
+        case .failure(.signedOut):
+            answer = Answer(text: "You're signed out. Sign in to Allternit, then try again. Nothing was erased.")
+        case .failure(.unavailable):
+            answer = Answer(text: "Erasing isn't available on your account yet. Nothing was erased.")
+        case .failure(.refused(let code, let message)):
+            answer = Answer(text: message, code: code)
+        case .failure(.unclear):
+            answer = Answer(text: "We lost the connection before Allternit answered. The erase may have started. Check again to see where it is.", isUnclear: true)
+        }
+        let read = await load()
+        sending = false
+        // Offline, a list reload would replace the list with its own error.
+        if read { onChanged() }
     }
 }

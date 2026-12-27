@@ -71,8 +71,26 @@ async fn bot_desktop_ws_handler(
 
 // ── Signed desktop WebSocket tokens ──────────────────────────────────────────
 
+/// Signed context for a computer viewer. Legacy tokens and explicit
+/// approval grants do not acquire a lease by opening a socket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewerAttempt {
+    pub owner_type: String,
+    pub owner_id: String,
+    pub id: String,
+    pub lease: Option<ViewerLease>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ViewerLease {
+    pub acquired_at: String,
+    pub device_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopTokenClaims {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<ViewerAttempt>,
     pub bot_id: String,
     /// Set for computer-scoped tokens (Phase 3 `/ws/computers/*`); bot tokens
     /// leave this unset.
@@ -136,6 +154,7 @@ pub fn sign_desktop_token(
 ) -> String {
     let header = serde_json::json!({"alg": "HS256", "typ": "DT"});
     let claims = DesktopTokenClaims {
+        viewer: None,
         bot_id: bot_id.to_string(),
         computer_id: None,
         purpose: None,
@@ -167,8 +186,22 @@ pub fn sign_computer_token(
     purpose: &str,
     read_only: bool,
 ) -> String {
+    sign_computer_attempt(secret, computer_id, sandbox_id, user_id, expires_in_seconds, purpose, read_only, None)
+}
+
+pub(crate) fn sign_computer_attempt(
+    secret: &str,
+    computer_id: &str,
+    sandbox_id: &str,
+    user_id: &str,
+    expires_in_seconds: u64,
+    purpose: &str,
+    read_only: bool,
+    viewer: Option<ViewerAttempt>,
+) -> String {
     let header = serde_json::json!({"alg": "HS256", "typ": "DT"});
     let claims = DesktopTokenClaims {
+        viewer,
         bot_id: String::new(),
         computer_id: Some(computer_id.to_string()),
         purpose: Some(purpose.to_string()),

@@ -33,7 +33,9 @@ openssl = { version = "0.10", features = ["vendored"] }
 axum = { workspace = true, features = ["ws"] }
 tokio = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `float_roundtrip`: a task's approval hash holds numbers as text. Without it, reading a long decimal
+# back can give the neighbouring number and another hash.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_yaml = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -89,6 +91,8 @@ tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 futures = "0.3"
 # Meetings bot host: unpacks the bot account's Chrome profile (tar.zst).
 tar = { workspace = true }
+# account_sync: the company row is gzipped JSON.
+flate2 = { workspace = true }
 zstd = { workspace = true }
 
 # SQLite

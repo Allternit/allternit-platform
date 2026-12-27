@@ -14,7 +14,14 @@ struct DesignProjectCanvasView: View {
     @State private var members: [AgentSession] = []
     @State private var showsCanvas = false
     @State private var customizing = false
+    @State private var editingPad = false
+    @State private var showsDetails = false
+    @State private var managing = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
+    @Environment(\.activeLook) private var activeLook
+    private var lookPage: LookScreen {
+        LookScreen(surface: .project, scope: .project(mode: "design", id: project.nativeId, oldId: project.id), solid: showsCanvas)
+    }
     @State private var statusOpen = false
     @State private var appearance: Appearance?
     @StateObject private var pad: ProjectPadStore
@@ -64,16 +71,20 @@ struct DesignProjectCanvasView: View {
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if !showsCanvas {
+                    ProjectMoreMenu(onCustomize: { customizing = true }, onDetails: { showsDetails = true }) {
+                        Button { managing = true } label: { Label("Manage project", systemImage: "archivebox") }
+                    }
+                }
             }
             .padding(.horizontal, 16)
             if !showsCanvas {
                 ScrollView {
                     VStack(spacing: 16) {
                         FolderCoverView(title: live.title, mode: "design", appearance: appearance, width: 100, flat: true)
-                        Button("Customize") { customizing = true }.frame(minHeight: 44)
                         ProjectPadCard(store: pad, looks: looks, data: board, threads: padThreads, title: live.title,
                                        modeLabel: "Project", colorHex: appearance?.color ?? Appearance.defaultColor,
-                                       onEdit: { customizing = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
+                                       onEdit: { editingPad = true }, onNeeds: { statusOpen = true }, onStatus: { statusOpen = true },
                                        alContent: AnyView(VStack(alignment: .leading, spacing: 12) { NativeProjectStatusTable(data: board); NativeProjectCoordinatorView(projectId: project.id) }),
                                        threadsContent: AnyView(NativeWorkspaceThreadsView(projectId: project.id,
                                            extra: AnyView(ProjectMembershipView(projectId: project.id, onOpen: openNativeProjectSession)))))
@@ -90,11 +101,17 @@ struct DesignProjectCanvasView: View {
             }
         }
         .background {
-            ZStack {
-                Color("BgPrimary").ignoresSafeArea()
-                StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id)), colors: StageBackdrops.sampleColors)
+            if activeLook != nil {
+                LookPageBackground(today: .clear)
+            } else {
+                ZStack {
+                    Color("BgPrimary").ignoresSafeArea()
+                    StageBackdropView(variant: backdrops.variant(for: .project, scope: .project(project.id), shared: lookPage.scope), colors: StageBackdrops.sampleColors)
+                }
             }
         }
+        .lookOnGlass()
+        .lookScreen(lookPage)
         .task {
             pad.load()
             if let membership = try? await ProjectsClient().sessions(projectId: project.id),
@@ -108,14 +125,16 @@ struct DesignProjectCanvasView: View {
             ProjectStatusSheet(projectId: project.id) {}
         }
         .onDisappear { Task { await pad.flush() } }
-        .fullScreenCover(isPresented: $customizing) {
-            ProjectCustomizeView(title: live.title, mode: "design", key: AppearanceClient.projectKey(mode: "design", id: project.nativeId),
-                                 initial: appearance, scope: .project(project.id), pad: pad, onSaved: { appearance = $0 }) {
-                NativeProjectDetailsView(projectId: project.id, title: live.title, description: live.description ?? "") { Task { await ProjectsLibraryStore.shared.loadWorkspaceProjects() } }
-            } manage: {
-                ProjectRecordManageView(projectId: project.id) { customizing = false; dismiss() }
-                ProjectMembershipView(projectId: project.id, onOpen: openNativeProjectSession)
-            }
+        .projectCustomize(isPresented: $customizing, project: CustomizeProject(
+            title: live.title, mode: "design", key: AppearanceClient.projectKey(mode: "design", id: project.nativeId), screen: lookPage, pad: pad), cover: $appearance)
+        .sheet(isPresented: $editingPad) {
+            PadEditSheet(store: pad, templates: PadTemplatesStore.shared, isStyle: pad.pad.layout.style != nil)
+        }
+        .sheet(isPresented: $showsDetails) {
+            NativeProjectDetailsView(projectId: project.id, title: live.title, description: live.description ?? "") { Task { await library.loadWorkspaceProjects() } }
+        }
+        .sheet(isPresented: $managing) {
+            ProjectManageSheet(projectId: project.id) { managing = false; dismiss() }
         }
         .alert("Couldn't save the canvas", isPresented: $saveFailed) {
             Button("Keep editing", role: .cancel) {}

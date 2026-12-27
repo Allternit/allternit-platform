@@ -12,6 +12,9 @@
 //! * `POST /api/v2/artifact-runtime/:id/ai` (billed to the viewer)
 //! * `GET  /api/v2/org/artifact-shared-outside` (org admins)
 //!
+//! Shared storage also follows the owner's rule (`artifact_data_access`): when
+//! it says `owner`, anyone else gets 403 `data_owner_only` `{ action }`.
+//!
 //! Connector calls run in the app with the viewer's own credentials (the MCP
 //! Apps bridge); the server stores the viewer's approval and per-tool "off"
 //! list and says whether connectors are allowed at all.
@@ -52,6 +55,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use super::artifact_data_access::{shared_data_open, DataAction, OWNER_ONLY};
 use super::{caller, load_with_access, org_settings, parse_json, ts, ArtifactRow, Result};
 use crate::artifacts::access::{Access, Caller};
 use crate::artifacts::error::ArtifactError;
@@ -539,6 +543,7 @@ async fn list_storage(
     c.allowed().storage.map_err(deny)?;
     app_gate(&state.db, &c, AppMethod::Storage).await?;
     let scope = parse_scope(q.scope.as_deref())?;
+    require_shared_audience(&state.db, &c, scope, DataAction::Read).await?;
     let prefix = q.prefix.unwrap_or_default();
     if !rules::valid_prefix(&prefix) {
         return Err(ArtifactError::bad_request("invalid prefix"));
@@ -581,6 +586,7 @@ async fn get_storage(
     app_gate(&state.db, &c, AppMethod::Storage).await?;
     check_key(&key)?;
     let scope = parse_scope(q.scope.as_deref())?;
+    require_shared_audience(&state.db, &c, scope, DataAction::Read).await?;
     let entry = sqlx::query_as::<_, (String, String)>(
         "SELECT value, (extract(epoch FROM updated_at)*1000000)::bigint::text FROM artifact_storage \
          WHERE artifact_id = $1 AND scope = $2 AND user_id = $3 AND key = $4",
@@ -597,6 +603,21 @@ async fn get_storage(
     };
     Ok(Json(json!({ "key": key, "scope": scope.as_str(), "value": value,
         "revision": revision, "artifact_version": c.row.current_version })))
+}
+
+/// The owner's rule on shared storage (`artifact_data_access`). Personal keys
+/// are always the viewer's own. Writers ask again under the artifact lock.
+async fn require_shared_audience<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    c: &Ctx,
+    scope: Scope,
+    action: DataAction,
+) -> Result<()> {
+    if scope == Scope::Personal || shared_data_open(db, &c.row.id, c.access == Access::Owner, action).await? {
+        return Ok(());
+    }
+    Err(ArtifactError::coded(StatusCode::FORBIDDEN, OWNER_ONLY, action.refusal())
+        .with("action", json!(action.as_str())))
 }
 
 /// Shared writes need the viewer's consent first (their first write asks).
@@ -637,6 +658,7 @@ async fn put_storage(
             "A stored value can be at most 5 MB",
         ));
     }
+    require_shared_audience(&state.db, &c, scope, DataAction::Write).await?;
     require_shared_consent(&state.db, &c, scope, gate).await?;
     let owner = scope.owner_column(&c.caller.id);
     let new_bytes = rules::entry_bytes(&key, value);
@@ -659,6 +681,7 @@ async fn put_storage(
         .bind(&c.row.id)
         .execute(&mut *tx)
         .await?;
+    require_shared_audience(&mut *tx, &c, scope, DataAction::Write).await?;
     // A reconnect is a conditional personal write. Never substitute the newly
     // signed-in viewer, or reuse a previous grant for shared data.
     if method == axum::http::Method::PATCH {
@@ -735,7 +758,14 @@ async fn delete_storage(
     let gate = app_gate(&state.db, &c, AppMethod::Storage).await?;
     check_key(&key)?;
     let scope = parse_scope(q.scope.as_deref())?;
+    require_shared_audience(&state.db, &c, scope, DataAction::Write).await?;
     require_shared_consent(&state.db, &c, scope, gate).await?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(&c.row.id)
+        .execute(&mut *tx)
+        .await?;
+    require_shared_audience(&mut *tx, &c, scope, DataAction::Write).await?;
     sqlx::query(
         "DELETE FROM artifact_storage WHERE artifact_id = $1 AND scope = $2 AND user_id = $3 AND key = $4",
     )
@@ -743,8 +773,9 @@ async fn delete_storage(
     .bind(scope.as_str())
     .bind(scope.owner_column(&c.caller.id))
     .bind(&key)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

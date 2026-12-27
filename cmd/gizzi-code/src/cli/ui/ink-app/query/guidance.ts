@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { Guidance } from '@/runtime/session/guidance'
 import { z } from 'zod/v4'
 import type { Tool, ToolUseContext } from '../Tool'
 import type { CanUseToolFn } from '../hooks/useCanUseTool'
@@ -13,9 +14,13 @@ import { toolEndpointFingerprint } from '../utils/toolEndpointFingerprint'
 import { guidanceTransport } from './guidanceTransport'
 import { BASH_TOOL_NAME } from '../tools/BashTool/toolName'
 
-export const LEAN_MAX_TURNS = 40
-export const LEAN_DEADLINE_MS = 10 * 60_000
-export const LEAN_PROMPT = 'You are Gizzi, a coding assistant. Complete the user task concisely. Use Bash for shell text and file work. Respect project instructions, permissions, sandbox and approvals. Discover other authorized capabilities through the scoped gizzi-cap frontend described by Bash. Do not bypass denied tools. Stop on cancellation or budget exhaustion. If context fills, ask the user to start /clear; do not rewrite history.'
+const DEFAULT_TIMEOUT_MS = 120_000
+const MAX_TIMEOUT_MS = 24 * 60 * 60_000
+/** Anthropic's own image block: Ink's context file holds messages in that format. */
+export const leanPrompt = (contextFile: string) => Guidance.leanPrompt({
+  contextFile, images: true,
+  imagePart: '{"type":"image","source":{"type":"base64","media_type":"image/png","data":"<base64>"}}',
+})
 const request = z.discriminatedUnion('op', [
   z.object({ op: z.literal('list') }).strict(),
   z.object({ op: z.literal('search'), query: z.string().max(500) }).strict(),
@@ -35,7 +40,7 @@ function withoutProtectedMetadata(value: unknown): unknown {
 /** A command-scoped Unix frontend in the existing Bash process. Child effects
  * always use Ink runTools; neither native sessions nor native dispatch are used.
  */
-export function leanTools(context: ToolUseContext, _scope: string, deadline: number, meter: () => string): Tool[] {
+export function leanTools(context: ToolUseContext, _scope: string, meter: () => string): Tool[] {
   const originalTools = context.options.tools
   const shell = originalTools.find(t => t.name === BASH_TOOL_NAME)
   if (!shell) throw new Error('Lean requires the existing authorized Bash executor')
@@ -71,7 +76,7 @@ export function leanTools(context: ToolUseContext, _scope: string, deadline: num
     shouldDefer: false,
     isConcurrencySafe: () => false,
     async prompt() {
-      return `Run a shell command with a bounded timeout. In this Bash process scripts and pipes can call gizzi-cap with a JSON argument or JSON on stdin: gizzi-cap '{"op":"list"}' | jq .; printf '%s' '{"op":"schema","name":"NAME"}' | gizzi-cap. Operations: list, search/query, schema/name, invoke/calls:[{name,input}], context/action:status. Invocation uses existing child approvals and hooks. Each Bash command owns its IPC scope; credentials expire when it returns. Remote, VM, Windows and sandbox adapters without exact Unix-socket isolation are unsupported. Compact/clear require user commands.`
+      return `${Guidance.bashDescription.replace(' For a job that should keep running, set run_in_background.', ' For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 & then read LOG later.')} In this Bash process scripts and pipes can call gizzi-cap with a JSON argument or JSON on stdin: gizzi-cap '{"op":"list"}' | jq .; printf '%s' '{"op":"schema","name":"NAME"}' | gizzi-cap. Operations: list, search/query, schema/name, invoke/calls:[{name,input}], context/action:status. Invocation uses existing child approvals and hooks. Each Bash command owns its IPC scope; credentials expire when it returns. Remote, VM, Windows and sandbox adapters without exact Unix-socket isolation are unsupported. To shrink the context, edit your context file.`
     },
     async call(input, current, canUseTool: CanUseToolFn, parent: AssistantMessage, onProgress) {
       // Never replace an unsupported remote/VM/sandbox placement with local execution.
@@ -83,8 +88,8 @@ export function leanTools(context: ToolUseContext, _scope: string, deadline: num
       if (shouldUseSandbox(input)) throw new Error('Guidance shell IPC unsupported: sandbox adapter lacks exact socket isolation')
       const lifetime = new AbortController()
       const controller = new AbortController()
-      const requested = typeof input.timeout === 'number' ? input.timeout : 120_000
-      const timeout = Math.max(1, Math.min(requested, 120_000, deadline - Date.now()))
+      const requested = typeof input.timeout === 'number' ? input.timeout : DEFAULT_TIMEOUT_MS
+      const timeout = Math.max(1, Math.min(requested, MAX_TIMEOUT_MS))
       const signal = AbortSignal.any([current.abortController.signal, lifetime.signal])
       const forwardAbort = () => controller.abort(signal.reason)
       signal.addEventListener('abort', forwardAbort, { once: true })
@@ -96,7 +101,6 @@ export function leanTools(context: ToolUseContext, _scope: string, deadline: num
       let stopped = false
       const assertLive = () => {
         if (signal.aborted) throw new Error('Bash capability scope cancelled')
-        if (Date.now() >= deadline) { lifetime.abort(new Error('Lean deadline exhausted')); throw new Error('Lean deadline exhausted') }
       }
       const approval: CanUseToolFn = (...args) => untilToolAbort(AbortSignal.any([signal, args[2].abortController.signal]), async () => {
         const result = await canUseTool(...args)

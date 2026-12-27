@@ -70,7 +70,9 @@ struct MessagesAgentView: View {
     private var sendCard: some View {
         SettingsCardBox {
             SettingsLabeledRow(title: "Send texts (asks you every time)",
-                               detail: "The agent can write a text to a chat it can read. Nothing is sent until you tap Send on the full review screen.") {
+                               detail: principal.hasPrefix("workflow:")
+                                   ? "This task can text the chats you picked, and numbers you type into it. Nothing goes out until you say yes to it on the full review screen."
+                                   : "The agent can write a text to a chat it can read. Nothing is sent until you tap Send on the full review screen.") {
                 Toggle("Send texts (asks you every time)", isOn: Binding(
                     get: { grant?.canSend == true && grant?.revoked != true },
                     set: { model.setCanSend($0, for: principal) }))

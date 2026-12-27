@@ -1,6 +1,5 @@
 package com.allternit.feature.bots
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
@@ -87,21 +86,20 @@ internal fun webAsset(path: String): String? = when {
     else -> null
 }
 
-/** Remote pictures: a sprite sheet's frame 0 (192×208, iOS SpriteAvatar still) or a whole image. Cached. */
+/** Remote pictures (sheets live in SheetCache). Cached. */
 internal object BotPictures {
     private val http by lazy { OkHttpClient() }
     private val cache = LruCache<String, ImageBitmap>(64)
 
-    suspend fun load(url: String, spriteFrame: Boolean): ImageBitmap? {
-        val key = (if (spriteFrame) "s:" else "i:") + url
+    suspend fun load(url: String): ImageBitmap? {
+        val key = url
         cache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
                 http.newCall(Request.Builder().url(url).build()).execute().use { r ->
                     if (!r.isSuccessful) return@use null
                     val bytes = r.body?.bytes() ?: return@use null
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
-                    if (spriteFrame) Bitmap.createBitmap(bmp, 0, 0, minOf(192, bmp.width), minOf(208, bmp.height)).asImageBitmap() else bmp.asImageBitmap()
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                 }
             }.getOrNull()?.also { cache.put(key, it) }
         }
@@ -141,9 +139,12 @@ internal sealed interface AvatarSource {
 /** True when the bot has a face of its own (the primary orb, a sprite, a picture or a mark), false when it would fall back to the generic Gizzi tile. */
 val BotRecord.hasOwnFace: Boolean get() = isPrimaryTemplateBot || AvatarSource.resolve(this) != AvatarSource.Gizzi
 
-/** A bot's face (iOS BotAvatarView): the primary bot is the Allternit orb; otherwise its sprite, picture, Gizzi or mark. */
+/**
+ * A bot's face (iOS BotAvatarView): the primary bot is the Allternit orb; otherwise its sprite, picture, Gizzi or mark.
+ * A pet sheet plays the row for [state]; null reads it from the bot's threads.
+ */
 @Composable
-fun BotAvatar(bot: BotRecord, size: Dp = 40.dp, live: Boolean = false, working: Boolean = false) {
+fun BotAvatar(bot: BotRecord, size: Dp = 40.dp, live: Boolean = false, working: Boolean = false, state: BotAvatarState? = null) {
     val c = AllternitTheme.colors
     Box(Modifier.size(size).semantics { contentDescription = "${bot.displayName} avatar" }, contentAlignment = Alignment.Center) {
         if (bot.isPrimaryTemplateBot) {
@@ -151,12 +152,11 @@ fun BotAvatar(bot: BotRecord, size: Dp = 40.dp, live: Boolean = false, working: 
             return@Box
         }
         when (val src = AvatarSource.resolve(bot)) {
-            is AvatarSource.Sprite, is AvatarSource.Picture -> {
-                val url = if (src is AvatarSource.Sprite) src.url else (src as AvatarSource.Picture).url
-                val bmp by produceState<ImageBitmap?>(null, url) { value = BotPictures.load(url, src is AvatarSource.Sprite) }
-                val b = bmp
-                if (b != null) Image(b, null, contentScale = if (src is AvatarSource.Sprite) ContentScale.Fit else ContentScale.Crop, modifier = Modifier.size(size).clip(if (src is AvatarSource.Picture) CircleShape else RoundedCornerShape(0.dp)))
-                else Box(Modifier.size(size).clip(CircleShape).background(hexColor(bot.accentHex, c.fillNeutral).copy(alpha = 0.25f)))
+            is AvatarSource.Sprite -> SheetFace(src.url, state ?: rememberBotAvatarState(bot, working), bot.id, size) { FacePlaceholder(bot, size) }
+            is AvatarSource.Picture -> {
+                val sheet = remember(src.url) { PetSheet.sheetUrl(src.url) }
+                if (sheet == null) Portrait(src.url, bot, size)
+                else SheetFace(sheet, state ?: rememberBotAvatarState(bot, working), bot.id, size) { Portrait(src.url, bot, size) }
             }
             AvatarSource.Gizzi -> Box(Modifier.size(size).clip(CircleShape).background(hexColor(bot.accentHex, c.accentPrimary).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
                 ThinkingOrb(modifier = Modifier.size(size * 0.6f), state = ThinkingOrbState.Breathing, size = if (size >= 48.dp) ThinkingOrbSize.Avatar else ThinkingOrbSize.Inline, paused = !live)
@@ -164,6 +164,19 @@ fun BotAvatar(bot: BotRecord, size: Dp = 40.dp, live: Boolean = false, working: 
             is AvatarSource.Legacy -> AgentMark(bot, size)
         }
     }
+}
+
+@Composable
+private fun Portrait(url: String, bot: BotRecord, size: Dp) {
+    val bmp by produceState<ImageBitmap?>(null, url) { value = BotPictures.load(url) }
+    val b = bmp
+    if (b != null) Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(CircleShape))
+    else FacePlaceholder(bot, size)
+}
+
+@Composable
+private fun FacePlaceholder(bot: BotRecord, size: Dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(hexColor(bot.accentHex, AllternitTheme.colors.fillNeutral).copy(alpha = 0.25f)))
 }
 
 /** The legacy agent mark: an emoji/character, else the identicon (iOS AgentAvatarView). */
@@ -182,7 +195,7 @@ internal fun AgentMark(bot: BotRecord, size: Dp) {
 @Composable
 fun BotStatusAvatar(bot: BotRecord, size: Dp = 40.dp, working: Boolean = false, waiting: Boolean = false) {
     Box {
-        BotAvatar(bot, size, working = working)
+        BotAvatar(bot, size, working = working, state = if (waiting) BotAvatarState.Waiting else null)
         if (working || waiting) Box(
             Modifier.align(Alignment.BottomEnd).size(size * 0.26f).clip(CircleShape)
                 .background(if (waiting) AllternitStatic.StatusWarning else AllternitStatic.StatusSuccess)

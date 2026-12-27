@@ -9,7 +9,13 @@
  *   `batchAsk` below; Approve N / For this task (only when offered) / Deny;
  * - `request_human` (`computer.human_requested`, and the masked box
  *   `computer.secret_requested`): Continue or Stop; the secret is typed into a
- *   masked field and goes straight to POST /computers/:id/secret;
+ *   masked field and goes straight to POST /computers/:id/secret. An ask with
+ *   an `ask_id` names the app ("Safari needs you", Click when done or Stop)
+ *   and its prompt is withdrawn when `computer.human_resumed` names that id.
+ *   gizzi offers no "Bring here" and no picture: POST
+ *   /computers/:id/human-window needs a person's proof, which gizzi's token
+ *   is not, so done still goes to POST /computers/:id/human-done (with
+ *   the `ask_id`, so it can only complete that ask);
  * - a held block (`computer.block_detected`): Continue / Re-run on my Mac /
  *   Stop through POST /computers/:id/block-resolve.
  *
@@ -24,6 +30,7 @@
  */
 import { Log } from "@/shared/util/log"
 import { Bus } from "@/shared/bus"
+import { TuiEvent } from "@/cli/ui/ink-app/event"
 import { PermissionNext } from "@/runtime/tools/guard/permission/next"
 import type { Tool } from "@/runtime/tools/builtins/tool"
 import type { ApprovalCard, ComputerEvent, ExecutorClient } from "./executor-client"
@@ -46,8 +53,7 @@ export function credentialWaitingMessage(approvalId: string, name?: string, doma
   const login = name && domain ? `${name} login on ${domain}` : "login"
   return [
     `Filling the ${login} needs a person's approval (approval id ${approvalId}) and this run has no one to ask.`,
-    "Nothing was filled. Approve or deny it from the Allternit app (the needs-you card for this run) or with POST /api/aci/handoff/" +
-      `${approvalId}/approve, then run again. gizzi never approves a credential on its own.`,
+    "Nothing was filled. Run it again while you can answer, and approve the login in the signed-in Allternit app. gizzi never approves a login on its own.",
   ].join(" ")
 }
 
@@ -99,6 +105,36 @@ export async function credentialAsk(
     if (err instanceof PermissionNext.RejectedError) await executor.deny?.(approvalId, ctx.abort).catch(() => false)
     throw err
   }
+}
+
+/** A little longer than the server keeps an unanswered login approval (5 minutes). */
+const LOGIN_WAIT_MS = 6 * 60_000
+
+/**
+ * The server lets only the signed-in person approve a login, and this runtime
+ * can't prove it is them. A yes given in the app has already approved it; a yes
+ * typed in a terminal has not, so say where to approve and wait for it.
+ * True once it is approved; false when it was denied, ran out, or can't be read.
+ */
+export async function loginApprovedInApp(
+  cred: { name: string; domain: string },
+  approvalId: string,
+  ctx: Pick<AskCtx, "abort"> & Partial<Pick<Tool.Context, "metadata">>,
+  executor: ExecutorClient,
+  pollMs = 2_000,
+): Promise<boolean> {
+  if (!executor.approvalStatus) return false
+  const until = Date.now() + LOGIN_WAIT_MS
+  let told = false
+  while (!ctx.abort.aborted && Date.now() < until) {
+    const status = await executor.approvalStatus(approvalId, ctx.abort).catch(() => undefined)
+    if (status === "approved") return true
+    if (status !== undefined && status !== "pending") return false
+    if (!told) ctx.metadata?.({ title: `Approve the ${cred.name} login on ${cred.domain} in the Allternit app to continue` })
+    told = true
+    await new Promise((r) => setTimeout(r, pollMs))
+  }
+  return false
 }
 
 /** The most item labels written into a grouped prompt's text; the rest are counted. */
@@ -230,7 +266,7 @@ export function watchNeedsYou(computerId: string, listener: Listener): () => voi
   w.linger = undefined
   w.inflight++
   // Events name the run, which is the session id only for its first run
-  // (index.ts starts `<session>:r<n>` after a stop, `<session>:rerun:<id>` after a block).
+  // (index.ts starts `<session>:g<n>` after a stop, `<session>:rerun:<id>` after a block).
   const key = listener.runId ?? listener.ctx.sessionID
   w.listeners.set(key, listener)
   const watch = w
@@ -260,7 +296,65 @@ async function pump(computerId: string, w: Watch, executor: ExecutorClient) {
   }
 }
 
+const API_KEY_NOTICE = "Gizzi is signed in with an API key, which can't answer for you. Run gizzi login, or answer in the Allternit app."
+const NOT_SENT_NOTICE = "Your answer didn't go through. Answer in the Allternit app."
+
+/** A short message in the terminal UI (and any client on the event bus). Never throws. */
+function notice(message: string) {
+  log.warn("needs-you answer not sent", { message })
+  try {
+    void Bus.publish(TuiEvent.ToastShow, { message, variant: "error", duration: 10_000 }).catch(() => {})
+  } catch {
+    // No instance (a bare test call): the log line is all there is.
+  }
+}
+
+/** Needs-you asks with a prompt open here, by the server's `ask_id`. */
+const openAsks = new Map<string, { requestID?: string; closed: boolean }>()
+
+function withdrawAsk(requestID: string) {
+  void PermissionNext.withdraw(requestID).catch(() => {})
+}
+
+/** Follow one ask's prompt so it can be taken back if the ask closes somewhere else. */
+function trackAsk(askId: string, sessionID: string) {
+  const open: { requestID?: string; closed: boolean } = { closed: false }
+  openAsks.set(askId, open)
+  let off: (() => void) | undefined
+  try {
+    off = Bus.subscribe(PermissionNext.Event.Asked, (e) => {
+      if (e.properties.sessionID !== sessionID || e.properties.metadata?.ask_id !== askId) return
+      open.requestID = e.properties.id
+      if (open.closed) withdrawAsk(open.requestID)
+    })
+  } catch {
+    // No instance (a bare test call): there is no prompt to take back.
+  }
+  return {
+    get closed() {
+      return open.closed
+    },
+    release() {
+      off?.()
+      if (openAsks.get(askId) === open) openAsks.delete(askId)
+    },
+  }
+}
+
+/** Answered on another surface, timed out or cancelled. */
+function closeAsk(askId: string) {
+  const open = openAsks.get(askId)
+  if (!open) return
+  open.closed = true
+  if (open.requestID) withdrawAsk(open.requestID)
+}
+
 async function route(computerId: string, w: Watch, ev: ComputerEvent) {
+  // Before the listener lookup: the call that asked may already have returned.
+  if (ev.type === "computer.human_resumed") {
+    if (typeof ev.data?.ask_id === "string") closeAsk(ev.data.ask_id)
+    return
+  }
   const runId = typeof ev.data?.run_id === "string" ? ev.data.run_id : undefined
   if (!runId) return
   const listener = w.listeners.get(runId)
@@ -309,27 +403,51 @@ function stopped(what: string) {
 
 async function onHuman(computerId: string, l: Listener, ev: ComputerEvent) {
   const reason = String(ev.data.reason ?? "").trim().slice(0, 300) || "it needs a hand"
-  // Safari setup on the Mac: show the driver's steps; Continue after the person has done them.
+  // Set by a server that names the ask and the app; without it the prompt is the older one.
+  const askId = typeof ev.data.ask_id === "string" && ev.data.ask_id ? ev.data.ask_id : undefined
+  const app = askId && typeof ev.data.app?.name === "string" ? ev.data.app.name.trim().slice(0, 80) : ""
+  const done = askId ? "Click when done" : "Continue"
+  // Safari setup on the Mac: show the driver's steps; the person answers after doing them.
   const steps: string[] = ev.data.kind === "safari_profile" && Array.isArray(ev.data.steps)
     ? ev.data.steps.map((x: unknown) => (typeof x === "string" ? x : String((x as any)?.text ?? (x as any)?.title ?? ""))).filter(Boolean)
     : []
   const summary =
-    `${l.botName} needs you: ${reason}` +
-    (steps.length ? `\n${steps.map((t, i) => `${i + 1}. ${t}`).join("\n")}\nDo these on your Mac, then choose Continue.` : "")
-  const answer = await askButtons(
-    l,
-    HUMAN_PERMISSION,
-    `human:${ev.data.run_id}`,
-    summary,
-    [
-      { reply: "once", label: "Continue" },
-      { reply: "reject", label: "Stop" },
-    ],
-    { kind: "human", reason, computer: computerId, live_view: true, ...(steps.length ? { human_kind: "safari_profile", steps } : {}) },
-  )
-  if (answer === "nobody") return
-  // Continue and Stop both release the waiting call; Stop then ends it.
-  await l.executor.humanDone?.(computerId, l.ctx.abort).catch(() => false)
+    `${app || l.botName} needs you: ${reason}` +
+    (steps.length ? `\n${steps.map((t, i) => `${i + 1}. ${t}`).join("\n")}\nDo these on your Mac, then choose ${done}.` : "") +
+    // A terminal cannot show the picture; say where it is.
+    (askId && ev.data.picture === true ? `\nTo see ${app || "it"} and type into it, open this run in the Allternit app (desktop, web or phone).` : "")
+  const open = askId ? trackAsk(askId, l.ctx.sessionID) : undefined
+  let answer: Awaited<ReturnType<typeof askButtons>>
+  try {
+    answer = await askButtons(
+      l,
+      HUMAN_PERMISSION,
+      `human:${ev.data.run_id}`,
+      summary,
+      [
+        { reply: "once", label: done },
+        { reply: "reject", label: "Stop" },
+      ],
+      {
+        kind: "human",
+        reason,
+        computer: computerId,
+        live_view: true,
+        ...(askId ? { ask_id: askId, ...(app ? { app } : {}) } : {}),
+        ...(steps.length ? { human_kind: "safari_profile", steps } : {}),
+      },
+    )
+  } finally {
+    open?.release()
+  }
+  // Closed elsewhere: there is nothing left to answer.
+  if (answer === "nobody" || open?.closed) return
+  // Done and Stop both release the waiting call; Stop then ends it.
+  // With `ask_id`, a 409 (already answered) changes nothing on the server and needs no notice.
+  const sent = await l.executor.humanDone?.(computerId, l.ctx.abort, askId).catch(() => "failed" as const)
+  // The prompt is gone but the agent may still be waiting: say so.
+  if (sent === "machine_caller") notice(API_KEY_NOTICE)
+  else if (sent === "failed" && !l.ctx.abort.aborted) notice(NOT_SENT_NOTICE)
   if (answer.reply === "reject") l.stop(stopped("The person stopped the run at a human hand-off."))
 }
 

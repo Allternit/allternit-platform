@@ -182,7 +182,7 @@ Returns the stored decision. `GET /v1/decisions/{id}` returns it too. The store 
 A **head** is a tiny, fast decider registered for a decision kind. It earns its place on live traffic:
 
 1. **Shadow.** Every decision of the kind runs each registered head after the answer is stored, off the latency path. The head's choice is kept next to the served choice and, once you report it, the outcome.
-2. **Promotion.** When a head's accuracy against outcomes reaches the kind's bar over a minimum number of labelled answers, and its confidence is not higher than its accuracy, it goes **live**: it is tried first in the chain (the `head` slot). If it has no answer, or answers under the threshold, the decision escalates as usual. When a [replay set](#replay-evidence) exists for the kind, the head must also pass it.
+2. **Promotion.** When a head's accuracy against outcomes reaches the kind's bar over a minimum number of labelled answers, its confidence is not higher than its accuracy, and the 95% upper bound on its error rate is low enough, it goes **live**: it is tried first in the chain (the `head` slot). If it has no answer, or answers under the threshold, the decision escalates as usual. A head that answers decisions it has never seen must also beat always giving the most common answer, over at least `min_samples` distinct decisions. When a [replay set](#replay-evidence) exists for the kind, the head must also pass it.
 3. **Demotion.** When a live head's accuracy drops under a lower bar, it goes back to shadow. Metrics count only answers since the last change of state, so every state has to be earned again.
 
 Every change of state, automatic or by hand, is audited with the metrics that caused it. Outcomes count as follows: `success` confirms `label` (or the served choice); `failure` with a different `label` names the right option, otherwise it rules out the served choice; `error` and `skipped` do not count.
@@ -191,6 +191,7 @@ Every change of state, automatic or by hand, is audited with the metrics that ca
 |---|---|---|
 | `min_samples` | 200 | Labelled answers needed before promotion. |
 | `promote_at` | 0.97 | Accuracy needed to go live. |
+| `max_error_upper` | 0.05 | One-sided 95% upper bound on the error rate needed to go live. With 200 labelled answers this allows at most 4 wrong. |
 | `demote_at` | 0.93 | Live accuracy under this demotes. |
 | `min_demote_samples` | 50 | Labelled live answers needed before demotion is judged. |
 | `window` | 1000 | Most recent answers the metrics look at. |

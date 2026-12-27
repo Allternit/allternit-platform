@@ -28,6 +28,8 @@ import { Instance } from "@/runtime/context/project/instance"
 import * as BotTurn from "@/runtime/bots/bot-turn"
 import { BlockedTools } from "@/runtime/tools/guard/blocked-tools"
 import { planInstructions } from "@/runtime/drivers/cli-session-flags"
+import { stepLimits } from "@/runtime/drivers/step-limits"
+import { sessionRules } from "@/runtime/session/session-rules"
 import { cliDelegationNote } from "@/runtime/agents/builtin-catalog"
 import { configSubagents } from "@/runtime/agents/brain-export"
 
@@ -227,6 +229,11 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
 
     const { runtime, driver } = await RuntimeDriverFactory.resolveCli(this.providerID)
     const sessionID = resolveTaskSessionID(options?.headers)
+    // A step of a task: only a program on this computer that keeps to the step's rules may run it.
+    const limits = sessionID ? stepLimits(await sessionRules(sessionID)) : undefined
+    if (limits && (this.providerID !== "claude-cli" || runtime.transport !== "local")) {
+      throw new Error("This brain can't be limited to what a step of a task may use. Pick another brain for it.")
+    }
     const profile = sessionID ? await selection(sessionID, this.providerID) : undefined
     const vendorKey = profile ? this.providerID + "-" + profile.generation : this.providerID
     const vendorSessionId = sessionID ? await VendorSession.get(sessionID, vendorKey) : undefined
@@ -251,7 +258,7 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
     const toolsOff = options?.headers?.["x-gizzi-tools-off"] === "1"
     // gizzi's delegation rule and subagents, for the CLI's own delegation tool.
     // Bots keep their own tool policy; a tools-off completion delegates nothing.
-    const delegates = !bot && !toolsOff && Boolean(sessionID)
+    const delegates = !bot && !toolsOff && !limits && Boolean(sessionID)
     const subagentsOff = options?.headers?.["x-gizzi-subagents-off"] === "1"
     const subagents = delegates
       ? { off: subagentsOff, extra: subagentsOff ? [] : await configSubagents().catch(() => []) }
@@ -287,7 +294,8 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
       // gizzi's session tools (pane document, pane browser, media) over MCP.
       mcp: sessionID && !toolsOff ? bridgeConfig(sessionID) : undefined,
       toolsOff,
-      subagents,
+      subagents: limits ? { off: true } : subagents,
+      ...(limits ? { stepLimits: limits } : {}),
       cliAccountId: profile ? "default" : cliAccountId,
       ...(profile ? { env: subscriptionEnv(this.providerID, profile.name) } : {}),
       effort,

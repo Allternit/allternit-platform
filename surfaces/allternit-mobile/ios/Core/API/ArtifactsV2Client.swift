@@ -218,6 +218,47 @@ struct ArtifactV2Version: Decodable, Hashable, Sendable {
     }
 }
 
+/// A row of `GET /api/v2/artifacts/:id/versions` (no body).
+struct ArtifactV2VersionInfo: Decodable, Identifiable, Hashable, Sendable {
+    let version: Int
+    let authorId: String?
+    let createdAt: String?
+    /// The bot that saved it (`meta.author_bot.name`), and what the save said.
+    let botName: String?
+    let note: String?
+
+    var id: Int { version }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, meta
+        case authorId = "author_id"
+        case createdAt = "created_at"
+    }
+
+    init(version: Int, authorId: String?, createdAt: String?, botName: String? = nil, note: String? = nil) {
+        self.version = version
+        self.authorId = authorId
+        self.createdAt = createdAt
+        self.botName = botName
+        self.note = note
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        authorId = try c.decodeIfPresent(String.self, forKey: .authorId)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        let meta = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .meta)) ?? nil
+        func text(_ value: JSONValue?) -> String? {
+            guard case .string(let raw)? = value else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if case .object(let bot)? = meta?["author_bot"] { botName = text(bot["name"]) } else { botName = nil }
+        note = text(meta?["note"])
+    }
+}
+
 /// The full artifact (`artifact_json`): the summary plus the version the
 /// caller sees (viewers see `shared_version`, editors the latest).
 struct ArtifactV2: Decodable, Identifiable, Sendable {
@@ -254,6 +295,14 @@ struct ArtifactV2: Decodable, Identifiable, Sendable {
     var knownKind: ArtifactV2Kind? { ArtifactV2Kind(rawValue: kind) }
     var canEdit: Bool { myAccess == "owner" || myAccess == "edit" }
     var isMine: Bool { myAccess == "owner" }
+
+    /// The same record showing an older version, to look at only.
+    func showing(_ old: ArtifactV2Version) -> ArtifactV2 {
+        ArtifactV2(id: id, kind: kind, title: title, icon: icon, owner: owner, updatedAt: updatedAt,
+                   currentVersion: currentVersion, visibility: visibility, myAccess: "view", origin: origin,
+                   runtimeVersion: runtimeVersion, thumbnailURL: thumbnailURL, templateId: templateId,
+                   capabilities: capabilities, sharedVersion: sharedVersion, createdAt: createdAt, version: old)
+    }
 }
 
 /// `GET /api/v2/artifacts` page.
@@ -515,8 +564,23 @@ final class ArtifactsV2Client: @unchecked Sendable {
         try await send(path: "api/v1/artifacts/counts", query: [URLQueryItem(name: "scope", value: scope)])
     }
 
+    func imageRevision(id: String, version: Int) async throws -> ArtifactV2Version {
+        try await send(path: "api/v2/artifacts/\(Self.escape(id))/versions/\(version)")
+    }
+
     func get(id: String) async throws -> ArtifactV2 {
         try await send(path: "api/v2/artifacts/\(Self.escape(id))")
+    }
+
+    /// Every version, latest first (owner and editors; others get the shared one).
+    func versions(id: String) async throws -> [ArtifactV2VersionInfo] {
+        struct Page: Decodable { let items: [ArtifactV2VersionInfo] }
+        let page: Page = try await send(path: "api/v2/artifacts/\(Self.escape(id))/versions")
+        return page.items
+    }
+
+    func version(id: String, number: Int) async throws -> ArtifactV2Version {
+        try await send(path: "api/v2/artifacts/\(Self.escape(id))/versions/\(number)")
     }
 
     func create(_ input: ArtifactV2CreateInput) async throws -> ArtifactV2 {
@@ -717,6 +781,79 @@ extension APIError {
     var httpStatus: Int? {
         if case .httpError(let status, _) = self { return status }
         return nil
+    }
+}
+
+
+// MARK: - Who can reach this (data access)
+
+/// `GET /api/v2/artifacts/:id/data-access`, owner only: what data an app keeps
+/// and who can reach it. Counts and field names, never a stored value.
+struct AppDataAccess: Decodable, Equatable, Sendable {
+    struct Resource: Decodable, Identifiable, Equatable, Sendable {
+        /// shared_data | personal_data | form_answers | site
+        let id: String
+        let enabled: Bool
+        let editable: Bool
+        /// invited | owner | self | workspace | anyone | nobody
+        let read: String
+        let write: String
+        let entries: Int?
+        let people: Int?
+        let fields: [String]
+        let fieldsTruncated: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case id, enabled, editable, read, write, entries, people, fields
+            case fieldsTruncated = "fields_truncated"
+        }
+    }
+
+    /// private | people | org | link
+    let visibility: String
+    let resources: [Resource]
+}
+
+/// Why a data-access call failed. The screen needs the server's error code, to
+/// tell a missing route (older server) from its own NOT_FOUND.
+struct AppDataAccessFailure: Error {
+    var status: Int?
+    var code: String?
+    var offline = false
+}
+
+extension ArtifactsV2Client {
+    func dataAccess(id: String) async throws -> AppDataAccess {
+        try await dataAccessCall(path: "api/v2/artifacts/\(Self.escape(id))/data-access")
+    }
+
+    /// Changes one rule of the shared data: `action` is read or write,
+    /// `audience` invited or owner. The owner's own sign-in only.
+    func setSharedDataRule(id: String, action: String, audience: String) async throws -> AppDataAccess {
+        let body = try JSONEncoder().encode(["action": action, "audience": audience])
+        return try await dataAccessCall(path: "api/v2/artifacts/\(Self.escape(id))/data-access/shared_data", method: "PUT", body: body)
+    }
+
+    private func dataAccessCall(path: String, method: String = "GET", body: Data? = nil) async throws -> AppDataAccess {
+        let request: URLRequest
+        do {
+            request = try await self.request(path: path, method: method, body: body)
+        } catch let error as APIError {
+            throw AppDataAccessFailure(status: error.httpStatus)
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw AppDataAccessFailure(offline: true)
+        }
+        try await NativeDeleteContext.checkBinding()
+        guard let http = response as? HTTPURLResponse else { throw AppDataAccessFailure() }
+        guard (200...299).contains(http.statusCode) else {
+            throw AppDataAccessFailure(status: http.statusCode, code: APIErrorBody.parse(data).code)
+        }
+        return try JSONDecoder().decode(AppDataAccess.self, from: data)
     }
 }
 

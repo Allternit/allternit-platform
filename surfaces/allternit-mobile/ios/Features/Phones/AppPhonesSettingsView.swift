@@ -91,7 +91,7 @@ struct AppPhonesSettingsView: View {
                     ProgressView()
                     Text("Loading your Desktops…")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             } else if let loadError {
                 Text(loadError)
@@ -114,12 +114,12 @@ struct AppPhonesSettingsView: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(runtime.isOnline ? runtime.typeLabel : "\(runtime.typeLabel) · offline")
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .contentShape(Rectangle())
                     }
@@ -150,13 +150,13 @@ struct AppPhonesSettingsView: View {
                         .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
                     Text("Check that your Desktop shows the same code, then approve there.")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .multilineTextAlignment(.center)
                 } else {
                     ProgressView()
                     Text(phone.pairStep == .registering ? "Connecting to your Desktop…" : "Waiting for your Desktop…")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 Button("Cancel") { phone.cancelPairing() }
                     .font(.subheadline)
@@ -181,11 +181,11 @@ struct AppPhonesSettingsView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Spacer()
                 Circle()
-                    .fill(phone.isControlConnected ? Theme.statusSuccess : Color("TextSecondary").opacity(0.5))
+                    .fill(phone.isControlConnected ? Theme.statusSuccess : Color.lookSecondary.opacity(0.5))
                     .frame(width: 8, height: 8)
                 Text(phone.isControlConnected ? "Connected" : "Connecting…")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         } header: {
             Text("This iPhone")
@@ -210,7 +210,7 @@ struct AppPhonesSettingsView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(AppMapCopy.stateLine(map, money: money))
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .accessibilityElement(children: .combine)
@@ -241,7 +241,7 @@ struct AppPhonesSettingsView: View {
                         ProgressView()
                         Text("Looking for Allternit Link boards…")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 } header: {
                     Text("Allternit Link")
@@ -278,7 +278,7 @@ struct AppPhonesSettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(board.online ? Theme.statusSuccess : Color("TextSecondary").opacity(0.5))
+                    .fill(board.online ? Theme.statusSuccess : Color.lookSecondary.opacity(0.5))
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Text(board.name)
@@ -287,12 +287,12 @@ struct AppPhonesSettingsView: View {
                 Spacer()
                 Text(board.status.label)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.trailing)
             }
             Text(boardDetail(board, isThisPhone: isThisPhone))
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if isThisPhone { assistiveSteps }
             if board.armed {
                 let busy = stopping.contains(board.boardId)
@@ -340,7 +340,7 @@ struct AppPhonesSettingsView: View {
             Text("3. Press the button on the board.")
         }
         .font(.caption)
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -411,7 +411,7 @@ struct AppPhonesSettingsView: View {
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
         }
     }

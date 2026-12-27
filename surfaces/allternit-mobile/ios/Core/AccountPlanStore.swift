@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import WidgetKit
 
 /// `GET /api/v1/hosted-runtimes/entitlement` (cloud-api hosted_runtimes.rs,
 /// camelCase on the wire): the plan name and the cloud computer hours.
@@ -140,6 +141,9 @@ struct BillingSubscription: Decodable, Equatable, Sendable {
     var manageUrl: String? = nil
     /// The account has two open plans (e.g. web and App Store): "Cancel one".
     var conflict: Bool = false
+    /// A cancel is pending: the plan ends at `renewsAt` instead of renewing.
+    /// The server knows this for plans billed on the web only.
+    var cancelAtPeriodEnd: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case planId = "plan_id"
@@ -150,10 +154,12 @@ struct BillingSubscription: Decodable, Equatable, Sendable {
         case billingProvider = "billing_provider"
         case manageUrl = "manage_url"
         case conflict
+        case cancelAtPeriodEnd = "cancel_at_period_end"
     }
 
     init(planId: String, label: String, planTier: String, status: String, renewsAt: String? = nil,
-         billingProvider: String? = nil, manageUrl: String? = nil, conflict: Bool = false) {
+         billingProvider: String? = nil, manageUrl: String? = nil, conflict: Bool = false,
+         cancelAtPeriodEnd: Bool = false) {
         self.planId = planId
         self.label = label
         self.planTier = planTier
@@ -162,6 +168,7 @@ struct BillingSubscription: Decodable, Equatable, Sendable {
         self.billingProvider = billingProvider
         self.manageUrl = manageUrl
         self.conflict = conflict
+        self.cancelAtPeriodEnd = cancelAtPeriodEnd
     }
 
     init(from decoder: Decoder) throws {
@@ -174,6 +181,7 @@ struct BillingSubscription: Decodable, Equatable, Sendable {
         billingProvider = try c.decodeIfPresent(String.self, forKey: .billingProvider)
         manageUrl = try c.decodeIfPresent(String.self, forKey: .manageUrl)
         conflict = try c.decodeIfPresent(Bool.self, forKey: .conflict) ?? false
+        cancelAtPeriodEnd = try c.decodeIfPresent(Bool.self, forKey: .cancelAtPeriodEnd) ?? false
     }
 
     /// A paid plan that still bills (or is trying to).
@@ -281,12 +289,14 @@ final class AccountPlanStore: ObservableObject {
         guard loadTask == nil else { return }
         if !force, entitlement != nil || credits != nil || subscription != nil { return }
         isLoading = true
+        RenewalsWidgetWriter.noteRead()
         loadTask = Task { [weak self] in
             async let e: HostedEntitlement? = Self.fetch("hosted-runtimes/entitlement")
             async let c: BillingCredits? = Self.fetch("billing/credits")
             async let s: BillingSubscription? = Self.fetch("billing/subscription")
             let (entitlement, credits, subscription) = await (e, c, s)
-            guard let self else { return }
+            // `reset()` cancelled this load: the answer belongs to the account that left.
+            guard let self, !Task.isCancelled else { return }
             self.entitlement = entitlement
             self.credits = credits
             self.subscription = subscription
@@ -296,6 +306,8 @@ final class AccountPlanStore: ObservableObject {
             self.isLoading = false
             self.loadTask = nil
             CloudCreditsGate.entitlementChanged(credits?.cloudModels)
+            // A failed read keeps the widget's last real date.
+            if let subscription { RenewalsWidgetWriter.write(subscription) }
         }
     }
 
@@ -313,5 +325,75 @@ final class AccountPlanStore: ObservableObject {
         subscription = nil
         lastError = nil
         isLoading = false
+        RenewalsWidgetWriter.clear()
+    }
+}
+
+/// App side of the Renewals widget: the account's plan, in the App Group.
+@MainActor
+enum RenewalsWidgetWriter {
+    /// When the plan was last asked for, by this widget or by Settings.
+    private static var lastRead: Date?
+    /// Goes up when an account leaves, so an answer on its way is thrown away.
+    private static var generation = 0
+
+    /// Reads the plan when the app comes to the front, only while the widget is on the Home Screen.
+    /// The server asks Stripe on every read: at most one per 5 minutes, or 30 seconds while there is no plan yet.
+    static func refresh() async {
+        if SampleWorkspace.isEnabled { return }
+        let gap: TimeInterval = AppGroupStore.renewals == nil ? 30 : 5 * 60
+        if let lastRead, Date().timeIntervalSince(lastRead) < gap { return }
+        let started = generation
+        guard await isPlaced(), started == generation else { return }
+        noteRead()
+        // A failed read keeps the last real plan; it never turns into Free.
+        guard let plan: BillingSubscription = try? await APIClient.shared.get(path: "billing/subscription"),
+              started == generation else { return }
+        write(plan)
+    }
+
+    static func noteRead() { lastRead = Date() }
+
+    static func write(_ plan: BillingSubscription) {
+        if SampleWorkspace.isEnabled { return }
+        store(RenewalsSnapshot(items: [item(plan)]))
+    }
+
+    /// Sign-out and account switch: the plan and its date leave the Home Screen.
+    static func clear() {
+        generation += 1
+        lastRead = nil
+        store(nil)
+    }
+
+    private static func store(_ snapshot: RenewalsSnapshot?) {
+        guard AppGroupStore.renewals != snapshot else { return }
+        AppGroupStore.renewals = snapshot
+        WidgetCenter.shared.reloadTimelines(ofKind: RenewalsSnapshot.widgetKind)
+    }
+
+    private static func isPlaced() async -> Bool {
+        await withCheckedContinuation { done in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                done.resume(returning: (try? result.get())?.contains { $0.kind == RenewalsSnapshot.widgetKind } ?? false)
+            }
+        }
+    }
+
+    static func item(_ plan: BillingSubscription) -> RenewalsSnapshot.Item {
+        guard plan.isPaid else {
+            return .init(id: "allternit", name: "Free", on: nil, state: .free, source: "allternit")
+        }
+        let state: RenewalsSnapshot.State = switch plan.status {
+        case "unpaid": .unpaid
+        case "past_due": .pastDue
+        case _ where plan.cancelAtPeriodEnd: .ends
+        case "trialing": .trial
+        // App Store and Google Play plans always arrive as "not cancelled": the server knows a
+        // pending cancel only for Stripe, so only a Stripe plan may say it renews.
+        default: plan.billingProvider == "stripe" ? .renews : .paid
+        }
+        return .init(id: "allternit", name: plan.label, on: plan.renewsAt.flatMap(ArtifactV2Dates.parse),
+                     state: state, source: plan.billingProvider ?? "allternit")
     }
 }

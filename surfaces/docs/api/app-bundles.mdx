@@ -134,3 +134,13 @@ Debian packaging machine, `--sign` creates a package, detached signature
 and SHA-256 file. Verify the signature against the approved key before
 installation. The launcher opens the account workspace via xdg-open and uses
 the user's browser session. It does not bundle the app or account credentials.
+
+
+## Private link recovery
+
+Treat a missing private link as ambiguous. Avoid revealing whether another account owns the app. Retry under the current authenticated session after a switch. A remembered account ID is only a sign-in hint. It grants no app permissions and must never replace a verified identity.
+
+
+## Host controls
+
+The shared host owns a single header above the app frame. It keeps attribution, reporting and workspace controls outside the sandbox. Keep your own navigation inside the frame and size content to the available viewport. Avoid reserving extra space for host controls. Narrow layouts use a pane selector.

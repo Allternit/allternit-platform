@@ -69,6 +69,8 @@ pub mod connections;
 pub mod plan_threads;
 /// Account projects and bots made with no computer (migration 149).
 pub mod account_projects;
+/// Automation tasks on the account and queued decisions (CONTRACT-automation-tasks.md 10.2).
+pub mod account_automations;
 pub mod spaces;
 pub mod jobs;
 pub mod live_activity;
@@ -91,6 +93,8 @@ pub mod account_compute;
 pub mod account_cloud_target;
 /// Account preferences that follow the person: GET/PUT /api/v1/account/pad-templates.
 pub mod account_prefs;
+/// The person's Look: GET/PUT /api/v1/account/look and its wallpaper photos.
+pub mod account_look;
 /// The person's status (online, autopilot, dnd, away): GET/PUT /api/v1/me/status; holds pushes.
 pub mod me_status;
 pub mod web_search;
@@ -188,6 +192,8 @@ pub mod schedules;
 pub mod slack_app;
 pub mod tasks;
 pub mod team;
+/// Agent rooms (contracts/agent-rooms): rooms, people, agents and posts.
+pub mod agent_rooms;
 #[cfg(test)]
 pub mod test_support;
 pub mod files;
