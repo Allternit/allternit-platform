@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// The 3D floor in Office, off while it is rebuilt as a 3D view of the company
-/// (web `office.floor`). Turn it on for one phone with the launch argument
-/// `-allternit.flag.office.floor YES`.
+/// The Pages / 3D switch in Office (web `office.floor`). Turn it off for one
+/// phone with the launch argument `-allternit.flag.office.floor NO`.
 enum OfficeFloorFlag {
     static let key = "allternit.flag.office.floor"
-    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+    static var isOn: Bool { UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key) }
 }
 
 /// The company's pages on the Bots stack, opened from Office. Rooms, Computers and bot chats are the app's own screens.
@@ -36,7 +35,7 @@ enum CompanyPage: Hashable {
     #endif
 }
 
-/// Office without the 3D floor: the company home, or a way to sign in.
+/// Office: the company home, or a way to sign in.
 struct CompanyOfficeView: View {
     @ObservedObject private var auth = AuthManager.shared
 
@@ -64,6 +63,7 @@ struct CompanyPageView: View {
     var body: some View {
         content
             .navigationBarTitleDisplayMode(.inline)
+            .officeSwitch(OfficePlace(page))
             .background(Color("BgPrimary").ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { CompanyNotices() }
             .task(id: auth.currentUserId) { await store.open() }
@@ -359,8 +359,7 @@ struct CompanyHomeView: View {
 
     var body: some View {
         List {
-            // With the floor on, it shows these itself.
-            if !OfficeFloorFlag.isOn { CompanyHomeNews(top: top) }
+            CompanyHomeNews(top: top)
             if !store.isMade, store.building.isEmpty {
                 CompanyEmpty(art: .gizzi, title: "Your office is empty", message: "Say what your business does. It builds your teams, their bots and a company brain.")
             } else if !store.building.isEmpty {
@@ -391,7 +390,7 @@ struct CompanyHomeView: View {
         .companyList(store.name)
         .modifier(CompanyHomeSheets(top: top))
         .task { await CompanyTodayView.refresh() }
-        .task { if !OfficeFloorFlag.isOn { await top.load() } }
+        .task { await top.load() }
         .onDisappear { top.left() }
     }
 
@@ -587,7 +586,7 @@ private struct CompanyHomeSheets: ViewModifier {
                     .presentationDragIndicator(.visible)
             }
             .toolbar {
-                if TeamMapFlag.isOn, !OfficeFloorFlag.isOn {
+                if TeamMapFlag.isOn {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { top.isTeamMapPresented = true } label: { Image(systemName: "person.3") }.accessibilityLabel("Team map")
                     }
