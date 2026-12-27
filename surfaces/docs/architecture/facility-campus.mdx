@@ -91,6 +91,8 @@ Rules that every sender keeps:
 
 The web, iPhone and Android senders are three copies of one rule set. `company-feed.cases.json` holds the shared message cases. `office-scrub.cases.json` holds texts with the web scrubber's answers, and both apps are tested against it. Change the web scrubber and you must make that file again.
 
+The older `allternit:workspace` message follows the same rule in Office. It lists the bots as characters (name, color, picture and, on the web, status), with no task, question, screen or hand-off. Project and computer names pass the scrubber too.
+
 | Sender | Scrubber | Feed and messages |
 |---|---|---|
 | Web, Desktop, PWA | `company/private-text.ts` | `company/feed.ts`, `lib/office/company-message.ts` |

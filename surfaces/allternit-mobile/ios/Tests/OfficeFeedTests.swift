@@ -31,9 +31,6 @@ final class OfficeFeedTests: XCTestCase {
             let text = line["text"]?.text ?? ""
             XCTAssertEqual(scrub.strictly(text, line["max"]?.int ?? 0), line["out"]?.text, text)
         }
-        // The web leaves these in; an amount or an address is private however it is written.
-        XCTAssertEqual(scrub("The oven plan is 14.50 now", 80), "The oven plan is [left out] now")
-        XCTAssertEqual(scrub("Write to josé@harbor.test", 80), "Write to [left out]")
     }
 
     func testNothingPrivateLeavesInAnyField() throws {

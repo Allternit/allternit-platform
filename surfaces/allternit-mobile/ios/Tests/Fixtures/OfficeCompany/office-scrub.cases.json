@@ -101,6 +101,12 @@
     "n": "Oven plan",
     "d": 3,
     "a": 14.5
+   },
+   {
+    "id": "r3",
+    "n": "Rent",
+    "d": 3,
+    "a": 1200
    }
   ]
  },
@@ -320,6 +326,36 @@
    "text": "Fix 🐛 in the 日本語 page",
    "max": 90,
    "out": "Fix 🐛 in the 日本語 page"
+  },
+  {
+   "text": "The oven plan is 14.50 now",
+   "max": 80,
+   "out": "The oven plan is [left out] now"
+  },
+  {
+   "text": "Rent of 1,200 or 1200.00",
+   "max": 80,
+   "out": "Rent of [left out] or [left out]"
+  },
+  {
+   "text": "Rent for 11,200 people",
+   "max": 80,
+   "out": "Rent for 11,200 people"
+  },
+  {
+   "text": "Write to josé@harbor.test",
+   "max": 80,
+   "out": "Write to [left out]"
+  },
+  {
+   "text": "Write to élodie@harbor.test now",
+   "max": 80,
+   "out": "Write to [left out] now"
+  },
+  {
+   "text": "Write to josé@harbor.test",
+   "max": 80,
+   "out": "Write to [left out]"
   }
  ],
  "strict": [

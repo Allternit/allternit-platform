@@ -114,7 +114,7 @@ and outside, or choose a room to travel there. Characters appear once their
 clothes and hair have loaded.
 
 Choose **Workspace** to go to the Bots Floor upstairs. A list of your bots opens
-beside it while the world keeps moving. The floor receives your real roster, appearances, desk content, statuses and questions. Choose a bot in
+beside it while the world keeps moving. The floor receives your bots' names, looks and statuses. What they are working on or asking reaches 3D only as the filtered company, never as raw text. Choose a bot in
 the room or the Workspace panel to open its real conversation. **Back to roaming**
 closes the conversation without resetting your avatar or the world. Movement is
 paused while you type in a conversation or use the character chooser.
@@ -187,8 +187,9 @@ origin and window source. The compact System Workspace keeps
 and never accept the private visitor initialization.
 
 The iPhone and Android apps keep the saved visitor per account on the device and
-send it when the frame is ready. They send a slim roster (name, colour and picture)
-on `allternit:workspace`, without tasks or questions.
+send it when the frame is ready. Web, Desktop and the PWA do the same. Every Office sender puts a slim roster on `allternit:workspace`:
+name, color and picture, plus the status on the web. It never holds tasks, questions, screens or hand-offs,
+and names pass the scrubber. The compact System Workspace still sends its full roster.
 
 See [Facility and Workspace architecture](/architecture/facility-workspace) for
 source paths and the integration acceptance tests.

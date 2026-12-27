@@ -35,9 +35,6 @@ class CompanyFeedTest {
         assertTrue(lines("texts").size > 40 && lines("strict").size > 10)
         for (l in lines("texts")) assertEquals(l.str("text"), l.str("out"), scrub(l.str("text"), l.num("max")!!.toInt()))
         for (l in lines("strict")) assertEquals(l.str("text"), l.str("out"), scrub.strictly(l.str("text"), l.num("max")!!.toInt()))
-        // The web leaves these in; an amount or an address is private however it is written.
-        assertEquals("The oven plan is [left out] now", scrub("The oven plan is 14.50 now", 80))
-        assertEquals("Write to [left out]", scrub("Write to josé@harbor.test", 80))
     }
 
     @Test fun `nothing private leaves in any field`() {

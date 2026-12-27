@@ -105,7 +105,7 @@ internal class CompanyScrubber(company: JsonObject, mail: List<String>) {
         val PICTURE = webRegex("""data:[\w/+.-]+[;,]\S+""")
         val LINK = webRegex("""\bhttps?://\S+""")
         // Every letter counts here, so an address that starts with an accented one goes whole.
-        val ADDRESS = webRegex("""[\p{L}\p{N}_.+-]+@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+""")
+        val ADDRESS = webRegex("""[\p{L}\p{M}\p{N}_.+-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+""")
         val MONEY = webRegex("""(?:[$€£]|\b(?:usd|eur|gbp)\s?)\s?\d[\d,.]*\d?|\b\d[\d,.]*\s?(?:usd|eur|gbp|dollars|euros|pounds)\b""")
         /** Any amount of money, with its thousands or millions. */
         val ANY_AMOUNT = webRegex("""(?:[$€£¥₹]|\b(?:usd|eur|gbp)\s?)\s?\d(?:[\d,.]*\d)?(?:\s?(?:k|m|bn|thousand|million|billion)\b)?|\b\d(?:[\d,.]*\d)?\s?(?:(?:k|m|bn|thousand|million|billion)\s)?(?:usd|eur|gbp|dollars?|euros?|pounds?)\b""")
