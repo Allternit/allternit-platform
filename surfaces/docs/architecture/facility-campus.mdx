@@ -77,9 +77,9 @@ With `look=next`, Office sends the company itself, so the building follows it. T
 | `archive` | `brains`, `docs`, and the `open-thing` and `open-doc` actions |
 | `screen` | the `watch-screen` and `company-screen` messages |
 | `chats` | `channels`, and the `say` and `said` messages |
-| `setup` | the set-up messages. No sender answers it yet. |
+| `setup` | the `company-setup`, `setup-set`, `setup-ask-create` and `setup-retry` messages |
 
-The app also says what it can do, in `appCaps` on `company`: `say` to a 3D page with `chats`, and `watch-screen` to one with `screen`. 3D offers a message box or a screen only when its name is there, and a request without its cap is ignored.
+The app also says what it can do, in `appCaps` on `company`: `say` to a 3D page with `chats`, `watch-screen` to one with `screen`, and `setup` to one with `setup`. 3D offers a message box, a screen or Set up only when its name is there, and a request without its cap is ignored.
 
 | Message | Direction | What it does |
 |---|---|---|
@@ -92,6 +92,10 @@ The app also says what it can do, in `appCaps` on `company`: `say` to a 3D page 
 | `company-screen` | app to 3D | `{ botId, image }`, a data URL under 2 MB about every 3 seconds. `null` when there is no live picture. |
 | `say` | 3D to app | `{ n, roomId, text }`: words for a group chat, 1 to 4,000 characters. |
 | `said` | app to 3D | The answer to every `say`: `{ n, ok, reason }`. `reason` is `room`, `rights`, `long`, `empty`, `busy` or `offline`. |
+| `company-setup` | app to 3D | Set up's draft: `{ n, step, far, draft, options, build }`, or `{ n, step: null }` when none is open. Sent after `company` and before `company-go`. |
+| `setup-set` | 3D to app | `{ key, value }`: one choice. `value` is an id from the last `options`, a list of them for `types` and `teams`. |
+| `setup-ask-create` | 3D to app | Shows the app's own Create question. It never creates. |
+| `setup-retry` | 3D to app | `{ id }`: makes one failed part of `build` again. |
 
 Rules that every sender keeps:
 
@@ -100,6 +104,11 @@ Rules that every sender keeps:
 - **Reading rights.** A thing in the company brain goes out only when its readers include everyone or a team the viewer's seat reads. The rest is a number, `hidden`. An id that two brains share goes out as `brain/id`; the app looks it up again and never takes it apart. Link labels, facts and document text never go out.
 - **Words go out once.** `say` runs through the same code as the room's own message box: `say.ts` on the web, `GroupChatRounds` on the phones. One goes at a time. An `n` that was sent is answered again but not sent again. A refused one may try again. The count starts over with each ready message.
 - **Screens are not kept.** Pictures come from `GET /api/v1/bots/:bot_id/desktop/screenshot`, are made smaller, handed over and forgotten. An account has 30 of these requests a minute, so one bot is asked for every 3 seconds and less often after a miss. It stops on `null`, when 3D is hidden or in the background, on a new ready message and at sign-out.
+- **Set up is one draft.** The pages and 3D read and write the same saved fields, in the `setup` part of the company record. 3D has ten steps and the page eight: 3D 0 is "nothing chosen yet", 1 to 8 are the page's steps, and 9 is Create, with the question open or the company being made.
+- **3D only picks.** `key` is `business`, `types`, `read`, `teams`, `size`, `where` or `decide`. A value has to be in the options sent last, and is checked again against the draft as it is now. Anything else is dropped, and so is every choice once the company is made. The name, files, amounts and types of your own are typed in the app. While Set up is open in 3D, `open-page` for `business`, `brain`, `documents`, `ontology` and `people` opens that sheet over 3D.
+- **Names in the draft.** The company, team, type and part names pass the strict scrubber. A type of the person's own has a code for an id, the same on all senders, and a file goes by the catalog's name for it.
+- **Real progress.** `build` lists the types, files and teams of this Create with `wait`, `doing`, `done` or `failed` and `why`. Types are in the record at once. A file fails when its words are not in the company's documents. A team is done when its bots are in the account. A retry joins the end of the same line.
+- **Whose setup.** It goes out only for the signed-in person's own company, while 3D is on screen and after the waiting mail was read.
 - **Private words stay out.** Each text field goes through the scrubber before it is sent. `status: "loading"` goes out until the app has read the waiting mail it must take out.
 
 The web, iPhone and Android senders are three copies of one rule set. `company-feed.cases.json` holds the shared message cases. `office-scrub.cases.json` holds texts with the web scrubber's answers, and both apps are tested against it. Change the web scrubber and you must make that file again.
@@ -108,14 +117,16 @@ The older `allternit:workspace` message follows the same rule in Office. It list
 
 | Sender | Scrubber | Feed and messages |
 |---|---|---|
-| Web, Desktop, PWA | `company/private-text.ts` | `company/feed.ts`, `lib/office/company-message.ts`, `lib/office/bot-screen.ts`, `company/say.ts` |
-| iPhone | `Tower/CompanyPrivateText.swift` | `Tower/CompanyFeed.swift`, `Tower/OfficeTower.swift` |
-| Android | `company/CompanyPrivateText.kt` | `company/CompanyFeed.kt`, `company/OfficeTower.kt` |
+| Web, Desktop, PWA | `company/private-text.ts` | `company/feed.ts`, `lib/office/company-message.ts`, `lib/office/bot-screen.ts`, `company/say.ts`, `company/setup-link.ts` |
+| iPhone | `Tower/CompanyPrivateText.swift` | `Tower/CompanyFeed.swift`, `Tower/OfficeTower.swift`, `Company/CompanyParts.swift` (`CompanyDraft`) |
+| Android | `company/CompanyPrivateText.kt` | `company/CompanyFeed.kt`, `company/OfficeTower.kt`, `company/CompanyDraft.kt` |
 
 Differences between the senders:
 
 - **Meetings.** On the web a room is a `meeting` while its bots talk or once it has an outcome. The phones know no outcome, so there it is a `meeting` only while bots talk, and only for a round started on that phone.
 - **When words count as sent.** The web answers when they are in the room on that device. The phones answer when the account has saved them, within 15 seconds. If the save fails they ask the account once more, and take the line back when it isn't there.
+- **Parts being made.** The web lists a type, a file and a team in turn. The phones list the types, then the files, then the teams.
+- **Place names.** `here` is "This computer" on the web and "Your computer" on the phones.
 - **Channels.** The phones have no source for them, so `channels` is empty there.
 
 `OfficeFloorView.swift` and `OfficeFloor.kt`, the earlier bot floor, are no longer opened from Office.
