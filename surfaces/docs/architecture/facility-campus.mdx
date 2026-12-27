@@ -74,6 +74,12 @@ With `look=next`, Office sends the company itself, so the building follows it. T
 |---|---|
 | `company` | `teams`, `bots`, `cards`, `rooms`, `needs`, `seats` |
 | `places` | `status`, `renewals`, `people`, `business`, each team's `leadId`, `leadArt`, `jobs` and `newRule`, each room's `kind`, and the `company-go`, `company-at` and `company-show` messages |
+| `archive` | `brains`, `docs`, and the `open-thing` and `open-doc` actions |
+| `screen` | the `watch-screen` and `company-screen` messages |
+| `chats` | `channels`, and the `say` and `said` messages |
+| `setup` | the set-up messages. No sender answers it yet. |
+
+The app also says what it can do, in `appCaps` on `company`: `say` to a 3D page with `chats`, and `watch-screen` to one with `screen`. 3D offers a message box or a screen only when its name is there, and a request without its cap is ignored.
 
 | Message | Direction | What it does |
 |---|---|---|
@@ -82,11 +88,18 @@ With `look=next`, Office sends the company itself, so the building follows it. T
 | `company-show` | app to 3D | Whether 3D is on screen. Out of sight, it stops drawing. |
 | `company-at` | 3D to app | The answer to `company-go`: `{ n, ok, missing }`. |
 | `company-action` | 3D to app | Asks the app to open something, such as `open-bot`, `open-team` or `open-page`. |
+| `watch-screen` | 3D to app | `{ botId }` to see one bot's screen, or `null` to stop. |
+| `company-screen` | app to 3D | `{ botId, image }`, a data URL under 2 MB about every 3 seconds. `null` when there is no live picture. |
+| `say` | 3D to app | `{ n, roomId, text }`: words for a group chat, 1 to 4,000 characters. |
+| `said` | app to 3D | The answer to every `say`: `{ n, ok, reason }`. `reason` is `room`, `rights`, `long`, `empty`, `busy` or `offline`. |
 
 Rules that every sender keeps:
 
 - **Origin.** The app posts to `https://3dfacility.allternit.com` by name, never to `*`, and accepts messages only from that origin and its own frame's window.
-- **Known ids only.** An action whose id was not in the last `company` is dropped. So is an action that would do more than open something.
+- **Known ids only.** An action whose id was not in the last `company` is dropped. So is any request that is not in this table.
+- **Reading rights.** A thing in the company brain goes out only when its readers include everyone or a team the viewer's seat reads. The rest is a number, `hidden`. An id that two brains share goes out as `brain/id`; the app looks it up again and never takes it apart. Link labels, facts and document text never go out.
+- **Words go out once.** `say` runs through the same code as the room's own message box: `say.ts` on the web, `GroupChatRounds` on the phones. One goes at a time. An `n` that was sent is answered again but not sent again. A refused one may try again. The count starts over with each ready message.
+- **Screens are not kept.** Pictures come from `GET /api/v1/bots/:bot_id/desktop/screenshot`, are made smaller, handed over and forgotten. An account has 30 of these requests a minute, so one bot is asked for every 3 seconds and less often after a miss. It stops on `null`, when 3D is hidden or in the background, on a new ready message and at sign-out.
 - **Private words stay out.** Each text field goes through the scrubber before it is sent. `status: "loading"` goes out until the app has read the waiting mail it must take out.
 
 The web, iPhone and Android senders are three copies of one rule set. `company-feed.cases.json` holds the shared message cases. `office-scrub.cases.json` holds texts with the web scrubber's answers, and both apps are tested against it. Change the web scrubber and you must make that file again.
@@ -95,9 +108,15 @@ The older `allternit:workspace` message follows the same rule in Office. It list
 
 | Sender | Scrubber | Feed and messages |
 |---|---|---|
-| Web, Desktop, PWA | `company/private-text.ts` | `company/feed.ts`, `lib/office/company-message.ts` |
+| Web, Desktop, PWA | `company/private-text.ts` | `company/feed.ts`, `lib/office/company-message.ts`, `lib/office/bot-screen.ts`, `company/say.ts` |
 | iPhone | `Tower/CompanyPrivateText.swift` | `Tower/CompanyFeed.swift`, `Tower/OfficeTower.swift` |
 | Android | `company/CompanyPrivateText.kt` | `company/CompanyFeed.kt`, `company/OfficeTower.kt` |
+
+Differences between the senders:
+
+- **Meetings.** On the web a room is a `meeting` while its bots talk or once it has an outcome. The phones know no outcome, so there it is a `meeting` only while bots talk, and only for a round started on that phone.
+- **When words count as sent.** The web answers when they are in the room on that device. The phones answer when the account has saved them, within 15 seconds. If the save fails they ask the account once more, and take the line back when it isn't there.
+- **Channels.** The phones have no source for them, so `channels` is empty there.
 
 `OfficeFloorView.swift` and `OfficeFloor.kt`, the earlier bot floor, are no longer opened from Office.
 
