@@ -34,6 +34,10 @@ final class OfficeTower: NSObject, ObservableObject {
     @Published private(set) var web: WKWebView?
     /// Opens a native screen 3D asked for.
     var open: (BotRoute) -> Void = { _ in }
+    /// Puts words in a room, as the room's own message box does. Comes back when they are in it.
+    var say: @MainActor (_ text: String, _ room: String) async throws -> Void = { try await GroupChatRounds.shared.say($0, in: $1) }
+    /// Shows one bot's screen until its task is cancelled.
+    var look: @MainActor (_ bot: String, _ show: @MainActor (String?) -> Void) async -> Void = { await BotScreen.watch($0, show: $1) }
 
     private var shown = false
     private var account: String?
@@ -42,6 +46,12 @@ final class OfficeTower: NSObject, ObservableObject {
     private var patience: Task<Void, Never>?
     private var feed: CompanyJSON?
     private var roster: CompanyJSON?
+    /// What this 3D page can show, from its ready message.
+    private var caps: Set<String> = []
+    /// The words this page asked to send. `talk` changes when it starts over, so a late answer never reaches the next one.
+    private var said = OfficeSayBook()
+    private var talk = 0
+    private var watched: (bot: String, looking: Task<Void, Never>)?
     /// What this page was sent last. An id 3D sends back has to be in it.
     private var sent: CompanyJSON?
     private var sentRoster: CompanyJSON?
@@ -67,6 +77,7 @@ final class OfficeTower: NSObject, ObservableObject {
     func hide() {
         guard shown else { return }
         shown = false
+        watch(nil)
         guard web != nil else { return }
         // Still loading, or the wrong page: nothing worth keeping.
         guard state == .ready else { return drop() }
@@ -89,10 +100,11 @@ final class OfficeTower: NSObject, ObservableObject {
     func drop() {
         leaving?.cancel()
         patience?.cancel()
+        startOver()
         web?.stopLoading()
         web?.configuration.userContentController.removeScriptMessageHandler(forName: "office")
         web?.removeFromSuperview()
-        (web, sent, sentRoster, leftAt, went) = (nil, nil, nil, nil, false)
+        (web, sent, sentRoster, leftAt, went, caps) = (nil, nil, nil, nil, false, [])
         if state != .off { state = .off }
     }
 
@@ -100,6 +112,13 @@ final class OfficeTower: NSObject, ObservableObject {
     func forget() {
         drop()
         (feed, roster, place, account) = (nil, nil, .lobby, nil)
+    }
+
+    /// No picture and no answer goes on to a page that is gone or starts again.
+    private func startOver() {
+        watch(nil)
+        talk += 1
+        said = OfficeSayBook()
     }
 
     // MARK: To 3D
@@ -123,18 +142,20 @@ final class OfficeTower: NSObject, ObservableObject {
             sentRoster = roster
             post(roster)
         }
-        guard let feed else { return }
+        guard let feed = feed.map({ CompanyFeed.fitted($0, to: caps) }) else { return }
         if feed != sent {
             version += 1
             sent = feed
             var message = CompanyJSON.make([("type", .string("company")), ("version", .int(version))])
             for (key, value) in feed.fields.pairs { message[key] = value }
             post(message)
+            if let watched, !isHere(watched.bot) { watch(nil) }
         }
-        if !went {
+        // Whether 3D may hear of a thing is known only once the company is.
+        if !went, place.kind != "thing" || sent?["status"]?.text != "loading" {
             went = true
             goes += 1
-            post(.make([("type", .string("company-go")), ("n", .int(goes)), ("place", place.json)]))
+            post(.make([("type", .string("company-go")), ("n", .int(goes)), ("place", CompanyFeed.place(place, in: sent).json)]))
         }
     }
 
@@ -143,6 +164,45 @@ final class OfficeTower: NSObject, ObservableObject {
         // Two characters JSON allows and older JavaScript does not.
         let text = message.serialized.replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
         web?.evaluateJavaScript("window.feed(\(text))")
+    }
+
+    private func isHere(_ bot: String) -> Bool { sent?["bots"]?.items.contains { $0["id"]?.text == bot } == true }
+
+    /// Sends pictures of one bot's screen, or stops. Each one is handed over and forgotten.
+    private func watch(_ bot: String?) {
+        guard bot != watched?.bot else { return }
+        watched?.looking.cancel()
+        watched = nil
+        guard let bot else { return }
+        let looking = Task { [weak self, look] in
+            await look(bot) { image in
+                guard !Task.isCancelled else { return }
+                self?.post(.make([("type", .string("company-screen")), ("botId", .string(bot)), ("image", image.map(CompanyJSON.string) ?? .null)]))
+            }
+        }
+        watched = (bot, looking)
+    }
+
+    /// Words for a room, always answered. Never sent twice, and one at a time.
+    private func hear(_ n: Int, _ text: String, _ room: String, wrong: GroupNotSaid.Reason?) {
+        switch said.take(n) {
+        case .wait: return
+        case .answer(let known): return post(known.json)
+        case .send: break
+        }
+        let mine = talk
+        func end(_ answer: OfficeSaid) {
+            guard talk == mine else { return }
+            said.done(answer)
+            post(answer.json)
+        }
+        if let wrong { return end(OfficeSaid(n: n, reason: wrong)) }
+        Task {
+            do {
+                try await say(text, room)
+                end(OfficeSaid(n: n, ok: true))
+            } catch { end(OfficeSaid(n: n, reason: (error as? GroupNotSaid)?.reason)) }
+        }
     }
 
     // MARK: The page
@@ -185,7 +245,8 @@ final class OfficeTower: NSObject, ObservableObject {
           if ((d.type === 'allternit:facility:ready' && d.version === 1) || d.type === 'allternit:workspace:ready') app({ type: 'ready', caps: Array.isArray(d.caps) ? d.caps.filter((c) => typeof c === 'string').slice(0, 32) : [] });
           else if (d.type === 'allternit:facility:visitor' && d.version === 1) app({ type: 'visitor', visitor: d.visitor });
           else if (d.type === 'allternit:workspace:action' && typeof d.botId === 'string') app({ type: 'said', text: JSON.stringify({ type: 'company-action', action: 'open-bot', botId: d.botId }) });
-          else if (d.type === 'company-action' || d.type === 'company-at') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
+          else if (d.type === 'say') app({ type: 'said', text: JSON.stringify({ type: 'say', n: d.n, roomId: typeof d.roomId === 'string' ? d.roomId.slice(0, 500) : null, text: typeof d.text !== 'string' ? '' : d.text.trim().length > \(OfficeWord.longest) ? '-'.repeat(\(OfficeWord.longest + 1)) : d.text.trim() }) });
+          else if (d.type === 'company-action' || d.type === 'company-at' || d.type === 'watch-screen') app({ type: 'said', text: JSON.stringify(d).slice(0, 20000) });
         });
         </script></body></html>
         """
@@ -201,7 +262,8 @@ final class OfficeTower: NSObject, ObservableObject {
             return
         }
         // A new ready message starts over: it was told nothing yet.
-        (sent, sentRoster, went) = (nil, nil, false)
+        startOver()
+        (sent, sentRoster, went, self.caps) = (nil, nil, false, Set(caps))
         state = .ready
         // Who walks around is kept by the app, never by the frame's own storage.
         let visitor = UserDefaults.standard.data(forKey: visitorKey).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
@@ -212,10 +274,12 @@ final class OfficeTower: NSObject, ObservableObject {
 
     fileprivate func heard(_ text: String) {
         guard state == .ready, shown, let data = try? CompanyJSON(parsing: text) else { return }
-        switch OfficeWord(data, sent: sent) {
+        switch OfficeWord(data, sent: sent, caps: caps) {
         case .open(let route)?: open(route)
         // A place that isn't there: a reload opens in the lobby, not on the same missing place again.
         case .arrived(let n, let ok)?: if n == goes, !ok { place = .lobby }
+        case .watch(let bot)?: watch(bot)
+        case .say(let n, let room, let text, let wrong)?: hear(n, text, room, wrong: wrong)
         case nil: break
         }
     }

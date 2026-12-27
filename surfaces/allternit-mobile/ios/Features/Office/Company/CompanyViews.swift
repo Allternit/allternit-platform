@@ -63,7 +63,7 @@ struct CompanyPageView: View {
     var body: some View {
         content
             .navigationBarTitleDisplayMode(.inline)
-            .officeSwitch(OfficePlace(page))
+            .officeSwitch(store.place(page))
             .background(Color("BgPrimary").ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { CompanyNotices() }
             .task(id: auth.currentUserId) { await store.open() }
@@ -99,7 +99,7 @@ struct CompanyPageView: View {
             case .handovers: CompanyHandoversView()
             case .renewals: CompanyRenewalsView()
             case .brain: CompanyBrainView()
-            case .thing(let id): CompanyThingView(id: id)
+            case .thing(let id): CompanyThingView(name: id)
             case .ontology: CompanyOntologyView()
             case .documents: CompanyDocumentsView()
             case .document(let id): CompanyDocumentView(id: id)

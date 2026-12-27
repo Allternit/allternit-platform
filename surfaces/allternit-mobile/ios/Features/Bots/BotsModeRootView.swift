@@ -202,7 +202,7 @@ struct BotsModeRootView: View {
             // `-office-3d YES`: that page's place in the 3D office, as the switch opens it.
             if UserDefaults.standard.bool(forKey: "office-3d") {
                 UserDefaults.standard.removeObject(forKey: "office-3d")
-                if case .company(let page) = route { navigator.showTower(at: OfficePlace(page)) } else { navigator.showTower(at: .lobby) }
+                if case .company(let page) = route { navigator.showTower(at: CompanyStore.shared.place(page)) } else { navigator.showTower(at: .lobby) }
             }
             // `-open-office-company setup:making`: the teams being made, answered by the sample only.
             if raw == "setup:making", SampleWorkspace.isEnabled {

@@ -30,6 +30,28 @@ final class BotDesktopClient: @unchecked Sendable {
         )
     }
 
+    /// `GET …/desktop/screenshot?sandbox_id=…` → one PNG of the desktop.
+    /// Goes through a client without a web cache, so no picture is kept on the phone.
+    func screenshot(botId: String, sandboxId: String) async throws -> Data {
+        var request = try await Self.pictures.authorizedRequest(
+            path: "bots/\(Self.escape(botId))/desktop/screenshot\(Self.sandboxQuery(sandboxId))"
+        )
+        request.setValue("image/png", forHTTPHeaderField: "Accept")
+        let (data, response) = try await Self.pictures.send(request)
+        try Self.pictures.validate(response, data: data, method: "GET")
+        return data
+    }
+
+    private static let pictures: APIClient = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        return APIClient(
+            session: URLSession(configuration: config),
+            tokenProvider: { try await AuthManager.shared.apiToken() },
+            routeProvider: { await EnvironmentStore.shared.apiRoute() }
+        )
+    }()
+
     /// `POST /api/v1/bots/:bot_id/desktop/provision` →
     /// `ProvisionDesktopResponse`. Idempotent — an already-active sandbox is
     /// returned as-is (bot_desktop_routes.rs:149-160). 503 when the host has

@@ -293,6 +293,17 @@ final class CompanyStore: ObservableObject {
     /// The first one is the company's own.
     private var brainKey: String { company["brains"]?.fields.keys.first ?? "main" }
     var brain: CompanyBrain { CompanyBrain(company["brains"]?[brainKey] ?? Self.blank(you: you)["brains"]?["main"] ?? .empty) }
+    /// The thing a page or 3D names, in whichever brain holds it.
+    func find(_ thing: String) -> (key: String, id: String)? {
+        CompanyBrains.find(company["brains"], thing) ?? (brain.thing(thing) == nil ? nil : (brainKey, thing))
+    }
+    func brain(_ key: String) -> CompanyBrain { key == brainKey ? brain : CompanyBrain(company["brains"]?[key] ?? .empty) }
+    func outside(_ thing: String, in key: String) -> String { CompanyBrains.outside(company["brains"], key, thing) }
+    /// The page's place in 3D, which knows a thing by its name outside its brain.
+    func place(_ page: CompanyPage) -> OfficePlace {
+        if case .thing(let name) = page, let at = find(name) { return OfficePlace(kind: "thing", id: outside(at.id, in: at.key)) }
+        return OfficePlace(page)
+    }
     var leaveOut: Set<String> { Set((company["leaveOut"]?.fields.pairs ?? []).filter { $0.value.flag == true }.map(\.key)) }
 
     func nameOf(_ key: String, _ was: String) -> String { company["names"]?[key]?.text ?? was }
@@ -667,8 +678,8 @@ final class CompanyStore: ObservableObject {
 
     // MARK: Company brain
 
-    private func editBrain(_ change: (inout CompanyJSON) -> Void) {
-        let key = brainKey
+    private func editBrain(_ other: String? = nil, _ change: (inout CompanyJSON) -> Void) {
+        let key = other ?? brainKey
         edit { c in
             var brain = c["brains"]?[key] ?? Self.blank(you: you)["brains"]?["main"] ?? .empty
             change(&brain)
@@ -704,12 +715,12 @@ final class CompanyStore: ObservableObject {
         editBrain { id = Self.thing(&$0, name, type) }
         return id
     }
-    func addFact(_ text: String, to thing: String) {
-        editBrain { Self.editFacts(&$0, thing) { $0.append(.array([.string(text), .string("You wrote it")])) } }
+    func addFact(_ text: String, to thing: String, in brain: String? = nil) {
+        editBrain(brain) { Self.editFacts(&$0, thing) { $0.append(.array([.string(text), .string("You wrote it")])) } }
     }
     /// Changes one fact and keeps what it said before.
-    func editFact(_ row: Int, of thing: String, to text: String) {
-        editBrain { b in
+    func editFact(_ row: Int, of thing: String, to text: String, in brain: String? = nil) {
+        editBrain(brain) { b in
             var old: CompanyJSON?
             Self.editFacts(&b, thing) { facts in
                 guard facts.indices.contains(row) else { return }
@@ -721,15 +732,15 @@ final class CompanyStore: ObservableObject {
             Self.set(&b, "before", thing, .array([before] + (b["before"]?[thing]?.items ?? [])))
         }
     }
-    func connect(_ from: String, _ label: String, _ to: String) {
+    func connect(_ from: String, _ label: String, _ to: String, in brain: String? = nil) {
         let link = CompanyJSON.strings([from, to, label])
-        editBrain { b in
+        editBrain(brain) { b in
             let all = b["l"]?.items ?? []
             if !all.contains(link) { b["l"] = .array(all + [link]) }
         }
     }
-    func removeThing(_ id: String) {
-        editBrain { b in
+    func removeThing(_ id: String, in brain: String? = nil) {
+        editBrain(brain) { b in
             Self.set(&b, "n", id, nil)
             b["l"] = .array((b["l"]?.items ?? []).filter { $0[0]?.text != id && $0[1]?.text != id })
         }
