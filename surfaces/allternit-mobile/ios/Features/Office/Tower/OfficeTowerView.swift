@@ -67,13 +67,17 @@ extension BotNavigator {
 
     /// 3D goes on top of the page you are on, so Pages and Back both return to that page.
     func showTower(at place: OfficePlace) {
+        if place.kind != "setup" { CompanyStore.shared.leaveFinishedBuild() }
         OfficeTower.shared.go(place)
         turn(to: path.filter { $0 != .officeTower } + [.officeTower])
     }
 
     func leaveTower() {
         guard path.last == .officeTower else { return }
-        turn(to: Array(path.dropLast()))
+        let below = Array(path.dropLast()), store = CompanyStore.shared
+        // Set up goes on where it was left in 3D, also when it was started from another page.
+        let toSetup = OfficeTower.shared.isSettingUp && (store.canSetUp || !store.building.isEmpty) && below.last != .company(.setup)
+        turn(to: toSetup ? below + [.company(.setup)] : below)
     }
 
     /// Two views of one place: it changes at once, without sliding.
@@ -101,9 +105,14 @@ struct OfficeTowerView: View {
     @State private var isOnScreen = false
     /// The inbox was read once, so the words of waiting mail are known and can be taken out.
     @State private var hasRead = false
+    /// The Create question is open.
+    @State private var isAsking = false
+    /// What to type in the app, by its step of Set up.
+    @State private var beside: Beside?
+    private struct Beside: Identifiable { let id: Int }
 
     var body: some View {
-        let feed = maker.feed(hasRead: hasRead)
+        let feed = maker.feed(hasRead: hasRead), setup = maker.setup(hasRead: hasRead, isAsking: isAsking)
         ZStack {
             if let web = tower.web {
                 OfficeTowerPage(web: web).ignoresSafeArea(edges: .bottom)
@@ -124,6 +133,14 @@ struct OfficeTowerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if tower.isSettingUp, tower.showsSetup, store.canSetUp || !store.building.isEmpty {
+                CompanySetupBar(isAsking: $isAsking) { beside = Beside(id: 0) }
+            }
+        }
+        .sheet(item: $beside) { CompanySetupSheet(step: $0.id) }
+        // Made, or another person: there is nothing left to type.
+        .onChange(of: store.canSetUp) { _, can in if !can { (isAsking, beside) = (false, nil) } }
         .background(Color("BgPrimary").ignoresSafeArea())
         .navigationTitle("Office")
         .navigationBarTitleDisplayMode(.inline)
@@ -134,6 +151,7 @@ struct OfficeTowerView: View {
         }
         .onDisappear {
             isOnScreen = false
+            isAsking = false
             tower.hide()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -143,7 +161,8 @@ struct OfficeTowerView: View {
         .onChange(of: auth.currentUserId) { _, _ in if isOnScreen { show() } }
         // Let go while it was on screen: another company was opened.
         .onChange(of: tower.state) { _, state in if state == .off, isOnScreen { show() } }
-        .onChange(of: feed, initial: true) { _, next in tower.send(feed: next, roster: maker.roster()) }
+        .onChange(of: feed, initial: true) { _, next in tower.send(feed: next, roster: maker.roster(), setup: setup) }
+        .onChange(of: setup, initial: true) { _, next in tower.send(feed: feed, roster: maker.roster(), setup: next) }
         .task(id: auth.currentUserId) { await store.open() }
         .task(id: auth.currentUserId) {
             hasRead = false
@@ -159,7 +178,26 @@ struct OfficeTowerView: View {
 
     private func show() {
         guard let user = auth.currentUserId else { return navigator.leaveTower() }
-        tower.open = { [weak navigator] route in navigator?.open(route) }
+        tower.open = { [weak navigator] route in
+            // While Set up is open in 3D, what has to be typed comes up over it.
+            if tower.isSettingUp, store.canSetUp, case .company(let page) = route, let step = CompanyFeed.stepBeside(page) {
+                beside = Beside(id: step)
+            } else {
+                if route != .company(.setup) { store.leaveFinishedBuild() }
+                navigator?.open(route)
+            }
+        }
+        tower.setUp = { word in
+            // Choices go into the draft and nowhere else. Only a press on Create here makes anything.
+            switch word {
+            case .makeAgain(let id) where store.isMine: store.retryBuild(id)
+            case .askToCreate where store.canSetUp: isAsking = true
+            case .choose(let key, let value) where store.canSetUp:
+                isAsking = false
+                store.change { $0.apply(key, value) }
+            default: break
+            }
+        }
         tower.show(account: user, dark: colorScheme == .dark)
     }
 }
@@ -235,6 +273,13 @@ final class CompanyFeedMaker {
             bots: bots.bots.map { Self.bot($0, bots.threads(for: $0.id)) }, cards: Self.cards(bots.threads, needs),
             needs: needs.map(\.need), rooms: bots.groups.sorted { $0.updatedAt > $1.updatedAt }.map(Self.room)
         ), scrub: scrub!.by)
+    }
+
+    /// Set up's draft for 3D. Nil until the company and the words to keep out are known.
+    func setup(hasRead: Bool, isAsking: Bool) -> CompanyJSON? {
+        let store = CompanyStore.shared
+        guard hasRead, store.kept != nil, store.isMine, let scrub else { return nil }
+        return CompanyFeed.setup(store.draft, isMade: store.isMade, isAsking: isAsking && store.canSetUp, building: store.building, nameOf: store.nameOf, scrub: scrub.by)
     }
 
     /// The bots as the 3D page's own character list reads them: a name and a look, nothing about their work.

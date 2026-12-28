@@ -70,6 +70,8 @@ internal class CompanyContext(
     val store: CompanyStore, val catalog: CompanyCatalog, val company: JsonObject, val bots: BotModeStore, val kit: BotsOfficeKit, val needs: OfficeNeeds,
 ) {
     val seats: List<Seat> get() = company.seats()
+    /** Set up's one saved draft, the same one 3D shows. */
+    val draft: CompanyDraft get() = CompanyDraft(company.section("setup"), catalog)
     /** The teams in the company, in the catalog's order. */
     val teams: List<CatalogTeam> get() = company.joined().let { on -> catalog.teams.filter { it.id in on } }
 

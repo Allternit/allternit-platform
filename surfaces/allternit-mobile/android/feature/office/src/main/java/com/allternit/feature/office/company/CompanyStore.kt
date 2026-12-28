@@ -95,13 +95,6 @@ private suspend fun LibraryNet.sendAsPerson(method: String, path: String, body: 
 /** One screen of the company, kept here so coming back from a chat or a room opens where the person was. */
 internal data class CompanyPlace(val page: String, val item: String? = null)
 
-/** How one team is coming along while the company is created. */
-internal sealed interface MakeState {
-    data object Waiting : MakeState
-    data object Ready : MakeState
-    data class Failed(val why: String) : MakeState
-}
-
 /**
  * The company of one account and organization: loads the record once, then saves every change a moment after it is made
  * (web live.tsx `useRecord` and `Live`). It outlives the screen, so a save, a job or a team being made is never cut off
@@ -132,8 +125,14 @@ internal class CompanyStore private constructor(private val app: Context, val us
     var problem by mutableStateOf<String?>(null)
     var path by mutableStateOf(listOf<CompanyPlace>())
     var reading by mutableStateOf(false); private set
-    /** Team id to how far it is, while Set up creates the company. Null when it is not creating. */
-    var making by mutableStateOf<Map<String, MakeState>?>(null); private set
+    /** The parts of the company and how far each is, from the press on Create until its last screen is left. Null when it is not creating. */
+    var making by mutableStateOf<List<MakePart>?>(null); private set
+    private var working = false
+
+    /** The open company belongs to who is signed in now. */
+    val isMine: Boolean get() = !closed && mine()
+    /** Choices count only before the company is made. After that only its progress is left to show. */
+    val canSetUp: Boolean get() = isMine && catalog != null && making == null && company?.flag("made") == false
 
     val company: JsonObject? get() = kept?.company
 
@@ -252,6 +251,16 @@ internal class CompanyStore private constructor(private val app: Context, val us
         keep(k.copy(company = next, dirty = true))
         timer?.cancel()
         timer = scope.launch { delay(900); timer = null; push() }
+    }
+
+    /** One change to Set up's draft, from a page or from 3D. */
+    fun change(change: (CompanyDraft) -> CompanyDraft) {
+        val list = catalog ?: return
+        edit { c ->
+            val was = c.section("setup")
+            val next = change(CompanyDraft(was, list)).saved
+            if (next == was) c else c.with("setup", next)
+        }
     }
 
     // MARK: What the computer holds its bots to
@@ -549,27 +558,73 @@ internal class CompanyStore private constructor(private val app: Context, val us
 
     // MARK: Set up
 
-    /** Creates or updates the company, then makes each team's bots, reporting each as it is really ready. */
-    fun create(bots: BotModeStore, name: String, kind: String, teams: List<CatalogTeam>, off: Set<String>, types: List<OntoType>, links: List<TypeLink>) {
-        if (making?.values?.any { it == MakeState.Waiting } == true) return
-        edit { it.makeCompany(name, kind, teams.map { t -> t.id }, types, links) }
-        makeTeams(bots, teams, off)
+    /** Creates or updates the company from Set up's draft, then each part, reporting each as it is really ready. Only a press in the app calls it. */
+    fun create(bots: BotModeStore) {
+        val c = company ?: return
+        val list = catalog ?: return
+        if (making != null) return
+        val d = CompanyDraft(c.section("setup"), list)
+        val name = d.name.ifEmpty { c.str("name").orEmpty() }.ifEmpty { "Your company" }
+        val teams = d.teamsOn
+        val rule = d.decide
+        // Bots in a seat with no rule of its own start with the one from Set up.
+        val ruled = if (rule == null) emptyList() else c.seats().filter { it.holder?.isBot == true && it.rule.isEmpty() }
+        edit { now ->
+            val next = now.makeCompany(name, d.business.name, teams.map { it.id }, d.types, d.links)
+            if (rule == null) next else ruled.fold(next) { all, seat -> all.changeSeat(seat.id) { it.with("yes", rule) } }
+        }
+        // Without edits the computer may only become stricter: one answer for all bots never loosens a rule it holds.
+        ruled.forEach { syncCap(it.holder?.botId, emptySet()) }
+        // The types are in the record now, so they are ready. The rest is checked or made.
+        making = d.choices.filter { it.on }.map { MakePart(MakeKind.Type, it.id, it.type.name, MakeState.Ready) } +
+            d.files.map { MakePart(MakeKind.File, it.name, it.name, MakeState.Waiting) } +
+            teams.map { MakePart(MakeKind.Team, it.id, c.nameOf("team:${it.id}", it.name), MakeState.Waiting) }
+        work(bots)
     }
 
-    /** Also the retry: only the teams that failed are made again. */
-    fun makeTeams(bots: BotModeStore, teams: List<CatalogTeam>, off: Set<String>) {
-        making = (making?.filterValues { it == MakeState.Ready }).orEmpty() + teams.associate { it.id to MakeState.Waiting }
+    /** Makes only what is missing: one part, or all that failed. */
+    fun retryMaking(bots: BotModeStore, id: String? = null) {
+        making = making?.again(id) ?: return
+        work(bots)
+    }
+
+    /** One part after another, until none waits. A part tried again joins the end of the same line. */
+    private fun work(bots: BotModeStore) {
+        if (working) return
+        working = true
         scope.launch {
-            for (t in teams) {
-                val state = try {
-                    makeTeam(bots, t, off.filter { it.startsWith("${t.id}/") }.map { it.substringAfter('/') }.toSet()); MakeState.Ready
-                } catch (e: CompanyProblem) { MakeState.Failed(e.message.orEmpty()) }
-                making = making.orEmpty() + (t.id to state)
+            try {
+                while (true) {
+                    val part = making?.firstOrNull { it.state == MakeState.Waiting } ?: break
+                    mark(part.id, MakeState.Making)
+                    mark(part.id, try { makePart(bots, part); MakeState.Ready } catch (e: CompanyProblem) { MakeState.Failed(e.message.orEmpty()) })
+                }
+            } finally { working = false }
+        }
+    }
+
+    private fun mark(id: String, state: MakeState) { making = making?.map { if (it.id == id) it.copy(state = state) else it } }
+
+    private suspend fun makePart(bots: BotModeStore, part: MakePart) {
+        val c = company ?: return
+        val d = CompanyDraft(c.section("setup"), catalog ?: return)
+        when (part.kind) {
+            MakeKind.Type -> Unit
+            MakeKind.File -> {
+                // The words of a file are kept when it is added. One it could not read never got there.
+                val file = d.files.firstOrNull { it.name == part.key } ?: return
+                if (!file.app && c.docs().none { it.name == file.from }) throw CompanyProblem("The file could not be read. Add it again.")
+            }
+            MakeKind.Team -> {
+                val team = catalog?.team(part.key) ?: return
+                makeTeam(bots, team, d.off.filter { it.startsWith("${team.id}/") }.map { it.substringAfter('/') }.toSet())
             }
         }
     }
 
-    fun doneMaking() { making = null }
+    fun doneMaking() { if (making?.busy() != true) making = null }
+    /** The finished company's last screen goes when another page is opened. */
+    fun leaveFinished() { if (making?.allReady() == true) making = null }
 
     companion object {
         const val PERSONAL = "personal"

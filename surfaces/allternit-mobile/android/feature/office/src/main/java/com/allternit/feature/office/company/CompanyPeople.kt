@@ -219,6 +219,43 @@ private fun LazyListScope.titles(ctx: CompanyContext, q: String) {
 /** "$1,200" as a number. Null when it is not an amount. */
 private fun dollars(text: String): Double? = text.replace(",", "").removePrefix("$").trim().toDoubleOrNull()?.takeIf { it >= 0 && it < 1e10 }
 
+/** What a bot in a seat decides: the rule, its amounts, and whether the computer has it. For the seat's page and for Set up over 3D. */
+internal fun LazyListScope.seatRule(ctx: CompanyContext, seat: Seat) {
+    val bot = ctx.botIn(seat.holder)
+    /** The person's own change to [parts] of the rule: saved in the company, then put on the computer. */
+    fun decide(parts: Set<CapPart>, change: (JsonObject) -> JsonObject) {
+        ctx.edit { c ->
+            c.changeSeat(seat.id) { s ->
+                val held = s.child("holder")
+                val tied = if (bot != null && held != null && Holder(held).botId == null) s.with("holder", held.with("botId", bot)) else s
+                change(tied)
+            }
+        }
+        ctx.store.syncCap(bot, parts)
+    }
+    item("rule-${seat.id}") { CompanyTitle("What it decides", "The tighter of this and the bot’s own settings counts.") }
+    YES_RULES.forEach { (rule, name, text) ->
+        item("rule-$rule-${seat.id}") { CompanyLine(name, text, "companyRule-$rule", selected = seat.rule == rule, onClick = {
+            if (seat.raw.str("yes") != rule) decide(setOf(CapPart.Mode)) { s -> s.with("yes", rule) }
+        }) }
+    }
+    if (seat.rule == "limit") item("limit-${seat.id}") {
+        CompanyEdit("Each time, up to, in dollars", plainNumber(seat.limit ?: 0.0).content, "companySeatLimit") { v ->
+            val n = dollars(v)
+            if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Item)) { s -> s.with("limit", plainNumber(n)) }; null }
+        }
+        if ((seat.limit ?: 0.0) == 0.0) CompanyText("The limit is $0, so it asks for everything. Write an amount to let it spend.", quiet = true)
+        val day = seat.limitDay
+        CompanyEdit("Each day, up to, in dollars", day?.let { plainNumber(it).content }.orEmpty(), "companySeatLimitDay") { v ->
+            val n = dollars(v)
+            if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Day)) { s -> s.with("limitDay", plainNumber(n)) }; null }
+        }
+        if (day == null) CompanyText("No daily amount is set.", quiet = true)
+        else CompanyButton("Remove the daily amount", "companySeatLimitDayRemove") { decide(setOf(CapPart.Day)) { s -> s.with("limitDay", null as JsonElement?) } }
+    }
+    item("cap-${seat.id}") { CapStatus(ctx, seat, bot) { decide(CapPart.all) { it } } }
+}
+
 @Composable
 internal fun SeatPage(ctx: CompanyContext, id: String) {
     val seat = ctx.seats.firstOrNull { it.id == id }
@@ -230,19 +267,10 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
     val under = ctx.seats.filter { it.boss == id }
     val bot = ctx.botIn(holder)
     fun put(h: Holder?) {
-        ctx.edit { it.changeSeat(id) { s -> s.with("holder", h?.raw ?: JsonNull) } }
+        // A bot that gets a seat after Create follows the answer from Set up.
+        val rule = if (h?.isBot == true) ctx.company.startingRule(seat) else null
+        ctx.edit { it.changeSeat(id) { s -> (if (rule == null) s else s.with("yes", rule)).with("holder", h?.raw ?: JsonNull) } }
         ctx.store.syncCap(h?.botId, emptySet())
-    }
-    /** The person's own change to [parts] of the rule: saved in the company, then put on the computer. */
-    fun decide(parts: Set<CapPart>, change: (JsonObject) -> JsonObject) {
-        ctx.edit { c ->
-            c.changeSeat(id) { s ->
-                val held = s.child("holder")
-                val tied = if (bot != null && held != null && Holder(held).botId == null) s.with("holder", held.with("botId", bot)) else s
-                change(tied)
-            }
-        }
-        ctx.store.syncCap(bot, parts)
     }
     CompanyList("companySeatPage") {
         item("who") {
@@ -259,27 +287,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
             CompanyLine("Reports to", boss?.let { "${it.title}, ${who(it.holder)}" } ?: "Nobody", "companySeatBoss", onClick = { choose = "boss" })
         }
         if (holder?.isBot == true) {
-            item("rule") { CompanyTitle("What it decides", "The tighter of this and the bot’s own settings counts.") }
-            YES_RULES.forEach { (rule, name, text) ->
-                item("rule-$rule") { CompanyLine(name, text, "companyRule-$rule", selected = seat.rule == rule, onClick = {
-                    if (seat.raw.str("yes") != rule) decide(setOf(CapPart.Mode)) { s -> s.with("yes", rule) }
-                }) }
-            }
-            if (seat.rule == "limit") item("limit") {
-                CompanyEdit("Each time, up to, in dollars", plainNumber(seat.limit ?: 0.0).content, "companySeatLimit") { v ->
-                    val n = dollars(v)
-                    if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Item)) { s -> s.with("limit", plainNumber(n)) }; null }
-                }
-                if ((seat.limit ?: 0.0) == 0.0) CompanyText("The limit is $0, so it asks for everything. Write an amount to let it spend.", quiet = true)
-                val day = seat.limitDay
-                CompanyEdit("Each day, up to, in dollars", day?.let { plainNumber(it).content }.orEmpty(), "companySeatLimitDay") { v ->
-                    val n = dollars(v)
-                    if (n == null) "Write the amount as a number." else { decide(setOf(CapPart.Day)) { s -> s.with("limitDay", plainNumber(n)) }; null }
-                }
-                if (day == null) CompanyText("No daily amount is set.", quiet = true)
-                else CompanyButton("Remove the daily amount", "companySeatLimitDayRemove") { decide(setOf(CapPart.Day)) { s -> s.with("limitDay", null as JsonElement?) } }
-            }
-            item("cap") { CapStatus(ctx, seat, bot) { decide(CapPart.all) { it } } }
+            seatRule(ctx, seat)
             item("covers") { CapCovers(ctx) }
         }
         item("runs") { CompanyTitle("Teams it oversees") }

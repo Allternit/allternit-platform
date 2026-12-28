@@ -2,7 +2,7 @@ import Foundation
 
 /// The company as the 3D office may see it: names, states and short labels,
 /// never what a document, a fact or a renewal says (web feed.ts; contract:
-/// COMPANY-FEED.md version 2, all but `setup`).
+/// COMPANY-FEED.md version 2).
 struct CompanyFeedSource {
     struct Bot {
         var id: String, name: String, art: String
@@ -44,7 +44,7 @@ enum CompanyFeed {
     static let others = "yours"
 
     /// What this app does when 3D asks, each with the cap of a 3D that reads its answer.
-    static let answers = [("say", "chats"), ("watch-screen", "screen")]
+    static let answers = [("say", "chats"), ("watch-screen", "screen"), ("setup", "setup")]
 
     /// The feed as a 3D page with these caps may get it.
     static func fitted(_ feed: CompanyJSON, to caps: Set<String>) -> CompanyJSON {
@@ -274,6 +274,66 @@ enum CompanyFeed {
         }
     }
 
+    // MARK: Set up
+
+    /// The step in 3D for a step of the Set up page. 3D starts with "Open" (0: nothing chosen
+    /// yet) and ends with "Create" (9); the page's eight steps are between them. Only mapped here.
+    static func step(of page: Int) -> Int { min(max(page, 0), CompanyDraft.lastStep) + 1 }
+    static let createStep = 9
+    /// What 3D asks to have typed in the app while Set up is open there, and the page's step that has it.
+    static func stepBeside(_ page: CompanyPage) -> Int? {
+        switch page {
+        case .businesses: return 0
+        case .brain, .documents: return 1
+        case .ontology: return 2
+        case .people: return 7
+        default: return nil
+        }
+    }
+
+    /// The draft as 3D may have it, without `type` and `n`. No setup is open once the company is made and its last screen is left.
+    static func setup(_ d: CompanyDraft, isMade: Bool = false, isAsking: Bool = false, building: [CompanyStore.Building] = [],
+                      nameOf: (String, String) -> String = { $1 }, scrub: CompanyScrubber) -> CompanyJSON {
+        if isMade, building.isEmpty { return .make([("step", .null)]) }
+        let step = !building.isEmpty || isAsking ? createStep : d.isBegun ? step(of: d.step) : 0
+        let types = d.types
+        func options(_ list: [CompanyDraft.Choice]) -> CompanyJSON {
+            .array(list.map { .make([("id", .string($0.id)), ("name", .string($0.name)), ("note", .string($0.note))]) })
+        }
+        return .make([
+            ("step", .int(step)), ("far", .int(max(step, d.isBegun ? self.step(of: d.far) : 0))),
+            ("draft", .make([
+                ("business", .string(d.business?.id ?? "")), ("name", .string(d.name.isEmpty ? "" : scrub.strictly(d.name, 60, or: "Your company"))),
+                ("types", .strings(types.filter(\.isOn).map(\.id))), ("read", .string(d.depth)), ("teams", .strings(d.teamsOn.map(\.id))),
+                ("size", .string(d.size)), ("where", .string(d.place)), ("decide", .string(d.decide?.rawValue ?? "")),
+            ])),
+            ("options", .make([
+                ("business", .array(d.businesses.map { .make([("id", .string($0.id)), ("name", .string($0.n))]) })),
+                ("types", .array(types.map { .make([("id", .string($0.id)), ("name", .string(scrub.strictly($0.kind.name, 40, or: "A type of yours")))]) })),
+                ("read", options(CompanyDraft.depths)),
+                ("teams", .array(d.teams.map { team in
+                    .make([("id", .string(team.id)), ("name", .string(scrub.strictly(nameOf("team:\(team.id)", team.name), 40, or: team.name))),
+                           ("note", .string(team.goal)), ("art", .string(team.art))])
+                })),
+                ("size", options(CompanyDraft.sizes)),
+                // A server is set up on a computer, so it is there only when it was chosen there.
+                ("where", options(CompanyDraft.places.filter { $0.id != "server" || d.place == "server" })),
+                ("decide", options(CompanySeat.Rule.allCases.map { .init(id: $0.rawValue, name: $0.name, note: $0.text) })),
+            ])),
+            ("build", building.isEmpty ? .null : .array(building.map { part in
+                // A file goes by the catalog's name for it, never its own.
+                var out: [(String, CompanyJSON)] = [("id", .string(part.id)), ("name", .string(part.kind == .file ? part.name : scrub.strictly(part.name, 60, or: "A part")))]
+                switch part.state {
+                case .waiting: out.append(("state", .string("wait")))
+                case .making: out.append(("state", .string("doing")))
+                case .ready: out.append(("state", .string("done")))
+                case .failed(let why): out += [("state", .string("failed")), ("why", .string(scrub.strictly(why, 140, or: "It could not be made.")))]
+                }
+                return .make(out)
+            })),
+        ])
+    }
+
     private static let pack = try! NSRegularExpression(pattern: #"avatar-packs/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9_-]*)"#)
     /// A picture's path in the avatar packs. One with its own picture has none, so it wears the plain one.
     static func art(_ picture: String?) -> String {
@@ -356,7 +416,7 @@ struct OfficeSayBook {
 }
 
 /// What 3D says. Everything it may ask opens something here, except for words
-/// in a room and looking at a bot's screen.
+/// in a room, looking at a bot's screen and choices for Set up.
 enum OfficeWord: Equatable {
     case open(BotRoute)
     /// Its answer to the `company-go` with that number.
@@ -365,6 +425,12 @@ enum OfficeWord: Equatable {
     case watch(String?)
     /// Words for a room. `wrong`: they can't go, and why.
     case say(n: Int, room: String, text: String, wrong: GroupNotSaid.Reason?)
+    /// Choices for Set up's draft, from the lists it was sent.
+    case choose(CompanyDraft.Key, [String])
+    /// Shows the app's own Create question. It never creates.
+    case askToCreate
+    /// Makes one part again that could not be made.
+    case makeAgain(String)
 
     /// UTF-16 units, as the web counts.
     static let longest = 4000
@@ -372,8 +438,31 @@ enum OfficeWord: Equatable {
     /// Reads a message from 3D. An id that was not in the last send, a page
     /// this app doesn't know, a request whose cap this 3D doesn't have, or any
     /// other request (such as `answer`) is nil. Only `say` always gets an answer.
-    init?(_ data: CompanyJSON, sent: CompanyJSON?, caps: Set<String>) {
+    /// `setup` is the last `company-setup` this page was sent.
+    init?(_ data: CompanyJSON, sent: CompanyJSON?, caps: Set<String>, setup: CompanyJSON? = nil) {
+        let setup = caps.contains("setup") && setup?["step"]?.int != nil ? setup : nil
         switch data["type"]?.text {
+        case "setup-set":
+            guard let setup, let key = data["key"]?.text.flatMap(CompanyDraft.Key.init), let value = data["value"] else { return nil }
+            let known = Set((setup["options"]?[key.rawValue]?.items ?? []).compactMap { $0["id"]?.text })
+            var picked: [String] = []
+            if key.isList {
+                guard case .array(let list) = value else { return nil }
+                for item in list {
+                    guard let id = item.text, known.contains(id) else { return nil }
+                    if !picked.contains(id) { picked.append(id) }
+                }
+            } else {
+                guard let id = value.text, known.contains(id) else { return nil }
+                picked = [id]
+            }
+            self = .choose(key, picked)
+        case "setup-ask-create":
+            guard setup != nil else { return nil }
+            self = .askToCreate
+        case "setup-retry":
+            guard let id = data["id"]?.text, setup?["build"]?.items.contains(where: { $0["id"]?.text == id && $0["state"]?.text == "failed" }) == true else { return nil }
+            self = .makeAgain(id)
         case "company-at":
             guard let n = data["n"]?.int, let ok = data["ok"]?.flag else { return nil }
             self = .arrived(n: n, ok: ok)

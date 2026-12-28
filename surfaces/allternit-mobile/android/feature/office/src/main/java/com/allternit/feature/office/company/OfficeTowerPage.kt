@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -83,8 +85,16 @@ internal fun OfficeSwitch(in3D: Boolean, onChange: (in3D: Boolean) -> Unit) {
 
 /** 3D goes on top of the page the person is on, so Pages and Back both return to that page. */
 internal fun CompanyStore.showTower(at: OfficePlace) {
+    if (at.kind != "setup") leaveFinished()
     OfficeTower.go(at)
     path = path.filter { it.page != TOWER_PAGE } + CompanyPlace(TOWER_PAGE)
+}
+
+/** To the page under it. Set up goes on where it was left in 3D, also when it was started from another page. */
+internal fun CompanyStore.leaveTower() {
+    val toSetup = OfficeTower.settingUp && (canSetUp || making != null)
+    back()
+    if (toSetup && path.lastOrNull()?.page != "setup") go("setup")
 }
 
 /** The switch for a room and a bot's computer, which Bots draws: opened from Office, they are places in 3D too. */
@@ -110,6 +120,9 @@ internal fun TowerPage(ctx: CompanyContext) {
     val now by rememberUpdatedState(ctx)
     // The words of waiting mail, so they can be taken out. Null until the inbox was read once.
     var mail by remember(ctx.store) { mutableStateOf<List<String>?>(null) }
+    // The Create question, and the step of Set up whose sheet is over 3D.
+    var asking by remember(ctx.store) { mutableStateOf(false) }
+    var beside by remember(ctx.store) { mutableStateOf<Int?>(null) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(ctx.store, lifecycle, dark) {
@@ -118,9 +131,26 @@ internal fun TowerPage(ctx: CompanyContext) {
             when (word) {
                 is OfficeWord.OpenBot -> now.kit.openComputer(word.id)
                 is OfficeWord.OpenRoom -> now.kit.openGroup(word.id)
-                is OfficeWord.OpenPage -> now.go(word.page.page, word.page.item)
+                is OfficeWord.OpenPage -> {
+                    // While Set up is open in 3D, what has to be typed comes up over it.
+                    val step = if (OfficeTower.settingUp && now.store.canSetUp) stepBeside(word.page) else null
+                    if (step != null) beside = step
+                    else {
+                        if (word.page.page != "setup") now.store.leaveFinished()
+                        now.go(word.page.page, word.page.item)
+                    }
+                }
                 // These never open anything.
-                is OfficeWord.Arrived, is OfficeWord.Watch, is OfficeWord.Say -> Unit
+                is OfficeWord.Arrived, is OfficeWord.Watch, is OfficeWord.Say, is OfficeWord.Choose, OfficeWord.AskToCreate, is OfficeWord.MakeAgain -> Unit
+            }
+        }
+        OfficeTower.setUp = { word ->
+            // Choices go into the draft and nowhere else. Only a press on Create here makes anything.
+            val store = now.store
+            if (word is OfficeWord.MakeAgain) { if (store.isMine) store.retryMaking(now.bots, word.id) }
+            else if (store.canSetUp) {
+                asking = word == OfficeWord.AskToCreate
+                if (word is OfficeWord.Choose) store.change { it.apply(word.key, word.value) }
             }
         }
         OfficeTower.say = { text, room -> now.kit.say(text, room) }
@@ -132,6 +162,7 @@ internal fun TowerPage(ctx: CompanyContext) {
         onDispose {
             lifecycle.removeObserver(seen)
             OfficeTower.open = {}
+            OfficeTower.setUp = {}
             OfficeTower.say = { _, _ -> GroupNotSaid(null, "") }
             OfficeTower.hide()
         }
@@ -147,33 +178,48 @@ internal fun TowerPage(ctx: CompanyContext) {
     LaunchedEffect(ctx.store) {
         snapshotFlow {
             val s = scrub
-            if (s == null) companyFeed(FeedSource(FeedStatus.Loading, JsonObject(emptyMap()), now.catalog), CompanyScrubber(JsonObject(emptyMap()), emptyList())) to towerRoster(now, null)
-            else companyFeed(towerSource(now), s) to towerRoster(now, s)
-        }.collect { (feed, roster) -> OfficeTower.send(feed, roster) }
+            if (s == null) Triple(companyFeed(FeedSource(FeedStatus.Loading, JsonObject(emptyMap()), now.catalog), CompanyScrubber(JsonObject(emptyMap()), emptyList())), towerRoster(now, null), null)
+            else Triple(companyFeed(towerSource(now), s), towerRoster(now, s), towerSetup(now, s, asking))
+        }.collect { (feed, roster, setup) -> OfficeTower.send(feed, roster, setup) }
     }
+    // Made, or another person: there is nothing left to type.
+    val canSetUp = ctx.store.canSetUp
+    LaunchedEffect(canSetUp) { if (!canSetUp) { asking = false; beside = null } }
+    BackHandler(enabled = asking) { asking = false }
+    beside?.let { step -> SetupSheet(ctx, step, { beside = it }) { beside = null } }
 
-    Box(Modifier.fillMaxSize().background(c.bgPrimary).testTag("officeTower"), contentAlignment = Alignment.Center) {
-        val web = OfficeTower.web
-        if (web != null) androidx.compose.runtime.key(web) {
-            // The page belongs to OfficeTower, so leaving this screen only takes it out of sight.
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { FrameLayout(it).apply { (web.parent as? ViewGroup)?.removeView(web); addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } },
-                onRelease = { it.removeAllViews() },
-            )
-        }
-        when (OfficeTower.state) {
-            OfficeTower.State.Off, OfficeTower.State.Loading -> Box(Modifier.clip(RoundedCornerShape(12.dp)).background(c.bgSecondary).padding(16.dp)) { LibrarySpinner("Opening the 3D office") }
-            OfficeTower.State.Updating -> FriendlyState(
-                title = "3D office is updating", message = "Your pages work as usual. Try 3D again in a few minutes.",
-                actionTitle = "Back to Pages", onAction = { ctx.store.back() }, gizzi = true,
-            )
-            OfficeTower.State.Failed -> FriendlyState(
-                FriendlyStyle.Offline, "The 3D office didn’t load", "Check your connection and try again.", actionTitle = "Try again", onAction = { OfficeTower.retry(context, dark) },
-            ) { Icon(painterResource(DesignR.drawable.ph_warning), null, tint = c.textSecondary) }
-            OfficeTower.State.Ready -> Unit
+    Column(Modifier.fillMaxSize()) {
+        if (OfficeTower.settingUp && OfficeTower.showsSetup && (canSetUp || ctx.store.making != null)) SetupBar(ctx, asking, { asking = it }) { beside = 0 }
+        Box(Modifier.weight(1f).fillMaxWidth().background(c.bgPrimary).testTag("officeTower"), contentAlignment = Alignment.Center) {
+            val web = OfficeTower.web
+            if (web != null) androidx.compose.runtime.key(web) {
+                // The page belongs to OfficeTower, so leaving this screen only takes it out of sight.
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { FrameLayout(it).apply { (web.parent as? ViewGroup)?.removeView(web); addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) } },
+                    onRelease = { it.removeAllViews() },
+                )
+            }
+            when (OfficeTower.state) {
+                OfficeTower.State.Off, OfficeTower.State.Loading -> Box(Modifier.clip(RoundedCornerShape(12.dp)).background(c.bgSecondary).padding(16.dp)) { LibrarySpinner("Opening the 3D office") }
+                OfficeTower.State.Updating -> FriendlyState(
+                    title = "3D office is updating", message = "Your pages work as usual. Try 3D again in a few minutes.",
+                    actionTitle = "Back to Pages", onAction = { ctx.store.back() }, gizzi = true,
+                )
+                OfficeTower.State.Failed -> FriendlyState(
+                    FriendlyStyle.Offline, "The 3D office didn’t load", "Check your connection and try again.", actionTitle = "Try again", onAction = { OfficeTower.retry(context, dark) },
+                ) { Icon(painterResource(DesignR.drawable.ph_warning), null, tint = c.textSecondary) }
+                OfficeTower.State.Ready -> Unit
+            }
         }
     }
+}
+
+/** Set up's draft for 3D. Null for anyone but the person whose company this is. */
+private fun towerSetup(ctx: CompanyContext, scrub: CompanyScrubber, asking: Boolean): JsonObject? {
+    val store = ctx.store
+    if (!store.isMine) return null
+    return setupFor(ctx.draft, scrub, ctx.company.flag("made"), asking && store.canSetUp, store.making) { key, was -> ctx.company.nameOf(key, was) }
 }
 
 /** The words of every mail and draft in the inbox. Null when it could not be read. */

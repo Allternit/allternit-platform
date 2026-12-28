@@ -104,7 +104,7 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
         LibraryHeader(title = title, onBack = ::back, backTag = "companyBack") {
             if (ctx != null && FeatureFlags.isOn(context, FeatureFlags.OFFICE_FLOOR)) {
                 val in3D = place?.page == TOWER_PAGE
-                OfficeSwitch(in3D) { if (it) store.showTower(OfficePlace.of(place, ctx.company)) else store.back() }
+                OfficeSwitch(in3D) { if (it) store.showTower(OfficePlace.of(place, ctx.company)) else store.leaveTower() }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -116,13 +116,19 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
                 ) { Icon(painterResource(DesignR.drawable.ph_warning), null, tint = c.textSecondary) }
                 else -> LibrarySpinner("Opening your company")
             }
-            Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
-                store.problem?.let { CompanyNotice(it, "OK", "companyProblem") { store.problem = null } }
-                store.trouble?.takeIf { it != CompanyTrouble.Load }?.let { t ->
-                    if (t == CompanyTrouble.Changed) CompanyNotice(t.text, "OK", "companyTrouble") { store.dismissTrouble() }
-                    else CompanyNotice(t.text, "Try again", "companyTrouble") { store.retry() }
-                }
-            }
+            CompanyNotices(store, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
+    }
+}
+
+/** What did not save and what went wrong. */
+@Composable
+internal fun CompanyNotices(store: CompanyStore, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        store.problem?.let { CompanyNotice(it, "OK", "companyProblem") { store.problem = null } }
+        store.trouble?.takeIf { it != CompanyTrouble.Load }?.let { t ->
+            if (t == CompanyTrouble.Changed) CompanyNotice(t.text, "OK", "companyTrouble") { store.dismissTrouble() }
+            else CompanyNotice(t.text, "Try again", "companyTrouble") { store.retry() }
         }
     }
 }

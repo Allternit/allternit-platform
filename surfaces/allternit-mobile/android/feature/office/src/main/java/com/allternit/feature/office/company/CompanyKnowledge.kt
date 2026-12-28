@@ -307,7 +307,7 @@ internal fun DocumentPage(ctx: CompanyContext, id: String) {
                         CompanyButton(if (busy) "Reading it" else "Find the facts", "companyFactsFind", main = true, busy = busy, enabled = brain != null) {
                             if (brain != null) scope.launch {
                                 busy = true; wrong = null
-                                try { found = CompanyAi.learnFrom(doc, brain, ctx.company.leavesOut()); skip = emptySet() } catch (e: CompanyProblem) { wrong = e.message } finally { busy = false }
+                                try { found = CompanyAi.learnFrom(doc, brain, ctx.company.leavesOut(), ctx.draft.depth); skip = emptySet() } catch (e: CompanyProblem) { wrong = e.message } finally { busy = false }
                             }
                         }
                     }
@@ -370,7 +370,7 @@ internal fun BusinessKindPage(ctx: CompanyContext, id: String) {
     val (types, links) = remember(id) { ctx.catalog.ontologyOf(b) }
     CompanyList("companyKind") {
         item("use") {
-            CompanyButton("Use ${b.name}", "companyKindUse", main = true) { ctx.edit { it.chooseBusiness(ctx.catalog, b).setAnswer("step", JsonPrimitive(0)) }; ctx.go("setup") }
+            CompanyButton("Use ${b.name}", "companyKindUse", main = true) { ctx.store.change { it.choose(b).set("step", JsonPrimitive(0)) }; ctx.go("setup") }
             CompanyText("It opens Set up with this picked. Nothing changes until you finish there.", quiet = true)
         }
         item("t") { CompanyTitle("Types") }
@@ -379,10 +379,4 @@ internal fun BusinessKindPage(ctx: CompanyContext, id: String) {
         item("teams") { CompanyTitle("Teams to start with") }
         ctx.catalog.teamsOf(b).forEach { t -> item("team-${t.id}") { CompanyLine(ctx.teamName(t), t.line) { ArtFace(t.lead, t.art) } } }
     }
-}
-
-/** A new kind of business starts Set up's answers over: its own types, every team, nothing marked as added. */
-internal fun kotlinx.serialization.json.JsonObject.chooseBusiness(catalog: CompanyCatalog, b: Business): kotlinx.serialization.json.JsonObject {
-    val (types, links) = catalog.ontologyOf(b)
-    return setAnswer("biz", JsonPrimitive(b.id)).setAnswer("onto", ontologyAnswer(types, links)).setAnswer("off", emptySet<String>().toAnswer()).setAnswer("apps", emptySet<String>().toAnswer()).setAnswer("have", EMPTY_OBJECT)
 }
