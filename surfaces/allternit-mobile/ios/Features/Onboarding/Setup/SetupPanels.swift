@@ -417,7 +417,9 @@ struct SetupLoginViewer: View {
     var onChecked: (SetupFabricAccount) -> Void
     var onClose: () -> Void
 
-    @State private var lease: ComputerControlLease?
+    @State private var control: ComputerSeat.State?
+    /// The screen, on the computer that has it. The lease and the token both have to come from there.
+    @State private var seat: ComputerSeat?
     @State private var screen: BotDesktopSession?
     @State private var autoDetect: Bool?
     @State private var waitingOn: String?
@@ -427,12 +429,11 @@ struct SetupLoginViewer: View {
     @State private var fullScreen = false
 
     private var mine: Bool {
-        guard let lease else { return false }
-        return lease.holder.kind == "user" && lease.holder.deviceId == BotModeClient.deviceId
+        seat?.holds(control, previous: control, hold: control?.hold) ?? false
     }
 
     private var controlSummary: String {
-        guard let lease else { return "Nobody is controlling it" }
+        guard let lease = control?.lease else { return "Nobody is controlling it" }
         return mine ? "You’re in control" : "\(lease.holder.displayLabel) is in control"
     }
 
@@ -511,19 +512,52 @@ struct SetupLoginViewer: View {
 
     /// Open already in control: the person asked for this login.
     private func openInControl() async {
-        lease = try? await BotModeClient.shared.controlState(computerId: computer.id).control
-        if lease == nil {
-            try? await BotModeClient.shared.takeControl(computerId: computer.id)
-            lease = try? await BotModeClient.shared.controlState(computerId: computer.id).control
+        do {
+            let seat = try await findSeat()
+            control = try? await seat.state()
+            if control?.lease == nil {
+                try? await seat.take()
+                control = try? await seat.state()
+            }
+            await connect()
+        } catch is CancellationError {
+        } catch {
+            self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }
-        await connect()
+    }
+
+    private func findSeat() async throws -> ComputerSeat {
+        if let seat { return seat }
+        let found = try await ComputerSeat.find(computer)
+        seat = found
+        return found
+    }
+
+    /// The computer drops a lease after two minutes unless it is renewed, and signing in can take longer.
+    private func renewControl() async {
+        guard mine, let held = control, let hold = held.hold, screen?.frame != nil,
+              let seat, let state = try? await seat.state() else { return }
+        let changed = !seat.holds(state, previous: held, hold: hold)
+        control = state
+        if changed {
+            if seat.mirror != nil { Task { try? await seat.release(hold) } }
+            await connect()
+        } else if state.guardedRenewal {
+            try? await seat.renew(hold)
+        }
+    }
+
+    /// Only this lease: a late release must not end control taken since on another device.
+    @discardableResult private func letGo() -> Task<Void, Never> {
+        let (seat, hold) = (seat, control?.hold)
+        return Task { try? await seat?.release(hold) }
     }
 
     private func connect() async {
         error = nil
         do {
             try Task.checkCancellation()
-            let target = try ComputerScreenTarget(id: computer.id, readOnly: !mine)
+            let target = try ComputerScreenTarget(id: seat?.screen.id ?? computer.id, readOnly: !mine, route: seat?.screen.route ?? computer.screenRoute)
             screen?.stop()
             let next = BotDesktopSession(screenTarget: target)
             screen = next
@@ -537,8 +571,9 @@ struct SetupLoginViewer: View {
     private func take() {
         Task {
             do {
-                try await BotModeClient.shared.takeControl(computerId: computer.id)
-                lease = try? await BotModeClient.shared.controlState(computerId: computer.id).control
+                let seat = try await findSeat()
+                try await seat.take()
+                control = try? await seat.state()
                 await connect()
             } catch {
                 self.error = FriendlyErrorMessage.from(error.localizedDescription)
@@ -548,8 +583,8 @@ struct SetupLoginViewer: View {
 
     private func release() {
         Task {
-            try? await BotModeClient.shared.releaseControl(computerId: computer.id)
-            lease = try? await BotModeClient.shared.controlState(computerId: computer.id).control
+            await letGo().value
+            control = try? await seat?.state()
             await connect()
         }
     }
@@ -557,7 +592,7 @@ struct SetupLoginViewer: View {
     private func finish(_ next: SetupFabricAccount) {
         guard !finished else { return }
         finished = true
-        if mine { Task { try? await BotModeClient.shared.releaseControl(computerId: computer.id) } }
+        if mine { letGo() }
         onChecked(next)
     }
 
@@ -568,6 +603,7 @@ struct SetupLoginViewer: View {
         var ticks = 0
         while !Task.isCancelled && !finished {
             ticks += 1
+            if ticks % 20 == 0 { await renewControl() }
             if ticks % 3 == 0,
                let row = (try? await SetupAPI.fabricAccounts())?.first(where: { $0.accountId == account.accountId }),
                row.sessionHealth == "ready" {
@@ -612,7 +648,7 @@ struct SetupLoginViewer: View {
     private func close() {
         let id = account.accountId
         Task { try? await SetupAPI.cancelFabricLogin(id) }
-        if mine { Task { try? await BotModeClient.shared.releaseControl(computerId: computer.id) } }
+        if mine { letGo() }
         onClose()
     }
 }

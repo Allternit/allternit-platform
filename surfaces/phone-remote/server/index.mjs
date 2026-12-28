@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { Capture, checkScreenRecordingPermission } from './lib/capture.mjs';
 import { CaptureDemand } from './lib/demand.mjs';
 import { InputBridge } from './lib/input.mjs';
+import { STREAM_FPS, StreamHub, streamAuthorized } from './lib/stream.mjs';
 import { helloBody } from './lib/status.mjs';
 import { upgrade } from './lib/ws.mjs';
 
@@ -186,6 +187,23 @@ async function main() {
   });
   const input = cfg.input ? new InputBridge({ dryRun: cfg.inputDryRun }) : null;
 
+  // /stream (H.264, for allternit-api): its own capture and key. Deleted from
+  // the environment so the input and capture helpers do not inherit it.
+  const streamKey = process.env.ALLTERNIT_SCREEN_STREAM_KEY;
+  delete process.env.ALLTERNIT_SCREEN_STREAM_KEY;
+  // Desktop's switch "Let my devices see and control this computer". A person who
+  // starts this server by hand has already decided, so only 'off' refuses.
+  const sharingOff = process.env.ALLTERNIT_SCREEN_SHARING === 'off';
+  const stream = new StreamHub({
+    key: streamKey,
+    off: sharingOff,
+    checkPermission: checkScreenRecordingPermission,
+    input,
+    makeCapture: cfg.capture === 'sckit' && process.platform === 'darwin'
+      ? () => new Capture({ mode: 'sckit', codec: 'h264', fps: STREAM_FPS, scale: 2 })
+      : null,
+  });
+
   let viewer = null; // single-viewer: the one WSConnection holding the session
 
   // Capture runs only while someone wants frames (a viewer, or Fabric polling /frame).
@@ -263,7 +281,10 @@ async function main() {
     // its own child — restarts the whole server instead of serving a stale
     // frame forever.
     console.error(`[server] capture unrecoverable: ${reason} — exiting non-zero for supervisor restart`);
-    process.exit(1);
+    // Let held stream input be released first.
+    if (stream.holding) stream.stop().finally(() => process.exit(1));
+    else process.exit(1);
+    setTimeout(() => process.exit(1), 300).unref();
   });
 
   if (input) {
@@ -276,6 +297,22 @@ async function main() {
   const httpHandler = async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
+
+    // allternit-api asks whether this Mac can stream. Its key is required on loopback too.
+    if (url.pathname === '/stream') {
+      if (!isLoopback(req) || !streamAuthorized(streamKey, req.headers.authorization)) {
+        res.writeHead(403, { 'content-type': 'text/plain' }); return res.end('403\n');
+      }
+      if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+      const body = Buffer.from(JSON.stringify(await stream.availability()));
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'content-length': body.length });
+      return res.end(body);
+    }
+
+    if (sharingOff) {
+      res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify({ error: 'turned_off', message: 'Seeing and controlling this computer is turned off in Allternit Desktop.' }));
+    }
 
     // Loopback is the Fabric shim on this machine. Token still required off-loopback.
     const trustedLocal = isLoopback(req);
@@ -361,7 +398,9 @@ async function main() {
 
   const onUpgrade = (req, socket, head) => {
     const url = new URL(req.url, 'http://x');
-    if (url.pathname !== '/ws' || !tokenMatches(cfg, presentedToken(req, url))) {
+    // Only allternit-api on this Mac: it does the lease and ownership checks.
+    if (url.pathname === '/stream' && isLoopback(req)) { stream.handleUpgrade(req, socket, head); return; }
+    if (sharingOff || url.pathname !== '/ws' || !tokenMatches(cfg, presentedToken(req, url))) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -414,12 +453,18 @@ async function main() {
   const shutdown = () => {
     console.error('\n[server] shutting down');
     capture?.stop();
-    input?.stop();
-    for (const s of servers) s.close();
-    process.exit(0);
+    const finish = () => {
+      input?.stop();
+      for (const s of servers) s.close();
+      process.exit(0);
+    };
+    // Held stream input is released before the input helper goes.
+    stream.stop().finally(finish);
+    setTimeout(finish, 300).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  process.on('SIGUSR2', () => { stream.turnOff(); setTimeout(shutdown, 100); });
 }
 
 // Exit 78 (EX_CONFIG) when a program the server needs is missing: the

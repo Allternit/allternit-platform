@@ -1,7 +1,11 @@
 package com.allternit.core.rfb
 
 import android.content.Context
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.view.KeyEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -203,6 +207,7 @@ fun RemoteScreenCanvas(
                 }
             },
     ) {
+        session.decoder?.let { VideoPicture(it, { size }) { displayedRect() } }
         val bitmap = session.frame
         if (bitmap != null) {
             val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -228,6 +233,44 @@ fun RemoteScreenCanvas(
         }
         RfbStateOverlay(session)
     }
+}
+
+/** The H.264 picture, moved and scaled to the same rectangle the RFB picture is drawn in. */
+@Composable
+private fun VideoPicture(decoder: AnnexBDecoder, canvas: () -> IntSize, rect: () -> Rect) {
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                isOpaque = false
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    private var surface: Surface? = null
+                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                        surface = Surface(texture).also { decoder.surface(it) }
+                    }
+                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                        decoder.surface(null)
+                        surface?.release()
+                        surface = null
+                        return true
+                    }
+                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+        update = { view ->
+            // The view stretches the picture over itself; this puts it in `rect` instead.
+            val full = canvas()
+            val r = rect()
+            if (full.width > 0 && full.height > 0) view.setTransform(
+                Matrix().apply {
+                    setScale(r.width / full.width, r.height / full.height)
+                    postTranslate(r.left, r.top)
+                },
+            )
+        },
+    )
 }
 
 /**
@@ -274,7 +317,7 @@ fun RemoteSessionBar(session: RfbSession, onEnd: () -> Unit, modifier: Modifier 
             }
         }
         SessionBarButton(com.allternit.core.design.R.drawable.ph_pencil_simple, "Type text", "rfbTypeText") { typeOpen = true }
-        SessionBarButton(com.allternit.core.design.R.drawable.ph_copy, "Send this phone's clipboard to the computer", "rfbClipboard") {
+        if (session.sendsClipboard) SessionBarButton(com.allternit.core.design.R.drawable.ph_copy, "Send this phone's clipboard to the computer", "rfbClipboard") {
             val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
             if (text.isEmpty()) {
@@ -337,7 +380,7 @@ fun RfbStateOverlay(session: RfbSession, connectingText: String = "Connecting to
         }
         is RfbSession.State.Reconnecting -> Cover {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
-            Text("Connection lost — reconnecting (${s.attempt}/${RfbSession.MAX_RECONNECT_ATTEMPTS})…", color = Color.White, fontSize = 15.sp)
+            Text("Connection lost — reconnecting (${s.attempt}/${session.retryLimit})…", color = Color.White, fontSize = 15.sp)
         }
         is RfbSession.State.Failed -> Cover {
             FriendlyState(
@@ -352,7 +395,7 @@ fun RfbStateOverlay(session: RfbSession, connectingText: String = "Connecting to
         is RfbSession.State.NeedsCredentials -> Cover {
             RfbCredentialsForm(s.needsUsername, s.message) { u, p -> session.submitCredentials(u, p) }
         }
-        RfbSession.State.Live -> if (session.frame == null) Cover {
+        RfbSession.State.Live -> if (session.frame == null && session.decoder == null) Cover {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
             Text("Waiting for the first frame…", color = Color.White, fontSize = 15.sp)
         }

@@ -77,6 +77,7 @@ extension ACIComputersClient.ConsoleComputer {
         runtimeId = nil
         self.aliases = aliases
         pairedId = nil
+        hardwareModel = nil
     }
 }
 

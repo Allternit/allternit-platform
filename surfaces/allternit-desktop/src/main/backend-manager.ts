@@ -17,6 +17,7 @@ import { app } from 'electron';
 import { execFileSync, ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +31,7 @@ import { mintPresenceProof, PRESENCE_TTL_SECS } from './presence.js';
 import { keychainSettled, readSecret, writeSecret } from './secure-store.js';
 import { allternitDriverPython } from './computer-use-driver-manager.js';
 import { spawnSidecar } from './process-lifeline.js';
+import { screenStreamEnv } from './screen-stream-key.js';
 import { systemOne } from './system-one-manager.js';
 import { subsGatewayManager } from './subs-gateway-manager.js';
 import { factoryEngineManager } from './factory-engine-manager.js';
@@ -283,6 +285,24 @@ const HEALTH_TIMEOUT_MS = process.env.ALLTERNIT_API_HEALTH_TIMEOUT_MS
   ? Number(process.env.ALLTERNIT_API_HEALTH_TIMEOUT_MS)
   : 90_000;
 
+/**
+ * A free loopback port for allternit-api's direct screen listener. Below the range
+ * macOS hands out by itself (49152+), so nothing takes it while the API restarts.
+ */
+async function reserveScreenDirectPort(): Promise<number | null> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const port = 20_000 + crypto.randomInt(20_000);
+    const free = await new Promise<boolean>((resolve) => {
+      const server = net.createServer();
+      server.once('error', () => resolve(false));
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+    });
+    if (free) return port;
+  }
+  log.warn('[BackendManager] No free port for direct screen connections; screens use the relay');
+  return null;
+}
+
 export interface BackendStatus {
   installed: boolean;
   running: boolean;
@@ -329,6 +349,14 @@ export class BackendManager {
   private respawnTimer: ReturnType<typeof setTimeout> | null = null;
   /** True while a shutdown was requested — exit events from that kill must not respawn. */
   private intentionalStop = false;
+  /** Called each time a newly started API is healthy: what it only knew in memory is gone. */
+  onReady: (() => void) | null = null;
+  /** Called when the API this app started stops or crashes. */
+  onDown: (() => void) | null = null;
+  /** macOS: chosen once per launch, so the port is the same after every API restart. */
+  private reservedScreenPort: Promise<number | null> | null = null;
+  /** The direct screen listener's loopback port while the API this app started is ready; otherwise null. */
+  screenDirectPort: number | null = null;
   /** Ring buffer of recent stderr lines for crash diagnostics (startup fail-fast). */
   private stderrLines: string[] = [];
 
@@ -422,6 +450,11 @@ export class BackendManager {
     log.info(`[BackendManager] ALLTERNIT_DATA_DIR=${dataDir}`);
     await this.loadKernelSeed(dataDir);
 
+    // Screens over the person's own network (CONTRACT-computer-stream, section 9).
+    // Only macOS has the live screen stream it carries.
+    if (process.platform === 'darwin') this.reservedScreenPort ??= reserveScreenDirectPort();
+    const screenDirectPort = await this.reservedScreenPort;
+
     const vmDir = path.join(process.resourcesPath ?? '', 'vm');
 
     // Resolve platform static files path
@@ -486,6 +519,9 @@ export class BackendManager {
       ALLTERNIT_TUNE_SOURCE: resolveTuneSourceDir(),
       ALLTERNIT_STUDIO_PYTHON: resolveStudioPython({ repoRoot: path.resolve(__dirname, '..', '..', '..', '..') }),
       ...meetingNodeEnv(),
+      // allternit-api presents this to phone-remote's /stream.
+      ...screenStreamEnv(),
+      ...(screenDirectPort ? { ALLTERNIT_SCREEN_DIRECT_ADDR: `127.0.0.1:${screenDirectPort}` } : {}),
       ...(config.extraEnv ?? {}),
     };
     loadTartHostEnv(env);
@@ -518,6 +554,7 @@ export class BackendManager {
       if (this.kernelProc !== spawned) return;
       this.kernelProc = null;
       this.apiKey = null;
+      this.markDown();
 
       if (this.intentionalStop) return;
 
@@ -568,7 +605,17 @@ export class BackendManager {
     }
 
     log.info(`[BackendManager] Ready at ${this.getUrl()}`);
+    // Stopped or crashed since it answered: the next start reports ready.
+    if (this.kernelProc === spawned) {
+      this.screenDirectPort = screenDirectPort;
+      this.onReady?.();
+    }
     return this.getUrl();
+  }
+
+  private markDown(): void {
+    this.screenDirectPort = null;
+    this.onDown?.();
   }
 
   async stopBackend(): Promise<void> {
@@ -584,6 +631,7 @@ export class BackendManager {
       this.kernelProc = null;
       this.apiKey = null;
     }
+    this.markDown();
   }
 
   getUrl(): string {

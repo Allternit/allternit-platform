@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, net, powerMonitor, session, shell } from '
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { hardwareModel } from './hardware-model.js';
 import { openClerkOAuthPopup, setCookieOnSession } from './clerk-oauth-popup.js';
 import { stripDesktopHumanProof, stripDesktopProofParam } from './human-proof.js';
 import {
@@ -353,6 +354,8 @@ export class DesktopAuthManager {
   private relayHostHandler: RelayHostHandler | null = null;
   /** Settings "Allow new sessions from my other devices" (D6, default on); sent as `remote_start` at relay `authenticate`. */
   private remoteStartEnabled = true;
+  /** Settings "Let my devices see and control this computer". */
+  private screenSharingEnabled = false;
   /** relay.lock `startedAt` of the current hold; null = this process does not hold the lock. */
   private relayLockStartedAt: string | null = null;
   private remoteStartListener: RemoteStartListener | null = null;
@@ -1633,13 +1636,14 @@ export class DesktopAuthManager {
   }
 
   private async sendHeartbeat(): Promise<void> {
+    const model = await hardwareModel();
     if (!this.session) return;
     const response = await fetch(
       `${cloudApiBaseUrl()}/api/v1/runtime-devices/${encodeURIComponent(this.session.runtimeId)}/heartbeat`,
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${this.session.accessToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ runtimeVersion: app.getVersion() }),
+        body: JSON.stringify({ runtimeVersion: app.getVersion(), hardwareModel: model }),
       },
     );
     if (response.status === 401 || response.status === 403) {
@@ -1861,6 +1865,10 @@ export class DesktopAuthManager {
     }
   }
 
+  setScreenSharingEnabled(enabled: boolean): void {
+    this.screenSharingEnabled = enabled;
+  }
+
   /** Real quit or unpair: drop relay.lock so gizzi's connector may take the relay. */
   releaseRelayLock(): void {
     if (!this.relayLockStartedAt) return;
@@ -1915,6 +1923,12 @@ export class DesktopAuthManager {
     );
     if (sessionStartRoute && !this.remoteStartEnabled) {
       this.sendRelayJson(socket, requestId, 403, REMOTE_START_OFF_ERROR);
+      return;
+    }
+    // phone-remote refuses these itself when it is ours; this also covers a
+    // server on its port that Desktop did not start.
+    if (!this.screenSharingEnabled && /^\/(?:api\/)?v1\/remote-control\/desktop(?:[/?]|$)/.test(requestPath)) {
+      this.sendRelayJson(socket, requestId, 403, { error: 'turned_off', message: 'Seeing and controlling this computer is turned off in Allternit Desktop.' });
       return;
     }
 

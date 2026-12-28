@@ -26,6 +26,8 @@ struct RelayRuntimeDevice: Decodable, Sendable, Identifiable, Equatable {
     let wakeable: Bool?
     let accountCloud: Bool?
     let relayConnectionCount: Int?
+    /// What the machine is, when its Allternit Desktop reports it.
+    let hardwareModel: String?
 
     var isOnline: Bool { status == "online" || status == "busy" }
     var isPreferred: Bool { preferred == true }
@@ -41,7 +43,7 @@ struct RelayRuntimeDevice: Decodable, Sendable, Identifiable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, runtimeType, hostname, platform, status, lastSeenAt
-        case preferred, wakeable, relayConnections, accountCloud
+        case preferred, wakeable, relayConnections, accountCloud, hardwareModel
     }
 
     init(from decoder: Decoder) throws {
@@ -56,6 +58,7 @@ struct RelayRuntimeDevice: Decodable, Sendable, Identifiable, Equatable {
         preferred = try? c.decodeIfPresent(Bool.self, forKey: .preferred)
         accountCloud = try? c.decodeIfPresent(Bool.self, forKey: .accountCloud)
         wakeable = try? c.decodeIfPresent(Bool.self, forKey: .wakeable)
+        hardwareModel = try? c.decodeIfPresent(String.self, forKey: .hardwareModel)
         relayConnectionCount = (try? c.decodeIfPresent([RelayConnectionInfo].self, forKey: .relayConnections))?.count
     }
 }
@@ -239,7 +242,8 @@ final class RuntimeRelayClient: @unchecked Sendable {
     /// runtime `runtimeId`. The returned task is already resumed and past
     /// the `allternit_socket_ready` sentinel, so every frame the caller
     /// receives is the runtime's own. Calling `resume()` again is a no-op.
-    func webSocket(path: String, runtimeId: String) async throws -> URLSessionWebSocketTask {
+    /// `maximumMessageSize` raises URLSession's 1 MB limit for one message.
+    func webSocket(path: String, runtimeId: String, maximumMessageSize: Int? = nil) async throws -> URLSessionWebSocketTask {
         let escapedId = Self.escapePathSegment(runtimeId)
         let ticketURL = AppConfig.cloudAPIBaseURL
             .appendingPathComponent("api/v1/runtime-devices/\(escapedId)/socket-ticket")
@@ -290,6 +294,7 @@ final class RuntimeRelayClient: @unchecked Sendable {
         guard let socketURL = components.url else { throw APIError.invalidResponse }
 
         let task = session.webSocketTask(with: socketURL)
+        if let maximumMessageSize { task.maximumMessageSize = maximumMessageSize }
         task.resume()
         // Wait for the tunnel handshake; a socket that never gets ready is
         // torn down after 20 s so the caller's receive loop fails cleanly.
@@ -301,8 +306,14 @@ final class RuntimeRelayClient: @unchecked Sendable {
         while true {
             let message: URLSessionWebSocketTask.Message
             do {
-                message = try await task.receive()
+                message = try await withTaskCancellationHandler {
+                    try await task.receive()
+                } onCancel: {
+                    task.cancel(with: .goingAway, reason: nil)
+                }
             } catch {
+                // The caller gave up, which says nothing about the computer.
+                if Task.isCancelled { throw CancellationError() }
                 await MainActor.run { RuntimeRelayStore.shared.markUnreachable(runtimeId) }
                 throw RuntimeRelayError.unreachable
             }

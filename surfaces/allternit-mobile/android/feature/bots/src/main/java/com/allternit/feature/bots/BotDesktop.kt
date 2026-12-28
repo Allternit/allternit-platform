@@ -41,6 +41,7 @@ import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.rfb.BarIcon
+import com.allternit.core.rfb.BotDesktopSource
 import com.allternit.core.rfb.ComputerDriveScreen
 import com.allternit.core.rfb.ComputerRecord
 import com.allternit.core.rfb.ComputersApi
@@ -51,6 +52,7 @@ import com.allternit.feature.artifacts.LibraryNet
 import com.allternit.feature.artifacts.friendly
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.ChatBackend
 import kotlinx.coroutines.launch
 
 /** A bot's desktop sandbox (iOS BotDesktopStatus, `/api/v1/bots/:id/desktop`). */
@@ -151,7 +153,7 @@ object BotDesktopStore {
  * its live screen.
  */
 @Composable
-internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Boolean = false) {
+internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, backend: ChatBackend, embedded: Boolean = false) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val entry = BotDesktopStore.entries[bot.id]
@@ -238,12 +240,12 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
     if (embedded) Box(Modifier.fillMaxSize().testTag("botComputerScreen")) { body() } else BotScreen("Computer", nav, subtitle = bot.displayName, testTag = "botComputerScreen", dock = true, content = body)
     viewing?.let { status ->
         Dialog(onDismissRequest = { viewing = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            BotDesktopView(bot, status, onClose = { viewing = null })
+            BotDesktopView(bot, status, backend, onClose = { viewing = null })
         }
     }
     driving?.let { computer ->
         Dialog(onDismissRequest = { driving = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            ComputerDriveScreen(computer, backTitle = "Computer", onBack = { driving = null })
+            ComputerDriveScreen(computer, rememberScreenRelay(backend), backTitle = "Computer", onBack = { driving = null })
         }
     }
 }
@@ -254,10 +256,11 @@ internal fun BotComputerScreen(bot: BotRecord, nav: BotNavigator, embedded: Bool
  * bot" or the view-only banner. Input only leaves while the store says `human_controls`.
  */
 @Composable
-internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, onClose: () -> Unit) {
+internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, backend: ChatBackend, onClose: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    val session = remember(status.sandboxId) { RfbSession(status.wsUrl.orEmpty(), status.controlState == "human_controls") }
+    val relay = rememberScreenRelay(backend)
+    val session = remember(status.sandboxId) { RfbSession(BotDesktopSource(relay, bot.id, status.sandboxId), status.controlState == "human_controls") }
     val live = BotDesktopStore.entries[bot.id]?.status?.controlState ?: status.controlState
     session.allowsInput = live == "human_controls"
     var keyboard by remember { mutableStateOf(false) }

@@ -37,6 +37,8 @@ sealed class RfbException(message: String) : Exception(message) {
     class NotConnected : RfbException("The desktop stream isn't connected.")
     /** The computer's screen sharing asks for a sign-in the viewer doesn't have yet (Apple's needs the user name too). */
     class CredentialsRequired(val needsUsername: Boolean) : RfbException("This computer's screen sharing asks for a password.")
+    /** No computer gives a token for this screen: trying again by itself won't help. */
+    class AccessRefused(reason: String) : RfbException(reason)
     /** SecurityResult said no: wrong name or password, or access refused. */
     class AuthenticationFailed(reason: String) : RfbException(reason)
 }

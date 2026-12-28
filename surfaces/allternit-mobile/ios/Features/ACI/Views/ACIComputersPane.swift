@@ -30,6 +30,14 @@ struct ACIComputersPane: View {
     /// A computer with the Files drive on opens its detail (design 4A).
     @State private var detailComputer: RelayRuntimeDevice? = nil
     @State private var toast: ACIToast.Message? = nil
+    /// The card that is open as a sheet, and where it grew from.
+    @State private var opened: (card: ComputerCardModel, from: CGRect)? = nil
+    /// The sheet's picture is filling, or fills, the phone.
+    @State private var showsScreen = false
+    @State private var screenGone = false
+    @State private var openingRecord: Task<ComputerRecord?, Never>?
+    private struct ConsoleTarget: Identifiable { let computer: ACIComputersClient.ConsoleComputer; let section: String?; var id: String { computer.id + (section ?? "") } }
+    @State private var consoleTarget: ConsoleTarget? = nil
     /// Account flag `computers_console`: off = today's screen, unchanged.
     @State private var consoleOn = false
     @State private var isBrowserComputerOpen = false
@@ -37,7 +45,7 @@ struct ACIComputersPane: View {
     @State private var query = ""
     @State private var searching = false
     /// View button: List or Grid for the computers, stored per view.
-    @AppStorage("allternit-overview-layout:phone:computers") private var layoutRaw = OverviewLayout.list.rawValue
+    @AppStorage("allternit-overview-layout:phone:computers") private var layoutRaw = OverviewLayout.grid.rawValue
     @State private var filterOpen = false
     @State private var barHidden = false
     @State private var statusFilter: StatusFilter = .all
@@ -95,8 +103,8 @@ struct ACIComputersPane: View {
 
     private var loading: Bool { relay.availability == .unknown }
 
-    /// Grid and Deck show computer screens when the console is on; List is today's screen.
-    private var screensLayout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .list }
+    /// Grid (the default) and Deck show each computer as its hardware; List is the plain list.
+    private var screensLayout: OverviewLayout { OverviewLayout(stored: layoutRaw) ?? .grid }
 
     /// Search text and Status filter for the screens (same rule as the list: not offline / asleep / stopped = online).
     private func screenMatches(_ c: ACIComputersClient.ConsoleComputer) -> Bool {
@@ -168,7 +176,9 @@ struct ACIComputersPane: View {
                                            readsSavedServers: !isViewPreview,
                                            filter: screenMatches,
                                            isFiltering: statusFilter != .all || !query.isEmpty,
-                                           onAdd: { addRequest = AddRequest(text: "") })
+                                           onAdd: { addRequest = AddRequest(text: "") },
+                                           agents: { c in agents(on: [c.id, c.relayId] + c.aliases) },
+                                           liftedId: opened?.card.id, onOpen: open)
                     } else {
                         if consoleOn { ACIConsoleSection(reloadKey: consoleReload, readsSavedServers: !isViewPreview) }
                         machines
@@ -215,7 +225,7 @@ struct ACIComputersPane: View {
                         .accessibilityLabel("Search computers")
                         PhoneFilterSlotButton(open: $filterOpen, activeIcon: statusFilter == .all ? nil : statusFilter.icon,
                                               accessibilityLabelText: "Filter computers")
-                        PhoneViewButton(raw: $layoutRaw, fallback: .list, options: OverviewLayout.allCases)
+                        PhoneViewButton(raw: $layoutRaw, fallback: .grid, options: OverviewLayout.allCases)
                             .frame(width: 44, height: 44)
                     }
                 }
@@ -268,7 +278,12 @@ struct ACIComputersPane: View {
             }
         }
         #endif
-        .task { consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil }
+        .task {
+            #if DEBUG
+            if ComputersGallery.isOn { consoleOn = true; return }
+            #endif
+            consoleOn = (try? await AccountFlagsClient.shared.string("computers_console")) != nil
+        }
         .overlay(alignment: .bottom) { ACIToast(message: $toast) }
         .sheet(isPresented: $isPairOpen) { ACIPairComputerSheet() }
         .sheet(isPresented: $isControlOpen, onDismiss: { Task { await readControlWaiting() } }) { ControlView() }
@@ -290,8 +305,10 @@ struct ACIComputersPane: View {
         .sheet(item: $screenPicker) { picker in
             ACIComputerScreenSheet(runtimeId: picker.runtimeId)
         }
-        .fullScreenCover(item: $openComputer) { computer in
-            ACIComputerDesktopCover(computer: computer, backTitle: "Computers")
+        .overlay { cardSheet }
+        .sheet(item: $consoleTarget) { ACIConsoleDetailView(computer: $0.computer, section: $0.section) }
+        .fullScreenCover(item: $openComputer, onDismiss: { if showsScreen { screenGone = true } }) { computer in
+            ACIComputerDesktopCover(computer: computer, backTitle: "Computers", stillDismiss: showsScreen)
         }
         .fullScreenCover(isPresented: $isBrowserComputerOpen) { ACIBrowserComputerCover() }
         .fullScreenCover(item: $detailComputer) { device in
@@ -539,9 +556,13 @@ struct ACIComputersPane: View {
             .accessibilityElement(children: .combine)
         } else {
             Group {
-                if (OverviewLayout(stored: layoutRaw) ?? .list) == .grid {
+                if screensLayout != .list {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
-                        ForEach(shownDevices) { device in computerRow(device) }
+                        ForEach(shownDevices) { device in
+                            ComputerCard(model: .init(source: .paired(device), agents: agents(on: [device.id])),
+                                         lifted: opened?.card.id == device.id,
+                                         onOpen: { open(.init(source: .paired(device), agents: agents(on: [device.id])), from: $0) }) { EmptyView() }
+                        }
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -550,6 +571,88 @@ struct ACIComputersPane: View {
                 }
             }
             .accessibilityLabel("Your computers")
+        }
+    }
+
+    // MARK: Card → sheet → screen
+
+    /// Agents running on a computer, by any of its ids.
+    private func agents(on ids: [String]) -> [String] {
+        agentsStore.activeAgents.filter { a in [a.runtimeId, a.computerId].contains { $0.map(ids.contains) == true } }.map(\.displayName)
+    }
+
+    private func open(_ card: ComputerCardModel, from frame: CGRect) {
+        guard opened == nil else { return }
+        filterOpen = false
+        screenGone = false
+        opened = (card, frame)
+    }
+
+    @ViewBuilder private var cardSheet: some View {
+        if let opened {
+            ComputerCardSheet(model: opened.card, from: opened.from, rows: rows(for: opened.card), showsScreen: $showsScreen,
+                              gone: screenGone, onAction: { act($0, on: opened.card) }, onFilled: { showScreen(of: opened.card) },
+                              onClosed: { self.opened = nil })
+        }
+    }
+
+    private func rows(for card: ComputerCardModel) -> [ComputerCardSheet.Row] {
+        var out: [ComputerCardSheet.Row] = []
+        var saved = false, files = false, console = false
+        switch card.source {
+        case .console(let c): saved = ACISavedServers.isSaved(c); files = !saved; console = true
+        case .paired(let d): files = self.files.hasFiles(d.id)
+        }
+        if card.online && !saved { out.append(.init(action: .screen, icon: "display", title: "See the screen")) }
+        if console && !saved { out.append(.init(action: .terminal, icon: "terminal", title: "Terminal")) }
+        if files { out.append(.init(action: .files, icon: "folder", title: "Files")) }
+        if !card.agents.isEmpty { out.append(.init(action: .agents, icon: "sparkles", title: "Agents here", note: "\(card.agents.count)")) }
+        if console { out.append(.init(action: .details, icon: "slider.horizontal.3", title: "Health and settings")) }
+        return out
+    }
+
+    private func act(_ action: ComputerSheetAction, on card: ComputerCardModel) {
+        switch action {
+        case .screen:
+            screenGone = false
+            showsScreen = true
+            openingRecord = Task { await screenRecord(for: card) }
+        case .agents:
+            let run = agentsStore.activeAgents.first { card.agents.contains($0.displayName) }?.runId
+            opened = nil
+            nav.focusRunId = run
+        case .terminal, .files, .details:
+            switch card.source {
+            case .console(let c): consoleTarget = .init(computer: c, section: action == .terminal ? "Terminal" : action == .files ? "Files" : nil)
+            case .paired(let d): detailComputer = d
+            }
+        }
+    }
+
+    /// The viewer's record for this computer: its own Mac or PC over the relay, or the cloud computer.
+    private func screenRecord(for card: ComputerCardModel) async -> ComputerRecord? {
+        #if DEBUG
+        if ComputersGallery.isOn { return ComputersGallery.record(card.id) }
+        #endif
+        if case .console(let c) = card.source, c.kind == "cloud",
+           let own = try? await BotModeClient.shared.listComputers(), let match = own.first(where: { c.matches($0.id) }) { return match }
+        return ComputerScreenRoute.host(in: (try? await ComputerScreenRoute.list(on: card.runtimeId)) ?? [])
+    }
+
+    private func showScreen(of card: ComputerCardModel) {
+        let account = NativeAccountSessionIdentity.current
+        Task {
+            let record = await openingRecord?.value
+            guard account == .current, opened?.card.id == card.id, showsScreen else { return }
+            guard let record else {
+                screenGone = true
+                toast = .init(kind: .error, title: "Couldn't reach \(card.name)", detail: "Check that Allternit Desktop is open on it, then try again.")
+                return
+            }
+            // The picture already fills the phone, so the viewer appears in place.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { openComputer = record }
         }
     }
 
@@ -846,14 +949,22 @@ struct ACIComputerScreenSheet: View {
 struct ACIComputerDesktopCover: View {
     let computer: ComputerRecord
     let backTitle: String
+    /// Opened from a card: the picture goes back into it, so the cover itself doesn't slide.
+    var stillDismiss = false
     @Environment(\.dismiss) private var dismiss
+
+    private func close() {
+        var t = Transaction()
+        t.disablesAnimations = stillDismiss
+        withTransaction(t) { dismiss() }
+    }
 
     var body: some View {
         NavigationStack {
-            ComputerDriveView(computer: computer, closeCover: { dismiss() })
+            ComputerDriveView(computer: computer, closeCover: close)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: {
+                        Button(action: close) {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold))
                                 Text(backTitle)
@@ -1427,8 +1538,9 @@ struct ACIConsoleDetailView: View {
     @State private var computer: ACIComputersClient.ConsoleComputer
     @Environment(\.dismiss) private var dismiss
 
-    init(computer: ACIComputersClient.ConsoleComputer) {
+    init(computer: ACIComputersClient.ConsoleComputer, section: String? = nil) {
         _computer = State(initialValue: computer)
+        _section = State(initialValue: section.flatMap(Section.init(rawValue:)) ?? .overview)
     }
 
     private enum Section: String, CaseIterable, Identifiable {
@@ -1437,7 +1549,7 @@ struct ACIConsoleDetailView: View {
         case access = "Access", backups = "Backups", health = "Health", settings = "Settings"
         var id: String { rawValue }
     }
-    @State private var section: Section = .overview
+    @State private var section: Section
 
     var body: some View {
         // D2-13i: auth on open (session ended, host key changed) before the detail.

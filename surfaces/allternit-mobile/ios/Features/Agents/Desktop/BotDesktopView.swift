@@ -47,7 +47,8 @@ struct BotDesktopView: View {
     init(agent: AgentRecord, status: BotDesktopStatus) {
         self.agent = agent
         _session = StateObject(wrappedValue: BotDesktopSession(
-            wsPath: status.wsURL ?? "",
+            botId: agent.id,
+            sandboxId: status.sandboxId,
             controlState: status.controlState
         ))
     }
@@ -333,6 +334,8 @@ struct DesktopInteractionOverlay: UIViewRepresentable {
     var onTap: (CGPoint) -> Void
     var onRightClick: (CGPoint) -> Void
     var onKeysym: (_ keysym: UInt32, _ down: Bool) -> Void
+    /// Set = this view owns moves, scrolls and pinches too (the phone trackpad).
+    var onTouch: ((DesktopTouch) -> Void)? = nil
 
     func makeUIView(context: Context) -> DesktopKeyboardCaptureView {
         let view = DesktopKeyboardCaptureView()
@@ -353,13 +356,27 @@ struct DesktopInteractionOverlay: UIViewRepresentable {
         view.onTap = onTap
         view.onRightClick = onRightClick
         view.onKeysym = onKeysym
+        view.onTouch = onTouch
     }
 }
 
-final class DesktopKeyboardCaptureView: UIView, UIKeyInput {
+/// A finger on the phone trackpad. Deltas are since the last event.
+enum DesktopTouch {
+    case began(CGPoint)
+    case moved(CGSize, at: CGPoint)
+    case ended
+    case scrolled(CGSize, at: CGPoint)
+    case pinched(CGFloat, at: CGPoint)
+}
+
+final class DesktopKeyboardCaptureView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     var onTap: ((CGPoint) -> Void)?
     var onRightClick: ((CGPoint) -> Void)?
     var onKeysym: ((UInt32, Bool) -> Void)?
+    var onTouch: ((DesktopTouch) -> Void)? { didSet { installTouches() } }
+    private var touchesInstalled = false
+    /// Two fingers either scroll or pinch; the first clear pinch decides for that touch.
+    private var pinching = false
 
     override var canBecomeFirstResponder: Bool { true }
 
@@ -407,6 +424,66 @@ final class DesktopKeyboardCaptureView: UIView, UIKeyInput {
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
         onRightClick?(recognizer.location(in: self))
+    }
+
+    // MARK: - Trackpad
+
+    private func installTouches() {
+        guard onTouch != nil, !touchesInstalled else { return }
+        touchesInstalled = true
+        isMultipleTouchEnabled = true
+        let move = UIPanGestureRecognizer(target: self, action: #selector(handleMove(_:)))
+        move.maximumNumberOfTouches = 1
+        let scroll = UIPanGestureRecognizer(target: self, action: #selector(handleScroll(_:)))
+        scroll.minimumNumberOfTouches = 2
+        scroll.maximumNumberOfTouches = 2
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        scroll.delegate = self
+        pinch.delegate = self
+        [move, scroll, pinch].forEach(addGestureRecognizer)
+    }
+
+    func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
+        (a is UIPinchGestureRecognizer && b is UIPanGestureRecognizer) || (a is UIPanGestureRecognizer && b is UIPinchGestureRecognizer)
+    }
+
+    @objc private func handleMove(_ recognizer: UIPanGestureRecognizer) {
+        let point = recognizer.location(in: self)
+        switch recognizer.state {
+        case .began: onTouch?(.began(point))
+        case .changed:
+            let d = recognizer.translation(in: self)
+            recognizer.setTranslation(.zero, in: self)
+            onTouch?(.moved(CGSize(width: d.x, height: d.y), at: point))
+        case .ended, .cancelled, .failed: onTouch?(.ended)
+        default: break
+        }
+    }
+
+    @objc private func handleScroll(_ recognizer: UIPanGestureRecognizer) {
+        switch recognizer.state {
+        case .changed:
+            let d = recognizer.translation(in: self)
+            recognizer.setTranslation(.zero, in: self)
+            if !pinching { onTouch?(.scrolled(CGSize(width: d.x, height: d.y), at: recognizer.location(in: self))) }
+        case .ended, .cancelled, .failed: onTouch?(.ended)
+        default: break
+        }
+    }
+
+    @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+        switch recognizer.state {
+        case .began: pinching = false
+        case .changed:
+            if !pinching {
+                guard abs(recognizer.scale - 1) > 0.08 else { return }
+                pinching = true
+            } else {
+                onTouch?(.pinched(recognizer.scale, at: recognizer.location(in: self)))
+            }
+            recognizer.scale = 1
+        default: pinching = false
+        }
     }
 
     // MARK: - UIKeyInput (software keyboard + hardware printable keys)

@@ -181,6 +181,20 @@ final class ComputerScreenRoutingTests: XCTestCase {
         XCTAssertNil(ComputerScreenRoute.host(in: records + records))
     }
 
+    func testTheRelaysPickIsAskedFirstAndOnce() {
+        XCTAssertEqual(ComputerScreenRoute.candidates(active: "work", online: ["home", "work"]), ["work", "home"])
+        XCTAssertEqual(ComputerScreenRoute.candidates(active: nil, online: ["home"]), ["home"])
+        XCTAssertEqual(ComputerScreenRoute.candidates(active: nil, online: []), [])
+    }
+
+    func testBotDesktopPathMustBeThatBotsOwn() {
+        let path = "/ws/bots/b1/desktop/vnc?sandbox_id=s&token=a%2Bb"
+        XCTAssertEqual(BotDesktopTarget.path(path, botId: "b1"), path)
+        for other in [nil, "", "/ws/bots/b2/desktop/vnc?token=t", "https://x.test/ws/bots/b1/desktop/vnc?token=t"] {
+            XCTAssertNil(BotDesktopTarget.path(other, botId: "b1"))
+        }
+    }
+
     func testTicketPathIsComputerBoundAndEscapedExactlyOnce() throws {
         let status = ComputerViewStatus(id: "c1", status: "running", name: nil, ws: .init(vnc: "/ws/computers/c1/vnc"))
         let path = try ComputerScreenTarget.path(status: status, id: "c1", token: "ab+c&d=?")
@@ -293,5 +307,58 @@ final class ComputerScreenInteractionTests: XCTestCase {
         let state = try JSONDecoder().decode(ComputerControlState.self, from: data)
         XCTAssertNil(state.guarded_renewal)
         XCTAssertNil(state.guarded_release)
+    }
+
+    // MARK: Phone trackpad
+
+    private let phone = CGSize(width: 402, height: 874)
+    private let phoneInsets = EdgeInsets(top: 59, leading: 0, bottom: 140, trailing: 0)
+
+    private func phoneMap(_ zoom: CGFloat, _ pan: CGSize = .zero) -> ComputerViewportTransform {
+        ComputerViewportTransform(framebuffer: CGSize(width: 1440, height: 900), viewport: phone, zoom: zoom, pan: pan, insets: phoneInsets)
+    }
+
+    /// The same finger travel moves the pointer the same distance on the glass at every zoom.
+    func testTrackpadTravelDoesNotChangeWithZoom() {
+        let start = CGPoint(x: 700, y: 450)
+        for zoom in [1, 2, 3.5, 8] as [CGFloat] {
+            let map = phoneMap(zoom)
+            let end = ComputerTrackpad.moved(start, by: CGSize(width: 10, height: -6), map: map)
+            let a = ComputerTrackpad.position(start, map: map), b = ComputerTrackpad.position(end, map: map)
+            XCTAssertEqual(b.x - a.x, 15, accuracy: 0.01)
+            XCTAssertEqual(b.y - a.y, -9, accuracy: 0.01)
+        }
+    }
+
+    /// At Fill the Dock and the menu bar can both be reached: the pointer never ends up under the keys or the island.
+    func testFilledPictureSlidesClearOfKeysAndIsland() {
+        let zoom = ComputerViewportTransform.fillZoom(framebuffer: CGSize(width: 1440, height: 900), viewport: phone)
+        for corner in [CGPoint(x: 0, y: 899), CGPoint(x: 1439, y: 899), CGPoint(x: 0, y: 0), CGPoint(x: 1439, y: 0)] {
+            let from = phoneMap(zoom)
+            let map = phoneMap(zoom, ComputerTrackpad.follow(corner, map: from, viewport: phone, insets: phoneInsets))
+            let p = ComputerTrackpad.position(corner, map: map)
+            XCTAssertGreaterThanOrEqual(p.y, phoneInsets.top - 0.01)
+            XCTAssertLessThanOrEqual(p.y, phone.height - phoneInsets.bottom + 0.01)
+            XCTAssertTrue((-0.01...402.01).contains(p.x))
+        }
+    }
+
+    // MARK: Hardware
+
+    func testHardwareMatch() {
+        func art(_ model: String?, _ name: String = "Work", _ os: String = "macos", cloud: Bool = false) -> ComputerArt {
+            .match(model: model, name: name, os: os, cloud: cloud)
+        }
+        XCTAssertEqual(art("MacBookPro18,3"), .laptop)
+        XCTAssertEqual(art("Mac16,11"), .mini)
+        XCTAssertEqual(art("Mac13,1"), .studio)
+        XCTAssertEqual(art(nil, "Office iMac"), .imac)
+        XCTAssertEqual(art(nil), .laptop)
+        XCTAssertEqual(art("LENOVO ThinkPad X1 laptop", "FRONT-DESK", "windows"), .winlaptop)
+        XCTAssertEqual(art(nil, "FRONT-DESK", "windows"), .pc)
+        XCTAssertEqual(art(nil, "nas", "linux"), .server)
+        XCTAssertEqual(art(nil, "zgx1", "linux"), .box)
+        XCTAssertEqual(art("Beelink SER8", "WORK", "windows"), .box)
+        XCTAssertEqual(art("MacBook Pro", cloud: true), .cloud)
     }
 }

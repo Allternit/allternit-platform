@@ -76,7 +76,7 @@ enum InstanceConnection {
             return nil
         }
 
-        if MeshClient.shared.state.isUp,
+        if MeshClient.shared.isPreferred,
            let mesh = store.instances.first(where: { $0.isOnline && $0.isMeshInstance }),
            let url = mesh.instanceURL,
            let proxyURL = try? await MeshClient.shared.localProxyBaseURL(forMeshURL: url) {
@@ -205,8 +205,9 @@ enum InstanceConnection {
         return try await session.bytes(for: request)
     }
 
-    /// The runtime id runtime-API calls relay through, nil for direct.
-    private nonisolated static func runtimeAPIRelayTarget() async throws -> String? {
+    /// The runtime id runtime-API calls relay through, nil for direct. Callers
+    /// that must stay on one computer ask once and keep the answer.
+    nonisolated static func runtimeAPIRelayTarget() async throws -> String? {
         let (environment, paired) = await MainActor.run {
             (EnvironmentStore.shared.environment, EnvironmentStore.shared.pairedRuntimeId)
         }
@@ -278,9 +279,12 @@ enum InstanceConnection {
     /// inside MeshClient) and waits for the join (enroll plus the Go-side
     /// start, which blocks up to ~60s — callers should show a "Connecting…"
     /// state while this runs). nil when the mesh can't be used: a failed
-    /// enroll or start leaves state `.failed`.
+    /// enroll or start leaves state `.failed`, and "Disconnect this phone"
+    /// holds until the person connects it again.
     private static func resolveMeshProxyBaseURL(for url: URL) async -> URL? {
         let mesh = MeshClient.shared
+        guard !mesh.disconnected else { return nil }
+        mesh.useForTerminal()
         if !mesh.state.isUp {
             await mesh.startWithPlatformAuth()
             // start() is fire-and-forget; poll the published state until

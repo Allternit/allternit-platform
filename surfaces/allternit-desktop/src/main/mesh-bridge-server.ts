@@ -5,6 +5,8 @@
  * every request must carry the API's spawn-time desktop secret.
  *
  * POST /mesh/tcp {"target": "100.x.y.z:5900"} → {"address": "127.0.0.1:port"}
+ * GET /mesh/screen → {"host": "100.x.y.z", "port": 8478}, or 404 while this Mac's
+ * screen is not reachable over the mesh (CONTRACT-computer-stream, section 9)
  */
 import * as http from 'node:http';
 import log from 'electron-log';
@@ -12,6 +14,7 @@ import log from 'electron-log';
 export interface MeshBridgeDeps {
   secret: () => string | null;
   loopbackFor: (target: string) => Promise<string>;
+  screenAddress: () => { host: string; port: number } | null;
 }
 
 export function handleMeshBridgeRequest(
@@ -23,9 +26,14 @@ export function handleMeshBridgeRequest(
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
   };
-  if (req.method !== 'POST' || req.url !== '/mesh/tcp') return reply(404, { error: 'not_found' });
+  const wantsScreen = req.method === 'GET' && req.url === '/mesh/screen';
+  if (!wantsScreen && (req.method !== 'POST' || req.url !== '/mesh/tcp')) return reply(404, { error: 'not_found' });
   const secret = deps.secret();
   if (!secret || req.headers['x-allternit-desktop-access-token'] !== secret) return reply(403, { error: 'forbidden' });
+  if (wantsScreen) {
+    const address = deps.screenAddress();
+    return address ? reply(200, address) : reply(404, { error: 'not_found' });
+  }
   let raw = '';
   req.on('data', (chunk: Buffer) => {
     raw += chunk.toString();

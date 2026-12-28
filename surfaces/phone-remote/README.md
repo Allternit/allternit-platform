@@ -147,6 +147,16 @@ ScreenCaptureKit *hangs silently* instead of erroring. Node-spawned (the normal
    flag (also surfaced in the WS `hello` message), and re-check it after
    terminal updates (macOS sometimes revokes grants on app signature changes).
 
+## `/stream` (H.264, for allternit-api)
+
+`GET ws /stream` sends the screen as H.264 to allternit-api. The messages are in
+`docs/contracts/CONTRACT-computer-stream-2026-12-27.md`; the code is
+`server/lib/stream.mjs`. It needs `Authorization: Bearer $ALLTERNIT_SCREEN_STREAM_KEY`,
+loopback included, and refuses everything when that variable is unset. Allternit
+Desktop sets it once per launch, so a server started by hand has no stream.
+`X-Allternit-Control: 1` marks the socket that may send input. It has its own
+capture, so `/ws` and `/frame` are unaffected. macOS with `--capture sckit` only.
+
 ## Configuration
 
 ```

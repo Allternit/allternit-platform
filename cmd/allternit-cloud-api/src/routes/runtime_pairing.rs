@@ -163,6 +163,7 @@ struct RuntimeDeviceView {
     platform: Option<String>,
     version: Option<String>,
     version_reported_at: Option<DateTime<Utc>>,
+    hardware_model: Option<String>,
     capabilities: String,
     public_key_fingerprint: String,
     status: String,
@@ -896,7 +897,7 @@ async fn list_runtime_devices(
     let user = approver_from_headers(&state, &headers).await?;
     let devices = sqlx::query_as::<_, RuntimeDeviceView>(
         r#"
-        SELECT d.id, d.name, d.runtime_type, d.hostname, d.platform, d.version, d.version_reported_at, d.capabilities,
+        SELECT d.id, d.name, d.runtime_type, d.hostname, d.platform, d.version, d.version_reported_at, d.hardware_model, d.capabilities,
                d.public_key_fingerprint, d.status, d.last_seen_at, d.created_at,
                d.credential_expires_at, (p.node_id IS NOT NULL) AS preferred
         FROM runtime_devices d
@@ -949,6 +950,9 @@ async fn list_runtime_devices(
             "preferred": device.preferred,
             "accountCloud": selected == Some(device.id.as_str()),
         });
+        if let Some(model) = &device.hardware_model {
+            value["hardwareModel"] = serde_json::Value::String(model.clone());
+        }
         if !relay_connections.is_empty() {
             value["relayConnections"] = serde_json::Value::Array(relay_connections);
         }
@@ -1031,6 +1035,12 @@ fn reported_version(body: &serde_json::Value) -> Option<&str> {
     (version.len() <= 64 && pattern.is_match(version)).then_some(version)
 }
 
+/// What the computer is, in its own words. Shown as a picture and a label only.
+fn reported_hardware(body: &serde_json::Value) -> Option<&str> {
+    let model = body.get("hardwareModel")?.as_str()?.trim();
+    (!model.is_empty() && model.chars().count() <= 80 && !model.chars().any(char::is_control)).then_some(model)
+}
+
 async fn record_heartbeat(db: &PgPool, id: &str, body: &serde_json::Value) -> Result<(), ApiError> {
     let result = sqlx::query(
         "UPDATE runtime_devices SET status = 'online', last_seen_at = CURRENT_TIMESTAMP,
@@ -1044,6 +1054,13 @@ async fn record_heartbeat(db: &PgPool, id: &str, body: &serde_json::Value) -> Re
     .await?;
     if result.rows_affected() == 0 {
         return Err(ApiError::Unauthorized("Runtime unavailable".into()));
+    }
+    if let Some(model) = reported_hardware(body) {
+        sqlx::query("UPDATE runtime_devices SET hardware_model = $2 WHERE id = $1 AND hardware_model IS DISTINCT FROM $2")
+            .bind(id)
+            .bind(model)
+            .execute(db)
+            .await?;
     }
     Ok(())
 }
@@ -1977,6 +1994,14 @@ mod tests {
                 let after: (String, DateTime<Utc>) = sqlx::query_as(read).fetch_one(&db).await.unwrap();
                 assert_eq!(after, row);
             }
+        }
+        sqlx::query(include_str!("../../migrations_pg/211_runtime_hardware_model.sql"))
+            .execute(&db).await.unwrap();
+        for (sent, kept) in [("Mac16,11", "Mac16,11"), ("", "Mac16,11"), ("a\nb", "Mac16,11"), ("HP ZGX Nano mini pc", "HP ZGX Nano mini pc")] {
+            record_heartbeat(&db, "rd_1", &serde_json::json!({"hardwareModel": sent})).await.unwrap();
+            let model: String = sqlx::query_scalar("SELECT hardware_model FROM runtime_devices WHERE id = 'rd_1'")
+                .fetch_one(&db).await.unwrap();
+            assert_eq!(model, kept, "{sent:?}");
         }
         sqlx::query("UPDATE runtime_devices SET revoked_at = NOW()").execute(&db).await.unwrap();
         let body = serde_json::json!({"runtimeVersion":"9.0.0"});

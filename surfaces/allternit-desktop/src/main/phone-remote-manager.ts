@@ -34,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import log from 'electron-log';
 import { spawnSidecar } from './process-lifeline.js';
+import { screenStreamEnv } from './screen-stream-key.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +57,10 @@ export function phoneRemoteExitIsPermanent(code: number | null): boolean {
 }
 
 export class PhoneRemoteManager {
+  /** Off until the person turns it on (Settings). */
+  private sharing = false;
+  private sharingChange: Promise<void> = Promise.resolve();
+  private stops = 0;
   private static instance: PhoneRemoteManager;
   private proc: ChildProcess | null = null;
   private stopping = false;
@@ -73,6 +78,34 @@ export class PhoneRemoteManager {
       PhoneRemoteManager.instance = new PhoneRemoteManager();
     }
     return PhoneRemoteManager.instance;
+  }
+
+  /**
+   * Settings "Let my devices see and control this computer". Off: the server runs but
+   * refuses every screen and input request. Set before ensureStarted(); a change
+   * while running restarts the server, which ends open viewers.
+   */
+  setSharing(enabled: boolean): Promise<void> {
+    this.sharingChange = this.sharingChange.then(() => this.applySharing(enabled)).catch((error) => {
+      log.error('[PhoneRemote] could not apply the screen sharing switch:', error);
+    });
+    return this.sharingChange;
+  }
+
+  private async applySharing(enabled: boolean): Promise<void> {
+    if (this.sharing === enabled) return;
+    this.sharing = enabled;
+    const child = this.proc;
+    // Not running: the next start reads the new value.
+    if (!child) return;
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    // SIGUSR2 tells viewers it was turned off, then shuts down like SIGTERM.
+    this.stop(!enabled && process.platform !== 'win32' ? 'SIGUSR2' : 'SIGTERM');
+    const stops = this.stops;
+    await exited;
+    // The app is quitting: don't start it again.
+    if (this.stops !== stops) return;
+    await this.ensureStarted();
   }
 
   /**
@@ -123,8 +156,9 @@ export class PhoneRemoteManager {
    * Teardown: SIGTERM our child, escalate to SIGKILL after KILL_GRACE_MS.
    * Foreign instances are never touched (adopt-don't-kill).
    */
-  stop(): void {
+  stop(signal: NodeJS.Signals = 'SIGTERM'): void {
     this.stopping = true;
+    this.stops += 1;
     if (this.respawnTimer) {
       clearTimeout(this.respawnTimer);
       this.respawnTimer = null;
@@ -138,7 +172,7 @@ export class PhoneRemoteManager {
       this.proc = null;
       log.info('[PhoneRemote] Stopping phone-remote server…');
       try {
-        child.kill('SIGTERM');
+        child.kill(signal);
       } catch (error) {
         log.warn('[PhoneRemote] SIGTERM failed:', error);
       }
@@ -192,6 +226,8 @@ export class PhoneRemoteManager {
         ELECTRON_RUN_AS_NODE: '1',
         PORT: String(PORT),
         NODE_ENV: 'production',
+        ...screenStreamEnv(),
+        ALLTERNIT_SCREEN_SHARING: this.sharing ? 'on' : 'off',
       },
       stdio: ['ignore', out, out],
       windowsHide: true,

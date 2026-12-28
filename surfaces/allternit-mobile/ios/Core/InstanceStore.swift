@@ -55,7 +55,7 @@ final class InstanceStore: ObservableObject {
     ///
     /// Resolution order:
     /// 1. The pinned instance (`selectedInstanceID`), when still registered.
-    /// 2. While the mesh node is up: the first ONLINE mesh-URL instance,
+    /// 2. While the mesh node is up (not just for a live screen): the first ONLINE mesh-URL instance,
     ///    else the first mesh instance — the mesh path is private/E2E
     ///    (tailnet WireGuard), so it beats a public tunnel URL.
     /// 3. The first ONLINE instance, else the first instance.
@@ -64,7 +64,7 @@ final class InstanceStore: ObservableObject {
            let selected = instances.first(where: { $0.id == selectedInstanceID }) {
             return selected
         }
-        if MeshClient.shared.state.isUp {
+        if MeshClient.shared.isPreferred {
             if let mesh = instances.first(where: { $0.isOnline && $0.isMeshInstance })
                 ?? instances.first(where: { $0.isMeshInstance }) {
                 return mesh

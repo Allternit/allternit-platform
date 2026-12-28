@@ -160,6 +160,8 @@ struct ComputerRecord: Decodable, Identifiable, Hashable, Sendable {
     let os: String?
     let botId: String?
     let host: String?
+    /// The computer's id where it came from: for a `fabric` row, the paired machine.
+    let nativeId: String?
 
     var isRunning: Bool { status == "running" }
 
@@ -184,11 +186,13 @@ struct ComputerRecord: Decodable, Identifiable, Hashable, Sendable {
         os = try c.decodeIfPresent(String.self, forKey: .os)
         botId = try c.decodeIfPresent(String.self, forKey: .botId)
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        nativeId = try? c.decodeIfPresent(String.self, forKey: .nativeId)
     }
 
     enum CodingKeys: String, CodingKey {
         case id, kind, provider, status, name, os, host
         case botId = "bot_id"
+        case nativeId = "native_id"
     }
 }
 
@@ -198,7 +202,30 @@ private struct ComputerListResponse: Decodable {
 
 /// `GET /api/v1/computers/:id/status` (computer_embed.rs).
 struct ComputerViewStatus: Decodable, Sendable {
-    struct WS: Decodable, Sendable { let vnc: String }
+    struct WS: Decodable, Sendable {
+        let vnc: String
+        /// The screen as H.264. Only a Mac that can send it now has this; older servers never do.
+        var stream: String? = nil
+        /// Why a Mac that could offer `stream` doesn't: `turned_off` or `permission_needed`.
+        var streamOff: String? = nil
+        /// Where the Mac listens for `stream` on the person's private network.
+        var direct: Direct? = nil
+    }
+
+    /// Optional and only a hint, so an address this app can't use reads as none
+    /// and never fails the rest of the status.
+    struct Direct: Decodable, Sendable {
+        let address: ScreenDirectAddress?
+
+        private enum Keys: String, CodingKey { case host, port }
+
+        init(from decoder: Decoder) throws {
+            guard let fields = try? decoder.container(keyedBy: Keys.self),
+                  let host = try? fields.decode(String.self, forKey: .host),
+                  let port = try? fields.decode(Int.self, forKey: .port) else { address = nil; return }
+            address = ScreenDirectAddress(host: host, port: port)
+        }
+    }
     let id: String
     let status: String
     let name: String?
@@ -517,8 +544,9 @@ final class BotModeClient: @unchecked Sendable {
 
     /// Takes the control lease for this device. The device id header is what
     /// the web interceptor adds so control lands on this device
-    /// (computer_routes.rs `user_holder`).
-    func takeControl(computerId: String, renewing acquisition: String? = nil) async throws {
+    /// (computer_routes.rs `user_holder`). Returns the lease's `acquired_at`.
+    @discardableResult
+    func takeControl(computerId: String, renewing acquisition: String? = nil) async throws -> String? {
         let query = acquisition.map { "?renew=" + Self.query($0) } ?? ""
         var request = try await client.authorizedRequest(
             path: "computers/\(Self.escape(computerId))/control/take" + query, method: "POST"
@@ -528,6 +556,7 @@ final class BotModeClient: @unchecked Sendable {
         request.setValue("ios", forHTTPHeaderField: "x-allternit-device-platform")
         let (data, response) = try await client.send(request)
         try client.validate(response, data: data)
+        return (try? JSONDecoder().decode(ComputerControlTakeResponse.self, from: data))?.control?.acquiredAt
     }
 
     func releaseControl(computerId: String, acquiredAt: String? = nil) async throws {

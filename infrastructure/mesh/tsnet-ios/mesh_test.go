@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tailscale.com/envknob"
+	"tailscale.com/tsnet"
 )
 
 // serveTestNode returns a Node whose listen seam binds loopback, so ServeLocal
@@ -153,6 +154,61 @@ func TestCloseStopsServe(t *testing.T) {
 	n.mu.Unlock()
 	if serving {
 		t.Fatal("listener still live after Close")
+	}
+}
+
+// TestStartProxyForLeavesOtherProxiesAlone: a second target gets its own port
+// and the first, and StartProxy's, still accept. The node has no tailnet, so an
+// accepted connection is closed (EOF); a stopped proxy refuses it instead.
+func TestStartProxyForLeavesOtherProxiesAlone(t *testing.T) {
+	n := NewNode("test")
+	n.srv = &tsnet.Server{} // never started; only checked for nil here
+	start := func(f func(string, int) (int, error), host string) int {
+		t.Helper()
+		port, err := f(host, 8478)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return port
+	}
+	paired := start(n.StartProxy, "100.64.0.1")
+	first := start(n.StartProxyFor, "100.64.0.2")
+	second := start(n.StartProxyFor, "100.64.0.3")
+	if again := start(n.StartProxyFor, "100.64.0.2"); again != first {
+		t.Fatalf("same target moved from port %d to %d", first, again)
+	}
+	// Without a server the bridge closes the connection instead of dialing.
+	n.mu.Lock()
+	n.srv = nil
+	n.mu.Unlock()
+
+	answers := func(port int) bool {
+		t.Helper()
+		conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			return false
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		_, err = conn.Read(make([]byte, 1))
+		return err == io.EOF
+	}
+	for _, port := range []int{paired, first, second} {
+		if !answers(port) {
+			t.Fatalf("port %d stopped answering", port)
+		}
+	}
+	if err := n.StopProxyFor("100.64.0.3", 8478); err != nil {
+		t.Fatal(err)
+	}
+	if answers(second) || !answers(first) || !answers(paired) {
+		t.Fatal("StopProxyFor must stop its own target only")
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if answers(first) || answers(paired) {
+		t.Fatal("Close must stop every proxy")
 	}
 }
 

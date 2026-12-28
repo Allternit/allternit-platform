@@ -25,6 +25,7 @@ fn device(id: &str, name: &str, runtime_type: &str, platform: &str) -> DeviceRow
         last_sample: None,
         last_sample_at: None,
         machine_id: None,
+        hardware_model: None,
     }
 }
 

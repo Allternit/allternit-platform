@@ -92,6 +92,9 @@ pub struct ConsoleComputer {
     pub services_count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_backup_at: Option<DateTime<Utc>>,
+    /// What the machine says it is ("Mac16,11"). Clients pick its picture from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hardware_model: Option<String>,
     /// Every other id of the same machine (step 2.10): its other runtime
     /// devices and paired rows, a cloud computer's runtime device. Always
     /// sent. Any console route given one of these answers for this row.
@@ -170,6 +173,8 @@ pub struct DeviceRow {
     /// ~/.allternit/machine-id as sent at pairing (migration 119).
     #[sqlx(default)]
     pub machine_id: Option<String>,
+    #[sqlx(default)]
+    pub hardware_model: Option<String>,
 }
 
 async fn list_console(State(state): State<Arc<ApiState>>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -222,7 +227,7 @@ pub async fn load_console(db: &sqlx::PgPool, user_id: &str, organization_id: Opt
     .await?;
     let devices: Vec<DeviceRow> = sqlx::query_as(
         "SELECT d.id, d.name, d.runtime_type, d.hostname, d.platform, d.tailnet_ip, d.status, d.last_seen_at,
-                d.machine_id, ls.snapshot AS last_sample, ls.ts AS last_sample_at
+                d.machine_id, d.hardware_model, ls.snapshot AS last_sample, ls.ts AS last_sample_at
          FROM runtime_devices d
          LEFT JOIN LATERAL (
              SELECT s.snapshot, s.ts FROM computer_metric_samples s
@@ -482,6 +487,7 @@ fn cloud_computer(c: CloudRow, connected: &HashSet<String>) -> ConsoleComputer {
         last_sample: c.last_sample,
         services_count: None,
         last_backup_at: None,
+        hardware_model: None,
     }
 }
 
@@ -602,6 +608,9 @@ fn machine_computer(
         last_sample,
         services_count: None,
         last_backup_at: None,
+        hardware_model: device
+            .and_then(|d| d.hardware_model.clone())
+            .or_else(|| devs.iter().find_map(|d| d.hardware_model.clone())),
         paired_id: pc.map(|p| p.id.clone()),
         whole_disk: None,
         aliases,

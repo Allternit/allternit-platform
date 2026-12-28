@@ -1059,11 +1059,18 @@ struct AllternitMobileSettingsPage: View {
             if case .failed(let message) = mesh.state {
                 SettingsErrorBanner(message: FriendlyErrorMessage.from(message))
             }
+            SettingsSwitchRow(
+                title: "Use your private network for live screens",
+                detail: mesh.disconnected
+                    ? "This phone is disconnected. Connect it to use this."
+                    : "Opening a live screen connects this phone, so the picture can come straight from your Mac instead of through Allternit.",
+                isOn: $mesh.usedForScreens
+            )
             if case .up = mesh.state {
-                Button("Disconnect this phone") { mesh.stop() }
+                Button("Disconnect this phone") { mesh.disconnect() }
                     .buttonStyle(SettingsQuietButtonStyle())
             } else {
-                Button("Connect this phone") { Task { await mesh.startWithPlatformAuth() } }
+                Button("Connect this phone") { Task { await mesh.connect() } }
                     .buttonStyle(SettingsPrimaryButtonStyle())
                     .disabled(mesh.state == .starting)
             }

@@ -134,8 +134,14 @@ use allternit_cowork_runtime::{
 use allternit_cowork_scheduler::{api::ApiState as SchedulerApiState, Scheduler};
 use tokio::sync::RwLock;
 
+fn main() {
+    // Before the runtime starts its threads.
+    allternit_api::computer_ws::stream::take_key_from_env();
+    run();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run() {
     // CLI brains installed by the Factory harness (one-click Install) live in
     // its managed bin; put it first on PATH so they, and the private Node they
     // may need, resolve here and in every child process.
@@ -1640,8 +1646,8 @@ async fn main() {
         // are minted for anonymous iframe viewers with no Clerk session, and
         // purpose "vnc" tokens verify the same way (session, when present,
         // must match the token's user — see `validate_vnc_ws_request`).
-        // Mounted here, OUTSIDE the auth middleware; only the single
-        // `/:id/vnc` route is exposed.
+        // Mounted here, OUTSIDE the auth middleware; only `/:id/vnc` and
+        // `/:id/stream` (same token, embed refused) are exposed.
         .nest(
             "/ws/computers",
             allternit_api::computer_ws::computer_vnc_public_router(),
@@ -1860,6 +1866,11 @@ async fn main() {
         info!("ALLTERNIT_ROLE=control: data-plane listener disabled (no /v1 proxy, main port not bound)");
         None
     };
+
+    // This Mac's screen for the person's own mesh, if Desktop asked for it.
+    if listener.is_some() {
+        allternit_api::computer_ws::direct::start(state.clone(), shutdown_tx.subscribe()).await;
+    }
 
     // Admin-plane listener (P2.12): the gateway control plane
     // (/api/v1/gateway/* + /health) on its own socket. Served when

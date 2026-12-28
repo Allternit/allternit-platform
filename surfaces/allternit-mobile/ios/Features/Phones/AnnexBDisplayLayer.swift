@@ -140,7 +140,27 @@ final class AnnexBDisplayView: UIView {
         displayLayer.enqueue(buffer)
     }
 
-    static func makeFormat(sps: Data, pps: Data) -> CMVideoFormatDescription? {
+    /// A picture decoded elsewhere (`ScreenStreamDecoder`).
+    func show(_ picture: CVPixelBuffer) {
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: picture, formatDescriptionOut: &format)
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+            decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: picture,
+                                                 formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
+        guard let sample else { return }
+        Self.displayImmediately(sample)
+        // A layer that is covered stops taking pictures: drop its backlog, keep the last image.
+        if displayLayer.status == .failed || !displayLayer.isReadyForMoreMediaData { displayLayer.flush() }
+        displayLayer.enqueue(sample)
+    }
+
+    nonisolated static func makeFormat(sps: Data, pps: Data) -> CMVideoFormatDescription? {
         var out: CMVideoFormatDescription?
         let status = sps.withUnsafeBytes { (s: UnsafeRawBufferPointer) -> OSStatus in
             pps.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> OSStatus in
@@ -161,7 +181,7 @@ final class AnnexBDisplayView: UIView {
         return status == noErr ? out : nil
     }
 
-    static func makeSample(avcc: Data, format: CMVideoFormatDescription) -> CMSampleBuffer? {
+    nonisolated static func makeSample(avcc: Data, format: CMVideoFormatDescription) -> CMSampleBuffer? {
         guard !avcc.isEmpty else { return nil }
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(
@@ -186,7 +206,12 @@ final class AnnexBDisplayView: UIView {
             sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
             sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample
         ) == noErr, let sample else { return nil }
-        // A live picture: show each frame as it arrives.
+        displayImmediately(sample)
+        return sample
+    }
+
+    /// A live picture: show each frame as it arrives.
+    nonisolated private static func displayImmediately(_ sample: CMSampleBuffer) {
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
            CFArrayGetCount(attachments) > 0 {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
@@ -196,7 +221,6 @@ final class AnnexBDisplayView: UIView {
                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
             )
         }
-        return sample
     }
 }
 
