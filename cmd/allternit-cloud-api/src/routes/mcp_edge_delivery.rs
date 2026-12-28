@@ -621,6 +621,23 @@ fn order_fields() -> Value {
     p.insert("items".into(),array(object(json!({"sku":string(),"description":string(),"qty":integer(),"size_units":{"type":"number","minimum":0},"is_removal":boolean(),"removal_text":string(),"dump_run":boolean(),"length_in":{"type":["number","null"],"exclusiveMinimum":0,"maximum":1200},"width_in":{"type":["number","null"],"exclusiveMinimum":0,"maximum":1200},"height_in":{"type":["number","null"],"exclusiveMinimum":0,"maximum":1200},"weight_lb":{"type":["number","null"],"exclusiveMinimum":0,"maximum":100000},"cargo_zone":{"type":["string","null"],"enum":["pickup_bed","trailer",null]}}),&["description","qty"])));
     Value::Object(p)
 }
+/// What a connected model read from the source, as plain values.
+fn extracted_fields() -> Value {
+    let text = |max: u32| json!({"type":["string","null"],"maxLength":max});
+    let mut fields = Map::new();
+    for name in ["order_no", "store_name", "rep_name", "customer_name", "address_text", "pickup_location", "tax_note"] {
+        fields.insert(name.into(), text(500));
+    }
+    for name in ["notes", "window_hint"] {
+        fields.insert(name.into(), text(4000));
+    }
+    fields.insert("customer_phone".into(), json!({"type":["string","null"],"maxLength":30,"description":"E.164, for example +16125550100"}));
+    fields.insert("ready_at".into(), json!({"type":["string","null"],"maxLength":40,"description":"ISO timestamp with timezone, only when the text gives an exact date and time. Otherwise use window_hint."}));
+    fields.insert("price_cents".into(), json!({"type":["integer","null"],"minimum":0}));
+    fields.insert("transfer".into(), json!({"type":["boolean","null"]}));
+    let item = object(json!({"sku":text(500),"description":{"type":"string","minLength":1,"maxLength":500},"qty":{"type":["integer","null"],"minimum":1},"is_removal":{"type":["boolean","null"]},"removal_text":text(4000)}), &["description"]);
+    object(json!({"fields":object(Value::Object(fields), &[]),"items":array(item)}), &["fields"])
+}
 fn workspace_fields() -> Value {
     let mut p = Map::new();
     for f in [
@@ -807,7 +824,7 @@ fn tools() -> Vec<Value> {
         tool("delivery_square",json!({"op":en(&["connect","status","location","disconnect"]),"location_id":id_schema()}),&["op"],true,"Manage this workspace's Square connection; no charges."),
         tool("delivery_requests",json!({"id":id_schema(),"status":en(&["open","handled"])}),&[],true,"List customer requests or mark one handled."),
     ];
-    out.push(tool("delivery_add_order_from_text",json!({"source_text":{"type":"string","minLength":1,"maxLength":8000},"store_id":id_schema(),"order_type_key":en(&delivery::orders::TYPE_KEYS)}),&["source_text"],false,&format!("Create an unconfirmed delivery draft from a pasted sales message or ticket text using Allternit's model router. Preserve the original and review uncertain fields; never book or send texts. {OUTSIDE}")));
+    out.push(tool("delivery_add_order_from_text",json!({"source_text":{"type":"string","minLength":1,"maxLength":8000},"store_id":id_schema(),"order_type_key":en(&delivery::orders::TYPE_KEYS),"extracted":extracted_fields()}),&["source_text"],false,&format!("Create an unconfirmed delivery draft from a pasted sales message or ticket text. Read the text yourself and pass what it says in extracted: no Allternit credits are used. Leave out anything the text does not state; never guess. One call per job, with that job's original words in source_text. Without extracted, Allternit's model router reads the text and needs credits. Never books or sends texts. {OUTSIDE}")));
     out.push(tool("delivery_route_export",json!({"route_id":id_schema(),"scope":en(&["remaining","all"])}),&["route_id"],false,"Build Google Maps and Apple Maps links in saved stop order. Read-only: never opens, transmits, optimizes or changes the route. Long routes return numbered mobile-compatible segments."));
     out[2]["inputSchema"]["oneOf"] = json!([{"required":["truck_id"],"not":{"required":["truck_name"]}},{"required":["truck_name"],"not":{"required":["truck_id"]}}]);
     // oneOf owns closed per-operation objects, rather than an open body escape hatch.

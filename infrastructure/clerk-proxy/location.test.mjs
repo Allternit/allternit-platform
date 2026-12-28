@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rewriteLocation } from './location.js';
+import { proxyTargetPath, rewriteLocation } from './location.js';
 
 const ai = new URL('https://ai.allternit.com/__clerk/v1/oauth_callback?state=s&code=c');
 const apex = new URL('https://allternit.com/__clerk/v1/oauth_callback?state=s&code=c');
@@ -59,4 +59,14 @@ test('other absolute app URLs pass through untouched', () => {
     assert.equal(rewriteLocation(u, apex), u);
     assert.equal(rewriteLocation(u, ai), u);
   }
+});
+
+test('sign-in discovery at the issuer path reaches Clerk, other paths do not', () => {
+  for (const doc of ['oauth-authorization-server', 'openid-configuration']) {
+    assert.equal(proxyTargetPath(`/.well-known/${doc}/__clerk`), `/.well-known/${doc}`);
+  }
+  assert.equal(proxyTargetPath('/__clerk/v1/client'), '/v1/client');
+  assert.equal(proxyTargetPath('/__clerk'), '/');
+  assert.equal(proxyTargetPath('/.well-known/oauth-authorization-server'), null);
+  assert.equal(proxyTargetPath('/pricing'), null);
 });

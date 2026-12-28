@@ -58,3 +58,15 @@ export function rewriteLocation(location, requestUrl) {
   // Anything else is an absolute app URL (redirect_url, after-sign-in, ...).
   return location;
 }
+
+// RFC 8414 puts the discovery document of the issuer https://allternit.com/__clerk
+// at /.well-known/<document>/__clerk. Claude, Codex and ChatGPT look there first.
+const DISCOVERY = /^(\/\.well-known\/(?:oauth-authorization-server|openid-configuration))\/__clerk\/?$/;
+
+/** Clerk path for a request path, or null when it is not ours to proxy. */
+export function proxyTargetPath(pathname) {
+  const discovery = pathname.match(DISCOVERY);
+  if (discovery) return discovery[1];
+  if (!pathname.startsWith(PROXY_PATH_PREFIX)) return null;
+  return pathname.slice(PROXY_PATH_PREFIX.length) || '/';
+}
