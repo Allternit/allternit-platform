@@ -8,9 +8,9 @@ import SwiftUI
 struct FabricApprovalsView: View {
     @StateObject private var store = FabricApprovalsStore()
     @State private var selectedRun: String? = nil
-    /// Team map asks the viewer decides, with Rule · Approver · Asked by · Level (flag `team.map`).
+    /// Asks the viewer decides, with Rule · Approver · Asked by · Level (flag `team.map`).
     @StateObject private var team = TeamMapStore()
-    /// The Team map sheet; `focus` is the node it opens on (the approver), nil for the whole map.
+    /// "Access and rules"; `focus` is the person or bot it opens on (the approver), nil for the list.
     @State private var teamMapTarget: TeamMapTarget?
 
     var body: some View {
@@ -99,7 +99,7 @@ struct FabricApprovalsView: View {
     }
 }
 
-/// Which node the Team map sheet opens on.
+/// Who "Access and rules" opens on.
 struct TeamMapTarget: Identifiable, Equatable {
     let id = UUID()
     let focus: String?
@@ -107,7 +107,7 @@ struct TeamMapTarget: Identifiable, Equatable {
 
 private struct ApprovalRow: View {
     let approval: FabricTransportClient.Approval
-    /// "Who approves this": opens the Team map (flag `team.map`).
+    /// "Who approves this": opens "Access and rules" (flag `team.map`).
     var onWhoApproves: (() -> Void)? = nil
     let onDecide: (Bool) -> Void
 
@@ -137,7 +137,7 @@ private struct ApprovalRow: View {
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.borderless)
                     .frame(minHeight: 44)
-                    .accessibilityHint("Opens the team map")
+                    .accessibilityHint("Opens access and rules")
             }
             if approval.status == "pending" {
                 HStack(spacing: 12) {

@@ -12,6 +12,7 @@ struct CompanyPeopleView: View {
         }
         List {
             Section {
+                CompanyLink(to: .company(.now), title: "Right now", detail: "What every team is doing") { CompanyIcon(name: "waveform.path.ecg") }
                 CompanyLink(to: .company(.teams), title: "Teams", detail: "\(store.joined.count) in your company") { CompanyIcon(name: "person.3") }
                 CompanyLink(to: .company(.whoSaysYes), title: "Who says yes", detail: "Which questions come to whom") { CompanyIcon(name: "checklist") }
                 CompanyLink(to: .company(.titles), title: "Titles", detail: "Every title a person or a bot can hold") { CompanyIcon(name: "person.text.rectangle") }
@@ -34,6 +35,121 @@ struct CompanySeatRow: View {
     var body: some View {
         CompanyLink(to: .company(.seat(seat.id)), title: seat.who, detail: seat.holder?.isBot == true ? "\(seat.title), bot" : seat.title) {
             CompanyFace(holder: seat.holder).padding(.leading, CGFloat(min(depth, 4)) * 16)
+        }
+    }
+}
+
+/// "Right now" in People and teams: every team, its bots and what each one does. 3D knows it as `map`.
+struct CompanyNowView: View {
+    @ObservedObject private var store = CompanyStore.shared
+    @ObservedObject private var bots = BotModeStore.shared
+    @State private var query = ""
+
+    var body: some View {
+        let teams = store.joined.compactMap(store.catalog.team).filter { !store.bots(of: $0.id).isEmpty }
+        let others = shown(bots.bots.filter { store.team(ofBot: $0.id) == nil })
+        List {
+            if teams.isEmpty {
+                CompanyEmpty(art: .people, title: "No teams yet", message: "Your teams and their bots show up here.")
+            }
+            ForEach(teams) { team in
+                let crew = store.bots(of: team.id)
+                Section {
+                    CompanyLink(to: .company(.team(team.id)), title: store.teamName(team),
+                                detail: companyLeads(store.leadName(team), max(0, crew.count - 1))) { CompanyArt(art: team.art) }
+                    ForEach(shown(crew)) { CompanyBotRow(bot: $0) }
+                }
+            }
+            if !others.isEmpty {
+                Section("Your other bots") { ForEach(others) { CompanyBotRow(bot: $0) } }
+            }
+        }
+        .companyList("Right now")
+        .searchable(text: $query, prompt: "Search bots")
+        .refreshable { await CompanyTodayView.refresh() }
+        .task {
+            // Kept fresh while it is open, like Today.
+            while !Task.isCancelled {
+                await CompanyTodayView.refresh()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
+    private func shown(_ list: [AgentRecord]) -> [AgentRecord] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? list : list.filter { $0.botDisplayName.localizedCaseInsensitiveContains(q) }
+    }
+}
+
+/// A bot and what it does now; opens its detail.
+struct CompanyBotRow: View {
+    let bot: AgentRecord
+    @ObservedObject private var store = BotModeStore.shared
+
+    var body: some View {
+        CompanyLink(to: .company(.bot(bot.id)), title: bot.botDisplayName, detail: Self.doing(store.threads(for: bot.id))) {
+            BotAvatarView(bot: bot, size: 32).accessibilityHidden(true)
+        }
+    }
+
+    static func doing(_ threads: [BotThread]) -> String {
+        let open = threads.filter { $0.archived != true }
+        if open.contains(where: { $0.group == "waiting" }) { return "Waiting for your yes" }
+        guard let work = open.first(where: { $0.group == "working" }) else { return "Asleep until its next job" }
+        return work.statusLine.flatMap { $0.isEmpty ? nil : $0 } ?? work.displayTitle
+    }
+}
+
+/// One bot, also one without a seat or a team: what it does now, its computer, and its access and rules.
+struct CompanyBotView: View {
+    let id: String
+    @ObservedObject private var bots = BotModeStore.shared
+
+    var body: some View {
+        if let bot = bots.bot(id) {
+            List {
+                Section {
+                    HStack(spacing: 12) {
+                        BotAvatarView(bot: bot, size: 44).accessibilityHidden(true)
+                        CompanyText(title: bot.botDisplayName, detail: CompanyBotRow.doing(bots.threads(for: id)))
+                    }
+                    .companyRow()
+                }
+                Section {
+                    CompanyLink(to: .botComputer(id), title: "Open its computer") { CompanyIcon(name: "desktopcomputer") }
+                    if TeamMapFlag.isOn { CompanyAccessRow(botId: id) }
+                }
+            }
+            .companyList(bot.botDisplayName)
+            .refreshable { await CompanyTodayView.refresh() }
+            .task { await CompanyTodayView.refresh() }
+        } else {
+            FriendlyStateView(style: .empty, icon: "cpu", title: "This bot is not here any more")
+        }
+    }
+}
+
+/// Opens "Access and rules" on one bot. Shown only while the `team.map` flag is on.
+struct CompanyAccessRow: View {
+    let botId: String
+    @State private var isOpen = false
+
+    var body: some View {
+        Button { isOpen = true } label: {
+            HStack(spacing: 12) {
+                CompanyIcon(name: "checkmark.shield")
+                CompanyText(title: "Access and rules", detail: "Its apps, and who approves what")
+            }
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .companyRow()
+        .sheet(isPresented: $isOpen) {
+            TeamMapSheet(focus: "b:\(botId)")
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -132,6 +248,9 @@ struct CompanySeatView: View {
         }
         if seat.holder?.isBot == true {
             Section { CompanyRuleFields(seat: seat) } header: { Text("What it decides") } footer: { Text(CompanyCapWords.cover(seat.rule, store.caps?.moneyApps)) }
+        }
+        if TeamMapFlag.isOn, let bot = seat.holder?.botId ?? store.bot(named: seat.holder)?.id, bots.bot(bot) != nil {
+            Section { CompanyAccessRow(botId: bot) }
         }
         let teams = store.joined.compactMap(store.catalog.team).filter { store.overseer($0)?.id == seat.id }
         if !teams.isEmpty {

@@ -58,10 +58,6 @@ struct OfficeFloorView: View {
     @State private var dockHeight: CGFloat = 0
     @State private var isAutopilotPresented = false
     @State private var isMainSetupPresented = false
-    /// The Team map sheet (flag `team.map`), from the floor's one menu.
-    @State private var isTeamMapPresented = false
-    /// The map's 0-bot "Add a bot": the main-bot setup opens once the map has closed.
-    @State private var addBotAfterTeamMap = false
     @StateObject private var signModel = OfficeSignRequestsModel()
     @ReducedMotion private var reduceMotion
 
@@ -160,34 +156,11 @@ struct OfficeFloorView: View {
                 .presentationBackground(Color("BgPanel"))
             }
         }
-        .sheet(isPresented: $isTeamMapPresented, onDismiss: {
-            if addBotAfterTeamMap {
-                addBotAfterTeamMap = false
-                isMainSetupPresented = true
-            }
-        }) {
-            TeamMapSheet(onAddBot: { addBotAfterTeamMap = true })
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        }
         .navigationTitle("Office")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if TeamMapFlag.isOn {
-                    // The floor's one menu (mockup B-team-map-phones): Team map, Autopilot, the facility.
-                    Menu {
-                        Button { isTeamMapPresented = true } label: { Label("Team map", systemImage: "person.3") }
-                        if hasCompany { companyButton }
-                        Button { isAutopilotPresented = true } label: { Label("Autopilot", systemImage: "bolt") }
-                        Button(action: toggleFacility) {
-                            Label(mode == .workspace ? "Open the full facility" : "Back to Workspace", systemImage: "building.2")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("Office menu")
-                } else if hasCompany {
+                if hasCompany {
                     Menu {
                         companyButton
                         Button(action: toggleFacility) {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Colours the team map shares. Amber marks "waiting on someone", blue "working".
+/// Colours "Access and rules" shares. Amber marks "waiting on someone", blue "working".
 enum TeamMapPalette {
     static let waiting = Color.orange
     static let working = Color.blue
@@ -17,7 +17,6 @@ enum TeamMapPalette {
 struct TeamNodeAvatar: View {
     let node: TeamNode
     var ring: Color = TeamMapPalette.line
-    var badge: Int = 0
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 40
 
     var body: some View {
@@ -39,17 +38,6 @@ struct TeamNodeAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay(alignment: .topTrailing) {
-            if badge > 0 {
-                Text("\(badge)")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .frame(minWidth: 18, minHeight: 18)
-                    .background(Capsule().fill(TeamMapPalette.waiting))
-                    .offset(x: 7, y: -7)
-            }
-        }
         .accessibilityHidden(true)
     }
 }
@@ -63,6 +51,8 @@ struct TeamRuleRow: View {
     var onEdit: (() -> Void)?
     /// Called with the new value of `enabled`.
     var onToggle: ((Bool) -> Void)?
+    /// Who else it covers, under the sentence ("For every bot").
+    var note: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -99,21 +89,28 @@ struct TeamRuleRow: View {
 
     @ViewBuilder
     private var sentence: some View {
-        let text = Text(rule.text)
-            .font(.subheadline)
-            .foregroundStyle(Color("TextPrimary"))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let spoken = [rule.text, note, statusText].compactMap { $0 }.joined(separator: ". ")
+        let text = VStack(alignment: .leading, spacing: 2) {
+            Text(rule.text)
+                .font(.subheadline)
+                .foregroundStyle(Color("TextPrimary"))
+            if let note {
+                Text(note).font(.caption).foregroundStyle(Color("TextSecondary"))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
         if let onEdit, !rule.locked {
             Button(action: onEdit) {
                 text.frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(rule.text). \(statusText)")
+            .accessibilityLabel(spoken)
             .accessibilityHint("Edit this rule")
         } else {
             text
-                .accessibilityLabel("\(rule.text). \(statusText)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
         }
     }
 
@@ -122,7 +119,7 @@ struct TeamRuleRow: View {
     }
 }
 
-/// An ask on the map (Cowork, Factory, Cloud or platform). Approve / Deny
+/// An ask waiting on someone (Cowork, Factory, Cloud or platform). Approve / Deny
 /// only when the viewer may decide it and the store has a resolve route.
 struct TeamAskRow: View {
     let ask: TeamAsk
@@ -169,7 +166,7 @@ struct TeamAskRow: View {
                     .buttonStyle(.borderless)
                     .font(.footnote.weight(.semibold))
                     .frame(minHeight: 44)
-                    .accessibilityHint("Opens the approver on the team map")
+                    .accessibilityHint("Opens the approver")
             }
             if onDecide != nil, map.canDecide(ask) {
                 HStack(spacing: 10) {

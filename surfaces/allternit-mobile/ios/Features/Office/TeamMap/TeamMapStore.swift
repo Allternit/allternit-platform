@@ -73,7 +73,7 @@ final class TeamMapStore: ObservableObject {
     func fullRule(id: String) async throws -> TeamFullRule {
         let all = try await client.rules()
         guard let rule = all.first(where: { $0.id == id }) else {
-            throw TeamMapError.refused("This rule no longer exists. Reload the map.")
+            throw TeamMapError.refused("This rule no longer exists. Reload and try again.")
         }
         return rule
     }

@@ -19,7 +19,6 @@ import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryIconButton
-import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.bots.BotAvatar
@@ -91,46 +90,9 @@ internal fun JobLine(ctx: CompanyContext, t: BotThread) {
     }
 }
 
+/** A bot and what it is on. */
 @Composable
-internal fun MapPage(ctx: CompanyContext) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val q = query.trim()
-    val you = yourSeat(ctx.seats)
-    val mine = ctx.needs.items.size
-    val inTeams = ctx.teams.flatMap { ctx.crewOf(it.id) }.map { it.id }.toSet()
-    val others = ctx.bots.bots.filter { it.id !in inTeams }
-    fun match(b: BotRecord) = q.isEmpty() || "${b.displayName} ${ctx.taskOf(b)}".contains(q, true)
-    CompanyList("companyMap") {
-        item("q") { LibrarySearchField(query, "Search the map", "companyMapSearch") { query = it } }
-        item("you") { CompanyLine("You, ${you?.title ?: "Owner"}", if (mine > 0) "$mine ${if (mine == 1) "question needs" else "questions need"} you" else "Nothing needs you", "companyMapYou", onClick = { ctx.go("today") }) { HolderFace(ctx, you?.holder) } }
-        if (ctx.teams.isEmpty()) item("none") {
-            CompanyEmpty(ctx, "No teams yet", "Your teams and their bots show up here.", EmptyArtKind.People)
-        }
-        if (ctx.bots.groups.isNotEmpty() && q.isEmpty()) {
-            item("rooms") { CompanyTitle("Rooms", "Where bots settle things") }
-            ctx.bots.groups.forEach { g -> item("g-${g.id}") { CompanyLine(g.name, g.lastLine ?: g.memberNames.joinToString(", "), onClick = { ctx.kit.openGroup(g.id) }) { CompanyIcon(DesignR.drawable.ph_chats_circle) } } }
-        }
-        ctx.teams.forEach { t ->
-            val crew = ctx.crewOf(t.id)
-            val shown = crew.filter { match(it) }
-            if (q.isNotEmpty() && shown.isEmpty() && !ctx.teamName(t).contains(q, true)) return@forEach
-            item("team-${t.id}") {
-                CompanyCard {
-                    CompanyLine(ctx.teamName(t), if (crew.isEmpty()) "Its bots are not made yet" else "${ctx.leadName(t)} leads ${many((crew.size - 1).coerceAtLeast(0), "bot")}", "companyMapTeam", onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) }
-                    shown.forEach { b -> BotLine(ctx, b) }
-                }
-            }
-        }
-        if (others.any { match(it) }) {
-            item("yours") { CompanyTitle("Your other bots", "${others.size} without a team") }
-            others.filter { match(it) }.forEach { b -> item("b-${b.id}") { BotLine(ctx, b) } }
-        }
-    }
-}
-
-/** A bot and what it is on; opens its chat. */
-@Composable
-internal fun BotLine(ctx: CompanyContext, b: BotRecord, onClick: () -> Unit = { ctx.kit.openFullChat(b.id) }) =
+internal fun BotLine(ctx: CompanyContext, b: BotRecord, onClick: () -> Unit) =
     CompanyLine(b.displayName, ctx.taskOf(b), "companyBot", onClick = onClick) { BotAvatar(b, 36.dp, working = ctx.stateOf(b) == BotState.Working) }
 
 @Composable

@@ -1451,7 +1451,7 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
                                     menuButton = shellMenuButton,
                                     openSignIn = { page = ShellPage.Settings },
                                     openChat = ::openSessionId,
-                                    // Team map (flag `team.map`, lane 38): Cowork's header and Fabric approvals open it.
+                                    // "Access and rules" (flag `team.map`): Fabric approvals open it.
                                     teamMapSheet = if (com.allternit.core.api.FeatureFlags.isOn(androidx.compose.ui.platform.LocalContext.current, com.allternit.core.api.FeatureFlags.TEAM_MAP))
                                         ({ focus, dismiss -> com.allternit.feature.bots.TeamMapSheet(focus = focus, onDismiss = dismiss) }) else null,
                                     teamAsks = if (com.allternit.core.api.FeatureFlags.isOn(androidx.compose.ui.platform.LocalContext.current, com.allternit.core.api.FeatureFlags.TEAM_MAP))

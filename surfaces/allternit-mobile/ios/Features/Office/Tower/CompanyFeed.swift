@@ -108,7 +108,7 @@ enum CompanyFeed {
         }
         let bots: [CompanyJSON] = src.bots.map { bot in
             let need = src.needs.first { $0.bot == bot.id }
-            // As on the Map: a bot with an open question needs you, whatever else it is doing.
+            // As in Right now: a bot with an open question needs you, whatever else it is doing.
             let state = need == nil ? bot.state : "waiting"
             let ask = state == "waiting" ? need.map(title) ?? "Waiting for you" : nil
             let team = teamOf[bot.id] ?? others
@@ -360,7 +360,9 @@ struct OfficePlace: Equatable {
         switch page {
         case .home: self = .lobby
         case .today: self.init(kind: "today")
-        case .map: self.init(kind: "map")
+        // 3D's name for "Right now".
+        case .now: self.init(kind: "map")
+        case .bot(let id): self.init(kind: "bot", id: id)
         case .people, .whoSaysYes, .titles, .teams, .handovers: self.init(kind: "people")
         case .seat(let id): self.init(kind: "people", id: id)
         case .team(let id): self.init(kind: "team", id: id)
@@ -505,7 +507,7 @@ enum OfficeWord: Equatable {
     }
 
     private static let pages: [String: BotRoute] = [
-        "today": .company(.today), "map": .company(.map), "computers": .computers, "people": .company(.people), "renewals": .company(.renewals),
+        "today": .company(.today), "map": .company(.now), "computers": .computers, "people": .company(.people), "renewals": .company(.renewals),
         "rooms": .groups, "brain": .company(.brain), "ontology": .company(.ontology), "documents": .company(.documents),
         "business": .company(.businesses), "setup": .company(.setup), "teams": .company(.teams),
     ]

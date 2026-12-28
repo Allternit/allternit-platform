@@ -44,7 +44,6 @@ private class PageInfo(val id: String, val label: String, val group: String, val
 
 private val PAGES = listOf(
     PageInfo("today", "Today", "", DesignR.drawable.ph_tray),
-    PageInfo("map", "Map", "", DesignR.drawable.ph_map_trifold),
     PageInfo("rooms", "Rooms", "", DesignR.drawable.ph_chats_circle),
     PageInfo("computers", "Computers", "", DesignR.drawable.ph_desktop),
     PageInfo("people", "People and teams", "Company", DesignR.drawable.ph_tree_structure),
@@ -151,7 +150,6 @@ private fun CompanyPageOf(ctx: CompanyContext, place: CompanyPlace) {
     androidx.compose.runtime.key(place.page, if (place.page == "people" || place.page == "brain") null else place.item) {
         when (place.page) {
             "today" -> TodayPage(ctx)
-            "map" -> MapPage(ctx)
             "rooms" -> RoomsPage(ctx)
             "computers" -> ComputersPage(ctx)
             "people" -> PeoplePage(ctx, place.item)
@@ -180,7 +178,6 @@ private fun CompanyHome(ctx: CompanyContext) {
     val working = ctx.bots.bots.count { b -> ctx.stateOf(b) == BotState.Working }
     fun line(id: String) = when (id) {
         "today" -> if (waiting > 0) "$waiting waiting for you" else "Nothing needs you"
-        "map" -> "The whole company on one page"
         "rooms" -> many(ctx.bots.groups.size, "room")
         "computers" -> "$working working"
         "people" -> "${many(ctx.seats.size, "seat")}, ${many(ctx.teams.size, "team")}"

@@ -210,6 +210,15 @@ final class OfficeFeedTests: XCTestCase {
         XCTAssertNil(OfficeWord(.make([("type", .string("company-action")), ("action", .string("open-bot")), ("botId", .string("planner"))]), sent: nil, caps: all))
     }
 
+    /// 3D still says `map` for what the pages call "Right now" in People and teams.
+    func testTheMapOf3DIsRightNow() throws {
+        let ask = CompanyJSON.make([("type", .string("company-action")), ("action", .string("open-page")), ("page", .string("map"))])
+        guard case .open(let route)? = OfficeWord(ask, sent: .make([]), caps: ["company", "places"]) else { return XCTFail("It opens nothing") }
+        XCTAssertEqual(route, .company(.now))
+        XCTAssertEqual(OfficePlace(CompanyPage.now), .init(kind: "map"))
+        XCTAssertEqual(OfficePlace(CompanyPage.people), .init(kind: "people"))
+    }
+
     func testTakesOnlyChoicesTheOpenSetupWasSent() throws {
         let setups = try XCTUnwrap(fixture("company-feed.cases")["toFloor"]?["company-setup"]?.items)
         let (open, building, closed) = (setups[0], setups[1], setups[2]), all: Set<String> = ["company", "places", "setup"]

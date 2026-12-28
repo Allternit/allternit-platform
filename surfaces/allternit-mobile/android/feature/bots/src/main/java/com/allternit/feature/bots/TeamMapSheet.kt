@@ -8,23 +8,19 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,16 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -99,7 +88,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
-// Team map sheet (Island bar + Team map, lane 38): a port of iOS Features/Office/TeamMap (platform #3038).
+// "Access and rules": a port of iOS Features/Office/TeamMap (platform #3038).
 // Same rows, same words. Flag `team.map` (FeatureFlags.TEAM_MAP), off by default.
 
 private sealed interface TeamMapRoute {
@@ -121,11 +110,12 @@ private object TeamMapPalette {
 }
 
 /**
- * The Team map as a sheet. [focus] opens straight on a node: `p:<user>`, `b:<agent>` or `v:<vendor bot>`
- * (a `b:` id that the map lists as `v:` is matched too, like iOS). [onAddBot] shows "Add a bot" on the empty map.
+ * "Access and rules": the asks waiting, the rules, and each person and bot, who open on their levels, reporting line
+ * and rules. [focus] opens straight on one: `p:<user>`, `b:<agent>` or `v:<vendor bot>` (a `b:` id that the server lists
+ * as `v:` is matched too, like iOS). The company's chart is People and teams in Office.
  */
 @Composable
-fun TeamMapSheet(focus: String? = null, onAddBot: (() -> Unit)? = null, onDismiss: () -> Unit) {
+fun TeamMapSheet(focus: String? = null, onDismiss: () -> Unit) {
     val model = remember { TeamMapViewModel() }
     val stack = remember { mutableStateListOf<TeamMapRoute>() }
     var focused by remember { mutableStateOf(false) }
@@ -145,8 +135,8 @@ fun TeamMapSheet(focus: String? = null, onAddBot: (() -> Unit)? = null, onDismis
     }
     val top = stack.lastOrNull()
     val title = when (top) {
-        null -> "Team map"
-        is TeamMapRoute.Node -> model.map?.name(top.id) ?: "Team map"
+        null -> "Access and rules"
+        is TeamMapRoute.Node -> model.map?.name(top.id) ?: "Access and rules"
         is TeamMapRoute.NewRule -> "New rule"
         is TeamMapRoute.EditRule -> "Edit rule"
     }
@@ -168,7 +158,7 @@ fun TeamMapSheet(focus: String? = null, onAddBot: (() -> Unit)? = null, onDismis
             ) { route ->
                 when (route) {
                     null -> TeamMapRootContent(model, onOpen = { stack.add(TeamMapRoute.Node(it)) }, onNewRule = { stack.add(TeamMapRoute.NewRule(it)) },
-                        onAddBot = onAddBot?.let { add -> { onDismiss(); add() } })
+                        onEditRule = { id, scope -> stack.add(TeamMapRoute.EditRule(id, scope)) })
                     is TeamMapRoute.Node -> TeamNodeDetail(model, route.id, onOpen = { stack.add(TeamMapRoute.Node(it)) }, onNewRule = { stack.add(TeamMapRoute.NewRule(it)) },
                         onEditRule = { id, scope -> stack.add(TeamMapRoute.EditRule(id, scope)) })
                     is TeamMapRoute.NewRule -> TeamRuleEditor(model, route.scope, null, onSaved = { stack.removeAt(stack.lastIndex) })
@@ -179,11 +169,11 @@ fun TeamMapSheet(focus: String? = null, onAddBot: (() -> Unit)? = null, onDismis
     }
 }
 
-// MARK: - Map
+// MARK: - List
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TeamMapRootContent(model: TeamMapViewModel, onOpen: (String) -> Unit, onNewRule: (String) -> Unit, onAddBot: (() -> Unit)?) {
+private fun TeamMapRootContent(model: TeamMapViewModel, onOpen: (String) -> Unit, onNewRule: (String) -> Unit, onEditRule: (id: String, scope: String) -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -191,24 +181,14 @@ private fun TeamMapRootContent(model: TeamMapViewModel, onOpen: (String) -> Unit
     when (val phase = model.phase) {
         TeamMapViewModel.Phase.Loading -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = c.textSecondary)
-            Text("Loading the team map…", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
+            Text("Loading access and rules…", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
         }
         is TeamMapViewModel.Phase.Failed -> TeamMapFailed(phase.error) { scope.launch { model.load() } }
         TeamMapViewModel.Phase.Loaded -> {
             val map = model.map ?: return
-            if (map.botCount == 0) { TeamMapEmpty(map, onAddBot); return }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; model.load(); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp).testTag("teamMap"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${map.orgName ?: "Just you"} · ${teamCount(map.peopleCount, "person", "people")} · ${teamCount(map.botCount, "bot")}", color = c.textSecondary, fontSize = 13.sp)
-                        if (map.asks.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(painterResource(DesignR.drawable.ph_hourglass), null, tint = TeamMapPalette.waiting, modifier = Modifier.size(14.dp))
-                            Text("${map.asks.size} waiting", color = TeamMapPalette.waiting, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        map.partialNote?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
-                    }
-                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { TeamTree(map, onOpen) }
-                    Text("Circles are people, squares are bots. Amber dashed lines wait on someone.", color = c.textTertiary, fontSize = 12.sp)
+                    map.partialNote?.let { Text(it, color = c.textTertiary, fontSize = 12.sp) }
                     if (map.asks.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         TeamSectionTitle("Asks (${map.asks.size} waiting)")
                         map.asks.forEach { ask ->
@@ -222,108 +202,68 @@ private fun TeamMapRootContent(model: TeamMapViewModel, onOpen: (String) -> Unit
                         }
                         if (map.rules.isEmpty()) Text("No rules yet. Each bot's level decides what it may do.", color = c.textSecondary, fontSize = 13.sp)
                         map.rules.forEach { rule ->
-                            TeamRuleRow(rule, onDelete = if (map.viewerIsAdmin) ({ ruleError = null; scope.launch { ruleError = model.deleteRule(rule.id) } }) else null)
+                            TeamRuleRow(
+                                rule,
+                                onDelete = if (map.viewerIsAdmin) ({ ruleError = null; scope.launch { ruleError = model.deleteRule(rule.id) } }) else null,
+                                onEdit = if (map.viewerIsAdmin) ({ onEditRule(rule.id, rule.scopeKey) }) else null,
+                                onToggle = if (map.viewerIsAdmin) ({ on -> ruleError = null; scope.launch { ruleError = model.setRuleEnabled(rule.id, on) } }) else null,
+                            )
                         }
                         ruleError?.let { TeamErrorText(it) }
                     }
-                    if (map.jobs.isEmpty()) Text("Jobs not available yet.", color = c.textTertiary, fontSize = 12.sp)
+                    TeamNodeList("People", map.ordered(map.people), map, "Nobody here yet.", onOpen)
+                    TeamNodeList("Bots", map.ordered(map.bots), map, "No bots yet.", onOpen)
                 }
             }
         }
     }
 }
 
-/** People and bots as a tree; reports-to / owns lines behind it, amber dashed lines for a bot waiting on someone. */
+/** People or bots as plain rows; each opens on its own page. */
 @Composable
-private fun TeamTree(map: TeamMap, onOpen: (String) -> Unit) {
-    val rects = remember(map) { mutableStateMapOf<String, Rect>() }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    val line = TeamMapPalette.line()
-    Row(
-        Modifier
-            .onGloballyPositioned { origin = it.positionInRoot() }
-            .drawBehind {
-                val tree = Path(); val waiting = Path()
-                fun r(id: String) = rects[id]?.translate(-origin)
-                for (node in map.nodes) {
-                    val child = r(node.id) ?: continue
-                    val waitsOn = if (node.isBot) map.waitingOn(node.id) else null
-                    val parentId = map.parent(node.id)
-                    val parent = parentId?.let { r(it) }
-                    if (parent != null) {
-                        val start = Offset(parent.center.x, parent.bottom + 4.dp.toPx())
-                        val end = Offset(child.center.x, child.top - 4.dp.toPx())
-                        val midY = (start.y + end.y) / 2
-                        val p = if (waitsOn == parentId) waiting else tree
-                        p.moveTo(start.x, start.y); p.lineTo(start.x, midY); p.lineTo(end.x, midY); p.lineTo(end.x, end.y)
-                    }
-                    if (waitsOn != null && waitsOn != parentId) r(waitsOn)?.let { target ->
-                        waiting.moveTo(child.center.x, child.top); waiting.lineTo(target.center.x, target.bottom)
-                    }
-                }
-                drawPath(tree, line, style = Stroke(width = 1.5.dp.toPx()))
-                drawPath(waiting, TeamMapPalette.waiting, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
-            }
-            .semantics { contentDescription = "Team map" },
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        map.roots.forEach { TeamSubtree(map, it, 0, rects, onOpen) }
-    }
-}
-
-@Composable
-private fun TeamSubtree(map: TeamMap, node: TeamNode, depth: Int, rects: MutableMap<String, Rect>, onOpen: (String) -> Unit) {
-    val kids = if (depth < 12) map.children(node.id) else emptyList()
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(28.dp)) {
-        TeamNodeButton(map, node, Modifier.onGloballyPositioned { rects[node.id] = it.boundsInRoot() }) { onOpen(node.id) }
-        if (kids.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            kids.forEach { TeamSubtree(map, it, depth + 1, rects, onOpen) }
-        }
-    }
-}
-
-@Composable
-private fun TeamNodeButton(map: TeamMap, node: TeamNode, modifier: Modifier, onClick: () -> Unit) {
+private fun TeamNodeList(title: String, nodes: List<TeamNode>, map: TeamMap, none: String, onOpen: (String) -> Unit) {
     val c = AllternitTheme.colors
     val view = LocalView.current
-    val waitingOnMe = map.waitingOnMe(node.id).size
-    val badge = if (node.isBot) node.asks else maxOf(waitingOnMe, map.asks(node).count { it.actor != node.id })
-    val waits = node.isBot && map.waitingOn(node.id) != null
-    val state = map.stateText(node)
-    val label = listOfNotNull(if (node.id == map.me) "${node.name}, you" else node.name, node.subtitle, state, if (waitingOnMe > 0) "$waitingOnMe waiting on them" else null).joinToString(", ")
-    Column(
-        modifier.widthIn(min = 92.dp, max = 132.dp).clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); onClick() }
-            .clearAndSetSemantics { contentDescription = "$label. Shows levels, who they report to, and rules"; onClick { onClick(); true } }
-            .testTag("teamNode${node.id}")
-            .padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        TeamNodeAvatar(node, TeamMapPalette.ring(node.state, waits || waitingOnMe > 0), badge)
-        Text(if (node.id == map.me) "${node.name} (you)" else node.name, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-        Text(node.subtitle, color = c.textSecondary, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-        if (node.isBot || node.state != "idle") Text(
-            state, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 2,
-            color = if (waits) TeamMapPalette.waiting else if (node.state == "working") TeamMapPalette.working else c.textTertiary,
-        )
+    TeamCard(title) {
+        if (nodes.isEmpty()) Text(none, color = c.textSecondary, fontSize = 13.sp)
+        nodes.forEachIndexed { i, node ->
+            if (i > 0) HorizontalDivider(color = c.borderSubtle)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); onOpen(node.id) }
+                    .semantics(mergeDescendants = true) {}.testTag("teamNode${node.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) { TeamNodeSummary(map, node) }
+                Icon(painterResource(DesignR.drawable.ph_caret_right), null, tint = c.textTertiary, modifier = Modifier.padding(start = 6.dp).size(12.dp))
+            }
+        }
+    }
+}
+
+/** A person or bot in a line: avatar, name, role or kind, and state. */
+@Composable
+private fun TeamNodeSummary(map: TeamMap, node: TeamNode) {
+    val c = AllternitTheme.colors
+    val waits = map.waitingOn(node.id) != null
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        TeamNodeAvatar(node, TeamMapPalette.ring(node.state, waits))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(if (node.id == map.me) "${node.name} (you)" else node.name, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(node.subtitle, color = c.textSecondary, fontSize = 13.sp)
+            Text(map.stateText(node), color = if (waits) TeamMapPalette.waiting else c.textTertiary, fontSize = 12.sp)
+        }
     }
 }
 
 @Composable
-private fun TeamNodeAvatar(node: TeamNode, ring: Color = TeamMapPalette.line(), badge: Int = 0) {
+private fun TeamNodeAvatar(node: TeamNode, ring: Color) {
     val c = AllternitTheme.colors
     val shape = if (node.isBot) RoundedCornerShape(11.dp) else CircleShape
-    Box(Modifier.size(46.dp).clearAndSetSemantics {}) {
-        Box(Modifier.size(40.dp).align(Alignment.Center).clip(shape).background(c.fillNeutral).border(BorderStroke(2.dp, ring), shape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).clearAndSetSemantics {}) {
+        Box(Modifier.size(40.dp).clip(shape).background(c.fillNeutral).border(BorderStroke(2.dp, ring), shape), contentAlignment = Alignment.Center) {
             if (node.isBot) Icon(painterResource(DesignR.drawable.ph_cpu), null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
             else Text(node.initials, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
-        if (badge > 0) Text(
-            "$badge", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp).clip(CircleShape).background(TeamMapPalette.waiting).padding(horizontal = 5.dp, vertical = 1.dp),
-        )
     }
 }
 
@@ -333,7 +273,7 @@ private fun TeamMapFailed(error: TeamMapError, retry: () -> Unit) {
     val title = when (error) {
         TeamMapError.NoRuntime -> "Connect a computer to see your team"
         TeamMapError.SignedOut -> "Sign in to see your team"
-        else -> "Couldn't load the team map"
+        else -> "Couldn't load access and rules"
     }
     val icon = when (error) {
         TeamMapError.NoRuntime -> DesignR.drawable.ph_desktop
@@ -347,33 +287,6 @@ private fun TeamMapFailed(error: TeamMapError, retry: () -> Unit) {
             actionTitle = if (error == TeamMapError.SignedOut) null else "Try again",
             onAction = if (error == TeamMapError.SignedOut) null else retry,
         ) { Icon(painterResource(icon), null, tint = c.textSecondary) }
-    }
-}
-
-@Composable
-private fun TeamMapEmpty(map: TeamMap, onAddBot: (() -> Unit)?) {
-    val c = AllternitTheme.colors
-    val me = map.viewer ?: TeamNode(map.me, "person", "You", "owner", null, null, "idle", 0, 0)
-    val others = map.peopleCount - (if (map.viewer == null) 0 else 1)
-    val line = TeamMapPalette.line()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp).testTag("teamMapEmpty"),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TeamNodeAvatar(me)
-            Text("You", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(me.subtitle, color = c.textSecondary, fontSize = 12.sp)
-        }
-        Box(Modifier.width(1.5.dp).heightIn(min = 24.dp).background(line).clearAndSetSemantics {})
-        Box(Modifier.size(width = 120.dp, height = 56.dp).clearAndSetSemantics {}.drawBehind {
-            drawRoundRect(line, cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
-                style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
-        })
-        Text(if (others > 0) "No bots yet: add one to see the map" else "Just you: add a bot to see the map",
-            color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-        Text("Bots you create or connect appear under you, with the apps they can use and who approves what.", color = c.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
-        onAddBot?.let { TeamFilledButton("Add a bot", "teamMapAddBot", enabled = true, onClick = it) }
     }
 }
 
@@ -414,11 +327,12 @@ private fun TeamFilledButton(title: String, tag: String, enabled: Boolean, modif
     ) { Text(title, color = if (prominent) Color.White else c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
 }
 
-/** One rule line: lock + "Always on" for a built-in rule, else On/Off. With [onEdit] the sentence opens the editor; with [onToggle] On/Off is a switch (owner/admin only; locked rules never get either). */
+/** One rule line: lock + "Always on" for a built-in rule, else On/Off. With [onEdit] the sentence opens the editor; with [onToggle] On/Off is a switch (owner/admin only; locked rules never get either). [note] says who else it covers ("For every bot"). */
 @Composable
-private fun TeamRuleRow(rule: TeamRule, onDelete: (() -> Unit)? = null, onEdit: (() -> Unit)? = null, onToggle: ((Boolean) -> Unit)? = null) {
+private fun TeamRuleRow(rule: TeamRule, onDelete: (() -> Unit)? = null, onEdit: (() -> Unit)? = null, onToggle: ((Boolean) -> Unit)? = null, note: String? = null) {
     val c = AllternitTheme.colors
     val status = if (rule.locked) "Always on" else if (rule.enabled) "On" else "Off"
+    val spoken = listOfNotNull(rule.text, note, status).joinToString(". ")
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.bgPanel).padding(horizontal = 12.dp, vertical = 8.dp).testTag("teamRule${rule.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -428,14 +342,17 @@ private fun TeamRuleRow(rule: TeamRule, onDelete: (() -> Unit)? = null, onEdit: 
             Modifier.weight(1f).heightIn(min = 44.dp)
                 .then(if (canEdit) Modifier.clickable(role = Role.Button, onClick = onEdit!!) else Modifier)
                 .clearAndSetSemantics {
-                    contentDescription = if (canEdit) "${rule.text}. $status. Edit this rule" else "${rule.text}. $status"
+                    contentDescription = if (canEdit) "$spoken. Edit this rule" else spoken
                     if (canEdit) onClick(label = "Edit this rule") { onEdit!!(); true }
                 }
                 .testTag("teamRuleEdit${rule.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(painterResource(if (rule.locked) DesignR.drawable.ph_lock_fill else DesignR.drawable.ph_shield_check), null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
-            Text(rule.text, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(rule.text, color = c.textPrimary, fontSize = 14.sp)
+                note?.let { Text(it, color = c.textSecondary, fontSize = 12.sp) }
+            }
             if (onToggle == null || rule.locked) Text(status, color = c.textSecondary, fontSize = 12.sp)
         }
         if (onToggle != null && !rule.locked) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -536,7 +453,7 @@ private fun TeamNodeDetail(model: TeamMapViewModel, nodeId: String, onOpen: (Str
     val node = map?.node(nodeId)
     if (map == null || node == null) {
         Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-            FriendlyState(FriendlyStyle.Empty, "Not on the team map", "This person or bot isn't on the map anymore.") {
+            FriendlyState(FriendlyStyle.Empty, "Not here any more", "This person or bot isn't in your team any more.") {
                 Icon(painterResource(DesignR.drawable.ph_users_three), null, tint = c.textSecondary)
             }
         }
@@ -546,18 +463,11 @@ private fun TeamNodeDetail(model: TeamMapViewModel, nodeId: String, onOpen: (Str
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { refreshing = true; model.load(); refreshing = false } }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp).testTag("teamNodeDetail"), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             TeamCard(null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TeamNodeAvatar(node, TeamMapPalette.ring(node.state, map.waitingOn(node.id) != null))
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(if (you) "${node.name} (you)" else node.name, color = c.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(node.subtitle, color = c.textSecondary, fontSize = 13.sp)
-                        Text(map.stateText(node), color = c.textTertiary, fontSize = 12.sp)
-                    }
-                }
+                TeamNodeSummary(map, node)
                 if (node.isBot) map.owner(node.id)?.let { owner -> map.node(owner)?.let { ownerNode ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { onOpen(owner) }
-                            .semantics { contentDescription = "Owner, ${ownerNode.name}. Opens ${ownerNode.name} on the team map" }.testTag("teamNodeOwner"),
+                            .semantics { contentDescription = "Owner, ${ownerNode.name}. Opens ${ownerNode.name}" }.testTag("teamNodeOwner"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Owner", color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
@@ -637,6 +547,7 @@ private fun TeamNodeDetail(model: TeamMapViewModel, nodeId: String, onOpen: (Str
                         onDelete = if (map.viewerIsAdmin) ({ ruleError = null; scope.launch { ruleError = model.deleteRule(rule.id) } }) else null,
                         onEdit = if (map.viewerIsAdmin) ({ onEditRule(rule.id, rule.scopeKey) }) else null,
                         onToggle = if (map.viewerIsAdmin) ({ on -> ruleError = null; scope.launch { ruleError = model.setRuleEnabled(rule.id, on) } }) else null,
+                        note = if (node.isBot && rule.scopeKind == "org") "For every bot" else null,
                     )
                 }
                 ruleError?.let { TeamErrorText(it) }
@@ -1073,7 +984,7 @@ internal fun TeamWhoCanUseSheet(app: TeamAppRef, model: TeamMapViewModel, ready:
                         }
                     }
                     Text(
-                        if (app.kind == "vendor" || appCeiling == "app") "Vendor app: levels stop at App." else "Change a bot's level from its page on the team map.",
+                        if (app.kind == "vendor" || appCeiling == "app") "Vendor app: levels stop at App." else "Change a bot's level in its Access and rules.",
                         color = c.textTertiary, fontSize = 12.sp,
                     )
                 }

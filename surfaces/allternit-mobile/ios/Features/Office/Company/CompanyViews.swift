@@ -9,8 +9,9 @@ enum OfficeFloorFlag {
 
 /// The company's pages on the Bots stack, opened from Office. Rooms, Computers and bot chats are the app's own screens.
 enum CompanyPage: Hashable {
-    case home, today, map
-    case people, seat(String), whoSaysYes, titles
+    case home, today
+    /// `now` is "Right now" in People and teams; `bot` is one bot from there.
+    case people, now, bot(String), seat(String), whoSaysYes, titles
     case teams, team(String), handovers
     case renewals
     case brain, thing(String), ontology
@@ -24,7 +25,7 @@ enum CompanyPage: Hashable {
         let parts = debugName.split(separator: ":", maxSplits: 1).map(String.init)
         let id = parts.count > 1 ? parts[1] : ""
         let pages: [String: CompanyPage] = [
-            "home": .home, "today": .today, "map": .map, "people": .people, "seat": .seat(id), "whoSaysYes": .whoSaysYes, "titles": .titles,
+            "home": .home, "today": .today, "map": .now, "now": .now, "bot": .bot(id), "people": .people, "seat": .seat(id), "whoSaysYes": .whoSaysYes, "titles": .titles,
             "teams": .teams, "team": .team(id), "handovers": .handovers, "renewals": .renewals, "brain": .brain, "thing": .thing(id),
             "ontology": .ontology, "documents": .documents, "document": .document(id), "reading": .reading, "businesses": .businesses,
             "business": .business(id), "setup": .setup,
@@ -89,8 +90,9 @@ struct CompanyPageView: View {
             switch page {
             case .home: CompanyHomeView()
             case .today: CompanyTodayView()
-            case .map: CompanyMapView()
             case .people: CompanyPeopleView()
+            case .now: CompanyNowView()
+            case .bot(let id): CompanyBotView(id: id)
             case .seat(let id): CompanySeatView(id: id)
             case .whoSaysYes: CompanyWhoSaysYesView()
             case .titles: CompanyTitlesView()
@@ -372,7 +374,6 @@ struct CompanyHomeView: View {
             }
             Section {
                 row(.today, "Today", "tray", needs == 0 ? "Nothing needs you right now" : "\(needs) \(needs == 1 ? "needs" : "need") you")
-                row(.map, "Map", "point.3.connected.trianglepath.dotted", "You, your rooms and every team")
                 CompanyLink(to: .groups, title: "Rooms", detail: bots.groups.isEmpty ? "Put two or more bots in one" : companyCount(bots.groups.count, "room")) { CompanyIcon(name: "bubble.left.and.bubble.right") }
                 CompanyLink(to: .computers, title: "Computers", detail: "Watch a screen or take over") { CompanyIcon(name: "desktopcomputer") }
             }
@@ -429,9 +430,6 @@ final class CompanyHomeTop: ObservableObject {
     @Published var digest: FloorDigest?
     @Published var isAutopilotPresented = false
     @Published var isMainSetupPresented = false
-    @Published var isTeamMapPresented = false
-    /// The map's "Add a bot": the main-bot setup opens once the map has closed.
-    var addBotAfterTeamMap = false
     @Published private(set) var floor: FloorStateV2?
     let autopilot = FloorAutopilotModel()
     let signs = OfficeSignRequestsModel()
@@ -555,7 +553,7 @@ private struct CompanyCardRow: ViewModifier {
     }
 }
 
-/// The home's sheets, and the Team map button when that is on.
+/// The home's sheets.
 private struct CompanyHomeSheets: ViewModifier {
     @ObservedObject var top: CompanyHomeTop
     @ObservedObject private var bots = BotModeStore.shared
@@ -574,23 +572,6 @@ private struct CompanyHomeSheets: ViewModifier {
                     Task { await top.load() }
                 }
                 .presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $top.isTeamMapPresented, onDismiss: {
-                if top.addBotAfterTeamMap {
-                    top.addBotAfterTeamMap = false
-                    top.isMainSetupPresented = true
-                }
-            }) {
-                TeamMapSheet(onAddBot: { top.addBotAfterTeamMap = true })
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-            }
-            .toolbar {
-                if TeamMapFlag.isOn {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { top.isTeamMapPresented = true } label: { Image(systemName: "person.3") }.accessibilityLabel("Team map")
-                    }
-                }
             }
     }
 
@@ -683,78 +664,6 @@ struct CompanyTodayView: View {
             BotModeStore.shared.threads(for: bot.id).contains { $0.archived != true && $0.group == "waiting" }
         }
         for bot in waiting.prefix(4) { await OfficeNeeds.refresh(botId: bot.id) }
-    }
-}
-
-// MARK: - Map
-
-struct CompanyMapView: View {
-    @ObservedObject private var store = CompanyStore.shared
-    @ObservedObject private var bots = BotModeStore.shared
-    @State private var query = ""
-
-    var body: some View {
-        let you = store.seats.first(where: \.isYou)
-        let teams = store.joined.compactMap(store.catalog.team).filter { !store.bots(of: $0.id).isEmpty }
-        let others = bots.bots.filter { store.team(ofBot: $0.id) == nil }
-        List {
-            Section {
-                CompanyLink(to: .company(.today), title: "You, \(you?.title ?? "Owner")", detail: waitingLine) { CompanyFace(holder: you?.holder) }
-            }
-            if teams.isEmpty {
-                CompanyEmpty(art: .people, title: "No teams yet", message: "Your teams and their bots show up here.")
-            }
-            if !bots.groups.isEmpty {
-                Section("Rooms") {
-                    ForEach(bots.groups) { room in
-                        CompanyLink(to: .group(room.id), title: room.name, detail: room.log.last?.text ?? "Nothing said yet") { CompanyIcon(name: "bubble.left.and.bubble.right") }
-                    }
-                }
-            }
-            ForEach(teams) { team in
-                let crew = store.bots(of: team.id)
-                Section {
-                    CompanyLink(to: .company(.team(team.id)), title: store.teamName(team),
-                                detail: companyLeads(store.leadName(team), max(0, crew.count - 1))) { CompanyArt(art: team.art) }
-                    ForEach(shown(crew)) { CompanyBotRow(bot: $0) }
-                }
-            }
-            if !shown(others).isEmpty {
-                Section("Your other bots") { ForEach(shown(others)) { CompanyBotRow(bot: $0) } }
-            }
-        }
-        .companyList("Map")
-        .searchable(text: $query, prompt: "Search the map")
-        .task { await CompanyTodayView.refresh() }
-    }
-
-    private var waitingLine: String {
-        let n = bots.bots.reduce(0) { $0 + OfficeNeeds.all(for: $1.id).count }
-        return n == 0 ? "Nothing needs you" : "\(companyCount(n, "question")) \(n == 1 ? "needs" : "need") you"
-    }
-    private func shown(_ list: [AgentRecord]) -> [AgentRecord] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty ? list : list.filter { $0.botDisplayName.localizedCaseInsensitiveContains(q) }
-    }
-}
-
-/// A bot and what it does now; opens its computer.
-struct CompanyBotRow: View {
-    let bot: AgentRecord
-    @ObservedObject private var store = BotModeStore.shared
-
-    var body: some View {
-        CompanyLink(to: .botComputer(bot.id), title: bot.botDisplayName, detail: Self.doing(bot, store.threads(for: bot.id))) {
-            BotAvatarView(bot: bot, size: 32).accessibilityHidden(true)
-        }
-        .accessibilityHint("Opens its computer")
-    }
-
-    static func doing(_ bot: AgentRecord, _ threads: [BotThread]) -> String {
-        let open = threads.filter { $0.archived != true }
-        if open.contains(where: { $0.group == "waiting" }) { return "Waiting for your yes" }
-        guard let work = open.first(where: { $0.group == "working" }) else { return "Asleep until its next job" }
-        return work.statusLine.flatMap { $0.isEmpty ? nil : $0 } ?? work.displayTitle
     }
 }
 

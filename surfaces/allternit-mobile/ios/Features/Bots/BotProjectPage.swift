@@ -56,7 +56,7 @@ struct BotProjectPage: View {
     private enum PageSheet: Identifiable {
         case customize, padEdit, details, sessions, edit, template, graph, memory, needsYou, addBot, statusPage
         case artifact(ArtifactV2Summary)
-        /// The Team map sheet opened on this bot's node (flag `team.map`).
+        /// "Access and rules" for this bot (flag `team.map`).
         case teamMap(botId: String)
 
         var id: String {
@@ -433,9 +433,9 @@ struct BotProjectPage: View {
         }
     }
 
-    /// Each team bot → its node on the Team map: levels per app, who it reports to, its rules.
+    /// Each team bot opens its access and rules: levels per app and who approves what.
     private var levelsCard: some View {
-        ProjectCard(title: "Levels and rules") {
+        ProjectCard(title: "Access and rules") {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(team) { bot in
                     Button { sheet = .teamMap(botId: bot.id) } label: {
@@ -446,9 +446,6 @@ struct BotProjectPage: View {
                                 .foregroundColor(Color("TextPrimary"))
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            Text("Team map")
-                                .font(.footnote)
-                                .foregroundColor(Color.lookSecondary)
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundColor(Color.lookTertiary)
@@ -457,7 +454,7 @@ struct BotProjectPage: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(bot.botDisplayName): levels and rules on the team map")
+                    .accessibilityLabel("\(bot.botDisplayName): access and rules")
                 }
                 ProjectCardNote("What each bot may do in each app, and who approves what.")
             }
