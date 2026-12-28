@@ -1321,7 +1321,7 @@ pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body
         Err(e) => return (StatusCode::BAD_REQUEST, json!({ "error": e.to_string() })),
     };
     body.no_character = !assign_character;
-    let resp = create_agent_as(state, user, body, by).await;
+    let resp = create_agent_as(state, user, body, by, HeaderMap::new()).await;
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
     (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
@@ -1335,10 +1335,10 @@ async fn create_agent(
     Json(body): Json<CreateAgentBody>,
 ) -> axum::response::Response {
     let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
-    create_agent_as(state, user, body, by).await
+    create_agent_as(state, user, body, by, headers).await
 }
 
-async fn create_agent_as(state: Arc<AppState>, user: AuthUser, mut body: CreateAgentBody, by: AddedBy) -> axum::response::Response {
+async fn create_agent_as(state: Arc<AppState>, user: AuthUser, mut body: CreateAgentBody, by: AddedBy, headers: HeaderMap) -> axum::response::Response {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
     }
