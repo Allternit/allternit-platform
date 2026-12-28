@@ -2,6 +2,7 @@ package com.allternit.feature.office.company
 
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.bots.GroupNotSaid
 import java.io.File
 import java.util.Locale
 import kotlinx.serialization.json.Json
@@ -23,6 +24,7 @@ class CompanyFeedTest {
     private val catalog = CompanyCatalog(Json.parseToJsonElement(File("src/main/assets/office-company-catalog.json").readText()) as JsonObject)
     private val cases = read("company-feed.cases.json")
     private val words = read("office-scrub.cases.json")
+    private val ALL_CAPS = setOf("company", "places", "archive", "screen", "chats", "setup")
     private val mail = words.items("needs").flatMap { listOfNotNull((it as JsonObject).str("mail"), it.str("draft")) }
     private fun lines(key: String) = words.items(key).map { it as JsonObject }
     private fun obj(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject(pairs.associate { (k, v) -> k to when (v) { null -> JsonNull; is JsonObject -> v; is JsonArray -> v; is Number -> JsonPrimitive(v); else -> JsonPrimitive(v.toString()) } })
@@ -39,7 +41,15 @@ class CompanyFeedTest {
 
     @Test fun `nothing private leaves in any field`() {
         val dirty = lines("texts").mapNotNull { it.str("text") }.filter { "Refund $90" !in it }
+        fun thing(name: String, readers: String, vararg facts: String) = JsonArray(listOf(JsonPrimitive(name), JsonPrimitive(name), JsonPrimitive(readers), JsonArray(facts.map { texts(listOf(it)) })))
+        val film = obj(
+            "name" to dirty[0], "kinds" to JsonObject(dirty.associateWith { EMPTY_OBJECT }), "s" to JsonArray(listOf(texts(listOf(dirty[0], "owns heron", dirty[1])))),
+            "n" to JsonObject(dirty.mapIndexed { i, t -> "f$i" to thing(t, "all", "heron fact") }.toMap() + ("secret" to thing("Heron plan", "hiring"))),
+            "l" to JsonArray(listOf(texts(listOf("f0", "f1", "owns heron")), texts(listOf("f0", "secret", "owns heron")))),
+        )
+        val files = dirty.mapIndexed { i, t -> obj("id" to "x$i", "n" to t, "b" to JsonArray(listOf(texts(listOf("p1", "Heron part", "heron text"))))) }
         val company = words.section("company").with("joined", texts(listOf("engineering")))
+            .with("brains", words.section("company").section("brains").with("film", film)).with("docs", JsonArray(words.section("company").items("docs") + files))
             .with("crew", obj("engineering" to JsonObject(dirty.indices.associate { "r$it" to JsonPrimitive("b$it") })))
             .with("rules", obj("engineering" to texts(dirty))).with("kind", "A bakery that pays late")
             .with("seats", JsonArray(dirty.mapIndexed { i, t -> obj("id" to "s$i", "title" to t, "limit" to 98765, "holder" to obj("kind" to "person", "name" to t)) }))
@@ -57,6 +67,70 @@ class CompanyFeedTest {
             "12345678", "salary", "prescription", "joe@", "x.test", "base64", "heron", "98765", "bakery",
         )) assertFalse(secret, secret in feed)
         assertTrue("What isn't private still reads normally", "writing the export" in feed)
+    }
+
+    @Test fun `the archive names only what the person may read`() {
+        fun thing(name: String, readers: String?) = JsonArray(listOf(JsonPrimitive(name), JsonPrimitive("Customer"), JsonPrimitive(readers), JsonArray(emptyList())))
+        fun links(vararg l: List<String>) = JsonArray(l.map { texts(it) })
+        val company = obj(
+            "seats" to list(
+                obj("id" to "you", "title" to "Owner", "reads" to texts(listOf("support")), "holder" to obj("kind" to "person", "name" to "Joe").with("you", JsonPrimitive(true))),
+                obj("id" to "s2", "title" to "Hiring", "reads" to texts(listOf("hiring")), "holder" to obj("kind" to "person", "name" to "Ann")),
+            ),
+            "brains" to obj(
+                "main" to obj(
+                    "name" to "Company brain", "kinds" to obj("Customer" to EMPTY_OBJECT), "s" to links(listOf("Customer", "knows", "Customer"), listOf("Customer", "has", "Gone")),
+                    "n" to obj("a" to thing("Alone", "all"), "co" to thing("Harbor", "support office"), "b" to thing("Bakery", "all"), "no" to thing("Not yours", "hiring"), "bad" to thing("No readers", null)),
+                    "l" to links(listOf("co", "b", "sells to"), listOf("co", "b", "again"), listOf("co", "no", "x"), listOf("b", "b", "x")),
+                ),
+                "film" to obj("name" to "Film", "n" to obj("co" to thing("Studio", "all"), "cut" to thing("Cut", "all")), "l" to links(listOf("cut", "co", "of"))),
+            ),
+            "docs" to list(obj("id" to "d1", "n" to "Prices.XLSX", "b" to JsonArray(listOf(JsonArray(emptyList()), JsonArray(emptyList())))), obj("id" to "d2", "n" to "notes")),
+        )
+        fun make(status: FeedStatus) = companyFeed(FeedSource(status, company, catalog), CompanyScrubber(company, emptyList()))
+        val feed = make(FeedStatus.Ready)
+        val (main, film) = feed.items("brains").map { it as JsonObject }
+        // Most links first. An id two brains share goes out with its brain in front.
+        assertEquals(listOf("main/co", "b", "a"), main.items("things").map { (it as JsonObject).str("id") })
+        assertEquals("""[{"from":"main/co","to":"b"}]""", main["links"].toString())
+        assertEquals("""[{"name":"Customer","count":3}]""", main["kinds"].toString())
+        assertEquals("""[["Customer","Customer"]]""", main["kindLinks"].toString())
+        assertEquals(2, main.num("hidden")?.toInt())
+        assertFalse("Not yours" in feed.toString() || "No readers" in feed.toString())
+        assertEquals("""[{"from":"cut","to":"film/co"}]""", film["links"].toString())
+        assertEquals("""[{"id":"d1","name":"Prices.XLSX","kind":"Sheet","parts":2},{"id":"d2","name":"notes","kind":"File","parts":0}]""", feed["docs"].toString())
+        assertEquals(JsonArray(emptyList()), make(FeedStatus.Loading)["brains"])
+
+        // Back from 3D: each name finds its own thing, and a change lands in the brain it is in.
+        for ((name, at) in listOf("film/co" to ("film" to "co"), "main/co" to ("main" to "co"), "cut" to ("film" to "cut"), "co" to ("main" to "co"))) {
+            assertEquals(name, at, company.findThing(name)?.let { (brain, thing) -> brain.key to thing.id })
+        }
+        assertNull(company.findThing("film/b"))
+        val changed = company.addFact("co", "Opens at nine", "film")
+        assertEquals(listOf("Opens at nine"), changed.findThing("film/co")?.second?.facts?.map { it.text })
+        assertEquals(company.findThing("main/co"), changed.findThing("main/co"))
+        // A thing this person may not read has no place in 3D.
+        assertEquals(OfficePlace("archive"), OfficePlace("thing", "no").within(feed))
+        assertEquals(OfficePlace("thing", "film/co"), OfficePlace.of(CompanyPlace("thing", "film/co"), company).within(feed))
+    }
+
+    @Test fun `offers only what this page can show`() {
+        val feed = companyFeed(FeedSource(FeedStatus.None, EMPTY_OBJECT, catalog), CompanyScrubber(EMPTY_OBJECT, emptyList()))
+        val old = feed.fitted(setOf("company", "places"))
+        for (key in listOf("brains", "docs", "channels", "appCaps")) assertNull(key, old[key])
+        assertEquals(texts(listOf("watch-screen")), feed.fitted(setOf("company", "places", "screen"))["appCaps"])
+        // Setup is on the web only for now, so it is never offered.
+        assertEquals(texts(listOf("say", "watch-screen")), feed.fitted(ALL_CAPS)["appCaps"])
+    }
+
+    @Test fun `a room is a meeting while its bots talk`() {
+        fun room(live: Boolean) = companyFeed(
+            FeedSource(FeedStatus.None, EMPTY_OBJECT, catalog, rooms = listOf(FeedRoom("r", "launch", listOf("b"), listOf(Triple("b", "Friday works", "9:41")), live))), CompanyScrubber(EMPTY_OBJECT, emptyList()),
+        ).items("rooms")[0] as JsonObject
+        assertEquals("meeting", room(true).str("kind"))
+        assertEquals(texts(listOf("", "", "")), room(true)["end"])
+        assertEquals("chat", room(false).str("kind"))
+        assertEquals(texts(listOf("quiet", "Friday works", "")), room(false)["end"])
     }
 
     @Test fun `questions, teams and seats as the pages show them`() {
@@ -95,12 +169,50 @@ class CompanyFeedTest {
         }
     }
 
-    @Test fun `opens only what was sent`() {
+    @Test fun `does only what was sent`() {
         val asks = cases.section("toApp")
         val sent = cases.items("company").map { it as JsonObject }.first { it.str("name") == asks.str("after") }.section("message")
-        // Typing and setup need caps this app doesn't answer to yet, so those requests are dropped as well.
-        for (ask in asks.items("ok")) assertEquals(ask.toString(), (ask as JsonObject).str("type") in setOf("say", "setup-set"), OfficeWord.read(ask, sent) == null)
-        for (ask in asks.items("dropped")) assertNull(ask.toString().take(200), OfficeWord.read(ask as JsonObject, sent))
-        assertNull(OfficeWord.read(buildJsonObject { put("type", "company-action"); put("action", "open-bot"); put("botId", "planner") }, null))
+        for (ask in asks.items("ok")) {
+            val word = OfficeWord.read(ask as JsonObject, sent, ALL_CAPS)
+            // Set up is on the web only, so its choices are dropped here.
+            assertEquals(ask.toString(), ask.str("type") == "setup-set", word == null)
+            if (word is OfficeWord.Say) assertNull(ask.toString(), word.wrong)
+        }
+        val dropped = asks.items("dropped").map { it as JsonObject }
+        for (ask in dropped.filter { it.str("type") != "say" }) assertNull(ask.toString().take(200), OfficeWord.read(ask, sent, ALL_CAPS))
+        // Words always get an answer, also when they can't go.
+        val refused = dropped.filter { it.str("type") == "say" }.mapNotNull { OfficeWord.read(it, sent, ALL_CAPS) as? OfficeWord.Say }.map { it.wrong }
+        assertEquals(listOf(GroupNotSaid.Reason.Room, GroupNotSaid.Reason.Empty, GroupNotSaid.Reason.TooLong), refused.take(3))
+        assertFalse(null in refused)
+
+        fun say(text: String, n: Number = 1) = obj("type" to "say", "n" to n, "roomId" to "chat1", "text" to text)
+        fun wrong(text: String) = (OfficeWord.read(say(text), sent, ALL_CAPS) as OfficeWord.Say).wrong
+        assertEquals(OfficeWord.Say(1, "chat1", "/delete", null), OfficeWord.read(say("  /delete \n"), sent, ALL_CAPS))
+        assertNull(wrong("x".repeat(4000)))
+        assertEquals(GroupNotSaid.Reason.TooLong, wrong("\uD83D\uDE00".repeat(2001)))
+        assertNull(OfficeWord.read(say("Hi", 1.5), sent, ALL_CAPS))
+        assertNull(OfficeWord.read(say("Hi"), sent, setOf("company", "places")))
+        assertEquals(OfficeWord.Say(1, "chat1", "Hi", GroupNotSaid.Reason.Room), OfficeWord.read(say("Hi"), null, ALL_CAPS))
+
+        fun watch(bot: String?) = obj("type" to "watch-screen", "botId" to bot)
+        assertEquals(OfficeWord.Watch("planner"), OfficeWord.read(watch("planner"), sent, ALL_CAPS))
+        assertEquals(OfficeWord.Watch(null), OfficeWord.read(watch(null), sent, ALL_CAPS))
+        assertNull(OfficeWord.read(watch("nobody"), sent, ALL_CAPS))
+        assertNull(OfficeWord.read(watch("planner"), sent, setOf("company", "places", "chats")))
+        assertNull(OfficeWord.read(buildJsonObject { put("type", "company-action"); put("action", "open-bot"); put("botId", "planner") }, null, ALL_CAPS))
+    }
+
+    @Test fun `the same words never go out twice`() {
+        val book = OfficeSayBook()
+        assertEquals(OfficeSayBook.Turn.Send, book.take(1))
+        assertEquals(OfficeSayBook.Turn.Wait, book.take(1))
+        assertEquals(OfficeSayBook.Turn.Answer(OfficeSaid(2, reason = GroupNotSaid.Reason.Busy)), book.take(2))
+        book.done(OfficeSaid(1, ok = true))
+        assertEquals(OfficeSayBook.Turn.Answer(OfficeSaid(1, ok = true)), book.take(1))
+        // A refused one never went out, so its number may try again.
+        assertEquals(OfficeSayBook.Turn.Send, book.take(2))
+        book.done(OfficeSaid(2, reason = GroupNotSaid.Reason.Offline))
+        assertEquals(OfficeSayBook.Turn.Send, book.take(2))
+        assertEquals("""{"type":"said","n":2,"ok":false,"reason":"offline"}""", OfficeSaid(2, reason = GroupNotSaid.Reason.Offline).json().toString())
     }
 }

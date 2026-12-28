@@ -1762,7 +1762,7 @@
     {
       "source": "allternit/surfaces/allternit-mobile/ios/Features/Office/Tower/OfficeTower.swift",
       "target": "external:allternit-facility",
-      "kind": "Hosted 3D office iframe (embed=facility, look=next): company feed version 2, groups company and places, and what 3D may open",
+      "kind": "Hosted 3D office iframe (embed=facility, look=next): company feed version 2 (company, places, archive, screen, chats), what 3D may open, one bot screen while it is watched, and words for a group chat",
       "evidence": [
         "allternit/surfaces/allternit-mobile/ios/Features/Office/Tower/OfficeTower.swift",
         "allternit/surfaces/docs/architecture/facility-campus.mdx"
@@ -1771,7 +1771,7 @@
     {
       "source": "allternit/surfaces/allternit-mobile/android/feature/office/src/main/java/com/allternit/feature/office/company/OfficeTower.kt",
       "target": "external:allternit-facility",
-      "kind": "Hosted 3D office iframe (embed=facility, look=next): company feed version 2, groups company and places, and what 3D may open",
+      "kind": "Hosted 3D office iframe (embed=facility, look=next): company feed version 2 (company, places, archive, screen, chats), what 3D may open, one bot screen while it is watched, and words for a group chat",
       "evidence": [
         "allternit/surfaces/allternit-mobile/android/feature/office/src/main/java/com/allternit/feature/office/company/OfficeTower.kt",
         "allternit/surfaces/docs/architecture/facility-campus.mdx"

@@ -44,6 +44,26 @@ struct CompanyBrain: Sendable {
     func thing(_ id: String) -> CompanyThing? { things.first { $0.id == id } }
 }
 
+/// Every brain of the company. The pages list the first one; 3D shows them all, so a thing opened there can be in another.
+enum CompanyBrains {
+    private static func has(_ brain: CompanyJSON, _ id: String) -> Bool { brain["n"]?[id].map { $0 != .null } ?? false }
+
+    /// A thing's name outside its own brain. Two brains can each have a thing with the same id, so a shared one gets its brain's in front.
+    static func outside(_ brains: CompanyJSON?, _ key: String, _ id: String) -> String {
+        (brains?.fields.pairs ?? []).contains { $0.key != key && has($0.value, id) } ? "\(key)/\(id)" : id
+    }
+
+    /// The brain and the thing such a name means.
+    static func find(_ brains: CompanyJSON?, _ name: String) -> (key: String, id: String)? {
+        let all = brains?.fields.pairs ?? []
+        for (key, brain) in all where name.hasPrefix("\(key)/") {
+            let id = String(name.dropFirst(key.count + 1))
+            if has(brain, id) { return (key, id) }
+        }
+        return all.first { has($0.value, name) }.map { ($0.key, name) }
+    }
+}
+
 struct CompanyDoc: Identifiable, Sendable {
     struct Part: Identifiable, Sendable {
         let id: Int

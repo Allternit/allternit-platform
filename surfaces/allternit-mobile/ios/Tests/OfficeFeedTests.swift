@@ -44,6 +44,15 @@ final class OfficeFeedTests: XCTestCase {
             .make([("id", .string("s\(i)")), ("title", .string(t)), ("limit", .int(98765)), ("holder", .make([("kind", .string("person")), ("name", .string(t))]))])
         })
         company["kind"] = .string("A bakery that pays late")
+        company["brains"]?["film"] = .make([
+            ("name", .string(dirty[0])), ("kinds", .make(dirty.map { ($0, .empty) })), ("s", .array([.strings([dirty[0], "owns heron", dirty[1]])])),
+            ("n", .make(dirty.enumerated().map { ("f\($0)", .array([.string($1), .string($1), .string("all"), .array([.array([.string("heron fact")])])])) }
+                + [("secret", .array([.string("Heron plan"), .string("Heron kind"), .string("hiring"), .array([])]))])),
+            ("l", .array([.strings(["f0", "f1", "owns heron"]), .strings(["f0", "secret", "owns heron"])])),
+        ])
+        company["docs"] = .array((company["docs"]?.items ?? []) + dirty.enumerated().map { i, t in
+            .make([("id", .string("x\(i)")), ("n", .string(t)), ("b", .array([.array([.string("p1"), .string("Heron part"), .string("heron text"), .array([])])]))])
+        })
         let feed = CompanyFeed.make(CompanyFeedSource(
             status: .ready, company: company, catalog: .shared,
             bots: dirty.enumerated().map { .init(id: "b\($0)", name: $1, art: "originals/pip", state: "working", task: $1, steps: [(0, $1)]) },
@@ -57,6 +66,71 @@ final class OfficeFeedTests: XCTestCase {
             XCTAssertFalse(feed.contains(secret), secret)
         }
         XCTAssertTrue(feed.contains("writing the export"), "What isn't private still reads normally")
+    }
+
+    func testTheArchiveNamesOnlyWhatThePersonMayRead() throws {
+        func thing(_ name: String, _ readers: String?) -> CompanyJSON { .array([.string(name), .string("Customer"), readers.map(CompanyJSON.string) ?? .null, .array([])]) }
+        let company = CompanyJSON.make([
+            ("seats", .array([
+                .make([("id", .string("you")), ("title", .string("Owner")), ("reads", .strings(["support"])), ("holder", .make([("kind", .string("person")), ("name", .string("Joe")), ("you", .bool(true))]))]),
+                .make([("id", .string("s2")), ("title", .string("Hiring")), ("reads", .strings(["hiring"])), ("holder", .make([("kind", .string("person")), ("name", .string("Ann"))]))]),
+            ])),
+            ("brains", .make([
+                ("main", .make([
+                    ("name", .string("Company brain")), ("kinds", .make([("Customer", .empty)])), ("s", .array([.strings(["Customer", "knows", "Customer"]), .strings(["Customer", "has", "Gone"])])),
+                    ("n", .make([("a", thing("Alone", "all")), ("co", thing("Harbor", "support office")), ("b", thing("Bakery", "all")), ("no", thing("Not yours", "hiring")), ("bad", thing("No readers", nil))])),
+                    ("l", .array([.strings(["co", "b", "sells to"]), .strings(["co", "b", "again"]), .strings(["co", "no", "x"]), .strings(["b", "b", "x"])])),
+                ])),
+                ("film", .make([("name", .string("Film")), ("n", .make([("co", thing("Studio", "all")), ("cut", thing("Cut", "all"))])), ("l", .array([.strings(["cut", "co", "of"])]))])),
+            ])),
+            ("docs", .array([.make([("id", .string("d1")), ("n", .string("Prices.XLSX")), ("b", .array([.array([]), .array([])]))]), .make([("id", .string("d2")), ("n", .string("notes"))])])),
+        ])
+        func make(_ status: CompanyFeed.Status) -> CompanyJSON {
+            CompanyFeed.make(CompanyFeedSource(status: status, company: company, catalog: .shared), scrub: CompanyScrubber(company: company, mail: []))
+        }
+        let feed = make(.ready), main = feed["brains"]?[0], film = feed["brains"]?[1]
+        // Most links first. An id two brains share goes out with its brain in front.
+        XCTAssertEqual(main?["things"]?.items.compactMap { $0["id"]?.text }, ["main/co", "b", "a"])
+        XCTAssertEqual(main?["links"]?.serialized, #"[{"from":"main/co","to":"b"}]"#)
+        XCTAssertEqual(main?["kinds"]?.serialized, #"[{"name":"Customer","count":3}]"#)
+        XCTAssertEqual(main?["kindLinks"]?.serialized, #"[["Customer","Customer"]]"#)
+        XCTAssertEqual(main?["hidden"]?.int, 2)
+        XCTAssertFalse(feed.serialized.contains("Not yours") || feed.serialized.contains("No readers"))
+        XCTAssertEqual(film?["links"]?.serialized, #"[{"from":"cut","to":"film/co"}]"#)
+        XCTAssertEqual(feed["docs"]?.serialized, #"[{"id":"d1","name":"Prices.XLSX","kind":"Sheet","parts":2},{"id":"d2","name":"notes","kind":"File","parts":0}]"#)
+        XCTAssertEqual(make(.loading)["brains"], .array([]))
+
+        // Back from 3D: each name finds its own thing.
+        for (name, key, id) in [("film/co", "film", "co"), ("main/co", "main", "co"), ("cut", "film", "cut"), ("co", "main", "co")] {
+            let at = CompanyBrains.find(company["brains"], name)
+            XCTAssertEqual(at?.key, key, name)
+            XCTAssertEqual(at?.id, id, name)
+        }
+        XCTAssertNil(CompanyBrains.find(company["brains"], "film/b"))
+        // A thing this person may not read has no place in 3D.
+        XCTAssertEqual(CompanyFeed.place(.init(kind: "thing", id: "no"), in: feed), .init(kind: "archive"))
+        XCTAssertEqual(CompanyFeed.place(.init(kind: "thing", id: "film/co"), in: feed), .init(kind: "thing", id: "film/co"))
+    }
+
+    func testOffersOnlyWhatThisPageCanShow() {
+        let feed = CompanyFeed.make(CompanyFeedSource(status: .none, company: .make([]), catalog: .shared), scrub: CompanyScrubber(company: .make([]), mail: []))
+        let old = CompanyFeed.fitted(feed, to: ["company", "places"])
+        for key in ["brains", "docs", "channels", "appCaps"] { XCTAssertNil(old[key], key) }
+        XCTAssertEqual(CompanyFeed.fitted(feed, to: ["company", "places", "screen"])["appCaps"]?.texts, ["watch-screen"])
+        // Setup is on the web only for now, so it is never offered.
+        XCTAssertEqual(CompanyFeed.fitted(feed, to: ["company", "places", "archive", "screen", "chats", "setup"])["appCaps"]?.texts, ["say", "watch-screen"])
+    }
+
+    func testARoomIsAMeetingWhileItsBotsTalk() {
+        func end(_ live: Bool) -> CompanyJSON? {
+            CompanyFeed.make(CompanyFeedSource(status: .none, company: .make([]), catalog: .shared, rooms: [
+                .init(id: "r", name: "launch", who: ["b"], messages: [("b", "Friday works", "9:41")], isInSession: live),
+            ]), scrub: CompanyScrubber(company: .make([]), mail: []))["rooms"]?[0]
+        }
+        XCTAssertEqual(end(true)?["kind"]?.text, "meeting")
+        XCTAssertEqual(end(true)?["end"]?.texts, ["", "", ""])
+        XCTAssertEqual(end(false)?["kind"]?.text, "chat")
+        XCTAssertEqual(end(false)?["end"]?.texts, ["quiet", "Friday works", ""])
     }
 
     func testQuestionsColorsAndTeamsAsThePagesShowThem() throws {
@@ -98,16 +172,56 @@ final class OfficeFeedTests: XCTestCase {
         }
     }
 
-    func testOpensOnlyWhatWasSent() throws {
+    func testDoesOnlyWhatWasSent() throws {
         let cases = try fixture("company-feed.cases"), asks = try XCTUnwrap(cases["toApp"])
         let sent = cases["company"]?.items.first { $0["name"] == asks["after"] }?["message"]
-        // Typing and setup need caps this app doesn't answer to yet, so those requests are dropped as well.
-        let later: Set<String> = ["say", "setup-set"]
-        for ask in asks["ok"]?.items ?? [] {
-            let isLater = later.contains(ask["type"]?.text ?? "")
-            XCTAssertEqual(OfficeWord(ask, sent: sent) == nil, isLater, ask.serialized)
+        let all: Set<String> = ["company", "places", "archive", "screen", "chats", "setup"]
+        func wrong(_ ask: CompanyJSON) -> GroupNotSaid.Reason?? {
+            if case .say(_, _, _, let wrong)? = OfficeWord(ask, sent: sent, caps: all) { return .some(wrong) }
+            return nil
         }
-        for ask in asks["dropped"]?.items ?? [] { XCTAssertNil(OfficeWord(ask, sent: sent), String(ask.serialized.prefix(200))) }
-        XCTAssertNil(OfficeWord(.make([("type", .string("company-action")), ("action", .string("open-bot")), ("botId", .string("planner"))]), sent: nil))
+        for ask in asks["ok"]?.items ?? [] {
+            // Set up is on the web only, so its choices are dropped here.
+            XCTAssertEqual(OfficeWord(ask, sent: sent, caps: all) == nil, ask["type"]?.text == "setup-set", ask.serialized)
+            if ask["type"]?.text == "say" { XCTAssertEqual(wrong(ask), .some(nil), ask.serialized) }
+        }
+        var refused: [GroupNotSaid.Reason?] = []
+        for ask in asks["dropped"]?.items ?? [] {
+            if ask["type"]?.text == "say", let why = wrong(ask) { refused.append(why) } else {
+                XCTAssertNil(OfficeWord(ask, sent: sent, caps: all), String(ask.serialized.prefix(200)))
+            }
+        }
+        // Words always get an answer, also when they can't go.
+        XCTAssertEqual(Array(refused.prefix(3)), [.room, .empty, .long])
+        XCTAssertFalse(refused.contains(nil))
+
+        func say(_ text: String, _ n: Double = 1) -> CompanyJSON { .make([("type", .string("say")), ("n", .double(n)), ("roomId", .string("chat1")), ("text", .string(text))]) }
+        XCTAssertEqual(OfficeWord(say("  /delete \n"), sent: sent, caps: all), .say(n: 1, room: "chat1", text: "/delete", wrong: nil))
+        XCTAssertEqual(wrong(say(String(repeating: "x", count: 4000))), .some(nil))
+        XCTAssertEqual(wrong(say(String(repeating: "\u{1F600}", count: 2001))), .some(.long))
+        XCTAssertNil(OfficeWord(say("Hi", 1.5), sent: sent, caps: all))
+        XCTAssertNil(OfficeWord(say("Hi"), sent: sent, caps: ["company", "places"]))
+        XCTAssertEqual(OfficeWord(say("Hi"), sent: nil, caps: all), .say(n: 1, room: "chat1", text: "Hi", wrong: .room))
+
+        func watch(_ bot: CompanyJSON) -> CompanyJSON { .make([("type", .string("watch-screen")), ("botId", bot)]) }
+        XCTAssertEqual(OfficeWord(watch(.string("planner")), sent: sent, caps: all), .watch("planner"))
+        XCTAssertEqual(OfficeWord(watch(.null), sent: sent, caps: all), .watch(nil))
+        XCTAssertNil(OfficeWord(watch(.string("nobody")), sent: sent, caps: all))
+        XCTAssertNil(OfficeWord(watch(.string("planner")), sent: sent, caps: ["company", "places", "chats"]))
+        XCTAssertNil(OfficeWord(.make([("type", .string("company-action")), ("action", .string("open-bot")), ("botId", .string("planner"))]), sent: nil, caps: all))
+    }
+
+    func testTheSameWordsNeverGoOutTwice() {
+        var book = OfficeSayBook()
+        XCTAssertEqual(book.take(1), .send)
+        XCTAssertEqual(book.take(1), .wait)
+        XCTAssertEqual(book.take(2), .answer(OfficeSaid(n: 2, reason: .busy)))
+        book.done(OfficeSaid(n: 1, ok: true))
+        XCTAssertEqual(book.take(1), .answer(OfficeSaid(n: 1, ok: true)))
+        // A refused one never went out, so its number may try again.
+        XCTAssertEqual(book.take(2), .send)
+        book.done(OfficeSaid(n: 2, reason: .offline))
+        XCTAssertEqual(book.take(2), .send)
+        XCTAssertEqual(OfficeSaid(n: 2, reason: .offline).json.serialized, #"{"type":"said","n":2,"ok":false,"reason":"offline"}"#)
     }
 }

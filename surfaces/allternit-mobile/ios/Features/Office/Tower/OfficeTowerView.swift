@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 /// "Pages" or "3D", at the top right of every Office page and of the 3D office itself.
@@ -88,6 +89,7 @@ struct OfficeTowerView: View {
     @ObservedObject private var tower = OfficeTower.shared
     @ObservedObject private var store = CompanyStore.shared
     @ObservedObject private var bots = BotModeStore.shared
+    @ObservedObject private var rounds = GroupChatRounds.shared
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var asks = AgentAskStore.shared
     @ObservedObject private var inbox = InboxStore.shared
@@ -159,6 +161,55 @@ struct OfficeTowerView: View {
         guard let user = auth.currentUserId else { return navigator.leaveTower() }
         tower.open = { [weak navigator] route in navigator?.open(route) }
         tower.show(account: user, dark: colorScheme == .dark)
+    }
+}
+
+/// One bot's own computer screen, again and again, while the person looks at
+/// it in 3D (web bot-screen.ts). A picture is handed over and forgotten: it is
+/// never written down, logged or kept.
+@MainActor
+enum BotScreen {
+    /// The account's computers answer 30 requests a minute together.
+    private static let every = 3.0, slowest = 60.0
+    /// 3D reads no picture bigger than this.
+    private nonisolated static let biggest = 2_000_000
+
+    /// Until its task is cancelled. Nil when there is no live picture. The server says whether this person may see it.
+    static func watch(_ bot: String, client: BotDesktopClient = BotDesktopClient(), show: @MainActor (String?) -> Void) async {
+        var computer: String?, misses = 0, isDark = false
+        while !Task.isCancelled {
+            if computer == nil, let now = try? await client.status(botId: bot, sandboxId: nil), now.status == .running, !now.sandboxId.isEmpty { computer = now.sandboxId }
+            var image: String?
+            if let computer, !Task.isCancelled, let data = try? await client.screenshot(botId: bot, sandboxId: computer) { image = await picture(data) }
+            guard !Task.isCancelled else { return }
+            var wait = every
+            if let image {
+                (misses, isDark) = (0, false)
+                show(image)
+            } else {
+                misses += 1
+                // One lost picture keeps the last one up; two in a row, or no computer, is not live any more.
+                if computer == nil || misses > 1, !isDark {
+                    isDark = true
+                    show(nil)
+                }
+                computer = nil
+                wait = min(every * pow(2, Double(misses)), slowest)
+            }
+            try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+
+    /// At most 1920 on its long side, as a small JPEG.
+    private nonisolated static func picture(_ data: Data) async -> String? {
+        await Task.detached(priority: .utility) {
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1920, kCGImageSourceShouldCache: false]
+            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let jpeg = UIImage(cgImage: small).jpegData(compressionQuality: 0.8) else { return nil }
+            let text = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+            return text.utf8.count < biggest ? text : nil
+        }.value
     }
 }
 
@@ -266,7 +317,7 @@ final class CompanyFeedMaker {
             (m.from == "user" ? "you" : m.botId ?? "bot", m.text, date(m.timestamp).map { at in
                 Calendar.current.isDateInToday(at) ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.month(.abbreviated).day())
             } ?? "")
-        })
+        }, isInSession: GroupChatRounds.shared.isRunning(room.id))
     }
 
     private static func art(_ bot: AgentRecord) -> String {

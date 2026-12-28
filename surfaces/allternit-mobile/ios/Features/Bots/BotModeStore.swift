@@ -220,6 +220,7 @@ final class BotModeStore: ObservableObject {
     func refreshGroups() async {
         do {
             groups = try await client.listGroups()
+                .map { GroupChatRounds.shared.room($0.id) ?? $0 }
                 .sorted { $0.updatedAt > $1.updatedAt }
             groupsError = nil
         } catch is CancellationError {
@@ -290,10 +291,13 @@ final class BotModeStore: ObservableObject {
     }
 
     func saveGroup(_ group: BotGroupChat) async {
-        if let index = groups.firstIndex(where: { $0.id == group.id }) {
-            groups[index] = group
-        }
+        show(group)
         try? await client.saveGroup(group)
+    }
+
+    /// Puts the room as it is now on screen, without saving it.
+    func show(_ group: BotGroupChat) {
+        if let index = groups.firstIndex(where: { $0.id == group.id }) { groups[index] = group }
     }
 
     func deleteGroup(_ id: String) async throws {

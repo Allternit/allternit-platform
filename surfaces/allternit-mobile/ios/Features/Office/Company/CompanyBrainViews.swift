@@ -135,28 +135,29 @@ private struct CompanyAddThing: View {
 }
 
 struct CompanyThingView: View {
-    let id: String
+    /// Its name outside its own brain, as 3D and the links here use it.
+    let name: String
     @ObservedObject private var store = CompanyStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var how = ""
     @State private var to = ""
 
     var body: some View {
-        let brain = store.brain
-        if let thing = brain.thing(id) {
+        let at = store.find(name), brain = store.brain(at?.key ?? "")
+        if let at, let thing = brain.thing(at.id) {
             List {
                 Section(thing.type) {
                     ForEach(thing.facts) { fact in
-                        CompanyField(label: fact.source.isEmpty ? "Fact" : fact.source, value: fact.text) { store.editFact(fact.id, of: id, to: $0); return true }
+                        CompanyField(label: fact.source.isEmpty ? "Fact" : fact.source, value: fact.text) { store.editFact(fact.id, of: at.id, to: $0, in: at.key); return true }
                     }
-                    CompanyAddLine(label: "Add a fact", placeholder: "Open on Sundays") { store.addFact($0, to: id) }
+                    CompanyAddLine(label: "Add a fact", placeholder: "Open on Sundays") { store.addFact($0, to: at.id, in: at.key) }
                 }
-                connections(brain, thing)
-                if id != brain.home {
+                connections(brain, thing, in: at.key)
+                if at.id != brain.home {
                     Section {
                         Button("Remove \(thing.name)", role: .destructive) {
                             dismiss()
-                            store.removeThing(id)
+                            store.removeThing(at.id, in: at.key)
                         }
                         .companyRow()
                     }
@@ -168,11 +169,12 @@ struct CompanyThingView: View {
         }
     }
 
-    private func connections(_ brain: CompanyBrain, _ thing: CompanyThing) -> some View {
-        Section("Connected to") {
+    private func connections(_ brain: CompanyBrain, _ thing: CompanyThing, in key: String) -> some View {
+        let id = thing.id
+        return Section("Connected to") {
             ForEach(brain.links.filter { $0.from == id || $0.to == id }, id: \.self) { link in
                 let other = link.from == id ? link.to : link.from
-                CompanyLink(to: .company(.thing(other)), title: brain.thing(other)?.name ?? "Something removed",
+                CompanyLink(to: .company(.thing(store.outside(other, in: key))), title: brain.thing(other)?.name ?? "Something removed",
                             detail: link.from == id ? "\(thing.name) \(link.label) it" : "It \(link.label) \(thing.name)") { CompanyIcon(name: "link") }
             }
             if brain.things.count > 1 {
@@ -184,7 +186,7 @@ struct CompanyThingView: View {
                 .companyRow()
                 Button("Connect") {
                     Haptics.light()
-                    store.connect(id, how.trimmingCharacters(in: .whitespacesAndNewlines), to)
+                    store.connect(id, how.trimmingCharacters(in: .whitespacesAndNewlines), to, in: key)
                     (how, to) = ("", "")
                 }
                 .disabled(to.isEmpty || how.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

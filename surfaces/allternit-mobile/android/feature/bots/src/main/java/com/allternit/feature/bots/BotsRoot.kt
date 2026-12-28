@@ -250,6 +250,11 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
     fun openThread(thread: BotThread) = nav.openThread(thread)
     fun openGroup(groupId: String) = nav.open(BotRoute.Group(groupId))
     fun openComputer(botId: String) = nav.open(BotRoute.Computer(botId))
+
+    /** Puts words in a room as the room's own message box does ([GroupChatRounds]). Null when they are in it. */
+    suspend fun say(text: String, groupId: String): GroupNotSaid? = GroupChatRounds.say(store, host.backend, groupId, text)
+    /** The room's bots are at work on what was said last. */
+    fun inSession(groupId: String): Boolean = GroupChatRounds.isRunning(groupId)
     val openComputers: (() -> Unit)? get() = host.openComputers
     fun openConnections() = host.openConnections()
 

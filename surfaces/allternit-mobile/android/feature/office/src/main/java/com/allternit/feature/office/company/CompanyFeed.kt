@@ -3,16 +3,20 @@ package com.allternit.feature.office.company
 import com.allternit.feature.artifacts.bool
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.bots.GroupNotSaid
+import java.util.Locale
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 
 /*
  * The company as the 3D office may see it: names, states and short labels, never what a document, a fact or a renewal says
- * (web feed.ts, iOS CompanyFeed; contract: COMPANY-FEED.md version 2, the `company` and `places` groups).
+ * (web feed.ts, iOS CompanyFeed; contract: COMPANY-FEED.md version 2, all but `setup`).
  */
 
 internal enum class FeedStatus(val id: String) { None("none"), Loading("loading"), Ready("ready") }
@@ -23,8 +27,8 @@ internal data class FeedBot(val id: String, val name: String, val art: String, v
 internal data class FeedCard(val id: String, val bot: String, val col: Int, val title: String, val status: String, val percent: Int, val need: String?)
 /** [quiet]: asked in an incognito thread, so its words stay in the app. */
 internal data class FeedNeed(val id: String, val bot: String?, val title: String, val mail: Boolean = false, val quiet: Boolean = false)
-/** [messages]: who, what and when. */
-internal data class FeedRoom(val id: String, val name: String, val who: List<String>, val messages: List<Triple<String, String, String>>)
+/** [messages]: who, what and when. [inSession]: its bots are at work on what was said last. */
+internal data class FeedRoom(val id: String, val name: String, val who: List<String>, val messages: List<Triple<String, String, String>>, val inSession: Boolean = false)
 
 /** [needs]: only the questions that wait for the owner now. */
 internal class FeedSource(
@@ -36,7 +40,19 @@ internal val FEED_COLS = listOf("To do", "Working", "Needs you", "Done")
 /** The team of bots that were made for no team. */
 internal const val OTHER_BOTS = "yours"
 
+/** What this app does when 3D asks, each with the cap of a 3D that reads its answer. */
+private val ANSWERS = listOf("say" to "chats", "watch-screen" to "screen")
+
 private fun texts(list: List<String>) = JsonArray(list.map { JsonPrimitive(it) })
+private fun List<JsonElement>.ids(): Set<String> = mapNotNull { (it as? JsonObject)?.get("id").textOrNull() }.toSet()
+
+/** The feed as a 3D page with these [caps] may get it. */
+internal fun JsonObject.fitted(caps: Set<String>): JsonObject {
+    val gone = (if ("archive" in caps) emptySet() else setOf("brains", "docs")) + (if ("chats" in caps) emptySet() else setOf("channels"))
+    val can = ANSWERS.filter { it.second in caps }.map { it.first }
+    val out = JsonObject(filterKeys { it !in gone })
+    return if (can.isEmpty()) out else out.with("appCaps", texts(can))
+}
 
 /** The message without `type` and `version`. */
 internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
@@ -107,9 +123,11 @@ internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
         put("status", src.status.id); put("teams", JsonArray(teams)); put("bots", JsonArray(bots)); put("cards", JsonArray(cards))
         put("rooms", JsonArray(src.rooms.map { r ->
             buildJsonObject {
-                put("id", r.id); put("name", scrub(r.name, 60, "Room")); put("kind", "chat"); put("who", texts(r.who)); put("limit", many(r.who.size, "bot"))
+                put("id", r.id); put("name", scrub(r.name, 60, "Room"))
+                // A meeting is one run of a group chat: it is on while the bots talk.
+                put("kind", if (r.inSession) "meeting" else "chat"); put("who", texts(r.who)); put("limit", many(r.who.size, "bot"))
                 put("msgs", JsonArray(r.messages.takeLast(12).map { (from, text, at) -> texts(listOf(from, scrub(text, 160), at)) }))
-                put("end", texts(listOf("quiet", r.messages.lastOrNull()?.let { scrub(it.second, 120) } ?: "Nothing said yet", "")))
+                put("end", texts(if (r.inSession) listOf("", "", "") else listOf("quiet", r.messages.lastOrNull()?.let { scrub(it.second, 120) } ?: "Nothing said yet", "")))
             }
         }))
         // 3D only opens a question, so its button says that. The answer stays in the app.
@@ -143,9 +161,57 @@ internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
                 put("name", when { held == null -> ""; held.you && !held.isBot -> "You"; else -> scrub.strictly(held.name, 40, if (held.isBot) "Bot" else "Someone") })
             }
         }))
+        put("brains", JsonArray(if (src.status == FeedStatus.Loading) emptyList() else brainsOf(c, scrub)))
+        put("docs", JsonArray(if (src.status == FeedStatus.Loading) emptyList() else docsOf(c, scrub)))
+        // Empty until the rooms agents share have a source here.
+        put("channels", JsonArray(emptyList()))
         // Only a name from the catalog: a business in the person's own words stays here.
         val kind = c.str("kind")
         if (kind != null && src.catalog.businesses.any { it.name == kind }) put("business", buildJsonObject { put("kind", kind) })
+    }
+}
+
+private const val MOST_THINGS = 250
+
+/** Names and connections only. What the viewer may not read is a number, and nothing else tells it is there. */
+private fun brainsOf(c: JsonObject, scrub: CompanyScrubber): List<JsonObject> {
+    val reads = c.seats().filter { s -> s.holder?.let { it.raw["kind"].textOrNull() == "person" && it.you } == true }.flatMap { s -> s.raw.items("reads").mapNotNull { it.textOrNull() } }.toSet()
+    // Readers that are missing or can't be read let nobody in.
+    fun canSee(thing: BrainThing): Boolean = thing.raw.getOrNull(2).textOrNull()?.let { who -> who == "all" || who.split(' ').any { it in reads } } == true
+    fun kindName(kind: String) = scrub.strictly(kind, 40, "Thing")
+    return c.section("brains").mapNotNull { (key, raw) ->
+        val b = CompanyBrain(key, raw as? JsonObject ?: return@mapNotNull null)
+        val open = b.things.filter { canSee(it) }
+        val ids = open.map { it.id }.toSet()
+        val pairs = b.links.filter { it.from != it.to && it.from in ids && it.to in ids }.map { it.from to it.to }.distinct()
+        val links = pairs.flatMap { listOf(it.first, it.second) }.groupingBy { it }.eachCount()
+        // Most links first; the ones with as many keep their order.
+        val sent = open.sortedByDescending { links[it.id] ?: 0 }.take(MOST_THINGS)
+        val here = sent.map { it.id }.toSet()
+        val kindOf = sent.map { kindName(it.type) }
+        val kindLinks = b.typeLinks.filter { it.from in b.types && it.to in b.types }.map { kindName(it.from) to kindName(it.to) }.distinct()
+        buildJsonObject {
+            put("id", key); put("name", scrub.strictly(b.raw["name"].textOrNull(), 60, "Company brain"))
+            put("kinds", JsonArray((b.types.map { kindName(it) } + kindOf).distinct().map { kind -> buildJsonObject { put("name", kind); put("count", kindOf.count { it == kind }) } }))
+            put("kindLinks", JsonArray(kindLinks.map { (from, to) -> texts(listOf(from, to)) }))
+            put("things", JsonArray(sent.mapIndexed { i, t -> buildJsonObject { put("id", c.outsideName(key, t.id)); put("name", scrub.strictly(t.name, 60, "Private")); put("kind", kindOf[i]) } }))
+            put("links", JsonArray(pairs.filter { it.first in here && it.second in here }.map { (from, to) -> buildJsonObject { put("from", c.outsideName(key, from)); put("to", c.outsideName(key, to)) } }))
+            put("hidden", b.things.size - open.size); put("more", open.size - sent.size)
+        }
+    }
+}
+
+private val DOC_KINDS = listOf(
+    "Sheet" to setOf("xls", "xlsx", "csv", "tsv", "numbers", "ods"), "PDF" to setOf("pdf"), "Slides" to setOf("ppt", "pptx", "key", "odp"),
+    "Picture" to setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "tif", "tiff"), "Document" to setOf("doc", "docx", "pages", "odt", "rtf", "txt", "md"),
+)
+
+/** A document's name, its kind and how many parts were read. What it says stays in the app. */
+private fun docsOf(c: JsonObject, scrub: CompanyScrubber): List<JsonObject> = c.docs().filter { it.id.isNotEmpty() }.map { doc ->
+    val ending = doc.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    buildJsonObject {
+        put("id", doc.id); put("name", scrub.strictly(doc.name, 80, "A document"))
+        put("kind", DOC_KINDS.firstOrNull { ending in it.second }?.first ?: "File"); put("parts", doc.raw.items("b").size)
     }
 }
 
@@ -157,15 +223,20 @@ internal fun artOf(picture: String?): String = picture?.let { PACK.find(it) }?.g
 internal data class OfficePlace(val kind: String, val id: String? = null) {
     fun json(): JsonObject = buildJsonObject { put("kind", kind); if (id != null) put("id", id) }
 
+    /** The place as 3D may hear it. A thing it was not sent, because this person may not read it, is not named: they arrive at the archive. */
+    fun within(sent: JsonObject?): OfficePlace =
+        if (kind != "thing" || sent?.items("brains").orEmpty().any { b -> id in (b as? JsonObject)?.items("things").orEmpty().ids() }) this else OfficePlace("archive")
+
     companion object {
         val LOBBY = OfficePlace("lobby")
 
-        /** Where a page of the company is in 3D. */
-        fun of(page: CompanyPlace?): OfficePlace {
+        /** Where a page of the company is in 3D, which knows a thing by its name outside its brain. */
+        fun of(page: CompanyPlace?, company: JsonObject): OfficePlace {
             val item = page?.item
             return when (val name = page?.page) {
                 "today", "map", "rooms", "computers", "people", "renewals", "business", "setup" -> OfficePlace(name.orEmpty())
-                "team", "thing" -> OfficePlace(name.orEmpty(), item)
+                "team" -> OfficePlace("team", item)
+                "thing" -> OfficePlace("thing", company.findThing(item.orEmpty())?.let { (brain, thing) -> company.outsideName(brain.key, thing.id) } ?: item)
                 "bot" -> OfficePlace("bot", item.orEmpty().substringAfter('/'))
                 "seat" -> OfficePlace("people", item)
                 "brain", "ontology" -> OfficePlace("archive")
@@ -178,37 +249,96 @@ internal data class OfficePlace(val kind: String, val id: String? = null) {
     }
 }
 
-/** What 3D says. Everything it may ask only opens something here. */
+/** Why words did not go into a room, or that they did (`said`). */
+internal data class OfficeSaid(val n: Long, val ok: Boolean = false, val reason: GroupNotSaid.Reason? = null) {
+    fun json(): JsonObject = buildJsonObject { put("type", "said"); put("n", n); put("ok", ok); if (reason != null) put("reason", reason.id) }
+}
+
+/**
+ * Keeps one 3D page's words from going out twice. Only what was sent is remembered: a refused one never went out, so its
+ * number may try again. A new page, or a page that says it is ready again, counts from 1 and gets a new one.
+ */
+internal class OfficeSayBook {
+    sealed interface Turn {
+        data object Send : Turn
+        /** On its way; its answer is still to come. */
+        data object Wait : Turn
+        data class Answer(val said: OfficeSaid) : Turn
+    }
+    private val answers = HashMap<Long, OfficeSaid>()
+    private var open: Long? = null
+
+    fun take(n: Long): Turn {
+        if (open == n) return Turn.Wait
+        answers[n]?.let { return Turn.Answer(it) }
+        if (open != null) return Turn.Answer(OfficeSaid(n, reason = GroupNotSaid.Reason.Busy))
+        open = n
+        return Turn.Send
+    }
+
+    fun done(said: OfficeSaid) {
+        if (said.ok) answers[said.n] = said
+        if (open == said.n) open = null
+    }
+}
+
+/** What 3D says. Everything it may ask opens something here, except for words in a room and looking at a bot's screen. */
 internal sealed interface OfficeWord {
     data class OpenBot(val id: String) : OfficeWord
     data class OpenRoom(val id: String) : OfficeWord
     data class OpenPage(val page: CompanyPlace) : OfficeWord
     /** Its answer to the `company-go` with that number. */
     data class Arrived(val n: Int, val ok: Boolean) : OfficeWord
+    /** The bot whose screen it shows, or null for none. */
+    data class Watch(val bot: String?) : OfficeWord
+    /** Words for a room. [wrong]: they can't go, and why. */
+    data class Say(val n: Long, val room: String, val text: String, val wrong: GroupNotSaid.Reason?) : OfficeWord
 
     companion object {
+        /** As the web counts. */
+        const val LONGEST = 4000
+        private const val BIGGEST_NUMBER = 9_007_199_254_740_991.0
+
         private val PAGES = mapOf(
             "today" to "today", "map" to "map", "computers" to "computers", "people" to "people", "renewals" to "renewals", "rooms" to "rooms",
             "brain" to "brain", "ontology" to "ontology", "documents" to "documents", "business" to "business", "setup" to "setup",
         ).mapValues { CompanyPlace(it.value) } + ("teams" to CompanyPlace("people", "teams"))
 
         /**
-         * Reads a message from 3D. An id that was not in the last send, a page this app doesn't know, or any other request
-         * (such as `answer`) is null.
+         * Reads a message from 3D. An id that was not in the last send, a page this app doesn't know, a request whose cap this 3D
+         * doesn't have, or any other request (such as `answer`) is null. Only `say` always gets an answer.
          */
-        fun read(d: JsonObject, sent: JsonObject?): OfficeWord? {
+        fun read(d: JsonObject, sent: JsonObject?, caps: Set<String>): OfficeWord? {
             when (d["type"].textOrNull()) {
                 "company-at" -> return Arrived(d.num("n")?.toInt() ?: return null, d.bool("ok") ?: return null)
+                "watch-screen" -> {
+                    if ("screen" !in caps) return null
+                    if (d["botId"] is JsonNull) return Watch(null)
+                    return d["botId"].textOrNull()?.takeIf { it in sent?.items("bots").orEmpty().ids() }?.let(::Watch)
+                }
+                "say" -> {
+                    val n = (d["n"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+                    if ("chats" !in caps || n == null || n < 0 || n != Math.floor(n) || n > BIGGEST_NUMBER) return null
+                    val room = d["roomId"].textOrNull()
+                    val text = d["text"].textOrNull().orEmpty().trim()
+                    val wrong = when {
+                        room == null || room !in (sent?.items("rooms").orEmpty() + sent?.items("channels").orEmpty()).ids() -> GroupNotSaid.Reason.Room
+                        text.isEmpty() -> GroupNotSaid.Reason.Empty
+                        text.length > LONGEST -> GroupNotSaid.Reason.TooLong
+                        else -> null
+                    }
+                    return Say(n.toLong(), room.orEmpty(), text, wrong)
+                }
                 "company-action" -> Unit
                 else -> return null
             }
             if (sent == null) return null
-            fun known(key: String, list: List<JsonElement>): String? = d[key].textOrNull()?.takeIf { id -> list.any { (it as? JsonObject)?.get("id").textOrNull() == id } }
+            fun known(key: String, list: List<JsonElement>): String? = d[key].textOrNull()?.takeIf { it in list.ids() }
             fun page(name: String, item: String? = null) = OpenPage(CompanyPlace(name, item))
             return when (d["action"].textOrNull()) {
                 "open-bot" -> known("botId", sent.items("bots"))?.let(::OpenBot)
                 "open-need" -> known("needId", sent.items("needs"))?.let { page("today") }
-                "open-room" -> known("roomId", sent.items("rooms"))?.let(::OpenRoom)
+                "open-room" -> known("roomId", sent.items("rooms") + sent.items("channels"))?.let(::OpenRoom)
                 // Bots without a team have no team page.
                 "open-team" -> known("teamId", sent.items("teams"))?.let { if (it == OTHER_BOTS) page("computers") else page("team", it) }
                 "open-thing" -> known("thingId", sent.items("brains").flatMap { (it as? JsonObject)?.items("things").orEmpty() })?.let { page("thing", it) }

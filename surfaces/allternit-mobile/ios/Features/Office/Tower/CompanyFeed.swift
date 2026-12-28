@@ -2,7 +2,7 @@ import Foundation
 
 /// The company as the 3D office may see it: names, states and short labels,
 /// never what a document, a fact or a renewal says (web feed.ts; contract:
-/// COMPANY-FEED.md version 2, the `company` and `places` groups).
+/// COMPANY-FEED.md version 2, all but `setup`).
 struct CompanyFeedSource {
     struct Bot {
         var id: String, name: String, art: String
@@ -20,7 +20,11 @@ struct CompanyFeedSource {
         /// Asked in an incognito thread, so its words stay in the app.
         var isQuiet = false
     }
-    struct Room { var id: String, name: String, who: [String], messages: [(from: String, text: String, at: String)] }
+    struct Room {
+        var id: String, name: String, who: [String], messages: [(from: String, text: String, at: String)]
+        /// Its bots are at work on what was said last.
+        var isInSession = false
+    }
 
     var status: CompanyFeed.Status
     var company: CompanyJSON
@@ -38,6 +42,26 @@ enum CompanyFeed {
     static let cols = ["To do", "Working", "Needs you", "Done"]
     /// The team of bots that were made for no team.
     static let others = "yours"
+
+    /// What this app does when 3D asks, each with the cap of a 3D that reads its answer.
+    static let answers = [("say", "chats"), ("watch-screen", "screen")]
+
+    /// The feed as a 3D page with these caps may get it.
+    static func fitted(_ feed: CompanyJSON, to caps: Set<String>) -> CompanyJSON {
+        var out = feed
+        if !caps.contains("archive") { (out["brains"], out["docs"]) = (nil, nil) }
+        if !caps.contains("chats") { out["channels"] = nil }
+        let can = answers.filter { caps.contains($0.1) }.map(\.0)
+        out["appCaps"] = can.isEmpty ? nil : .strings(can)
+        return out
+    }
+
+    /// The place as 3D may hear it. A thing it was not sent, because this person may not read it, is not named: they arrive at the archive.
+    static func place(_ place: OfficePlace, in sent: CompanyJSON?) -> OfficePlace {
+        guard place.kind == "thing" else { return place }
+        let isSent = sent?["brains"]?.items.contains { $0["things"]?.items.contains { $0["id"]?.text == place.id } == true } == true
+        return isSent ? place : OfficePlace(kind: "archive")
+    }
 
     /// The message without `type` and `version`.
     static func make(_ src: CompanyFeedSource, scrub: CompanyScrubber) -> CompanyJSON {
@@ -124,11 +148,12 @@ enum CompanyFeed {
         }
 
         let rooms: [CompanyJSON] = src.rooms.map { room in
+            // A meeting is one run of a group chat: it is on while the bots talk.
             .make([
-                ("id", .string(room.id)), ("name", .string(scrub(room.name, 60, or: "Room"))), ("kind", .string("chat")), ("who", .strings(room.who)),
+                ("id", .string(room.id)), ("name", .string(scrub(room.name, 60, or: "Room"))), ("kind", .string(room.isInSession ? "meeting" : "chat")), ("who", .strings(room.who)),
                 ("limit", .string(companyCount(room.who.count, "bot"))),
                 ("msgs", .array(room.messages.suffix(12).map { .strings([$0.from, scrub($0.text, 160), $0.at]) })),
-                ("end", .strings(["quiet", room.messages.last.map { scrub($0.text, 120) } ?? "Nothing said yet", ""])),
+                ("end", .strings(room.isInSession ? ["", "", ""] : ["quiet", room.messages.last.map { scrub($0.text, 120) } ?? "Nothing said yet", ""])),
             ])
         }
         // 3D only opens a question, so its button says that. The answer stays in the app.
@@ -149,6 +174,9 @@ enum CompanyFeed {
             ("status", .string(src.status.rawValue)), ("teams", .array(teams)), ("bots", .array(bots)), ("cards", .array(cards)),
             ("rooms", .array(rooms)), ("needs", .array(needs)), ("seats", .array(seats)),
             ("renewals", .array(renewals(c, asked: asked, scrub: scrub))), ("people", .array(people(c, scrub: scrub))),
+            ("brains", .array(src.status == .loading ? [] : brains(c, scrub: scrub))), ("docs", .array(src.status == .loading ? [] : docs(c, scrub: scrub))),
+            // Empty until the rooms agents share have a source here.
+            ("channels", .array([])),
         ]
         // Only a name from the catalog: a business in the person's own words stays here.
         if let kind = c["kind"]?.text, src.catalog.biz.contains(where: { $0.n == kind }) { out.append(("business", .make([("kind", .string(kind))]))) }
@@ -176,6 +204,73 @@ enum CompanyFeed {
             out.append(("holder", .string(seat.holder.map { $0.isBot ? "bot" : "person" } ?? "empty")))
             out.append(("name", .string(seat.holder.map { $0.isYou ? "You" : scrub.strictly($0.name, 40, or: $0.isBot ? "Bot" : "Someone") } ?? "")))
             return .make(out)
+        }
+    }
+
+    private static let mostThings = 250
+    private struct Pair: Hashable { let from: String, to: String }
+
+    /// Names and connections only. What the viewer may not read is a number, and nothing else tells it is there.
+    private static func brains(_ c: CompanyJSON, scrub: CompanyScrubber) -> [CompanyJSON] {
+        let mine = (c["seats"]?.items ?? []).filter { $0["holder"]?["kind"]?.text == "person" && $0["holder"]?["you"]?.flag == true }
+        let reads = Set(mine.flatMap { $0["reads"]?.texts ?? [] })
+        // Readers that are missing or can't be read let nobody in.
+        func canSee(_ thing: CompanyJSON) -> Bool {
+            guard let readers = thing[2]?.text else { return false }
+            return readers == "all" || readers.split(separator: " ").contains { reads.contains(String($0)) }
+        }
+        func kindName(_ kind: String?) -> String { scrub.strictly(kind, 40, or: "Thing") }
+        func unique<T: Hashable>(_ list: [T]) -> [T] {
+            var seen = Set<T>()
+            return list.filter { seen.insert($0).inserted }
+        }
+        return (c["brains"]?.fields.pairs ?? []).map { key, b in
+            let every = b["n"]?.fields.pairs ?? [], open = every.filter { canSee($0.value) }, ids = Set(open.map(\.key))
+            let pairs = unique((b["l"]?.items ?? []).compactMap { l -> Pair? in
+                guard let from = l[0]?.text, let to = l[1]?.text, from != to, ids.contains(from), ids.contains(to) else { return nil }
+                return Pair(from: from, to: to)
+            })
+            var links: [String: Int] = [:]
+            for pair in pairs { for id in [pair.from, pair.to] { links[id, default: 0] += 1 } }
+            // Most links first; the ones with as many keep their order.
+            let sent = open.enumerated().sorted { a, z in
+                let (x, y) = (links[a.element.key] ?? 0, links[z.element.key] ?? 0)
+                return x == y ? a.offset < z.offset : x > y
+            }.prefix(mostThings).map(\.element)
+            let here = Set(sent.map(\.key))
+            func name(_ id: String) -> CompanyJSON { .string(CompanyBrains.outside(c["brains"], key, id)) }
+            let kindOf = sent.map { kindName($0.value[1]?.text) }, kinds = b["kinds"]?.fields.pairs.map(\.key) ?? []
+            let kindLinks = unique((b["s"]?.items ?? []).compactMap { s -> Pair? in
+                guard let from = s[0]?.text, let to = s[2]?.text, kinds.contains(from), kinds.contains(to) else { return nil }
+                return Pair(from: kindName(from), to: kindName(to))
+            })
+            return .make([
+                ("id", .string(key)), ("name", .string(scrub.strictly(b["name"]?.text, 60, or: "Company brain"))),
+                ("kinds", .array(unique(kinds.map(kindName) + kindOf).map { kind in .make([("name", .string(kind)), ("count", .int(kindOf.filter { $0 == kind }.count))]) })),
+                ("kindLinks", .array(kindLinks.map { .strings([$0.from, $0.to]) })),
+                ("things", .array(zip(sent, kindOf).map { thing, kind in
+                    .make([("id", name(thing.key)), ("name", .string(scrub.strictly(thing.value[0]?.text, 60, or: "Private"))), ("kind", .string(kind))])
+                })),
+                ("links", .array(pairs.filter { here.contains($0.from) && here.contains($0.to) }.map { .make([("from", name($0.from)), ("to", name($0.to))]) })),
+                ("hidden", .int(every.count - open.count)), ("more", .int(open.count - sent.count)),
+            ])
+        }
+    }
+
+    private static let docKinds: [(String, Set<String>)] = [
+        ("Sheet", ["xls", "xlsx", "csv", "tsv", "numbers", "ods"]), ("PDF", ["pdf"]), ("Slides", ["ppt", "pptx", "key", "odp"]),
+        ("Picture", ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "tif", "tiff"]), ("Document", ["doc", "docx", "pages", "odt", "rtf", "txt", "md"]),
+    ]
+    /// A document's name, its kind and how many parts were read. What it says stays in the app.
+    private static func docs(_ c: CompanyJSON, scrub: CompanyScrubber) -> [CompanyJSON] {
+        (c["docs"]?.items ?? []).compactMap { doc in
+            guard let id = doc["id"]?.text else { return nil }
+            let name = doc["n"]?.text ?? "", parts = name.split(separator: ".", omittingEmptySubsequences: false)
+            let kind = parts.count > 1 ? docKinds.first { $0.1.contains(parts.last!.lowercased()) }?.0 : nil
+            return .make([
+                ("id", .string(id)), ("name", .string(scrub.strictly(name, 80, or: "A document"))), ("kind", .string(kind ?? "File")),
+                ("parts", .int(doc["b"]?.items.count ?? 0)),
+            ])
         }
     }
 
@@ -222,15 +317,62 @@ struct OfficePlace: Equatable {
     var json: CompanyJSON { .make([("kind", .string(kind))] + (id.map { [("id", .string($0))] } ?? [])) }
 }
 
-/// What 3D says. Everything it may ask only opens something here.
+/// Why words did not go into a room, or that they did (`said`).
+struct OfficeSaid: Equatable {
+    let n: Int
+    var ok = false
+    var reason: GroupNotSaid.Reason?
+
+    var json: CompanyJSON {
+        .make([("type", .string("said")), ("n", .int(n)), ("ok", .bool(ok))] + (reason.map { [("reason", .string($0.rawValue))] } ?? []))
+    }
+}
+
+/// Keeps one 3D page's words from going out twice. Only what was sent is
+/// remembered: a refused one never went out, so its number may try again.
+/// A new page, or a page that says it is ready again, counts from 1 and gets a new one.
+struct OfficeSayBook {
+    enum Turn: Equatable {
+        case send
+        /// On its way; its answer is still to come.
+        case wait
+        case answer(OfficeSaid)
+    }
+    private var answers: [Int: OfficeSaid] = [:]
+    private var open: Int?
+
+    mutating func take(_ n: Int) -> Turn {
+        if open == n { return .wait }
+        if let said = answers[n] { return .answer(said) }
+        if open != nil { return .answer(OfficeSaid(n: n, reason: .busy)) }
+        open = n
+        return .send
+    }
+
+    mutating func done(_ said: OfficeSaid) {
+        if said.ok { answers[said.n] = said }
+        if open == said.n { open = nil }
+    }
+}
+
+/// What 3D says. Everything it may ask opens something here, except for words
+/// in a room and looking at a bot's screen.
 enum OfficeWord: Equatable {
     case open(BotRoute)
     /// Its answer to the `company-go` with that number.
     case arrived(n: Int, ok: Bool)
+    /// The bot whose screen it shows, or nil for none.
+    case watch(String?)
+    /// Words for a room. `wrong`: they can't go, and why.
+    case say(n: Int, room: String, text: String, wrong: GroupNotSaid.Reason?)
+
+    /// UTF-16 units, as the web counts.
+    static let longest = 4000
 
     /// Reads a message from 3D. An id that was not in the last send, a page
-    /// this app doesn't know, or any other request (such as `answer`) is nil.
-    init?(_ data: CompanyJSON, sent: CompanyJSON?) {
+    /// this app doesn't know, a request whose cap this 3D doesn't have, or any
+    /// other request (such as `answer`) is nil. Only `say` always gets an answer.
+    init?(_ data: CompanyJSON, sent: CompanyJSON?, caps: Set<String>) {
         switch data["type"]?.text {
         case "company-at":
             guard let n = data["n"]?.int, let ok = data["ok"]?.flag else { return nil }
@@ -238,6 +380,16 @@ enum OfficeWord: Equatable {
         case "company-action":
             guard let sent, let route = Self.route(data, sent) else { return nil }
             self = .open(route)
+        case "watch-screen":
+            guard caps.contains("screen") else { return nil }
+            if data["botId"] == .null { self = .watch(nil); return }
+            guard let bot = data["botId"]?.text, sent?["bots"]?.items.contains(where: { $0["id"]?.text == bot }) == true else { return nil }
+            self = .watch(bot)
+        case "say":
+            guard caps.contains("chats"), let n = data["n"]?.double, n >= 0, n == n.rounded(), n <= 9_007_199_254_740_991 else { return nil }
+            let room = data["roomId"]?.text, text = data["text"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let known = room != nil && ((sent?["rooms"]?.items ?? []) + (sent?["channels"]?.items ?? [])).contains { $0["id"]?.text == room }
+            self = .say(n: Int(n), room: room ?? "", text: text, wrong: !known ? .room : text.isEmpty ? .empty : text.utf16.count > Self.longest ? .long : nil)
         default: return nil
         }
     }
@@ -251,7 +403,7 @@ enum OfficeWord: Equatable {
         switch d["action"]?.text {
         case "open-bot": return known("botId", in: items("bots")).map(BotRoute.botComputer)
         case "open-need": return known("needId", in: items("needs")).map { _ in .company(.today) }
-        case "open-room": return known("roomId", in: items("rooms")).map(BotRoute.group)
+        case "open-room": return known("roomId", in: items("rooms") + items("channels")).map(BotRoute.group)
         // Bots without a team have no team page.
         case "open-team": return known("teamId", in: items("teams")).map { $0 == CompanyFeed.others ? .computers : .company(.team($0)) }
         case "open-thing": return known("thingId", in: items("brains").flatMap { $0["things"]?.items ?? [] }).map { .company(.thing($0)) }

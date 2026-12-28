@@ -5777,6 +5777,180 @@
    }
   },
   {
+   "name": "shared-ids-and-app-caps",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [
+     {
+      "id": "b1",
+      "team": "t1",
+      "name": "Bot 1",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     }
+    ],
+    "cards": [],
+    "rooms": [
+     {
+      "id": "chat1",
+      "name": "Harbor Cafe",
+      "kind": "chat",
+      "who": [
+       "b1"
+      ],
+      "limit": "",
+      "msgs": [],
+      "end": [
+       "",
+       "",
+       ""
+      ]
+     }
+    ],
+    "needs": [],
+    "seats": [],
+    "brains": [
+     {
+      "id": "a",
+      "name": "Main shop",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 1
+       },
+       {
+        "name": "Order",
+        "count": 1
+       },
+       {
+        "name": "Product",
+        "count": 0
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [
+       {
+        "id": "a/same-0",
+        "name": "Customer 0",
+        "kind": "Customer"
+       },
+       {
+        "id": "a/same-1",
+        "name": "Order 1",
+        "kind": "Order"
+       }
+      ],
+      "links": [
+       {
+        "from": "a/same-0",
+        "to": "a/same-1"
+       }
+      ],
+      "hidden": 0,
+      "more": 0
+     },
+     {
+      "id": "b",
+      "name": "Second shop",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 1
+       },
+       {
+        "name": "Order",
+        "count": 1
+       },
+       {
+        "name": "Product",
+        "count": 0
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [
+       {
+        "id": "b/same-0",
+        "name": "Customer 0",
+        "kind": "Customer"
+       },
+       {
+        "id": "b/same-1",
+        "name": "Order 1",
+        "kind": "Order"
+       }
+      ],
+      "links": [
+       {
+        "from": "b/same-0",
+        "to": "b/same-1"
+       }
+      ],
+      "hidden": 0,
+      "more": 0
+     }
+    ],
+    "docs": [],
+    "renewals": [],
+    "people": [],
+    "channels": [],
+    "appCaps": [
+     "say",
+     "watch-screen"
+    ]
+   },
+   "find": {
+    "status": "ready",
+    "teams": 1,
+    "botsOnFloors": 1,
+    "working": 0,
+    "needYou": 0,
+    "archive": true,
+    "things": 4,
+    "people": 0
+   }
+  },
+  {
    "name": "unknown-fields",
    "message": {
     "type": "company",
@@ -6122,6 +6296,36 @@
     "type": "company-setup",
     "n": 6,
     "step": null
+   }
+  ],
+  "said": [
+   {
+    "type": "said",
+    "n": 1,
+    "ok": true
+   },
+   {
+    "type": "said",
+    "n": 2,
+    "ok": false,
+    "reason": "busy"
+   },
+   {
+    "type": "said",
+    "n": 3,
+    "ok": false
+   }
+  ],
+  "company-screen": [
+   {
+    "type": "company-screen",
+    "botId": "b1",
+    "image": "data:image/webp;base64,UklGRg=="
+   },
+   {
+    "type": "company-screen",
+    "botId": "b1",
+    "image": null
    }
   ]
  },

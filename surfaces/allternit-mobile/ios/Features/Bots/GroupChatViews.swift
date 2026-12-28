@@ -57,6 +57,7 @@ struct GroupAvatarStack: View {
 struct GroupsListView: View {
     @ObservedObject private var store = BotModeStore.shared
     @ObservedObject private var rooms = RoomsStore.shared
+    @ObservedObject private var rounds = GroupChatRounds.shared
     @EnvironmentObject private var navigator: BotNavigator
     @State private var isCreating = false
     @AppStorage("allternit-overview-layout:phone:groups") private var layoutRaw = OverviewLayout.list.rawValue
@@ -119,6 +120,16 @@ struct GroupsListView: View {
 
     private var listPage: some View {
         DockingTitleList(title: "Group chats") {
+            let live = searching ? [] : store.groups.filter { rounds.isRunning($0.id) }
+            if !live.isEmpty {
+                SectionLabel("IN SESSION")
+                    .plainGroupRow(top: 4, bottom: 4)
+                ForEach(live) { group in
+                    Button { navigator.open(.group(group.id)) } label: { GroupInSessionRow(group: group) }
+                        .buttonStyle(GroupRowPressStyle())
+                        .plainGroupRow(top: 0, bottom: 8)
+                }
+            }
             if let error = groupsFailed {
                 FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load group chats",
                                   message: error, actionTitle: "Retry", action: { Task { await store.refreshGroups() } })
@@ -269,6 +280,27 @@ struct GroupsListView: View {
                 }
             }
         }
+    }
+}
+
+/// A room whose bots are at work on what was said last.
+private struct GroupInSessionRow: View {
+    let group: BotGroupChat
+
+    var body: some View {
+        HStack(spacing: 8) {
+            GroupRowLabel(group: group)
+            Spacer(minLength: 0)
+            Circle().fill(Theme.statusSuccess).frame(width: 7, height: 7).accessibilityHidden(true)
+            Text("In session")
+                .font(.caption.weight(.medium))
+                .foregroundColor(Color("TextSecondary"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(PolishTokens.neutralFill))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -646,10 +678,9 @@ struct GroupChatView: View {
     @ObservedObject private var store = BotModeStore.shared
     @StateObject private var attachments = AttachmentStore()
     @State private var draft = ""
-    @State private var runner = GroupTurnRunner()
-    @State private var speakingBotId: String? = nil
-    @State private var isRunning = false
-    @State private var runError: String? = nil
+    @ObservedObject private var rounds = GroupChatRounds.shared
+    private var speakingBotId: String? { rounds.speaker(groupId) }
+    private var isRunning: Bool { rounds.isRunning(groupId) }
     @State private var tail = TailFollow()
     @ReducedMotion private var reducedMotion
     @State private var isAddingMembers = false
@@ -800,7 +831,7 @@ struct GroupChatView: View {
                                 .foregroundColor(Color.lookSecondary)
                         }
                     }
-                    if let runError {
+                    if let runError = rounds.problem(groupId) {
                         Text(runError).font(.caption).foregroundColor(Theme.statusError)
                     }
                     // The end of the log is in view: follow again.
@@ -850,7 +881,7 @@ struct GroupChatView: View {
             playGamesAnytime: true,
             deck: .compact,
             onSend: { staged in send(group, text: draft, staged: staged) },
-            onStop: { runner.cancel() },
+            onStop: { rounds.stop(groupId) },
             onVoiceMode: {},
             placeholderOverride: "Message #\(group.name) · @ a bot to start a thread",
             showsPermission: false,
@@ -869,46 +900,142 @@ struct GroupChatView: View {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isRunning else { Task { attachments.restore(staged) }; return }
         draft = ""
-        runError = nil
         tail.sent()
-        isRunning = true
         // Sending flies the members up into the pill.
         dock()
-        var room = group
-        room.log.append(GroupChatMessage(id: UUID().uuidString, from: "user", botId: nil, displayName: "You",
-                                         text: text, timestamp: ISO8601DateFormatter().string(from: Date()), threadId: nil))
-        room.updatedAt = ISO8601DateFormatter().string(from: Date())
-        let start = room
         Task {
-            let refs: [AttachmentRef]
             do {
-                refs = try await BotAttachmentUpload.refs(for: staged, store: attachments)
+                try await rounds.say(text, in: group.id) { try await BotAttachmentUpload.refs(for: staged, store: attachments) }
+                attachments.release(staged.map(\.id))
             } catch {
                 attachments.restore(staged)
-                draft = text
-                runError = (error as? BotAttachmentUpload.Failure)?.errorDescription ?? "Couldn't upload the files."
-                isRunning = false
-                return
+                if draft.isEmpty { draft = text }
             }
-            attachments.release(staged.map(\.id))
-            await store.saveGroup(start)
-            let finished = await runner.run(
-                room: start,
-                userText: text,
-                attachments: refs,
-                bots: store.bots,
-                onSpeaker: { speakingBotId = $0 },
-                onReply: { updated in
-                    Task { await store.saveGroup(updated) }
-                }
-            )
-            speakingBotId = nil
-            isRunning = false
-            if !finished.problems.isEmpty {
-                runError = finished.problems.joined(separator: "\n")
-            } else if finished.replies == 0 && !finished.cancelled {
-                runError = "Nobody answered. Check that the members' brains are set up."
+        }
+    }
+}
+
+/// Why words did not go into a room. Nothing was posted. The names are the
+/// ones the 3D office knows (`said`, COMPANY-FEED.md).
+struct GroupNotSaid: LocalizedError {
+    enum Reason: String { case room, rights, long, empty, busy, offline }
+    let reason: Reason
+    let errorDescription: String?
+}
+
+/// Words for a room, sent as the person who is signed in, and the bots'
+/// answers to them. The room's own message box and the 3D office both send
+/// through here, so a room has one round at a time and it goes on when its
+/// page closes.
+@MainActor
+final class GroupChatRounds: ObservableObject {
+    static let shared = GroupChatRounds()
+
+    private struct Round {
+        let runner = GroupTurnRunner()
+        var room: BotGroupChat
+        var speaker: String?
+    }
+    /// How long the words may take to reach the account, and the look whether they did.
+    private static let sending: Duration = .seconds(15), looking: Duration = .seconds(5)
+
+    /// By person and room: two people can each have a room with the same id.
+    @Published private var rounds: [String: Round] = [:]
+    @Published private var problems: [String: String] = [:]
+    private let client = BotModeClient.shared
+
+    private func key(_ room: String) -> String { "\(AuthManager.shared.currentUserId ?? ""):\(room)" }
+
+    func isRunning(_ room: String) -> Bool { rounds[key(room)] != nil }
+    func speaker(_ room: String) -> String? { rounds[key(room)]?.speaker }
+    func problem(_ room: String) -> String? { problems[key(room)] }
+    /// The room with what was said in the round that is on, which the account may not have yet.
+    func room(_ id: String) -> BotGroupChat? { rounds[key(id)]?.room }
+    func stop(_ room: String) { rounds[key(room)]?.runner.cancel() }
+
+    /// Comes back when the words are in the room; the answers come after.
+    /// Throws when they are not there and won't be. `files` uploads what goes with them.
+    func say(_ raw: String, in id: String, files: (() async throws -> [AttachmentRef])? = nil) async throws {
+        let store = BotModeStore.shared, text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw GroupNotSaid(reason: .empty, errorDescription: "Write something first.") }
+        guard let room = store.group(id) else { throw GroupNotSaid(reason: .room, errorDescription: "That room is not here any more.") }
+        let key = self.key(id)
+        guard rounds[key] == nil else { throw GroupNotSaid(reason: .busy, errorDescription: "The bots are still answering. Send it when they are done.") }
+        problems[key] = nil
+        rounds[key] = Round(room: room)
+        do {
+            guard room.members.contains(where: { store.bot($0.botId) != nil }) else {
+                throw GroupNotSaid(reason: .rights, errorDescription: "The bots in this room are not here any more.")
             }
+            let refs = try await files?() ?? []
+            // It may have changed while the files went up.
+            guard let before = store.group(id) else { throw GroupNotSaid(reason: .room, errorDescription: "That room is not here any more.") }
+            let now = ISO8601DateFormatter().string(from: Date())
+            let line = GroupChatMessage(id: UUID().uuidString, from: "user", botId: nil, displayName: "You", text: text, timestamp: now, threadId: nil)
+            var next = before
+            next.log.append(line)
+            next.updatedAt = now
+            rounds[key]?.room = next
+            store.show(next)
+            do { try await post(next, line.id) } catch {
+                store.show(before)
+                throw error
+            }
+            let start = next
+            Task { await answer(key, start, text, refs) }
+        } catch {
+            rounds[key] = nil
+            problems[key] = (error as? LocalizedError)?.errorDescription ?? "Couldn't upload the files."
+            throw error
+        }
+    }
+
+    /// Saves the room in the account.
+    private func post(_ room: BotGroupChat, _ line: String) async throws {
+        let client = client
+        do { try await Self.within(Self.sending) { try await client.saveGroup(room) } } catch {
+            // The answer can get lost on the way back, so the account says whether the words are there.
+            let saved = try? await Self.within(Self.looking) { try await client.listGroups() }
+            guard saved?.first(where: { $0.id == room.id })?.log.contains(where: { $0.id == line }) == true else {
+                throw GroupNotSaid(reason: .offline, errorDescription: "That did not send. Check your connection and try again.")
+            }
+        }
+    }
+
+    private static func within<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(for: limit)
+                throw CancellationError()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
+    }
+
+    private func answer(_ key: String, _ start: BotGroupChat, _ text: String, _ refs: [AttachmentRef]) async {
+        guard let runner = rounds[key]?.runner else { return }
+        let store = BotModeStore.shared, account = AuthManager.shared.currentUserId
+        let finished = await runner.run(
+            room: start,
+            userText: text,
+            attachments: refs,
+            bots: store.bots,
+            onSpeaker: { rounds[key]?.speaker = $0 },
+            onReply: { updated in
+                // Someone else signed in meanwhile: this room is not theirs.
+                guard AuthManager.shared.currentUserId == account else { return runner.cancel() }
+                rounds[key]?.room = updated
+                Task { await store.saveGroup(updated) }
+            }
+        )
+        rounds[key] = nil
+        if !finished.problems.isEmpty {
+            problems[key] = finished.problems.joined(separator: "\n")
+        } else if finished.replies == 0 && !finished.cancelled {
+            problems[key] = "Nobody answered. Check that the members' brains are set up."
         }
     }
 }
@@ -1073,13 +1200,14 @@ final class GroupTurnRunner {
 
     func run(room start: BotGroupChat, userText: String, attachments: [AttachmentRef] = [], bots: [AgentRecord],
              onSpeaker: (String?) -> Void, onReply: (BotGroupChat) -> Void) async -> Outcome {
-        cancelled = false
         var room = start
         var replies = 0
         var responders = Self.responders(for: userText, members: room.members, sinceUser: [])
         var allReplies: [GroupChatMessage] = []
         var problems: [String] = []
-        defer { Self.rememberRound(room: room, userText: userText, replies: allReplies) }
+        let owner = AuthManager.shared.currentUserId
+        // Someone else signed in meanwhile: these words are not for their bots.
+        defer { if AuthManager.shared.currentUserId == owner { Self.rememberRound(room: room, userText: userText, replies: allReplies) } }
         // A vendor-bound bot never answers with a native brain.
         let vendorBound = await VendorGroupTurn.vendorBoundMembers(room.members)
         for _ in 0..<Self.maxRounds {

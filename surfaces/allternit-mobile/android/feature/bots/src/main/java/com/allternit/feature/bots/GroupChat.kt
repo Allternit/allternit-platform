@@ -58,10 +58,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.allternit.core.api.ApiJson
 import com.allternit.core.api.gen.AgentChatRequest
+import com.allternit.core.auth.AllternitAuth
+import com.allternit.core.auth.AuthState
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.EmptyBox
 import com.allternit.core.design.GlassPill
@@ -117,8 +119,13 @@ import com.allternit.feature.artifacts.str
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RelayPick
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.withTimeoutOrNull
 import com.allternit.core.api.launchDeleteBound as launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -415,7 +422,7 @@ internal class GroupTurnRunner(private val context: Context, private val backend
     fun cancel() { cancelled = true }
 
     suspend fun run(start: GroupRoom, userText: String, attachments: List<AttachmentRef>, bots: List<BotRecord>, onSpeaker: (String?) -> Unit, onReply: (GroupRoom) -> Unit): Outcome {
-        cancelled = false
+        val owner = signedIn()
         var room = start
         var replies = 0
         var responders = responders(userText, room.members)
@@ -457,7 +464,8 @@ internal class GroupTurnRunner(private val context: Context, private val backend
             }
         } finally {
             onSpeaker(null)
-            rememberRound(room, userText, all)
+            // Someone else signed in meanwhile: these words are not for their bots.
+            if (signedIn() == owner) rememberRound(room, userText, all)
         }
         return Outcome(replies, cancelled, problems.distinct())
     }
@@ -529,6 +537,102 @@ internal class GroupTurnRunner(private val context: Context, private val backend
                 if (own.isEmpty()) "" else "You said: \"${clip(own.joinToString(" "), 260)}\"",
             ) + asks).filter { it.isNotEmpty() }.joinToString(" ")
         }
+    }
+}
+
+private fun signedIn(): String? = (AllternitAuth.state.value as? AuthState.SignedIn)?.account?.userId
+
+/** Why words did not go into a room. Nothing was posted. [reason] is null when a file did not upload, and [words] say it plainly. */
+class GroupNotSaid(val reason: Reason?, val words: String) {
+    /** The names the 3D office knows (`said`, COMPANY-FEED.md). */
+    enum class Reason(val id: String) { Room("room"), Rights("rights"), TooLong("long"), Empty("empty"), Busy("busy"), Offline("offline") }
+}
+
+/**
+ * Words for a room, sent as the person who is signed in, and the bots' answers to them (iOS GroupChatRounds). The room's own
+ * message box and the 3D office both send through here, so a room has one round at a time and it goes on when its page closes.
+ * Main thread only.
+ */
+internal object GroupChatRounds {
+    private data class Round(val runner: GroupTurnRunner, val room: GroupRoom, val speaker: String? = null)
+
+    /** How long the words may take to reach the account, and the look whether they did. */
+    private const val SENDING = 15_000L
+    private const val LOOKING = 5_000L
+    private val offline = GroupNotSaid(GroupNotSaid.Reason.Offline, "That did not send. Check your connection and try again.")
+    private val gone = GroupNotSaid(GroupNotSaid.Reason.Room, "That room is not here any more.")
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** By person and room: two people can each have a room with the same id. */
+    private val rounds = mutableStateMapOf<String, Round>()
+    private val problems = mutableStateMapOf<String, String>()
+
+    private fun keyOf(room: String) = "${signedIn()}:$room"
+
+    fun isRunning(room: String): Boolean = keyOf(room) in rounds
+    fun speaker(room: String): String? = rounds[keyOf(room)]?.speaker
+    fun problem(room: String): String? = problems[keyOf(room)]
+    /** The room with what was said in the round that is on, which the account may not have yet. */
+    fun room(id: String): GroupRoom? = rounds[keyOf(id)]?.room
+    fun stop(room: String) { rounds[keyOf(room)]?.runner?.cancel() }
+
+    /**
+     * Comes back when the words are in the room (null), or when they are not there and won't be; the answers come after.
+     * [files] uploads what goes with them. Leaving the page does not stop it.
+     */
+    suspend fun say(
+        store: BotModeStore, backend: ChatBackend, id: String, raw: String,
+        files: suspend () -> BotsResult<List<AttachmentRef>> = { BotsResult.Ok(emptyList()) },
+    ): GroupNotSaid? = scope.async { send(GroupTurnRunner(store.context.applicationContext, backend), store, id, raw.trim(), files) }.await()
+
+    private suspend fun send(runner: GroupTurnRunner, store: BotModeStore, id: String, text: String, files: suspend () -> BotsResult<List<AttachmentRef>>): GroupNotSaid? {
+        if (text.isEmpty()) return GroupNotSaid(GroupNotSaid.Reason.Empty, "Write something first.")
+        val room = store.group(id) ?: return gone
+        val key = keyOf(id)
+        if (key in rounds) return GroupNotSaid(GroupNotSaid.Reason.Busy, "The bots are still answering. Send it when they are done.")
+        problems.remove(key)
+        rounds[key] = Round(runner, room)
+        fun refuse(no: GroupNotSaid): GroupNotSaid { rounds.remove(key); problems[key] = no.words; return no }
+        if (room.members.none { store.bot(it.botId) != null }) return refuse(GroupNotSaid(GroupNotSaid.Reason.Rights, "The bots in this room are not here any more."))
+        val refs = try {
+            when (val up = files()) { is BotsResult.Ok -> up.value; is BotsResult.Failed -> return refuse(GroupNotSaid(null, up.message)) }
+        } catch (e: CancellationException) { return refuse(offline) }
+        // It may have changed while the files went up.
+        val before = store.group(id) ?: return refuse(gone)
+        val line = GroupMessage(UUID.randomUUID().toString(), "user", null, "You", text, GroupRoom.now(), null)
+        val start = before.appending(line)
+        rounds[key] = Round(runner, start)
+        store.putGroup(start)
+        if (!post(start, line.id)) { store.putGroup(before); return refuse(offline) }
+        scope.launch { answer(key, runner, store, start, text, refs) }
+        return null
+    }
+
+    /** Saves the room in the account. A call the network stack drops counts as one that failed. */
+    private suspend fun post(room: GroupRoom, line: String): Boolean {
+        val saved = runCatching { withTimeoutOrNull(SENDING) { BotsApi.saveGroup(room) } }.getOrNull()
+        if (saved is BotsResult.Ok) return true
+        // The answer can get lost on the way back, so the account says whether the words are there.
+        val all = runCatching { withTimeoutOrNull(LOOKING) { BotsApi.listGroups() } }.getOrNull()?.orNull()
+        return all?.firstOrNull { it.id == room.id }?.room?.log.orEmpty().any { it.id == line }
+    }
+
+    private suspend fun answer(key: String, runner: GroupTurnRunner, store: BotModeStore, start: GroupRoom, text: String, refs: List<AttachmentRef>) {
+        val owner = signedIn()
+        fun update(change: (Round) -> Round) { rounds[key]?.let { rounds[key] = change(it) } }
+        val out = try {
+            runner.run(
+                start, text, refs, store.bots,
+                onSpeaker = { who -> update { it.copy(speaker = who) } },
+                onReply = { updated ->
+                    // Someone else signed in meanwhile: this room is not theirs.
+                    if (signedIn() != owner) runner.cancel()
+                    else { update { it.copy(room = updated) }; scope.launch { store.saveGroup(updated) } }
+                },
+            )
+        } finally { rounds.remove(key) }
+        if (out.problems.isNotEmpty()) problems[key] = out.problems.joinToString("\n")
+        else if (out.replies == 0 && !out.cancelled) problems[key] = "Nobody answered. Check that the members' brains are set up."
     }
 }
 
@@ -642,6 +746,19 @@ internal fun GroupsListScreen(store: BotModeStore, nav: BotNavigator) {
             if (none && !loading && error == null) {
                 EmptyBox("No group chats yet.", "Pick two or more bots and start a room.", Modifier.padding(horizontal = 16.dp).testTag("groupsEmptyNew"), onClick = { creating = true }, art = com.allternit.core.design.EmptyArtKind.Envelope)
             } else if (!ListState(loading && none, error, none, "Couldn't load group chats", "No group chats yet.") { scope.launch { load() } }) {
+                val live = if (q.isEmpty() && botFilter == null) shown.filter { GroupChatRounds.isRunning(it.id) } else emptyList()
+                if (live.isNotEmpty()) {
+                    SectionLabel("IN SESSION", Modifier.padding(horizontal = 20.dp))
+                    live.forEach { g ->
+                        Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.fillNeutral).clickable { nav.open(BotRoute.Group(g.id)) }.testTag("groupLive${g.id}").padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GroupFaces(store, g.memberIds, 26.dp)
+                            Text("# ${g.name}", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(AllternitStatic.StatusSuccess))
+                            Text("In session", color = c.textSecondary, fontSize = 12.sp)
+                        }
+                    }
+                    SectionLabel("GROUP CHATS", Modifier.padding(horizontal = 20.dp))
+                }
                 if (layout == RosterLayout.Grid) {
                     shown.chunked(2).forEach { pair ->
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1012,13 +1129,10 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val runner = remember(groupId) { GroupTurnRunner(context.applicationContext, host.backend) }
-    var speaking by remember { mutableStateOf<String?>(null) }
-    var running by remember { mutableStateOf(false) }
-    var runError by remember { mutableStateOf<String?>(null) }
+    val speaking = GroupChatRounds.speaker(groupId)
+    val running = GroupChatRounds.isRunning(groupId)
     var docked by remember(groupId) { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
-    DisposableEffect(groupId) { onDispose { runner.cancel() } }
     LaunchedEffect(groupId) { if (store.group(groupId) == null) store.refreshGroups() }
     val room = store.group(groupId)
     if (room == null) {
@@ -1041,25 +1155,11 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
     fun send(raw: String, files: List<com.allternit.feature.chat.ChatAttachmentInput> = emptyList()) {
         val text = raw.trim()
         if (text.isEmpty() || running) return
-        runError = null
-        running = true
+        docked = true
         scope.launch {
-            // Upload once for every member's turn; a failed upload stops here with the text and files put back in the composer.
-            val refs = when (val u = BotAttachments.upload(host.backend, context.contentResolver, files)) {
-                is BotsResult.Ok -> u.value
-                is BotsResult.Failed -> { runError = u.message; prefill = text; restore = files; running = false; return@launch }
-            }
-            docked = true
-            val start = room.appending(GroupMessage(UUID.randomUUID().toString(), "user", null, "You", text, GroupRoom.now(), null))
-            store.saveGroup(start)
-            val out = runner.run(start, text, refs, store.bots, onSpeaker = { speaking = it }, onReply = { updated -> scope.launch { store.saveGroup(updated) } })
-            speaking = null
-            running = false
-            runError = when {
-                out.problems.isNotEmpty() -> out.problems.joinToString("\n")
-                out.replies == 0 && !out.cancelled -> "Nobody answered. Check that the members' brains are set up."
-                else -> null
-            }
+            // Upload once for every member's turn. Words that did not go out are put back in the composer with their files.
+            val refused = GroupChatRounds.say(store, host.backend, groupId, text) { BotAttachments.upload(host.backend, context.contentResolver, files) }
+            if (refused != null) { prefill = text; restore = files }
         }
     }
     val count = room.members.size
@@ -1087,7 +1187,7 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
                     GroupStage(room, store, speaking, onSuggestion = { send(it) }, onDock = { docked = true })
                 }
                 Box(Modifier.weight(1f)) {
-                    GroupLog(room, store, speaking, runError, docked, Modifier.fillMaxSize())
+                    GroupLog(room, store, speaking, GroupChatRounds.problem(groupId), docked, Modifier.fillMaxSize())
                     if (count > 1) GroupScrubRail(store, room.members, Modifier.align(Alignment.CenterEnd))
                 }
                 host.composer(
@@ -1098,7 +1198,7 @@ internal fun GroupRoomScreen(groupId: String, host: BotsHost, store: BotModeStor
                         prefill = prefill, onPrefillConsumed = { prefill = null },
                         restoreAttachments = restore, onAttachmentsRestored = { restore = null },
                         onSend = { req -> send(req.text, req.attachments) },
-                        onStop = { runner.cancel() },
+                        onStop = { GroupChatRounds.stop(groupId) },
                     ),
                 )
             }

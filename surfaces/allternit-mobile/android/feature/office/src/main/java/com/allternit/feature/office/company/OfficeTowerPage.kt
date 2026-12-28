@@ -1,5 +1,7 @@
 package com.allternit.feature.office.company
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
@@ -45,11 +47,14 @@ import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.obj
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.bots.BotDesktopStore
 import com.allternit.feature.bots.BotGroupChat
 import com.allternit.feature.bots.BotThread
+import com.allternit.feature.bots.GroupNotSaid
 import com.allternit.feature.bots.floorEntries
 import com.allternit.feature.chat.RuntimeCall
 import com.allternit.feature.office.OfficeNeed
+import java.io.ByteArrayOutputStream
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -57,8 +62,11 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Base64
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -111,9 +119,11 @@ internal fun TowerPage(ctx: CompanyContext) {
                 is OfficeWord.OpenBot -> now.kit.openComputer(word.id)
                 is OfficeWord.OpenRoom -> now.kit.openGroup(word.id)
                 is OfficeWord.OpenPage -> now.go(word.page.page, word.page.item)
-                is OfficeWord.Arrived -> Unit
+                // These never open anything.
+                is OfficeWord.Arrived, is OfficeWord.Watch, is OfficeWord.Say -> Unit
             }
         }
+        OfficeTower.say = { text, room -> now.kit.say(text, room) }
         val seen = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) OfficeTower.show(context, account, dark) else if (event == Lifecycle.Event.ON_STOP) OfficeTower.hide()
         }
@@ -122,6 +132,7 @@ internal fun TowerPage(ctx: CompanyContext) {
         onDispose {
             lifecycle.removeObserver(seen)
             OfficeTower.open = {}
+            OfficeTower.say = { _, _ -> GroupNotSaid(null, "") }
             OfficeTower.hide()
         }
     }
@@ -226,10 +237,10 @@ private fun towerSource(ctx: CompanyContext): FeedSource {
         FeedCard(t.id, t.botId, col, t.displayTitle, t.statusLine?.takeIf { it.isNotBlank() } ?: labelOf(t), percent, needs.firstOrNull { it.second == t.id }?.first?.id)
     }
     val status = if (ctx.company.flag("made") || ctx.company.joined().isNotEmpty()) FeedStatus.Ready else FeedStatus.None
-    return FeedSource(status, ctx.company, ctx.catalog, bots, cards, needs.map { it.first }, ctx.bots.groups.map { roomOf(it, zone, today) })
+    return FeedSource(status, ctx.company, ctx.catalog, bots, cards, needs.map { it.first }, ctx.bots.groups.map { roomOf(it, zone, today, ctx.kit.inSession(it.id)) })
 }
 
-private fun roomOf(g: BotGroupChat, zone: ZoneId, today: LocalDate): FeedRoom = FeedRoom(
+private fun roomOf(g: BotGroupChat, zone: ZoneId, today: LocalDate, inSession: Boolean): FeedRoom = FeedRoom(
     g.id, g.name, g.memberIds,
     g.room?.log.orEmpty().takeLast(12).map { m ->
         val at = timeOf(m.timestamp)?.atZone(zone)
@@ -237,4 +248,57 @@ private fun roomOf(g: BotGroupChat, zone: ZoneId, today: LocalDate): FeedRoom = 
         val time = when { at == null -> ""; day == today -> at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)); else -> at.format(DateTimeFormatter.ofPattern("MMM d", Locale.US)) }
         Triple(if (m.from == "user") "you" else m.botId ?: "bot", m.text, time)
     },
+    inSession,
 )
+
+// MARK: A bot's screen
+
+/** The account's computers answer 30 requests a minute together. */
+private const val LOOK_EVERY = 3_000L
+private const val LOOK_SLOWEST = 60_000L
+/** 3D reads no picture bigger than this. */
+private const val BIGGEST_PICTURE = 2_000_000
+private const val PICTURE_SIDE = 1920
+
+/**
+ * One bot's own computer screen, again and again, while the person looks at it in 3D, until the caller is cancelled
+ * (web bot-screen.ts). [show] gets null when there is no live picture. A picture is handed over and forgotten: it is never
+ * written down, logged or kept. The server says whether this person may see it.
+ */
+internal suspend fun watchBotScreen(bot: String, show: (String?) -> Unit) {
+    var computer: String? = null
+    var misses = 0
+    var dark = false
+    while (true) {
+        val at = computer ?: BotDesktopStore.running(bot)
+        val image = at?.let { BotDesktopStore.picture(bot, it) }?.let { smallJpeg(it) }
+        if (image != null) {
+            computer = at; misses = 0; dark = false
+            show(image)
+            delay(LOOK_EVERY)
+        } else {
+            misses += 1
+            // One lost picture keeps the last one up; two in a row, or no computer, is not live any more.
+            if ((at == null || misses > 1) && !dark) { dark = true; show(null) }
+            computer = null
+            delay(minOf(LOOK_EVERY shl minOf(misses, 5), LOOK_SLOWEST))
+        }
+    }
+}
+
+/** At most [PICTURE_SIDE] on its long side, as a small JPEG. */
+private suspend fun smallJpeg(png: ByteArray): String? = withContext(Dispatchers.Default) {
+    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(png, 0, png.size, size)
+    val side = maxOf(size.outWidth, size.outHeight)
+    var step = 1
+    while (side / (step * 2) >= PICTURE_SIDE) step *= 2
+    val full = BitmapFactory.decodeByteArray(png, 0, png.size, BitmapFactory.Options().apply { inSampleSize = step }) ?: return@withContext null
+    val scale = PICTURE_SIDE.toFloat() / maxOf(full.width, full.height)
+    val small = if (scale >= 1f) full else Bitmap.createScaledBitmap(full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true)
+    val out = ByteArrayOutputStream()
+    small.compress(Bitmap.CompressFormat.JPEG, 80, out)
+    if (small !== full) small.recycle()
+    full.recycle()
+    "data:image/jpeg;base64,${Base64.getEncoder().encodeToString(out.toByteArray())}".takeIf { it.length < BIGGEST_PICTURE }
+}
