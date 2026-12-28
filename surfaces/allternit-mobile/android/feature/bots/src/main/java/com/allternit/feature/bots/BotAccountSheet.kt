@@ -197,7 +197,6 @@ private fun AccountRow(account: AccountInfo, selected: Boolean, enabled: Boolean
     }
 }
 
-@Composable
 private val ThreadAccounts.signsInHere: Boolean get() = kind == "cli" && provider != null
 
 @Composable
