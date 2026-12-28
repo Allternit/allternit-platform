@@ -170,6 +170,8 @@ final class CompanyStore: ObservableObject {
 
     /// Forgets the open company. `clearDisk`: every copy on this phone too (sign-out, another person).
     func reset(clearDisk: Bool = false) {
+        // The 3D office holds a copy too. The first company to open has nothing to take back.
+        if clearDisk || scope != nil { OfficeTower.shared.forget() }
         epoch += 1
         timer?.cancel()
         pushing?.cancel()

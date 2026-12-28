@@ -46,8 +46,10 @@ enum BotRoute: Hashable {
     case projectThread(BotThread)
     /// A Factory node (factoryNodePane).
     case projectNode(dagId: String, nodeId: String, title: String)
-    /// Office: the company's pages, or the 3D floor when `OfficeFloorFlag` is on.
+    /// Office: the company's pages.
     case office
+    /// The same company as a 3D office, over the page it was opened from.
+    case officeTower
     /// One of the company's pages.
     case company(CompanyPage)
 }
@@ -200,6 +202,11 @@ struct BotsModeRootView: View {
             guard let route = raw == "floor" ? BotRoute.office : CompanyPage(debugName: raw).map(BotRoute.company) else { return }
             UserDefaults.standard.removeObject(forKey: "open-office-company")
             navigator.path = [route]
+            // `-office-3d YES`: that page's place in the 3D office, as the switch opens it.
+            if UserDefaults.standard.bool(forKey: "office-3d") {
+                UserDefaults.standard.removeObject(forKey: "office-3d")
+                if case .company(let page) = route { navigator.showTower(at: OfficePlace(page)) } else { navigator.showTower(at: .lobby) }
+            }
             // `-open-office-company setup:making`: the teams being made, answered by the sample only.
             if raw == "setup:making", SampleWorkspace.isEnabled {
                 Task { await CompanyStore.shared.open(); CompanyStore.shared.build() }
@@ -323,21 +330,23 @@ struct BotRouteDestination: View {
         case .project(let project):
             BotProjectPage(project: project)
         case .groups:
-            GroupsListView()
+            GroupsListView().modifier(OfficeSwitchFromOffice(place: .init(kind: "rooms"), ownRow: true))
         case .office:
-            if OfficeFloorFlag.isOn { OfficeFloorView() } else { CompanyOfficeView() }
+            CompanyOfficeView()
+        case .officeTower:
+            OfficeTowerView()
         case .company(let page):
             CompanyPageView(page: page)
         case .group(let id):
-            GroupChatView(groupId: id)
+            GroupChatView(groupId: id).modifier(OfficeSwitchFromOffice(place: .init(kind: "room", id: id), ownRow: true))
         case .room(let id):
             RoomView(roomId: id)
         case .computers:
-            ComputersListView()
+            ComputersListView().modifier(OfficeSwitchFromOffice(place: .init(kind: "computers")))
         case .computer(let computer):
             ComputerDriveView(computer: computer)
         case .botComputer(let botId):
-            withBot(botId) { BotComputerView(bot: $0) }
+            withBot(botId) { BotComputerView(bot: $0) }.modifier(OfficeSwitchFromOffice(place: .init(kind: "bot", id: botId)))
         case .tasks(let botId):
             withBot(botId) { bot in
                 BotThreadTasksView(bot: bot, dockTitle: "Tasks")

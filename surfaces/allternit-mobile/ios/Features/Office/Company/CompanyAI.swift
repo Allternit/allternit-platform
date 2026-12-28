@@ -24,7 +24,7 @@ enum CompanyClean {
     static func clean(_ raw: String, leaveOut: Set<String>) -> String {
         // Windows line ends first: Swift reads "\r\n" as one character, and the line rules below need lines.
         var t = raw.replacingOccurrences(of: "\r\n", with: "\n")
-        t = swap(t, #"\b((?:password|passcode|passwd|pwd|api[ _-]?key|secret|access[ _-]?token|private key)\s*[:=]\s*).+"#, "$1\(out)")
+        t = swap(t, #"\b((?:password|passcode|passwd|pwd|api[ _-]?key|secret|access[ _-]?token|private key)\s*[:=]\s*)[^\n\r\x{2028}\x{2029}]+"#, "$1\(out)")
         t = swap(t, #"\b(?:sk|pk|rk|ghp|xox[abp])[-_][A-Za-z0-9_-]{12,}"#, out, anyCase: false)
         if leaveOut.contains("id") {
             t = swap(t, #"\b\d{3}-\d{2}-\d{4}\b"#, out)
@@ -49,7 +49,7 @@ enum CompanyClean {
     }
 
     private static func swap(_ text: String, _ pattern: String, _ template: String, anyCase: Bool = true) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: anyCase ? [.caseInsensitive] : []) else {
+        guard let regex = try? NSRegularExpression(pattern: webBounds(pattern), options: anyCase ? [.caseInsensitive] : []) else {
             assertionFailure("Bad pattern: \(pattern)")
             return text
         }
@@ -58,8 +58,14 @@ enum CompanyClean {
 
     private static func dropLines(_ text: String, _ pattern: String) -> String {
         text.components(separatedBy: "\n").map {
-            $0.range(of: pattern, options: [.regularExpression, .caseInsensitive]) == nil ? $0 : out
+            $0.range(of: webBounds(pattern), options: [.regularExpression, .caseInsensitive]) == nil ? $0 : out
         }.joined(separator: "\n")
+    }
+
+    /// `\b` as the web reads it, where only a-z, 0-9 and _ are word characters.
+    /// Swift's counts every letter, so it would miss the number in `é123-45-6789`.
+    static func webBounds(_ pattern: String) -> String {
+        pattern.replacingOccurrences(of: #"\b"#, with: "(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))")
     }
 }
 

@@ -1003,6 +1003,7 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
         openInbox = { inboxOpen = true },
         officeFloor = com.allternit.feature.office.OfficeFeature.floor,
         officeCompany = com.allternit.feature.office.OfficeFeature.company,
+        officeSwitch = com.allternit.feature.office.OfficeFeature.switch,
         mainBotPicker = { onDismiss, onDone -> com.allternit.feature.shell.firstrun.MainBotPickerSheet(onDismiss, onDone) },
         accountSignIn = { provider, vendor, accountId, onDone, onDismiss -> com.allternit.feature.shell.firstrun.AddCliAccountSheet(provider, vendor, accountId, onDone, onDismiss) },
         openAccountSettings = { settingsStart = "subscriptions"; page = ShellPage.Settings },

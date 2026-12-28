@@ -101,7 +101,12 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
         else -> titleOf(ctx, place)
     }
     Column(Modifier.fillMaxSize().background(c.bgPrimary)) {
-        LibraryHeader(title = title, onBack = ::back, backTag = "companyBack")
+        LibraryHeader(title = title, onBack = ::back, backTag = "companyBack") {
+            if (ctx != null && FeatureFlags.isOn(context, FeatureFlags.OFFICE_FLOOR)) {
+                val in3D = place?.page == TOWER_PAGE
+                OfficeSwitch(in3D) { if (it) store.showTower(OfficePlace.of(place)) else store.back() }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 ctx != null && place == null -> CompanyHome(ctx)
@@ -130,6 +135,7 @@ private fun titleOf(ctx: CompanyContext, place: CompanyPlace): String = when (pl
     "ontology" -> "Ontology"
     "document" -> ctx.company.docs().firstOrNull { it.id == place.item }?.name ?: "Document"
     "kind" -> ctx.catalog.business(place.item)?.name ?: "Your business"
+    TOWER_PAGE -> "Office"
     else -> PAGES.firstOrNull { it.id == place.page }?.label ?: "Your company"
 }
 
@@ -154,6 +160,7 @@ private fun CompanyPageOf(ctx: CompanyContext, place: CompanyPlace) {
             "document" -> DocumentPage(ctx, place.item.orEmpty())
             "business" -> BusinessPage(ctx)
             "kind" -> BusinessKindPage(ctx, place.item.orEmpty())
+            TOWER_PAGE -> TowerPage(ctx)
             else -> SetupPage(ctx)
         }
     }
@@ -177,9 +184,7 @@ private fun CompanyHome(ctx: CompanyContext) {
         "business" -> company.str("kind")?.takeIf { it.isNotEmpty() } ?: "What kind of business this is"
         else -> "Change how your company is set up"
     }
-    // With the 3D floor on, it shows these itself.
-    val context = LocalContext.current
-    val top = if (FeatureFlags.isOn(context, FeatureFlags.OFFICE_FLOOR)) null else rememberHomeTop()
+    val top = rememberHomeTop()
     CompanyList("companyHome") {
         if (top != null) {
             item("sign") { OfficeSignRequestCard(top.userId, Modifier.padding(vertical = 6.dp)) }

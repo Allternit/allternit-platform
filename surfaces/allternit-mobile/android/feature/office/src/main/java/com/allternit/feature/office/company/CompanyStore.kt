@@ -607,6 +607,8 @@ internal class CompanyStore private constructor(private val app: Context, val us
         suspend fun signOut(context: Context) {
             runCatching { saveBeforeLeaving(context) }
             withContext(Dispatchers.Main) {
+                // The 3D office holds a copy too.
+                OfficeTower.forget()
                 val all = stores.values.toList()
                 stores.clear()
                 all.forEach { it.close() }

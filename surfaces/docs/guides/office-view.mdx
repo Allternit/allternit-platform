@@ -1,107 +1,103 @@
 ---
-title: "Office view"
-description: "Open the Workspace to see your bots grouped into work pods, or enter the full Allternit facility to roam the campus."
+title: "Office in 3D"
+description: "See your company as a 3D office: switch between Pages and 3D, walk to your teams, and know what is and isn't sent to it."
 ---
 
+Office shows [your company](/guides/office-company) in two ways: as **Pages** and
+as a **3D** office. The switch is at the top right of every Office page. Turning
+to 3D opens the place that matches the page you were on, and turning back brings
+you to the page you left.
+
+You need to be signed in. Signed out, Office asks you to sign in first.
+
 <Note>
-The 3D floor is switched off while it is rebuilt as a 3D view of your company.
-Office opens on [your company](/guides/office-company) instead. This page
-describes the floor for when the `office.floor` flag is on.
+The new 3D places are being released. Until the 3D office supports them, choosing
+**3D** says **3D office is updating**. Your pages work as usual. Nothing about
+your company is sent to a 3D office that can't show it.
 </Note>
 
-With the floor on, Office opens the Workspace, a floor that shows your bots working in groups.
-**Open the full facility** switches the same view to the whole Allternit
-facility, where you can choose an avatar and roam. The sections below on
-avatars, rooms and saved state apply to the full facility.
+## Which page opens which place
 
-When you are signed in, the floor is the first of several pages. The others set up
-and run a company of people and bots. See [Your company in Office](/guides/office-company).
+| Page | Place in 3D |
+| --- | --- |
+| Home | The lobby |
+| Today | Your office, at the wall of what waits for you |
+| Map | The map wall in the lobby |
+| Rooms, or one room | The boardroom, in that room's meeting |
+| Computers, or one bot | The wall of screens in the lobby, or that bot's desk |
+| People and teams, or one seat | Your office, at the org chart |
+| A team | That team's floor |
+| Renewals | Your office, at the calendar |
+| Company brain, Ontology | The archive |
+| Documents | The shelves in the archive |
+| Your business, Set up | The front desk in the lobby |
 
-## The Workspace
+If a place isn't in the 3D office yet, you arrive in the lobby. The archive comes in a
+later release.
 
-The Workspace shows each of your bots at a desk and what it is doing now. It
-opens in 3D. A switch in the floor controls changes it to 2D, and the choice is
-kept. If 3D cannot start on your device, or the first frame is too slow, the
-Workspace shows the 2D floor and says why.
+## Floors follow your company
 
-### Work pods
+- Each team you add gets its own floor, with a desk for each of its bots. Remove
+  the team and its floor goes.
+- A new team has its floor before its bots are made. The desks are empty.
+- Bots you made outside any team share one floor, **Your other bots**.
+- A bot with an open question shows as waiting for you, and the question is on its
+  team's board.
+- Rename a team, change its lead or finish a job, and the 3D office changes too.
+  You don't need to reload it.
 
-Bots sit in work pods, one pod per project:
+With no company yet, there are no floors. Your own bots are in the lobby.
 
-- Each project that has bots gets its own pod, named after the project.
-- Your main bot sits in the **Chief** pod in the middle of the floor.
-- Bots that belong to no project sit in the **Team** pod. If you have no
-  projects, you see only the Team pod and a link to group bots into a project.
-- The Workspace shows at most 8 project pods, those with the most recent work.
-  Bots from the other projects sit in the Team pod.
-- A pod seats 2, 4, 6 or 8 bots, and grows up to 12. After that it shows a
-  badge such as "+3" for the bots that do not fit.
+## Open things from 3D
 
-A bot keeps its seat when it is idle, and is drawn dimmer. A bot working on a
-thread sits in that thread's project pod.
+What you choose in 3D opens the page you already know: a bot's computer, a room, a
+team, a seat, a renewal, or Today for a question. **Back** returns you to the same
+spot in 3D.
 
-### Bot thread
+You answer questions on the page, not in 3D. The 3D office can only ask the app to
+open something. It can't approve, send, spend or change anything.
 
-Tap a bot to open its thread. On desktop it opens as a panel beside the floor.
-On a phone it opens as a sheet under the floor. The **Thread** tab shows the
-bot's recent work as short receipts, its results, and the composer. The
-**Screen** tab shows the bot's computer, with **Take over** and **Hand back**.
+## On a phone
 
-### Approvals
+The switch, the places and the floors are the same in the iPhone and Android apps
+and in the phone layout. A 3D office you leave stays ready for 5 minutes. After
+that the app closes it to free memory, and opens it again when you return.
 
-When bots need you, a pill on the floor reads "1 needs you" or "N need you".
-Open it to see the approval cards. Each card has **Approve**, **Not now** and
-**Answer**. **Not now** on a permission declines it, so the bot is not left
-waiting. After you approve, a short done bubble shows on the floor.
+On iPhone, rooms and computers you open from Office have the switch too. On
+Android they do as well, and **Pages** then returns to the Office page beneath.
 
-### Your main bot's dock
+## What is sent to the 3D office
 
-Your main bot has a dock on the floor:
+The 3D office is a page from 3dfacility.allternit.com inside the app. The app sends
+it what it needs to draw your company:
 
-- Hold the mic to talk. Tap it to switch listening on or off.
-- Suggestion cards offer **Yes, do it** and **Not now**.
-- The **Autopilot** switch turns Autopilot on or off. See
-  [Bot autonomy](/guides/bot-autonomy).
-- If no main bot is set, the dock shows **Pick your main bot**.
+- team names, their line, goal, rules and typical jobs, and who leads them
+- each bot's name, picture, state and a short line about what it is doing
+- job titles, their state and progress
+- room names, members and the last 12 messages, shortened
+- the title of each open question
+- seats, their titles and who holds them
+- the name and day of each renewal
+- the kind of business, when you picked one from the list
 
-### While you were away
+It is never sent:
 
-When you open the Office after 30 minutes or more away, and something happened
-in that time, a **While you were away** card lists it. It shows once.
+- what a renewal costs, or a seat's spending limits
+- what your documents and your company brain say
+- the words of a mail or a draft. You see "An email waits for you"
+- anything from an incognito thread. Its bot only shows as working
+- a kind of business you wrote in your own words
 
-### Open the full facility
+Before a line is sent, the app takes out quotes from your documents, facts and
+waiting mail, passwords and keys, card, bank and ID numbers, email addresses, links,
+and lines about pay or health. **[left out]** stands in their place. Names, titles and new
+rules also lose amounts of money and street addresses.
 
-Choose **Open the full facility** to leave the Workspace for the whole campus.
-A back control returns you to the Workspace. Your avatar and room position are
-kept for the next visit to the full facility. The full facility is also
-available at 3dfacility.allternit.com.
-
-### On a phone
-
-On a phone the Workspace fits the pods in portrait. When the bots would be too
-small to tap, it frames one pod, starting with a pod that has something waiting
-on you, and shows a row of pod chips. Tap a chip to frame that pod. Drag to pan
-and pinch to zoom. The top mode bar stays in place; there are no bottom tabs.
-
-On a return visit, Office resumes your saved character and a valid room position.
-The host app stores this state per account and organization on this device.
-It is not a cross-device cloud save. Standalone facility visitors have a separate
-browser-local saved character that now survives opening a new tab.
-
-## iPhone release versions
-
-TestFlight build 13 predates the native full-facility entry. It opens the older
-bot-floor Office, so it does not include free roaming or main-avatar selection.
-**Build 14 (version 1.0)** includes the full-facility entry. Update Allternit in
-TestFlight, then open **Office** to create your avatar and roam. A website
-update does not change the Office route inside an older installed app.
-
-The facility-site compatibility release for the older Office bot floor starts phone screens with
-the drawer closed. Use **Bots** to open it and **×** to hide it. Escape also
-hides it when using a keyboard. Picking a bot opens its panel again. Hiding the
-panel keeps an unsent message and restores the full floor framing. Reopen Office
-to load the current hosted page. This compatibility release does not add free
-roaming or avatar selection to build 13.
+<Warning>
+The app removes exact quotes, not meaning. If a bot describes a private fact in its
+own words in a job title or a room, that line can appear in 3D. Use an incognito
+thread for work that should not show.
+</Warning>
 
 ## Roam and work
 
@@ -118,16 +114,10 @@ and outside, or choose a room to travel there. Characters appear once their
 clothes and hair have loaded.
 
 Choose **Workspace** to go to the Bots Floor upstairs. A list of your bots opens
-beside it while the world keeps moving. The floor receives your real roster, appearances, desk content, statuses and questions. Choose a bot in
+beside it while the world keeps moving. The floor receives your bots' names, looks and statuses. What they are working on or asking reaches 3D only as the filtered company, never as raw text. Choose a bot in
 the room or the Workspace panel to open its real conversation. **Back to roaming**
 closes the conversation without resetting your avatar or the world. Movement is
 paused while you type in a conversation or use the character chooser.
-
-The native iPhone entry uses the same full-facility route. Picking a bot opens
-its native chat. Returning to Office restores the saved character and room.
-Build 14 has passed a signed device archive and includes this native entry.
-Physical-device performance and the signed-in walking experience are being
-tested through TestFlight.
 
 ## Switch character
 
@@ -185,7 +175,7 @@ Migration `V283__floor_share.sql` adds an index on `bot_events(event_type, occur
 
 ### Frame messages
 
-The default Office view loads `?embed=workspace` and draws its own scene, without the campus. The v2 messages (pods, needs, bubbles, focus and anchors) are described in [Frame contract v2](/architecture/facility-workspace#frame-contract-v2), and the routes that feed them in the [Floor API](/api/floor). Choosing **Open the full facility** loads `?embed=facility`. The version-1 `allternit:facility` handshake
+Office's 3D loads `?embed=facility&look=next` and sends the company as described in [Company messages](/architecture/facility-campus#company-messages). The System Workspace loads `?embed=workspace` and draws its own scene, without the campus. Its v2 messages (pods, needs, bubbles, focus and anchors) are described in [Frame contract v2](/architecture/facility-workspace#frame-contract-v2), and the routes that feed them in the [Floor API](/api/floor). The version-1 `allternit:facility` handshake
 carries the host-owned visitor config and saved main character. Visitor updates
 carry appearance, room and validated pose; panel state stops movement while the
 host's bot conversation is open. No account token enters the frame.
@@ -196,10 +186,10 @@ origin and window source. The compact System Workspace keeps
 `?embed=workspace&ui=office&chrome=none`. Public floors use `?embed=public&t=…`
 and never accept the private visitor initialization.
 
-The native iPhone full-facility wrapper sends its account-scoped saved visitor
-on ready and stores visitor updates in UserDefaults. Bot selection opens the
-native chat. The earlier inline fixed-floor panel is retained by the dedicated
-workspace route for consumers that still use it.
+The iPhone and Android apps keep the saved visitor per account on the device and
+send it when the frame is ready. Web, Desktop and the PWA do the same. Every Office sender puts a slim roster on `allternit:workspace`:
+name, color and picture, plus the status on the web. It never holds tasks, questions, screens or hand-offs,
+and names pass the scrubber. The compact System Workspace still sends its full roster.
 
 See [Facility and Workspace architecture](/architecture/facility-workspace) for
 source paths and the integration acceptance tests.

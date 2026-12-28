@@ -1,0 +1,6232 @@
+{
+ "contract": 2,
+ "company": [
+  {
+   "name": "full",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "teams": [
+     {
+      "id": "engineering",
+      "name": "Engineering",
+      "line": "Builds, checks and gets releases ready",
+      "goal": "Every release just works",
+      "lead": "Kai",
+      "cols": [
+       "Next",
+       "Building",
+       "Checking",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [
+       "Releases wait for Eoj",
+       "A test first, then the fix",
+       "Nothing ships on a Friday night"
+      ],
+      "jobs": [
+       "Answer questions",
+       "Write a summary"
+      ],
+      "newRule": "Releases wait for the owner",
+      "leadId": "planner",
+      "leadArt": "soft-vinyl/kai"
+     },
+     {
+      "id": "support",
+      "name": "Support",
+      "line": "Sorts tickets, drafts answers, fixes help pages",
+      "goal": "Every customer hears back the same day",
+      "lead": "Nova",
+      "cols": [
+       "New",
+       "Answering",
+       "Checking",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [
+       "Refunds wait for Eoj",
+       "Never promise a date",
+       "Say what happens next"
+      ],
+      "jobs": [
+       "Answer questions",
+       "Write a summary"
+      ]
+     },
+     {
+      "id": "yours",
+      "name": "Yours",
+      "line": "Bots that work only for you",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "To do",
+       "Working",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": [
+       "Answer questions",
+       "Write a summary"
+      ]
+     }
+    ],
+    "bots": [
+     {
+      "id": "planner",
+      "team": "engineering",
+      "name": "Planner",
+      "art": "originals/tri#2",
+      "state": "working",
+      "app": "Docs",
+      "task": "Planning the calendar sync",
+      "steps": [
+       [
+        0,
+        "Read the request"
+       ],
+       [
+        4,
+        "Listed what could break"
+       ],
+       [
+        10,
+        "Writing the steps"
+       ],
+       [
+        20,
+        "Splitting it for two builders"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "builder",
+      "team": "engineering",
+      "name": "Builder",
+      "art": "originals/beano",
+      "state": "working",
+      "app": "Editor",
+      "task": "Writing the member export",
+      "steps": [
+       [
+        0,
+        "Opened export.ts"
+       ],
+       [
+        3,
+        "Loads the members first"
+       ],
+       [
+        9,
+        "Handles an empty list"
+       ],
+       [
+        14,
+        "Keeps commas inside one cell"
+       ],
+       [
+        21,
+        "Saving and running tests"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "builder2",
+      "team": "engineering",
+      "name": "Builder 2",
+      "art": "originals/lozen",
+      "state": "working",
+      "app": "Terminal",
+      "task": "Finding what slows the calendar",
+      "steps": [
+       [
+        0,
+        "Opened a large calendar"
+       ],
+       [
+        6,
+        "Found the slow part"
+       ],
+       [
+        13,
+        "Redraws each event 30 times"
+       ],
+       [
+        19,
+        "Trying a cache"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "checker",
+      "team": "engineering",
+      "name": "Checker",
+      "art": "originals/hex",
+      "state": "working",
+      "app": "Terminal",
+      "task": "Trying to break the export",
+      "steps": [
+       [
+        0,
+        "Read the change"
+       ],
+       [
+        4,
+        "Trying odd names"
+       ],
+       [
+        11,
+        "Trying 10,000 members"
+       ],
+       [
+        19,
+        "Writing the verdict"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "checker2",
+      "team": "engineering",
+      "name": "Second checker",
+      "art": "originals/dia",
+      "state": "working",
+      "app": "Browser",
+      "task": "Reading the same change cold",
+      "steps": [
+       [
+        0,
+        "Opened the change"
+       ],
+       [
+        5,
+        "Reading each line"
+       ],
+       [
+        12,
+        "Left a question on line 6"
+       ],
+       [
+        20,
+        "Agrees with the first checker"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "tester",
+      "team": "engineering",
+      "name": "Tester",
+      "art": "originals/clove",
+      "state": "working",
+      "app": "Browser",
+      "task": "Trying the export in the app",
+      "steps": [
+       [
+        0,
+        "Signed in as a test owner"
+       ],
+       [
+        4,
+        "Opened Members"
+       ],
+       [
+        9,
+        "Pressed Export"
+       ],
+       [
+        15,
+        "Opened the file"
+       ],
+       [
+        21,
+        "Every row matches"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "release",
+      "team": "engineering",
+      "name": "Release",
+      "art": "originals/drip",
+      "state": "waiting",
+      "app": "Browser",
+      "task": "Has a release ready",
+      "steps": [
+       [
+        0,
+        "Prepared version 2.41"
+       ],
+       [
+        6,
+        "Checked the undo plan"
+       ],
+       [
+        12,
+        "Released to everyone"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ],
+      "ask": "Release the sign-in fix to everyone?"
+     },
+     {
+      "id": "docs",
+      "team": "engineering",
+      "name": "Docs",
+      "art": "originals/lovo",
+      "state": "working",
+      "app": "Docs",
+      "task": "Updating the export guide",
+      "steps": [
+       [
+        0,
+        "Opened the export guide"
+       ],
+       [
+        6,
+        "Rewriting the steps"
+       ],
+       [
+        17,
+        "Checking the links"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "triage",
+      "team": "support",
+      "name": "Triage",
+      "art": "originals/penta",
+      "state": "working",
+      "app": "Browser",
+      "task": "Sorting 18 new tickets",
+      "steps": [
+       [
+        0,
+        "Opened the queue"
+       ],
+       [
+        4,
+        "Reading each ticket"
+       ],
+       [
+        14,
+        "Sent two to Engineering"
+       ],
+       [
+        21,
+        "Clearing the rest"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "email",
+      "team": "support",
+      "name": "Email",
+      "art": "originals/lovo#2",
+      "state": "waiting",
+      "app": "Mail",
+      "task": "Drafting an answer about exports",
+      "steps": [
+       [
+        0,
+        "Read Dana’s ticket"
+       ],
+       [
+        4,
+        "Ran the export to check"
+       ],
+       [
+        8,
+        "Writing the answer"
+       ],
+       [
+        22,
+        "Saved as a draft"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ],
+      "ask": "Send this answer to Dana?"
+     },
+     {
+      "id": "chat",
+      "team": "support",
+      "name": "Chat",
+      "art": "originals/nimbo",
+      "state": "working",
+      "app": "Chat",
+      "task": "Helping someone add 20 people",
+      "steps": [
+       [
+        0,
+        "Picked up the chat"
+       ],
+       [
+        7,
+        "Suggested one list"
+       ],
+       [
+        14,
+        "Checked the preview with them"
+       ],
+       [
+        21,
+        "Closing the chat"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "refunds",
+      "team": "support",
+      "name": "Refunds",
+      "art": "originals/bloom",
+      "state": "waiting",
+      "app": "Browser",
+      "task": "Checking a $90 refund",
+      "steps": [
+       [
+        0,
+        "Opened the bill"
+       ],
+       [
+        6,
+        "Same charge, two times"
+       ],
+       [
+        12,
+        "Refunded $90"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ],
+      "ask": "Refund $90 for a double charge?"
+     },
+     {
+      "id": "help",
+      "team": "support",
+      "name": "Help center",
+      "art": "originals/ova",
+      "state": "working",
+      "app": "Docs",
+      "task": "Rewriting the sign-in article",
+      "steps": [
+       [
+        0,
+        "Found 9 tickets on this"
+       ],
+       [
+        5,
+        "Rewriting the steps"
+       ],
+       [
+        18,
+        "Checking it on a phone"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "billing",
+      "team": "support",
+      "name": "Billing",
+      "art": "originals/trapp",
+      "state": "working",
+      "app": "Browser",
+      "task": "Checking plan changes",
+      "steps": [
+       [
+        0,
+        "Opened today’s changes"
+       ],
+       [
+        6,
+        "Comparing with each bill"
+       ],
+       [
+        18,
+        "All five match"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "helper",
+      "team": "yours",
+      "name": "Helper",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "Docs",
+      "task": "",
+      "steps": [],
+      "files": [],
+      "yours": true
+     }
+    ],
+    "cards": [
+     {
+      "id": 401,
+      "team": "engineering",
+      "col": 0,
+      "title": "Calendar sync",
+      "bot": "planner",
+      "note": "Plan is almost ready",
+      "p": 0
+     },
+     {
+      "id": 402,
+      "team": "engineering",
+      "col": 0,
+      "title": "Undo a deleted file",
+      "bot": "builder2",
+      "note": "Next up",
+      "p": 0
+     },
+     {
+      "id": 403,
+      "team": "engineering",
+      "col": 0,
+      "title": "Receipts in Spanish",
+      "bot": "docs",
+      "note": "Next up",
+      "p": 0
+     },
+     {
+      "id": 404,
+      "team": "engineering",
+      "col": 1,
+      "title": "Export the member list",
+      "bot": "builder",
+      "note": "Writing the export",
+      "p": 72
+     },
+     {
+      "id": 405,
+      "team": "engineering",
+      "col": 1,
+      "title": "Faster calendar",
+      "bot": "builder2",
+      "note": "Found the slow part",
+      "p": 45
+     },
+     {
+      "id": 406,
+      "team": "engineering",
+      "col": 2,
+      "title": "Find old invoices",
+      "bot": "checker",
+      "note": "Trying to break it",
+      "p": 60
+     },
+     {
+      "id": 407,
+      "team": "engineering",
+      "col": 3,
+      "title": "Release the sign-in fix to everyone?",
+      "bot": "release",
+      "note": "Both checkers passed it",
+      "p": 100,
+      "need": "signin"
+     },
+     {
+      "id": 408,
+      "team": "engineering",
+      "col": 4,
+      "title": "Double reminders gone",
+      "bot": "tester",
+      "note": "Tried it in the app",
+      "p": 100
+     },
+     {
+      "id": 409,
+      "team": "engineering",
+      "col": 4,
+      "title": "Dark mode on phones",
+      "bot": "builder",
+      "note": "Live since 9:12",
+      "p": 100
+     },
+     {
+      "id": 410,
+      "team": "support",
+      "col": 0,
+      "title": "Can’t sign in on my phone",
+      "bot": "triage",
+      "note": "Just in",
+      "p": 0
+     },
+     {
+      "id": 411,
+      "team": "support",
+      "col": 0,
+      "title": "How do I add a teammate?",
+      "bot": "help",
+      "note": "Just in",
+      "p": 0
+     },
+     {
+      "id": 412,
+      "team": "support",
+      "col": 1,
+      "title": "Pine & Co can’t find the export",
+      "bot": "email",
+      "note": "Drafting the answer",
+      "p": 66
+     },
+     {
+      "id": 413,
+      "team": "support",
+      "col": 1,
+      "title": "Harbor Cafe adds 20 people",
+      "bot": "chat",
+      "note": "Talking now",
+      "p": 50
+     },
+     {
+      "id": 414,
+      "team": "support",
+      "col": 2,
+      "title": "Plan change for Kite Studio",
+      "bot": "billing",
+      "note": "Checking the bill",
+      "p": 70
+     },
+     {
+      "id": 415,
+      "team": "support",
+      "col": 3,
+      "title": "Refund $90 for a double charge?",
+      "bot": "refunds",
+      "note": "Same charge, two times",
+      "p": 100,
+      "need": "refund"
+     },
+     {
+      "id": 416,
+      "team": "support",
+      "col": 4,
+      "title": "Export was empty",
+      "bot": "triage",
+      "note": "Fixed and confirmed",
+      "p": 100
+     }
+    ],
+    "rooms": [
+     {
+      "id": "launch",
+      "name": "Launch",
+      "who": [
+       "lumi",
+       "kai",
+       "nova"
+      ],
+      "limit": "Can pick dates and times. Can’t publish.",
+      "msgs": [
+       [
+        "lumi",
+        "The launch post and the cover are ready. Can we go Thursday?",
+        "2:01"
+       ],
+       [
+        "kai",
+        "The export fix goes first. If people read the post and the export is empty, we look careless.",
+        "2:03"
+       ],
+       [
+        "nova",
+        "Agreed. Nine tickets this week were about that.",
+        "2:06"
+       ],
+       [
+        "lumi",
+        "Then the fix goes out Wednesday and the post on Thursday at 9:00?",
+        "2:08"
+       ],
+       [
+        "kai",
+        "That works. Both checkers passed it.",
+        "2:08"
+       ],
+       [
+        "nova",
+        "Help pages are done too. I’m for it.",
+        "2:09"
+       ]
+      ],
+      "end": [
+       "wait",
+       "All three agree: Thursday at 9:00",
+       "Publishing is yours, so Gizzi saved it for you.",
+       "post"
+      ],
+      "kind": "meeting"
+     },
+     {
+      "id": "chat1",
+      "name": "Harbor Cafe",
+      "kind": "chat",
+      "who": [
+       "planner"
+      ],
+      "limit": "",
+      "msgs": [
+       [
+        "you",
+        "Tell them before they pay.",
+        "2:10"
+       ]
+      ],
+      "end": [
+       "",
+       "",
+       ""
+      ]
+     }
+    ],
+    "needs": [
+     {
+      "id": "signin",
+      "team": "engineering",
+      "bot": "release",
+      "title": "Release the sign-in fix to everyone?",
+      "yes": "Release it",
+      "done": "Released to everyone",
+      "rule": "Only you can release"
+     },
+     {
+      "id": "refund",
+      "team": "support",
+      "bot": "refunds",
+      "title": "Refund $90 for a double charge?",
+      "yes": "Refund $90",
+      "done": "$90 refunded",
+      "rule": "Only you can move money"
+     }
+    ],
+    "seats": [
+     {
+      "team": "engineering",
+      "count": 12
+     },
+     {
+      "team": "support",
+      "count": 12
+     },
+     {
+      "team": "yours",
+      "count": 12
+     }
+    ],
+    "status": "ready",
+    "business": {
+     "kind": "Software company"
+    },
+    "channels": [
+     {
+      "id": "ch1",
+      "name": "support",
+      "line": "Everything about customers",
+      "who": [
+       "planner"
+      ],
+      "people": [
+       "You"
+      ],
+      "unread": 2,
+      "msgs": [
+       [
+        "planner",
+        "The fix is live.",
+        "1:48"
+       ]
+      ]
+     }
+    ],
+    "brains": [
+     {
+      "id": "main",
+      "name": "Company brain",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 4
+       },
+       {
+        "name": "Order",
+        "count": 4
+       },
+       {
+        "name": "Product",
+        "count": 4
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [
+       {
+        "id": "main-0",
+        "name": "Customer 0",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-1",
+        "name": "Order 1",
+        "kind": "Order"
+       },
+       {
+        "id": "main-2",
+        "name": "Product 2",
+        "kind": "Product"
+       },
+       {
+        "id": "main-3",
+        "name": "Customer 3",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-4",
+        "name": "Order 4",
+        "kind": "Order"
+       },
+       {
+        "id": "main-5",
+        "name": "Product 5",
+        "kind": "Product"
+       },
+       {
+        "id": "main-6",
+        "name": "Customer 6",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-7",
+        "name": "Order 7",
+        "kind": "Order"
+       },
+       {
+        "id": "main-8",
+        "name": "Product 8",
+        "kind": "Product"
+       },
+       {
+        "id": "main-9",
+        "name": "Customer 9",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-10",
+        "name": "Order 10",
+        "kind": "Order"
+       },
+       {
+        "id": "main-11",
+        "name": "Product 11",
+        "kind": "Product"
+       }
+      ],
+      "links": [
+       {
+        "from": "main-0",
+        "to": "main-1"
+       },
+       {
+        "from": "main-1",
+        "to": "main-2"
+       },
+       {
+        "from": "main-2",
+        "to": "main-3"
+       },
+       {
+        "from": "main-3",
+        "to": "main-4"
+       },
+       {
+        "from": "main-4",
+        "to": "main-5"
+       },
+       {
+        "from": "main-5",
+        "to": "main-6"
+       },
+       {
+        "from": "main-6",
+        "to": "main-7"
+       },
+       {
+        "from": "main-7",
+        "to": "main-8"
+       },
+       {
+        "from": "main-8",
+        "to": "main-9"
+       },
+       {
+        "from": "main-9",
+        "to": "main-10"
+       },
+       {
+        "from": "main-10",
+        "to": "main-11"
+       }
+      ],
+      "hidden": 3,
+      "more": 0
+     }
+    ],
+    "docs": [
+     {
+      "id": "d1",
+      "name": "Price list",
+      "kind": "Sheet",
+      "parts": 8
+     }
+    ],
+    "renewals": [
+     {
+      "id": "r1",
+      "name": "Domain name",
+      "day": 14,
+      "month": 3,
+      "yearly": true
+     },
+     {
+      "id": "r2",
+      "name": "Design tool",
+      "day": 1,
+      "yearly": false
+     }
+    ],
+    "people": [
+     {
+      "id": "p1",
+      "title": "Owner",
+      "holder": "person",
+      "name": "You"
+     },
+     {
+      "id": "p2",
+      "title": "Manager",
+      "boss": "p1",
+      "holder": "empty",
+      "name": ""
+     },
+     {
+      "id": "p3",
+      "title": "Support lead",
+      "boss": "p2",
+      "holder": "bot",
+      "name": "Nova"
+     }
+    ]
+   },
+   "find": {
+    "status": "ready",
+    "teams": 3,
+    "botsOnFloors": 15,
+    "working": 14,
+    "needYou": 2,
+    "archive": true,
+    "things": 12,
+    "people": 3
+   }
+  },
+  {
+   "name": "version-1-sender",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "teams": [
+     {
+      "id": "engineering",
+      "name": "Engineering",
+      "line": "Builds, checks and gets releases ready",
+      "goal": "Every release just works",
+      "lead": "Kai",
+      "cols": [
+       "Next",
+       "Building",
+       "Checking",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [
+       "Releases wait for Eoj",
+       "A test first, then the fix",
+       "Nothing ships on a Friday night"
+      ]
+     },
+     {
+      "id": "support",
+      "name": "Support",
+      "line": "Sorts tickets, drafts answers, fixes help pages",
+      "goal": "Every customer hears back the same day",
+      "lead": "Nova",
+      "cols": [
+       "New",
+       "Answering",
+       "Checking",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [
+       "Refunds wait for Eoj",
+       "Never promise a date",
+       "Say what happens next"
+      ]
+     },
+     {
+      "id": "yours",
+      "name": "Yours",
+      "line": "Bots that work only for you",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "To do",
+       "Working",
+       "Needs you",
+       "Done"
+      ],
+      "rules": []
+     }
+    ],
+    "bots": [
+     {
+      "id": "planner",
+      "team": "engineering",
+      "name": "Planner",
+      "art": "originals/tri",
+      "state": "working",
+      "app": "Docs",
+      "task": "Planning the calendar sync",
+      "steps": [
+       [
+        0,
+        "Read the request"
+       ],
+       [
+        4,
+        "Listed what could break"
+       ],
+       [
+        10,
+        "Writing the steps"
+       ],
+       [
+        20,
+        "Splitting it for two builders"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "builder",
+      "team": "engineering",
+      "name": "Builder",
+      "art": "originals/beano",
+      "state": "working",
+      "app": "Editor",
+      "task": "Writing the member export",
+      "steps": [
+       [
+        0,
+        "Opened export.ts"
+       ],
+       [
+        3,
+        "Loads the members first"
+       ],
+       [
+        9,
+        "Handles an empty list"
+       ],
+       [
+        14,
+        "Keeps commas inside one cell"
+       ],
+       [
+        21,
+        "Saving and running tests"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "builder2",
+      "team": "engineering",
+      "name": "Builder 2",
+      "art": "originals/lozen",
+      "state": "working",
+      "app": "Terminal",
+      "task": "Finding what slows the calendar",
+      "steps": [
+       [
+        0,
+        "Opened a large calendar"
+       ],
+       [
+        6,
+        "Found the slow part"
+       ],
+       [
+        13,
+        "Redraws each event 30 times"
+       ],
+       [
+        19,
+        "Trying a cache"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "checker",
+      "team": "engineering",
+      "name": "Checker",
+      "art": "originals/hex",
+      "state": "working",
+      "app": "Terminal",
+      "task": "Trying to break the export",
+      "steps": [
+       [
+        0,
+        "Read the change"
+       ],
+       [
+        4,
+        "Trying odd names"
+       ],
+       [
+        11,
+        "Trying 10,000 members"
+       ],
+       [
+        19,
+        "Writing the verdict"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "checker2",
+      "team": "engineering",
+      "name": "Second checker",
+      "art": "originals/dia",
+      "state": "working",
+      "app": "Browser",
+      "task": "Reading the same change cold",
+      "steps": [
+       [
+        0,
+        "Opened the change"
+       ],
+       [
+        5,
+        "Reading each line"
+       ],
+       [
+        12,
+        "Left a question on line 6"
+       ],
+       [
+        20,
+        "Agrees with the first checker"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "tester",
+      "team": "engineering",
+      "name": "Tester",
+      "art": "originals/clove",
+      "state": "working",
+      "app": "Browser",
+      "task": "Trying the export in the app",
+      "steps": [
+       [
+        0,
+        "Signed in as a test owner"
+       ],
+       [
+        4,
+        "Opened Members"
+       ],
+       [
+        9,
+        "Pressed Export"
+       ],
+       [
+        15,
+        "Opened the file"
+       ],
+       [
+        21,
+        "Every row matches"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "release",
+      "team": "engineering",
+      "name": "Release",
+      "art": "originals/drip",
+      "state": "waiting",
+      "app": "Browser",
+      "task": "Has a release ready",
+      "steps": [
+       [
+        0,
+        "Prepared version 2.41"
+       ],
+       [
+        6,
+        "Checked the undo plan"
+       ],
+       [
+        12,
+        "Released to everyone"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ],
+      "ask": "Release the sign-in fix to everyone?"
+     },
+     {
+      "id": "docs",
+      "team": "engineering",
+      "name": "Docs",
+      "art": "originals/lovo",
+      "state": "working",
+      "app": "Docs",
+      "task": "Updating the export guide",
+      "steps": [
+       [
+        0,
+        "Opened the export guide"
+       ],
+       [
+        6,
+        "Rewriting the steps"
+       ],
+       [
+        17,
+        "Checking the links"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "triage",
+      "team": "support",
+      "name": "Triage",
+      "art": "originals/penta",
+      "state": "working",
+      "app": "Browser",
+      "task": "Sorting 18 new tickets",
+      "steps": [
+       [
+        0,
+        "Opened the queue"
+       ],
+       [
+        4,
+        "Reading each ticket"
+       ],
+       [
+        14,
+        "Sent two to Engineering"
+       ],
+       [
+        21,
+        "Clearing the rest"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "email",
+      "team": "support",
+      "name": "Email",
+      "art": "originals/lovo#2",
+      "state": "waiting",
+      "app": "Mail",
+      "task": "Drafting an answer about exports",
+      "steps": [
+       [
+        0,
+        "Read Dana’s ticket"
+       ],
+       [
+        4,
+        "Ran the export to check"
+       ],
+       [
+        8,
+        "Writing the answer"
+       ],
+       [
+        22,
+        "Saved as a draft"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ],
+      "ask": "Send this answer to Dana?"
+     },
+     {
+      "id": "chat",
+      "team": "support",
+      "name": "Chat",
+      "art": "originals/nimbo",
+      "state": "working",
+      "app": "Chat",
+      "task": "Helping someone add 20 people",
+      "steps": [
+       [
+        0,
+        "Picked up the chat"
+       ],
+       [
+        7,
+        "Suggested one list"
+       ],
+       [
+        14,
+        "Checked the preview with them"
+       ],
+       [
+        21,
+        "Closing the chat"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "refunds",
+      "team": "support",
+      "name": "Refunds",
+      "art": "originals/bloom",
+      "state": "waiting",
+      "app": "Browser",
+      "task": "Checking a $90 refund",
+      "steps": [
+       [
+        0,
+        "Opened the bill"
+       ],
+       [
+        6,
+        "Same charge, two times"
+       ],
+       [
+        12,
+        "Refunded $90"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ],
+      "ask": "Refund $90 for a double charge?"
+     },
+     {
+      "id": "help",
+      "team": "support",
+      "name": "Help center",
+      "art": "originals/ova",
+      "state": "working",
+      "app": "Docs",
+      "task": "Rewriting the sign-in article",
+      "steps": [
+       [
+        0,
+        "Found 9 tickets on this"
+       ],
+       [
+        5,
+        "Rewriting the steps"
+       ],
+       [
+        18,
+        "Checking it on a phone"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "billing",
+      "team": "support",
+      "name": "Billing",
+      "art": "originals/trapp",
+      "state": "working",
+      "app": "Browser",
+      "task": "Checking plan changes",
+      "steps": [
+       [
+        0,
+        "Opened today’s changes"
+       ],
+       [
+        6,
+        "Comparing with each bill"
+       ],
+       [
+        18,
+        "All five match"
+       ]
+      ],
+      "files": [
+       "notes.md"
+      ]
+     },
+     {
+      "id": "helper",
+      "team": "yours",
+      "name": "Helper",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "Docs",
+      "task": "",
+      "steps": [],
+      "files": [],
+      "yours": true
+     }
+    ],
+    "cards": [
+     {
+      "id": 401,
+      "team": "engineering",
+      "col": 0,
+      "title": "Calendar sync",
+      "bot": "planner",
+      "note": "Plan is almost ready",
+      "p": 0
+     },
+     {
+      "id": 402,
+      "team": "engineering",
+      "col": 0,
+      "title": "Undo a deleted file",
+      "bot": "builder2",
+      "note": "Next up",
+      "p": 0
+     },
+     {
+      "id": 403,
+      "team": "engineering",
+      "col": 0,
+      "title": "Receipts in Spanish",
+      "bot": "docs",
+      "note": "Next up",
+      "p": 0
+     },
+     {
+      "id": 404,
+      "team": "engineering",
+      "col": 1,
+      "title": "Export the member list",
+      "bot": "builder",
+      "note": "Writing the export",
+      "p": 72
+     },
+     {
+      "id": 405,
+      "team": "engineering",
+      "col": 1,
+      "title": "Faster calendar",
+      "bot": "builder2",
+      "note": "Found the slow part",
+      "p": 45
+     },
+     {
+      "id": 406,
+      "team": "engineering",
+      "col": 2,
+      "title": "Find old invoices",
+      "bot": "checker",
+      "note": "Trying to break it",
+      "p": 60
+     },
+     {
+      "id": 407,
+      "team": "engineering",
+      "col": 3,
+      "title": "Release the sign-in fix to everyone?",
+      "bot": "release",
+      "note": "Both checkers passed it",
+      "p": 100,
+      "need": "signin"
+     },
+     {
+      "id": 408,
+      "team": "engineering",
+      "col": 4,
+      "title": "Double reminders gone",
+      "bot": "tester",
+      "note": "Tried it in the app",
+      "p": 100
+     },
+     {
+      "id": 409,
+      "team": "engineering",
+      "col": 4,
+      "title": "Dark mode on phones",
+      "bot": "builder",
+      "note": "Live since 9:12",
+      "p": 100
+     },
+     {
+      "id": 410,
+      "team": "support",
+      "col": 0,
+      "title": "Can’t sign in on my phone",
+      "bot": "triage",
+      "note": "Just in",
+      "p": 0
+     },
+     {
+      "id": 411,
+      "team": "support",
+      "col": 0,
+      "title": "How do I add a teammate?",
+      "bot": "help",
+      "note": "Just in",
+      "p": 0
+     },
+     {
+      "id": 412,
+      "team": "support",
+      "col": 1,
+      "title": "Pine & Co can’t find the export",
+      "bot": "email",
+      "note": "Drafting the answer",
+      "p": 66
+     },
+     {
+      "id": 413,
+      "team": "support",
+      "col": 1,
+      "title": "Harbor Cafe adds 20 people",
+      "bot": "chat",
+      "note": "Talking now",
+      "p": 50
+     },
+     {
+      "id": 414,
+      "team": "support",
+      "col": 2,
+      "title": "Plan change for Kite Studio",
+      "bot": "billing",
+      "note": "Checking the bill",
+      "p": 70
+     },
+     {
+      "id": 415,
+      "team": "support",
+      "col": 3,
+      "title": "Refund $90 for a double charge?",
+      "bot": "refunds",
+      "note": "Same charge, two times",
+      "p": 100,
+      "need": "refund"
+     },
+     {
+      "id": 416,
+      "team": "support",
+      "col": 4,
+      "title": "Export was empty",
+      "bot": "triage",
+      "note": "Fixed and confirmed",
+      "p": 100
+     }
+    ],
+    "rooms": [
+     {
+      "id": "launch",
+      "name": "Launch",
+      "who": [
+       "lumi",
+       "kai",
+       "nova"
+      ],
+      "limit": "Can pick dates and times. Can’t publish.",
+      "msgs": [
+       [
+        "lumi",
+        "The launch post and the cover are ready. Can we go Thursday?",
+        "2:01"
+       ],
+       [
+        "kai",
+        "The export fix goes first. If people read the post and the export is empty, we look careless.",
+        "2:03"
+       ],
+       [
+        "nova",
+        "Agreed. Nine tickets this week were about that.",
+        "2:06"
+       ],
+       [
+        "lumi",
+        "Then the fix goes out Wednesday and the post on Thursday at 9:00?",
+        "2:08"
+       ],
+       [
+        "kai",
+        "That works. Both checkers passed it.",
+        "2:08"
+       ],
+       [
+        "nova",
+        "Help pages are done too. I’m for it.",
+        "2:09"
+       ]
+      ],
+      "end": [
+       "wait",
+       "All three agree: Thursday at 9:00",
+       "Publishing is yours, so Gizzi saved it for you.",
+       "post"
+      ]
+     }
+    ],
+    "needs": [
+     {
+      "id": "signin",
+      "team": "engineering",
+      "bot": "release",
+      "title": "Release the sign-in fix to everyone?",
+      "yes": "Release it",
+      "done": "Released to everyone",
+      "rule": "Only you can release"
+     },
+     {
+      "id": "refund",
+      "team": "support",
+      "bot": "refunds",
+      "title": "Refund $90 for a double charge?",
+      "yes": "Refund $90",
+      "done": "$90 refunded",
+      "rule": "Only you can move money"
+     }
+    ],
+    "seats": [
+     {
+      "team": "engineering",
+      "count": 12
+     },
+     {
+      "team": "support",
+      "count": 12
+     },
+     {
+      "team": "yours",
+      "count": 12
+     }
+    ]
+   },
+   "find": {
+    "status": null,
+    "teams": 3,
+    "botsOnFloors": 15,
+    "working": 14,
+    "needYou": 2,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "loading",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "loading",
+    "teams": [],
+    "bots": [],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "loading",
+    "teams": 0,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "no-company-with-bots",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "none",
+    "teams": [],
+    "bots": [
+     {
+      "id": "b1",
+      "team": "yours",
+      "name": "My helper",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": [],
+      "yours": true
+     }
+    ],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "none",
+    "teams": 0,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "no-teams-yet",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [],
+    "bots": [],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "ready",
+    "teams": 0,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "forty-teams-one-lost-bot",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t2",
+      "name": "Team 2",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t3",
+      "name": "Team 3",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t4",
+      "name": "Team 4",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t5",
+      "name": "Team 5",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t6",
+      "name": "Team 6",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t7",
+      "name": "Team 7",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t8",
+      "name": "Team 8",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t9",
+      "name": "Team 9",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t10",
+      "name": "Team 10",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t11",
+      "name": "Team 11",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t12",
+      "name": "Team 12",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t13",
+      "name": "Team 13",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t14",
+      "name": "Team 14",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t15",
+      "name": "Team 15",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t16",
+      "name": "Team 16",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t17",
+      "name": "Team 17",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t18",
+      "name": "Team 18",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t19",
+      "name": "Team 19",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t20",
+      "name": "Team 20",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t21",
+      "name": "Team 21",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t22",
+      "name": "Team 22",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t23",
+      "name": "Team 23",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t24",
+      "name": "Team 24",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t25",
+      "name": "Team 25",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t26",
+      "name": "Team 26",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t27",
+      "name": "Team 27",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t28",
+      "name": "Team 28",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t29",
+      "name": "Team 29",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t30",
+      "name": "Team 30",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t31",
+      "name": "Team 31",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t32",
+      "name": "Team 32",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t33",
+      "name": "Team 33",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t34",
+      "name": "Team 34",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t35",
+      "name": "Team 35",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t36",
+      "name": "Team 36",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t37",
+      "name": "Team 37",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t38",
+      "name": "Team 38",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t39",
+      "name": "Team 39",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t40",
+      "name": "Team 40",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [
+     {
+      "id": "b1",
+      "team": "t1",
+      "name": "Bot 1",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b2",
+      "team": "t2",
+      "name": "Bot 2",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b3",
+      "team": "t3",
+      "name": "Bot 3",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b4",
+      "team": "t4",
+      "name": "Bot 4",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b5",
+      "team": "t5",
+      "name": "Bot 5",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b6",
+      "team": "t6",
+      "name": "Bot 6",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b7",
+      "team": "t7",
+      "name": "Bot 7",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b8",
+      "team": "t8",
+      "name": "Bot 8",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b9",
+      "team": "t9",
+      "name": "Bot 9",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b10",
+      "team": "t10",
+      "name": "Bot 10",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b11",
+      "team": "t11",
+      "name": "Bot 11",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b12",
+      "team": "t12",
+      "name": "Bot 12",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b13",
+      "team": "t13",
+      "name": "Bot 13",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b14",
+      "team": "t14",
+      "name": "Bot 14",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b15",
+      "team": "t15",
+      "name": "Bot 15",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b16",
+      "team": "t16",
+      "name": "Bot 16",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b17",
+      "team": "t17",
+      "name": "Bot 17",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b18",
+      "team": "t18",
+      "name": "Bot 18",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b19",
+      "team": "t19",
+      "name": "Bot 19",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b20",
+      "team": "t20",
+      "name": "Bot 20",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b21",
+      "team": "t21",
+      "name": "Bot 21",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b22",
+      "team": "t22",
+      "name": "Bot 22",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b23",
+      "team": "t23",
+      "name": "Bot 23",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b24",
+      "team": "t24",
+      "name": "Bot 24",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b25",
+      "team": "t25",
+      "name": "Bot 25",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b26",
+      "team": "t26",
+      "name": "Bot 26",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b27",
+      "team": "t27",
+      "name": "Bot 27",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b28",
+      "team": "t28",
+      "name": "Bot 28",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b29",
+      "team": "t29",
+      "name": "Bot 29",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b30",
+      "team": "t30",
+      "name": "Bot 30",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b31",
+      "team": "t31",
+      "name": "Bot 31",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b32",
+      "team": "t32",
+      "name": "Bot 32",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b33",
+      "team": "t33",
+      "name": "Bot 33",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b34",
+      "team": "t34",
+      "name": "Bot 34",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b35",
+      "team": "t35",
+      "name": "Bot 35",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b36",
+      "team": "t36",
+      "name": "Bot 36",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b37",
+      "team": "t37",
+      "name": "Bot 37",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b38",
+      "team": "t38",
+      "name": "Bot 38",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b39",
+      "team": "t39",
+      "name": "Bot 39",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b40",
+      "team": "t40",
+      "name": "Bot 40",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b99",
+      "team": "gone",
+      "name": "Bot 99",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     }
+    ],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "ready",
+    "teams": 40,
+    "botsOnFloors": 40,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "thirteen-bots-loose-needs",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [
+     {
+      "id": "b1",
+      "team": "t1",
+      "name": "Bot 1",
+      "art": "originals/pip",
+      "state": "waiting",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": [],
+      "ask": "Send it?"
+     },
+     {
+      "id": "b2",
+      "team": "t1",
+      "name": "Bot 2",
+      "art": "originals/pip",
+      "state": "waiting",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": [],
+      "ask": "Send it?"
+     },
+     {
+      "id": "b3",
+      "team": "t1",
+      "name": "Bot 3",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b4",
+      "team": "t1",
+      "name": "Bot 4",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b5",
+      "team": "t1",
+      "name": "Bot 5",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b6",
+      "team": "t1",
+      "name": "Bot 6",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b7",
+      "team": "t1",
+      "name": "Bot 7",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b8",
+      "team": "t1",
+      "name": "Bot 8",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b9",
+      "team": "t1",
+      "name": "Bot 9",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b10",
+      "team": "t1",
+      "name": "Bot 10",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b11",
+      "team": "t1",
+      "name": "Bot 11",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b12",
+      "team": "t1",
+      "name": "Bot 12",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b13",
+      "team": "t1",
+      "name": "Bot 13",
+      "art": "originals/pip",
+      "state": "working",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     }
+    ],
+    "cards": [],
+    "rooms": [],
+    "needs": [
+     {
+      "id": "n1",
+      "team": "t1",
+      "bot": "b1",
+      "title": "Send it?",
+      "yes": "Open it",
+      "done": "Answered"
+     },
+     {
+      "id": "n2",
+      "team": "t1",
+      "bot": "b1",
+      "title": "And this?",
+      "yes": "Open it",
+      "done": "Answered"
+     },
+     {
+      "id": "n3",
+      "team": "t1",
+      "bot": "b2",
+      "title": "[left out]",
+      "yes": "Open it",
+      "done": "Answered"
+     },
+     {
+      "id": "n4",
+      "title": "A question from nobody",
+      "yes": "Open it",
+      "done": "Answered"
+     }
+    ],
+    "seats": [],
+    "brains": [],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "ready",
+    "teams": 1,
+    "botsOnFloors": 13,
+    "working": 13,
+    "needYou": 2,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "long-and-right-to-left-names",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "فريق دعم العملاء",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t2",
+      "name": "Customer happiness and onboarding of n",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     },
+     {
+      "id": "t3",
+      "name": "財務",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [
+     {
+      "id": "b1",
+      "team": "t1",
+      "name": "مساعد",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     },
+     {
+      "id": "b2",
+      "team": "t2",
+      "name": "A very long bot name that goes to forty",
+      "art": "originals/pip",
+      "state": "idle",
+      "app": "",
+      "task": "",
+      "steps": [],
+      "files": []
+     }
+    ],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [],
+    "docs": [],
+    "renewals": [],
+    "people": [
+     {
+      "id": "p1",
+      "title": "مدير",
+      "holder": "person",
+      "name": "ليلى"
+     }
+    ]
+   },
+   "find": {
+    "status": "ready",
+    "teams": 3,
+    "botsOnFloors": 2,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 1
+   }
+  },
+  {
+   "name": "two-hundred-fifty-things",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [
+     {
+      "id": "main",
+      "name": "Company brain",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 84
+       },
+       {
+        "name": "Order",
+        "count": 83
+       },
+       {
+        "name": "Product",
+        "count": 83
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [
+       {
+        "id": "main-0",
+        "name": "Customer 0",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-1",
+        "name": "Order 1",
+        "kind": "Order"
+       },
+       {
+        "id": "main-2",
+        "name": "Product 2",
+        "kind": "Product"
+       },
+       {
+        "id": "main-3",
+        "name": "Customer 3",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-4",
+        "name": "Order 4",
+        "kind": "Order"
+       },
+       {
+        "id": "main-5",
+        "name": "Product 5",
+        "kind": "Product"
+       },
+       {
+        "id": "main-6",
+        "name": "Customer 6",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-7",
+        "name": "Order 7",
+        "kind": "Order"
+       },
+       {
+        "id": "main-8",
+        "name": "Product 8",
+        "kind": "Product"
+       },
+       {
+        "id": "main-9",
+        "name": "Customer 9",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-10",
+        "name": "Order 10",
+        "kind": "Order"
+       },
+       {
+        "id": "main-11",
+        "name": "Product 11",
+        "kind": "Product"
+       },
+       {
+        "id": "main-12",
+        "name": "Customer 12",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-13",
+        "name": "Order 13",
+        "kind": "Order"
+       },
+       {
+        "id": "main-14",
+        "name": "Product 14",
+        "kind": "Product"
+       },
+       {
+        "id": "main-15",
+        "name": "Customer 15",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-16",
+        "name": "Order 16",
+        "kind": "Order"
+       },
+       {
+        "id": "main-17",
+        "name": "Product 17",
+        "kind": "Product"
+       },
+       {
+        "id": "main-18",
+        "name": "Customer 18",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-19",
+        "name": "Order 19",
+        "kind": "Order"
+       },
+       {
+        "id": "main-20",
+        "name": "Product 20",
+        "kind": "Product"
+       },
+       {
+        "id": "main-21",
+        "name": "Customer 21",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-22",
+        "name": "Order 22",
+        "kind": "Order"
+       },
+       {
+        "id": "main-23",
+        "name": "Product 23",
+        "kind": "Product"
+       },
+       {
+        "id": "main-24",
+        "name": "Customer 24",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-25",
+        "name": "Order 25",
+        "kind": "Order"
+       },
+       {
+        "id": "main-26",
+        "name": "Product 26",
+        "kind": "Product"
+       },
+       {
+        "id": "main-27",
+        "name": "Customer 27",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-28",
+        "name": "Order 28",
+        "kind": "Order"
+       },
+       {
+        "id": "main-29",
+        "name": "Product 29",
+        "kind": "Product"
+       },
+       {
+        "id": "main-30",
+        "name": "Customer 30",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-31",
+        "name": "Order 31",
+        "kind": "Order"
+       },
+       {
+        "id": "main-32",
+        "name": "Product 32",
+        "kind": "Product"
+       },
+       {
+        "id": "main-33",
+        "name": "Customer 33",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-34",
+        "name": "Order 34",
+        "kind": "Order"
+       },
+       {
+        "id": "main-35",
+        "name": "Product 35",
+        "kind": "Product"
+       },
+       {
+        "id": "main-36",
+        "name": "Customer 36",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-37",
+        "name": "Order 37",
+        "kind": "Order"
+       },
+       {
+        "id": "main-38",
+        "name": "Product 38",
+        "kind": "Product"
+       },
+       {
+        "id": "main-39",
+        "name": "Customer 39",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-40",
+        "name": "Order 40",
+        "kind": "Order"
+       },
+       {
+        "id": "main-41",
+        "name": "Product 41",
+        "kind": "Product"
+       },
+       {
+        "id": "main-42",
+        "name": "Customer 42",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-43",
+        "name": "Order 43",
+        "kind": "Order"
+       },
+       {
+        "id": "main-44",
+        "name": "Product 44",
+        "kind": "Product"
+       },
+       {
+        "id": "main-45",
+        "name": "Customer 45",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-46",
+        "name": "Order 46",
+        "kind": "Order"
+       },
+       {
+        "id": "main-47",
+        "name": "Product 47",
+        "kind": "Product"
+       },
+       {
+        "id": "main-48",
+        "name": "Customer 48",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-49",
+        "name": "Order 49",
+        "kind": "Order"
+       },
+       {
+        "id": "main-50",
+        "name": "Product 50",
+        "kind": "Product"
+       },
+       {
+        "id": "main-51",
+        "name": "Customer 51",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-52",
+        "name": "Order 52",
+        "kind": "Order"
+       },
+       {
+        "id": "main-53",
+        "name": "Product 53",
+        "kind": "Product"
+       },
+       {
+        "id": "main-54",
+        "name": "Customer 54",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-55",
+        "name": "Order 55",
+        "kind": "Order"
+       },
+       {
+        "id": "main-56",
+        "name": "Product 56",
+        "kind": "Product"
+       },
+       {
+        "id": "main-57",
+        "name": "Customer 57",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-58",
+        "name": "Order 58",
+        "kind": "Order"
+       },
+       {
+        "id": "main-59",
+        "name": "Product 59",
+        "kind": "Product"
+       },
+       {
+        "id": "main-60",
+        "name": "Customer 60",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-61",
+        "name": "Order 61",
+        "kind": "Order"
+       },
+       {
+        "id": "main-62",
+        "name": "Product 62",
+        "kind": "Product"
+       },
+       {
+        "id": "main-63",
+        "name": "Customer 63",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-64",
+        "name": "Order 64",
+        "kind": "Order"
+       },
+       {
+        "id": "main-65",
+        "name": "Product 65",
+        "kind": "Product"
+       },
+       {
+        "id": "main-66",
+        "name": "Customer 66",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-67",
+        "name": "Order 67",
+        "kind": "Order"
+       },
+       {
+        "id": "main-68",
+        "name": "Product 68",
+        "kind": "Product"
+       },
+       {
+        "id": "main-69",
+        "name": "Customer 69",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-70",
+        "name": "Order 70",
+        "kind": "Order"
+       },
+       {
+        "id": "main-71",
+        "name": "Product 71",
+        "kind": "Product"
+       },
+       {
+        "id": "main-72",
+        "name": "Customer 72",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-73",
+        "name": "Order 73",
+        "kind": "Order"
+       },
+       {
+        "id": "main-74",
+        "name": "Product 74",
+        "kind": "Product"
+       },
+       {
+        "id": "main-75",
+        "name": "Customer 75",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-76",
+        "name": "Order 76",
+        "kind": "Order"
+       },
+       {
+        "id": "main-77",
+        "name": "Product 77",
+        "kind": "Product"
+       },
+       {
+        "id": "main-78",
+        "name": "Customer 78",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-79",
+        "name": "Order 79",
+        "kind": "Order"
+       },
+       {
+        "id": "main-80",
+        "name": "Product 80",
+        "kind": "Product"
+       },
+       {
+        "id": "main-81",
+        "name": "Customer 81",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-82",
+        "name": "Order 82",
+        "kind": "Order"
+       },
+       {
+        "id": "main-83",
+        "name": "Product 83",
+        "kind": "Product"
+       },
+       {
+        "id": "main-84",
+        "name": "Customer 84",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-85",
+        "name": "Order 85",
+        "kind": "Order"
+       },
+       {
+        "id": "main-86",
+        "name": "Product 86",
+        "kind": "Product"
+       },
+       {
+        "id": "main-87",
+        "name": "Customer 87",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-88",
+        "name": "Order 88",
+        "kind": "Order"
+       },
+       {
+        "id": "main-89",
+        "name": "Product 89",
+        "kind": "Product"
+       },
+       {
+        "id": "main-90",
+        "name": "Customer 90",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-91",
+        "name": "Order 91",
+        "kind": "Order"
+       },
+       {
+        "id": "main-92",
+        "name": "Product 92",
+        "kind": "Product"
+       },
+       {
+        "id": "main-93",
+        "name": "Customer 93",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-94",
+        "name": "Order 94",
+        "kind": "Order"
+       },
+       {
+        "id": "main-95",
+        "name": "Product 95",
+        "kind": "Product"
+       },
+       {
+        "id": "main-96",
+        "name": "Customer 96",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-97",
+        "name": "Order 97",
+        "kind": "Order"
+       },
+       {
+        "id": "main-98",
+        "name": "Product 98",
+        "kind": "Product"
+       },
+       {
+        "id": "main-99",
+        "name": "Customer 99",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-100",
+        "name": "Order 100",
+        "kind": "Order"
+       },
+       {
+        "id": "main-101",
+        "name": "Product 101",
+        "kind": "Product"
+       },
+       {
+        "id": "main-102",
+        "name": "Customer 102",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-103",
+        "name": "Order 103",
+        "kind": "Order"
+       },
+       {
+        "id": "main-104",
+        "name": "Product 104",
+        "kind": "Product"
+       },
+       {
+        "id": "main-105",
+        "name": "Customer 105",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-106",
+        "name": "Order 106",
+        "kind": "Order"
+       },
+       {
+        "id": "main-107",
+        "name": "Product 107",
+        "kind": "Product"
+       },
+       {
+        "id": "main-108",
+        "name": "Customer 108",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-109",
+        "name": "Order 109",
+        "kind": "Order"
+       },
+       {
+        "id": "main-110",
+        "name": "Product 110",
+        "kind": "Product"
+       },
+       {
+        "id": "main-111",
+        "name": "Customer 111",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-112",
+        "name": "Order 112",
+        "kind": "Order"
+       },
+       {
+        "id": "main-113",
+        "name": "Product 113",
+        "kind": "Product"
+       },
+       {
+        "id": "main-114",
+        "name": "Customer 114",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-115",
+        "name": "Order 115",
+        "kind": "Order"
+       },
+       {
+        "id": "main-116",
+        "name": "Product 116",
+        "kind": "Product"
+       },
+       {
+        "id": "main-117",
+        "name": "Customer 117",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-118",
+        "name": "Order 118",
+        "kind": "Order"
+       },
+       {
+        "id": "main-119",
+        "name": "Product 119",
+        "kind": "Product"
+       },
+       {
+        "id": "main-120",
+        "name": "Customer 120",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-121",
+        "name": "Order 121",
+        "kind": "Order"
+       },
+       {
+        "id": "main-122",
+        "name": "Product 122",
+        "kind": "Product"
+       },
+       {
+        "id": "main-123",
+        "name": "Customer 123",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-124",
+        "name": "Order 124",
+        "kind": "Order"
+       },
+       {
+        "id": "main-125",
+        "name": "Product 125",
+        "kind": "Product"
+       },
+       {
+        "id": "main-126",
+        "name": "Customer 126",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-127",
+        "name": "Order 127",
+        "kind": "Order"
+       },
+       {
+        "id": "main-128",
+        "name": "Product 128",
+        "kind": "Product"
+       },
+       {
+        "id": "main-129",
+        "name": "Customer 129",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-130",
+        "name": "Order 130",
+        "kind": "Order"
+       },
+       {
+        "id": "main-131",
+        "name": "Product 131",
+        "kind": "Product"
+       },
+       {
+        "id": "main-132",
+        "name": "Customer 132",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-133",
+        "name": "Order 133",
+        "kind": "Order"
+       },
+       {
+        "id": "main-134",
+        "name": "Product 134",
+        "kind": "Product"
+       },
+       {
+        "id": "main-135",
+        "name": "Customer 135",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-136",
+        "name": "Order 136",
+        "kind": "Order"
+       },
+       {
+        "id": "main-137",
+        "name": "Product 137",
+        "kind": "Product"
+       },
+       {
+        "id": "main-138",
+        "name": "Customer 138",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-139",
+        "name": "Order 139",
+        "kind": "Order"
+       },
+       {
+        "id": "main-140",
+        "name": "Product 140",
+        "kind": "Product"
+       },
+       {
+        "id": "main-141",
+        "name": "Customer 141",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-142",
+        "name": "Order 142",
+        "kind": "Order"
+       },
+       {
+        "id": "main-143",
+        "name": "Product 143",
+        "kind": "Product"
+       },
+       {
+        "id": "main-144",
+        "name": "Customer 144",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-145",
+        "name": "Order 145",
+        "kind": "Order"
+       },
+       {
+        "id": "main-146",
+        "name": "Product 146",
+        "kind": "Product"
+       },
+       {
+        "id": "main-147",
+        "name": "Customer 147",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-148",
+        "name": "Order 148",
+        "kind": "Order"
+       },
+       {
+        "id": "main-149",
+        "name": "Product 149",
+        "kind": "Product"
+       },
+       {
+        "id": "main-150",
+        "name": "Customer 150",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-151",
+        "name": "Order 151",
+        "kind": "Order"
+       },
+       {
+        "id": "main-152",
+        "name": "Product 152",
+        "kind": "Product"
+       },
+       {
+        "id": "main-153",
+        "name": "Customer 153",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-154",
+        "name": "Order 154",
+        "kind": "Order"
+       },
+       {
+        "id": "main-155",
+        "name": "Product 155",
+        "kind": "Product"
+       },
+       {
+        "id": "main-156",
+        "name": "Customer 156",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-157",
+        "name": "Order 157",
+        "kind": "Order"
+       },
+       {
+        "id": "main-158",
+        "name": "Product 158",
+        "kind": "Product"
+       },
+       {
+        "id": "main-159",
+        "name": "Customer 159",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-160",
+        "name": "Order 160",
+        "kind": "Order"
+       },
+       {
+        "id": "main-161",
+        "name": "Product 161",
+        "kind": "Product"
+       },
+       {
+        "id": "main-162",
+        "name": "Customer 162",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-163",
+        "name": "Order 163",
+        "kind": "Order"
+       },
+       {
+        "id": "main-164",
+        "name": "Product 164",
+        "kind": "Product"
+       },
+       {
+        "id": "main-165",
+        "name": "Customer 165",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-166",
+        "name": "Order 166",
+        "kind": "Order"
+       },
+       {
+        "id": "main-167",
+        "name": "Product 167",
+        "kind": "Product"
+       },
+       {
+        "id": "main-168",
+        "name": "Customer 168",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-169",
+        "name": "Order 169",
+        "kind": "Order"
+       },
+       {
+        "id": "main-170",
+        "name": "Product 170",
+        "kind": "Product"
+       },
+       {
+        "id": "main-171",
+        "name": "Customer 171",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-172",
+        "name": "Order 172",
+        "kind": "Order"
+       },
+       {
+        "id": "main-173",
+        "name": "Product 173",
+        "kind": "Product"
+       },
+       {
+        "id": "main-174",
+        "name": "Customer 174",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-175",
+        "name": "Order 175",
+        "kind": "Order"
+       },
+       {
+        "id": "main-176",
+        "name": "Product 176",
+        "kind": "Product"
+       },
+       {
+        "id": "main-177",
+        "name": "Customer 177",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-178",
+        "name": "Order 178",
+        "kind": "Order"
+       },
+       {
+        "id": "main-179",
+        "name": "Product 179",
+        "kind": "Product"
+       },
+       {
+        "id": "main-180",
+        "name": "Customer 180",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-181",
+        "name": "Order 181",
+        "kind": "Order"
+       },
+       {
+        "id": "main-182",
+        "name": "Product 182",
+        "kind": "Product"
+       },
+       {
+        "id": "main-183",
+        "name": "Customer 183",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-184",
+        "name": "Order 184",
+        "kind": "Order"
+       },
+       {
+        "id": "main-185",
+        "name": "Product 185",
+        "kind": "Product"
+       },
+       {
+        "id": "main-186",
+        "name": "Customer 186",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-187",
+        "name": "Order 187",
+        "kind": "Order"
+       },
+       {
+        "id": "main-188",
+        "name": "Product 188",
+        "kind": "Product"
+       },
+       {
+        "id": "main-189",
+        "name": "Customer 189",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-190",
+        "name": "Order 190",
+        "kind": "Order"
+       },
+       {
+        "id": "main-191",
+        "name": "Product 191",
+        "kind": "Product"
+       },
+       {
+        "id": "main-192",
+        "name": "Customer 192",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-193",
+        "name": "Order 193",
+        "kind": "Order"
+       },
+       {
+        "id": "main-194",
+        "name": "Product 194",
+        "kind": "Product"
+       },
+       {
+        "id": "main-195",
+        "name": "Customer 195",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-196",
+        "name": "Order 196",
+        "kind": "Order"
+       },
+       {
+        "id": "main-197",
+        "name": "Product 197",
+        "kind": "Product"
+       },
+       {
+        "id": "main-198",
+        "name": "Customer 198",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-199",
+        "name": "Order 199",
+        "kind": "Order"
+       },
+       {
+        "id": "main-200",
+        "name": "Product 200",
+        "kind": "Product"
+       },
+       {
+        "id": "main-201",
+        "name": "Customer 201",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-202",
+        "name": "Order 202",
+        "kind": "Order"
+       },
+       {
+        "id": "main-203",
+        "name": "Product 203",
+        "kind": "Product"
+       },
+       {
+        "id": "main-204",
+        "name": "Customer 204",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-205",
+        "name": "Order 205",
+        "kind": "Order"
+       },
+       {
+        "id": "main-206",
+        "name": "Product 206",
+        "kind": "Product"
+       },
+       {
+        "id": "main-207",
+        "name": "Customer 207",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-208",
+        "name": "Order 208",
+        "kind": "Order"
+       },
+       {
+        "id": "main-209",
+        "name": "Product 209",
+        "kind": "Product"
+       },
+       {
+        "id": "main-210",
+        "name": "Customer 210",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-211",
+        "name": "Order 211",
+        "kind": "Order"
+       },
+       {
+        "id": "main-212",
+        "name": "Product 212",
+        "kind": "Product"
+       },
+       {
+        "id": "main-213",
+        "name": "Customer 213",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-214",
+        "name": "Order 214",
+        "kind": "Order"
+       },
+       {
+        "id": "main-215",
+        "name": "Product 215",
+        "kind": "Product"
+       },
+       {
+        "id": "main-216",
+        "name": "Customer 216",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-217",
+        "name": "Order 217",
+        "kind": "Order"
+       },
+       {
+        "id": "main-218",
+        "name": "Product 218",
+        "kind": "Product"
+       },
+       {
+        "id": "main-219",
+        "name": "Customer 219",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-220",
+        "name": "Order 220",
+        "kind": "Order"
+       },
+       {
+        "id": "main-221",
+        "name": "Product 221",
+        "kind": "Product"
+       },
+       {
+        "id": "main-222",
+        "name": "Customer 222",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-223",
+        "name": "Order 223",
+        "kind": "Order"
+       },
+       {
+        "id": "main-224",
+        "name": "Product 224",
+        "kind": "Product"
+       },
+       {
+        "id": "main-225",
+        "name": "Customer 225",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-226",
+        "name": "Order 226",
+        "kind": "Order"
+       },
+       {
+        "id": "main-227",
+        "name": "Product 227",
+        "kind": "Product"
+       },
+       {
+        "id": "main-228",
+        "name": "Customer 228",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-229",
+        "name": "Order 229",
+        "kind": "Order"
+       },
+       {
+        "id": "main-230",
+        "name": "Product 230",
+        "kind": "Product"
+       },
+       {
+        "id": "main-231",
+        "name": "Customer 231",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-232",
+        "name": "Order 232",
+        "kind": "Order"
+       },
+       {
+        "id": "main-233",
+        "name": "Product 233",
+        "kind": "Product"
+       },
+       {
+        "id": "main-234",
+        "name": "Customer 234",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-235",
+        "name": "Order 235",
+        "kind": "Order"
+       },
+       {
+        "id": "main-236",
+        "name": "Product 236",
+        "kind": "Product"
+       },
+       {
+        "id": "main-237",
+        "name": "Customer 237",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-238",
+        "name": "Order 238",
+        "kind": "Order"
+       },
+       {
+        "id": "main-239",
+        "name": "Product 239",
+        "kind": "Product"
+       },
+       {
+        "id": "main-240",
+        "name": "Customer 240",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-241",
+        "name": "Order 241",
+        "kind": "Order"
+       },
+       {
+        "id": "main-242",
+        "name": "Product 242",
+        "kind": "Product"
+       },
+       {
+        "id": "main-243",
+        "name": "Customer 243",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-244",
+        "name": "Order 244",
+        "kind": "Order"
+       },
+       {
+        "id": "main-245",
+        "name": "Product 245",
+        "kind": "Product"
+       },
+       {
+        "id": "main-246",
+        "name": "Customer 246",
+        "kind": "Customer"
+       },
+       {
+        "id": "main-247",
+        "name": "Order 247",
+        "kind": "Order"
+       },
+       {
+        "id": "main-248",
+        "name": "Product 248",
+        "kind": "Product"
+       },
+       {
+        "id": "main-249",
+        "name": "Customer 249",
+        "kind": "Customer"
+       }
+      ],
+      "links": [
+       {
+        "from": "main-0",
+        "to": "main-1"
+       },
+       {
+        "from": "main-1",
+        "to": "main-2"
+       },
+       {
+        "from": "main-2",
+        "to": "main-3"
+       },
+       {
+        "from": "main-3",
+        "to": "main-4"
+       },
+       {
+        "from": "main-4",
+        "to": "main-5"
+       },
+       {
+        "from": "main-5",
+        "to": "main-6"
+       },
+       {
+        "from": "main-6",
+        "to": "main-7"
+       },
+       {
+        "from": "main-7",
+        "to": "main-8"
+       },
+       {
+        "from": "main-8",
+        "to": "main-9"
+       },
+       {
+        "from": "main-9",
+        "to": "main-10"
+       },
+       {
+        "from": "main-10",
+        "to": "main-11"
+       },
+       {
+        "from": "main-11",
+        "to": "main-12"
+       },
+       {
+        "from": "main-12",
+        "to": "main-13"
+       },
+       {
+        "from": "main-13",
+        "to": "main-14"
+       },
+       {
+        "from": "main-14",
+        "to": "main-15"
+       },
+       {
+        "from": "main-15",
+        "to": "main-16"
+       },
+       {
+        "from": "main-16",
+        "to": "main-17"
+       },
+       {
+        "from": "main-17",
+        "to": "main-18"
+       },
+       {
+        "from": "main-18",
+        "to": "main-19"
+       },
+       {
+        "from": "main-19",
+        "to": "main-20"
+       },
+       {
+        "from": "main-20",
+        "to": "main-21"
+       },
+       {
+        "from": "main-21",
+        "to": "main-22"
+       },
+       {
+        "from": "main-22",
+        "to": "main-23"
+       },
+       {
+        "from": "main-23",
+        "to": "main-24"
+       },
+       {
+        "from": "main-24",
+        "to": "main-25"
+       },
+       {
+        "from": "main-25",
+        "to": "main-26"
+       },
+       {
+        "from": "main-26",
+        "to": "main-27"
+       },
+       {
+        "from": "main-27",
+        "to": "main-28"
+       },
+       {
+        "from": "main-28",
+        "to": "main-29"
+       },
+       {
+        "from": "main-29",
+        "to": "main-30"
+       },
+       {
+        "from": "main-30",
+        "to": "main-31"
+       },
+       {
+        "from": "main-31",
+        "to": "main-32"
+       },
+       {
+        "from": "main-32",
+        "to": "main-33"
+       },
+       {
+        "from": "main-33",
+        "to": "main-34"
+       },
+       {
+        "from": "main-34",
+        "to": "main-35"
+       },
+       {
+        "from": "main-35",
+        "to": "main-36"
+       },
+       {
+        "from": "main-36",
+        "to": "main-37"
+       },
+       {
+        "from": "main-37",
+        "to": "main-38"
+       },
+       {
+        "from": "main-38",
+        "to": "main-39"
+       },
+       {
+        "from": "main-39",
+        "to": "main-40"
+       },
+       {
+        "from": "main-40",
+        "to": "main-41"
+       },
+       {
+        "from": "main-41",
+        "to": "main-42"
+       },
+       {
+        "from": "main-42",
+        "to": "main-43"
+       },
+       {
+        "from": "main-43",
+        "to": "main-44"
+       },
+       {
+        "from": "main-44",
+        "to": "main-45"
+       },
+       {
+        "from": "main-45",
+        "to": "main-46"
+       },
+       {
+        "from": "main-46",
+        "to": "main-47"
+       },
+       {
+        "from": "main-47",
+        "to": "main-48"
+       },
+       {
+        "from": "main-48",
+        "to": "main-49"
+       },
+       {
+        "from": "main-49",
+        "to": "main-50"
+       },
+       {
+        "from": "main-50",
+        "to": "main-51"
+       },
+       {
+        "from": "main-51",
+        "to": "main-52"
+       },
+       {
+        "from": "main-52",
+        "to": "main-53"
+       },
+       {
+        "from": "main-53",
+        "to": "main-54"
+       },
+       {
+        "from": "main-54",
+        "to": "main-55"
+       },
+       {
+        "from": "main-55",
+        "to": "main-56"
+       },
+       {
+        "from": "main-56",
+        "to": "main-57"
+       },
+       {
+        "from": "main-57",
+        "to": "main-58"
+       },
+       {
+        "from": "main-58",
+        "to": "main-59"
+       },
+       {
+        "from": "main-59",
+        "to": "main-60"
+       },
+       {
+        "from": "main-60",
+        "to": "main-61"
+       },
+       {
+        "from": "main-61",
+        "to": "main-62"
+       },
+       {
+        "from": "main-62",
+        "to": "main-63"
+       },
+       {
+        "from": "main-63",
+        "to": "main-64"
+       },
+       {
+        "from": "main-64",
+        "to": "main-65"
+       },
+       {
+        "from": "main-65",
+        "to": "main-66"
+       },
+       {
+        "from": "main-66",
+        "to": "main-67"
+       },
+       {
+        "from": "main-67",
+        "to": "main-68"
+       },
+       {
+        "from": "main-68",
+        "to": "main-69"
+       },
+       {
+        "from": "main-69",
+        "to": "main-70"
+       },
+       {
+        "from": "main-70",
+        "to": "main-71"
+       },
+       {
+        "from": "main-71",
+        "to": "main-72"
+       },
+       {
+        "from": "main-72",
+        "to": "main-73"
+       },
+       {
+        "from": "main-73",
+        "to": "main-74"
+       },
+       {
+        "from": "main-74",
+        "to": "main-75"
+       },
+       {
+        "from": "main-75",
+        "to": "main-76"
+       },
+       {
+        "from": "main-76",
+        "to": "main-77"
+       },
+       {
+        "from": "main-77",
+        "to": "main-78"
+       },
+       {
+        "from": "main-78",
+        "to": "main-79"
+       },
+       {
+        "from": "main-79",
+        "to": "main-80"
+       },
+       {
+        "from": "main-80",
+        "to": "main-81"
+       },
+       {
+        "from": "main-81",
+        "to": "main-82"
+       },
+       {
+        "from": "main-82",
+        "to": "main-83"
+       },
+       {
+        "from": "main-83",
+        "to": "main-84"
+       },
+       {
+        "from": "main-84",
+        "to": "main-85"
+       },
+       {
+        "from": "main-85",
+        "to": "main-86"
+       },
+       {
+        "from": "main-86",
+        "to": "main-87"
+       },
+       {
+        "from": "main-87",
+        "to": "main-88"
+       },
+       {
+        "from": "main-88",
+        "to": "main-89"
+       },
+       {
+        "from": "main-89",
+        "to": "main-90"
+       },
+       {
+        "from": "main-90",
+        "to": "main-91"
+       },
+       {
+        "from": "main-91",
+        "to": "main-92"
+       },
+       {
+        "from": "main-92",
+        "to": "main-93"
+       },
+       {
+        "from": "main-93",
+        "to": "main-94"
+       },
+       {
+        "from": "main-94",
+        "to": "main-95"
+       },
+       {
+        "from": "main-95",
+        "to": "main-96"
+       },
+       {
+        "from": "main-96",
+        "to": "main-97"
+       },
+       {
+        "from": "main-97",
+        "to": "main-98"
+       },
+       {
+        "from": "main-98",
+        "to": "main-99"
+       },
+       {
+        "from": "main-99",
+        "to": "main-100"
+       },
+       {
+        "from": "main-100",
+        "to": "main-101"
+       },
+       {
+        "from": "main-101",
+        "to": "main-102"
+       },
+       {
+        "from": "main-102",
+        "to": "main-103"
+       },
+       {
+        "from": "main-103",
+        "to": "main-104"
+       },
+       {
+        "from": "main-104",
+        "to": "main-105"
+       },
+       {
+        "from": "main-105",
+        "to": "main-106"
+       },
+       {
+        "from": "main-106",
+        "to": "main-107"
+       },
+       {
+        "from": "main-107",
+        "to": "main-108"
+       },
+       {
+        "from": "main-108",
+        "to": "main-109"
+       },
+       {
+        "from": "main-109",
+        "to": "main-110"
+       },
+       {
+        "from": "main-110",
+        "to": "main-111"
+       },
+       {
+        "from": "main-111",
+        "to": "main-112"
+       },
+       {
+        "from": "main-112",
+        "to": "main-113"
+       },
+       {
+        "from": "main-113",
+        "to": "main-114"
+       },
+       {
+        "from": "main-114",
+        "to": "main-115"
+       },
+       {
+        "from": "main-115",
+        "to": "main-116"
+       },
+       {
+        "from": "main-116",
+        "to": "main-117"
+       },
+       {
+        "from": "main-117",
+        "to": "main-118"
+       },
+       {
+        "from": "main-118",
+        "to": "main-119"
+       },
+       {
+        "from": "main-119",
+        "to": "main-120"
+       },
+       {
+        "from": "main-120",
+        "to": "main-121"
+       },
+       {
+        "from": "main-121",
+        "to": "main-122"
+       },
+       {
+        "from": "main-122",
+        "to": "main-123"
+       },
+       {
+        "from": "main-123",
+        "to": "main-124"
+       },
+       {
+        "from": "main-124",
+        "to": "main-125"
+       },
+       {
+        "from": "main-125",
+        "to": "main-126"
+       },
+       {
+        "from": "main-126",
+        "to": "main-127"
+       },
+       {
+        "from": "main-127",
+        "to": "main-128"
+       },
+       {
+        "from": "main-128",
+        "to": "main-129"
+       },
+       {
+        "from": "main-129",
+        "to": "main-130"
+       },
+       {
+        "from": "main-130",
+        "to": "main-131"
+       },
+       {
+        "from": "main-131",
+        "to": "main-132"
+       },
+       {
+        "from": "main-132",
+        "to": "main-133"
+       },
+       {
+        "from": "main-133",
+        "to": "main-134"
+       },
+       {
+        "from": "main-134",
+        "to": "main-135"
+       },
+       {
+        "from": "main-135",
+        "to": "main-136"
+       },
+       {
+        "from": "main-136",
+        "to": "main-137"
+       },
+       {
+        "from": "main-137",
+        "to": "main-138"
+       },
+       {
+        "from": "main-138",
+        "to": "main-139"
+       },
+       {
+        "from": "main-139",
+        "to": "main-140"
+       },
+       {
+        "from": "main-140",
+        "to": "main-141"
+       },
+       {
+        "from": "main-141",
+        "to": "main-142"
+       },
+       {
+        "from": "main-142",
+        "to": "main-143"
+       },
+       {
+        "from": "main-143",
+        "to": "main-144"
+       },
+       {
+        "from": "main-144",
+        "to": "main-145"
+       },
+       {
+        "from": "main-145",
+        "to": "main-146"
+       },
+       {
+        "from": "main-146",
+        "to": "main-147"
+       },
+       {
+        "from": "main-147",
+        "to": "main-148"
+       },
+       {
+        "from": "main-148",
+        "to": "main-149"
+       },
+       {
+        "from": "main-149",
+        "to": "main-150"
+       },
+       {
+        "from": "main-150",
+        "to": "main-151"
+       },
+       {
+        "from": "main-151",
+        "to": "main-152"
+       },
+       {
+        "from": "main-152",
+        "to": "main-153"
+       },
+       {
+        "from": "main-153",
+        "to": "main-154"
+       },
+       {
+        "from": "main-154",
+        "to": "main-155"
+       },
+       {
+        "from": "main-155",
+        "to": "main-156"
+       },
+       {
+        "from": "main-156",
+        "to": "main-157"
+       },
+       {
+        "from": "main-157",
+        "to": "main-158"
+       },
+       {
+        "from": "main-158",
+        "to": "main-159"
+       },
+       {
+        "from": "main-159",
+        "to": "main-160"
+       },
+       {
+        "from": "main-160",
+        "to": "main-161"
+       },
+       {
+        "from": "main-161",
+        "to": "main-162"
+       },
+       {
+        "from": "main-162",
+        "to": "main-163"
+       },
+       {
+        "from": "main-163",
+        "to": "main-164"
+       },
+       {
+        "from": "main-164",
+        "to": "main-165"
+       },
+       {
+        "from": "main-165",
+        "to": "main-166"
+       },
+       {
+        "from": "main-166",
+        "to": "main-167"
+       },
+       {
+        "from": "main-167",
+        "to": "main-168"
+       },
+       {
+        "from": "main-168",
+        "to": "main-169"
+       },
+       {
+        "from": "main-169",
+        "to": "main-170"
+       },
+       {
+        "from": "main-170",
+        "to": "main-171"
+       },
+       {
+        "from": "main-171",
+        "to": "main-172"
+       },
+       {
+        "from": "main-172",
+        "to": "main-173"
+       },
+       {
+        "from": "main-173",
+        "to": "main-174"
+       },
+       {
+        "from": "main-174",
+        "to": "main-175"
+       },
+       {
+        "from": "main-175",
+        "to": "main-176"
+       },
+       {
+        "from": "main-176",
+        "to": "main-177"
+       },
+       {
+        "from": "main-177",
+        "to": "main-178"
+       },
+       {
+        "from": "main-178",
+        "to": "main-179"
+       },
+       {
+        "from": "main-179",
+        "to": "main-180"
+       },
+       {
+        "from": "main-180",
+        "to": "main-181"
+       },
+       {
+        "from": "main-181",
+        "to": "main-182"
+       },
+       {
+        "from": "main-182",
+        "to": "main-183"
+       },
+       {
+        "from": "main-183",
+        "to": "main-184"
+       },
+       {
+        "from": "main-184",
+        "to": "main-185"
+       },
+       {
+        "from": "main-185",
+        "to": "main-186"
+       },
+       {
+        "from": "main-186",
+        "to": "main-187"
+       },
+       {
+        "from": "main-187",
+        "to": "main-188"
+       },
+       {
+        "from": "main-188",
+        "to": "main-189"
+       },
+       {
+        "from": "main-189",
+        "to": "main-190"
+       },
+       {
+        "from": "main-190",
+        "to": "main-191"
+       },
+       {
+        "from": "main-191",
+        "to": "main-192"
+       },
+       {
+        "from": "main-192",
+        "to": "main-193"
+       },
+       {
+        "from": "main-193",
+        "to": "main-194"
+       },
+       {
+        "from": "main-194",
+        "to": "main-195"
+       },
+       {
+        "from": "main-195",
+        "to": "main-196"
+       },
+       {
+        "from": "main-196",
+        "to": "main-197"
+       },
+       {
+        "from": "main-197",
+        "to": "main-198"
+       },
+       {
+        "from": "main-198",
+        "to": "main-199"
+       },
+       {
+        "from": "main-199",
+        "to": "main-200"
+       },
+       {
+        "from": "main-200",
+        "to": "main-201"
+       },
+       {
+        "from": "main-201",
+        "to": "main-202"
+       },
+       {
+        "from": "main-202",
+        "to": "main-203"
+       },
+       {
+        "from": "main-203",
+        "to": "main-204"
+       },
+       {
+        "from": "main-204",
+        "to": "main-205"
+       },
+       {
+        "from": "main-205",
+        "to": "main-206"
+       },
+       {
+        "from": "main-206",
+        "to": "main-207"
+       },
+       {
+        "from": "main-207",
+        "to": "main-208"
+       },
+       {
+        "from": "main-208",
+        "to": "main-209"
+       },
+       {
+        "from": "main-209",
+        "to": "main-210"
+       },
+       {
+        "from": "main-210",
+        "to": "main-211"
+       },
+       {
+        "from": "main-211",
+        "to": "main-212"
+       },
+       {
+        "from": "main-212",
+        "to": "main-213"
+       },
+       {
+        "from": "main-213",
+        "to": "main-214"
+       },
+       {
+        "from": "main-214",
+        "to": "main-215"
+       },
+       {
+        "from": "main-215",
+        "to": "main-216"
+       },
+       {
+        "from": "main-216",
+        "to": "main-217"
+       },
+       {
+        "from": "main-217",
+        "to": "main-218"
+       },
+       {
+        "from": "main-218",
+        "to": "main-219"
+       },
+       {
+        "from": "main-219",
+        "to": "main-220"
+       },
+       {
+        "from": "main-220",
+        "to": "main-221"
+       },
+       {
+        "from": "main-221",
+        "to": "main-222"
+       },
+       {
+        "from": "main-222",
+        "to": "main-223"
+       },
+       {
+        "from": "main-223",
+        "to": "main-224"
+       },
+       {
+        "from": "main-224",
+        "to": "main-225"
+       },
+       {
+        "from": "main-225",
+        "to": "main-226"
+       },
+       {
+        "from": "main-226",
+        "to": "main-227"
+       },
+       {
+        "from": "main-227",
+        "to": "main-228"
+       },
+       {
+        "from": "main-228",
+        "to": "main-229"
+       },
+       {
+        "from": "main-229",
+        "to": "main-230"
+       },
+       {
+        "from": "main-230",
+        "to": "main-231"
+       },
+       {
+        "from": "main-231",
+        "to": "main-232"
+       },
+       {
+        "from": "main-232",
+        "to": "main-233"
+       },
+       {
+        "from": "main-233",
+        "to": "main-234"
+       },
+       {
+        "from": "main-234",
+        "to": "main-235"
+       },
+       {
+        "from": "main-235",
+        "to": "main-236"
+       },
+       {
+        "from": "main-236",
+        "to": "main-237"
+       },
+       {
+        "from": "main-237",
+        "to": "main-238"
+       },
+       {
+        "from": "main-238",
+        "to": "main-239"
+       },
+       {
+        "from": "main-239",
+        "to": "main-240"
+       },
+       {
+        "from": "main-240",
+        "to": "main-241"
+       },
+       {
+        "from": "main-241",
+        "to": "main-242"
+       },
+       {
+        "from": "main-242",
+        "to": "main-243"
+       },
+       {
+        "from": "main-243",
+        "to": "main-244"
+       },
+       {
+        "from": "main-244",
+        "to": "main-245"
+       },
+       {
+        "from": "main-245",
+        "to": "main-246"
+       },
+       {
+        "from": "main-246",
+        "to": "main-247"
+       },
+       {
+        "from": "main-247",
+        "to": "main-248"
+       },
+       {
+        "from": "main-248",
+        "to": "main-249"
+       }
+      ],
+      "hidden": 0,
+      "more": 61
+     }
+    ],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "ready",
+    "teams": 1,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": true,
+    "things": 250,
+    "people": 0
+   }
+  },
+  {
+   "name": "two-brains",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [
+     {
+      "id": "a",
+      "name": "Main shop",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 2
+       },
+       {
+        "name": "Order",
+        "count": 2
+       },
+       {
+        "name": "Product",
+        "count": 2
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [
+       {
+        "id": "a-0",
+        "name": "Customer 0",
+        "kind": "Customer"
+       },
+       {
+        "id": "a-1",
+        "name": "Order 1",
+        "kind": "Order"
+       },
+       {
+        "id": "a-2",
+        "name": "Product 2",
+        "kind": "Product"
+       },
+       {
+        "id": "a-3",
+        "name": "Customer 3",
+        "kind": "Customer"
+       },
+       {
+        "id": "a-4",
+        "name": "Order 4",
+        "kind": "Order"
+       },
+       {
+        "id": "a-5",
+        "name": "Product 5",
+        "kind": "Product"
+       }
+      ],
+      "links": [
+       {
+        "from": "a-0",
+        "to": "a-1"
+       },
+       {
+        "from": "a-1",
+        "to": "a-2"
+       },
+       {
+        "from": "a-2",
+        "to": "a-3"
+       },
+       {
+        "from": "a-3",
+        "to": "a-4"
+       },
+       {
+        "from": "a-4",
+        "to": "a-5"
+       }
+      ],
+      "hidden": 0,
+      "more": 0
+     },
+     {
+      "id": "b",
+      "name": "Second shop",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 1
+       },
+       {
+        "name": "Order",
+        "count": 0
+       },
+       {
+        "name": "Product",
+        "count": 0
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [
+       {
+        "id": "b-0",
+        "name": "Customer 0",
+        "kind": "Customer"
+       }
+      ],
+      "links": [],
+      "hidden": 0,
+      "more": 0
+     }
+    ],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "ready",
+    "teams": 1,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": true,
+    "things": 7,
+    "people": 0
+   }
+  },
+  {
+   "name": "empty-brain",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": []
+     }
+    ],
+    "bots": [],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [
+     {
+      "id": "main",
+      "name": "Company brain",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 0
+       },
+       {
+        "name": "Order",
+        "count": 0
+       },
+       {
+        "name": "Product",
+        "count": 0
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [],
+      "links": [],
+      "hidden": 0,
+      "more": 0
+     }
+    ],
+    "docs": [],
+    "renewals": [],
+    "people": []
+   },
+   "find": {
+    "status": "ready",
+    "teams": 1,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  },
+  {
+   "name": "unknown-fields",
+   "message": {
+    "type": "company",
+    "version": 1,
+    "status": "ready",
+    "teams": [
+     {
+      "id": "t1",
+      "name": "Team 1",
+      "line": "",
+      "goal": "",
+      "lead": "",
+      "cols": [
+       "Next",
+       "Doing",
+       "Needs you",
+       "Done"
+      ],
+      "rules": [],
+      "jobs": [],
+      "somethingNew": true
+     }
+    ],
+    "bots": [],
+    "cards": [],
+    "rooms": [],
+    "needs": [],
+    "seats": [],
+    "brains": [
+     {
+      "id": "main",
+      "name": "Company brain",
+      "kinds": [
+       {
+        "name": "Customer",
+        "count": 0
+       },
+       {
+        "name": "Order",
+        "count": 0
+       },
+       {
+        "name": "Product",
+        "count": 0
+       }
+      ],
+      "kindLinks": [
+       [
+        "Customer",
+        "Order"
+       ],
+       [
+        "Order",
+        "Product"
+       ]
+      ],
+      "things": [],
+      "links": [],
+      "hidden": 0,
+      "more": 0
+     }
+    ],
+    "docs": [],
+    "renewals": [],
+    "people": [],
+    "somethingNew": {
+     "a": 1
+    }
+   },
+   "find": {
+    "status": "ready",
+    "teams": 1,
+    "botsOnFloors": 0,
+    "working": 0,
+    "needYou": 0,
+    "archive": false,
+    "things": 0,
+    "people": 0
+   }
+  }
+ ],
+ "toFloor": {
+  "company-go": [
+   {
+    "type": "company-go",
+    "n": 1,
+    "place": {
+     "kind": "team",
+     "id": "t1"
+    }
+   },
+   {
+    "type": "company-go",
+    "n": 2,
+    "place": {
+     "kind": "bot",
+     "id": "b1",
+     "view": "screen"
+    }
+   },
+   {
+    "type": "company-go",
+    "n": 3,
+    "place": {
+     "kind": "archive"
+    }
+   }
+  ],
+  "company-setup": [
+   {
+    "type": "company-setup",
+    "n": 4,
+    "step": 5,
+    "far": 5,
+    "draft": {
+     "business": "restaurant",
+     "name": "Harbor Cafe",
+     "types": [
+      "dish",
+      "supplier"
+     ],
+     "read": "normal",
+     "teams": [
+      "hiring"
+     ],
+     "size": "a-few",
+     "where": "cloud",
+     "decide": "money"
+    },
+    "options": {
+     "business": [
+      {
+       "id": "restaurant",
+       "name": "Restaurant"
+      },
+      {
+       "id": "shop",
+       "name": "Shop"
+      }
+     ],
+     "types": [
+      {
+       "id": "dish",
+       "name": "Dish"
+      },
+      {
+       "id": "supplier",
+       "name": "Supplier"
+      },
+      {
+       "id": "booking",
+       "name": "Booking"
+      }
+     ],
+     "read": [
+      {
+       "id": "quick",
+       "name": "Quick"
+      },
+      {
+       "id": "normal",
+       "name": "Normal"
+      },
+      {
+       "id": "careful",
+       "name": "Careful"
+      }
+     ],
+     "teams": [
+      {
+       "id": "hiring",
+       "name": "Hiring"
+      },
+      {
+       "id": "purchasing",
+       "name": "Purchasing"
+      }
+     ],
+     "size": [
+      {
+       "id": "just-me",
+       "name": "Just me"
+      },
+      {
+       "id": "a-few",
+       "name": "A few"
+      },
+      {
+       "id": "many",
+       "name": "Many"
+      }
+     ],
+     "where": [
+      {
+       "id": "cloud",
+       "name": "Cloud"
+      },
+      {
+       "id": "computer",
+       "name": "Computer"
+      }
+     ],
+     "decide": [
+      {
+       "id": "everything",
+       "name": "Everything"
+      },
+      {
+       "id": "money",
+       "name": "Money"
+      },
+      {
+       "id": "big-things",
+       "name": "Big things"
+      }
+     ]
+    },
+    "build": null
+   },
+   {
+    "type": "company-setup",
+    "n": 5,
+    "step": 9,
+    "far": 5,
+    "draft": {
+     "business": "restaurant",
+     "name": "Harbor Cafe",
+     "types": [
+      "dish",
+      "supplier"
+     ],
+     "read": "normal",
+     "teams": [
+      "hiring"
+     ],
+     "size": "a-few",
+     "where": "cloud",
+     "decide": "money"
+    },
+    "options": {
+     "business": [
+      {
+       "id": "restaurant",
+       "name": "Restaurant"
+      },
+      {
+       "id": "shop",
+       "name": "Shop"
+      }
+     ],
+     "types": [
+      {
+       "id": "dish",
+       "name": "Dish"
+      },
+      {
+       "id": "supplier",
+       "name": "Supplier"
+      },
+      {
+       "id": "booking",
+       "name": "Booking"
+      }
+     ],
+     "read": [
+      {
+       "id": "quick",
+       "name": "Quick"
+      },
+      {
+       "id": "normal",
+       "name": "Normal"
+      },
+      {
+       "id": "careful",
+       "name": "Careful"
+      }
+     ],
+     "teams": [
+      {
+       "id": "hiring",
+       "name": "Hiring"
+      },
+      {
+       "id": "purchasing",
+       "name": "Purchasing"
+      }
+     ],
+     "size": [
+      {
+       "id": "just-me",
+       "name": "Just me"
+      },
+      {
+       "id": "a-few",
+       "name": "A few"
+      },
+      {
+       "id": "many",
+       "name": "Many"
+      }
+     ],
+     "where": [
+      {
+       "id": "cloud",
+       "name": "Cloud"
+      },
+      {
+       "id": "computer",
+       "name": "Computer"
+      }
+     ],
+     "decide": [
+      {
+       "id": "everything",
+       "name": "Everything"
+      },
+      {
+       "id": "money",
+       "name": "Money"
+      },
+      {
+       "id": "big-things",
+       "name": "Big things"
+      }
+     ]
+    },
+    "build": [
+     {
+      "id": "hiring",
+      "name": "Hiring",
+      "state": "done"
+     },
+     {
+      "id": "brain",
+      "name": "Company brain",
+      "state": "failed",
+      "why": "The file could not be read"
+     }
+    ]
+   },
+   {
+    "type": "company-setup",
+    "n": 6,
+    "step": null
+   }
+  ]
+ },
+ "toApp": {
+  "after": "full",
+  "ok": [
+   {
+    "type": "company-action",
+    "action": "open-bot",
+    "botId": "planner"
+   },
+   {
+    "type": "company-action",
+    "action": "open-thing",
+    "thingId": "main-0"
+   },
+   {
+    "type": "company-action",
+    "action": "open-doc",
+    "docId": "d1"
+   },
+   {
+    "type": "company-action",
+    "action": "open-renewal",
+    "renewalId": "r1"
+   },
+   {
+    "type": "company-action",
+    "action": "open-seat",
+    "seatId": "p2"
+   },
+   {
+    "type": "company-action",
+    "action": "open-page",
+    "page": "renewals"
+   },
+   {
+    "type": "say",
+    "n": 1,
+    "roomId": "chat1",
+    "text": "Friday works"
+   },
+   {
+    "type": "say",
+    "n": 2,
+    "roomId": "ch1",
+    "text": "/delete is only words here"
+   },
+   {
+    "type": "company-at",
+    "n": 1,
+    "ok": false,
+    "missing": "archive"
+   }
+  ],
+  "dropped": [
+   {
+    "type": "company-action",
+    "action": "answer",
+    "needId": "signin",
+    "yes": true
+   },
+   {
+    "type": "company-action",
+    "action": "open-bot",
+    "botId": "nobody"
+   },
+   {
+    "type": "company-action",
+    "action": "open-thing",
+    "thingId": "main-999"
+   },
+   {
+    "type": "company-action",
+    "action": "open-page",
+    "page": "billing"
+   },
+   {
+    "type": "say",
+    "n": 3,
+    "roomId": "nowhere",
+    "text": "Hi"
+   },
+   {
+    "type": "say",
+    "n": 4,
+    "roomId": "chat1",
+    "text": "   "
+   },
+   {
+    "type": "say",
+    "n": 5,
+    "roomId": "chat1",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "type": "setup-set",
+    "key": "limit",
+    "value": "5000"
+   },
+   {
+    "type": "setup-set",
+    "key": "business",
+    "value": "not-in-options"
+   }
+  ]
+ }
+}
