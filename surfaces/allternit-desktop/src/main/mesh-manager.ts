@@ -532,7 +532,12 @@ class MeshManager {
       proc.once('close', resolve); // A failed spawn may never emit exit.
     });
     // SIGKILL: "off" must cut open screens now, and mesh-node ignores SIGTERM until it has joined.
-    const kill = () => { proc.kill('SIGKILL'); };
+    // Aborting a join also rejects waitReady. Send the signal only once.
+    let killSent = false;
+    const kill = () => {
+      if (killSent || proc.exitCode != null || proc.signalCode != null) return;
+      killSent = proc.kill('SIGKILL');
+    };
     signal.addEventListener('abort', kill, { once: true });
     try {
       const { ip } = await this.waitReady(proc, 'MESH_READY');
