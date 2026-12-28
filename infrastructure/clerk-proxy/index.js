@@ -8,7 +8,7 @@
  * Route: *.allternit.com/__clerk/* -> https://clerk.allternit.com/*
  */
 
-import { FAPI_ORIGIN, PROXY_PATH_PREFIX, rewriteLocation } from './location.js';
+import { FAPI_ORIGIN, proxyTargetPath, rewriteLocation } from './location.js';
 
 const SHARED_COOKIE_DOMAIN = '.allternit.com';
 
@@ -52,12 +52,12 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // Only proxy paths under /__clerk
-    if (!url.pathname.startsWith(PROXY_PATH_PREFIX)) {
+    // Only proxy paths under /__clerk and its sign-in discovery documents
+    const targetPath = proxyTargetPath(url.pathname);
+    if (!targetPath) {
       return new Response('Not found', { status: 404 });
     }
 
-    const targetPath = url.pathname.slice(PROXY_PATH_PREFIX.length) || '/';
     const targetUrl = `${FAPI_ORIGIN}${targetPath}${url.search}`;
 
     const proxyHeaders = new Headers(request.headers);

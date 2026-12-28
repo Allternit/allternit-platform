@@ -116,6 +116,15 @@ pub struct ComputerWsPaths {
     pub pty: String,
     pub events: String,
     pub vnc: String,
+    /// H.264 of this Mac's screen, only while it can be sent. Absent: use `vnc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<String>,
+    /// Why `stream` is absent, when someone can turn it on at the Mac.
+    #[serde(rename = "streamOff", skip_serializing_if = "Option::is_none")]
+    pub stream_off: Option<&'static str>,
+    /// Where `stream` also answers on the person's own mesh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct: Option<crate::mesh_bridge::ScreenAddress>,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,7 +141,7 @@ pub struct ComputerStatusResponse {
     pub ws: ComputerWsPaths,
 }
 
-fn status_response(computer: &crate::computer_routes::ComputerResponse) -> ComputerStatusResponse {
+fn status_response(computer: &crate::computer_routes::ComputerResponse, live: crate::computer_ws::stream::Availability) -> ComputerStatusResponse {
     let id = &computer.id;
     ComputerStatusResponse {
         screen_route: if crate::computer_routes::is_this_device(computer) {
@@ -152,6 +161,9 @@ fn status_response(computer: &crate::computer_routes::ComputerResponse) -> Compu
             pty: format!("/ws/computers/{id}/pty"),
             events: format!("/ws/computers/{id}/events"),
             vnc: format!("/ws/computers/{id}/vnc"),
+            stream: live.stream.then(|| format!("/ws/computers/{id}/stream")),
+            stream_off: if live.stream { None } else { live.off },
+            direct: live.direct,
         },
     }
 }
@@ -173,7 +185,12 @@ async fn computer_status(
                 )
                     .into_response();
             }
-            Json(status_response(&computer)).into_response()
+            let live = if computer.status == ComputerStatus::Running {
+                crate::computer_ws::stream::available(&computer).await
+            } else {
+                Default::default()
+            };
+            Json(status_response(&computer, live)).into_response()
         }
         Ok(None) => crate::computer_routes::error_response(StatusCode::NOT_FOUND, "computer not found"),
         Err(response) => response,
@@ -563,7 +580,7 @@ mod tests {
 
     #[test]
     fn status_response_shape_serializes() {
-        let value = serde_json::to_value(status_response(&computer())).unwrap();
+        let value = serde_json::to_value(status_response(&computer(), Default::default())).unwrap();
         assert_eq!(value["id"], "computer-1");
         assert_eq!(value["status"], "running");
         assert_eq!(value["os"], "ubuntu-24.04");
@@ -575,6 +592,19 @@ mod tests {
         assert_eq!(value["ws"]["events"], "/ws/computers/computer-1/events");
         assert_eq!(value["ws"]["vnc"], "/ws/computers/computer-1/vnc");
         assert!(value.get("token").is_none());
+        // `stream` is left out, not null, when this computer can't send it.
+        assert!(value["ws"].get("stream").is_none());
+        assert!(value["ws"].get("direct").is_none());
+        let value = serde_json::to_value(status_response(
+            &computer(),
+            crate::computer_ws::stream::Availability {
+                stream: true,
+                off: None,
+                direct: crate::mesh_bridge::parse_screen_address(br#"{"host":"100.64.0.2","port":8478}"#),
+            },
+        )).unwrap();
+        assert_eq!(value["ws"]["stream"], "/ws/computers/computer-1/stream");
+        assert_eq!(value["ws"]["direct"], serde_json::json!({ "host": "100.64.0.2", "port": 8478 }));
     }
 
     #[tokio::test]
@@ -616,6 +646,7 @@ mod tests {
         assert_eq!(value["id"], "computer-1");
         assert_eq!(value["status"], "running");
         assert_eq!(value["ws"]["vnc"], "/ws/computers/computer-1/vnc");
+        assert!(value["ws"].get("stream").is_none(), "a cloud computer never offers this host's screen");
         assert_eq!(value["control_state"], "owner_controls");
     }
 

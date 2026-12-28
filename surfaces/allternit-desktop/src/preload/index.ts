@@ -1416,6 +1416,17 @@ const remoteStartAPI = {
   },
 };
 
+/** Settings "Let my devices see and control this computer" (off by default). */
+const screenSharingAPI = {
+  get: (): Promise<boolean> => ipcRenderer.invoke('screen-sharing:get'),
+  set: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('screen-sharing:set', enabled),
+  onChanged: (cb: (enabled: boolean) => void): (() => void) => {
+    const handler = (_e: unknown, enabled: boolean) => cb(enabled);
+    ipcRenderer.on('screen-sharing:changed', handler);
+    return () => ipcRenderer.removeListener('screen-sharing:changed', handler);
+  },
+};
+
 /** Settings "Stay reachable after you quit" (Desktop keeps running in the menu bar / tray). */
 const backgroundOnQuitAPI = {
   get: (): Promise<boolean> => ipcRenderer.invoke('background-on-quit:get'),
@@ -1758,6 +1769,7 @@ const allternitDesktopAPI = {
   ...(process.platform === "darwin" ? {} : { tray: trayAPI }),
   controlTray: controlTrayAPI,
   remoteStart: remoteStartAPI,
+  screenSharing: screenSharingAPI,
   backgroundOnQuit: backgroundOnQuitAPI,
   mcp: mcpAPI,
   research: researchAPI,

@@ -15,6 +15,10 @@
  * dual-auth with the device token) is brokered here and the renderer only
  * sees state and loopback URLs.
  *
+ * macOS also runs one `--forward` sidecar, the screen node: it lets the
+ * person's other devices reach allternit-api's direct screen listener (and
+ * nothing else) over the tailnet. It shares no state with the reverse nodes.
+ *
  * Sidecar stdout contract (scraped like gizzi's mesh.ts):
  *   MESH_READY ip=<100.x addr>   — node is up on the tailnet
  *   PROXY_READY port=<n>         — reverse-mode loopback listener is bound
@@ -62,7 +66,25 @@ interface MeshNode {
   restarting?: NodeJS.Timeout;
 }
 
+/** One lifetime of the screen node, across its restarts, for one account and port. */
+interface ScreenRun {
+  userId: string;
+  port: number;
+  abort: AbortController;
+  /** Its mesh address while it is up. */
+  ip?: string;
+  /** Settles once no process of this run is left. */
+  finished: Promise<void>;
+}
+
 const MESH_HOSTNAME = 'allternit-desktop';
+const SCREEN_HOSTNAME = 'allternit-desktop-screen';
+/** The screen node's port on the mesh (CONTRACT-computer-stream, section 9). */
+const SCREEN_LISTEN_PORT = 8478;
+/** Every attempt mints a key, so a screen node that keeps failing slows down further than a proxy. */
+const SCREEN_MAX_RESTART_DELAY_MS = 5 * 60_000;
+/** Up this long counts as working: the next restart is quick again. */
+const SCREEN_STABLE_MS = 60_000;
 const READY_TIMEOUT_MS = 60_000;
 const MAX_RESTART_DELAY_MS = 30_000;
 const STOP_GRACE_MS = 3_000;
@@ -89,6 +111,14 @@ class MeshManager {
   private starting?: Promise<void>;
   private stopping = false;
   private restartAttempts = new Map<string, number>();
+  /** The loopback port the screen node should forward to; null = it must not run. */
+  private screenPort: number | null = null;
+  /** Between stop() and the next start(). */
+  private screenPaused = false;
+  /** Who Desktop was signed in as when the screen node was last decided on. */
+  private screenUser: string | null = null;
+  /** The newest run. It can be over or still ending; the next one waits for it. */
+  private screen: ScreenRun | null = null;
 
   constructor() {
     ipcMain.handle('mesh:start', async () => {
@@ -125,6 +155,10 @@ class MeshManager {
   async start(): Promise<void> {
     if (this.state === 'running' || this.state === 'starting') return this.starting ?? Promise.resolve();
     this.stopping = false;
+    if (this.screenPaused) {
+      this.screenPaused = false;
+      this.syncScreen();
+    }
     this.setState('starting');
     this.starting = (async () => {
       const binary = this.resolveBinaryPath();
@@ -210,8 +244,32 @@ class MeshManager {
     return true;
   }
 
+  /**
+   * Run the screen node, forwarding to this loopback port, or stop it at once
+   * (null). Call it again on anything that may let it run now: quietly off
+   * without a sidecar binary or a signed-in account.
+   */
+  setScreenForward(port: number | null): void {
+    this.screenPort = port;
+    this.syncScreen();
+  }
+
+  /** Where the person's other devices reach this Mac's screen; null while the screen node is not up. */
+  getScreenAddress(): { host: string; port: number } | null {
+    this.syncScreenAccount();
+    const run = this.screen;
+    return run?.ip && !run.abort.signal.aborted ? { host: run.ip, port: SCREEN_LISTEN_PORT } : null;
+  }
+
+  /** Move the screen node when Desktop is now signed in as someone else, or nobody. Cheap: call it often. */
+  syncScreenAccount(): void {
+    if (this.screenPort !== null && this.screenUserId() !== this.screenUser) this.syncScreen();
+  }
+
   async stop(): Promise<void> {
     this.stopping = true;
+    this.screenPaused = true;
+    this.syncScreen();
     for (const node of this.nodes.values()) {
       if (node.restarting) clearTimeout(node.restarting);
     }
@@ -236,6 +294,11 @@ class MeshManager {
     this.starting = undefined;
     this.setState('stopped');
     log.info('[Mesh] Stopped all mesh-node sidecars');
+    // Sign-out deletes the state folders next: let the killed screen node be gone first.
+    await Promise.race([
+      this.screen?.finished,
+      new Promise<void>((resolve) => setTimeout(resolve, STOP_GRACE_MS).unref()),
+    ]);
   }
 
   resolveSidecarPath(): string | null {
@@ -328,18 +391,21 @@ class MeshManager {
     const args = [
       '--hostname', MESH_HOSTNAME,
       '--control-url', enrollment.controlUrl,
-      '--auth-key', enrollment.authKey,
       '--data-dir', dataDir,
       '--reverse', target,
     ];
     log.info(`[Mesh] Spawning mesh-node sidecar for ${target}`, { binary, dataDir });
-    const proc = spawnSidecar(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    // The key goes in the environment, never argv: `ps` shows argv to every local user.
+    const proc = spawnSidecar(binary, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, MESH_AUTH_KEY: enrollment.authKey },
+    });
     this.procs.add(proc);
     proc.once('exit', () => this.procs.delete(proc));
     proc.once('close', () => this.procs.delete(proc)); // A failed spawn may never emit exit.
 
     try {
-      const { ip, port } = await this.waitReady(proc);
+      const { ip, port } = await this.waitReady(proc, 'PROXY_READY');
       if (this.stopping) throw new Error('Mesh is stopping');
       const node: MeshNode = { target, proc, port };
       this.nodes.set(target, node);
@@ -368,12 +434,137 @@ class MeshManager {
     }
   }
 
-  /** Scrape the MESH_READY / PROXY_READY contract lines (or fail on MESH_ERROR / early exit). */
-  private waitReady(proc: ChildProcess): Promise<{ ip: string; port: number }> {
+  private screenUserId(): string | null {
+    const session = authManager.getSessionSnapshot();
+    return session?.accessToken ? session.userId : null;
+  }
+
+  /** Make the screen node match what is wanted now: right port, right account, or off. */
+  private syncScreen(): void {
+    const port = this.screenPaused ? null : this.screenPort;
+    const userId = port === null ? null : this.screenUserId();
+    this.screenUser = userId;
+    const current = this.screen;
+    if (current && !current.abort.signal.aborted) {
+      if (current.port === port && current.userId === userId) return;
+      current.abort.abort();
+    }
+    if (port === null || userId === null) return;
+    // Two processes must never share the state folder, so wait for the last one to be gone.
+    const previous = current?.finished ?? Promise.resolve();
+    const run: ScreenRun = { userId, port, abort: new AbortController(), finished: previous };
+    this.screen = run;
+    run.finished = previous
+      .then(() => this.runScreen(run))
+      .catch((err) => log.error('[Mesh] Screen node failed:', err))
+      .finally(() => run.abort.abort());
+  }
+
+  /** Keep the screen node up until the run is aborted, which kills its process at once. */
+  private async runScreen(run: ScreenRun): Promise<void> {
+    const { signal } = run.abort;
+    const aborted = new Promise<null>((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true }));
+    let failures = 0;
+    let retriedWithFreshKey = false;
+    while (!signal.aborted) {
+      const binary = this.resolveBinaryPath();
+      if (!binary) return;
+      let reason: string;
+      let keyRejected = false;
+      try {
+        const enrollment = await Promise.race([this.enroll(), aborted]);
+        if (!enrollment || signal.aborted) return;
+        if (this.screenUserId() !== run.userId) {
+          // The key may belong to the new account. Aborts this run and starts the right one.
+          this.syncScreen();
+          return;
+        }
+        const startedAt = Date.now();
+        const outcome = await this.runScreenProcess(run, binary, enrollment);
+        reason = outcome.reason;
+        if (outcome.wasReady) {
+          retriedWithFreshKey = false;
+          if (Date.now() - startedAt >= SCREEN_STABLE_MS) failures = 0;
+        } else {
+          keyRejected = /auth.?key|unauthorized|401/i.test(reason);
+        }
+      } catch (err) {
+        reason = err instanceof Error ? err.message : String(err);
+      }
+      if (signal.aborted) return;
+      if (keyRejected && !retriedWithFreshKey) {
+        retriedWithFreshKey = true;
+        log.warn('[Mesh] Screen node could not join; trying once more with a fresh key');
+        continue;
+      }
+      const delay = Math.min(1000 * 2 ** failures, SCREEN_MAX_RESTART_DELAY_MS);
+      failures += 1;
+      log.warn(`[Mesh] Screen node is down (${reason}); trying again in ${delay}ms`);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([new Promise<void>((resolve) => { timer = setTimeout(resolve, delay); }), aborted]);
+      clearTimeout(timer);
+    }
+  }
+
+  /** One screen node process, from spawn until it is gone. */
+  private async runScreenProcess(
+    run: ScreenRun,
+    binary: string,
+    enrollment: MeshEnrollment,
+  ): Promise<{ wasReady: boolean; reason: string }> {
+    const { signal } = run.abort;
+    // One folder per account: a node with saved state rejoins as whoever saved it, whatever key it gets.
+    const dataDir = path.join(
+      app.getPath('userData'), 'mesh', `screen-${run.userId.replace(/[^a-zA-Z0-9.-]+/g, '_')}`,
+    );
+    const proc = spawnSidecar(binary, [
+      '--hostname', SCREEN_HOSTNAME,
+      '--control-url', enrollment.controlUrl,
+      '--data-dir', dataDir,
+      '--forward', String(run.port),
+      '--listen', String(SCREEN_LISTEN_PORT),
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, MESH_AUTH_KEY: enrollment.authKey },
+    });
+    const gone = new Promise<number | null>((resolve) => {
+      proc.once('exit', resolve);
+      proc.once('close', resolve); // A failed spawn may never emit exit.
+    });
+    // SIGKILL: "off" must cut open screens now, and mesh-node ignores SIGTERM until it has joined.
+    // Aborting a join also rejects waitReady. Send the signal only once.
+    let killSent = false;
+    const kill = () => {
+      if (killSent || proc.exitCode != null || proc.signalCode != null) return;
+      killSent = proc.kill('SIGKILL');
+    };
+    signal.addEventListener('abort', kill, { once: true });
+    try {
+      const { ip } = await this.waitReady(proc, 'MESH_READY');
+      if (!signal.aborted) {
+        run.ip = ip;
+        log.info(`[Mesh] Screen node ready at ${ip}:${SCREEN_LISTEN_PORT}`);
+      }
+      return { wasReady: true, reason: `mesh-node exited (code ${await gone})` };
+    } catch (err) {
+      kill();
+      await gone;
+      return { wasReady: false, reason: err instanceof Error ? err.message : String(err) };
+    } finally {
+      run.ip = undefined;
+      signal.removeEventListener('abort', kill);
+    }
+  }
+
+  /**
+   * Scrape the MESH_READY / PROXY_READY contract lines (or fail on MESH_ERROR / early exit).
+   * `last` is the line that completes the mode: forward mode never prints PROXY_READY.
+   */
+  private waitReady(proc: ChildProcess, last: 'MESH_READY' | 'PROXY_READY'): Promise<{ ip: string; port: number }> {
     return new Promise((resolve, reject) => {
       let settled = false;
       let ip: string | undefined;
-      let port: number | undefined;
+      let port: number | undefined = last === 'MESH_READY' ? 0 : undefined;
       const done = () => {
         if (settled || !ip || port === undefined) return;
         settled = true;
@@ -387,7 +578,7 @@ class MeshManager {
         reject(err);
       };
       const timeout = setTimeout(
-        () => fail(new Error('mesh-node did not report PROXY_READY within 60 seconds')),
+        () => fail(new Error(`mesh-node did not report ${last} within 60 seconds`)),
         READY_TIMEOUT_MS,
       );
       proc.stdout?.on('data', (chunk: Buffer) => {
@@ -409,7 +600,7 @@ class MeshManager {
         }
       });
       proc.once('error', (err) => fail(new Error(`failed to spawn mesh-node: ${err.message}`)));
-      proc.once('exit', (code) => fail(new Error(`mesh-node exited (code ${code}) before reporting PROXY_READY`)));
+      proc.once('exit', (code) => fail(new Error(`mesh-node exited (code ${code}) before reporting ${last}`)));
     });
   }
 

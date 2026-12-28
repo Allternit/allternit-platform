@@ -174,6 +174,7 @@ pub async fn test_pool() -> sqlx::PgPool {
             credential_hash TEXT,
             revoked_at TIMESTAMPTZ,
             last_seen_at TIMESTAMPTZ,
+            hardware_model TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,

@@ -46,6 +46,7 @@ import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.rfb.BarIcon
+import com.allternit.core.rfb.BotDesktopSource
 import com.allternit.core.rfb.ComputerDriveScreen
 import com.allternit.core.rfb.ComputerRecord
 import com.allternit.core.rfb.ComputersApi
@@ -287,7 +288,7 @@ internal fun BotComputerScreen(bot: BotRecord, host: BotsHost, store: BotModeSto
     }
     driving?.let { computer ->
         Dialog(onDismissRequest = { driving = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            ComputerDriveScreen(computer, backTitle = "Computer", onBack = { driving = null })
+            ComputerDriveScreen(computer, rememberScreenRelay(host.backend), backTitle = "Computer", onBack = { driving = null })
         }
     }
 }
@@ -302,7 +303,8 @@ internal fun BotComputerScreen(bot: BotRecord, host: BotsHost, store: BotModeSto
 internal fun BotDesktopView(bot: BotRecord, status: BotDesktopStatus, backend: ChatBackend, store: BotModeStore, onOpenChat: (sessionId: String) -> Unit, onClose: () -> Unit) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
-    val session = remember(status.sandboxId) { RfbSession(status.wsUrl.orEmpty(), status.controlState == "human_controls") }
+    val relay = rememberScreenRelay(backend)
+    val session = remember(status.sandboxId) { RfbSession(BotDesktopSource(relay, bot.id, status.sandboxId), status.controlState == "human_controls") }
     val live = BotDesktopStore.entries[bot.id]?.status?.controlState ?: status.controlState
     session.allowsInput = live == "human_controls"
     var keyboard by remember { mutableStateOf(false) }

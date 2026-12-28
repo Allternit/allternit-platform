@@ -1265,6 +1265,15 @@ pub(crate) fn is_this_device(computer: &ComputerResponse) -> bool {
     computer.kind == ComputerKind::Local && computer.provider == THIS_DEVICE_PROVIDER
 }
 
+/// The this-device row Desktop last registered with this process. A row alone
+/// doesn't prove it: a data folder copied from another Mac, or an account that
+/// has signed out, leaves `running` this-device rows behind.
+static REGISTERED_THIS_DEVICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn registered_this_device() -> Option<String> {
+    REGISTERED_THIS_DEVICE.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 fn refuse_on_this_device(computer: &ComputerResponse) -> Option<Response> {
     if computer.provider == crate::mesh_bridge::FABRIC_PROVIDER {
         return Some(
@@ -1360,6 +1369,7 @@ async fn register_this_device(
         Ok(Err(e)) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         Err(_) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     };
+    *REGISTERED_THIS_DEVICE.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.clone());
     match fetch_computer(&state, &user, &id).await {
         Ok(Some(computer)) => Json(computer).into_response(),
         Ok(None) => error_response(StatusCode::NOT_FOUND, "computer not found"),

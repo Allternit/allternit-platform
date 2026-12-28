@@ -93,6 +93,7 @@ async fn intake(
     ctx.need(Cap::OrdersWrite)?;
     let b = body_object(&body)?;
     let (photo_id, source_text) = intake_source(&b)?;
+    let supplied = supplied_draft(&b)?;
     let type_key = b
         .get("order_type_key")
         .and_then(Value::as_str)
@@ -135,15 +136,20 @@ async fn intake(
     }
     let payer: String = sqlx::query_scalar("SELECT user_id FROM dl_members WHERE workspace_id = $1 AND role = 'owner' ORDER BY created_at, user_id LIMIT 1")
         .bind(&ctx.workspace_id).fetch_one(&state.db).await?;
+    // Fields read by the caller's own model skip the model router and its billing.
     // A failed extraction deliberately still gives the crew an editable draft.
-    let extracted = match extract_source(&state, &payer, photo.as_ref(), source_text).await {
-        Ok(text) => normalize(&text).ok(),
-        Err(_) => None,
+    let read_by_caller = supplied.is_some();
+    let extracted = match supplied {
+        Some(draft) => Some(draft),
+        None => match extract_source(&state, &payer, photo.as_ref(), source_text).await {
+            Ok(text) => normalize(&text).ok(),
+            Err(_) => None,
+        },
     };
     let extraction_ok = extracted.is_some();
     let (mut extraction, mut row, items, low) = extracted.unwrap_or_else(empty_draft);
     if !extraction.is_object() { extraction = json!({}); }
-    extraction["source"] = json!({"kind":if photo_id.is_some() {"ticket"} else {"sales_message"},"text":source_text,"extracted":extraction_ok});
+    extraction["source"] = json!({"kind":if photo_id.is_some() {"ticket"} else {"sales_message"},"text":source_text,"extracted":extraction_ok,"read_by":if read_by_caller {"caller"} else {"allternit"}});
     let mut tx = state.db.begin().await?;
     // Serialize duplicate detection and inserts against S3's unique index.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -258,6 +264,30 @@ fn intake_source(b: &Map<String, Value>) -> DlResult<(Option<&str>, Option<&str>
     let text = match b.get("source_text") { None | Some(Value::Null) => None, Some(Value::String(v)) if v.trim().is_empty() => None, Some(Value::String(v)) if v.chars().count() <= 8000 => Some(v.trim()), _ => return Err(DlError::bad("source_text must be at most 8000 characters.")) };
     if photo.is_none() && text.is_none() { return Err(DlError::missing_fields(&["photo_id or source_text"])); }
     Ok((photo, text))
+}
+
+/// Plain field values the caller's own model read from the source. They pass the
+/// same normalization as a router extraction and still make only a draft.
+fn supplied_draft(b: &Map<String, Value>) -> DlResult<Option<Draft>> {
+    let bad = || DlError::bad("extracted must hold a fields object and an items list.");
+    let raw = match b.get("extracted") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(raw) => raw,
+    };
+    // A person has not checked these yet; absent values stay at zero confidence.
+    let wrap = |v: &Value| json!({"value":v,"confidence":if v.is_null() {0.0} else {0.9}});
+    let wrap_all = |v: &Value| -> Option<Map<String, Value>> {
+        Some(v.as_object()?.iter().map(|(k, v)| (k.clone(), wrap(v))).collect())
+    };
+    let fields = wrap_all(&raw["fields"]).ok_or_else(bad)?;
+    let items = match raw.get("items") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(items)) => items.iter().map(&wrap_all).collect::<Option<Vec<_>>>().ok_or_else(bad)?,
+        Some(_) => return Err(bad()),
+    };
+    let guess = wrap(b.get("order_type_key").unwrap_or(&Value::Null));
+    let sheet = json!({"version":1,"fields":fields,"items":items,"order_type_guess":guess});
+    normalize(&sheet.to_string()).map(Some).map_err(|_| bad())
 }
 
 async fn extract_source(state: &Arc<ApiState>, payer: &str, photo: Option<&(String, Vec<u8>)>, source_text: Option<&str>) -> DlResult<String> {
@@ -718,6 +748,24 @@ mod tests {
     fn intake_accepts_text_photo_or_both_and_bounds_original_text() {
         for input in [json!({"source_text":"Ashley order SYNTH-1, sofa, no haul away"}),json!({"photo_id":"p1"}),json!({"photo_id":"p1","source_text":"Rep says call before arrival"})] { assert!(intake_source(input.as_object().unwrap()).is_ok()); }
         for input in [json!({}),json!({"source_text":"  "}),json!({"source_text":42}),json!({"source_text":"x".repeat(8001)}),json!({"photo_id":7})] { assert!(intake_source(input.as_object().unwrap()).is_err()); }
+    }
+    #[test]
+    fn caller_read_fields_become_a_checked_draft_without_the_router() {
+        let read = |v: Value| supplied_draft(v.as_object().unwrap());
+        assert!(read(json!({"source_text":"sofa"})).unwrap().is_none());
+        let (extraction, row, items, low) = read(json!({"source_text":"sofa","order_type_key":"delivery","extracted":{
+            "fields":{"customer_name":"Example Customer","customer_phone":"+16125550142","address_text":null,"price_cents":-5},
+            "items":[{"description":"Sofa","qty":1,"is_removal":true,"removal_text":"no haul away"}]
+        }})).unwrap().unwrap();
+        assert_eq!(row["customer_name"], "Example Customer");
+        assert_eq!(row["customer_phone"], "+16125550142");
+        assert!(!row.contains_key("address_text") && !row.contains_key("price_cents"));
+        assert!(low.contains(&"address_text".to_string()) && low.contains(&"price_cents".to_string()));
+        assert_eq!(items[0]["is_removal"], false);
+        assert_eq!(extraction["order_type_guess"]["value"], "delivery");
+        for bad in [json!({"extracted":"x"}), json!({"extracted":{"fields":[]}}), json!({"extracted":{"fields":{},"items":["x"]}}), json!({"extracted":{"fields":{},"items":{}}})] {
+            assert!(read(bad).is_err());
+        }
     }
     #[test]
     fn synthetic_sheet_normalizes_to_reviewable_draft() {

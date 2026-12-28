@@ -6,8 +6,9 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.mjs",
-    "test": "node test/ws.test.mjs && node test/watchdog.test.mjs && node test/demand.test.mjs && node test/input.test.mjs",
+    "test": "node test/ws.test.mjs && node test/watchdog.test.mjs && node test/demand.test.mjs && node test/input.test.mjs && node test/stream.test.mjs",
     "smoke": "node test/smoke.mjs",
+    "bench-h264": "node test/bench-h264.mjs server/capture/sc_capture",
     "build-capture": "swiftc -O -o server/capture/sc_capture server/capture/sc_capture.swift"
   },
   "engines": { "node": ">=22" }

@@ -225,14 +225,17 @@ final class ACIComputersClient: Sendable {
         let aliases: [String]
         /// The paired-row id, when this machine has one (paired-only actions use it).
         let pairedId: String?
+        /// What the machine is ("MacBook Pro", "Mac16,11", "LENOVO ThinkPad laptop"); nil from an older server.
+        let hardwareModel: String?
 
         enum CodingKeys: String, CodingKey {
             case id, kind, group, name, provider, region, os, osFamily, address, reach, status
-            case lastSample, servicesCount, lastBackupAt, aliases, pairedId, runtimeId, wholeDisk
+            case lastSample, servicesCount, lastBackupAt, aliases, pairedId, runtimeId, wholeDisk, hardwareModel
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            hardwareModel = try? c.decodeIfPresent(String.self, forKey: .hardwareModel)
             id = try c.decode(String.self, forKey: .id)
             kind = try c.decode(String.self, forKey: .kind)
             group = try c.decode(String.self, forKey: .group)

@@ -354,6 +354,10 @@ class ChatBackend(
                     override fun onMessage(webSocket: okhttp3.WebSocket, bytes: okio.ByteString) {
                         if (tunnelReady) onBinary(bytes.toByteArray())
                     }
+                    override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
+                        // OkHttp calls onClosed only after this side closes too.
+                        webSocket.close(1000, null)
+                    }
                     override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
                         ready.complete(false)
                         onEnd()
@@ -364,7 +368,12 @@ class ChatBackend(
                     }
                 },
             )
-        val ok = kotlinx.coroutines.withTimeoutOrNull(20_000L) { ready.await() } == true
+        val ok = try {
+            kotlinx.coroutines.withTimeoutOrNull(20_000L) { ready.await() } == true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            socket.cancel() // the caller left: nobody would ever close it
+            throw e
+        }
         if (!ok) {
             socket.cancel()
             relay.markUnreachable(runtimeId)

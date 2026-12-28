@@ -97,13 +97,16 @@ export class UdsDriver implements RuntimeDriver {
       notify()
     })
 
-    socket.on("end", () => {
+    const onClose = () => {
       if (!ended) {
         ended = true
         error = error ?? new Error("uds socket closed unexpectedly")
       }
       notify()
-    })
+    }
+    socket.once("end", onClose)
+    socket.once("close", onClose)
+    if (socket.destroyed || socket.readableEnded) onClose()
 
     socket.on("error", (err: Error) => {
       error = err
@@ -231,11 +234,14 @@ function waitFor(
       clearTimeout(timeout)
       reader.destroy()
       socket.off("end", onClose)
+      socket.off("close", onClose)
       socket.off("error", onError)
     }
 
     socket.on("end", onClose)
+    socket.on("close", onClose)
     socket.on("error", onError)
+    if (socket.destroyed || socket.readableEnded) onClose()
   })
 }
 

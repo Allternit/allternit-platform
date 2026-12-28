@@ -33,6 +33,7 @@ import { Installation } from "@/shared/installation"
 import { Pairing } from "@/runtime/services/pairing/pairing"
 import { isSelfHosted } from "@/shared/selfhost/offline"
 import { gatewayBase } from "@/shared/constants/allternitGateway"
+import { hardwareModel } from "@/runtime/integrations/hardware-model"
 
 export namespace RelayConnector {
   const log = Log.create({ service: "relay-connector" })
@@ -404,6 +405,7 @@ export namespace RelayConnector {
   }
 
   async function heartbeat(): Promise<void> {
+    const model = await hardwareModel()
     if (!identity) return
     try {
       const response = await fetch(
@@ -411,7 +413,7 @@ export namespace RelayConnector {
         {
           method: "POST",
           headers: { authorization: `Bearer ${identity.deviceToken}`, "content-type": "application/json" },
-          body: JSON.stringify({ runtimeVersion: Installation.VERSION }),
+          body: JSON.stringify({ runtimeVersion: Installation.VERSION, hardwareModel: model }),
           signal: AbortSignal.timeout(10_000),
         },
       )
