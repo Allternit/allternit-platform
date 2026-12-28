@@ -3820,6 +3820,10 @@
           "note": "Eoj approved replacing the live Gizzi RPG with the hybrid RPG (city, side-view fights, turn-based party bosses) in all six chapters. Only the game site changes; every surface keeps showing gizzirpg.allternit.com."
         },
         {
+          "on": "2026-12-27",
+          "note": "After playing it, Eoj asked for an open city, team bosses without timing, and nobody in the party before the story introduces them. Every street is open in every chapter, the night clock and the timed presses are gone. Live as gizzi-rpg PR #7."
+        },
+        {
           "on": "2026-11-03",
           "note": "Eoj asked for Gizzi RPG and Gizzi Brawl in the waiting games. They are not ported to the canvas: the window shows the live sites (one copy of each game, fixes land everywhere). Their hosts were added to the CSP frame-src. Brawl only plays landscape and the PWA is locked to portrait, so a tall window turns the frame 90 degrees. Eoj asked that games pick up where they left off: the window now stays mounted once opened (hidden when closed), and the Gizzi games pause and resume on allternit:pause / allternit:resume messages (added to both game sites)."
         },
