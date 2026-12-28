@@ -137,6 +137,15 @@ Arrives with the next Desktop runtime, the next `gizzi` release and the next web
 - **Engines:** Axolotl, LLaMA-Factory and torchtune install on your computer from the studio-engines kit at a pinned commit, with each upstream engine unmodified at a pinned version and run as a separate process. See [Where the engines come from](/api/studio#where-the-engines-come-from).
 - **Unsloth removed as an engine:** its CLI is AGPL-3.0, and nothing Allternit ships may sit under AGPL or LGPL, even as a separate process. Studio now has three external engines plus Allternit Tune, which covers LoRA, QLoRA and GGUF export.
 
+## 2026-12-27 — Gizzi RPG is now an open-city RPG
+
+All six chapters of [Gizzi RPG](https://gizzirpg.allternit.com) are rebuilt. The change is on the game's own site, so [Waiting games](/surfaces/waiting-games#gizzi-rpg) shows it on Desktop, the web, iPhone and Android without an app update.
+
+- **A city to walk:** the running and jumping levels are replaced by streets, people, doors, chests and side jobs, over 19 nights.
+- **Fights and gear:** side-view fights with combos, dodges and parries, and gear you find, buy and wear.
+- **Party bosses:** boss fights are turn-based, and all but one can be ended without a fight.
+- **Older saves still work,** and give you a head start in the new chapters.
+
 ## 2026-11-15 — Freeweights Studio: training on your own computer
 
 - **New:** a [Studio API](/api/studio) at `/api/v1/studio` on each computer's Allternit API. It lists engines, runs one fine-tune job at a time, streams events, and registers outputs as local models. It replaces the old `/api/v1/model-training` routes, which are removed.
