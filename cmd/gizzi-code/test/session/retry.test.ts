@@ -133,27 +133,24 @@ describe("session.message-v2.fromError", () => {
   test.concurrent(
     "converts ECONNRESET socket errors to retryable APIError",
     async () => {
+      // Reset an active response explicitly. Bun can round an idle timeout up
+      // past the second chunk and deliver a successful response instead.
       using server = Bun.serve({
+        hostname: "127.0.0.1",
         port: 0,
-        idleTimeout: 8,
-        async fetch(req) {
-          return new Response(
-            new ReadableStream({
-              async pull(controller) {
-                controller.enqueue("Hello,")
-                await Bun.sleep(10000)
-                controller.enqueue(" World!")
-                controller.close()
-              },
-            }),
-            { headers: { "Content-Type": "text/plain" } },
-          )
+        fetch() {
+          return new Response(new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("Hello,"))
+            },
+          }))
         },
       })
-
-      const error = await fetch(new URL("/", server.url.origin))
-        .then((res) => res.text())
-        .catch((e) => e)
+      const reader = (await fetch(server.url)).body!.getReader()
+      expect((await reader.read()).done).toBe(false)
+      const pending = reader.read().catch((e) => e)
+      void server.stop(true)
+      const error = await pending
 
       const result = MessageV2.fromError(error, { providerID: "test" })
 
