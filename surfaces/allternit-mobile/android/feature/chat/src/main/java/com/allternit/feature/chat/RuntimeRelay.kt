@@ -85,6 +85,9 @@ class RuntimeRelay(private val okHttp: OkHttpClient, private val config: ApiConf
     /** The computer relayed calls go to right now (no refresh). */
     val activeRuntimeId: String? get() = pick(System.currentTimeMillis())
 
+    /** Every computer that is online, as of the last [resolve]. */
+    val onlineRuntimeIds: List<String> get() = devices.filter { it.isOnline }.map { it.id }
+
     private suspend fun refresh() {
         val url = config.cloudBaseUrl.newBuilder().addPathSegments("api/v1/runtime-devices").build()
         when (val r = ApiCall.execute(okHttp, ApiJson.default, ApiCall.request("GET", url, null), JsonObject.serializer())) {

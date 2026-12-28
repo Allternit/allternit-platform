@@ -32,3 +32,31 @@ The server is part of the Desktop app bundle, not a runtime package. Desktop use
 ## Distinguishing capture from remote control
 
 A successful screenshot or an available relay does not establish a working interactive screen. For Control over RFB, check the selected computer, token grant, socket readiness, target lookup and host connection separately. The instrumented proxy limits target lookup to eight seconds and TCP connection to five seconds. Only VM-backed computers require a VM driver. Check the local Screen Sharing service for host routes and paired network reachability for mesh routes. See [connection diagnostics](/dev/computers-console-contract#diagnosing-a-control-connection).
+
+## H.264 stream and the sharing switch
+
+On macOS, `/stream` sends the screen as H.264 over a WebSocket and takes input back. Only allternit-api on the same computer uses it: the request must come from loopback and carry `Authorization: Bearer <ALLTERNIT_SCREEN_STREAM_KEY>`. Desktop makes that key at each launch and gives it to both processes. `GET /stream` with the key answers `{"available": true}`, or `false` with a `reason`, and starts no capture.
+
+Desktop starts the server with `ALLTERNIT_SCREEN_SHARING=on` or `off`, from **Settings → Devices → Let my devices see and control this computer**. With `off`, only `/healthz` and the `/stream` availability check answer; `/hello`, `/frame`, `/start`, `/input` and `/ws` return 403. A server started without the variable, such as on a cloud computer, is on.
+
+Clients reach the video through allternit-api at `/ws/computers/:id/stream`, which checks the signed-in account, who holds control, and that the computer is the Mac it runs on.
+
+## Direct connection over the private network
+
+A viewer that is on the same private network (mesh) as the Mac can open the same `/ws/computers/:id/stream` path without the relay. The token, and the messages, do not change. The viewer dials direct first and the relay 1.5 s later, or at once if direct fails; the first socket to receive `hello` wins. iPhone and Desktop can do this. Browsers, the phone web app and Android use the relay only.
+
+The wording shown to people is **Over your private network** or **Through Allternit**. Do not say "directly": mesh traffic may pass through Allternit's mesh relay server, encrypted between the devices.
+
+A viewing that started on the relay because the viewer's mesh was not up moves to direct once it is, at most once. The viewer opens a second stream with a new token, and swaps when that one has shown its first picture and no key or button is held. If it fails, nothing visible happens.
+
+A runtime lists the account's other paired Macs as mirror rows (`provider` `fabric`). Picking one gives live video when that Mac's own runtime offers `ws.stream` for its host computer; otherwise the mirror row is shown over Screen Sharing. Control takes the lease on the Mac's own runtime and the mirror's lease, so bots driven from the listing computer stop too, and both are renewed and released together. An answer to a card goes only to the runtime that raised it, proved with the person's signed-in session token (`X-Allternit-Human-Proof`). See section 10a of the contract.
+
+| Piece | Rule |
+|---|---|
+| `ALLTERNIT_SCREEN_DIRECT_ADDR` | Set by Desktop on allternit-api. Loopback only; any other address is ignored. The listener serves `/stream` only (`GET /ws/computers/:id/stream`, anything else is 404), takes at most 8 connections, and closes one that has not become a WebSocket within 10 s. It does not start without `ALLTERNIT_DESKTOP_WS_SECRET`, which Desktop always sets. |
+| Mesh node | A separate node, hostname `allternit-desktop-screen`, forwards mesh port 8478 to that listener. It runs only while the sharing switch is on and allternit-api is ready. |
+| `ws.direct` | View status offers `{"host":"100.x.y.z","port":8478}` only when the stream is available, the listener is bound and the node is up. Clients accept only a 100.64.0.0/10 host and build the path themselves. |
+
+The token is the whole credential on this listener. A mesh connection arrives as loopback, so loopback is not trusted there. Never forward the main allternit-api port or 8477 to the mesh.
+
+The full rules are in section 9 of `docs/contracts/CONTRACT-computer-stream-2026-12-27.md`.

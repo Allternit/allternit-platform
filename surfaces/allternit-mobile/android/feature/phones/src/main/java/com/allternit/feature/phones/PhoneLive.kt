@@ -1,8 +1,5 @@
 package com.allternit.feature.phones
 
-import android.media.MediaCodec
-import android.media.MediaFormat
-import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
@@ -48,6 +45,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.allternit.core.api.ApiResult
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
+import com.allternit.core.rfb.AnnexBDecoder
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryHeader
 import com.allternit.feature.artifacts.LibraryNet
@@ -88,55 +86,6 @@ internal object PhoneLiveCopy {
         "token_expired" -> "$name didn’t start sharing. Tap Start on $name, then Retry."
         "desktop_offline" -> RELAY_OFFLINE
         else -> SHARE_STOPPED
-    }
-}
-
-/** H.264 Annex-B access units to a Surface. */
-internal class AnnexBDecoder {
-    private var codec: MediaCodec? = null
-    private var surface: Surface? = null
-    private var size: Pair<Int, Int>? = null
-
-    @Synchronized fun surface(s: Surface?) { surface = s; rebuild() }
-    @Synchronized fun config(w: Int, h: Int) { size = w to h; rebuild() }
-
-    private fun rebuild() {
-        release()
-        val s = surface ?: return
-        val (w, h) = size ?: return
-        try {
-            val c = MediaCodec.createDecoderByType("video/avc")
-            c.configure(MediaFormat.createVideoFormat("video/avc", w, h), s, null, 0)
-            c.start()
-            codec = c
-        } catch (e: Exception) {
-            codec = null
-        }
-    }
-
-    @Synchronized fun feed(data: ByteArray) {
-        val c = codec ?: return
-        try {
-            val i = c.dequeueInputBuffer(5_000)
-            if (i >= 0) {
-                val b = c.getInputBuffer(i) ?: return
-                b.clear(); b.put(data)
-                c.queueInputBuffer(i, 0, data.size, System.nanoTime() / 1000, 0)
-            }
-            val info = MediaCodec.BufferInfo()
-            while (true) {
-                val o = c.dequeueOutputBuffer(info, 0)
-                if (o >= 0) c.releaseOutputBuffer(o, true) else break
-            }
-        } catch (e: Exception) {
-            // A dropped access unit; the next IDR recovers.
-        }
-    }
-
-    @Synchronized fun release() {
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
-        codec = null
     }
 }
 

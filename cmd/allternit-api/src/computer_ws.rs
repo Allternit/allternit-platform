@@ -35,6 +35,11 @@ use crate::computer_routes::{fetch_computer, ApprovalQuery, ComputerResponse, Co
 use crate::AppState;
 use allternit_driver_interface::{CommandSpec, DriverError, ExecutionDriver, ExecutionHandle};
 
+/// `/:id/stream`: this Mac's screen as H.264.
+pub mod stream;
+/// The same route on its own listener, for the person's mesh.
+pub mod direct;
+
 const PTY_GUEST_PORT: u16 = 6010;
 const PTY_BRIDGE_PATH: &str = "/tmp/allternit-pty-bridge.py";
 const EVENTS_COLLECTOR_PATH: &str = "/tmp/allternit-events.py";
@@ -238,9 +243,12 @@ pub fn computer_ws_router() -> Router<Arc<AppState>> {
 /// purpose "vnc" tokens verify the same way — signed, computer-bound,
 /// user-bound, expiring — with the claim's user enforced against any AuthUser
 /// when one happens to be present (see `validate_vnc_ws_request`). Purpose
-/// "embed" is always forced read-only.
+/// "embed" is always forced read-only. `/:id/stream` takes the same "vnc"
+/// tokens and refuses "embed".
 pub fn computer_vnc_public_router() -> Router<Arc<AppState>> {
-    Router::new().route("/:id/vnc", get(computer_vnc_ws_handler))
+    Router::new()
+        .route("/:id/vnc", get(computer_vnc_ws_handler))
+        .route("/:id/stream", get(stream::handler))
 }
 
 /// REST routes, merged under `/api/v1`.
@@ -788,17 +796,11 @@ async fn computer_vnc_ws_handler(
                 if let Some(viewer) = claims.viewer {
                     info!(attempt = %viewer.id, read_only, "Screen socket accepted");
                     if let (Some(expected), Some(user)) = (viewer.lease, viewer_user) {
-                        let db = state.db.clone();
-                        let Ok(Ok(conn)) = tokio::task::spawn_blocking(move || db.connect()).await else {
+                        let Some(guard) = LeaseGuard::open(&state, &computer.id, &user, Some(expected)).await else {
                             close_with_json_reason(socket, json!({"error": "control_unavailable"})).await;
                             return;
                         };
-                        lease = Some(Arc::new(LeaseGuard {
-                            conn: std::sync::Mutex::new(conn),
-                            computer: computer.id.clone(),
-                            user,
-                            expected,
-                        }));
+                        lease = Some(guard);
                     }
                 }
                 handle_vnc_socket(socket, state, computer, read_only, lease).instrument(span).await
@@ -1039,17 +1041,39 @@ struct LeaseGuard {
     conn: std::sync::Mutex<rusqlite::Connection>,
     computer: String,
     user: String,
-    expected: ViewerLease,
+    /// The lease the token was minted under. `None` for a session approved
+    /// while nobody held control: it lasts until someone else takes it.
+    expected: Option<ViewerLease>,
 }
 
 impl LeaseGuard {
+    async fn open(state: &AppState, computer: &str, user: &str, expected: Option<ViewerLease>) -> Option<Arc<Self>> {
+        let db = state.db.clone();
+        let conn = tokio::task::spawn_blocking(move || db.connect()).await.ok()?.ok()?;
+        Some(Arc::new(Self {
+            conn: std::sync::Mutex::new(conn),
+            computer: computer.to_string(),
+            user: user.to_string(),
+            expected,
+        }))
+    }
+
     async fn valid(self: &Arc<Self>) -> bool {
         let guard = self.clone();
         tokio::task::spawn_blocking(move || {
             let Ok(conn) = guard.conn.lock() else { return false };
-            current_viewer_lease(&conn, &guard.computer, &guard.user).as_ref() == Some(&guard.expected)
+            match &guard.expected {
+                Some(expected) => current_viewer_lease(&conn, &guard.computer, &guard.user).as_ref() == Some(expected),
+                None => held_by_someone_else(&conn, &guard.computer, &guard.user) == Some(false),
+            }
         }).await.unwrap_or(false)
     }
+}
+
+/// `None` when the lookup failed.
+fn held_by_someone_else(conn: &rusqlite::Connection, id: &str, uid: &str) -> Option<bool> {
+    let current = crate::computer_control_lease::current(conn, id, chrono::Utc::now().timestamp()).ok()?;
+    Some(current.is_some_and(|lease| !(lease.holder.kind == crate::computer_control_lease::HolderKind::User && lease.holder.id == uid)))
 }
 
 /// One controller per computer: a viewer who doesn't hold control (someone
@@ -1061,10 +1085,8 @@ pub(crate) async fn read_only_unless_controller(state: &Arc<AppState>, computer_
     let db = state.db.clone();
     let (id, uid) = (computer_id.to_string(), user_id.to_string());
     let lease = tokio::task::spawn_blocking(move || {
-        let conn = db.connect().ok()?;
-        let current = crate::computer_control_lease::current(&conn, &id, chrono::Utc::now().timestamp()).ok()?;
         // No active lease permits an explicitly approved session. A failed lookup never does.
-        Some(current.is_some_and(|lease| !(lease.holder.kind == crate::computer_control_lease::HolderKind::User && lease.holder.id == uid)))
+        held_by_someone_else(&db.connect().ok()?, &id, &uid)
     })
     .await
     .ok()
@@ -2191,7 +2213,7 @@ pub(crate) mod tests {
     use super::*;
     use axum::http::HeaderValue;
 
-    const TEST_SECRET: &str = "test-ws-secret-for-unit-tests";
+    pub(crate) const TEST_SECRET: &str = "test-ws-secret-for-unit-tests";
 
     #[test]
     fn event_stream_requests_are_exempt_from_the_proxy_timeout() {
@@ -2240,7 +2262,7 @@ pub(crate) mod tests {
     }
 
     /// Insert a running owner-scoped computer for handler-level tests.
-    async fn state_with_computer(
+    pub(crate) async fn state_with_computer(
         vm_driver: Option<Arc<dyn ExecutionDriver>>,
     ) -> Arc<AppState> {
         let temp = tempfile::tempdir().unwrap();
@@ -2422,7 +2444,7 @@ pub(crate) mod tests {
         assert_eq!(computer_status_of(&state, "computer-1"), "deleted");
     }
 
-    fn handler_test_secret() {
+    pub(crate) fn handler_test_secret() {
         // validate/issue paths read the secret from env on every call.
         std::env::set_var("ALLTERNIT_DESKTOP_WS_SECRET", TEST_SECRET);
     }
@@ -2476,6 +2498,34 @@ pub(crate) mod tests {
                 .expect("embed token validates without an AuthUser");
         assert_eq!(computer.id, "computer-1");
         assert!(read_only, "embed is always read-only");
+    }
+
+    #[tokio::test]
+    async fn stream_refuses_the_embed_token_vnc_accepts() {
+        handler_test_secret();
+        let state = state_with_computer(Some(Arc::new(StubDriver(None)))).await;
+        let token = |purpose: &str| crate::bot_desktop_stream::sign_computer_token(
+            TEST_SECRET, "computer-1", "sandbox-1", "user-1", 60, purpose, true,
+        );
+        let refused = stream::validate(&state, None, "computer-1", &token("embed")).await.unwrap_err();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(stream::validate(&state, None, "computer-1", &token("vnc")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn control_approved_without_a_lease_ends_when_someone_else_takes_it() {
+        let state = state_with_computer(None).await;
+        let guard = LeaseGuard::open(&state, "computer-1", "user-1", None).await.unwrap();
+        assert!(guard.valid().await);
+        let other = crate::computer_control_lease::Holder {
+            kind: crate::computer_control_lease::HolderKind::User,
+            id: "user-2".into(),
+            label: None,
+            device_id: None,
+        };
+        let conn = state.db.connect().unwrap();
+        crate::computer_control_lease::take(&conn, "computer-1", &other, chrono::Utc::now().timestamp()).unwrap();
+        assert!(!guard.valid().await);
     }
 
     #[tokio::test]

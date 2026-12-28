@@ -68,7 +68,9 @@ import com.allternit.core.api.gen.ComputerSession
 import com.allternit.core.api.ApiCall
 import com.allternit.core.api.ApiJson
 import com.allternit.core.api.launchDeleteBound
+import com.allternit.core.rfb.ComputerRoute
 import com.allternit.core.rfb.ComputersApi
+import com.allternit.core.rfb.ScreenAnswer
 import com.allternit.core.design.AllternitStatic
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.EmptyArtKind
@@ -202,7 +204,19 @@ internal object ControlApi {
     suspend fun allow(computerId: String, handoffId: String) = api.acceptComputerControlHandoff(computerId, handoffId)
     suspend fun decline(computerId: String, handoffId: String) = api.declineComputerControlHandoff(computerId, handoffId)
     suspend fun stop(computerId: String, grantId: String) = api.stopComputerControlGrant(computerId, grantId)
-    suspend fun ask(computerId: String, body: ControlRequestBody) = api.requestComputerControl(computerId, body)
+    /** [on]: the computer an open screen is pinned to; null goes through the API origin. */
+    suspend fun ask(computerId: String, body: ControlRequestBody, on: ComputerRoute? = null): ApiResult<*> {
+        if (on == null) return api.requestComputerControl(computerId, body)
+        val json = ApiJson.default.encodeToString(ControlRequestBody.serializer(), body)
+        return try {
+            when (val r = on.send("POST", "computers/${ComputersApi.esc(computerId)}/control/request", json)) {
+                is ScreenAnswer.Ok -> ApiResult.Ok(r.body)
+                is ScreenAnswer.Refused -> ApiResult.HttpError(r.status, r.code, r.message)
+            }
+        } catch (e: IOException) {
+            ApiResult.HttpError(503, null, e.message)
+        }
+    }
 
     /** People: every workspace's members (`GET /workspaces/:id/members`) and pending invites (`…/invites`). */
     suspend fun people(): ControlLoad<List<ControlPerson>> {

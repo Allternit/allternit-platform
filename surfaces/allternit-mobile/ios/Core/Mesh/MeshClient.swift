@@ -63,6 +63,40 @@ final class MeshClient: ObservableObject {
     /// included); the next `proxyPort(forMeshURL:)` re-creates it lazily.
     private var activeProxy: (target: String, localPort: Int)?
 
+    /// Users of each `proxyPort(for:)` proxy, by target. They run beside
+    /// `activeProxy` and never touch it.
+    private var screenProxyUsers: [ScreenDirectAddress: Int] = [:]
+    /// The last stop still on its way to the node; a new start waits for it.
+    private var screenProxyStop: Task<Void, Never>?
+
+    /// Counts starts and stops, so a start that finishes after a `stop()`
+    /// (sign-out, "Disconnect this phone") is closed instead of coming up.
+    private var lifecycle = 0
+    /// "Use your private network for live screens". Off: no live screen joins
+    /// the mesh or goes over it.
+    @Published var usedForScreens = UserDefaults.standard.object(forKey: "mesh-live-screens") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(usedForScreens, forKey: "mesh-live-screens")
+            if !usedForScreens, joinedForScreens { stop() }
+        }
+    }
+    /// "Disconnect this phone" holds, also across launches, until the person
+    /// connects it again.
+    @Published private(set) var disconnected = UserDefaults.standard.bool(forKey: "mesh-disconnected") {
+        didSet { UserDefaults.standard.set(disconnected, forKey: "mesh-disconnected") }
+    }
+    /// The node is up (or on its way) only because a live screen wanted it.
+    /// Nothing else takes that as a reason to prefer the mesh.
+    private(set) var joinedForScreens = false
+
+    var screensMayGoDirect: Bool { usedForScreens && !disconnected }
+    var screensGoDirect: Bool { screensMayGoDirect && state.isUp }
+    /// The mesh is up because the person, or the terminal itself, connected it.
+    var isPreferred: Bool { state.isUp && !joinedForScreens }
+
+    private var backgroundJoin: Task<Void, Never>?
+    private var lastBackgroundJoin: ContinuousClock.Instant?
+
     /// Sendable box for handing the (non-Sendable) MeshNode to a detached
     /// task — see the `nonisolated(unsafe)` note on `node`.
     private struct NodeBox: @unchecked Sendable {
@@ -126,6 +160,8 @@ final class MeshClient: ObservableObject {
         node = nil
         activeProxy = nil // the old node's proxy dies with it
         state = .starting
+        lifecycle += 1
+        let ticket = lifecycle
         lastStartParams = (controlURL, authKey)
 
         let dataDir: String
@@ -141,7 +177,7 @@ final class MeshClient: ObservableObject {
                 try? oldBox.node.close()
             }
             guard let newNode = MeshNewNode("allternit-ios") else {
-                await self?.startDidFail("MeshNewNode returned nil")
+                await self?.startDidFail("MeshNewNode returned nil", ticket: ticket)
                 return
             }
             let newBox = NodeBox(node: newNode)
@@ -149,10 +185,10 @@ final class MeshClient: ObservableObject {
                 // Blocks until the node is online (up to ~60s).
                 try newBox.node.start(controlURL, authKey: authKey, dataDir: dataDir)
                 let meshIP = newBox.node.meshIP()
-                await self?.startDidSucceed(newBox, meshIP: meshIP.isEmpty ? "unknown" : meshIP)
+                await self?.startDidSucceed(newBox, meshIP: meshIP.isEmpty ? "unknown" : meshIP, ticket: ticket)
             } catch {
                 try? newBox.node.close()
-                await self?.startDidFail(error.localizedDescription)
+                await self?.startDidFail(error.localizedDescription, ticket: ticket)
             }
         }
     }
@@ -171,10 +207,17 @@ final class MeshClient: ObservableObject {
             start(authKey: key)
             return
         }
+        // Enrolling takes a moment. If the node came up meanwhile (another
+        // caller), starting again would only drop it; if this was cancelled
+        // (`stop()`), nobody wants it any more.
+        let wasLive = state.isLive
+        var overtaken: Bool { Task.isCancelled || (!wasLive && state.isLive) }
         do {
             let enrollment = try await MeshEnrollClient().enroll()
+            guard !overtaken else { return }
             start(controlURL: enrollment.controlUrl, authKey: enrollment.authKey)
         } catch let error as APIError {
+            guard !overtaken else { return }
             switch error {
             case .httpError(let statusCode, let message):
                 switch statusCode {
@@ -186,19 +229,54 @@ final class MeshClient: ObservableObject {
                 state = .failed(error.localizedDescription)
             }
         } catch {
+            guard !overtaken else { return }
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    /// "Connect this phone".
+    func connect() async {
+        disconnected = false
+        joinedForScreens = false
+        await startWithPlatformAuth()
+    }
+
+    /// "Disconnect this phone".
+    func disconnect() {
+        disconnected = true
+        stop()
+    }
+
+    /// The terminal goes over the mesh: from here on the node is its own too.
+    func useForTerminal() { joinedForScreens = false }
+
+    /// Joins without anyone waiting: a live screen found the node down. Only
+    /// if the person allows it, and at most once a minute.
+    func joinInBackground() {
+        guard screensMayGoDirect, !state.isLive, backgroundJoin == nil,
+              lastBackgroundJoin.map({ $0.duration(to: .now) > .seconds(60) }) ?? true else { return }
+        lastBackgroundJoin = .now
+        joinedForScreens = true
+        backgroundJoin = Task {
+            await startWithPlatformAuth()
+            if !Task.isCancelled { backgroundJoin = nil }
         }
     }
 
     /// Completion hops from start()'s detached task. Methods (not
     /// `MainActor.run` closures) so `self` crosses as the actor receiver
     /// instead of a task-isolated capture.
-    private func startDidSucceed(_ box: NodeBox, meshIP: String) {
+    private func startDidSucceed(_ box: NodeBox, meshIP: String, ticket: Int) {
+        guard ticket == lifecycle else {
+            Task.detached { try? box.node.close() }
+            return
+        }
         node = box.node
         state = .up(meshIP: meshIP)
     }
 
-    private func startDidFail(_ message: String) {
+    private func startDidFail(_ message: String, ticket: Int) {
+        guard ticket == lifecycle else { return }
         state = .failed(message)
     }
 
@@ -210,6 +288,10 @@ final class MeshClient: ObservableObject {
         activeProxy = nil
         lastStartParams = nil
         restartOnForeground = false
+        joinedForScreens = false
+        lifecycle += 1
+        backgroundJoin?.cancel()
+        backgroundJoin = nil
         state = .idle
         if let oldBox {
             Task.detached {
@@ -226,6 +308,10 @@ final class MeshClient: ObservableObject {
     /// developer setting and is kept.
     func forgetIdentity() {
         stop()
+        // The leaving person's choices, not the next one's.
+        usedForScreens = true
+        disconnected = false
+        lastBackgroundJoin = nil
         guard let support = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                          appropriateFor: nil, create: false) else { return }
         try? FileManager.default.removeItem(at: support.appendingPathComponent("mesh", isDirectory: true))
@@ -310,6 +396,50 @@ final class MeshClient: ObservableObject {
     func localProxyBaseURL(forMeshURL url: URL) async throws -> URL? {
         let port = try await proxyPort(forMeshURL: url)
         return URL(string: "http://127.0.0.1:\(port)")
+    }
+
+    // MARK: - Screen proxies
+
+    /// The local port of a loopback proxy to a Mac's screen listener. Runs
+    /// beside `proxyPort(forMeshURL:)`'s proxy, which stays as it is. Pair
+    /// every call that returns with one `releaseProxy(for:)`.
+    func proxyPort(for address: ScreenDirectAddress) async throws -> Int {
+        guard state.isUp, let node else { throw MeshClientError.notUp }
+        screenProxyUsers[address, default: 0] += 1
+        await screenProxyStop?.value
+        let box = NodeBox(node: node)
+        do {
+            return try await Task.detached { try Self.startProxy(box, to: address) }.value
+        } catch {
+            releaseProxy(for: address)
+            throw error
+        }
+    }
+
+    /// The proxy stops accepting once its last user is done with it. Sockets
+    /// already open through it stay up, so a user is done as soon as its own
+    /// socket is connected.
+    func releaseProxy(for address: ScreenDirectAddress) {
+        let left = (screenProxyUsers[address] ?? 0) - 1
+        guard left <= 0 else { screenProxyUsers[address] = left; return }
+        screenProxyUsers[address] = nil
+        guard let box = node.map({ NodeBox(node: $0) }) else { return }
+        let before = screenProxyStop
+        screenProxyStop = Task.detached {
+            await before?.value
+            Self.stopProxy(box, to: address)
+        }
+    }
+
+    /// The two calls that need a Mesh.xcframework built with StartProxyFor.
+    nonisolated private static func startProxy(_ box: NodeBox, to address: ScreenDirectAddress) throws -> Int {
+        var localPort = 0
+        try box.node.startProxy(for: address.host, targetPort: address.port, ret0_: &localPort)
+        return localPort
+    }
+
+    nonisolated private static func stopProxy(_ box: NodeBox, to address: ScreenDirectAddress) {
+        try? box.node.stopProxy(for: address.host, targetPort: address.port)
     }
 
     // MARK: - DEBUG auth key

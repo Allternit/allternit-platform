@@ -34,8 +34,11 @@ type Node struct {
 	hostname string
 	srv      *tsnet.Server
 	proxy    *nodeProxy
-	srvLn    net.Listener
-	srvPort  int
+	// extra holds the StartProxyFor proxies by target ("host:port"). They are
+	// independent of proxy, which StartProxy replaces.
+	extra   map[string]*nodeProxy
+	srvLn   net.Listener
+	srvPort int
 	// srvDead is set when the ServeLocal listener stopped accepting on its
 	// own (not via StopServe/Close): peers can no longer reach the phone even
 	// though the node may still report running. Health reports it.
@@ -433,6 +436,56 @@ func (n *Node) stopProxyLocked() {
 	}
 }
 
+// StartProxyFor starts a loopback TCP proxy like StartProxy's, but one per
+// target: any number run side by side, and none of them touches the proxy
+// StartProxy owns. Calling again with the same target returns the running
+// proxy's port. The proxy stops on StopProxyFor or Close.
+func (n *Node) StartProxyFor(targetHost string, targetPort int) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.srv == nil {
+		return 0, errors.New("mesh: node not started")
+	}
+	if targetHost == "" || targetPort <= 0 || targetPort > 65535 {
+		return 0, fmt.Errorf("mesh: invalid proxy target %q port %d", targetHost, targetPort)
+	}
+	target := net.JoinHostPort(targetHost, strconv.Itoa(targetPort))
+	if p := n.extra[target]; p != nil {
+		return p.ln.Addr().(*net.TCPAddr).Port, nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	p := &nodeProxy{target: target, ln: ln}
+	if n.extra == nil {
+		n.extra = make(map[string]*nodeProxy)
+	}
+	n.extra[target] = p
+	go n.serveProxy(p)
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+// StopProxyFor stops the proxy StartProxyFor started for this target, if any.
+// It only stops accepting: connections already open through it stay up.
+func (n *Node) StopProxyFor(targetHost string, targetPort int) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	target := net.JoinHostPort(targetHost, strconv.Itoa(targetPort))
+	if p := n.extra[target]; p != nil {
+		p.ln.Close()
+		delete(n.extra, target)
+	}
+	return nil
+}
+
+func (n *Node) stopExtraProxiesLocked() {
+	for _, p := range n.extra {
+		p.ln.Close()
+	}
+	n.extra = nil
+}
+
 // proxyConns shuttles bytes between a and b in both directions until both
 // copies finish, then closes both. A half-close is propagated to the other
 // side when the connection supports it (TCP), so a peer that signals EOF
@@ -471,6 +524,7 @@ func (n *Node) Close() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.stopProxyLocked()
+	n.stopExtraProxiesLocked()
 	n.stopServeLocked()
 	if n.srv == nil {
 		return nil

@@ -2947,6 +2947,25 @@
         "allternit/cmd/allternit-api/src/flow/app_write.rs",
         "allternit/cmd/allternit-api/src/mail_connector_bridge.rs"
       ]
+    },
+    {
+      "source": "allternit/cmd/allternit-api/src/computer_ws",
+      "target": "allternit/surfaces/phone-remote",
+      "kind": "loopback WebSocket ws://127.0.0.1:8477/stream (H.264 of this Mac's screen out, input in) and GET /stream for availability; Bearer ALLTERNIT_SCREEN_STREAM_KEY, only for the this-device computer on macOS",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/computer_ws/stream.rs",
+        "allternit/surfaces/phone-remote/server/index.mjs",
+        "allternit/docs/contracts/CONTRACT-computer-stream-2026-12-27.md"
+      ]
+    },
+    {
+      "source": "allternit/surfaces/allternit-desktop",
+      "target": "allternit/cmd/allternit-api/src/computer_ws",
+      "kind": "Direct screen connection: the Desktop screen mesh node (mesh-node --forward, hostname allternit-desktop-screen, mesh port 8478) forwards to the allternit-api direct listener (ALLTERNIT_SCREEN_DIRECT_ADDR, loopback, GET /ws/computers/:id/stream only, token-gated websocket), only while screen sharing is on",
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-computer-stream-2026-12-27.md",
+        "allternit/surfaces/docs/operations/screen-capture.mdx"
+      ]
     }
   ]
 }

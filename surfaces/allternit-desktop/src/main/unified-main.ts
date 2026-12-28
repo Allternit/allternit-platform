@@ -910,6 +910,8 @@ interface StoreSchema {
   openLinksInApp?: boolean;
   /** Settings "Allow new sessions from my other devices" (Start anywhere D6). Unset = on. */
   remoteStartEnabled?: boolean;
+  /** Settings "Let my devices see and control this computer". Unset = off. */
+  screenSharingEnabled?: boolean;
   /**
    * Quit keeps Allternit running in the background, reachable from the
    * user's other devices (Start anywhere D5). Unset = not asked yet: the
@@ -956,6 +958,7 @@ function ensureMeshBridge(): Promise<string | null> {
   meshBridgeUrl ??= startMeshBridgeServer({
     secret: () => backendManager.getDesktopAccessToken(),
     loopbackFor: (target) => meshManager.loopbackFor(target),
+    screenAddress: () => meshManager.getScreenAddress(),
   })
     .then(({ url }) => url)
     .catch((error) => {
@@ -963,6 +966,15 @@ function ensureMeshBridge(): Promise<string | null> {
       return null;
     });
   return meshBridgeUrl;
+}
+
+/**
+ * Direct screen connections: on the person's own network only while the screen
+ * sharing switch is on and allternit-api is ready (and Desktop is signed in,
+ * which mesh-manager checks). No port outside macOS, so nothing runs there.
+ */
+function syncScreenNode(): void {
+  meshManager.setScreenForward(store.get('screenSharingEnabled') === true ? backendManager.screenDirectPort : null);
 }
 let openLinksInApp = store.get('openLinksInApp') ?? false;
 
@@ -1688,7 +1700,8 @@ async function initializeApp(): Promise<void> {
   // regardless of sign-in state. Non-fatal: the app must still render if it
   // cannot start; a foreign :8477 listener is adopted, never killed.
   if (!process.env.ALLTERNIT_DISABLE_PHONE_REMOTE) {
-    void phoneRemoteManager.ensureStarted().catch((error) => {
+    void phoneRemoteManager.setSharing(store.get('screenSharingEnabled') === true)
+      .then(() => phoneRemoteManager.ensureStarted()).catch((error) => {
       log.warn('[Main] phone-remote unavailable; continuing without it:', error);
     });
   } else {
@@ -1995,6 +2008,14 @@ async function initializeBundledMode(): Promise<void> {
     if (osHostPlan.runtimePackages) runtimePackages().confirmHealthy();
     scheduleRuntimeUpdates();
     void registerThisComputer();
+    // Again after every restart (crash, watchdog, backend:restart): the API shows
+    // this Mac's screen only for the computer registered with the running process.
+    backendManager.onReady = () => {
+      void registerThisComputer();
+      syncScreenNode();
+    };
+    backendManager.onDown = syncScreenNode;
+    syncScreenNode();
     // Stop all hotkey: send a queued Stop all, read breaker.hotkey (stop-all-hotkey.ts).
     void stopAllHotkey.apiUp();
     store.set('backend.lastLocalVersion', PLATFORM_MANIFEST.backend.version);
@@ -2307,6 +2328,8 @@ async function initializeBundledMode(): Promise<void> {
     // ── Service Watchdog: Maintain backend health ──────────────────────────
     setInterval(async () => {
       try {
+        // A revoked or re-paired account has no event of its own.
+        meshManager.syncScreenAccount();
         const status = await backendManager.getStatus();
         if (!status.running) {
           log.warn('[Watchdog] Backend services found stopped, attempting auto-recovery...');
@@ -3926,6 +3949,21 @@ handleGuarded('remote-start:set', (_event, enabled: unknown) => {
   authManager.setRemoteStartEnabled(value);
   syncApiRemoteStartMarker(value);
   broadcastToMainWindows('remote-start:changed', value);
+  return value;
+});
+
+// Settings "Let my devices see and control this computer": live video and the older
+// Fabric viewer. Off until turned on here.
+authManager.setScreenSharingEnabled(store.get('screenSharingEnabled') === true);
+ipcMain.handle('screen-sharing:get', () => store.get('screenSharingEnabled') === true);
+
+handleGuarded('screen-sharing:set', async (_event, enabled: unknown) => {
+  const value = enabled === true;
+  store.set('screenSharingEnabled', value);
+  authManager.setScreenSharingEnabled(value);
+  syncScreenNode();
+  await phoneRemoteManager.setSharing(value);
+  broadcastToMainWindows('screen-sharing:changed', value);
   return value;
 });
 
@@ -5677,7 +5715,10 @@ async function registerThisComputer(): Promise<boolean> {
   }
 }
 
-handleGuarded('device:register', () => registerThisComputer());
+handleGuarded('device:register', () => {
+  syncScreenNode();
+  return registerThisComputer();
+});
 
 handleGuarded('links:set-open-in-app', (_event, enabled: unknown) => {
   openLinksInApp = enabled === true;

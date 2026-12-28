@@ -1069,6 +1069,33 @@
       ]
     },
     {
+      "id": "feature:live-mac-screen",
+      "label": "See and control your Mac live",
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-computer-stream-2026-12-27.md",
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/surfaces/docs/operations/screen-capture.mdx"
+      ],
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "Not released. A Mac's screen as live H.264 video with mouse and keyboard on iPhone, Desktop, web, phone web and Android, over the person's private network or through Allternit, with Screen Sharing as the fallback.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/computer_ws",
+        "allternit/surfaces/phone-remote",
+        "allternit/surfaces/allternit-desktop",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit-ai/src/components/computers"
+      ],
+      "decisions": [
+        {"on": "2026-12-27", "note": "The Mac's sharing switch is off by default."},
+        {"on": "2026-12-27", "note": "While live video is shown, one line reads \"Over your private network\" or \"Through Allternit\"."},
+        {"on": "2026-12-27", "note": "One extra private-network device per sharing Mac."},
+        {"on": "2026-12-27", "note": "The Google Play version of Android uses the relay only."},
+        {"on": "2026-12-27", "note": "Picking the Mac in the computer picker gives live video when that Mac offers it."}
+      ]
+    },
+    {
       "id": "feature:screen-guidance",
       "label": "Point out a control in the computer viewer",
       "evidence": [

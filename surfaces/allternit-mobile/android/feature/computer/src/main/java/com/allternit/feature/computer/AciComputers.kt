@@ -68,6 +68,7 @@ import com.allternit.core.design.R as DesignR
 import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.rfb.ComputerDriveScreen
 import com.allternit.core.rfb.ComputerRecord
+import com.allternit.core.rfb.ComputerRoute
 import com.allternit.core.rfb.ComputersApi
 import com.allternit.core.rfb.DriveTopBar
 import kotlinx.coroutines.delay
@@ -98,7 +99,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     var browserComputerOpen by remember { mutableStateOf(false) }
     /** Control (D1): the full Control screen, and the Ask sheet a refused Take control opens (403 ask_required). */
     var controlOpen by remember { mutableStateOf(false) }
-    var askFor by remember { mutableStateOf<ComputerRecord?>(null) }
+    var askFor by remember { mutableStateOf<Pair<ComputerRecord, ComputerRoute>?>(null) }
     /** Ask to control from a computer's detail (its Control card): (computer id, name). */
     var askTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val controlRequests = if (host.signedIn) rememberControlRequests() else null
@@ -348,13 +349,13 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
         )
     }
     if (browserComputerOpen) AciBrowserComputerDetail { browserComputerOpen = false }
-    if (pickerOpen) AciComputerScreenSheet(onDismiss = { pickerOpen = false }, onAskToControl = { askFor = it })
+    if (pickerOpen) AciComputerScreenSheet(host.backend, onDismiss = { pickerOpen = false }, onAskToControl = { comp, on -> askFor = comp to on })
     if (controlOpen) {
         Dialog(onDismissRequest = { controlOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             ControlScreen(devices, onBack = { controlOpen = false; controlRequests?.let { it.reload++ } })
         }
     }
-    askFor?.let { comp -> AciAskControlSheet(comp.id, comp.name, onDismiss = { askFor = null }) }
+    askFor?.let { (comp, on) -> AciAskControlSheet(comp.id, comp.name, onDismiss = { askFor = null }, on = on) }
     askTarget?.let { (id, name) -> AciAskControlSheet(id, name, onDismiss = { askTarget = null }) }
     WakeHostPicker(wakeFlow)
     detail?.let { d ->
@@ -365,7 +366,7 @@ internal fun AciComputersPane(host: AciHost, devices: List<AciDevice>?, onRefres
     }
     openComputer?.let { computer ->
         Dialog(onDismissRequest = { openComputer = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            ComputerDriveScreen(computer, backTitle = "Computers", onBack = { openComputer = null }, onAskToControl = { askFor = it })
+            ComputerDriveScreen(computer, com.allternit.feature.bots.rememberScreenRelay(host.backend), backTitle = "Computers", onBack = { openComputer = null }, onAskToControl = { comp, on -> askFor = comp to on })
         }
     }
 }
@@ -435,7 +436,7 @@ internal fun lastSeen(raw: String?): String {
 
 /** "View a computer's screen": any computer (cloud, a bot's, a paired Mac), then its live screen. */
 @Composable
-internal fun AciComputerScreenSheet(onDismiss: () -> Unit, onAskToControl: ((ComputerRecord) -> Unit)? = null) {
+internal fun AciComputerScreenSheet(backend: com.allternit.feature.chat.ChatBackend, onDismiss: () -> Unit, onAskToControl: ((ComputerRecord, ComputerRoute) -> Unit)? = null) {
     val c = AllternitTheme.colors
     var computers by remember { mutableStateOf<List<ComputerRecord>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -453,7 +454,7 @@ internal fun AciComputerScreenSheet(onDismiss: () -> Unit, onAskToControl: ((Com
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val d = driving
         if (d != null) {
-            ComputerDriveScreen(d, backTitle = "Computer", onBack = { driving = null }, onAskToControl = onAskToControl)
+            ComputerDriveScreen(d, com.allternit.feature.bots.rememberScreenRelay(backend), backTitle = "Computer", onBack = { driving = null }, onAskToControl = onAskToControl)
         } else {
             Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("aciScreenPicker")) {
                 DriveTopBar(backTitle = "Back", title = "Computer", onBack = onDismiss)
@@ -678,10 +679,11 @@ private val ASK_DURATIONS = listOf("15 min" to 900L, "30 min" to 1800L, "1 hour"
  * Ask to control (desktop.jsx AskSheet, iOS ACIComputerDetailView Ask): why, for how long, what you can do, shared control.
  * `POST /computers/:id/control/request`; the owner (or a place admin for an org computer) gets Allow / Decline. When they
  * allow, the computer's screen picks up control on its own (its lease poll), so the sheet only says it was sent.
+ * [on]: the open screen's computer, when a refused Take control opened this. Null asks through the API origin.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AciAskControlSheet(computerId: String, computerName: String, onDismiss: () -> Unit) {
+internal fun AciAskControlSheet(computerId: String, computerName: String, onDismiss: () -> Unit, on: ComputerRoute? = null) {
     val c = AllternitTheme.colors
     val scope = rememberCoroutineScope()
     val view = LocalView.current
@@ -707,7 +709,7 @@ internal fun AciAskControlSheet(computerId: String, computerName: String, onDism
         error = null
         scope.launch {
             val body = com.allternit.core.api.gen.ControlRequestBody(reason = reason.trim(), durationSecs = duration, scopes = scopes, shared = shared)
-            val err = ControlApi.ask(computerId, body).actionError("ask for control", "Asking for control isn't on your server yet.")
+            val err = ControlApi.ask(computerId, body, on).actionError("ask for control", "Asking for control isn't on your server yet.")
             sending = false
             if (err == null) { sent = true; Haptics.perform(view, Haptics.Kind.Success) } else { error = err; Haptics.perform(view, Haptics.Kind.Warning) }
         }

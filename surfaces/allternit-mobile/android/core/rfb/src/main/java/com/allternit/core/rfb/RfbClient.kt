@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.allternit.core.api.ApiConfig
-import com.allternit.core.auth.AllternitAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,22 +14,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
 import okio.ByteString.Companion.toByteString
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
 /*
  * Native RFB (VNC) client + the UI-facing session (iOS RFBClient.swift).
  *
- * `GET /ws/bots/:id/desktop/vnc?…` (and `/ws/computers/:id/vnc?…token=`) on the allternit-api origin
- * blindly proxies RFB 3.8 bytes over BINARY WebSocket frames. The upgrade carries the Bearer token,
- * which is why this is a native client and not a web view.
+ * `GET /ws/bots/:id/desktop/vnc?…` (and `/ws/computers/:id/vnc?token=`) on the user's own computer blindly
+ * proxies RFB 3.8 bytes over BINARY WebSocket frames. An [RfbSource] opens it through the relay.
  *
  * VIEW-ONLY ENFORCEMENT: the server forwards input regardless of control state, so pointer and key
  * events only leave the phone while [RfbSession.allowsInput] is true.
@@ -42,31 +33,19 @@ internal class RfbClient(
 ) {
     private val parser = RfbStreamParser()
     private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     private var framebuffer: RfbFramebuffer? = null
     @Volatile var intentionallyClosed = false
         private set
 
-    suspend fun connect(wsPath: String, credentials: RfbCredentials?) {
-        val url = webSocketUrl(wsPath) ?: throw RfbException.InvalidUrl(wsPath)
-        val request = Request.Builder().url(url).apply {
-            AllternitAuth.tokenProvider.currentToken()?.takeIf { it.isNotEmpty() }?.let { header("Authorization", "Bearer $it") }
-        }.build()
-        socket = okHttp.newWebSocket(request, object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                incoming.trySend(bytes.toByteArray())
-            }
-            // The proxy only sends binary frames; a text frame is still RFB bytes on the wire.
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                incoming.trySend(text.toByteArray(Charsets.UTF_8))
-            }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                incoming.close()
-            }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                incoming.close(t)
-            }
-        })
+    suspend fun connect(source: RfbSource, wantsControl: Boolean, credentials: RfbCredentials?) {
+        // Bytes that come before `open` returns wait in [incoming], in order.
+        val opened = source.open(wantsControl, { incoming.trySend(it) }, { incoming.close() })
+        socket = opened
+        if (intentionallyClosed) {
+            opened.cancel()
+            throw RfbException.NotConnected()
+        }
         performHandshake(credentials)
     }
 
@@ -200,36 +179,21 @@ internal class RfbClient(
         val s = socket ?: throw RfbException.NotConnected()
         if (!s.send(data.toByteString())) throw RfbException.NotConnected()
     }
-
-    companion object {
-        private val okHttp: OkHttpClient by lazy {
-            OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS)
-                .pingInterval(25, TimeUnit.SECONDS).build()
-        }
-
-        /**
-         * The path-only `ws_url` (`/ws/bots/...?sandbox_id=…&user_id=…`) against the API origin,
-         * http→ws / https→wss, with the query kept verbatim (iOS RFBClient.webSocketURL).
-         */
-        fun webSocketUrl(wsPath: String, config: ApiConfig = ApiConfig()): String? {
-            if (wsPath.isBlank()) return null
-            if (wsPath.startsWith("ws://") || wsPath.startsWith("wss://")) return wsPath
-            if (wsPath.startsWith("http://")) return "ws://" + wsPath.removePrefix("http://")
-            if (wsPath.startsWith("https://")) return "wss://" + wsPath.removePrefix("https://")
-            val base = config.apiBaseUrl
-            val scheme = if (base.scheme == "https") "wss" else "ws"
-            val defaultPort = if (base.scheme == "https") 443 else 80
-            val port = if (base.port != defaultPort) ":${base.port}" else ""
-            return "$scheme://${base.host}$port/${wsPath.trimStart('/')}"
-        }
-    }
 }
 
 /**
  * Main-thread owner of one [RfbClient] (iOS BotDesktopSession): Compose state for the view,
  * reconnect with capped exponential backoff, the sign-in form, and the VIEW-ONLY input gate.
+ * With [video] it owns one [ScreenStreamClient] instead: the same view, fed by H.264.
  */
-class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
+class RfbSession internal constructor(
+    private val source: RfbSource,
+    private val video: ComputerScreenSource?,
+    private val wantsControl: Boolean,
+) {
+    /** [wantsControl]: ask for a controlling token. [allowsInput] starts the same and is the view's to change. */
+    constructor(source: RfbSource, wantsControl: Boolean) : this(source, null, wantsControl)
+
     sealed interface State {
         data object Connecting : State
         data object Live : State
@@ -250,7 +214,7 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
     var framebufferHeight: Int by mutableStateOf(0)
         private set
     /** THE input gate: pointer and keys leave the phone only while this is true. */
-    var allowsInput: Boolean by mutableStateOf(allowsInput)
+    var allowsInput: Boolean by mutableStateOf(wantsControl)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var client: RfbClient? = null
@@ -260,9 +224,23 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
     private var intentionalClose = false
     private var credentials: RfbCredentials? = null
 
+    /** Draws the H.264 picture; null over RFB, which draws [frame]. */
+    internal val decoder: AnnexBDecoder? = if (video != null) AnnexBDecoder(desktop = true) else null
+    /** The stream contract has no clipboard message. */
+    internal val sendsClipboard: Boolean get() = video == null
+    internal val retryLimit: Int get() = if (video != null) VIDEO_RETRIES_MS.size else MAX_RECONNECT_ATTEMPTS
+    private var stream: ScreenStreamClient? = null
+    /** Counts H.264 connections, so a callback of an old one is dropped. */
+    private var generation = 0
+    private var firstPictureJob: Job? = null
+    private var firstPictureAt: Long? = null
+    /** The server took control away: later tokens only ask to watch. */
+    private var watchOnly = !wantsControl
+    private var backgrounded = false
+
     /** Connects (idempotent while a client exists). */
     fun start() {
-        if (client != null) return
+        if (client != null || stream != null) return
         intentionalClose = false
         reconnectAttempt = 0
         connect()
@@ -277,11 +255,32 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
         connectJob = null
         client?.disconnect()
         client = null
+        closeVideo()
+    }
+
+    /** The app left the screen: H.264 lets go of held input and stops. RFB stays as it is. */
+    internal fun background() {
+        if (video == null || (stream == null && reconnectJob?.isActive != true)) return
+        stop()
+        state = State.Connecting
+        backgrounded = true
+    }
+
+    internal fun foreground() {
+        if (!backgrounded) return
+        backgrounded = false
+        start()
     }
 
     /** Manual retry from the failed overlay. */
     fun retry() {
         stop()
+        if (video != null) {
+            // What this computer offers may have changed: ask it again.
+            state = State.Connecting
+            video.restart()
+            return
+        }
         intentionalClose = false
         reconnectAttempt = 0
         state = State.Connecting
@@ -295,10 +294,12 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
 
     fun dispose() {
         stop()
+        decoder?.surface(null)
         scope.cancel()
     }
 
     fun sendPointer(x: Int, y: Int, buttonMask: Int) {
+        if (video != null) return sendVideo(ScreenAction.Pointer(x, y, buttonMask))
         val c = client ?: return
         if (!allowsInput || state != State.Live) return
         val cx = x.coerceIn(0, 0xFFFF)
@@ -307,6 +308,7 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
     }
 
     fun sendKey(keysym: Long, down: Boolean) {
+        if (video != null) return sendVideo(ScreenAction.Key(keysym, down))
         val c = client ?: return
         if (!allowsInput || state != State.Live) return
         runCatching { c.sendKey(keysym, down) }.onFailure { handleFailure(it) }
@@ -346,8 +348,13 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
         sendPointer(x, y, 0)
     }
 
+    private fun sendVideo(action: ScreenAction) {
+        if (allowsInput && state == State.Live) stream?.send(action)
+    }
+
     private fun connect() {
         state = if (reconnectAttempt > 0) State.Reconnecting(reconnectAttempt) else State.Connecting
+        if (video != null) return connectVideo(video)
         val c = RfbClient(
             onFrame = { bitmap -> scope.launch { frame = bitmap } },
             onServerInit = { name, w, h ->
@@ -363,7 +370,7 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
         connectJob = scope.launch {
             try {
                 val connected = withTimeoutOrNull(15_000L) {
-                    withContext(Dispatchers.IO) { c.connect(wsPath, creds) }
+                    withContext(Dispatchers.IO) { c.connect(source, wantsControl, creds) }
                 }
                 if (connected == null && client === c && !intentionalClose) {
                     stop()
@@ -400,6 +407,10 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
                 state = State.NeedsCredentials(needsUsername, error.message)
                 return
             }
+            is RfbException.AccessRefused -> {
+                state = State.Failed(error.message.orEmpty())
+                return
+            }
             else -> Unit
         }
         if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
@@ -415,7 +426,119 @@ class RfbSession(private val wsPath: String, allowsInput: Boolean = false) {
         }
     }
 
+    // H.264 (contract section 7).
+
+    private fun connectVideo(video: ComputerScreenSource) {
+        val attempt = ++generation
+        val c = ScreenStreamClient(
+            checkNotNull(decoder), scope,
+            onScreen = { w, h, readOnly ->
+                scope.launch {
+                    if (generation != attempt) return@launch
+                    if (readOnly && wantsControl) video.onAccess(false)
+                    framebufferWidth = w
+                    framebufferHeight = h
+                }
+            },
+            onFirstPicture = {
+                scope.launch {
+                    if (generation != attempt) return@launch
+                    firstPictureJob?.cancel()
+                    firstPictureAt = System.nanoTime()
+                    state = State.Live
+                }
+            },
+        )
+        stream = c
+        firstPictureAt = null
+        connectJob = scope.launch {
+            val end = try {
+                val offered = withTimeoutOrNull(15_000L) { video.openVideo(c, wantsControl = !watchOnly, recheck = reconnectAttempt > 0) }
+                if (generation != attempt) return@launch
+                when (offered) {
+                    null -> {
+                        stop()
+                        state = State.Failed("Screen connection timed out. Check that the computer is awake and retry.")
+                        return@launch
+                    }
+                    false -> ScreenStreamEnd.Unavailable
+                    true -> {
+                        firstPictureJob = scope.launch {
+                            delay(5_000L)
+                            if (generation == attempt && firstPictureAt == null) fallBackToRfb(video)
+                        }
+                        withContext(Dispatchers.IO) { c.run() }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                ScreenStreamEnd.Closed
+            }
+            if (generation == attempt) videoEnded(video, end)
+        }
+    }
+
+    private fun closeVideo() {
+        generation += 1
+        firstPictureJob?.cancel()
+        firstPictureJob = null
+        connectJob?.cancel()
+        connectJob = null
+        stream?.disconnect()
+        stream = null
+        decoder?.release()
+    }
+
+    /** Once per viewing session: H.264 isn't coming, so use Screen Sharing. */
+    private fun fallBackToRfb(video: ComputerScreenSource) {
+        stop()
+        state = State.Connecting
+        video.rfbOnly = true
+        video.restart()
+    }
+
+    private fun videoEnded(video: ComputerScreenSource, end: ScreenStreamEnd) {
+        // Only a picture that lasted earns new tries.
+        if (firstPictureAt?.let { System.nanoTime() - it >= 10_000_000_000L } == true) reconnectAttempt = 0
+        closeVideo()
+        when (end) {
+            ScreenStreamEnd.Unavailable -> return fallBackToRfb(video)
+            ScreenStreamEnd.PermissionNeeded -> {
+                state = State.Failed("Screen Recording is off for Allternit on that Mac.")
+                return
+            }
+            ScreenStreamEnd.TurnedOff -> {
+                state = State.Failed("Live screen was turned off on that Mac.")
+                return
+            }
+            ScreenStreamEnd.Gone -> {
+                state = State.Failed("This computer is no longer available.")
+                return
+            }
+            ScreenStreamEnd.ControlChanged -> if (!watchOnly) {
+                watchOnly = true
+                video.onAccess(false)
+                return connect()
+            }
+            ScreenStreamEnd.Closed -> Unit
+        }
+        if (reconnectAttempt >= VIDEO_RETRIES_MS.size) {
+            state = State.Failed("The screen stopped. Check that the computer is awake and online, then retry.")
+            return
+        }
+        val delayMs = VIDEO_RETRIES_MS[reconnectAttempt]
+        reconnectAttempt += 1
+        state = State.Reconnecting(reconnectAttempt)
+        reconnectJob = scope.launch {
+            delay(delayMs)
+            if (!intentionalClose) connect()
+        }
+    }
+
     companion object {
         const val MAX_RECONNECT_ATTEMPTS = 8
+        /** The wait before each new try of a broken H.264 stream. */
+        private val VIDEO_RETRIES_MS = longArrayOf(500, 1_000, 2_000, 4_000)
     }
 }

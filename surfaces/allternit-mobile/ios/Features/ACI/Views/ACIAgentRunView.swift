@@ -52,8 +52,13 @@ final class ACIAgentRunViewModel: ObservableObject {
     private var inputTail: Task<Void, Never>?
 
     let goal: String
-    /// The computer whose toolset events are followed; nil = the active computer.
+    /// The computer whose toolset events are followed; nil = the one that was active at the start.
     private(set) var computerId: String?
+    /// The runtime the run is on. Everything the person answers or does goes there, also when
+    /// another computer becomes the active one meanwhile. Nil: straight to the API (DEBUG).
+    private var runtime: String?
+    /// The control this person took, for giving back exactly that.
+    private var held: (computer: String, runtime: String?, acquiredAt: String?)?
     /// A run that already exists (push / deep link): follow it, do not start one.
     private(set) var attachRunId: String?
     /// True while this person holds control of the computer ("You have control").
@@ -77,6 +82,7 @@ final class ACIAgentRunViewModel: ObservableObject {
          client: ACIAgentClient = ACIAgentClient()) {
         self.goal = goal
         self.computerId = computerId
+        self.runtime = computerId
         self.attachRunId = attachRunId
         self.client = client
         if let attachRunId {
@@ -109,21 +115,23 @@ final class ACIAgentRunViewModel: ObservableObject {
         guard !hasStarted else { return }
         hasStarted = true
 
-        startEvents()
         streamTask = Task { [weak self] in
             guard let self else { return }
             do {
+                if self.computerId == nil { self.runtime = try await InstanceConnection.runtimeAPIRelayTarget() }
+                try Task.checkCancellation()
+                self.startEvents()
                 let sessionId: String
                 if let attached = self.attachRunId {
                     sessionId = attached
                 } else {
-                    let run = try await self.client.startRun(goal: self.goal)
+                    let run = try await self.client.startRun(goal: self.goal, runtimeId: self.runtime)
                     self.runId = run.sessionId
                     if self.adapterId == nil { self.adapterId = run.adapterId }
                     sessionId = run.sessionId
                 }
 
-                for try await event in self.client.stream(runId: sessionId) {
+                for try await event in self.client.stream(runId: sessionId, runtimeId: self.runtime) {
                     self.apply(event)
                 }
 
@@ -153,14 +161,14 @@ final class ACIAgentRunViewModel: ObservableObject {
         eventsTask?.cancel()
         eventsTask = Task { [weak self] in
             guard let self else { return }
-            let computer: String?
-            if let id = self.computerId { computer = id }
+            let computer: String?, runtime = self.runtime
+            if let id = runtime { computer = id }
             else { computer = await RuntimeRelayStore.shared.resolveActiveRuntimeId() }
             guard let computer else { return }
             self.resolvedComputerId = computer
             while !Task.isCancelled {
                 do {
-                    let events = self.client.computerEvents(computerId: computer, runtimeId: self.computerId)
+                    let events = self.client.computerEvents(computerId: computer, runtimeId: runtime)
                     // A screen opened late, or back from a drop, still gets the card.
                     await self.syncAsk()
                     for try await event in events {
@@ -316,23 +324,27 @@ final class ACIAgentRunViewModel: ObservableObject {
     func approveGate(scope: String?) {
         guard case .approval(let request) = gate else { return }
         gate = nil
-        let client = self.client, runtime = computerId
-        Task { [client, weak self] in
-            do {
-                let result = try await client.approveHandoff(approvalId: request.approvalId, scope: scope, runtimeId: runtime)
-                // "For this task" was asked but the server approved once: say so.
-                if let note = result.note { await MainActor.run { self?.lastMessage = note } }
-            } catch let error as ACIApproveError {
-                await MainActor.run { self?.lastMessage = error.errorDescription }
-            } catch {}
+        answer { [weak self] client, runtime in
+            let result = try await client.approveHandoff(approvalId: request.approvalId, scope: scope, runtimeId: runtime)
+            // "For this task" was asked but the server approved once: say so.
+            if let note = result.note { await MainActor.run { self?.lastMessage = note } }
+        }
+    }
+
+    /// Sends an answer to the runtime that raised the card, and says so when it needs the person signed in.
+    private func answer(_ send: @escaping @Sendable (ACIAgentClient, String?) async throws -> Void) {
+        let client = self.client, runtime = self.runtime
+        Task { [weak self] in
+            do { try await send(client, runtime) }
+            catch let error as ACIApproveError { self?.lastMessage = error.errorDescription }
+            catch {}
         }
     }
 
     func denyGate() {
         guard case .approval(let request) = gate else { return }
         gate = nil
-        let client = self.client, runtime = computerId
-        Task { [client] in try? await client.denyHandoff(approvalId: request.approvalId, runtimeId: runtime) }
+        answer { try await $0.denyHandoff(approvalId: request.approvalId, runtimeId: $1) }
     }
 
     /// Sends the typed secret to the masked box. The value is passed straight
@@ -341,24 +353,17 @@ final class ACIAgentRunViewModel: ObservableObject {
         guard case .needsYou = gate, !text.isEmpty else { return }
         gate = nil
         guard let computer = resolvedComputerId ?? computerId else { return }
-        let client = self.client, runtime = computerId
-        Task { [client] in
-            try? await client.submitSecret(computerId: computer, text: text, saveAs: saveAs, runtimeId: runtime)
-        }
+        answer { try await $0.submitSecret(computerId: computer, text: text, saveAs: saveAs, runtimeId: $1) }
     }
 
     func continueGate() {
         let current = gate
         gate = nil
         guard let computer = resolvedComputerId ?? computerId else { return }
-        let client = self.client, runtime = computerId
-        Task { [client] in
-            switch current {
-            case .blocked:
-                try? await client.resolveBlock(computerId: computer, action: "continue", runtimeId: runtime)
-            default:
-                try? await client.humanDone(computerId: computer, runtimeId: runtime)
-            }
+        if case .blocked = current {
+            answer { try await $0.resolveBlock(computerId: computer, action: "continue", runtimeId: $1) }
+        } else {
+            answer { try await $0.humanDone(computerId: computer, runtimeId: $1) }
         }
     }
 
@@ -366,12 +371,10 @@ final class ACIAgentRunViewModel: ObservableObject {
         let current = gate
         gate = nil
         if case .blocked = current, let computer = resolvedComputerId ?? computerId {
-            let client = self.client, runtime = computerId
-            Task { [client] in try? await client.resolveBlock(computerId: computer, action: "stop", runtimeId: runtime) }
+            answer { try await $0.resolveBlock(computerId: computer, action: "stop", runtimeId: $1) }
         }
         if case .needsYou(let request) = current, request.secret, let computer = resolvedComputerId ?? computerId {
-            let client = self.client, runtime = computerId
-            Task { [client] in try? await client.cancelSecret(computerId: computer, runtimeId: runtime) }
+            answer { try await $0.cancelSecret(computerId: computer, runtimeId: $1) }
         }
         stop()
     }
@@ -381,7 +384,7 @@ final class ACIAgentRunViewModel: ObservableObject {
     func rerun(on target: ACIRerunTarget) {
         guard case .blocked(let block) = gate else { return }
         gate = nil
-        let client = self.client, runtime = computerId
+        let client = self.client, runtime = self.runtime
         let goal = self.goal, previous = block.runId ?? runId
         let computer = resolvedComputerId ?? computerId
         Task { [weak self, client] in
@@ -409,13 +412,10 @@ final class ACIAgentRunViewModel: ObservableObject {
         streamTask?.cancel(); streamTask = nil
         eventsTask?.cancel(); eventsTask = nil
         frameTask?.cancel(); frameTask = nil
-        if controlHeld, let old = resolvedComputerId ?? computerId {
-            let client = self.client, runtime = computerId
-            Task { [client] in try? await client.releaseControl(computerId: old, runtimeId: runtime) }
-        }
-        controlHeld = false
+        handBack()
         displayRunId = nil
         computerId = computer
+        runtime = computer
         resolvedComputerId = computer
         attachRunId = newRun
         runId = newRun
@@ -438,11 +438,16 @@ final class ACIAgentRunViewModel: ObservableObject {
         guard !controlHeld, !controlBusy, let computer = resolvedComputerId ?? computerId else { return }
         controlBusy = true
         controlError = nil
-        let client = self.client, runtime = computerId
+        let client = self.client, runtime = self.runtime
         Task { [weak self, client] in
             do {
-                try await client.takeControl(computerId: computer, runtimeId: runtime)
-                await MainActor.run { self?.controlHeld = true; self?.controlBusy = false; self?.startFrames() }
+                let acquired = try await client.takeControl(computerId: computer, runtimeId: runtime)
+                await MainActor.run {
+                    self?.held = (computer, runtime, acquired)
+                    self?.controlHeld = true
+                    self?.controlBusy = false
+                    self?.startFrames()
+                }
             } catch {
                 await MainActor.run { self?.controlError = "Couldn't take control."; self?.controlBusy = false }
             }
@@ -450,10 +455,13 @@ final class ACIAgentRunViewModel: ObservableObject {
     }
 
     func handBack() {
-        guard controlHeld, let computer = resolvedComputerId ?? computerId else { return }
+        guard controlHeld, let held else { return }
         controlHeld = false
-        let client = self.client, runtime = computerId
-        Task { [client] in try? await client.releaseControl(computerId: computer, runtimeId: runtime) }
+        self.held = nil
+        let client = self.client
+        Task { [client] in
+            try? await client.releaseControl(computerId: held.computer, runtimeId: held.runtime, acquiredAt: held.acquiredAt)
+        }
     }
 
     /// A tap on the live view, as a fraction (0...1) of the screen.
@@ -466,13 +474,13 @@ final class ACIAgentRunViewModel: ObservableObject {
 
     func type(_ text: String) {
         guard controlHeld, !text.isEmpty, let computer = resolvedComputerId ?? computerId else { return }
-        let client = self.client, runtime = computerId
+        let client = self.client, runtime = self.runtime
         Task { [client] in try? await client.keyboard(computerId: computer, text: text, runtimeId: runtime) }
     }
 
     func press(key: String) {
         guard controlHeld, let computer = resolvedComputerId ?? computerId else { return }
-        let client = self.client, runtime = computerId
+        let client = self.client, runtime = self.runtime
         Task { [client] in try? await client.keyboard(computerId: computer, key: key, runtimeId: runtime) }
     }
 
@@ -483,7 +491,7 @@ final class ACIAgentRunViewModel: ObservableObject {
         let h = agentAction?.screenH ?? Double(screenshot.map { $0.size.height * $0.scale } ?? 0)
         guard w > 1, h > 1 else { return }
         let x = Int((min(max(fx, 0), 1) * w).rounded()), y = Int((min(max(fy, 0), 1) * h).rounded())
-        let client = self.client, runtime = computerId
+        let client = self.client, runtime = self.runtime
         Task { [client] in
             try? await client.mouse(computerId: computer, action: action, x: x, y: y,
                                     button: button, amount: amount, runtimeId: runtime)
@@ -499,7 +507,7 @@ final class ACIAgentRunViewModel: ObservableObject {
                 guard let self else { return }
                 if let computer = self.resolvedComputerId ?? self.computerId,
                    let data = try? await self.client.screenshot(computerId: computer, runId: self.displayRunId,
-                                                                runtimeId: self.computerId),
+                                                                runtimeId: self.runtime),
                    let image = UIImage(data: data) {
                     self.screenshot = image
                 }
@@ -524,8 +532,11 @@ final class ACIAgentRunViewModel: ObservableObject {
         // Fire-and-forget like the web (`.catch(() => {})`). The client is
         // captured strongly so the POST still fires if the view (and this
         // view model) is torn down right after Stop/leave.
-        let client = self.client
-        Task { [client] in try? await client.stop(runId: runId) }
+        let client = self.client, runtime = self.runtime
+        Task { [client] in
+            if let runtime { try? await client.stopRun(runId: runId, runtimeId: runtime, bearer: nil) }
+            else { try? await client.stop(runId: runId) }
+        }
     }
 
     /// Leaving the run view abandons the run — the web closes its
@@ -553,8 +564,7 @@ final class ACIAgentRunViewModel: ObservableObject {
         guard let runId, requiresApproval else { return }
         status = .running
         currentAction = nil
-        let client = self.client
-        Task { [client] in try? await client.approve(runId: runId, deny: deny) }
+        answer { try await $0.approve(runId: runId, deny: deny, runtimeId: $1) }
     }
 
     /// Error-state retry affordance: fresh run for the same goal.

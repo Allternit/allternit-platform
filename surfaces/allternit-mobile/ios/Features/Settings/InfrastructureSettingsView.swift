@@ -103,10 +103,10 @@ struct InfrastructureSettingsView: View {
             }
 
             if case .up = mesh.state {
-                Button("Stop mesh node") { mesh.stop() }
+                Button("Stop mesh node") { mesh.disconnect() }
                     .font(.subheadline)
             } else {
-                Button("Start mesh node") { Task { await mesh.startWithPlatformAuth() } }
+                Button("Start mesh node") { Task { await mesh.connect() } }
                     .font(.subheadline)
                     .disabled(mesh.state == .starting)
             }

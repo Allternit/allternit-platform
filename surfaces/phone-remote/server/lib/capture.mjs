@@ -1,4 +1,5 @@
-// capture.mjs — screen capture sources producing JPEG frames.
+// capture.mjs — screen capture sources producing JPEG frames, or H.264 access
+// units with codec: 'h264' (ScreenCaptureKit only; the other sources are JPEG).
 // Default: ScreenCaptureKit helper (sc_capture binary, length-prefixed JPEGs
 // on stdout). Fallback: `screencapture -x` in a loop (+ resize_jpeg downscale).
 // Emits 'frame' (Buffer) and 'info' ({width, height} = capture image pixels).
@@ -50,7 +51,14 @@ export async function checkScreenRecordingPermission() {
   }
 }
 
-export async function buildSwiftHelper() {
+// One build at a time: the JPEG and H.264 captures share the binary.
+let building = null;
+export function buildSwiftHelper() {
+  building ??= compileSwiftHelper().finally(() => { building = null; });
+  return building;
+}
+
+async function compileSwiftHelper() {
   mkdirSync(dirname(SWIFT_BIN), { recursive: true });
   await execFileP('swiftc', ['-O', '-o', SWIFT_BIN, SWIFT_SRC], { timeout: 180000 });
 }
@@ -63,15 +71,17 @@ async function ensureResizer() {
 }
 
 export class Capture extends EventEmitter {
-  constructor({ mode = 'sckit', fps = 10, scale = 0.5, quality = 0.6, log = console.error, watchdogMs = 5000 } = {}) {
+  constructor({ mode = 'sckit', fps = 10, scale = 0.5, quality = 0.6, codec = 'jpeg', log = console.error, watchdogMs = 5000 } = {}) {
     super();
     this.mode = mode;
     this.fps = fps;
     this.scale = scale;
     this.quality = quality;
+    this.codec = codec;
     this.log = log;
     this.child = null;
     this.running = false;
+    this.maxKbps = 0; // H.264 ceiling asked for by viewers; 0 = the sender's own
     this.actualMode = null;
     this.lastFrame = null;
     this.lastInfo = { width: 0, height: 0 };
@@ -101,9 +111,12 @@ export class Capture extends EventEmitter {
         await this.#startSckit();
         return;
       } catch (err) {
+        if (this.codec === 'h264') { this.#die(`h264 capture unavailable: ${err.message}`); return; }
         this.log(`[capture] ScreenCaptureKit unavailable: ${err.message} — falling back to screencapture loop`);
       }
     }
+    // The loops below only make JPEG. Never hand those to an H.264 viewer.
+    if (this.codec === 'h264') { this.#die('h264 capture needs ScreenCaptureKit'); return; }
     if (process.platform === 'darwin') {
       this.#startScreencaptureLoop();
       return;
@@ -115,10 +128,16 @@ export class Capture extends EventEmitter {
     if (!existsSync(SWIFT_BIN)) {
       this.log('[capture] building sc_capture.swift (first run)…');
       await buildSwiftHelper();
+      // The last H.264 viewer can leave during the build.
+      if (this.codec === 'h264' && !this.running) return;
     }
-    const child = spawn(SWIFT_BIN, ['--fps', String(this.fps), '--scale', String(this.scale), '--quality', String(this.quality)]);
+    const child = spawn(SWIFT_BIN, ['--fps', String(this.fps), '--scale', String(this.scale), '--quality', String(this.quality), '--codec', this.codec]);
+    child.stdin.on('error', () => {}); // the helper can exit before a keyframe request lands
     this.child = child;
     this.actualMode = 'sckit';
+    // A spawn failure must not take down the server with the H.264 capture.
+    if (this.codec === 'h264') child.on('error', (err) => this.#die(`h264 capture unavailable: ${err.message}`));
+    if (this.maxKbps) this.setMaxKbps(this.maxKbps);
 
     let buf = Buffer.alloc(0);
     child.stdout.on('data', (d) => {
@@ -170,6 +189,10 @@ export class Capture extends EventEmitter {
       this.running = false;
       // 3 = Screen Recording TCC denied — surfaced, never faked.
       this.emit('exit', code);
+      if (this.codec === 'h264' && code === 3) {
+        this.#die('Screen Recording permission denied');
+        return;
+      }
       if (this.actualMode === 'sckit' && code === 3) {
         this.log('[capture] Screen Recording permission denied for this process tree — see README TCC runbook; falling back to screencapture loop');
         this.running = true;
@@ -180,6 +203,17 @@ export class Capture extends EventEmitter {
         this.#restartSckit(`sc_capture exited unexpectedly (code ${code})`);
       }
     });
+  }
+
+  /** Ask an H.264 capture for a keyframe now: a viewer joined or lost frames. */
+  requestKeyframe() {
+    if (this.codec === 'h264' && this.child?.stdin?.writable) this.child.stdin.write('k');
+  }
+
+  /** H.264 only: lower the bitrate while running; 0 restores the sender's own. */
+  setMaxKbps(kbps) {
+    this.maxKbps = kbps;
+    if (this.codec === 'h264' && this.child?.stdin?.writable) this.child.stdin.write(`b${kbps}\n`);
   }
 
   /** One in-process sckit restart after a watchdog trip or unexpected exit. */

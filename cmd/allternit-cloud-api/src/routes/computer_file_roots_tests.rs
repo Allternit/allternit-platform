@@ -359,6 +359,7 @@ fn a_device_paired_after_turning_it_on_starts_off() {
         last_sample: None,
         services_count: None,
         last_backup_at: None,
+        hardware_model: None,
         aliases: vec![],
         paired_id: None,
         whole_disk: None,

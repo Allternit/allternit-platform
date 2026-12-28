@@ -124,6 +124,43 @@ The overlay plays `computer.action` events from the computer's events channel in
 
 If a site asks for a value the agent doesn't have, such as a password, a 2FA code or a card security code, a small box appears under the computer's screen with a label saying what is needed. Type the value into the masked field (the eye button shows what you typed) and press Send. It is typed straight into the field on the computer; the agent never sees it and it is not written to the chat or the logs. Tick **Save to vault** to keep it for next time, bound to that site. Cancel tells the agent you declined. If you take more than 10 minutes the request expires and the box says so. The box looks the same on Desktop, the phone layout and the installed web app.
 
+## See and control your Mac live
+
+Your phone and your other computers can show your Mac's screen as live video and use its mouse and keyboard.
+
+1. On the Mac, open Allternit Desktop and go to **Settings → Devices**.
+2. Turn on **Let my devices see and control this computer**. It is off until you turn it on.
+3. If macOS asks, allow **Screen Recording** and **Accessibility** for Allternit.
+4. On your phone or other computer, open **Computers**, choose the Mac, and open its screen.
+
+Picking your other Mac in the computer picker also gives live video. If that Mac can't send it, Screen Sharing is used.
+
+- **Bots stop too:** taking control of that Mac also stops bots driven from the computer you're on.
+- **Approval and safety cards:** in Allternit Desktop and on the web, cards for that Mac show over its screen while you watch. To answer one you need to be signed in. The iPhone and Android apps ask in their notifications and computer agent screens instead.
+
+- **What protects it:** your Allternit sign-in and this switch. Live video does not ask for the Mac's password. One person controls the Mac at a time; anyone else on the account watches.
+- **Turning it off** ends live video for anyone watching. The switch also covers the older desktop viewer in the web and phone apps.
+- **With the switch off**, or on a computer that can't send live video, Allternit uses Screen Sharing if you set that up on the Mac. macOS guards that with its own switch and password.
+- **Data use:** away from your own network, an hour of live video can use up to about 2.7 GB.
+
+### How the video reaches you
+
+Allternit first tries your own private network, then goes through Allternit. While live video is on screen, one line says which one you got:
+
+| Line | What it means |
+| --- | --- |
+| **Over your private network** | The video travels over the private network between your devices. That traffic may pass through Allternit's own network relay server, and it stays encrypted between your devices. |
+| **Through Allternit** | The video travels through Allternit's relay. |
+
+- **Can use the private network:** the iPhone app and Allternit Desktop, when the private network is already connected. A screen that starts through Allternit moves to your private network by itself once that is connected, and the line changes.
+- **On iPhone:** the setting **Use your private network for live screens** is on by default. **Disconnect this phone** stays in effect until you connect again.
+- **Cannot:** a browser, the phone web app and the Android app, including the Google Play version. These always go through Allternit.
+- **One extra device:** a Mac that shares its screen shows up in your private network as a device named `allternit-desktop-screen`. It is online only while the sharing switch is on and Allternit Desktop is signed in.
+
+The Screen Sharing fallback and a Mac showing its own screen have no line.
+
+For developers: the stream is `/ws/computers/:id/stream`, offered as `ws.stream` in the computer's view status. When it is missing for a reason someone can change at the Mac, `ws.streamOff` says `turned_off` or `permission_needed`. See [Screen capture](/operations/screen-capture).
+
 ## Which computer your phone and the web use
 
 m.allternit.com, ai.allternit.com and other cloud surfaces send each request to one of your computers, called your default node. It's picked this way:

@@ -42,6 +42,7 @@ struct AllternitApp: App {
         PhoneSurfacesGallery.installIfRequested()
         CloudCreditsGallery.installIfRequested()
         MessagesBridgeGallery.installIfRequested()
+        ComputersGallery.installIfRequested()
         if launchArgumentEnabled("reset-onboarding") {
             OnboardingStore.shared.reset()
         }

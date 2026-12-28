@@ -20,6 +20,10 @@ Protocol (stdin →):
   {"type":"scroll",    "dx":i, "dy":i}             wheel units (lines)
   {"type":"text",      "text":"..."}               unicode-safe
   {"type":"key",       "key":"return", "mods":["cmd","shift"]}
+  {"type":"keysym",    "keysym":i, "down":bool}    X11 keysym, one edge; modifiers stay held
+
+"move" takes "drag":"left"|"right" while that button is held; "mousedown" and
+"mouseup" take "clickState":2|3 for a double or triple click.
 
 Responses (stdout ←): {"ok":true,...} or {"ok":false,"error":"..."}.
 On startup: {"type":"ready","accessibilityTrusted":bool,"dryRun":bool}.
@@ -82,6 +86,67 @@ MOUSE_TYPES = {
 MOUSE_BUTTONS = {"left": Quartz.kCGMouseButtonLeft, "right": Quartz.kCGMouseButtonRight}
 
 
+# X11 keysyms (what clients send over RFB) → macOS keycodes.
+SPECIAL_KEYSYMS = {
+    0xFF08: 51, 0xFF09: 48, 0xFF0D: 36, 0xFF1B: 53, 0xFF8D: 76, 0xFFFF: 117,
+    0xFF50: 115, 0xFF51: 123, 0xFF52: 126, 0xFF53: 124, 0xFF54: 125,
+    0xFF55: 116, 0xFF56: 121, 0xFF57: 119, 0xFF63: 114, 0xFFE5: 57,
+    **{0xFFBE + i: KEY_CODES[f"f{i + 1}"] for i in range(12)},
+}
+# Super and Meta are Command, Alt is Option.
+MODIFIER_KEYSYMS = {
+    0xFFE1: (56, "shift"), 0xFFE2: (60, "shift"), 0xFFE3: (59, "ctrl"), 0xFFE4: (62, "ctrl"),
+    0xFFE7: (55, "cmd"), 0xFFE8: (54, "cmd"), 0xFFEB: (55, "cmd"), 0xFFEC: (54, "cmd"),
+    0xFFE9: (58, "opt"), 0xFFEA: (61, "opt"), 0xFE03: (61, "opt"),
+}
+US_SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
+US_PUNCTUATION = {
+    "`": 50, "-": 27, "=": 24, "[": 33, "]": 30, "\\": 42, ";": 41, "'": 39,
+    ",": 43, ".": 47, "/": 44, " ": 49,
+}
+held_modifiers = {}  # keysym → flag
+
+
+def _held_flags():
+    flags = 0
+    for f in held_modifiers.values():
+        flags |= f
+    return flags
+
+
+def do_keysym(keysym, down):
+    modifier = MODIFIER_KEYSYMS.get(keysym)
+    char = None
+    if modifier:
+        code, name = modifier
+        if down:
+            held_modifiers[keysym] = MOD_FLAGS[name]
+        else:
+            held_modifiers.pop(keysym, None)
+    elif keysym in SPECIAL_KEYSYMS:
+        code = SPECIAL_KEYSYMS[keysym]
+    else:
+        if 0x20 <= keysym <= 0x7E or 0xA0 <= keysym <= 0xFF:
+            char = chr(keysym)
+        elif 0x01000100 <= keysym <= 0x0110FFFF:
+            char = chr(keysym - 0x01000000)
+        else:
+            return {"ok": False, "error": f"unknown keysym: {keysym}"}
+        base = US_SHIFTED.get(char, char.lower())
+        code = US_PUNCTUATION.get(base)
+        if code is None:
+            code = KEY_CODES.get(base, 0) if len(base) == 1 else 0
+    ev = Quartz.CGEventCreateKeyboardEvent(_source(), code, down)
+    flags = _held_flags()
+    if flags or modifier:
+        Quartz.CGEventSetFlags(ev, flags)
+    # With Command or Control down the system derives the character (shortcuts).
+    if char and not flags & (MOD_FLAGS["cmd"] | MOD_FLAGS["ctrl"]):
+        Quartz.CGEventKeyboardSetUnicodeString(ev, len(char.encode("utf-16-le")) // 2, char)
+    _post(ev)
+    return None
+
+
 def _source():
     return Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
 
@@ -94,10 +159,15 @@ def _mouse_event(kind, button, x, y, clicks=1):
     ev = Quartz.CGEventCreateMouseEvent(_source(), MOUSE_TYPES[(button, kind)], (x, y), MOUSE_BUTTONS[button])
     if clicks > 1:
         Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGMouseEventClickState, clicks)
+    if held_modifiers:
+        Quartz.CGEventSetFlags(ev, _held_flags())
     _post(ev)
 
 
-def do_move(x, y):
+def do_move(x, y, drag=None):
+    if drag in MOUSE_BUTTONS:
+        _mouse_event("drag", drag, x, y)
+        return
     ev = Quartz.CGEventCreateMouseEvent(_source(), Quartz.kCGEventMouseMoved, (x, y), 0)
     _post(ev)
 
@@ -111,6 +181,8 @@ def do_click(x, y, button, clicks):
 def do_scroll(dx, dy):
     ev = Quartz.CGEventCreateScrollWheelEvent(
         _source(), Quartz.kCGScrollEventUnitLine, 2, int(-dy), int(-dx))
+    if held_modifiers:
+        Quartz.CGEventSetFlags(ev, _held_flags())
     _post(ev)
 
 
@@ -155,7 +227,7 @@ def displaysize():
     return {"ok": True, "width": bounds.size.width, "height": bounds.size.height}
 
 
-KNOWN_TYPES = {"ping", "mousepos", "displaysize", "move", "mousedown", "mouseup", "click", "scroll", "text", "key"}
+KNOWN_TYPES = {"ping", "mousepos", "displaysize", "move", "mousedown", "mouseup", "click", "scroll", "text", "key", "keysym"}
 
 
 def handle(cmd):
@@ -177,11 +249,11 @@ def handle(cmd):
         return {"ok": False, "error": f"unknown button: {button}"}
 
     if t == "move":
-        do_move(x, y)
+        do_move(x, y, cmd.get("drag"))
     elif t == "mousedown":
-        _mouse_event("down", button, x, y)
+        _mouse_event("down", button, x, y, clicks=int(cmd.get("clickState", 1)))
     elif t == "mouseup":
-        _mouse_event("up", button, x, y)
+        _mouse_event("up", button, x, y, clicks=int(cmd.get("clickState", 1)))
     elif t == "click":
         do_click(x, y, button, int(cmd.get("clicks", 1)))
     elif t == "scroll":
@@ -190,6 +262,10 @@ def handle(cmd):
         do_text(str(cmd.get("text", "")))
     elif t == "key":
         err = do_key(str(cmd.get("key", "")), cmd.get("mods"))
+        if err:
+            return err
+    elif t == "keysym":
+        err = do_keysym(int(cmd.get("keysym", 0)), bool(cmd.get("down")))
         if err:
             return err
     return {"ok": True}

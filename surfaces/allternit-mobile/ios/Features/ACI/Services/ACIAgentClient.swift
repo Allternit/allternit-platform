@@ -98,19 +98,31 @@ final class ACIAgentClient: @unchecked Sendable {
     /// failures are skipped (the web parser ignores malformed events).
     /// Server-side stop is the caller's job (`stop(runId:)`) — cancelling the
     /// consumer only tears down the local connection.
-    func stream(runId: String) -> AsyncThrowingStream<ACIEvent, Error> {
+    /// `runtimeId`: the computer the run is on; nil = the active one.
+    func stream(runId: String, runtimeId: String? = nil) -> AsyncThrowingStream<ACIEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var request = try await client.authorizedRequest(
-                        url: baseURL.appendingPathComponent("stream/\(Self.escape(runId))")
-                    )
+                    var request: URLRequest
+                    if let runtimeId, !runtimeId.isEmpty {
+                        request = URLRequest(url: RuntimeRelayClient.relayBaseURL(runtimeId: runtimeId)
+                            .appendingPathComponent("api/aci/stream/\(Self.escape(runId))"))
+                    } else {
+                        request = try await client.authorizedRequest(
+                            url: baseURL.appendingPathComponent("stream/\(Self.escape(runId))")
+                        )
+                    }
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     // Runs are long-lived; the default 60s idle timeout would
                     // kill quiet stretches between screenshots.
                     request.timeoutInterval = 600
 
-                    let (bytes, response) = try await InstanceConnection.runtimeAPIBytes(for: request, session: client.session)
+                    let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+                    if let runtimeId, !runtimeId.isEmpty {
+                        (bytes, response) = try await RuntimeRelayClient.shared.stream(request, runtimeId: runtimeId)
+                    } else {
+                        (bytes, response) = try await InstanceConnection.runtimeAPIBytes(for: request, session: client.session)
+                    }
                     try client.validate(response)
 
                     let decoder = JSONDecoder()
@@ -167,15 +179,9 @@ final class ACIAgentClient: @unchecked Sendable {
     /// Approves — or with `deny: true` denies — the action a run in
     /// `WaitingApproval` is parked on (`POST /api/aci/approve/:id[?deny=true]`,
     /// browserAgent.store.ts:940-949).
-    func approve(runId: String, deny: Bool = false) async throws {
-        var url = baseURL.appendingPathComponent("approve/\(Self.escape(runId))")
-        if deny, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            components.queryItems = [URLQueryItem(name: "deny", value: "true")]
-            url = components.url ?? url
-        }
-        let request = try await client.authorizedRequest(url: url, method: "POST")
-        let (data, response) = try await InstanceConnection.runtimeAPIData(for: request, session: client.session)
-        try client.validate(response, data: data)
+    func approve(runId: String, deny: Bool = false, runtimeId: String? = nil) async throws {
+        _ = try await send(path: "aci/approve/\(Self.escape(runId))", runtimeId: runtimeId, bearer: nil, person: true,
+                           query: deny ? [URLQueryItem(name: "deny", value: "true")] : [])
     }
 
     /// Web uses plain session ids in the path; percent-encode anyway as
@@ -190,8 +196,9 @@ final class ACIAgentClient: @unchecked Sendable {
     /// through that computer's relay (a push action or a re-run target that is
     /// not the active computer); `bearer` is the background credential when
     /// there is no UI to ask AuthManager. Otherwise the same connection path
-    /// as every other `/api/aci/*` call.
-    private func send(path: String, runtimeId: String?, bearer: String?,
+    /// as every other `/api/aci/*` call. `person`: an answer on a card, which
+    /// carries the person's own session token as proof (stream contract, 10a).
+    private func send(path: String, runtimeId: String?, bearer: String?, person: Bool = false,
                       body: Data? = nil, method: String = "POST",
                       query: [URLQueryItem] = [], personProof: Bool = false,
                       timeout: TimeInterval? = nil) async throws -> (Data, URLResponse) {
@@ -217,6 +224,13 @@ final class ACIAgentClient: @unchecked Sendable {
             request.setValue("Bearer \(bearer ?? "")", forHTTPHeaderField: "Authorization")
         }
         if let timeout { request.timeoutInterval = timeout }
+        if person, bearer == nil {
+            if let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+                request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+            } else if runtimeId?.isEmpty == false {
+                throw ACIApproveError.signedOut
+            }
+        }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -243,6 +257,8 @@ final class ACIAgentClient: @unchecked Sendable {
     private static func applying(_ query: [URLQueryItem], to url: URL) -> URL {
         guard !query.isEmpty, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         parts.queryItems = query
+        // URLComponents leaves "+" alone, and a server reads that as a space ("…+00:00").
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return parts.url ?? url
     }
 
@@ -278,7 +294,7 @@ final class ACIAgentClient: @unchecked Sendable {
     /// Denies it (`POST /api/aci/handoff/:approval_id/deny`). No auth prompt.
     func denyHandoff(approvalId: String, runtimeId: String? = nil, bearer: String? = nil) async throws {
         _ = try await send(path: "aci/handoff/\(Self.escape(approvalId))/deny",
-                           runtimeId: runtimeId, bearer: bearer)
+                           runtimeId: runtimeId, bearer: bearer, person: true)
     }
 
     /// Stops a run with an explicit relay target and credential (the push
@@ -290,7 +306,7 @@ final class ACIAgentClient: @unchecked Sendable {
     /// "Continue" after the bot asked for you (`POST .../human-done`).
     func humanDone(computerId: String, runtimeId: String? = nil, bearer: String? = nil) async throws {
         _ = try await send(path: "v1/computers/\(Self.escape(computerId))/human-done",
-                           runtimeId: runtimeId, bearer: bearer)
+                           runtimeId: runtimeId, bearer: bearer, person: true)
     }
 
     /// Answers a detected block (`POST .../block-resolve`): "continue",
@@ -300,7 +316,7 @@ final class ACIAgentClient: @unchecked Sendable {
         var body: [String: String] = ["action": action]
         if let rerunTarget { body["rerun_target"] = rerunTarget }
         _ = try await send(path: "v1/computers/\(Self.escape(computerId))/block-resolve",
-                           runtimeId: runtimeId, bearer: bearer,
+                           runtimeId: runtimeId, bearer: bearer, person: true,
                            body: try JSONSerialization.data(withJSONObject: body))
     }
 
@@ -356,14 +372,19 @@ final class ACIAgentClient: @unchecked Sendable {
     // MARK: - Agent browser: take over, secret, re-run, live view
 
     /// A person takes control of the computer (`POST .../control/take`). While
-    /// they hold it, the bot's calls are refused.
-    func takeControl(computerId: String, runtimeId: String? = nil) async throws {
-        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/control/take", runtimeId: runtimeId, bearer: nil)
+    /// they hold it, the bot's calls are refused. Returns the lease's `acquired_at`.
+    @discardableResult
+    func takeControl(computerId: String, runtimeId: String? = nil) async throws -> String? {
+        let (data, _) = try await send(path: "v1/computers/\(Self.escape(computerId))/control/take", runtimeId: runtimeId, bearer: nil)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (json?["control"] as? [String: Any])?["acquired_at"] as? String
     }
 
-    /// Hands it back (`POST .../control/release`).
-    func releaseControl(computerId: String, runtimeId: String? = nil) async throws {
-        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/control/release", runtimeId: runtimeId, bearer: nil)
+    /// Hands it back (`POST .../control/release`). Only the lease taken then:
+    /// a late release must not end control taken since.
+    func releaseControl(computerId: String, runtimeId: String? = nil, acquiredAt: String?) async throws {
+        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/control/release", runtimeId: runtimeId, bearer: nil,
+                           query: acquiredAt.map { [URLQueryItem(name: "acquired_at", value: $0)] } ?? [])
     }
 
     /// Mouse on a computer you hold control of (`POST .../mouse`), screen pixels.
@@ -391,12 +412,12 @@ final class ACIAgentClient: @unchecked Sendable {
     func submitSecret(computerId: String, text: String, saveAs: String? = nil, runtimeId: String? = nil) async throws {
         var body: [String: String] = ["text": text]
         if let saveAs, !saveAs.isEmpty { body["save_as"] = saveAs }
-        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/secret", runtimeId: runtimeId, bearer: nil,
+        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/secret", runtimeId: runtimeId, bearer: nil, person: true,
                            body: try JSONSerialization.data(withJSONObject: body))
     }
 
     func cancelSecret(computerId: String, runtimeId: String? = nil) async throws {
-        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/secret", runtimeId: runtimeId, bearer: nil,
+        _ = try await send(path: "v1/computers/\(Self.escape(computerId))/secret", runtimeId: runtimeId, bearer: nil, person: true,
                            body: try JSONSerialization.data(withJSONObject: ["cancel": true]))
     }
 
@@ -657,7 +678,14 @@ enum ACIRunError: Error { case computerUnavailable }
 
 enum ACIApproveError: Error, LocalizedError {
     case needsSignedInApp
-    var errorDescription: String? { "Approve from your signed-in app." }
+    /// Nothing was sent: there is no session to prove who answers.
+    case signedOut
+    var errorDescription: String? {
+        switch self {
+        case .needsSignedInApp: return "Approve from your signed-in app."
+        case .signedOut: return "Sign in to Allternit to answer this."
+        }
+    }
 }
 
 struct ACIRerunTarget: Sendable, Equatable, Identifiable {

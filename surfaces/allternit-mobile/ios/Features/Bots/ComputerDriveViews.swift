@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // -----------------------------------------------------------------------------
@@ -6,6 +7,7 @@ import SwiftUI
 // lease decides who drives (`/api/v1/computers/:id/control[/take|/release]`),
 // a short-lived VNC token is minted per connect (`…/ws-token`, read-only
 // unless this device holds the lease — server-enforced), and the stream is
+// `/ws/computers/:id/stream` (H.264) when the computer offers it, else
 // `/ws/computers/:id/vnc` rendered by the existing native RFB stack
 // (Features/Agents/Desktop: BotDesktopSession + DesktopInteractionOverlay).
 // A hand-off reconnects, because control is decided when the stream opens.
@@ -94,11 +96,119 @@ enum ScreenControlRecovery {
     static func matches(_ current: ComputerControlLease?, previous: ComputerControlLease?,
                         computer: String, device: String, acquisition: String?) -> Bool {
         guard let current, let previous, let acquisition, !acquisition.isEmpty else { return false }
-        return [previous, current].allSatisfy {
-            $0.computerId == computer && $0.acquiredAt == acquisition &&
-            $0.holder.kind == "user" && $0.holder.deviceId == device &&
-            $0.holder.id == previous.holder.id
+        return [previous, current].allSatisfy { (lease: ComputerControlLease) -> Bool in
+            guard lease.computerId == computer, lease.acquiredAt == acquisition else { return false }
+            guard lease.holder.kind == "user", lease.holder.deviceId == device else { return false }
+            return lease.holder.id == previous.holder.id
         }
+    }
+}
+
+/// Where a computer is viewed, and who may drive it. A paired Mac that another runtime lists has
+/// two ids: its own, on its own runtime, and the `fabric` mirror row. When the Mac offers live
+/// video it is viewed as itself, and control is one act on both leases (stream contract, 10a).
+struct ComputerSeat: Sendable {
+    /// Gives the picture and takes the input.
+    let screen: ComputerScreenTarget
+    /// The mirror row, when `screen` is the Mac's own computer.
+    var mirror: ComputerScreenTarget? = nil
+
+    /// The `acquired_at` of each lease that was taken.
+    struct Hold: Sendable, Equatable {
+        let screen: String
+        let mirror: String?
+    }
+
+    struct State: Sendable {
+        let screen: ComputerControlState
+        let mirror: ComputerControlState?
+
+        /// The Mac's own holder, or the mirror's when the Mac itself has none.
+        var lease: ComputerControlLease? { screen.control ?? mirror?.control }
+        var hold: Hold? { screen.control?.acquiredAt.map { Hold(screen: $0, mirror: mirror?.control?.acquiredAt) } }
+        var guardedRenewal: Bool { screen.guarded_renewal == true && (mirror.map { $0.guarded_renewal == true } ?? true) }
+        var guardedRelease: Bool { screen.guarded_release == true && (mirror.map { $0.guarded_release == true } ?? true) }
+    }
+
+    private struct NotTaken: LocalizedError {
+        var errorDescription: String? { "Control wasn’t taken, because the computer that lists this Mac didn’t allow it. You’re watching." }
+    }
+
+    @MainActor static func find(_ computer: ComputerRecord) async throws -> ComputerSeat {
+        let listed = try ComputerScreenTarget(id: computer.id, readOnly: true, route: computer.screenRoute)
+        guard computer.provider == "fabric", let machine = computer.nativeId, !machine.isEmpty else {
+            return ComputerSeat(screen: try await listed.located())
+        }
+        // Side by side, so a Mac that doesn't answer holds the mirror up only for the limit below.
+        async let row = listed.located()
+        let own = try? await setupWithTimeout(6) { try await ownScreen(of: machine) }
+        try Task.checkCancellation()
+        guard let own else { return ComputerSeat(screen: try await row) }
+        return ComputerSeat(screen: own, mirror: (try? await row) ?? listed)
+    }
+
+    /// The paired machine's own computer, on its own runtime, if it can send live video now.
+    @MainActor private static func ownScreen(of machine: String) async throws -> ComputerScreenTarget? {
+        // Only the account's list knows which runtime a paired machine runs.
+        let machines = try await ACIComputersClient.shared.listConsole()
+        guard let runtime = machines.first(where: { $0.matches(machine) || $0.pairedId == machine }),
+              runtime.isOnline, let id = runtime.runtimeId, !id.isEmpty,
+              let host = ComputerScreenRoute.host(in: try await ComputerScreenRoute.list(on: id)) else { return nil }
+        let target = try ComputerScreenTarget(id: host.id, readOnly: true, route: host.screenRoute)
+        let status = try await target.boundClient().viewStatus(computerId: target.id)
+        return status.ws.stream == nil ? nil : target
+    }
+
+    @MainActor func state() async throws -> State {
+        async let here = Self.control(of: screen)
+        guard let mirror else { return State(screen: try await here, mirror: nil) }
+        async let there = Self.control(of: mirror)
+        return State(screen: try await here, mirror: try await there)
+    }
+
+    @MainActor private static func control(of target: ComputerScreenTarget) async throws -> ComputerControlState {
+        try await target.boundClient().controlState(computerId: target.id)
+    }
+
+    /// Both or neither.
+    @MainActor func take() async throws {
+        let acquired = try await screen.boundClient().takeControl(computerId: screen.id)
+        guard let mirror else { return }
+        do {
+            try await mirror.boundClient().takeControl(computerId: mirror.id)
+        } catch {
+            // Its own task: closing the viewer must not stop this from being given back.
+            await Task { try? await screen.boundClient().releaseControl(computerId: screen.id, acquiredAt: acquired) }.value
+            try Task.checkCancellation()
+            throw NotTaken()
+        }
+    }
+
+    @MainActor func renew(_ hold: Hold) async throws {
+        try await screen.boundClient().takeControl(computerId: screen.id, renewing: hold.screen)
+        if let mirror, let acquired = hold.mirror {
+            try await mirror.boundClient().takeControl(computerId: mirror.id, renewing: acquired)
+        }
+    }
+
+    /// Without a hold (an older server) whatever this person has. One refusal doesn't keep the other lease.
+    @MainActor func release(_ hold: Hold?) async throws {
+        var refused: Error?
+        do { try await screen.boundClient().releaseControl(computerId: screen.id, acquiredAt: hold?.screen) } catch { refused = error }
+        if let mirror, hold == nil || hold?.mirror != nil {
+            do { try await mirror.boundClient().releaseControl(computerId: mirror.id, acquiredAt: hold?.mirror) } catch { refused = refused ?? error }
+        }
+        if let refused { throw refused }
+    }
+
+    /// This device still has every lease it took as `hold`.
+    func holds(_ now: State?, previous: State?, hold: Hold?) -> Bool {
+        guard let now, let previous, let hold else { return false }
+        func same(_ target: ComputerScreenTarget, _ now: ComputerControlLease?, _ previous: ComputerControlLease?, _ acquired: String?) -> Bool {
+            ScreenControlRecovery.matches(now, previous: previous, computer: target.id, device: BotModeClient.deviceId, acquisition: acquired)
+        }
+        return same(screen, now.screen.control, previous.screen.control, hold.screen)
+            && (mirror.map { same($0, now.mirror?.control, previous.mirror?.control, hold.mirror) } ?? true)
     }
 }
 
@@ -106,14 +216,13 @@ struct ComputerDriveView: View {
     let computer: ComputerRecord
 
     @State private var running: Bool
-    @State private var lease: ComputerControlLease? = nil
+    @State private var control: ComputerSeat.State? = nil
     @State private var screen: BotDesktopSession? = nil
     @State private var error: String? = nil
     @State private var isBusy = false
     @State private var isFullScreen = false
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var browsingFiles = false
     private let closeCover: (() -> Void)?
 
@@ -126,39 +235,39 @@ struct ComputerDriveView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var epoch = 0
     @State private var action: Task<Void, Never>?
-    @State private var selection: ComputerScreenTarget?
-    @State private var acquisition: String?
+    @State private var seat: ComputerSeat?
+    @State private var acquisition: ComputerSeat.Hold?
     @State private var guardedRelease = false
     @State private var backgrounded = false
     @State private var recoveryUsed = false
     @State private var nextRenewal = Date.distantPast
 
-    private var portraitPhone: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .regular
-    }
+    /// Phones have no navigation bar here: the keys on the glass carry Back and Files, in both orientations.
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
-    private var portraitNavigation: ComputerScreenCanvas.Navigation {
+    private var phoneNavigation: ComputerScreenCanvas.Navigation {
         .init(name: computer.name, files: { browsingFiles = true }, back: {
             if let closeCover { closeCover() } else { dismiss() }
         })
     }
 
     private var holdsControl: Bool {
-        ScreenControlRecovery.matches(lease, previous: lease, computer: computer.id,
-                                      device: BotModeClient.deviceId, acquisition: acquisition)
+        seat?.holds(control, previous: control, hold: acquisition) ?? false
     }
+
+    private var selection: ComputerScreenTarget? { seat?.screen }
 
     var body: some View {
         viewer(full: false)
             .background(Color.black.ignoresSafeArea())
-            .statusBarHidden(portraitPhone)
+            .statusBarHidden(phone)
             .navigationDestination(isPresented: $browsingFiles) {
                 NativeDriveView(targetKind: "computer", targetId: computer.id)
                     .toolbar(.visible, for: .navigationBar)
             }
             .navigationTitle(computer.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(portraitPhone ? .hidden : .visible, for: .navigationBar)
+            .toolbar(phone ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { NativeDriveView(targetKind: "computer", targetId: computer.id) } label: {
@@ -181,7 +290,7 @@ struct ComputerDriveView: View {
 
     private func viewer(full: Bool) -> some View {
         VStack(spacing: 0) {
-            if let error, screen != nil {
+            if let error, screen != nil, !phone {
                 Text(error).font(.footnote).foregroundStyle(.red).padding(8).frame(maxWidth: .infinity).background(Color("BgSecondary"))
             }
             ZStack {
@@ -193,13 +302,16 @@ struct ComputerDriveView: View {
                                       message: "Start it to see its screen.",
                                       actionTitle: isBusy ? nil : "Start", action: isBusy ? nil : { begin(.start) })
                 } else if let screen {
-                    ComputerScreenCanvas(session: screen, controls: .init(
+                    let controls = ComputerScreenCanvas.Controls(
                         full: full, busy: isBusy, holder: otherHolder,
-                        navigation: portraitPhone && !full ? portraitNavigation : nil,
-                        toggleControl: { begin(holdsControl ? .release : .take) },
-                        toggleSize: { isFullScreen.toggle() }
-                    ))
-                    .id(ObjectIdentifier(screen))
+                        navigation: phone && !full ? phoneNavigation : nil,
+                        toggleControl: { begin(screen.allowsInput ? .release : .take) },
+                        toggleSize: { isFullScreen.toggle() },
+                        notice: error, placeholder: ComputerPictures.shared[computer]
+                    )
+                    // The phone keeps its zoom and pointer when control changes the stream.
+                    if phone { ComputerPhoneScreen(session: screen, controls: controls) }
+                    else { ComputerScreenCanvas(session: screen, controls: controls).id(ObjectIdentifier(screen)) }
                 } else {
                     VStack(spacing: 16) {
                         if let error {
@@ -212,8 +324,8 @@ struct ComputerDriveView: View {
                     }
                 }
             }
-            if portraitPhone && !full && screen == nil && !backgrounded {
-                let navigation = portraitNavigation
+            if phone && !full && screen == nil && !backgrounded {
+                let navigation = phoneNavigation
                 HStack {
                     navigation.backButton
                     Spacer()
@@ -232,7 +344,7 @@ struct ComputerDriveView: View {
     }
 
     private var otherHolder: String? {
-        guard let lease, lease.holder.deviceId != BotModeClient.deviceId else { return nil }
+        guard let lease = control?.lease, lease.holder.deviceId != BotModeClient.deviceId else { return nil }
         return lease.holder.displayLabel
     }
 
@@ -251,29 +363,47 @@ struct ComputerDriveView: View {
         action?.cancel()
         action = nil
         isBusy = false
+        keepPicture()
         screen?.stop()
         screen = nil
-        if guardedRelease, holdsControl, let acquisition, let selection {
-            Task {
-                guard let client = try? await selection.boundClient() else { return }
-                try? await client.releaseControl(computerId: selection.id, acquiredAt: acquisition)
-            }
+        if guardedRelease, holdsControl, let acquisition, let seat {
+            Task { try? await seat.release(acquisition) }
         }
         acquisition = nil
-        lease = nil
+        control = nil
+    }
+
+    /// With two leases, losing one means giving back the other.
+    private func giveBack(_ rest: ComputerSeat.Hold?) {
+        guard guardedRelease, let seat, seat.mirror != nil, let rest else { return }
+        Task { try? await seat.release(rest) }
+    }
+
+    /// The computer's card and the next connect show the last thing it sent.
+    private func keepPicture() {
+        if let frame = screen?.frame { ComputerPictures.shared[computer] = UIImage(cgImage: frame) }
     }
 
     private enum Intent { case watch, start, take, release, verify }
 
     private func begin(_ intent: Intent) {
         guard !backgrounded, !isBusy, running || intent == .start else { return }
+        #if DEBUG
+        if ComputersGallery.isOn {
+            let demo = BotDesktopSession(controlState: .humanObserving)
+            demo.showGallery((ComputerPictures.shared[computer.id] ?? ComputersGallery.desktop(hue: 0))?.cgImage, driving: intent == .take || !(screen?.allowsInput ?? false),
+                             path: launchArgumentEnabled("computers-gallery-direct") ? .direct : .relay)
+            screen = demo
+            return
+        }
+        #endif
         epoch += 1
         let ticket = epoch
         error = nil
         isBusy = true
         let releasing = guardedRelease ? acquisition : nil
         if intent != .verify { recoveryUsed = false }
-        let previous = lease
+        let previous = control
         let priorAcquisition = acquisition
         if intent == .release || intent == .verify {
             // Revoke input synchronously. Move the in-memory sign-in to an
@@ -292,8 +422,13 @@ struct ComputerDriveView: View {
             defer { if epoch == ticket { isBusy = false; action = nil } }
             do {
                 guard epoch == ticket, !Task.isCancelled else { return }
-                let target = try selection ?? ComputerScreenTarget(id: computer.id, readOnly: true, route: computer.screenRoute)
-                selection = target
+                var place: ComputerSeat
+                // A paired Mac may have started or stopped offering itself since the last look.
+                if let seat, intent != .watch || computer.provider != "fabric" { place = seat }
+                else { place = try await ComputerSeat.find(computer) }
+                guard epoch == ticket, !Task.isCancelled else { return }
+                seat = place
+                let target = place.screen
                 // Watching only needs a read-only token. Do not delay the first
                 // picture on the optional holder lookup, even on a slow relay.
                 if intent == .watch {
@@ -301,49 +436,55 @@ struct ComputerDriveView: View {
                     try openStream()
                     return
                 }
-                let client = try await target.boundClient()
                 switch intent {
                 case .verify:
                     // Only read the holder. Never re-take control or replay an input.
-                    let state = try await client.controlState(computerId: computer.id)
+                    let state = try await place.state()
                     try target.checkSelection()
                     guard epoch == ticket, !Task.isCancelled else { return }
-                    lease = state.control
-                    guard ScreenControlRecovery.matches(state.control, previous: previous,
-                            computer: computer.id, device: BotModeClient.deviceId,
-                            acquisition: priorAcquisition) else {
+                    control = state
+                    guard place.holds(state, previous: previous, hold: priorAcquisition) else {
+                        giveBack(priorAcquisition)
                         screen?.start()
                         error = "Control changed. You’re watching."
                         return
                     }
-                    guardedRelease = state.guarded_release == true
+                    guardedRelease = state.guardedRelease
                     acquisition = priorAcquisition
                     try openStream()
                     return
                 case .start:
-                    try await client.startComputer(id: computer.id)
+                    // The runtime that lists the computer starts it. A Mac that wakes up may offer itself then.
+                    let listed = place.mirror ?? target
+                    try await listed.boundClient().startComputer(id: listed.id)
                     try target.checkSelection()
+                    place = try await ComputerSeat.find(computer)
+                    guard epoch == ticket, !Task.isCancelled else { return }
+                    seat = place
                     running = true
                 case .take:
-                    try await client.takeControl(computerId: computer.id)
+                    try await place.take()
                 case .release:
-                    try await client.releaseControl(computerId: computer.id, acquiredAt: releasing)
+                    try await place.release(releasing)
                     try target.checkSelection()
                     guard epoch == ticket else { return }
-                    lease = nil
+                    control = nil
                     screen?.start()
                     return
                 case .watch:
                     break
                 }
                 try target.checkSelection()
-                let state = try await client.controlState(computerId: computer.id)
+                let state = try await place.state()
                 try target.checkSelection()
                 guard epoch == ticket else { return }
-                lease = state.control
-                guardedRelease = state.guarded_release == true
-                acquisition = intent == .take ? lease?.acquiredAt : nil
-                if !holdsControl { acquisition = nil }
+                control = state
+                guardedRelease = state.guardedRelease
+                acquisition = intent == .take ? state.hold : nil
+                if !holdsControl {
+                    giveBack(acquisition)
+                    acquisition = nil
+                }
                 if intent == .take && !holdsControl { error = "Control wasn’t granted. You’re watching." }
                 nextRenewal = Date().addingTimeInterval(45)
                 try openStream()
@@ -371,8 +512,9 @@ struct ComputerDriveView: View {
 
     private func openStream(start: Bool = true) throws {
         try selection?.checkSelection()
-        let target = try ComputerScreenTarget(id: computer.id, readOnly: !holdsControl, route: selection?.route ?? computer.screenRoute)
+        let target = try ComputerScreenTarget(id: selection?.id ?? computer.id, readOnly: !holdsControl, route: selection?.route ?? computer.screenRoute)
         let next = BotDesktopSession(screenTarget: target)
+        keepPicture()
         if let screen {
             next.inheritScreenSignIn(from: screen)
             screen.stop()
@@ -387,40 +529,40 @@ struct ComputerDriveView: View {
                 try await Task.sleep(for: .seconds(5))
             } catch { return }
             let ticket = epoch
-            guard !isBusy, let selection, let stream = screen else { continue }
+            // Reopening here would go around what was just switched off on the Mac.
+            guard !isBusy, let seat, let stream = screen, !stream.endedByComputer else { continue }
             do {
-                let client = try await selection.boundClient()
-                let state = try await client.controlState(computerId: computer.id)
-                try selection.checkSelection()
+                let state = try await seat.state()
+                try seat.screen.checkSelection()
                 guard epoch == ticket, !isBusy, screen === stream else { continue }
-                let previous = lease
-                lease = state.control
-                if acquisition != nil && !ScreenControlRecovery.matches(
-                    state.control, previous: previous, computer: computer.id,
-                    device: BotModeClient.deviceId, acquisition: acquisition
-                ) {
+                let previous = control
+                control = state
+                if acquisition != nil && !seat.holds(state, previous: previous, hold: acquisition) {
+                    giveBack(acquisition)
                     acquisition = nil
-                    try openStream()
+                    // The H.264 stream may have heard first and be watching already.
+                    if stream.allowsInput { try openStream() }
                     error = "Control changed. You’re watching."
-                } else if state.guarded_renewal == true, holdsControl, let acquisition,
+                } else if state.guardedRenewal, holdsControl, let acquisition,
                           stream.frame != nil, Date() >= nextRenewal {
-                    try await client.takeControl(computerId: computer.id, renewing: acquisition)
-                    try selection.checkSelection()
+                    try await seat.renew(acquisition)
+                    try seat.screen.checkSelection()
                     guard epoch == ticket, !isBusy, screen === stream else { continue }
                     nextRenewal = Date().addingTimeInterval(45)
                 }
                 // Only a complete healthy poll replenishes the recovery budget.
-                if Date() < nextRenewal || state.guarded_renewal != true { recoveryUsed = false }
+                if Date() < nextRenewal || !state.guardedRenewal { recoveryUsed = false }
             } catch {
                 guard !Task.isCancelled else { return }
                 guard epoch == ticket, !isBusy, screen === stream else { continue }
-                if (try? selection.checkSelection()) == nil {
+                if (try? seat.screen.checkSelection()) == nil {
                     closeViewer()
                     self.error = "Account or computer changed. Reopen Computers."
                 } else if holdsControl && !recoveryUsed && ScreenControlRecovery.isTransient(error) {
                     recoveryUsed = true
                     begin(.verify)
                 } else if acquisition != nil {
+                    giveBack(acquisition)
                     acquisition = nil
                     do {
                         try openStream()
@@ -442,7 +584,8 @@ struct ComputerViewportTransform {
     let rect: CGRect
     let offset: CGSize
 
-    init(framebuffer fb: CGSize, viewport size: CGSize, zoom: CGFloat, pan: CGSize) {
+    init(framebuffer fb: CGSize, viewport size: CGSize, zoom: CGFloat, pan: CGSize,
+         insets: EdgeInsets = EdgeInsets()) {
         framebuffer = fb
         guard fb.width > 0, fb.height > 0, size.width > 0, size.height > 0 else {
             rect = .zero
@@ -451,8 +594,12 @@ struct ComputerViewportTransform {
         }
         let scale = min(size.width / fb.width, size.height / fb.height) * min(8, max(1, zoom))
         let w = fb.width * scale, h = fb.height * scale
-        let dx = max(0, (w - size.width) / 2), dy = max(0, (h - size.height) / 2)
-        let x = min(dx, max(-dx, pan.width)), y = min(dy, max(-dy, pan.height))
+        let dx = max(0, (w - size.width) / 2)
+        // With insets (keys, island) a tall picture may slide clear of them; without, this is ±half the overflow.
+        let tall = h > size.height - insets.top - insets.bottom
+        let down = tall ? max(0, (h - size.height) / 2 + insets.top) : 0
+        let up = tall ? min(0, (size.height - h) / 2 - insets.bottom) : 0
+        let x = min(dx, max(-dx, pan.width)), y = min(down, max(up, pan.height))
         offset = CGSize(width: x, height: y)
         rect = CGRect(x: (size.width - w) / 2 + x, y: (size.height - h) / 2 + y, width: w, height: h)
     }
@@ -474,6 +621,102 @@ struct ComputerViewportTransform {
             x: max(0, min(framebuffer.width - 1, floor((p.x - rect.minX) * framebuffer.width / rect.width))),
             y: max(0, min(framebuffer.height - 1, floor((p.y - rect.minY) * framebuffer.height / rect.height)))
         )
+    }
+}
+
+/// The desktop itself: the RFB image, or the layer the H.264 stream draws in.
+struct ComputerScreenPicture: View {
+    @ObservedObject var session: BotDesktopSession
+    let frame: CGImage
+
+    var body: some View {
+        if session.transport == .video {
+            ScreenVideoLayer(session: session).allowsHitTesting(false).accessibilityHidden(true)
+        } else {
+            Image(decorative: frame, scale: 1).resizable()
+        }
+    }
+}
+
+private struct ScreenVideoLayer: UIViewRepresentable {
+    let session: BotDesktopSession
+
+    func makeUIView(context: Context) -> AnnexBDisplayView {
+        let view = AnnexBDisplayView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        // The frame already has the desktop's shape; fill it as the image does.
+        (view.layer as? AVSampleBufferDisplayLayer)?.videoGravity = .resize
+        session.attach(view)
+        return view
+    }
+
+    /// Taking or releasing control swaps the session under the same view.
+    func updateUIView(_ view: AnnexBDisplayView, context: Context) { session.attach(view) }
+}
+
+/// Connecting, sign-in, black screen and failure, over the picture.
+struct ComputerScreenStatus: View {
+    @ObservedObject var session: BotDesktopSession
+    var dim: Double = 0.85
+
+    var body: some View {
+        if session.blankScreenHelp {
+            ScrollView {
+                status {
+                    Text("Connected, but the screen is black").font(.headline)
+                    Text("Wake the display. On a Mac, check System Settings → General → Sharing → Screen Sharing. If needed, turn it off and back on. This disconnects other viewers.")
+                        .font(.callout)
+                    Button("Retry", action: session.retry).buttonStyle(.borderedProminent)
+                }
+                .multilineTextAlignment(.center)
+            }
+            .defaultScrollAnchor(.center)
+        } else {
+            connectionOverlay
+        }
+    }
+
+    @ViewBuilder private var connectionOverlay: some View {
+        switch session.state {
+        case .connecting:
+            status { ProgressView().tint(.white); Text(session.connectionStep) }
+        case .reconnecting(let attempt):
+            status {
+                ProgressView().tint(.white)
+                Text("Reconnecting (\(attempt)/\(session.retryLimit))…")
+                Text(session.connectionStep).font(.caption)
+            }
+        case .failed(let message):
+            status {
+                Text("Couldn't show the screen").font(.headline)
+                Text(message).font(.caption).multilineTextAlignment(.center)
+                Button("Retry") { session.retry() }.buttonStyle(.borderedProminent)
+            }
+        case .needsCredentials(let needsUsername, let message):
+            ScrollView {
+                RFBCredentialsForm(needsUsername: needsUsername, message: message) { username, password in
+                    session.submitCredentials(username: username, password: password)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.center)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(dim))
+        case .live:
+            if session.frame == nil {
+                status { ProgressView().tint(.white); Text("Waiting for the first frame…") }
+            }
+        }
+    }
+
+    private func status<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 10) { content() }
+            .foregroundColor(.white)
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(dim))
     }
 }
 
@@ -508,6 +751,10 @@ struct ComputerScreenCanvas: View {
         let navigation: Navigation?
         let toggleControl: () -> Void
         let toggleSize: () -> Void
+        /// A problem to show over the picture (phone only; the bar above the canvas elsewhere).
+        var notice: String? = nil
+        /// The last picture of this computer, until the stream has its own.
+        var placeholder: UIImage? = nil
     }
 
     @ObservedObject var session: BotDesktopSession
@@ -535,8 +782,7 @@ struct ComputerScreenCanvas: View {
                     let offset = ComputerViewportTransform.anchoredPan(pan, viewport: geometry.size,
                                                                        anchor: pinchAnchor, ratio: scale / userScale)
                     let rect = transform(geometry.size, zoom: scale, offset: offset).rect
-                    Image(decorative: frame, scale: 1)
-                        .resizable()
+                    ComputerScreenPicture(session: session, frame: frame)
                         .frame(width: rect.width, height: rect.height)
                         .position(x: rect.midX, y: rect.midY)
                 }
@@ -551,13 +797,16 @@ struct ComputerScreenCanvas: View {
             .contentShape(Rectangle())
             .gesture(magnification(in: geometry.size))
             .gesture(drag(in: geometry.size))
-            .overlay { overlay }
+            .overlay { ComputerScreenStatus(session: session) }
             .onChange(of: geometry.size, initial: true) { _, size in
                 viewSize = size
                 finishDrag()
                 pan = transform(size).offset
             }
-            .onChange(of: dragging) { _, active in if !active { finishDrag() } }
+            .onChange(of: dragging) { _, active in
+                session.touch(down: active)
+                if !active { finishDrag() }
+            }
             .onDisappear { finishDrag(); isKeyboardVisible = false }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -654,16 +903,22 @@ struct ComputerScreenCanvas: View {
                 .environment(\.colorScheme, .dark)
             } else {
                 VStack(spacing: 0) {
-                    if let controls, ready {
+                    if ready, controls != nil || session.connectionLine != nil {
                         HStack(spacing: 5) {
-                            if let navigation = controls.navigation {
-                                Text(navigation.name).lineLimit(1).truncationMode(.middle)
-                                Text("·")
+                            if let controls {
+                                if let navigation = controls.navigation {
+                                    Text(navigation.name).lineLimit(1).truncationMode(.middle)
+                                    Text("·")
+                                }
+                                Label(session.allowsInput ? "Controlling · " + (scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag")) :
+                                        controls.holder.map { "Watching · \($0) has control" } ?? "Watching",
+                                      systemImage: session.allowsInput ? "hand.point.up.left.fill" : "eye")
+                                    .lineLimit(1).layoutPriority(1)
                             }
-                            Label(session.allowsInput ? "Controlling · " + (scrollMode ? "Scroll" : (panMode ? "Pan" : "Drag")) :
-                                    controls.holder.map { "Watching · \($0) has control" } ?? "Watching",
-                                  systemImage: session.allowsInput ? "hand.point.up.left.fill" : "eye")
-                                .lineLimit(1).layoutPriority(1)
+                            if let line = session.connectionLine {
+                                if controls != nil { Text("·") }
+                                Text(line).lineLimit(1).layoutPriority(1)
+                            }
                         }
                         .font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.top, 6)
                     }
@@ -693,66 +948,6 @@ struct ComputerScreenCanvas: View {
         pan = .zero
     }
 
-    @ViewBuilder
-    private var overlay: some View {
-        if session.blankScreenHelp {
-            ScrollView {
-                status {
-                    Text("Connected, but the screen is black").font(.headline)
-                    Text("Wake the display. On a Mac, check System Settings → General → Sharing → Screen Sharing. If needed, turn it off and back on. This disconnects other viewers.")
-                        .font(.callout)
-                    Button("Retry", action: session.retry).buttonStyle(.borderedProminent)
-                }
-                .multilineTextAlignment(.center)
-            }
-            .defaultScrollAnchor(.center)
-        } else {
-            connectionOverlay
-        }
-    }
-
-    @ViewBuilder private var connectionOverlay: some View {
-        switch session.state {
-        case .connecting:
-            status { ProgressView().tint(.white); Text(session.connectionStep) }
-        case .reconnecting(let attempt):
-            status {
-                ProgressView().tint(.white)
-                Text("Reconnecting (\(attempt)/\(session.retryLimit))…")
-                Text(session.connectionStep).font(.caption)
-            }
-        case .failed(let message):
-            status {
-                Text("Couldn't show the screen").font(.headline)
-                Text(message).font(.caption).multilineTextAlignment(.center)
-                Button("Retry") { session.retry() }.buttonStyle(.borderedProminent)
-            }
-        case .needsCredentials(let needsUsername, let message):
-            ScrollView {
-                RFBCredentialsForm(needsUsername: needsUsername, message: message) { username, password in
-                    session.submitCredentials(username: username, password: password)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .defaultScrollAnchor(.center)
-            .scrollDismissesKeyboard(.interactively)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.opacity(0.85))
-        case .live:
-            if session.frame == nil {
-                status { ProgressView().tint(.white); Text("Waiting for the first frame…") }
-            }
-        }
-    }
-
-    private func status<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 10) { content() }
-            .foregroundColor(.white)
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.opacity(0.85))
-    }
-
     private func transform(_ size: CGSize, zoom: CGFloat? = nil, offset: CGSize? = nil) -> ComputerViewportTransform {
         ComputerViewportTransform(framebuffer: session.framebufferSize, viewport: size,
                                   zoom: zoom ?? userScale * magnifyDelta, pan: offset ?? pan)
@@ -775,7 +970,7 @@ struct ComputerScreenCanvas: View {
         MagnifyGesture()
             .updating($pinchAnchor) { value, state, _ in state = value.startAnchor }
             .updating($magnifyDelta) { value, state, _ in state = value.magnification }
-            .onChanged { _ in finishDrag() }
+            .onChanged { _ in finishDrag(); session.touch(down: false) }
             .onEnded { value in
                 let scale = min(8, max(1, userScale * value.magnification))
                 if scale <= 1.02 { resetView(); return }

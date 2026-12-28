@@ -14,7 +14,10 @@ struct ComputerScreenTile: View {
     static let refreshSeconds: UInt64 = 30
 
     let computer: Computer
-    var onOpen: (Computer) -> Void = { _ in }
+    /// Agents working on this computer now.
+    var agents: [String] = []
+    var lifted = false
+    var onOpen: (ComputerCardModel, CGRect) -> Void = { _, _ in }
     /// Start finished: the list should be read again.
     var onStarted: () -> Void = {}
     /// Replaces the boot view while a stopped computer starts. nil = `ComputerBootView`.
@@ -26,7 +29,8 @@ struct ComputerScreenTile: View {
     @Environment(\.isViewPreview) private var isViewPreview
     @State private var visible = false
     @State private var still: StillState = .idle
-    @State private var image: UIImage? = nil
+    /// The picture itself lives in `ComputerPictures`, so the sheet and the viewer have it too.
+    private var image: UIImage? { ComputerPictures.shared[computer.relayId] }
     @State private var starting = false
     @State private var boot = ComputerBootState()
     @State private var bootTask: Task<Void, Never>? = nil
@@ -57,85 +61,23 @@ struct ComputerScreenTile: View {
         }
     }
 
-    private var line: String {
-        guard running else { return statusWord }
-        switch still {
-        case .none(let message): return message
-        case .error: return "Couldn't load the picture"
-        default: return statusWord
-        }
-    }
+    private var card: ComputerCardModel { ComputerCardModel(source: .console(computer), agents: agents) }
 
-    private var detail: String {
-        [computer.os, computer.address ?? computer.provider].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private var dot: Color {
-        if running { return Theme.statusSuccess }
-        if failed { return Theme.statusError }
-        return Color.lookTertiary
-    }
-
+    /// Opens in every state: the sheet still has the last picture, health and settings of a
+    /// computer that is off. Start and the boot steps sit over the hardware.
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            screen
-            HStack(spacing: 6) {
-                Circle().fill(dot).frame(width: 6, height: 6)
-                Text(computer.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            Text(detail.isEmpty ? line : "\(line) · \(detail)")
-                .font(.system(size: 12))
-                .foregroundColor(Color.lookTertiary)
-                .lineLimit(1)
+        ComputerCard(model: card, lifted: lifted, onOpen: { onOpen(card, $0) }) {
+            if canStart || failed { overlay }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .task(id: watching) { await refreshLoop() }
-        .onChange(of: eligible) { _, now in
-            if !now { image = nil; still = .idle }
-        }
-    }
-
-    private var screen: some View {
-        ZStack {
-            LinearGradient(colors: [PolishTokens.neutralFill, PolishTokens.neutralFill.opacity(0.55)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .accessibilityLabel("\(computer.name) screen")
-            }
-            if running, still == .loading || still == .idle, image == nil {
-                ProgressView()
-                    .accessibilityLabel("Loading the screen")
-            }
-            if !running { overlay }
-        }
-        .aspectRatio(16.0 / 10.0, contentMode: .fit)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onTapGesture {
-            guard running else { return }
-            Haptics.light()
-            onOpen(computer)
-        }
-        .accessibilityAddTraits(running ? .isButton : [])
-        .accessibilityLabel(running ? "Open \(computer.name)" : "\(computer.name), \(statusWord)")
     }
 
     @ViewBuilder
     private var overlay: some View {
         ZStack {
-            Color.black.opacity(0.55)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.55)).padding(.horizontal, 14)
             VStack(spacing: 8) {
                 if canStart {
                     if starting || boot.failure != nil {
@@ -195,16 +137,18 @@ struct ComputerScreenTile: View {
     /// Asks for a still now, then every 30 s, only while `watching` (the task restarts when it flips).
     private func refreshLoop() async {
         guard watching else { return }
+        #if DEBUG
+        if ComputersGallery.isOn { return }
+        #endif
         if image == nil { still = .loading }
         while !Task.isCancelled {
             switch await ACIAgentClient().computerStill(computerId: computer.id, runtimeId: nil) {
             case .image(let data):
                 if Task.isCancelled { return }
-                if let ui = UIImage(data: data) { image = ui; still = .ready }
+                if let ui = UIImage(data: data) { ComputerPictures.shared[computer.relayId] = ui; still = .ready }
                 else if image == nil { still = .error("Couldn't read the picture") }
             case .none(let message):
                 if Task.isCancelled { return }
-                image = nil
                 still = .none(message)
                 return // nothing to refresh
             case .failed(let message):
@@ -228,12 +172,16 @@ struct ACIComputerScreens: View {
     var filter: (ACIComputersClient.ConsoleComputer) -> Bool = { _ in true }
     var isFiltering: Bool = false
     var onAdd: () -> Void
+    /// Names of the agents working on a computer now.
+    var agents: (ACIComputersClient.ConsoleComputer) -> [String] = { _ in [] }
+    /// The computer whose sheet is open.
+    var liftedId: String? = nil
+    var onOpen: (ComputerCardModel, CGRect) -> Void = { _, _ in }
 
     private enum Phase { case loading, ready([ACIComputersClient.ConsoleComputer]), unavailable, failed(String) }
     @State private var phase: Phase = .loading
     @State private var attempt = 0
     @State private var saved: [ACIComputersClient.ConsoleComputer] = []
-    @State private var selected: ACIComputersClient.ConsoleComputer? = nil
 
     private var deck: Bool { layout == .deck }
 
@@ -245,7 +193,6 @@ struct ACIComputerScreens: View {
                 guard readsSavedServers else { return }
                 saved = await SSHConnectionsClient().savedServers().map(ACISavedServers.row)
             }
-            .sheet(item: $selected) { ACIConsoleDetailView(computer: $0, onListChanged: { Task { await load() } }) }
     }
 
     @ViewBuilder
@@ -287,16 +234,16 @@ struct ACIComputerScreens: View {
                 .frame(maxWidth: .infinity)
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)],
-                          spacing: 16) {
+                          spacing: 12) {
+                    // "+ Add computer" floats over the grid; a second add tile here only repeats it.
                     ForEach(shown) { row in tile(row) }
-                    addTile
                 }
             }
         }
     }
 
     private func tile(_ row: ACIComputersClient.ConsoleComputer) -> some View {
-        ComputerScreenTile(computer: row, onOpen: { selected = $0 }, onStarted: { attempt += 1 })
+        ComputerScreenTile(computer: row, agents: agents(row), lifted: liftedId == row.id, onOpen: onOpen, onStarted: { attempt += 1 })
     }
 
     private var addTile: some View {
@@ -329,7 +276,10 @@ struct ACIComputerScreens: View {
     }
 
     private func load() async {
-        if case .ready = phase {} else { phase = .loading }
+        #if DEBUG
+        if ComputersGallery.isOn { phase = .ready(ComputersGallery.rows); return }
+        #endif
+        if case .ready = phase, reloadKey > 0 || attempt > 0 {} else { phase = .loading }
         do {
             phase = .ready(try await ACIComputersClient.shared.listConsole())
         } catch ACIComputersClient.Failure.notAvailable {
