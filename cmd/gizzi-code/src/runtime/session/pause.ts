@@ -5,8 +5,8 @@ import { Session } from "@/runtime/session"
 import { MessageV2 } from "@/runtime/session/message-v2"
 import { SessionRetry } from "@/runtime/session/retry"
 import { Config } from "@/runtime/context/config/config"
-import { ProviderQuotas, type QuotaWindow } from "@/runtime/providers/quota"
-import { selection } from "../drivers/subscriptions"
+import { ProviderQuotas, type QuotaAccount, type QuotaWindow } from "@/runtime/providers/quota"
+import { threadQuotaAccount } from "../drivers/thread-account"
 import { SessionLimit } from "@/runtime/session/limit"
 import { CloudContinue } from "@/runtime/session/cloud-continue"
 import { Log } from "@/shared/util/log"
@@ -149,8 +149,8 @@ export namespace SessionPause {
   }
 
   /** A provider window that is (nearly) used up, with when it resets. */
-  export async function quotaLanding(providerID: string): Promise<{ until: number; limit: string } | undefined> {
-    const result = await ProviderQuotas.get(providerID).catch(() => undefined)
+  export async function quotaLanding(providerID: string, account?: QuotaAccount): Promise<{ until: number; limit: string } | undefined> {
+    const result = await ProviderQuotas.get(providerID, account).catch(() => undefined)
     if (result?.status !== "ok") return
     return windowsLanding(result.quota.source, result.quota.windows, await landAt())
   }
@@ -246,7 +246,7 @@ export namespace SessionPause {
     )
   }
 
-  async function candidates(excludeProviderID: string | undefined): Promise<Candidate[]> {
+  async function candidates(excludeProviderID: string | undefined, sessionID?: string): Promise<Candidate[]> {
     const { Provider } = await import("@/runtime/providers/provider")
     const providers = (await Provider.list()) as Record<string, { name?: string; models?: Record<string, any> }>
     const out: Candidate[] = []
@@ -255,7 +255,10 @@ export namespace SessionPause {
       const models = Object.values(provider.models ?? {})
       if (models.length === 0) continue
       const best = Provider.sort(models as any)[0] as { id: string; name?: string }
-      const quota = await ProviderQuotas.get(providerID).catch(() => undefined)
+      // Room left on the account this thread would use there, not on another login.
+      const whose = sessionID ? await threadQuotaAccount(sessionID, providerID) : {}
+      if ("unavailable" in whose) continue
+      const quota = await ProviderQuotas.get(providerID, whose.account).catch(() => undefined)
       if (quota && quota.status !== "ok" && quota.status !== "unsupported") continue
       const headroom =
         quota?.status === "ok" && quota.quota.windows.length > 0
@@ -267,10 +270,10 @@ export namespace SessionPause {
   }
 
   /** The model with the most limit left, per `limits.fallback_models` and the providers' quotas. */
-  export async function suggestAlternative(excludeProviderID: string | undefined): Promise<Suggestion | undefined> {
+  export async function suggestAlternative(excludeProviderID: string | undefined, sessionID?: string): Promise<Suggestion | undefined> {
     const cfg = await Config.get()
     const preferred = cfg.limits?.fallback_models ?? []
-    const pool = await candidates(excludeProviderID)
+    const pool = await candidates(excludeProviderID, sessionID)
     // A configured model on a connected provider that isn't the model's default.
     for (const ref of preferred) {
       const slash = ref.indexOf("/")
@@ -294,7 +297,7 @@ export namespace SessionPause {
     const mode = (await Config.get()).limits?.fallback ?? "suggest"
     // Another model doesn't help a spending limit.
     if (mode === "off" || paused.reason === "budget" || paused.reason === "budget-check-failed") return
-    const suggest = await suggestAlternative(paused.providerID)
+    const suggest = await suggestAlternative(paused.providerID, sessionID)
     if (!suggest) return
     const current = await Session.get(sessionID).catch(() => undefined)
     if (!current?.paused || current.paused.at !== paused.at) return
@@ -393,9 +396,9 @@ export namespace SessionPause {
     const session = await Session.get(sessionID).catch(() => undefined)
     if (!session?.paused) return
     if (session.paused.until + RESET_GRACE_MS > Date.now()) return schedule(sessionID, session.paused)
-    const profile = session.paused.providerID ? await selection(sessionID, session.paused.providerID) : undefined
-    if (session.paused.providerID && (!profile || profile.name === "main")) {
-      const still = await quotaLanding(session.paused.providerID)
+    const whose = session.paused.providerID ? await threadQuotaAccount(sessionID, session.paused.providerID) : undefined
+    if (session.paused.providerID && whose && !("unavailable" in whose)) {
+      const still = await quotaLanding(session.paused.providerID, whose.account)
       if ((await Session.get(sessionID)).paused?.at !== session.paused.at) return
       if (still && still.until > Date.now()) {
         Session.setPaused({ sessionID, paused: { ...session.paused, until: still.until } })

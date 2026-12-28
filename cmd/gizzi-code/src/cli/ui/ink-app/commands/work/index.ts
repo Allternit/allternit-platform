@@ -68,12 +68,12 @@ export const connections = {
   load: () => import('./connections.js'),
 } satisfies Command
 
-export const subs = {
+export const accounts = {
   type: 'local-jsx',
-  name: 'subs',
-  description: 'Choose a subscription for this Allternit chat',
+  name: 'accounts',
+  description: 'See plan usage and choose the account for this Allternit chat',
   argumentHint: '[session-id]',
-  load: () => import('./subs.js'),
+  load: () => import('./accounts.js'),
 } satisfies Command
 
 export const spaces = {

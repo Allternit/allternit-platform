@@ -34,6 +34,8 @@ struct BotChatStage: View {
     /// Empty main chat: the bot's hello as a speech bubble under the avatar
     /// (web BotLiveStage `greeting`); the transcript stays away until someone speaks.
     var greeting: String? = nil
+    /// A tap on the bot opens its card (plan usage, account).
+    var onAvatar: (() -> Void)? = nil
 
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var store = BotModeStore.shared
@@ -159,8 +161,12 @@ struct BotChatStage: View {
                 .scaleEffect(working && !reduceMotion ? 1.03 : 1)
         }
         .frame(width: faceSize, height: faceSize)
+        .contentShape(Circle())
+        .onTapGesture { onAvatar?() }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bot.botDisplayName)
+        .accessibilityLabel(onAvatar == nil ? bot.botDisplayName : "\(bot.botDisplayName), usage and account")
+        .accessibilityAddTraits(onAvatar == nil ? [] : .isButton)
+        .accessibilityAction { onAvatar?() }
     }
 
     // MARK: Cards

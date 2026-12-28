@@ -74,6 +74,11 @@ enum SampleWorkspaceAPI {
             return connections
         }
 
+        // Bot account sheet (`-sample-accounts <state>`).
+        if namespace == .v1, let accounts = SampleAccounts.answer(method: method, parts: parts, body: body) {
+            return accounts
+        }
+
         // Settings → Usage (`-calm-usage`, phone calm I15): plan, hours,
         // credits and two connected accounts' limit windows.
         if namespace == .v1, method == "GET", let usage = SampleUsage.read(parts: parts) {

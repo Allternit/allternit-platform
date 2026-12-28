@@ -19,7 +19,9 @@ import { CliBridge } from "@/runtime/integrations/cli-bridge"
 import { extractSystemText } from "@/runtime/providers/adapters/loaders/system-text"
 import { imageAttachmentNote } from "@/runtime/providers/adapters/loaders/cli-image-attachments"
 import { Server } from "@/runtime/server/server"
-import { recentText, selection, signedIn, subscriptionEnv } from "@/runtime/drivers/subscriptions"
+import { recentText, signInStatus } from "@/runtime/drivers/subscriptions"
+import { threadPick } from "@/runtime/drivers/thread-root"
+import { AccountUnavailableError, CliAccounts } from "@/runtime/drivers/cli-accounts"
 import { VendorSession } from "@/runtime/session/vendor-session"
 import { ContextBreakdown } from "@/runtime/session/context-breakdown"
 import { ContextBreakdownStore } from "@/runtime/session/context-breakdown-store"
@@ -130,7 +132,7 @@ async function recordBrainContext(input: {
   conversation: unknown[]
 }) {
   const { sessionID, providerID, modelID, context } = input
-  const switched = await selection(sessionID, providerID)
+  const switched = await threadPick(sessionID, providerID)
   const previous = switched ? undefined : ContextBreakdown.get(sessionID)
   // A brain whose own record holds its full context: read that.
   if (!switched && BrainContextReaders.has(providerID)) {
@@ -234,12 +236,20 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
     if (limits && (this.providerID !== "claude-cli" || runtime.transport !== "local")) {
       throw new Error("This brain can't be limited to what a step of a task may use. Pick another brain for it.")
     }
-    const profile = sessionID ? await selection(sessionID, this.providerID) : undefined
-    const vendorKey = profile ? this.providerID + "-" + profile.generation : this.providerID
+    // The request names an account for this CLI (cli_accounts id, or "default").
+    const cliAccountId = options?.headers?.["x-gizzi-cli-account"] || undefined
+    const picked = sessionID ? await threadPick(sessionID, this.providerID) : undefined
+    if (picked && runtime.transport !== "local") throw new Error("Choose an account on the computer running this CLI.")
+    // Resolved here too (the driver resolves the same way), so a bad account fails before the turn starts.
+    const account = runtime.transport === "local"
+      ? await CliAccounts.resolve(this.providerID, { sessionID, requested: cliAccountId, bot: BotTurn.get(sessionID)?.cliAccountId })
+      : undefined
+    // A switched thread starts a new vendor conversation: the old one belongs to the other login.
+    const vendorKey = account?.generation ? this.providerID + "-" + account.generation : this.providerID
     const vendorSessionId = sessionID ? await VendorSession.get(sessionID, vendorKey) : undefined
-    if (profile) {
-      if (runtime.transport !== "local") throw new Error("Choose a subscription on the computer running this CLI.")
-      if (!await signedIn(this.providerID, profile.name)) throw new Error("Subscription unavailable. Reconnect in subs or pick another account.")
+    if (account?.generation) {
+      const status = await signInStatus(this.providerID, account.home, { fresh: true })
+      if (status.signedIn !== true) throw new AccountUnavailableError(account.id, CliAccounts.toolName(this.providerID))
       if (!vendorSessionId) message = recentText(options.prompt ?? []) + message
     }
     // A plan turn (bots never plan): the CLI runs read-only and hands the plan over through the bridge.
@@ -263,8 +273,6 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
     const subagents = delegates
       ? { off: subagentsOff, extra: subagentsOff ? [] : await configSubagents().catch(() => []) }
       : undefined
-    // The request names an account for this CLI (cli_accounts id, or "default").
-    const cliAccountId = options?.headers?.["x-gizzi-cli-account"] || undefined
     // The thinking level, when this model takes it (model-thinking.json).
     const effort = ModelThinking.check(this.modelId, options?.headers?.["x-gizzi-effort"])
     const serviceTier = options?.headers?.["x-gizzi-service-tier"] === "priority" ? "priority" : undefined
@@ -296,8 +304,7 @@ export class SubprocessLanguageModel implements LanguageModelV2 {
       toolsOff,
       subagents: limits ? { off: true } : subagents,
       ...(limits ? { stepLimits: limits } : {}),
-      cliAccountId: profile ? "default" : cliAccountId,
-      ...(profile ? { env: subscriptionEnv(this.providerID, profile.name) } : {}),
+      cliAccountId,
       effort,
       serviceTier,
       // A bot turn: the CLI runs isolated from the user's own settings, with

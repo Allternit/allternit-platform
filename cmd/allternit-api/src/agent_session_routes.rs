@@ -164,6 +164,7 @@ pub fn agent_session_router() -> Router<Arc<AppState>> {
         .route("/agent-sessions/:id/unrevert", post(unrevert_session))
         .route("/agent-sessions/:id/compact", post(compact_session))
         .route("/agent-sessions/:id/subscriptions", get(thread_subscriptions).post(thread_subscriptions))
+        .route("/agent-sessions/:id/accounts", get(thread_accounts).post(thread_accounts))
         .route("/agent-sessions/:id/resume", post(resume_session))
         .route("/agent-sessions/:id/handoff", post(handoff_session))
         .route("/agent-sessions/:id/lineage", get(lineage_session))
@@ -3202,7 +3203,108 @@ async fn resume_background_task(
     }
 }
 
-/// These profiles live on one personal computer. Never enumerate them on a shared gateway.
+/// Whether this is one person's own computer and the caller is that person.
+/// Coding accounts live there: never enumerate them on a shared gateway.
+/// `signed` = the request carries `InteractiveOwner` or `VerifiedDataPlane`.
+pub(crate) fn personal_runtime(state: &AppState, headers: &HeaderMap, signed: bool) -> bool {
+    let secret = crate::relay_auth::process_secret();
+    let owner = secret.paired_owner();
+    let person = signed && owner.as_deref().is_some_and(|id| {
+        crate::auth::get_user(headers).is_some_and(|user| user.user_id == id)
+    });
+    let local_device = crate::connector_routes::device_token_from_headers(headers)
+        .is_some_and(|token| secret.device_token().is_some_and(|expected|
+            !expected.is_empty() && crate::auth::constant_time_eq(token, &expected)));
+    crate::cli_catalog::custom_tools_allowed(state)
+        && (person || local_device || crate::auth::verify_desktop_access_token(headers, &state.config))
+}
+
+pub(crate) fn not_personal_runtime() -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({"error": "not_personal_runtime"}))).into_response()
+}
+
+/// A live thread's id, safe to put in a gizzi path.
+fn live_thread(db: &DbHandle, session_id: &str) -> bool {
+    session_id.starts_with("ses_")
+        && session_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !session_trashed(db, session_id)
+}
+
+/// `GET /agent-sessions/:id/accounts`: the thread's accounts, usage and
+/// whether it can switch. `POST {account, revision, shareRecentText:true}`
+/// switches this thread. gizzi's status and body pass through unchanged: 409
+/// `{error, reason}`, 403 `remote_runtime`, 503 `accounts_unavailable`.
+/// 404 when this gizzi has no accounts route.
+async fn thread_accounts(
+    State(state): State<Arc<AppState>>,
+    Path(session_id): Path<String>,
+    Extension(user): Extension<crate::auth::AuthUser>,
+    human: Option<Extension<crate::auth::InteractiveOwner>>,
+    relay: Option<Extension<crate::auth::VerifiedDataPlane>>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+    body: Option<Json<Value>>,
+) -> Response {
+    use crate::cli_accounts::{self, Support};
+    if !personal_runtime(&state, &headers, human.is_some() || relay.is_some()) {
+        return not_personal_runtime();
+    }
+    if !live_thread(&state.db, &session_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error": "not_found"}))).into_response();
+    }
+    let support = cli_accounts::adopt(&state.db, &user.user_id, &headers).await;
+    if support != Support::Yes {
+        return crate::provider_routes::accounts_unavailable(support);
+    }
+    let mut own = match cli_accounts::own_ids(&state.db, &user.user_id).await {
+        Ok(own) => own,
+        Err(e) => {
+            warn!("thread accounts: {e}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let write = method == axum::http::Method::POST;
+    let url = format!("{}/v1/session/{session_id}/accounts", gizzi_base());
+    let client = gizzi_client(&headers);
+    let mut _lease = None;
+    let request = if write {
+        let choice = body.map(|Json(v)| v).unwrap_or_default();
+        let text = |key: &str| choice.get(key).and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 512);
+        let (Some(account), Some(_)) = (text("account"), text("revision")) else {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_request"}))).into_response();
+        };
+        if choice.get("shareRecentText") != Some(&json!(true)) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "share_recent_text_required"}))).into_response();
+        }
+        if account.starts_with("ca_") && !own.contains(account) {
+            return (StatusCode::CONFLICT, Json(json!({"error": "conflict", "reason": "account_unavailable"}))).into_response();
+        }
+        _lease = Some(crate::project_session_routes::turn_lease(&state.db, &session_id).await);
+        client.post(url).json(&choice)
+    } else {
+        client.get(url)
+    };
+    let response = match request.timeout(Duration::from_secs(30)).send().await {
+        Ok(response) => response,
+        Err(e) => {
+            warn!("thread accounts: {e}");
+            return crate::provider_routes::accounts_unavailable(Support::Unknown);
+        }
+    };
+    let status = StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut body = match response.json::<Value>().await {
+        Ok(body) => body,
+        Err(_) if status.is_success() => return crate::provider_routes::accounts_unavailable(Support::Unknown),
+        Err(_) => json!({"error": "runtime_error"}),
+    };
+    // The thread's own account stays listed after it was removed ("Removed account").
+    own.extend(body.get("current").and_then(Value::as_str).map(str::to_string));
+    cli_accounts::keep_own(body.get_mut("accounts"), &own);
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+/// The older name-based form of [`thread_accounts`], for clients that predate
+/// it: "main" is the default login, adopted folders keep their names.
 async fn thread_subscriptions(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,
@@ -3212,23 +3314,14 @@ async fn thread_subscriptions(
     method: axum::http::Method,
     body: Option<Json<serde_json::Value>>,
 ) -> Response {
-    let secret = crate::relay_auth::process_secret();
-    let owner = secret.paired_owner();
-    let person = (human.is_some() || relay.is_some()) && owner.as_deref().is_some_and(|id| {
-        crate::auth::get_user(&headers).is_some_and(|user| user.user_id == id)
-    });
-    let local_device = crate::connector_routes::device_token_from_headers(&headers)
-        .is_some_and(|token| secret.device_token().is_some_and(|expected|
-            !expected.is_empty() && crate::auth::constant_time_eq(token, &expected)));
-    if !crate::cli_catalog::custom_tools_allowed(&state)
-        || !(person || local_device || crate::auth::verify_desktop_access_token(&headers, &state.config))
-    {
+    if !personal_runtime(&state, &headers, human.is_some() || relay.is_some()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !session_id.starts_with("ses_") || !session_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        || session_trashed(&state.db, &session_id)
-    {
+    if !live_thread(&state.db, &session_id) {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    if let Some(user) = crate::auth::get_user(&headers) {
+        crate::cli_accounts::adopt(&state.db, &user.user_id, &headers).await;
     }
     let write = method == axum::http::Method::POST;
     let _lease = if write {

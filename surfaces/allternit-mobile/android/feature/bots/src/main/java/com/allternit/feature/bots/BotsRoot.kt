@@ -200,6 +200,10 @@ class BotsHost(
      * bot" ([BotsOfficeKit.MainBotSetup]). [onDone] runs after the choice was applied. Null falls back to [NewBotSheet].
      */
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
+    /** The shell's sign-in for a CLI subscription: a second login (accountId null), or an existing signed-out one. */
+    val accountSignIn: (@Composable (provider: String, vendor: String, accountId: String?, onDone: () -> Unit, onDismiss: () -> Unit) -> Unit)? = null,
+    /** Settings › Connections, for accounts [accountSignIn] can't add (web subscriptions). */
+    val openAccountSettings: () -> Unit = {},
     /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
     val noComputer: () -> Boolean = { false },
     /** A runtime card's `allternit://code/terminal/<id>` link: the shell attaches the Code terminal and switches to Code. */

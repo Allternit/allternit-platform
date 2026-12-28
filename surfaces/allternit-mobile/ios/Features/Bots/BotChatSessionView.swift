@@ -43,6 +43,7 @@ struct BotChatSessionView: View {
     @EnvironmentObject private var navigator: BotNavigator
     @State private var isCustomizePresented = false
     @State private var isEditFormPresented = false
+    @State private var isAccountPresented = false
     @State private var isDetailsPresented = false
     @State private var threadEnvironment: ThreadEnvironment? = nil
     @State private var threadEnvironmentState: BotThreadDetailsSheet.LoadState = .loading
@@ -197,6 +198,9 @@ struct BotChatSessionView: View {
                         environmentState: .loaded, environment: nil, resolvable: false, acting: false, onResolve: {})
                 }
             }
+            .sheet(isPresented: $isAccountPresented) {
+                BotAccountSheet(bot: currentBot, sessionId: sessionId, isStreaming: viewModel.isStreaming)
+            }
             .sheet(isPresented: $isEditFormPresented) {
                 EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
             }
@@ -224,6 +228,7 @@ struct BotChatSessionView: View {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 if UserDefaults.standard.string(forKey: "open-bot-look") != nil { isCustomizePresented = true }
                 if UserDefaults.standard.string(forKey: "open-bot-edit") != nil { isEditFormPresented = true }
+                if UserDefaults.standard.string(forKey: "open-bot-account") != nil { isAccountPresented = true }
                 if UserDefaults.standard.string(forKey: "open-bot-accent") != nil { isAccentDebugPresented = true }
             }
             #endif
@@ -264,6 +269,11 @@ struct BotChatSessionView: View {
     /// The flight between the stage and the thread top (FLIGHT: 0.44s).
     private var flight: Animation? {
         reduceMotion ? nil : .timingCurve(0.65, 0, 0.35, 1, duration: 0.44)
+    }
+
+    private func showAccount() {
+        Haptics.light()
+        isAccountPresented = true
     }
 
     private func dock() {
@@ -414,7 +424,8 @@ struct BotChatSessionView: View {
             onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
             // Take over: the bot's computer, as the web opens its computer pane.
             onTakeOver: { navigator.open(.botComputer(bot.id)) },
-            greeting: stageGreeting(sessionId: sessionId)
+            greeting: stageGreeting(sessionId: sessionId),
+            onAvatar: showAccount
         )
     }
 
@@ -770,8 +781,9 @@ struct BotChatSessionView: View {
         let compact = listDocked
         return HStack(spacing: compact ? 0 : 8) {
             // The bot's spot in the thread top: empty while it stands on its
-            // stage; once docked, a tap brings it back out.
-            Button { undock() } label: {
+            // stage; once docked, a tap opens its card (plan usage, account).
+            // ⋯ › Show brings it back out.
+            Button(action: showAccount) {
                 BotAvatarView(bot: bot, size: compact ? Self.dockAvatar : 28)
                     .overlay(alignment: .bottomTrailing) {
                         if !compact {
@@ -787,7 +799,7 @@ struct BotChatSessionView: View {
             }
             .buttonStyle(.plain)
             .disabled(onStage)
-            .accessibilityLabel("Show \(bot.botDisplayName)")
+            .accessibilityLabel("\(bot.botDisplayName), usage and account")
             .accessibilityHidden(onStage)
             if !compact {
                 Button { deckTab = .bot } label: {

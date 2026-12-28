@@ -267,22 +267,17 @@ private fun LoginSheet(id: String, store: ConnectionsStore, onConnected: (String
         val r = store.row(id)
         if (r.state == ConnState.Needs) r.reason ?: ConnectionsCatalog.reasonText(r.reasonCode, vendor) ?: "" else null
     }
-    val uri = LocalUriHandler.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var phase by remember { mutableStateOf<LoginPhase>(LoginPhase.Starting) }
     var accepted by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var opened by remember { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(false) }
-    var code by remember { mutableStateOf("") }
     var submitting by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
 
     LaunchedEffect(attempt) {
         phase = LoginPhase.Starting
         opened = false
-        copied = false
         store.setConnecting(id, true)
         // Computer rows connect on that computer; the rest on cloud-api (iOS store.target(for:)).
         val target = store.target(id)
@@ -333,15 +328,6 @@ private fun LoginSheet(id: String, store: ConnectionsStore, onConnected: (String
         } finally {
             if (phase != LoginPhase.Done) store.setConnecting(id, false)
         }
-    }
-
-    fun open(login: ConnLogin) {
-        if (login.kind == "device_code" && login.urlWithCode == null && login.code != null) {
-            copy(context, login.code)
-            copied = true
-        }
-        login.openUrl?.let { runCatching { uri.openUri(it) } }
-        opened = true
     }
 
     fun submitCode(raw: String) {
@@ -406,67 +392,93 @@ private fun LoginSheet(id: String, store: ConnectionsStore, onConnected: (String
                 }
             }
         }
-        is LoginPhase.Vendor -> {
-            val login = p.login
-            Column(Modifier.fillMaxWidth().background(c.fill, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (login.kind == "link_paste") {
-                    if (!opened) {
-                        SheetNote("$vendor opens in your browser. Approve, then tap Copy on the code $vendor shows. Come back here and paste it.")
-                        SetupPrimaryButton("Open $vendor", enabled = login.openUrl != null) { open(login) }
-                    } else if (submitting) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.sub)
-                            Text("Checking the code…", fontSize = 13.5.sp, color = c.sub)
-                        }
-                    } else {
-                        BasicTextField(
-                            value = code, onValueChange = { code = it }, singleLine = true,
-                            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = c.ink),
-                            cursorBrush = SolidColor(c.ink),
-                            modifier = Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(10.dp))
-                                .border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(12.dp),
-                            decorationBox = { inner -> Box { if (code.isEmpty()) Text("Paste the code", fontSize = 14.sp, color = c.mut); inner() } },
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SetupQuietButton(if (code.isBlank()) "Paste" else "Done") {
-                                if (code.isBlank()) {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    submitCode(cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
-                                } else submitCode(code)
-                            }
-                            SetupQuietButton("Open $vendor again") { open(login) }
-                        }
-                    }
-                } else {
-                    val prefilled = login.urlWithCode != null
-                    login.code?.let { value ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(value, fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.ink,
-                                letterSpacing = 3.sp, modifier = Modifier.background(c.bg, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp))
-                            SetupQuietButton(if (copied) "Copied" else "Copy") { copy(context, value); copied = true }
-                        }
-                        SheetNote(if (prefilled) "$vendor opens with your code filled in. Check it shows $value and tap Confirm."
-                        else "We copy the code when you tap Open. Paste it on $vendor's page.")
-                    }
-                    if (opened) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.sub)
-                            Text("Waiting for you on $vendor… this finishes by itself", fontSize = 13.sp, color = c.sub)
-                        }
-                        SetupQuietButton("Open $vendor again") { open(login) }
-                    } else {
-                        SetupPrimaryButton("Open $vendor", enabled = login.openUrl != null) { open(login) }
-                    }
-                }
-                login.expiry?.let { expiry ->
-                    val left = maxOf(0L, Duration.between(now, expiry).seconds)
-                    Text("Code works for ${left / 60}:${"%02d".format(left % 60)}", fontSize = 12.sp, color = c.mut)
-                }
-            }
-        }
+        is LoginPhase.Vendor -> VendorLoginCard(p.login, vendor, opened, submitting, now, onOpened = { opened = true }, onCode = ::submitCode)
         LoginPhase.Done -> Text("Connected.", fontSize = 14.sp, color = c.okFg)
         LoginPhase.Expired -> Retry("The code expired.", id, { attempt += 1 }, onFallback)
         is LoginPhase.Failed -> Retry(p.message, id, { attempt += 1 }, onFallback)
+    }
+}
+
+/** The link or code step of a plan sign-in. */
+@Composable
+internal fun VendorLoginCard(
+    login: ConnLogin,
+    vendor: String,
+    opened: Boolean,
+    submitting: Boolean,
+    now: Instant,
+    onOpened: () -> Unit,
+    onCode: (String) -> Unit,
+) {
+    val c = setupColors
+    val uri = LocalUriHandler.current
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+
+    fun open(login: ConnLogin) {
+        if (login.kind == "device_code" && login.urlWithCode == null && login.code != null) {
+            copy(context, login.code)
+            copied = true
+        }
+        login.openUrl?.let { runCatching { uri.openUri(it) } }
+        onOpened()
+    }
+
+    Column(Modifier.fillMaxWidth().background(c.fill, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (login.kind == "link_paste") {
+            if (!opened) {
+                SheetNote("$vendor opens in your browser. Approve, then tap Copy on the code $vendor shows. Come back here and paste it.")
+                SetupPrimaryButton("Open $vendor", enabled = login.openUrl != null) { open(login) }
+            } else if (submitting) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.sub)
+                    Text("Checking the code…", fontSize = 13.5.sp, color = c.sub)
+                }
+            } else {
+                BasicTextField(
+                    value = code, onValueChange = { code = it }, singleLine = true,
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = c.ink),
+                    cursorBrush = SolidColor(c.ink),
+                    modifier = Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(10.dp))
+                        .border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(12.dp),
+                    decorationBox = { inner -> Box { if (code.isEmpty()) Text("Paste the code", fontSize = 14.sp, color = c.mut); inner() } },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SetupQuietButton(if (code.isBlank()) "Paste" else "Done") {
+                        if (code.isBlank()) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            onCode(cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
+                        } else onCode(code)
+                    }
+                    SetupQuietButton("Open $vendor again") { open(login) }
+                }
+            }
+        } else {
+            val prefilled = login.urlWithCode != null
+            login.code?.let { value ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(value, fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.ink,
+                        letterSpacing = 3.sp, modifier = Modifier.background(c.bg, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp))
+                    SetupQuietButton(if (copied) "Copied" else "Copy") { copy(context, value); copied = true }
+                }
+                SheetNote(if (prefilled) "$vendor opens with your code filled in. Check it shows $value and tap Confirm."
+                else "We copy the code when you tap Open. Paste it on $vendor's page.")
+            }
+            if (opened) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.sub)
+                    Text("Waiting for you on $vendor… this finishes by itself", fontSize = 13.sp, color = c.sub)
+                }
+                SetupQuietButton("Open $vendor again") { open(login) }
+            } else {
+                SetupPrimaryButton("Open $vendor", enabled = login.openUrl != null) { open(login) }
+            }
+        }
+        login.expiry?.let { expiry ->
+            val left = maxOf(0L, Duration.between(now, expiry).seconds)
+            Text("Code works for ${left / 60}:${"%02d".format(left % 60)}", fontSize = 12.sp, color = c.mut)
+        }
     }
 }
 

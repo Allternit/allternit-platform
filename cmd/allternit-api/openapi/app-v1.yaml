@@ -185,6 +185,88 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AgentSession" }
         default: { $ref: "#/components/responses/Error" }
+  /agent-sessions/{id}/accounts:
+    get:
+      operationId: getThreadAccounts
+      summary: The coding accounts this thread can use, their plan usage, and whether it can switch
+      x-base: api
+      x-handler: cmd/allternit-api/src/agent_session_routes.rs thread_accounts
+      tags: [Sessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The thread's accounts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ThreadAccounts" }
+        "403":
+          description: "`not_personal_runtime`, or `remote_runtime` when another computer runs this thread's CLI."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`accounts_unavailable`. The web subscriptions' computer did not answer; try again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "404":
+          description: No such thread (`not_found`), or this runtime predates accounts (`accounts_not_supported`; use the older subscriptions route).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: switchThreadAccount
+      summary: Move this one thread to another account. Refetch on 409, never retry by itself
+      x-base: api
+      x-handler: cmd/allternit-api/src/agent_session_routes.rs thread_accounts
+      tags: [Sessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, revision, shareRecentText]
+              properties:
+                account: { type: string }
+                revision: { type: string, description: "`revision` from the GET." }
+                shareRecentText: { type: boolean, const: true, description: The new account gets the thread's recent text. }
+      responses:
+        "200":
+          description: Switched.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [switched]
+                properties:
+                  switched: { type: boolean }
+        "403":
+          description: "`not_personal_runtime`, or `remote_runtime` when another computer runs this thread's CLI."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`accounts_unavailable`. The web subscriptions' computer did not answer; try again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: Not switched.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, reason]
+                properties:
+                  error: { type: string, enum: [conflict] }
+                  reason: { type: string, enum: [stale_revision, busy, account_unavailable] }
+        default: { $ref: "#/components/responses/Error" }
   /sessions/{id}/tool-calls:
     parameters:
       - name: id
@@ -569,6 +651,182 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderList" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/accounts:
+    get:
+      operationId: listAllProviderAccounts
+      summary: Every subscription provider on this computer with its accounts and plan usage
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs list_all_accounts
+      tags: [Models]
+      responses:
+        "200":
+          description: Accounts grouped by provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups:
+                    type: array
+                    items: { $ref: "#/components/schemas/AccountGroup" }
+        "403": { $ref: "#/components/responses/NotPersonalRuntime" }
+        "404":
+          description: "`accounts_not_supported`. This runtime predates accounts."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts:
+    get:
+      operationId: listProviderAccounts
+      summary: One provider's accounts, the default login first
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs list_cli_accounts
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts, multi, tier, can_add]
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProviderAccount" }
+                  multi: { type: boolean, description: "Older name for tier multi." }
+                  tier: { type: string, enum: [multi, single] }
+                  can_add: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts/{account}/connect:
+    post:
+      operationId: reconnectProviderAccount
+      summary: Sign in again to an existing account that is signed out. Never changes the default brain
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs reconnect_cli_account
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: path, required: true, schema: { type: string }, description: "An account id, or `default` for the CLI's stock login (single-account CLIs too)." }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remote: { type: boolean, default: false, description: The person is not at this computer. Prefer a sign-in they can finish on any device. }
+      responses:
+        "200":
+          description: "`started`, or `not_installed` when the CLI is missing. Then poll the account's `/status`; paste a code with `/connect/code`."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider, label, page]
+                properties:
+                  status: { type: string, enum: [started, not_installed] }
+                  provider: { type: string }
+                  label: { type: string }
+                  page: { type: string }
+                  account:
+                    type: object
+                    required: [id, label]
+                    properties:
+                      id: { type: string }
+                      label: { type: string }
+                  login: { $ref: "#/components/schemas/AccountLogin" }
+                additionalProperties: true
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`already_signed_in`, `account_unavailable` (its folder is missing, a link, or open to other users) or `gizzi_update_needed`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts/{account}/status:
+    get:
+      operationId: getProviderAccountStatus
+      summary: How an account's sign-in is going. Never changes the default brain
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs cli_account_status
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: path, required: true, schema: { type: string }, description: "An account id, or `default` for the CLI's stock login (single-account CLIs too)." }
+      responses:
+        "200":
+          description: The sign-in's state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider, label, account, login]
+                properties:
+                  status: { type: string, enum: [success, failed, pending] }
+                  provider: { type: string }
+                  label: { type: string }
+                  account: { $ref: "#/components/schemas/ProviderAccount" }
+                  login:
+                    oneOf:
+                      - { $ref: "#/components/schemas/AccountLogin" }
+                      - { type: "null" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts/{account}/connect/code:
+    post:
+      operationId: submitProviderAccountCode
+      summary: Paste the code a sign-in page showed into the waiting sign-in
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs submit_cli_account_code
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: path, required: true, schema: { type: string }, description: "An account id, or `default` for the CLI's stock login (single-account CLIs too)." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 4096 }
+      responses:
+        "200":
+          description: Sent to the CLI.
+          content:
+            application/json:
+              schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`no_login_waiting`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/quota:
+    get:
+      operationId: getProviderQuota
+      summary: Plan usage windows for a subscription provider, for the default login or one account
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs get_provider_quota
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: query, required: false, schema: { type: string }, description: An account id. Left out or `default` reads the default login. }
+      responses:
+        "200":
+          description: "The reading, or a `status` that says why there is none (`unsupported`, `error`, signed out)."
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string } }, additionalProperties: true }
+        "403": { $ref: "#/components/responses/NotPersonalRuntime" }
         default: { $ref: "#/components/responses/Error" }
   /api/agent-chat:
     post:
@@ -3533,6 +3791,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
+    NotPersonalRuntime:
+      description: "`not_personal_runtime`. Accounts are listed and switched only by their owner, on the owner's own computer."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
     HumanOnly:
       description: "`human_only`. Only a person in an Allternit app can do this. OAuth clients, API keys and bot tokens are refused, here and at the MCP edge (MCP tools runtime_session_respond and runtime_session_chain)."
       content:
@@ -3757,6 +4020,77 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ProviderModel" }
         status: { type: string }
+    AccountUsage:
+      type: object
+      description: Plan usage. No reading is never filled in with a guess.
+      required: [state, windows, observedAt, source]
+      properties:
+        state: { type: string, enum: [ok, unavailable, error] }
+        windows:
+          type: array
+          items:
+            type: object
+            required: [id, label, usedRatio, resetAt]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              usedRatio: { type: number, minimum: 0, maximum: 1 }
+              resetAt: { type: [string, "null"], format: date-time }
+        observedAt: { type: [string, "null"], format: date-time }
+        source: { type: string, enum: [live, last_run, page] }
+    ProviderAccount:
+      type: object
+      required: [id, label, identity, authenticated, is_default, plan, usage]
+      properties:
+        id: { type: string, description: "`default` (the CLI's stock login), `ca_…`, or a web subscription's account id." }
+        label: { type: string }
+        identity: { type: [string, "null"] }
+        authenticated: { type: boolean }
+        is_default: { type: boolean }
+        plan: { type: [string, "null"] }
+        usage: { $ref: "#/components/schemas/AccountUsage" }
+    AccountLogin:
+      type: object
+      description: The CLI's own sign-in, as it runs.
+      properties:
+        url: { type: [string, "null"] }
+        code: { type: [string, "null"] }
+        needsCode: { type: boolean }
+        exited: { type: boolean }
+        error: { type: [string, "null"] }
+        hint: { type: [string, "null"] }
+    AccountGroup:
+      type: object
+      required: [kind, provider, tool, tier, can_add, installed, accounts]
+      properties:
+        kind: { type: string, enum: [cli, web] }
+        provider: { type: string }
+        tool: { type: [string, "null"] }
+        tier: { type: string, enum: [multi, single] }
+        can_add: { type: boolean }
+        installed: { type: boolean }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderAccount" }
+    ThreadAccounts:
+      type: object
+      required: [kind, accounts]
+      properties:
+        kind: { type: string, enum: [cli, web, none] }
+        provider: { type: [string, "null"] }
+        tool: { type: [string, "null"] }
+        tier: { type: string, enum: [multi, single] }
+        can_add: { type: boolean }
+        can_switch: { type: boolean }
+        blocked: { type: [string, "null"], enum: [busy, remote_runtime, child_thread, null] }
+        current: { type: [string, "null"] }
+        revision: { type: string, description: Opaque. Send it back with a switch. }
+        paused: { type: boolean }
+        approaching: { type: boolean }
+        resetAt: { type: [integer, "null"], format: int64, description: Epoch milliseconds. }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderAccount" }
     ProviderList:
       type: object
       required: [providers]

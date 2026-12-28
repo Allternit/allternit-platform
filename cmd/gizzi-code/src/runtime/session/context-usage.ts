@@ -1,3 +1,4 @@
+import { threadQuotaAccount } from "@/runtime/drivers/thread-account"
 import z from "zod/v4"
 import { Session } from "@/runtime/session"
 import { MessageV2 } from "@/runtime/session/message-v2"
@@ -74,13 +75,15 @@ export namespace SessionContextUsage {
     return Provider.getModel(providerID, modelID).catch(() => undefined)
   }
 
-  async function limitsFor(providerID: string): Promise<QuotaResult> {
+  async function limitsFor(sessionID: string, providerID: string): Promise<QuotaResult> {
+    const whose = await threadQuotaAccount(sessionID, providerID)
+    if ("unavailable" in whose) return { status: "unsupported" }
     const timeout = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), QUOTA_WAIT_MS))
-    const result = await Promise.race([ProviderQuotas.get(providerID), timeout]).catch((error) => {
+    const result = await Promise.race([ProviderQuotas.get(providerID, whose.account), timeout]).catch((error) => {
       log.warn("quota read failed", { providerID, error: error instanceof Error ? error.message : String(error) })
       return undefined
     })
-    return result ?? ProviderQuotas.peek(providerID) ?? { status: "unsupported" }
+    return result ?? ProviderQuotas.peek(providerID, whose.account) ?? { status: "unsupported" }
   }
 
   export async function read(sessionID: string, options: { limits?: boolean } = {}): Promise<Result> {
@@ -121,7 +124,7 @@ export namespace SessionContextUsage {
       if (brain?.name) breakdown = { ...breakdown, brainName: brain.name }
     }
 
-    const limits = options.limits === false || !providerID ? null : await limitsFor(providerID)
+    const limits = options.limits === false || !providerID ? null : await limitsFor(sessionID, providerID)
     return { breakdown, limits, compactions: compactions(sessionID) }
   }
 }

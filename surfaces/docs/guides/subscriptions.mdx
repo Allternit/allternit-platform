@@ -169,14 +169,56 @@ These connections use the `ui_bridge` lane and are **best effort**. Gemini and C
 
 Open models on Allternit Cloud depend on your plan, not on your own subscription. Free runs open models on your device with Freeweights. Plus pays with credits you buy. Max and Ultra use up to 50% of the month's plan credits, then credits you buy. Open Research is by agreement. See [Open models](/guides/open-models#who-can-use-them) for the full table.
 
-## Switch coding subscriptions in a thread
+## Accounts on the bot card
 
-On your personal computer, run `subs` in Terminal. Choose Claude Code or Codex, press **A**, name the profile and sign in with the provider. Check the account in the browser before you approve. The original login is called **main**. Run `subs --list` to see saved profiles. Running `subs codex second` starts a new terminal session using the profile named **second**.
+A bot that runs on a coding tool or a web subscription shows its plan usage and account on its card. Open the card from the icon in the thread header, or from the bot's picture beside a reply. On a phone the card is a bottom sheet. In the iPhone and Android apps, tap the bot's picture in a thread.
 
-In an existing Claude Code or Codex chat, wait for the current turn to stop. Open the account menu beside the model in the composer to switch before a limit. If a near-limit warning appears, you can also choose **Switch account** there. When a usage limit pauses the thread and one other login is available, choose **Continue with** to request a resume. With several alternatives, choose from the list. Leave the thread paused to wait for the reset.
+The card shows the plan usage windows, such as the 5-hour and weekly limits, and when each one resets. It also has a list of your accounts.
 
-Only select an account authorized for this project. The new provider session receives recent conversation text and the current request. It can use the project's permitted tools and files. The provider's private session history stays with the old login. The selected account applies to this tool in this thread. Other threads and terminal windows keep their own settings.
+### Switch the account for one thread
 
-In Gizzi Code, use `/subs` in an Allternit bot chat or `gizzi subs --session SESSION_ID` from the shell. For a signed-out profile, open `subs` on the computer that runs the CLI and sign in again. A signed-in account may still have reached its limit. Switching cannot remove a spending limit.
+1. Wait for the current reply to finish.
+2. Open the card and pick another account.
 
-Custom tools registered with `subs --add-tool` work in Terminal only. Their profile directory must isolate the login as well as settings.
+- You choose. Allternit never switches accounts on its own.
+- Only this thread changes. Other threads and terminal windows keep their own account.
+- Recent messages are shared with the new account. Pick only an account that may receive this project's content.
+- The new account can use the tools and files the project allows. The tool's private session history stays with the old account.
+- A signed-in account may still be at its limit. Switching cannot remove a spending limit.
+
+When a usage limit pauses a thread and another account is signed in, you can continue on that account, or leave the thread paused until the limit resets. Web subscriptions switch the same way: the first reply on the new account starts a new conversation there with your recent messages.
+
+### What the card can say
+
+| Card says | What it means |
+| --- | --- |
+| Wait for the reply to finish | The list shows, but you cannot switch yet. |
+| Change accounts on the computer that runs the tool | The thread runs on a computer where you cannot switch from here. |
+| Needs sign-in | The account is signed out. Choose **Sign in** next to it. For a web subscription, sign in again from Connections. |
+| This thread uses its main thread's account | Change the account in the main thread. |
+| Update Allternit on that computer first | The computer runs an older version that cannot use this account. |
+| Usage not available | Allternit has no real reading for this account. It does not guess. |
+| as of a time | The reading is older than 10 minutes, or comes from the last run. |
+
+A side thread uses its main thread's account. Bots on Allternit Cloud show the monthly window and no account list. Bots that use an API key or a local model have no account section.
+
+### Which tools hold several accounts
+
+| Tool | Accounts | Plan usage |
+| --- | --- | --- |
+| Claude Code | Several | Live |
+| Codex | Several | From the last run |
+| Kimi Code | Several. A real second sign-in has not been tested yet. | Live |
+| Grok | One for now | Not available |
+| Qwen Code | One for now | Not available |
+| OpenCode, Antigravity and other coding tools | One for now | Not available |
+
+Web subscriptions such as ChatGPT, Claude and Kimi can hold several accounts, each in its own browser profile. Usage for ChatGPT, Claude and Kimi is read from the provider's page. Other web providers show no usage.
+
+Separate sign-ins have been checked on macOS only.
+
+### Add or remove an account
+
+Choose **Add account** in the card's account list, or add one from [Connections](/guides/connections#more-than-one-account) or with [`gizzi accounts`](/cli/accounts). If you signed in extra Claude Code, Codex or Kimi Code profiles with the old `subs` picker, Allternit lists them where they are. It does not move or copy their folders. Removing one of these from Allternit hides it from the list and leaves its folder alone. Bots set to a removed account go back to the default account.
+
+The `subs` picker, `gizzi subs` and `/subs` have been replaced by [`gizzi accounts`](/cli/accounts) and `/accounts`. Custom tools added with `subs --add-tool` are no longer part of the picker. Their folders are still on your computer.

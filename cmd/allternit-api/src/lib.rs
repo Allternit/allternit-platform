@@ -483,6 +483,7 @@ pub mod platform_static;
 pub mod playground_routes;
 pub mod pricing;
 pub mod provider_routes;
+pub mod cli_accounts;
 pub mod cli_catalog;
 pub mod picker_catalog;
 pub mod runtime_live;

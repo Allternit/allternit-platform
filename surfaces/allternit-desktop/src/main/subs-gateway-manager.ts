@@ -19,7 +19,7 @@
  * (cmd/allternit-computer-cloud/guest/build-cloud-computer-image.sh), and the
  * API env passes that through unchanged.
  *
- * State lives where the gateway and `gizzi subs` already look:
+ * State lives where the gateway and gizzi already look:
  * ~/.allternit/subscriptions (SUBS_GATEWAY_STATE_DIR overrides). Secrets use
  * the gateway's 0600 file store there, the same as Sessions computers, because
  * allternit-api reads the gateway token from keychain.json.
@@ -113,7 +113,7 @@ export function apiEnvironmentFor(port: number, stateDir: string): Record<string
   };
 }
 
-/** 7788 when free (what `gizzi subs` and the docs expect), else any free loopback port. */
+/** 7788 when free (what gizzi and the docs expect), else any free loopback port. */
 export async function pickPort(preferred = DEFAULT_GATEWAY_PORT): Promise<number> {
   const tryListen = (port: number) =>
     new Promise<number | null>((resolve) => {

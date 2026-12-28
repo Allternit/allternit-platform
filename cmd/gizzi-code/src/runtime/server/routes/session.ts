@@ -1,5 +1,7 @@
 import { saveActivity } from "@/runtime/session/code-activity"
 import { subscriptions, switchSubscription } from "@/runtime/session/subscriptions"
+import { switchAccount, threadAccounts } from "@/runtime/session/accounts"
+import { FabricError } from "@/runtime/providers/fabric/client"
 import { Guidance } from "@/runtime/session/guidance"
 import { Hono } from "hono"
 import { SessionHandoff } from "@/runtime/session/handoff"
@@ -48,10 +50,44 @@ const log = Log.create({ service: "server" })
 
 export const SessionRoutes = lazy(() =>
   new Hono()
+    .get("/:sessionID/accounts",
+      describeRoute({ summary: "List the thread's accounts", operationId: "session.accounts",
+        description: "The signed-in accounts this thread's subscription provider has, each with its own plan usage, and which one the thread runs on.",
+        responses: { 200: { description: "Thread accounts", content: { "application/json": { schema: resolver(z.any()) } } }, ...errors(404) } }),
+      async c => {
+        try {
+          return c.json(await threadAccounts(c.req.param("sessionID")))
+        } catch (error) {
+          // The web subscriptions' computer did not answer: say so, never an empty list.
+          if (!(error instanceof FabricError) && (error as Error)?.name !== "TimeoutError") throw error
+          return c.json({ error: "accounts_unavailable" }, 503)
+        }
+      })
+    .post("/:sessionID/accounts",
+      describeRoute({ summary: "Switch the thread's account", operationId: "session.accounts.switch",
+        description: "Runs this thread on another signed-in account from its next message. Starts a new provider conversation with the recent text.",
+        responses: { 200: { description: "Switched", content: { "application/json": { schema: resolver(z.object({ switched: z.literal(true) })) } } }, ...errors(400, 404) } }),
+      validator("json", z.object({
+        account: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/),
+        revision: z.string().min(1).max(512),
+        shareRecentText: z.literal(true),
+      }).strict()),
+      async c => {
+        const { account, revision } = c.req.valid("json")
+        try {
+          const result = await switchAccount(c.req.param("sessionID"), account, revision)
+          if (!("reason" in result)) return c.json({ switched: true })
+          if (result.reason === "remote_runtime") return c.json({ error: "remote_runtime" }, 403)
+          return c.json({ error: "conflict", reason: result.reason }, 409)
+        } catch (error) {
+          if (!(error instanceof FabricError) && (error as Error)?.name !== "TimeoutError") throw error
+          return c.json({ error: "accounts_unavailable" }, 503)
+        }
+      })
     .get("/:sessionID/subscriptions", async c => c.json(await subscriptions(c.req.param("sessionID"))))
     .post("/:sessionID/subscriptions",
       validator("json", z.object({
-        name: z.string().regex(/^[a-z][a-z0-9_-]{0,30}$/),
+        name: z.string().trim().min(1).max(60),
         revision: z.string().min(1).max(512),
         shareRecentText: z.literal(true),
       }).strict()),

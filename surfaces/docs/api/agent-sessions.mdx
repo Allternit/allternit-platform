@@ -566,10 +566,43 @@ These routes are registered by the same router on the Allternit API node. See th
 
 Create accepts optional `guidance: "full" | "lean" | "auto"` and forwards it to the native session. Read or update state through authenticated `/v1/session/:id/guidance` on the selected computer. See [Guidance API](/api/guidance).
 
-## Thread subscriptions
+## Thread accounts
 
-Use `GET /api/v1/agent-sessions/:id/subscriptions` on the personal runtime. The response contains `accounts` (signed-in profile names). An eligible thread also returns `provider`, `tool`, `current`, `paused` and an opaque `revision`. A null current value indicates a separately configured account. Hide the picker if there is no alternative.
+`GET /api/v1/agent-sessions/:id/accounts` returns the accounts one thread can use, with plan usage.
 
-After a person chooses an account allowed to receive project context, POST to the same path with `name`, the returned `revision` and `shareRecentText` set to true. The engine validates the login, thread, pause and provider again. A successful response contains `switched` set to true. Observe the session stream for the result of a requested resume. On conflict refresh choices and let the user choose again. Never retry a switch automatically.
+| Field | Meaning |
+| --- | --- |
+| `kind` | `cli`, `web` or `none` |
+| `provider`, `tool` | What the thread runs on |
+| `tier` | `multi` or `single` |
+| `can_add`, `can_switch` | What the client may offer |
+| `blocked` | `null`, `busy`, `remote_runtime` or `child_thread` |
+| `current` | Account id in use |
+| `revision` | Opaque value to send back when switching |
+| `paused`, `approaching` | Usage-limit state |
+| `resetAt` | Reset time in epoch milliseconds, or `null` |
+| `accounts` | List of accounts |
 
-The engine reads named profiles under `~/.allternit/claude-profiles` and `~/.allternit/codex-profiles`. On macOS install the launcher from the platform checkout with `install -m 755 scripts/subs ~/.local/bin/subs` if no picker exists. The new provider session gets up to 12,000 characters of recent user and assistant text plus the normal turn inputs. No provider session ID crosses a switch. A missing login fails the turn. The launcher and the engine leave credential handling to the vendor CLI.
+Each account has `id` (`default`, `ca_` plus 12 hex characters, or a gateway account id), `label`, `identity`, `authenticated`, `is_default`, `plan` and `usage`. `usage` holds `state` (`ok`, `unavailable` or `error`), `windows` (each with `id`, `label`, `usedRatio` from 0 to 1 and `resetAt`), `observedAt` and `source` (`live`, `last_run` or `page`). Show `as of` for `last_run` readings and readings older than 10 minutes. Never fill in a missing reading.
+
+After the person picks an account, `POST` to the same path:
+
+```json
+{ "account": "ca_0123456789ab", "revision": "<revision>", "shareRecentText": true }
+```
+
+| Status | Meaning |
+| --- | --- |
+| `200` | `{ "switched": true }` |
+| `403` | Not a personal runtime (`not_personal_runtime`), or the tool runs on another computer (`remote_runtime`) |
+| `404` | No such thread, or an older server |
+| `502`, `503` | The runtime or the web subscription service did not answer. Offer a retry |
+| `409` | `{ "error": "conflict", "reason": "stale_revision" }`, or reason `busy` or `account_unavailable` |
+
+On `409`, fetch again and let the person choose. Never retry a switch automatically. A switch changes one thread. The new account receives recent conversation text. An unknown or unavailable account fails the turn. It never falls back to the default login.
+
+A child thread runs on its main thread's account and answers `blocked: "child_thread"`. For web subscriptions, the first turn after a switch starts a new provider conversation with the recent text.
+
+## Thread subscriptions (older apps)
+
+`GET` and `POST /api/v1/agent-sessions/:id/subscriptions` are kept for older apps with the same shape. `GET` returns `accounts` (names) and, for an eligible thread, `provider`, `tool`, `current`, `paused` and `revision`. `POST` takes `name`, `revision` and `shareRecentText: true`. `main` is the default account. Profiles from the old picker keep their names. New clients use `/accounts`, and fall back to this route when `/accounts` answers `404`.

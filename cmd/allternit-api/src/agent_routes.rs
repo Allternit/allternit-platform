@@ -1342,6 +1342,12 @@ async fn create_agent_as(state: Arc<AppState>, user: AuthUser, mut body: CreateA
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
     }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, None, config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+    }
     // Runtime + brain rules, only when the request names a runtime itself.
     if let Err(rejection) = crate::bot_brain::validate_explicit_runtime(
         body.config.as_ref(),
@@ -2013,6 +2019,12 @@ async fn create_subagent(
 ) -> impl IntoResponse {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, None, config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
 
     let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
@@ -3358,6 +3370,12 @@ async fn update_agent(
     if let Err(response) = check_bot_brain_change(&state, &id, &user.user_id, &body).await {
         return response;
     }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, Some(&id), config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+    }
     let install_warnings = crate::bot_brain::install_warnings(
         body.config.as_ref(),
         crate::cli_catalog::runtime_registry(),
@@ -3444,6 +3462,12 @@ async fn patch_agent(
     }
     if let Err(response) = check_bot_brain_change(&state, &id, &user.user_id, &body).await {
         return response;
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, Some(&id), config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
     let install_warnings = crate::bot_brain::install_warnings(
         body.config.as_ref(),

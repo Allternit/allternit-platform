@@ -143,6 +143,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     var docked by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     var environment by remember(sessionId) { mutableStateOf<com.allternit.feature.projects.ThreadEnvironment?>(null) }
     var editOpen by remember { mutableStateOf(false) }
     val chrome = com.allternit.core.design.LocalLookChrome.current
@@ -276,7 +277,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
     val botPill: @Composable () -> Unit = {
         @Suppress("NAME_SHADOWING") val c = AllternitTheme.colors // drawn over the bot's look (readableScheme)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.clip(CircleShape).clickable(enabled = !onStage, onClickLabel = "Show ${bot.displayName}") { deck = DeckTab.Thread; docked = false }.testTag("botChipFace")) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Show ${bot.displayName}'s plan usage and account") { accountsOpen = true }.testTag("botChipFace"), contentAlignment = Alignment.Center) {
                 BotStatusAvatar(bot, 28.dp, working = live.third && !live.second, waiting = live.second)
             }
             Column(Modifier.clickable(onClickLabel = "Open the bot page") { deck = DeckTab.Bot }.testTag("botChip")) {
@@ -444,6 +445,14 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
             orderedBy = t.orderedBy.takeIf { t.kind == "task" },
         )
     }
+    if (accountsOpen) BotAccountSheet(
+        bot = bot, brain = "${agentRuntime.runtimeName} · ${agentRuntime.brainName}", backend = host.backend,
+        sessionId = sessionId, busy = vm.isStreaming,
+        onCall = { accountsOpen = false; deck = DeckTab.Thread; if (sessionId == null) scope.launch { resolve() }; callRequested = true },
+        signIn = host.accountSignIn,
+        onOpenAccountSettings = { accountsOpen = false; host.openAccountSettings() },
+        onDismiss = { accountsOpen = false },
+    )
     if (editOpen) EditBotSheet(bot.id, onDismiss = { editOpen = false }, backend = host.backend) { editOpen = false; scope.launch { store.refreshAll() } }
     if (deleteOpen) ConfirmSheet(
         title = "Delete ${bot.displayName}?", message = "Its chats, routines and files go with it. This can't be undone.",

@@ -46,6 +46,7 @@ dependencies {
     // The regular New project sheet (Bots New project reuses it) and ThreadGapAdds / ProjectGapsClient (projects gaps S34-35).
     implementation(project(":feature:projects"))
     implementation(project(":core:auth"))
+    implementation(project(":feature:billing"))
     // Wave F3: the native RFB viewer (BotDesktopView) and the computer drive screen, shared with ACI.
     implementation(project(":core:rfb"))
     // rememberLauncherForActivityResult (Hand it something: files and photos).

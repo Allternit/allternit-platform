@@ -133,7 +133,7 @@ export namespace FabricContext {
     return { ...snapshot, hidden: ids(report.hidden), estimatedRows: ids(estimated) }
   }
 
-  export async function record(input: { sessionID: string; providerID: string; modelID: string; report: Report }) {
+  export async function record(input: { sessionID: string; providerID: string; modelID: string; report: Report; accountID?: string }) {
     const contextWindow = await import("@/runtime/providers/provider")
       .then(({ Provider }) => Provider.getModel(input.providerID, input.modelID))
       .then((model) => model.limit.context)
@@ -146,6 +146,8 @@ export namespace FabricContext {
       ProviderQuotas.record(
         input.providerID,
         input.report.limits.map((w) => ({ id: w.id, label: w.label, usedRatio: w.used_ratio, ...(w.resets_at ? { resetAt: w.resets_at } : {}) })),
+        Date.now(),
+        input.accountID ? { id: input.accountID } : undefined,
       )
     }
   }

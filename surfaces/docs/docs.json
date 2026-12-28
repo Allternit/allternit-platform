@@ -557,6 +557,7 @@
               "cli/studio",
               "cli/authentication",
               "cli/connect",
+              "cli/accounts",
               "cli/runtime",
               "cli/runtime-performance",
               "cli/bot",

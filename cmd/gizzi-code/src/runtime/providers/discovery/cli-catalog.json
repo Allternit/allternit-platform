@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "_doc": "The one list of coding CLIs Allternit supports. Read by gizzi (src/runtime/providers/discovery/subprocess.ts — its subprocess brains) and embedded by allternit-api (src/cli_catalog.rs — CLI provider rows, sign-in, GET /api/v1/cli-tools/catalog). adapter: builtin = a protocol adapter in local-cli-driver.ts CLI_ADAPTERS; text = one-shot argv from headless.args ({prompt} is exactly one argv element, never a shell string; {model} from headless.modelArgs); unsupported = listed, not runnable as a brain yet. install.harness = the Factory installs it (pin + licence in factory/pane/src/ao/harness/harness.json); otherwise method npm|uv|brew|script with the pin verified against the registry on the date in _verified. Logos are paths in the web app's public dir. Version 2 adds model order and defaults as data: the order of a tool's models[] is the vendor's order (best/newest first) and is meaningful; a model with default: true is the tool's default model (at most one per tool; a tool whose only model is the placeholder \"default\" needs none, otherwise the first model is the default); defaultRank (lower = preferred) ranks the tools that may be picked automatically as the default CLI brain, mirroring Desktop's CLI_DEFAULT_ORDER (allternit-ai src/lib/default-brain.ts) - a tool without it is never an automatic default; liveModels {args, parser: codex-json|tsv|grok|ollama} is the command that prints the CLI's own model list, and models[] is the fallback when it fails; retired maps an old model id to its current id so saved choices keep working. Version 3 adds runtimes[]: the one list of runtimes a bot can run on (see CONTRACT-harness-bots-2.md). A runtime points to a tool with tool (null for allternit); adapter.kind says how it is driven; brains is \"any\" or a list of provider ids; look holds data-only terminal/desktop tokens; liveUi is the runtime's own web app. plans lists the subscription providers (claude, chatgpt, kimi, gemini, copilot) whose plan the runtime may use; allowed() in runtime-registry.ts is the rule (fits, then the plan check). choices[] (added 11-29) is the one list of things a person picks to run on: cloud, one plan per subscription provider, one cli per runtime with a tool; each choice carries id (cloud | plan:<p> | cli:<runtime>), kind, name, runtime, logo, and plan+provider or tool; the ready rule is applied by clients. Run script/check-runtime-registry.ts after editing.",
+  "version": 4,
+  "_doc": "The one list of coding CLIs Allternit supports. Read by gizzi (src/runtime/providers/discovery/subprocess.ts — its subprocess brains) and embedded by allternit-api (src/cli_catalog.rs — CLI provider rows, sign-in, GET /api/v1/cli-tools/catalog). adapter: builtin = a protocol adapter in local-cli-driver.ts CLI_ADAPTERS; text = one-shot argv from headless.args ({prompt} is exactly one argv element, never a shell string; {model} from headless.modelArgs); unsupported = listed, not runnable as a brain yet. install.harness = the Factory installs it (pin + licence in factory/pane/src/ao/harness/harness.json); otherwise method npm|uv|brew|script with the pin verified against the registry on the date in _verified. Logos are paths in the web app's public dir. Version 2 adds model order and defaults as data: the order of a tool's models[] is the vendor's order (best/newest first) and is meaningful; a model with default: true is the tool's default model (at most one per tool; a tool whose only model is the placeholder \"default\" needs none, otherwise the first model is the default); defaultRank (lower = preferred) ranks the tools that may be picked automatically as the default CLI brain, mirroring Desktop's CLI_DEFAULT_ORDER (allternit-ai src/lib/default-brain.ts) - a tool without it is never an automatic default; liveModels {args, parser: codex-json|tsv|grok|ollama} is the command that prints the CLI's own model list, and models[] is the fallback when it fails; retired maps an old model id to its current id so saved choices keep working. Version 3 adds runtimes[]: the one list of runtimes a bot can run on (see CONTRACT-harness-bots-2.md). A runtime points to a tool with tool (null for allternit); adapter.kind says how it is driven; brains is \"any\" or a list of provider ids; look holds data-only terminal/desktop tokens; liveUi is the runtime's own web app. plans lists the subscription providers (claude, chatgpt, kimi, gemini, copilot) whose plan the runtime may use; allowed() in runtime-registry.ts is the rule (fits, then the plan check). choices[] (added 11-29) is the one list of things a person picks to run on: cloud, one plan per subscription provider, one cli per runtime with a tool; each choice carries id (cloud | plan:<p> | cli:<runtime>), kind, name, runtime, logo, and plan+provider or tool; the ready rule is applied by clients. Run script/check-runtime-registry.ts after editing. Version 4 adds account on every signIn \"subscription\" tool: isolation (verified = a second sign-in folder was proved separate from the stock login, and only then is accountHomeEnv set; unverified = homeEnvCandidate is the variable still to prove; none = no such variable known), loginFile (the sign-in file, as paths under that folder), clearEnv (variables removed from the CLI's environment when it runs on a chosen account, so an inherited key cannot win) and usage (the plan usage reader in providers/quota, or null).",
   "_verified": "2026-10-19 (npm registry, PyPI, formulae.brew.sh, vendor CLI docs)",
   "tools": [
     {
@@ -54,6 +54,20 @@
         "claude-sonnet-5": "claude-sonnet-5-5"
       },
       "accountHomeEnv": "CLAUDE_CONFIG_DIR",
+      "account": {
+        "isolation": "verified",
+        "clearEnv": [
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN",
+          "ANTHROPIC_BASE_URL",
+          "CLAUDE_CODE_OAUTH_TOKEN",
+          "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+          "CLAUDE_CODE_USE_BEDROCK",
+          "CLAUDE_CODE_USE_VERTEX",
+          "CLAUDE_CODE_USE_FOUNDRY"
+        ],
+        "usage": "claude"
+      },
       "signIn": "subscription",
       "login": [
         "auth",
@@ -159,6 +173,25 @@
         "parser": "codex-json"
       },
       "accountHomeEnv": "CODEX_HOME",
+      "account": {
+        "isolation": "verified",
+        "loginFile": [
+          "auth.json"
+        ],
+        "clearEnv": [
+          "OPENAI_API_KEY",
+          "OPENAI_BASE_URL",
+          "OPENAI_ORG_ID",
+          "OPENAI_PROJECT_ID",
+          "CODEX_API_KEY",
+          "CODEX_ACCESS_TOKEN",
+          "CODEX_REFRESH_TOKEN",
+          "CODEX_THREAD_ID",
+          "CODEX_SESSION_ID",
+          "CODEX_TOOL_CALL_ID"
+        ],
+        "usage": "codex"
+      },
       "signIn": "subscription",
       "login": [
         "login"
@@ -212,6 +245,12 @@
         }
       ],
       "defaultRank": 4,
+      "account": {
+        "isolation": "unverified",
+        "homeEnvCandidate": "QWEN_HOME",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [],
       "signInPage": "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/",
@@ -260,6 +299,23 @@
       "defaultRank": 3,
       "retired": {
         "kimi-k2.7-code": "kimi-for-coding"
+      },
+      "accountHomeEnv": "KIMI_CODE_HOME",
+      "account": {
+        "isolation": "verified",
+        "loginFile": [
+          "credentials/kimi-code.json"
+        ],
+        "clearEnv": [
+          "KIMI_API_KEY",
+          "KIMI_BASE_URL",
+          "KIMI_CODE_BASE_URL",
+          "KIMI_CODE_OAUTH_KEY",
+          "KIMI_MODEL_API_KEY",
+          "KIMI_MODEL_BASE_URL",
+          "MOONSHOT_API_KEY"
+        ],
+        "usage": "kimi"
       },
       "signIn": "subscription",
       "login": [
@@ -358,6 +414,11 @@
       "retired": {
         "gemini-3.7-flash-high": "gemini-3.8-flash-high"
       },
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://antigravity.google/",
       "install": {
@@ -393,6 +454,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://cursor.com/",
       "install": {
@@ -454,6 +520,12 @@
       "retired": {
         "default": "grok-4.6"
       },
+      "account": {
+        "isolation": "unverified",
+        "homeEnvCandidate": "GROK_HOME",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [
         "login"
@@ -496,6 +568,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "install": {
         "harness": "opencode"
@@ -534,6 +611,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "install": {
         "harness": "codebuddy"
@@ -569,6 +651,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "install": {
         "harness": "qoder"
@@ -612,6 +699,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "envKeys": {
         "path": "MULTICA_QODERCLICN_PATH",
@@ -653,6 +745,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [
         "login"
@@ -837,6 +934,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "envKeys": {
         "path": "MULTICA_DEVECO_PATH",
@@ -870,6 +972,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://trae.ai/",
       "envKeys": {
@@ -904,6 +1011,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "envKeys": {
         "path": "MULTICA_QWENPAW_PATH"
@@ -936,6 +1048,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "envKeys": {
         "path": "MULTICA_REASONIX_PATH",
@@ -969,6 +1086,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "envKeys": {
         "path": "MULTICA_MCODE_PATH"
@@ -1048,6 +1170,11 @@
           "output": 65536
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://geminicli.com",
       "auth": {
@@ -1110,6 +1237,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://github.com/features/copilot",
       "auth": {
@@ -1221,6 +1353,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [
         "login"
@@ -1364,6 +1501,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://cline.bot",
       "auth": {
@@ -1425,6 +1567,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "signInPage": "https://kilo.ai",
       "install": {
@@ -1529,6 +1676,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [
         "login"
@@ -1579,6 +1731,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [
         "login"
@@ -1631,6 +1788,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [],
       "signInPage": "https://hub.continue.dev",
@@ -1681,6 +1843,11 @@
           "output": 64000
         }
       ],
+      "account": {
+        "isolation": "none",
+        "clearEnv": [],
+        "usage": null
+      },
       "signIn": "subscription",
       "login": [
         "login"

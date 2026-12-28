@@ -82,6 +82,9 @@ export interface CatalogTool {
   envKeys?: { path: string; model?: string }
   /** Env var that points the CLI at its own config/sign-in dir (a second account); absent = single-account. */
   accountHomeEnv?: string
+  /** How a second sign-in works for this CLI; on every `signIn: "subscription"` tool (catalog version 4). */
+  account?: CatalogAccount
+  signIn?: "subscription" | "api_key" | "none"
   custom?: boolean
   /** Lower = preferred as the automatic default brain (mirrors Desktop's CLI_DEFAULT_ORDER); absent = never automatic. */
   defaultRank?: number
@@ -89,6 +92,19 @@ export interface CatalogTool {
   liveModels?: CatalogLiveModels
   /** Old model id → current id. */
   retired?: Record<string, string>
+}
+
+export interface CatalogAccount {
+  /** verified = a separate sign-in folder was proved to work; only then is `accountHomeEnv` set. */
+  isolation: "verified" | "unverified" | "none"
+  /** The variable that may separate sign-ins, not proved yet. Never used to run a turn. */
+  homeEnvCandidate?: string
+  /** The sign-in file(s), as paths under the account's folder. */
+  loginFile?: string[]
+  /** Variables removed from the CLI's environment when it runs on a chosen account. */
+  clearEnv: string[]
+  /** The plan usage reader in providers/quota; null = this CLI has none. */
+  usage: "claude" | "codex" | "kimi" | null
 }
 
 export interface CatalogLiveModels {
@@ -102,6 +118,21 @@ export const CLI_CATALOG: CatalogTool[] = loadRuntimeSnapshot().tools as unknown
 /** The CLI rows with the live picker catalog over them once it has loaded; the snapshot otherwise. */
 export function cliCatalog(): CatalogTool[] {
   return currentRuntimeSnapshot().tools as unknown as CatalogTool[]
+}
+
+/**
+ * One tool with its account rules, by id, program or alias. The live catalog
+ * wins, but an older server's rows have no `account` block: the built-in
+ * snapshot's rules apply then, so a server that is behind can't turn a
+ * chosen account into the stock login.
+ */
+export function accountTool(name: string): CatalogTool | undefined {
+  const match = (t: CatalogTool) => t.id === name || t.bin === name || Boolean(t.aliases?.includes(name))
+  const live = cliCatalog().find(match)
+  if (live?.account) return live
+  const builtin = CLI_CATALOG.find((t) => (live ? t.id === live.id : match(t)))
+  if (!live) return builtin
+  return { ...live, accountHomeEnv: builtin?.accountHomeEnv ?? live.accountHomeEnv, account: builtin?.account }
 }
 
 /** A retired model id mapped to its current one (catalog `retired`), else the id unchanged. */
