@@ -105,7 +105,7 @@ The bar runs your tools through your computer. If none is connected, you get the
 - Apps made from artifacts are listed, but the runtime cannot run them yet.
 - The access ceiling for another member's bot on an artifact or vendor app returns 503 (`tier_check_unavailable`). It fails closed, so the change is refused.
 - Callers on the edge get 403 with an `allternit/approvalId`. There is no waiting task: approve, then retry with that id.
-- Both features are behind flags, `bar.island` and `team.map`, and both are off by default. `bar.island` must be on in both Desktop and the app: set `ALLTERNIT_FLAG_BAR_ISLAND=1` or add it to `~/.allternit/flags.json` for Desktop, and turn it on in the app. `team.map` turns on the Team map.
+- Both features are behind flags, `bar.island` and `team.map`, and both are off by default. `bar.island` must be on in both Desktop and the app: set `ALLTERNIT_FLAG_BAR_ISLAND=1` or add it to `~/.allternit/flags.json` for Desktop, and turn it on in the app. `team.map` turns on [access and rules](/guides/team-map).
 
 ## What is not ready yet
 
@@ -115,6 +115,6 @@ The bar runs your tools through your computer. If none is connected, you get the
 
 ## Related
 
-- [Team map](/guides/team-map)
+- [Bot access and approval rules](/guides/team-map)
 - [gizzi do](/cli/do)
 - [Island bar API](/api/island-bar)

@@ -201,6 +201,16 @@ class CompanyFeedTest {
         assertNull(OfficeWord.read(buildJsonObject { put("type", "company-action"); put("action", "open-bot"); put("botId", "planner") }, null, ALL_CAPS))
     }
 
+    /** 3D still says `map` for what the pages call "Right now" in People and teams. */
+    @Test fun `the map of 3D is Right now`() {
+        val ask = obj("type" to "company-action", "action" to "open-page", "page" to "map")
+        val now = CompanyPlace("people", "now")
+        assertEquals(OfficeWord.OpenPage(now), OfficeWord.read(ask, EMPTY_OBJECT, setOf("company", "places")))
+        assertEquals(OfficePlace("map"), OfficePlace.of(now, EMPTY_OBJECT))
+        assertEquals(OfficePlace("people"), OfficePlace.of(CompanyPlace("people"), EMPTY_OBJECT))
+        assertEquals(OfficePlace("people"), OfficePlace.of(CompanyPlace("people", "teams"), EMPTY_OBJECT))
+    }
+
     @Test fun `takes only choices the open setup was sent`() {
         val (open, building, closed) = cases.section("toFloor").items("company-setup").map { it as JsonObject }
         fun set(key: String, value: Any?) = obj("type" to "setup-set", "key" to key, "value" to value)

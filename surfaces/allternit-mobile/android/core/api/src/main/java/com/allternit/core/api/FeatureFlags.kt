@@ -35,7 +35,7 @@ object FeatureFlags {
     /** The island bar ("Do with an app", allternit://bar). OFF by default. */
     const val BAR_ISLAND = "bar.island"
 
-    /** Team map sheet (Island bar + Team map, lane 38): bot page, Inbox "Who approves this", Cowork. Off by default. */
+    /** "Access and rules" for bots: Office, the bot page, "Who approves this" and "Who can use this". Off by default. */
     const val TEAM_MAP = "team.map"
 
     const val SPACES = "spaces"

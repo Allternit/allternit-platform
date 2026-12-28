@@ -161,7 +161,7 @@ internal data class InboxItem(
         null -> if (kind == "ready_action") ReadyAnswerKind.Approve else ReadyAnswerKind.Open
         else -> ReadyAnswerKind.Open
     }
-    /** An approval row (not a phone hold, not another agent's held send): the Team map shows who approves it. */
+    /** An approval row (not a phone hold, not another agent's held send): "Access and rules" shows who approves it. */
     val isApprovalKind: Boolean get() = !isPhoneAction && !isPeerHeld && (kind == "approval" || canApprove)
     val canRetry: Boolean get() = "retry" in actions
     val isPeerHeld: Boolean get() = attentionKind == "peer_held"
@@ -744,7 +744,7 @@ internal fun InboxSheet(
     var reviewing by remember { mutableStateOf<InboxItem?>(null) }
     /** A kernel approval open in its detail (the exact action, whole). */
     var kernelDetail by remember { mutableStateOf<KernelApproval?>(null) }
-    // Team map (flag `team.map`, lane 38): approval rows get "Who approves this" (iOS FabricApprovalsView).
+    // "Access and rules" (flag `team.map`): approval rows get "Who approves this" (iOS FabricApprovalsView).
     val teamMapOn = com.allternit.core.api.FeatureFlags.isOn(LocalContext.current, com.allternit.core.api.FeatureFlags.TEAM_MAP)
     var teamMapOpen by remember { mutableStateOf(false) }
     LaunchedEffect(store) {
@@ -1024,7 +1024,7 @@ private fun InboxRow(
             Text(
                 "Who approves this", color = c.accentPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { Haptics.perform(view, Haptics.Kind.Tap); open() }
-                    .semantics { contentDescription = "Who approves this. Opens the approver on the team map" }
+                    .semantics { contentDescription = "Who approves this. Opens access and rules" }
                     .testTag("inboxWhoApproves${item.id}").padding(vertical = 12.dp),
             )
         }

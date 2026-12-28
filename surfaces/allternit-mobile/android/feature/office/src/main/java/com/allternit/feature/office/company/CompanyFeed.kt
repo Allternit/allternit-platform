@@ -86,7 +86,7 @@ internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
     fun title(n: FeedNeed) = when { n.mail -> "An email waits for you"; n.quiet -> "A question waits for you"; else -> scrub(n.title, 120, "A question waits for you") }
     val bots = src.bots.map { b ->
         val need = src.needs.firstOrNull { it.bot == b.id }
-        // As on the Map: a bot with an open question needs you, whatever else it is doing.
+        // As in Right now: a bot with an open question needs you, whatever else it is doing.
         val state = if (need != null) "waiting" else b.state
         val ask = if (state != "waiting") null else need?.let(::title) ?: "Waiting for you"
         val team = teamOf[b.id] ?: OTHER_BOTS
@@ -234,7 +234,9 @@ internal data class OfficePlace(val kind: String, val id: String? = null) {
         fun of(page: CompanyPlace?, company: JsonObject): OfficePlace {
             val item = page?.item
             return when (val name = page?.page) {
-                "today", "map", "rooms", "computers", "people", "renewals", "business", "setup" -> OfficePlace(name.orEmpty())
+                // 3D's name for "Right now" in People and teams.
+                "people" -> OfficePlace(if (item == RIGHT_NOW) "map" else "people")
+                "today", "rooms", "computers", "renewals", "business", "setup" -> OfficePlace(name.orEmpty())
                 "team" -> OfficePlace("team", item)
                 "thing" -> OfficePlace("thing", company.findThing(item.orEmpty())?.let { (brain, thing) -> company.outsideName(brain.key, thing.id) } ?: item)
                 "bot" -> OfficePlace("bot", item.orEmpty().substringAfter('/'))
@@ -306,9 +308,9 @@ internal sealed interface OfficeWord {
         private const val BIGGEST_NUMBER = 9_007_199_254_740_991.0
 
         private val PAGES = mapOf(
-            "today" to "today", "map" to "map", "computers" to "computers", "people" to "people", "renewals" to "renewals", "rooms" to "rooms",
+            "today" to "today", "computers" to "computers", "people" to "people", "renewals" to "renewals", "rooms" to "rooms",
             "brain" to "brain", "ontology" to "ontology", "documents" to "documents", "business" to "business", "setup" to "setup",
-        ).mapValues { CompanyPlace(it.value) } + ("teams" to CompanyPlace("people", "teams"))
+        ).mapValues { CompanyPlace(it.value) } + mapOf("teams" to CompanyPlace("people", "teams"), "map" to CompanyPlace("people", RIGHT_NOW))
 
         /**
          * Reads a message from 3D. An id that was not in the last send, a page this app doesn't know, a request whose cap this 3D

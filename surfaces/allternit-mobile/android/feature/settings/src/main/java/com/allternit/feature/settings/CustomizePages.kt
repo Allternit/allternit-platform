@@ -296,7 +296,7 @@ internal fun ConnectorsBody(query: String, onlyConnected: Boolean) {
     var confirm by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    // "Who can use this" for a connected connector (Team map, flag `team.map`; iOS ConnectorsListView).
+    // "Who can use this" for a connected connector (flag `team.map`; iOS ConnectorsListView).
     val teamMapOn = com.allternit.core.api.FeatureFlags.isOn(androidx.compose.ui.platform.LocalContext.current, com.allternit.core.api.FeatureFlags.TEAM_MAP)
     var whoFor by remember { mutableStateOf<Pair<String, String?>?>(null) }
     fun connect(id: String, key: String?) {

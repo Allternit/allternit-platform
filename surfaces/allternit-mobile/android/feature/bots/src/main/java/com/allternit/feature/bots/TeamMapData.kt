@@ -128,19 +128,6 @@ class TeamMap(
     private fun rank(n: TeamNode): Int = if (n.id == me) 0 else if (!n.isBot) 1 else if (n.isMain == true) 2 else 3
     fun ordered(list: List<TeamNode>): List<TeamNode> =
         list.sortedWith(compareBy<TeamNode> { rank(it) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-    val roots: List<TeamNode>
-        get() = ordered(nodes.filter { n -> val p = parent(n.id); p == null || node(p) == null || createsCycle(n.id) })
-    private fun createsCycle(id: String): Boolean {
-        val seen = mutableSetOf(id)
-        var cursor = parent(id)
-        while (cursor != null && node(cursor) != null) {
-            if (cursor in seen) return cursor == id
-            seen += cursor
-            cursor = parent(cursor)
-        }
-        return false
-    }
-    fun children(of: String): List<TeamNode> = ordered(nodes.filter { it.id != of && parent(it.id) == of && !createsCycle(it.id) })
 
     fun waitingOn(botId: String): String? {
         jobs.firstOrNull { it.actor == botId && it.waitingOn != null && it.state == "waiting_approval" }?.let { return it.waitingOn }
@@ -154,11 +141,12 @@ class TeamMap(
         val uid = n.userId
         return asks.filter { it.actor == n.id || (uid != null && it.approverUserId == uid) }
     }
+    /** Rules about this one: scoped to it, for everyone when it is a bot, naming it as approver, or behind one of its asks. */
     fun rules(n: TeamNode): List<TeamRule> {
         val uid = n.userId
         val askRules = asks(n).mapNotNull { it.ruleId }.toSet()
         return rules.filter { r ->
-            r.id in askRules || (r.scopeKind == "bot" && r.scopeRef == n.id) ||
+            r.id in askRules || (n.isBot && r.scopeKind == "org") || (r.scopeKind == "bot" && r.scopeRef == n.id) ||
                 (r.scopeKind == "person" && uid != null && r.scopeRef == uid) || (uid != null && r.approverUserId == uid)
         }
     }
@@ -175,8 +163,6 @@ class TeamMap(
             for (a in asks) "${a.title} ${a.summary.orEmpty()}".firstOrNull { it in "€$£¥" }?.let { return it.toString() }
             return ""
         }
-    val botCount: Int get() = bots.size
-    val peopleCount: Int get() = people.size
 
     companion object {
         private fun app(o: JsonObject?): TeamAppRef? = o?.let { TeamAppRef(it.str("kind") ?: return null, it.str("ref") ?: return null, it.str("name")) }

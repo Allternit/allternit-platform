@@ -17,8 +17,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.allternit.core.api.FeatureFlags
+import com.allternit.core.design.EmptyArtKind
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.artifacts.LibraryField
 import com.allternit.feature.artifacts.LibraryFilterMenu
@@ -31,15 +34,20 @@ import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.str
 import com.allternit.feature.bots.BotAvatar
+import com.allternit.feature.bots.BotRecord
 import com.allternit.feature.bots.BotThread
+import com.allternit.feature.bots.TeamMapSheet
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** The view of People and teams with what every team is doing. 3D knows it as `map`. */
+internal const val RIGHT_NOW = "now"
+
 private class PeopleView(val id: String, val label: String, val icon: Int)
 private val PEOPLE_VIEWS = listOf(
-    PeopleView("chart", "Chart", DesignR.drawable.ph_tree_structure), PeopleView("teams", "Teams", DesignR.drawable.ph_users_three), PeopleView("flows", "How work moves", DesignR.drawable.ph_path),
+    PeopleView("chart", "Chart", DesignR.drawable.ph_tree_structure), PeopleView(RIGHT_NOW, "Right now", DesignR.drawable.ph_pulse), PeopleView("teams", "Teams", DesignR.drawable.ph_users_three), PeopleView("flows", "How work moves", DesignR.drawable.ph_path),
     PeopleView("yes", "Who says yes", DesignR.drawable.ph_check), PeopleView("titles", "Titles", DesignR.drawable.ph_identification_card),
 )
 
@@ -52,7 +60,7 @@ internal fun PeoplePage(ctx: CompanyContext, item: String?) {
     CompanyList("companyPeople") {
         item("bar") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LibrarySearchField(query, if (view.id == "teams" || view.id == "flows") "Search teams" else "Search people, bots and teams", "companyPeopleSearch", Modifier.weight(1f)) { query = it }
+                LibrarySearchField(query, when (view.id) { RIGHT_NOW -> "Search teams and bots"; "teams", "flows" -> "Search teams"; else -> "Search people, bots and teams" }, "companyPeopleSearch", Modifier.weight(1f)) { query = it }
                 LibraryFilterMenu(menu, { menu = it }, "Choose a view", "companyPeopleView", activeIcon = view.icon) {
                     LibraryFilterTitle("View")
                     PEOPLE_VIEWS.forEach { v -> LibraryFilterRow(v.label, v.icon, v.id == view.id, "companyPeopleView-${v.id}") { ctx.store.show(v.id) } }
@@ -60,6 +68,7 @@ internal fun PeoplePage(ctx: CompanyContext, item: String?) {
             }
         }
         when (view.id) {
+            RIGHT_NOW -> rightNow(ctx, q)
             "teams" -> teams(ctx, q)
             "flows" -> flows(ctx, q)
             "yes" -> saysYes(ctx, q)
@@ -95,6 +104,29 @@ private fun LazyListScope.chart(ctx: CompanyContext, q: String) {
             }
         }
     }
+}
+
+/** Every team with its bots and what each one does now, then the bots without a team. */
+private fun LazyListScope.rightNow(ctx: CompanyContext, q: String) {
+    fun match(b: BotRecord) = q.isEmpty() || "${b.displayName} ${ctx.taskOf(b)}".contains(q, true)
+    val inTeams = ctx.teams.flatMap { ctx.crewOf(it.id) }.map { it.id }.toSet()
+    val others = ctx.bots.bots.filter { it.id !in inTeams && match(it) }
+    val teams = ctx.teams.mapNotNull { t ->
+        val shown = ctx.crewOf(t.id).filter { match(it) }
+        if (shown.isEmpty() && !ctx.teamName(t).contains(q, true)) null else t to shown
+    }
+    if (ctx.teams.isEmpty()) item("now-none") { CompanyEmpty(ctx, "No teams yet", "Your teams and their bots show up here.", EmptyArtKind.People) }
+    teams.forEach { (t, shown) ->
+        item("now-${t.id}") {
+            CompanyCard {
+                CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companyNowTeam", onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) }
+                shown.forEach { b -> BotLine(ctx, b) { ctx.go("bot", "${t.id}/${b.id}") } }
+            }
+        }
+    }
+    if (others.isNotEmpty()) item("now-others") { CompanyTitle("Your other bots", "Not in a team") }
+    others.forEach { b -> item("now-b-${b.id}") { BotLine(ctx, b) { ctx.go("bot", "/${b.id}") } } }
+    if (q.isNotEmpty() && teams.isEmpty() && others.isEmpty()) item("now-nothing") { CompanyText("No teams or bots match.", quiet = true) }
 }
 
 internal fun teamLine(ctx: CompanyContext, t: CatalogTeam): String {
@@ -289,6 +321,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
         if (holder?.isBot == true) {
             seatRule(ctx, seat)
             item("covers") { CapCovers(ctx) }
+            if (bot != null && ctx.bots.bot(bot) != null) item("access") { AccessLine(bot) }
         }
         item("runs") { CompanyTitle("Teams it oversees") }
         runs.forEach { t -> item("r-${t.id}") { CompanyLine(ctx.teamName(t), teamLine(ctx, t), onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) } } }
@@ -538,7 +571,16 @@ internal fun TeamPage(ctx: CompanyContext, id: String) {
     }
 }
 
-/** One bot of a team: its name, what it is on, its work, and the ways into the screens it already has. */
+/** Opens "Access and rules" on one bot. Shows nothing while flag `team.map` is off. */
+@Composable
+private fun AccessLine(bot: String) {
+    if (!FeatureFlags.isOn(LocalContext.current, FeatureFlags.TEAM_MAP)) return
+    var open by remember(bot) { mutableStateOf(false) }
+    CompanyLine("Access and rules", "Its apps, and who approves what", "companyBotAccess", onClick = { open = true }) { CompanyIcon(DesignR.drawable.ph_shield_check) }
+    if (open) TeamMapSheet(focus = "b:$bot", onDismiss = { open = false })
+}
+
+/** One bot, also one without a team: its name, what it is on, its work, and the ways into the screens it already has. [item] is `team/bot`, or `/bot`. */
 @Composable
 internal fun TeamBotPage(ctx: CompanyContext, item: String) {
     val team = ctx.catalog.team(item.substringBefore('/'))
@@ -553,6 +595,7 @@ internal fun TeamBotPage(ctx: CompanyContext, item: String) {
             CompanyLine("Open its chat", onClick = { ctx.kit.openFullChat(bot.id) }) { CompanyIcon(DesignR.drawable.ph_chats_circle) }
             CompanyLine("Open its computer", onClick = { ctx.kit.openComputer(bot.id) }) { CompanyIcon(DesignR.drawable.ph_desktop) }
             CompanyLine("What it may do alone", "In the bot’s own settings", onClick = { ctx.kit.openBotSettings(bot.id) }) { CompanyIcon(DesignR.drawable.ph_sliders_horizontal) }
+            AccessLine(bot.id)
         }
         item("name") {
             CompanyEdit("Name", bot.displayName, "companyBotName") { v ->

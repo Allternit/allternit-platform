@@ -1,9 +1,9 @@
 ---
-title: "Island bar and team map API"
+title: "Island bar and team API"
 description: "Reference for the team and bar routes on allternit-api, the cloud approvals routes, the tool-call route, the _meta keys and the error codes."
 ---
 
-This page is the developer reference for the [Island bar](/guides/island-bar) and the [team map](/guides/team-map). Both are behind the flags `bar.island` and `team.map`, which default to off.
+This page is the developer reference for the [Island bar](/guides/island-bar) and for [bot access and approval rules](/guides/team-map). Both are behind the flags `bar.island` and `team.map`, which default to off.
 
 <Note>
 Team and bar routes are on `allternit-api` (your computer's runtime) under `/api/v1`. Approvals reads and routing are on cloud-api (`https://api.allternit.com`). Auth is the signed-in user's session. A bot or runtime token acts as the bot. Nullable fields are always present, as `null`.
@@ -15,7 +15,7 @@ All are under `/api/v1/team`.
 
 | Method and path | Who | Purpose |
 | --- | --- | --- |
-| `GET /team/map` | Member | The map: `{org, me, nodes, edges, grants, rules, asks, jobs, partial}`. `org` is `null` on a solo account. |
+| `GET /team/map` | Member | Everyone at once: people, bots, access, rules and asks. `{org, me, nodes, edges, grants, rules, asks, jobs, partial}`. `org` is `null` on a solo account. |
 | `GET /team/approvals?role=approver\|requester&state=pending` | Member | `{asks, partial}`. Any `state` other than `pending` is `400`. |
 | `GET /team/apps/:kind/:app_ref/access` | Member | Who can use an app: `{people: [{user, level}], bots: [{bot, owner, level}]}`. `kind` is `connector`, `vendor` or `artifact`. |
 | `PUT /team/people/:user_id` | Org owner or admin | Body `{reports_to_user_id: string or null}`. |

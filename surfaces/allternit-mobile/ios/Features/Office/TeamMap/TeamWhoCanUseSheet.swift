@@ -99,7 +99,7 @@ struct TeamWhoCanUseSheet: View {
                 if app.kind == "vendor" || appCeiling == "app" {
                     Text("Vendor app: levels stop at App.")
                 } else {
-                    Text("Change a bot's level from its page on the team map.")
+                    Text("Change a bot's level in its Access and rules.")
                 }
             }
         }
