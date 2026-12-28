@@ -284,8 +284,8 @@ sealed class TeamMapError(val text: String) {
                 "no_org" -> return Refused("Make a team first to set who reports to whom.")
                 "above_ceiling" -> return Refused("That level is above what this app allows here. Pick a lower level.")
                 "app_not_installed" -> return Refused("This app isn't installed for the bot's owner, so its level can't change.")
-                "bot_not_found" -> return Refused("This bot isn't on the team anymore. Reload the map.")
-                "rule_not_found" -> return Refused("This rule was deleted. Reload the map.")
+                "bot_not_found" -> return Refused("This bot isn't on the team anymore. Reload and try again.")
+                "rule_not_found" -> return Refused("This rule was deleted. Reload and try again.")
                 "invalid_rule" -> return Refused(plain(message) ?: "That rule doesn't work. Check each part and try again.")
             }
             return when {

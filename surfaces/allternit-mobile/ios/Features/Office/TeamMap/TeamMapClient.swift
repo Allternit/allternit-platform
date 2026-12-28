@@ -327,8 +327,8 @@ enum TeamMapError: LocalizedError, Equatable {
         case "no_org": return .refused("Make a team first to set who reports to whom.")
         case "above_ceiling": return .refused("That level is above what this app allows here. Pick a lower level.")
         case "app_not_installed": return .refused("This app isn't installed for the bot's owner, so its level can't change.")
-        case "bot_not_found": return .refused("This bot isn't on the team anymore. Reload the map.")
-        case "rule_not_found": return .refused("This rule was deleted. Reload the map.")
+        case "bot_not_found": return .refused("This bot isn't on the team anymore. Reload and try again.")
+        case "rule_not_found": return .refused("This rule was deleted. Reload and try again.")
         case "invalid_rule":
             return .refused(plainSentence(body.message) ?? "That rule doesn't work. Check each part and try again.")
         default: break
