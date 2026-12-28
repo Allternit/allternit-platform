@@ -109,8 +109,8 @@ class ThreadAccountsState internal constructor(
     /** Old server: names only, and one quota reading, which belongs to the stock login ("main"). */
     private suspend fun loadLegacy(): ThreadAccounts? {
         val data = (get(url("subscriptions")) as? ApiResult.Ok)?.value ?: return null
-        val provider = data.text("provider")
-        val current = data.text("current")
+        val provider = data.accountText("provider")
+        val current = data.accountText("current")
         val names = (data["accounts"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
         val quota = if (provider != null && current == "main") {
             (get(backend.v1("providers", provider, "quota")) as? ApiResult.Ok)?.value?.get("quota") as? JsonObject
@@ -119,13 +119,13 @@ class ThreadAccountsState internal constructor(
             val own = quota?.takeIf { name == current }
             val windows = parseWindows(own)
             AccountInfo(
-                id = name, label = name, identity = null, authenticated = true, plan = own?.text("plan"),
+                id = name, label = name, identity = null, authenticated = true, plan = own?.accountText("plan"),
                 usageState = if (windows.isEmpty()) "unavailable" else "ok", windows = windows, observedAt = null, source = null,
             )
         }
         return ThreadAccounts(
-            kind = if (accounts.isEmpty()) "none" else "cli", provider = provider, tool = data.text("tool").orEmpty(),
-            canAdd = false, canSwitch = accounts.size > 1, blocked = null, current = current, revision = data.text("revision"),
+            kind = if (accounts.isEmpty()) "none" else "cli", provider = provider, tool = data.accountText("tool").orEmpty(),
+            canAdd = false, canSwitch = accounts.size > 1, blocked = null, current = current, revision = data.accountText("revision"),
             paused = data.flag("paused"), approaching = data.flag("approaching"),
             resetAt = (data["resetAt"] as? JsonPrimitive)?.longOrNull, accounts = accounts, legacy = true,
         )
@@ -165,10 +165,10 @@ class ThreadAccountsState internal constructor(
                     status in 200..299 -> accountChanges.intValue += 1
                     status == 403 -> forbidden = true
                     else -> switchError = when {
-                        reply?.text("error") == "gizzi_update_needed" -> UPDATE_NEEDED
-                        reply?.text("reason") == "busy" -> "Wait for the reply to finish"
-                        reply?.text("reason") == "stale_revision" -> "The list changed. Choose again."
-                        reply?.text("reason") == "account_unavailable" -> "Sign in to that account again."
+                        reply?.accountText("error") == "gizzi_update_needed" -> UPDATE_NEEDED
+                        reply?.accountText("reason") == "busy" -> "Wait for the reply to finish"
+                        reply?.accountText("reason") == "stale_revision" -> "The list changed. Choose again."
+                        reply?.accountText("reason") == "account_unavailable" -> "Sign in to that account again."
                         status == 0 || status == 502 || status == 503 -> "Couldn't reach that computer. Try again."
                         else -> "Could not switch. Check the login and try again."
                     }
@@ -193,7 +193,7 @@ fun rememberThreadAccounts(backend: ChatBackend, sessionId: String?, busy: Boole
     return state
 }
 
-private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
+private fun JsonObject.accountText(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
 private fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull == true
 private fun instant(text: String?): Instant? = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
@@ -201,26 +201,26 @@ private fun parseWindows(source: JsonObject?): List<AccountWindow> =
     (source?.get("windows") as? JsonArray).orEmpty().mapNotNull { element ->
         val w = element as? JsonObject ?: return@mapNotNull null
         val ratio = (w["usedRatio"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
-        val id = w.text("id").orEmpty()
-        AccountWindow(id, w.text("label") ?: id, ratio.coerceIn(0.0, 1.0), instant(w.text("resetAt")))
+        val id = w.accountText("id").orEmpty()
+        AccountWindow(id, w.accountText("label") ?: id, ratio.coerceIn(0.0, 1.0), instant(w.accountText("resetAt")))
     }
 
 private fun parseAccounts(data: JsonObject): ThreadAccounts? {
-    val kind = data.text("kind") ?: return null
+    val kind = data.accountText("kind") ?: return null
     val accounts = (data["accounts"] as? JsonArray).orEmpty().mapNotNull { element ->
         val a = element as? JsonObject ?: return@mapNotNull null
-        val id = a.text("id") ?: return@mapNotNull null
+        val id = a.accountText("id") ?: return@mapNotNull null
         val usage = a["usage"] as? JsonObject
         AccountInfo(
-            id = id, label = a.text("label") ?: id, identity = a.text("identity"), authenticated = a.flag("authenticated"),
-            plan = a.text("plan"), usageState = usage?.text("state") ?: "unavailable", windows = parseWindows(usage),
-            observedAt = instant(usage?.text("observedAt")), source = usage?.text("source"),
+            id = id, label = a.accountText("label") ?: id, identity = a.accountText("identity"), authenticated = a.flag("authenticated"),
+            plan = a.accountText("plan"), usageState = usage?.accountText("state") ?: "unavailable", windows = parseWindows(usage),
+            observedAt = instant(usage?.accountText("observedAt")), source = usage?.accountText("source"),
         )
     }
     return ThreadAccounts(
-        kind = kind, provider = data.text("provider"), tool = data.text("tool").orEmpty(), canAdd = data.flag("can_add"),
-        canSwitch = data.flag("can_switch"), blocked = data.text("blocked"), current = data.text("current"),
-        revision = data.text("revision"), paused = data.flag("paused"), approaching = data.flag("approaching"),
+        kind = kind, provider = data.accountText("provider"), tool = data.accountText("tool").orEmpty(), canAdd = data.flag("can_add"),
+        canSwitch = data.flag("can_switch"), blocked = data.accountText("blocked"), current = data.accountText("current"),
+        revision = data.accountText("revision"), paused = data.flag("paused"), approaching = data.flag("approaching"),
         resetAt = (data["resetAt"] as? JsonPrimitive)?.longOrNull, accounts = accounts,
     )
 }
