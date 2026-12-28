@@ -166,7 +166,7 @@ enum TaskWording {
 struct RunTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Run a Task or Workflow"
     static let description = IntentDescription(
-        "Starts one of your Automation Tasks now, with text if you add some. Use it in an iPhone automation to start a task when an alarm stops, you arrive somewhere or a Focus turns on. When the task needs your yes, you answer in Allternit.",
+        "Starts one of your Automation Tasks now, with text if you add some. Use it in a personal automation to start a task when an alarm stops, you arrive somewhere or a Focus turns on. When the task needs your yes, you answer in Allternit.",
         categoryName: "Automation Tasks",
         resultValueName: "Result")
 
