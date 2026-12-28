@@ -1087,9 +1087,16 @@ async fn main() {
     }
 
     // ── Build V1 API routes (all merged, then nested under /api/v1) ───────────
+    // Automation tasks: the routes and the scheduler below share this one engine.
+    let flow_engine = allternit_api::flow::engine::Engine::new(
+        state.db.clone(),
+        Arc::new(allternit_api::flow::driver::RealDriver::new(state.clone())),
+    );
+
     let v1_routes = provider_router()
         .merge(allternit_api::connections_routes::connections_router())
-        .merge(inbox_router())
+        // Don't send, in Needs you, stops an automation run through its engine.
+        .merge(inbox_router().layer(axum::Extension(flow_engine.clone())))
         .merge(allternit_api::bots_pause::router())
         .merge(allternit_api::messages_mac::router())
         // Mac device write holds (`/api/v1/device-mac/holds*`, CONTRACT-device-mac §8).
@@ -1209,6 +1216,8 @@ async fn main() {
         .merge(allternit_api::floor_routes::floor_router())
         .merge(allternit_api::thread_routes::thread_router())
         .merge(allternit_api::bot_routing::bot_routing_router())
+        .merge(allternit_api::room_delivery::room_delivery_router())
+        .merge(allternit_api::agent_rooms_proxy::agent_rooms_router())
         .merge(allternit_api::bot_suggestions::bot_suggestions_router())
         .merge(allternit_api::thread_bot_tools::thread_bot_tools_router())
         .merge(allternit_api::thread_read_tools::thread_read_tools_router())
@@ -1237,6 +1246,7 @@ async fn main() {
         .merge(allternit_api::spend_limits::spend_limit_router())
         .merge(allternit_api::channel_tools::channel_tools_router())
         .merge(allternit_api::autonomy::autonomy_router())
+        .merge(allternit_api::seat_caps::seat_caps_router())
         .merge(allternit_api::task_grants::task_grants_router())
         .merge(allternit_api::templates_routes::templates_router())
         .merge(allternit_api::memory_curation::memory_curation_router())
@@ -1351,6 +1361,7 @@ async fn main() {
         .merge(office_cli_router())
         .merge(office_engine_v1_router())
         .merge(automation_router())
+        .merge(allternit_api::flow::routes::router(flow_engine.clone()))
         .merge(brain_router())
         .merge(memory_drive_router())
         .merge(hud_router())
@@ -1475,6 +1486,7 @@ async fn main() {
         // The cowork Tasks board (cowork tasks are nodes kept with the
         // account): /api/factory/tasks/board, /api/factory/tasks/nodes/:node.
         .nest("/api", allternit_api::factory_tasks::router())
+        .nest("/api", allternit_api::job_facts::router())
         // Factory bots (create + bind in one call) and vendor tickets as node
         // deliveries: /api/v1/factory/bots, /api/v1/factory/node-tickets.
         .nest("/api", allternit_api::factory_bots::router())
@@ -1703,6 +1715,7 @@ async fn main() {
     allternit_api::drive_mounts::spawn(state.clone());
     allternit_api::routine_local_scheduler::spawn(state.clone());
     allternit_api::netops::spawn(state.clone());
+    allternit_api::room_delivery::spawn(state.clone());
     // gizzi enforces bots' spend limits; bring its copy up to date (P8.1).
     allternit_api::spend_limits::spawn_sync(state.clone());
     // Bots' saved memory is tidied weekly on their own model (P7.4).
@@ -1967,6 +1980,14 @@ async fn main() {
 
     match listener {
         Some(listener) => {
+            // Automation runs a restart cut off are picked up here: after the
+            // port is ours (a second process that can't bind must not take
+            // runs from the live one) and before the first request.
+            flow_engine.start();
+            // Right after, so an answer given while this computer was off is used before a
+            // question can run out (the engine waits a moment for it).
+            allternit_api::flow::sync::spawn(flow_engine.clone());
+            allternit_api::flow::starts::spawn(flow_engine.clone());
             // Peer addresses let the rate limiter tell the desktop's own
             // loopback UI apart from LAN/public callers (when bound to 0.0.0.0),
             // and auth_middleware's self-hosted/local-dev fallback requires a

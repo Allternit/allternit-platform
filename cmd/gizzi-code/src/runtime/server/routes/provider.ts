@@ -1,3 +1,5 @@
+import { accountTool } from "@/runtime/providers/discovery/subprocess"
+import { CliAccounts } from "@/runtime/drivers/cli-accounts"
 import { Hono } from "hono"
 import { describeRoute, validator, resolver } from "@/runtime/server/openapi"
 import z from "zod/v4"
@@ -65,12 +67,16 @@ export const ProviderRoutes = lazy(() =>
             ...provider,
             ...(dp?.signedIn !== undefined ? { signedIn: dp.signedIn } : {}),
             models: mapValues(provider.models, (model) => {
+              // Discovery listed the model without a context and the registry has none either: `limit.context` is a stand-in.
+              const found = dp?.models.find((m) => m.id === model.id)
+              const unreported = found && found.context === undefined && !filteredProviders[provider.id]?.models?.[model.id]
               const flags = ModelList.modelFlags(provider.id, model.id, dp)
               return {
                 ...model,
                 ...(flags.default ? { default: true } : {}),
                 ...(flags.rank !== undefined ? { rank: flags.rank } : {}),
                 ...(flags.hidden ? { hidden: true } : {}),
+                ...(flags.contextAssumed || unreported ? { context_assumed: true } : {}),
               }
             }),
           }
@@ -301,7 +307,14 @@ export const ProviderRoutes = lazy(() =>
       validator("param", z.any()),
       async (c) => {
         const { providerID } = c.req.valid("param") as any
-        return c.json(await ProviderQuotas.get(providerID))
+        const id = c.req.query("account")
+        if (!id) return c.json(await ProviderQuotas.get(providerID))
+        // One account's usage; an id this computer doesn't have is an error, not the default login's numbers.
+        const tool = accountTool(providerID)
+        if (!tool?.account) return c.json(await ProviderQuotas.get(providerID, { id }))
+        const row = CliAccounts.list(tool).find((r) => r.id === id)
+        if (!row?.usable) return c.json({ status: "error", message: "That account isn't available on this computer." })
+        return c.json(await ProviderQuotas.get(tool.id, row.home ? { id, home: row.home } : { id: "default", stock: true }))
       },
     )
     .post(

@@ -1,0 +1,21 @@
+{
+  "name": "member-add-not-owner-403",
+  "endpoint": "POST /api/v1/agent-rooms/:id/members",
+  "caller": "user or runtime",
+  "request": {
+    "schema": "AddMemberRequest",
+    "body": {
+      "address": "sam/api-codex",
+      "runtimeId": "rt_studio"
+    }
+  },
+  "response": {
+    "status": 403,
+    "schema": "ApiError",
+    "body": {
+      "error": "FORBIDDEN",
+      "message": "Only an agent's owner can add it.",
+      "code": "FORBIDDEN"
+    }
+  }
+}

@@ -614,17 +614,100 @@ final class ACIComputersClient: Sendable {
         _ = try await cloud(hostPath(id, "backups/restore"), method: "POST", body: jsonBody(["backupId": backupId, "confirm": true]))
     }
 
-    /// Cloud settings: restart, move (`location` = nyc | chi | lon | syd), rebuild.
-    /// Move and rebuild erase the disk, so both send `confirm: true` (the
-    /// caller shows a hold-to-confirm first); without it the server answers 400.
+    /// Cloud settings: restart, move (`location` = nyc | chi | lon | syd).
+    /// Move erases the disk, so it sends `confirm: true` (the caller shows a
+    /// hold-to-confirm first); without it the server answers 400.
     func restartCloud(id: String) async throws { _ = try await cloud(hostPath(id, "restart"), method: "POST") }
     func moveCloud(id: String, location: String) async throws {
         let body = try? JSONSerialization.data(withJSONObject: ["location": location, "confirm": true] as [String: Any])
         _ = try await cloud(hostPath(id, "move"), method: "POST", body: body)
     }
-    func rebuildCloud(id: String) async throws {
-        let body = try? JSONSerialization.data(withJSONObject: ["confirm": true])
-        _ = try await cloud(hostPath(id, "rebuild"), method: "POST", body: body)
+
+    // MARK: Erase a cloud computer (platform #4025; web lib/computers/console-manage.ts)
+
+    /// `GET /api/v1/computers/:id/rebuild`: may this computer be erased now. Changes
+    /// nothing and never wakes it.
+    struct EraseCheck: Decodable, Sendable, Equatable {
+        let allowed: Bool
+        /// no_recent_backup | busy | erase_running | not_supported | backup_check_failed; nil when allowed.
+        var code: String? = nil
+        /// The server's own sentence, shown as it is.
+        var reason: String? = nil
+        /// nil when there is none, or it was not read.
+        var lastBackupAt: String? = nil
+        /// The name the person must type.
+        let name: String
+        /// An earlier erase deleted the computer but its new one didn't start: erasing again only starts it.
+        var unfinished: Bool? = nil
+    }
+
+    /// Why an erase call didn't go through.
+    enum EraseFailure: Error, Sendable, Equatable {
+        case signedOut
+        /// The row id changed or the computer is gone: reload the list.
+        case gone
+        /// A server from before the check.
+        case unavailable
+        /// The server said what happened.
+        case refused(code: String?, message: String)
+        /// No answer, or one that doesn't say what happened: an erase may have started.
+        case unclear
+    }
+
+    func eraseCheck(id: String) async -> Result<EraseCheck, EraseFailure> {
+        await eraseCall(id: id, method: "GET", body: nil).flatMap { data in
+            (try? JSONDecoder().decode(EraseCheck.self, from: data)).map(Result.success) ?? .failure(.unclear)
+        }
+    }
+
+    /// Deletes the computer. No way back: the person typed the name and held first.
+    /// Call it through `ACIEraseRunner`, which never sends two at once.
+    func eraseCloud(id: String, name: String) async -> Result<Void, EraseFailure> {
+        let body = try? JSONSerialization.data(withJSONObject: ["confirm": true, "name": name] as [String: Any])
+        return await eraseCall(id: id, method: "POST", body: body).map { _ in }
+    }
+
+    private func eraseCall(id: String, method: String, body: Data?) async -> Result<Data, EraseFailure> {
+        var request: URLRequest
+        do {
+            request = try await cloudRequest(hostPath(id, "rebuild"), method: method, body: body)
+        } catch Failure.signedOut {
+            return .failure(.signedOut)
+        } catch {
+            // The sign-in couldn't be read (offline), so no request was sent.
+            return .failure(.refused(code: nil, message: "Couldn't reach Allternit. Check your connection, then try again. Nothing was erased."))
+        }
+        // The server can take a minute to erase; the default timeout is that same minute.
+        if method == "POST" { request.timeoutInterval = 180 }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return .failure(.unclear) }
+        if (200...299).contains(http.statusCode) { return .success(data) }
+        return .failure(Self.eraseFailure(status: http.statusCode, data: data))
+    }
+
+    static func eraseFailure(status: Int, data: Data) -> EraseFailure {
+        struct Body: Decodable { let error: String?; let message: String? }
+        let body = try? JSONDecoder().decode(Body.self, from: data)
+        let code = body?.error
+        // 5xx answers that say what happened to the computer. Any other 5xx leaves it open.
+        let clear = ["not_supported", "backup_check_failed", "erase_failed", "erase_unfinished", "erase_unknown"]
+        switch status {
+        case 401: return .signedOut
+        case 405: return .unavailable
+        case 404: return code == nil ? .unavailable : .gone
+        case 500... where !clear.contains(code ?? ""): return .unclear
+        default: return .refused(code: code, message: body?.message ?? "Allternit couldn't do this. Check again.")
+        }
+    }
+
+    /// Same name, capitals included. Phone keyboards curl quotes and add a space after a word, so those don't count.
+    static func eraseNameMatches(_ typed: String, _ name: String) -> Bool {
+        func plain(_ text: String) -> String {
+            text.replacingOccurrences(of: "[\u{2018}\u{2019}]", with: "'", options: .regularExpression)
+                .replacingOccurrences(of: "[\u{201C}\u{201D}]", with: "\"", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return !plain(name).isEmpty && plain(typed) == plain(name)
     }
 
     /// Paired computers: rename. `removePaired` only drops the paired row; Remove in the UI uses `unpair`.
@@ -695,6 +778,16 @@ final class ACIComputersClient: Sendable {
     // MARK: Plumbing
 
     private func cloud(_ path: String, method: String = "GET", body: Data? = nil, authFailure: Bool = false) async throws -> Data {
+        let request = try await cloudRequest(path, method: method, body: body, authFailure: authFailure)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if authFailure, let http = response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
+            throw Failure.auth(http.statusCode)
+        }
+        try Self.check(response, data: data)
+        return data
+    }
+
+    private func cloudRequest(_ path: String, method: String, body: Data?, authFailure: Bool = false) async throws -> URLRequest {
         var request = URLRequest(url: AppConfig.cloudAPIBaseURL.appendingPathComponent(path))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -712,12 +805,7 @@ final class ACIComputersClient: Sendable {
             throw authFailure ? Failure.auth(401) : Failure.signedOut
         }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if authFailure, let http = response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
-            throw Failure.auth(http.statusCode)
-        }
-        try Self.check(response, data: data)
-        return data
+        return request
     }
 
     /// Non-2xx → the server's `detail` / `message` / `error`, else a plain
@@ -740,7 +828,7 @@ final class ACIComputersClient: Sendable {
             let consolePath = path.hasSuffix("computers/console") || path.contains("/host/") || path.hasSuffix("/metrics")
                 || path.contains("/ssh-keys") || path.hasSuffix("/backups") || path.hasSuffix("/backups/restore")
                 || path.hasSuffix("/approvals") || path.hasSuffix("/restart") || path.hasSuffix("/move")
-                || path.hasSuffix("/rebuild") || path.contains("/computers/paired/") || path.hasSuffix("/computers/snippets")
+                || path.contains("/computers/paired/") || path.hasSuffix("/computers/snippets")
             if http.statusCode == 404, path.hasSuffix("/file-roots") {
                 throw Failure.server("This computer isn't on your account any more.")
             }
@@ -774,6 +862,28 @@ final class ACIComputersClient: Sendable {
                 ? "This computer isn't responding."
                 : "Couldn't load this. Try again.")
         }
+    }
+}
+
+/// The erases this app has sent. One per computer at a time, and it runs on when its
+/// screen closes, so a card that opens again joins it instead of sending another.
+@MainActor
+final class ACIEraseRunner {
+    static let shared = ACIEraseRunner()
+    typealias Sent = Task<Result<Void, ACIComputersClient.EraseFailure>, Never>
+    private var running: [String: Sent] = [:]
+
+    func current(_ id: String) -> Sent? { running[id] }
+
+    func erase(id: String, name: String) -> Sent {
+        if let sent = running[id] { return sent }
+        let sent = Sent {
+            let result = await ACIComputersClient.shared.eraseCloud(id: id, name: name)
+            self.running[id] = nil
+            return result
+        }
+        running[id] = sent
+        return sent
     }
 }
 

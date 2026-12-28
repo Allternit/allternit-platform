@@ -14,6 +14,10 @@ use std::sync::Arc;
 
 use crate::{auth::AuthUser, db::DbHandle, enterprise_auth::CredentialContext, AppState};
 
+/// The Vault list and which bot may use what (`/vault/items`).
+#[path = "vault_items.rs"]
+pub(crate) mod vault_items;
+
 #[derive(Clone)]
 pub struct AllternitVault {
     db: DbHandle,
@@ -102,6 +106,7 @@ pub(crate) fn resolve_org_vault_secret(
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(vault_items::router())
         .route("/vault/credentials", post(put_legacy_credential))
         .route("/vault/credentials/:id", delete(revoke_legacy_credential))
         .route("/beta/vaults", post(create_vault).get(list_vaults))

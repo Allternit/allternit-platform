@@ -73,7 +73,7 @@ final class TeamMapStore: ObservableObject {
     func fullRule(id: String) async throws -> TeamFullRule {
         let all = try await client.rules()
         guard let rule = all.first(where: { $0.id == id }) else {
-            throw TeamMapError.refused("This rule no longer exists. Reload the map.")
+            throw TeamMapError.refused("This rule no longer exists. Reload and try again.")
         }
         return rule
     }
@@ -83,7 +83,10 @@ final class TeamMapStore: ObservableObject {
     }
 
     func decide(_ ask: TeamAsk, approve: Bool) async -> String? {
-        await write { try await self.client.resolve(ask, approve: approve) }
+        let why = await write { try await self.client.resolve(ask, approve: approve) }
+        // Decided before, or it may have gone out: read the asks again before another try.
+        if why != nil { await load() }
+        return why
     }
 
     private func write(_ body: () async throws -> Void) async -> String? {

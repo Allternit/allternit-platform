@@ -180,7 +180,7 @@ struct ACIWebBrowserView: View {
             Button(action: onExit) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
@@ -188,7 +188,7 @@ struct ACIWebBrowserView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 TextField("Search or enter URL", text: $urlText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -327,7 +327,7 @@ struct ACIWebBrowserView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundColor(enabled ? theme.accent : Color("TextSecondary").opacity(0.4))
+                .foregroundColor(enabled ? theme.accent : Color.lookSecondary.opacity(0.4))
                 .frame(width: 44, height: 36)
         }
         .buttonStyle(.plain)
@@ -350,7 +350,7 @@ struct ACIWebBrowserView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text(controller.navigation.url?.absoluteString ?? "No active page")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 
@@ -359,7 +359,7 @@ struct ACIWebBrowserView: View {
                 Button(action: { isExtensionChatOpen = false }) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -384,7 +384,7 @@ struct ACIWebBrowserView: View {
                 
                 Text("Describe a page automation task, and the agent will run ACI to automate this browser tab.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
             }
@@ -395,7 +395,7 @@ struct ACIWebBrowserView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Suggested Tasks")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .textCase(.uppercase)
                     .padding(.horizontal, 20)
                 

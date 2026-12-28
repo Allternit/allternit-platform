@@ -5,6 +5,7 @@ pub mod dolt;
 pub mod index;
 pub mod ledger;
 pub mod projections;
+pub mod order;
 pub mod prompt;
 pub mod query;
 pub mod replay;

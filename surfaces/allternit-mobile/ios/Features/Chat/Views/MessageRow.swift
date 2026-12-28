@@ -89,12 +89,25 @@ struct MessageRow: View {
                         calls: message.toolCalls,
                         isStreaming: message.isStreaming,
                         sessionId: sessionId,
-                        permissions: rowPermissions,
+                        permissions: rowPermissions.filter { !$0.isProjectSend },
                         onOpenRunTree: { showsRunTree = true },
+                        onSendPrompt: onSendPrompt,
                         onRetry: isLastAssistant && !message.isStreaming ? onRegenerate : nil
                     )
                 } else if let toolStatus = message.toolStatus {
                     toolStatusLine(toolStatus)
+                }
+
+                if message.isStreaming && message.role == "assistant" {
+                    DisclosureGroup("What’s running?") {
+                        let calls = message.toolCalls
+                        let done = calls.filter { $0.state == .done }.count
+                        let failed = calls.filter { $0.state == .failed }.count
+                        Text(calls.isEmpty ? "No tool activity reported yet." : "\(done) completed · \(failed) failed")
+                        ForEach(calls.filter { $0.state == .running }) { call in
+                            Text("Running · \(call.toolName)")
+                        }
+                    }.font(.caption).padding(.horizontal, 8)
                 }
 
                 // load_skill: the skill's steps as a checklist under the turn.
@@ -130,7 +143,7 @@ struct MessageRow: View {
                 if message.isStreaming, let busy = message.busyLine, !busy.isEmpty {
                     Text(busy)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                         .accessibilityLabel("Status: \(busy)")
                 }
@@ -251,7 +264,7 @@ struct MessageRow: View {
                             if run.status.isActive || run.endedAt != nil {
                                 RunElapsedText(card: run)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                         if (!message.content.isEmpty || message.error == nil) && !holdsBubble && !message.isRuntimeCardOnly {
@@ -268,7 +281,7 @@ struct MessageRow: View {
                             Button { withAnimation(.easeOut(duration: 0.15)) { runStepsOpen = true } } label: {
                                 Text("Show \(run.steps.count) \(run.steps.count == 1 ? "step" : "steps")")
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                     .frame(minHeight: 28)
                                     .contentShape(Rectangle())
                             }
@@ -288,7 +301,7 @@ struct MessageRow: View {
                     Button { showsEditedVersions = true } label: {
                         Text("Edited")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Color("FillNeutral")))
@@ -464,7 +477,7 @@ struct MessageRow: View {
     /// Permissions whose tool call isn't on this reply's rail get a card.
     private var unplacedPermissions: [AgentPermissionAsk] {
         rowPermissions.filter { ask in
-            !(message.isStreaming && message.toolCalls.contains { $0.id == ask.toolCallId })
+            ask.isProjectSend || !(message.isStreaming && message.toolCalls.contains { $0.id == ask.toolCallId })
         }
     }
 
@@ -504,7 +517,7 @@ struct MessageRow: View {
                 WorkingMark(state: .thinking, size: 16)
                 Text("Working…")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .accessibilityElement(children: .combine)
         } else {
@@ -557,14 +570,14 @@ struct MessageRow: View {
                     Image(systemName: isThinkingExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption2)
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             }
             .buttonStyle(.plain)
 
             if isThinkingExpanded {
                 Text(message.reasoning)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color("BgPrimary"))
@@ -592,7 +605,7 @@ struct MessageRow: View {
 
             Text(status.text)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
 
             // Elapsed time only — the wire protocol carries no result
@@ -603,7 +616,7 @@ struct MessageRow: View {
             if let elapsed = status.elapsed {
                 Text("· \(formattedElapsed(elapsed))")
                     .font(.caption2)
-                    .foregroundColor(Color("TextSecondary").opacity(0.7))
+                    .foregroundColor(Color.lookSecondary.opacity(0.7))
             }
         }
     }
@@ -618,10 +631,23 @@ struct MessageRow: View {
     /// is wall-clock timing over the network, not real inference-engine
     /// telemetry (see MessageRecord.PerfStats).
     private func perfStatsLine(_ stats: MessageRecord.PerfStats) -> some View {
-        Text("\(formattedElapsed(stats.timeToFirstToken)) to first token · ~\(Int(stats.approxTokensPerSecond)) tok/s")
-            .font(.caption2)
-            .foregroundColor(Color("TextSecondary").opacity(0.7))
-            .padding(.leading, 8)
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                LabeledContent("First token", value: formattedElapsed(stats.timeToFirstToken))
+                LabeledContent("Generation", value: formattedElapsed(stats.generationDuration))
+                LabeledContent("Estimated output", value: "~\(stats.approxTokenCount) tokens")
+                Text("Client timing includes the network. Token counts use an estimate of four characters per token.")
+                    .foregroundStyle(.secondary)
+            }.font(.caption)
+        } label: {
+            Text(stats.generationDuration > 0
+                ? "Reply timing · ~\(Int(stats.approxTokensPerSecond)) tok/s"
+                : "Reply timing")
+                .font(.caption.bold()).monospacedDigit()
+        }
+        .padding(12)
+        .background(Color("TextPrimary").opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+
     }
 
     @ViewBuilder
@@ -641,14 +667,14 @@ struct MessageRow: View {
 
                     Text(artifact.isPreviewable ? "Click to open interactive preview" : "Click to view")
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
 
                 Spacer()
 
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .padding(12)
             .frame(width: 250)
@@ -676,7 +702,7 @@ struct ScreenContextChip: View {
             Text(label)
         }
         .font(.system(size: 11, weight: .medium))
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(Capsule().fill(Color("FillNeutral")))
@@ -773,7 +799,7 @@ struct BrowserTasksCard: View {
                     .foregroundColor(Color("AccentPrimary"))
                     .accessibilityHidden(true)
                 Text(tasks.count == 1 ? "Browser task" : "Browser tasks · \(tasks.count)")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
@@ -805,7 +831,7 @@ struct BrowserTasksCard: View {
                 if let host = task.finalURL?.host() {
                     Text("· \(host)")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
             }
@@ -814,7 +840,7 @@ struct BrowserTasksCard: View {
             if !task.result.isEmpty {
                 Text(task.result)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -858,7 +884,7 @@ struct AgentUserMessageCard: View {
                 Image(systemName: "paperplane")
                     .foregroundColor(Color("AccentPrimary"))
                 Text(message.push == "sent" ? "Sent to you · Notified" : "Sent to you")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             .accessibilityElement(children: .combine)
@@ -879,7 +905,7 @@ struct AgentUserMessageCard: View {
             if let problem {
                 Text(problem)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .padding(12)
@@ -920,11 +946,11 @@ struct AgentUserMessageCard: View {
                     .truncationMode(.middle)
                 Text(detail(file))
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 if let caption = file.caption {
                     Text(caption)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer(minLength: 0)
@@ -934,7 +960,7 @@ struct AgentUserMessageCard: View {
                 } else {
                     Image(systemName: "chevron.right")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .accessibilityHidden(true)
                 }
             }
@@ -1041,10 +1067,10 @@ struct AgentAutomationCard: View {
                     .foregroundColor(Color("AccentPrimary"))
                     .accessibilityHidden(true)
                 Text(task.kindLabel)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer(minLength: 0)
                 Text(statusLabel)
-                    .foregroundColor(cancelled ? Theme.statusWarning : Color("TextSecondary"))
+                    .foregroundColor(cancelled ? Theme.statusWarning : Color.lookSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color("FillNeutral")))
@@ -1063,7 +1089,7 @@ struct AgentAutomationCard: View {
                 if let target = task.targetLabel { Text(target) }
             }
             .font(.caption)
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
 
             if let problem {
                 Text(problem)
@@ -1152,7 +1178,7 @@ private struct AssistantContent: View {
                             ProgressView().controlSize(.small)
                             Text("Writing a draft…")
                                 .font(.footnote)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -1245,7 +1271,8 @@ struct WorkingMark: View {
 
     var body: some View {
         if let bot, !bot.isPrimaryTemplateBot {
-            BotAvatarView(bot: bot, size: size, live: state != .idle, working: state != .idle)
+            BotAvatarView(bot: bot, size: size, live: state != .idle, working: state != .idle,
+                          state: state == .thinking || state == .searching ? .thinking : nil)
                 .accessibilityHidden(true)
         } else {
             AllternitOrbView(state: state, size: size)
@@ -1279,12 +1306,12 @@ struct EditedVersionsSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(branches.count - offset == 1 ? "Original" : "Version \(branches.count - offset)")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                             ForEach(branch.messages) { message in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(message.role == "user" ? "You" : "Reply")
                                         .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                     Text(message.role == "user" ? ToolOptionsStore.shared.strippedText(message.content) : message.content)
                                         .font(.system(size: 15))
                                         .foregroundColor(Color("TextPrimary"))
@@ -1447,7 +1474,7 @@ struct RuntimeHandoffStrip: View {
             if let error {
                 Text(error)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 12)
                     .accessibilityAddTraits(.updatesFrequently)
             }
@@ -1465,7 +1492,7 @@ struct RuntimeHandoffStrip: View {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 12, weight: .semibold))
                     .rotationEffect(row.direction == "in" ? .degrees(180) : .zero)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, 2)
                     .accessibilityHidden(true)
                 Text(row.line)

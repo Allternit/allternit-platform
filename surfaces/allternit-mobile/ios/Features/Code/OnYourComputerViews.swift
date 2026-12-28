@@ -9,7 +9,7 @@ private func toneColor(_ tone: TerminalPreview.Tone) -> Color {
     case .working: return GizziCodeWordmark.coral
     case .waiting: return Theme.statusWarning
     case .idle: return Theme.statusSuccess
-    case .done: return Color("TextTertiary")
+    case .done: return Color.lookTertiary
     }
 }
 
@@ -23,7 +23,7 @@ struct TerminalPreviewLines: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 Text(row.isEmpty ? " " : row)
                     .font(.system(size: fontSize, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -49,7 +49,7 @@ struct TerminalHoldPreview: View {
             if rows.isEmpty {
                 Text("Nothing on screen yet.")
                     .font(.system(size: 14))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             } else {
                 TerminalPreviewLines(rows: rows, fontSize: 11.5)
             }
@@ -80,7 +80,7 @@ struct CodeTerminalPreviewRow: View {
                 HStack(spacing: 8) {
                     Image(systemName: "terminal")
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
@@ -90,7 +90,7 @@ struct CodeTerminalPreviewRow: View {
                         if !detail.isEmpty {
                             Text(detail)
                                 .font(.system(size: 12))
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .lineLimit(1)
                         }
                     }
@@ -99,7 +99,7 @@ struct CodeTerminalPreviewRow: View {
                         Circle().fill(toneColor(status.tone)).frame(width: 7, height: 7)
                         Text(status.word)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .accessibilityHidden(true)
                 }
@@ -152,7 +152,7 @@ struct OnYourComputerRow: View {
         case "blocked": return Theme.statusWarning
         case "busy": return GizziCodeWordmark.coral
         case "idle": return Theme.statusSuccess
-        default: return Color("TextTertiary")
+        default: return Color.lookTertiary
         }
     }
 
@@ -189,7 +189,7 @@ struct OnYourComputerRow: View {
                     ForEach(Array(OnYourComputer.bodyLines(session).enumerated()), id: \.offset) { _, line in
                         Text(line)
                             .font(.system(size: 12))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .lineLimit(1)
                             .truncationMode(.head)
                     }
@@ -215,7 +215,7 @@ struct OnYourComputerRow: View {
             if set.noResume {
                 Text("This CLI can't resume a session by id.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
 
             if let job, let progress {
@@ -334,7 +334,7 @@ struct OnYourComputerRow: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .bold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
@@ -362,7 +362,7 @@ struct OnYourComputerRow: View {
                 ProgressView().controlSize(.small)
                 Text(text)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer()
                 if job.state == "waiting_idle" {
                     Button("Cancel") { Task { await store.cancelAdopt(session) } }
@@ -374,7 +374,7 @@ struct OnYourComputerRow: View {
             if let notice = job.notice {
                 Text(notice)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .accessibilityElement(children: .contain)
@@ -391,7 +391,7 @@ struct OnYourComputerRow: View {
                 Button(action: { store.dismissJob(session.sessionId) }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -402,7 +402,7 @@ struct OnYourComputerRow: View {
                 if let cwd = failure.cwd {
                     Text("In \(cwd):")
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 HStack(alignment: .top, spacing: 8) {
                     Text(command)
@@ -437,11 +437,11 @@ struct FlowChips: View {
             HStack(spacing: 4) {
                 Text(label)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                 ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
                     Text(chip)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Color("BgTertiary"))
@@ -490,7 +490,7 @@ struct MoveConfirmSheet: View {
             }
             Text(OnYourComputer.confirmText(app: holder?.app, holder: holderText, whenIdle: whenIdle))
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
@@ -542,7 +542,7 @@ struct SteerSheet: View {
                 .foregroundColor(Color("TextPrimary"))
             Text(session.steer == "terminal" ? "Sent to its terminal as typed text." : "Delivered to its inbox.")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField("Say what it should do next", text: $text, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($focused)

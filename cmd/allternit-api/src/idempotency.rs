@@ -112,6 +112,12 @@ async fn idempotency_middleware_inner(
     if request.uri().path() == "/v1/agency" {
         return Ok(next.run(request).await);
     }
+    // Starting an automation task: the engine keeps the key with the run and
+    // answers a repeat with that run as it is now, on any path or caller.
+    let path = request.uri().path();
+    if path.contains("/automation/flows/") && path.ends_with("/run") {
+        return Ok(next.run(request).await);
+    }
     // Only mutable methods benefit from idempotency guarantees.
     if !matches!(
         request.method(),

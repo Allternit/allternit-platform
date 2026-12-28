@@ -226,7 +226,7 @@ private struct AddTabButton: View {
         Button(action: action) {
             Label(label, systemImage: "plus")
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
         }
@@ -260,7 +260,7 @@ private struct DocTabsEditor: View {
                                 Button { remove(tab.id) } label: {
                                     Image(systemName: "xmark")
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                         .frame(width: 28, height: 28)
                                 }
                                 .buttonStyle(.plain)
@@ -338,7 +338,7 @@ private struct DocTabsEditor: View {
                         .accessibilityHidden(true)
                 }
             }
-            .foregroundColor(selected ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundColor(selected ? Color("TextPrimary") : Color.lookSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(
@@ -443,7 +443,7 @@ private struct DocBlocksEditor: View {
                     Image(systemName: "lock").font(.caption2)
                     Text(block.wrappedValue.text.isEmpty ? "Locked" : block.wrappedValue.text)
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             }
         }
         .font(.footnote.weight(header ? .semibold : .regular))
@@ -470,7 +470,7 @@ private struct DocBlocksEditor: View {
         case .fixed(let label):
             Label("\(label) — edit on the web or Desktop", systemImage: "lock")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.vertical, 6)
         case .tableCell:
             tableCell(block, header: false)
@@ -480,7 +480,7 @@ private struct DocBlocksEditor: View {
                 .foregroundColor(Color("TextPrimary"))
         case .listItem(let numbered, let number):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(numbered ? "\(number)." : "•").foregroundColor(Color("TextSecondary"))
+                Text(numbered ? "\(number)." : "•").foregroundColor(Color.lookSecondary)
                 TextField("List item", text: block.text, axis: .vertical)
                     .foregroundColor(Color("TextPrimary"))
             }
@@ -507,7 +507,7 @@ private struct DocImagePreview: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: Theme.radiusSM).fill(Color("BgSecondary"))
                     if failed {
-                        Label("Image", systemImage: "photo").font(.caption).foregroundColor(Color("TextSecondary"))
+                        Label("Image", systemImage: "photo").font(.caption).foregroundColor(Color.lookSecondary)
                     } else {
                         ProgressView()
                     }
@@ -541,7 +541,7 @@ private struct SheetEditor: View {
                         GridRow {
                             Text("\(r + 1)")
                                 .font(.caption2.monospacedDigit())
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 32)
                             ForEach(0..<grid.columnCount, id: \.self) { c in
                                 TextField("", text: cellBinding(r, c))
@@ -608,7 +608,7 @@ private struct SlideCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(number) / \(total)")
                 .font(.caption2.monospacedDigit())
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             content
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -628,7 +628,7 @@ private struct BlockSlidesEditor: View {
                 ForEach($slides) { $slide in
                     SlideCard(number: slide.index + 1, total: slides.count) {
                         if slide.texts.isEmpty {
-                            Text("No text on this slide").font(.subheadline).foregroundColor(Color("TextSecondary"))
+                            Text("No text on this slide").font(.subheadline).foregroundColor(Color.lookSecondary)
                         }
                         ForEach($slide.texts) { $text in
                             TextField("Text", text: $text.text, axis: .vertical)

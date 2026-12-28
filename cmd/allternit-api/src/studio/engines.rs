@@ -79,7 +79,7 @@ use std::path::{Path, PathBuf};
 /// Commit of <https://github.com/Allternit/studio-engines> the kit engines
 /// install from. The only place the pin lives: the install marker includes it,
 /// so changing it reinstalls every kit engine.
-pub const STUDIO_ENGINES_SHA: &str = "e520474f67ec93888fcd07716f313ad5dbda3db9";
+pub const STUDIO_ENGINES_SHA: &str = "6f653b57fc7e10475c7225aa803217d354717654";
 pub const STUDIO_ENGINES_REPO: &str = "https://github.com/Allternit/studio-engines";
 
 const TUNE_MODULE: &str = "allternit_tune.server";
@@ -401,8 +401,14 @@ impl EngineDirs {
                     .await?;
             }
             Some(k) => {
+                // Kit revisions can share a package version. Replace the old distribution
+                // so adapters removed from the new archive do not survive an upgrade.
                 runner
-                    .run(py, &pip(&[&kit_requirement(STUDIO_ENGINES_SHA)]), "install the Studio engine kit")
+                    .run(
+                        py,
+                        &pip(&["--force-reinstall", "--no-deps", &kit_requirement(STUDIO_ENGINES_SHA)]),
+                        "install the Studio engine kit",
+                    )
                     .await?;
                 let pin_file = dir.join("upstream-pin.txt");
                 std::fs::write(&pin_file, upstream_pin_line(k))
@@ -657,7 +663,7 @@ mod tests {
         parts.iter().map(|s| s.to_string()).collect()
     }
 
-    const KIT_URL: &str = "studio-engines @ https://github.com/Allternit/studio-engines/archive/e520474f67ec93888fcd07716f313ad5dbda3db9.tar.gz";
+    const KIT_URL: &str = "studio-engines @ https://github.com/Allternit/studio-engines/archive/6f653b57fc7e10475c7225aa803217d354717654.tar.gz";
 
     #[tokio::test]
     async fn kit_engines_install_from_the_pins() {
@@ -683,7 +689,7 @@ mod tests {
                     line(&["python3.12", "-c", "import ensurepip"]),
                     line(&["python3.12", "-m", "venv", &venv]),
                     line(&[&py, "-m", "pip", "install", "--upgrade", "pip"]),
-                    line(&[&py, "-m", "pip", "install", KIT_URL]),
+                    line(&[&py, "-m", "pip", "install", "--force-reinstall", "--no-deps", KIT_URL]),
                     line(&[&py, "-m", "pip", "install", "--no-deps", "--only-binary", ":all:", "--require-hashes", "-r", &pin_s]),
                     deps,
                 ],
@@ -730,7 +736,7 @@ mod tests {
         assert_eq!(calls[0], line(&["/bundled/python3", "-c", "import ensurepip"]));
         assert_eq!(calls[1..3], bootstrap[..]);
         // Then the kit, hash-checked wheel and deps (no torch index on a Mac).
-        assert_eq!(calls[3], line(&[&py, "-m", "pip", "install", KIT_URL]));
+        assert_eq!(calls[3], line(&[&py, "-m", "pip", "install", "--force-reinstall", "--no-deps", KIT_URL]));
         assert_eq!(calls[5], line(&[&py, "-m", "pip", "install", "torchtune==0.6.1", "torch", "torchao"]));
         assert_eq!(calls.len(), 6);
 

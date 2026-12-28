@@ -12,7 +12,7 @@ struct PhoneHoldSource: Sendable {
     static let live = PhoneHoldSource(
         crop: { await PhoneTaskClient.shared.crop(holdId: $0) },
         state: { try? await PhoneTaskClient.shared.hold(id: $0) },
-        approve: { try await InboxClient.shared.approveReviewed($0.id, contentHash: $0.contentHash) },
+        approve: { try await InboxClient.shared.approveFromReview($0.id, contentHash: $0.contentHash) },
         deny: { try await InboxClient.shared.deny($0.id) }
     )
 }
@@ -23,8 +23,10 @@ struct PhoneHoldSource: Sendable {
 /// States: crop loading, crop shown, crop failed, approved, denied,
 /// changed, expired (the row itself is "waiting").
 struct PhoneHoldReviewView: View {
-    enum Phase: Equatable {
+    enum Phase: Hashable {
         case loading, shown, failed, approved, denied, changed, expired
+        /// Decided before, or the outcome is unknown: the computer's message.
+        case closed(String)
     }
 
     let item: InboxItem
@@ -64,14 +66,14 @@ struct PhoneHoldReviewView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("APPROVAL · PHONE")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Text(item.summary)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(Color("TextPrimary"))
                 .fixedSize(horizontal: false, vertical: true)
             Text([phoneName, phone?.app].compactMap { $0?.nilIfEmpty }.joined(separator: " · "))
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -87,13 +89,13 @@ struct PhoneHoldReviewView: View {
                     ProgressView()
                     Text("Loading the phone's screen…")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             case .failed:
                 VStack(spacing: 10) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.system(size: 26))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text("Could not load the screen. Approve stays off until you can see it.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
@@ -123,8 +125,12 @@ struct PhoneHoldReviewView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let goal = phone?.goal?.nilIfEmpty { detailRow("Goal", goal) }
-            if let to = phone?.to?.nilIfEmpty { detailRow("To", to) }
-            if let text = phone?.text?.nilIfEmpty { detailRow("Message", text) }
+            if let review = item.review?.review {
+                SendReviewBody(review: review)
+            } else {
+                if let to = phone?.to?.nilIfEmpty { detailRow("To", to) }
+                if let text = phone?.text?.nilIfEmpty { detailRow("Message", text) }
+            }
             detailRow("Action", actionLabel)
         }
     }
@@ -133,7 +139,7 @@ struct PhoneHoldReviewView: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 64, alignment: .leading)
             Text(value)
                 .font(.system(size: 13))
@@ -149,8 +155,10 @@ struct PhoneHoldReviewView: View {
             outcome("checkmark.circle.fill", .green, "Approved. Your bot taps \"\(actionLabel)\" now.")
         case .denied:
             outcome("xmark.circle.fill", .red, "Denied. The task stopped and nothing was done on your phone.")
+        case .closed(let message):
+            outcome("exclamationmark.triangle", .orange, message)
         case .expired:
-            outcome("clock.badge.xmark", Color("TextSecondary"), "Expired. Nobody answered in 5 minutes, so the task ended and nothing was done.")
+            outcome("clock.badge.xmark", Color.lookSecondary, "Expired. Nobody answered in 5 minutes, so the task ended and nothing was done.")
         case .changed:
             VStack(alignment: .leading, spacing: 10) {
                 outcome("arrow.triangle.2.circlepath", .orange, "Changed. The screen moved since your bot asked. Check the new screen, then decide.")
@@ -161,7 +169,7 @@ struct PhoneHoldReviewView: View {
                 if currentPhase != .shown {
                     Text("Approve turns on when the screen has loaded.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 if let error {
                     Text(error).font(.footnote).foregroundColor(.red)
@@ -249,6 +257,14 @@ struct PhoneHoldReviewView: View {
             } else {
                 phase = .changed
             }
+        } catch let problem as SendProblem {
+            if problem.isClosed {
+                phase = .closed(problem.message)
+                InboxStore.shared.removeLocally(item.id)
+            } else {
+                self.error = problem.message
+            }
+            await InboxStore.shared.refresh()
         } catch {
             self.error = FriendlyErrorMessage.from(error.localizedDescription)
         }

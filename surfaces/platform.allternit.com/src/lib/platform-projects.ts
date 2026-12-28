@@ -65,6 +65,7 @@ export const PROJECT_KEY_SCOPES: { value: string; label: string; hint: string }[
   { value: "phones", label: "Phones", hint: "Your linked phones: tools, tasks, skills and run history" },
   { value: "decisions", label: "Decisions", hint: "Typed decisions" },
   { value: "mail", label: "Mail", hint: "Mailboxes: addresses, inbound mail, one-time codes and sending" },
+  { value: "automations", label: "Automations", hint: "Start your tasks and workflows and read their runs" },
 ];
 
 /** True when the deployment has the Platform API switched off. */

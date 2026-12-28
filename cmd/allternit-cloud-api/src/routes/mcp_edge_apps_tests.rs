@@ -224,3 +224,36 @@ async fn app_binding_tier_above_bound_is_refused() {
     let refused = call(&store, "owner", STORAGE_SET, json!({ "app": "bindtier1", "binding": low, "key": "k", "value": "v" })).await;
     assert_eq!(binding_reason(&refused), ("app_binding_invalid", "tier"));
 }
+
+#[tokio::test]
+async fn a_viewers_no_to_shared_writes_wins_over_the_install_grant() {
+    let (state, router) = setup().await;
+    let store = PgAppsStore { state: &state };
+    sqlx::raw_sql(include_str!("../../migrations_pg/210_artifact_data_rules.sql")).execute(&state.db).await.expect("210 applies");
+    let id = app(&state, &router, "owner", "sharedapp1", "app", "private", json!({ "storage": true, "export_mcp": true })).await;
+    let binding = open(&store, "owner", "sharedapp1").await;
+    let args = |scope: &str| json!({ "app": "sharedapp1", "binding": binding, "scope": scope, "key": "k", "value": "v" });
+    let answer = |granted: bool| {
+        sqlx::query(
+            "INSERT INTO artifact_consents (artifact_id, user_id, capability, granted) VALUES ($1, 'owner', $2, $3) \
+             ON CONFLICT (artifact_id, user_id, capability) DO UPDATE SET granted = EXCLUDED.granted",
+        )
+        .bind(&id)
+        .bind(crate::artifacts::runtime::CAP_STORAGE_SHARED)
+        .bind(granted)
+        .execute(&state.db)
+    };
+
+    // Nobody was asked: the grant stands.
+    assert!(call(&store, "owner", STORAGE_SET, args("shared")).await.get("isError").is_none());
+    answer(false).await.unwrap();
+    for tool in [STORAGE_SET, STORAGE_DELETE] {
+        let refused = call(&store, "owner", tool, args("shared")).await;
+        assert_eq!(refused["structuredContent"]["code"], "consent_required", "{tool}: {refused}");
+    }
+    // Reading, and the viewer's own data, are not covered by that answer.
+    assert_eq!(call(&store, "owner", STORAGE_GET, args("shared")).await["structuredContent"]["value"], "v");
+    assert!(call(&store, "owner", STORAGE_SET, args("user")).await.get("isError").is_none());
+    answer(true).await.unwrap();
+    assert!(call(&store, "owner", STORAGE_SET, args("shared")).await.get("isError").is_none());
+}

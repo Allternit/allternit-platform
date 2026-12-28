@@ -51,7 +51,7 @@ struct ACIComputerDetailCover: View {
         }
         .tint(Color("TextPrimary"))
         .sheet(item: $model.wakePrompt) { prompt in FilesWakeSheet(model: model, prompt: prompt) }
-        .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet() }
+        .sheet(isPresented: $isScreenPickerOpen) { ACIComputerScreenSheet(runtimeId: computerId) }
         .fullScreenCover(isPresented: $isScannerOpen) {
             FilesDocumentScanner { pdf in
                 isScannerOpen = false
@@ -223,7 +223,7 @@ struct ACIComputerDetailCover: View {
     private func trailingChevron(busy: Bool) -> some View {
         Group {
             if busy { ProgressView() } else {
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(Color.lookTertiary)
             }
         }
     }
@@ -262,9 +262,8 @@ struct ACIComputerDetailCover: View {
     private func resolveDesktop() async {
         isResolvingDesktop = true
         defer { isResolvingDesktop = false }
-        let computers = (try? await BotModeClient.shared.listComputers()) ?? []
-        desktop = computers.first(where: { $0.id == computerId })
-            ?? computers.first(where: { $0.name == name || ($0.host != nil && $0.host == device?.hostname) })
+        let computers = (try? await ComputerScreenRoute.list(on: computerId)) ?? []
+        desktop = ComputerScreenRoute.host(in: computers)
     }
 
     private func openDesktop() async {
@@ -371,7 +370,7 @@ struct ACIBrowserComputerCover: View {
         case .unsupported:
             Text(BrowserComputerModel.unsupportedLine)
                 .font(.system(size: 15))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         case .idle:
             LabeledContent("State", value: "Stopped")
             startButton("Start")
@@ -590,7 +589,7 @@ struct ACIComputerAuthGate<Content: View>: View {
             HStack(spacing: 8) {
                 ProgressView()
                 Text("Connecting to \(computer.name)…")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 32)
             .accessibilityElement(children: .combine)
@@ -630,7 +629,7 @@ private struct ACIAuthWarnLine: View {
 private func authMono(_ text: String, secondary: Bool = false) -> some View {
     Text(text)
         .font(.system(size: 12, design: .monospaced))
-        .foregroundColor(Color(secondary ? "TextSecondary" : "TextTertiary"))
+        .foregroundColor(Color.lookNamed(secondary ? "TextSecondary" : "TextTertiary"))
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
 }
@@ -649,7 +648,7 @@ private struct ACIAuthSessionEndedCard: View {
                 .font(.system(size: 16, weight: .semibold)).foregroundColor(Color("TextPrimary"))
                 .accessibilityAddTraits(.isHeader)
             Text("Sign in to Allternit again to open \(name).")
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             ACIPillButton(title: "Sign in again") { isSigningIn = true }
                 .disabled(!auth.isClerkConfigured)
@@ -694,7 +693,7 @@ private struct ACIAuthHostKeyCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Text(ACIComputerOpenAuth.hostKeyFallback)
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if !confirming {
                 authMono("Seen now \(newFingerprint)", secondary: true)
@@ -725,12 +724,12 @@ private struct ACIAuthHostKeyCard: View {
             Text("Trust the new key for \(host)?")
                 .font(.system(size: 15, weight: .semibold)).foregroundColor(Color("TextPrimary"))
             Text("Only trust it if you changed this server’s key. From now on Allternit signs in to \(host) only when it shows this key.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             authMono("New \(newFingerprint)", secondary: true)
             if let old = oldFingerprint, !old.isEmpty { authMono("Trusted until now \(old)") }
             Text("Allternit asks for \(AppLockStore.shared.unlockMethods) before it trusts the key.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let ownerError { ACIAuthWarnLine(ownerError) }
             HStack(spacing: 8) {

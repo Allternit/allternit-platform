@@ -474,6 +474,8 @@ final class AuthManager: ObservableObject {
         await PushNotificationManager.shared.willSignOut()
         // Flush queued activity while the Bearer still works, then clear.
         await ActivityClient.shared.flushThenClear()
+        // Save the company's last changes while the Bearer still works; its copy here goes below.
+        await CompanyStore.shared.flush()
         // Revoke the iOS runtime device credential before signing out of Clerk.
         // The revoke call needs the current device token, so it must run first.
         await RuntimePairing.shared.revoke()
@@ -491,6 +493,7 @@ final class AuthManager: ObservableObject {
         FilesDriveBridge.shared.clearLocal()
         SpotlightIndexer.removeAll()
         AllternitShortcuts.updateAppShortcutParameters()
+        CompanyStore.shared.reset(clearDisk: true)
     }
 
     /// Signed-in user's first name for the Phase-10 onboarding welcome
@@ -578,6 +581,8 @@ final class AuthManager: ObservableObject {
 enum AccountSwitchCleanup {
     static func run(reason: AccountSwitchReason) async {
         if SampleWorkspace.isEnabled { return }
+        // Its last changes are saved while the leaving account's Bearer still works.
+        await CompanyStore.shared.flush()
         resetLocalState(reason: reason)
         // Plan and credits of the leaving account.
         AccountPlanStore.shared.reset()
@@ -617,6 +622,8 @@ enum AccountSwitchCleanup {
         DecisionsStore.shared.reset()
         BYOCStore.shared.reset()
         CodeCanvasStore.shared.reset()
+        // Office's company: one per account and org; its copy here goes when the person changes.
+        CompanyStore.shared.reset(clearDisk: reason.clearsPersonData)
         // The chat lines' agents store: the leaving account's runs, events and stop calls end here.
         ComputerAgentsStore.shared.resetForAccountChange()
         // Saved selections point into the leaving account; automatic again.
@@ -646,6 +653,7 @@ enum AccountSwitchCleanup {
         Task { await BotModeStore.shared.refreshAll() }
         Task { await ArtifactLibraryStore.shared.reload() }
         Task { await InboxStore.shared.refresh() }
+        Task { await CompanyStore.shared.reopen() }
         Task { await LoopStore.shared.refresh() }
         Task { await RoutineStore.shared.refresh() }
         Task { await ConnectionsStore.shared.load() }

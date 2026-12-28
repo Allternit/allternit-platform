@@ -182,7 +182,7 @@ struct DoneSectionRows: View {
     var body: some View {
         Text("DONE")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.top, 8)
             .listRowBackground(Color("BgPrimary"))
             .listRowSeparator(.hidden)
@@ -191,7 +191,7 @@ struct DoneSectionRows: View {
         if store.receipts.isEmpty {
             Text(emptyLine)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .listRowBackground(Color("BgPrimary"))
                 .accessibilityIdentifier("doneEmpty")
         }
@@ -204,7 +204,7 @@ struct DoneSectionRows: View {
                 let meta = [r.decisionLabel, KernelReceiptText.ago(r.created).isEmpty ? nil : KernelReceiptText.ago(r.created)]
                     .compactMap { $0 }.joined(separator: " · ")
                 if !meta.isEmpty {
-                    Text(meta).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    Text(meta).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                 }
             }
             .padding(.vertical, 4)
@@ -236,7 +236,7 @@ struct DoneSectionRows: View {
                 let line = KernelReceiptText.verifyLine(v)
                 Text(line)
                     .font(.footnote)
-                    .foregroundColor(verifyIsClean(v) ? Color("TextSecondary") : .red)
+                    .foregroundColor(verifyIsClean(v) ? Color.lookSecondary : .red)
                     .accessibilityIdentifier("doneVerifyResult")
                     .accessibilityLabel(line)
             }

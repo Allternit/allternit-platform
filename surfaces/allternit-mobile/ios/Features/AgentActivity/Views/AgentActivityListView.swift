@@ -55,7 +55,7 @@ struct AgentActivityListView: View {
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(width: 32, height: 32)
                             .background(Color("BgPanel"))
                             .clipShape(Circle())
@@ -113,7 +113,7 @@ struct AgentActivityListView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 TextField("Search threads", text: $searchText)
                     .font(.subheadline)
                     .foregroundColor(Color("TextPrimary"))
@@ -123,7 +123,7 @@ struct AgentActivityListView: View {
                     Button(action: { searchText = "" }) {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -183,12 +183,12 @@ struct AgentActivityListView: View {
                         if let relativeText = Self.relativeText(thread.lastActivityAt) {
                             Text(relativeText)
                                 .font(.caption2)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                     Text("\(Self.shortThreadId(thread.threadId)) · \(thread.messageCount == 1 ? "1 message" : "\(thread.messageCount) messages")")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                     if state.hasPendingReview || state.hasGuardActivity || state.hasReservationActivity {
                         HStack(spacing: 6) {
@@ -199,14 +199,14 @@ struct AgentActivityListView: View {
                                 tag("Guard activity", color: .red)
                             }
                             if state.hasReservationActivity {
-                                tag("Reservation", color: Color("TextSecondary"))
+                                tag("Reservation", color: Color.lookSecondary)
                             }
                         }
                     }
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.top, 3)
             }
             .padding(.horizontal, 14)
@@ -249,7 +249,7 @@ struct AgentActivityListView: View {
             HStack(spacing: 4) {
                 Image(systemName: "line.3.horizontal.decrease.circle")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(tagFilter == .all ? Color("TextSecondary") : Color("AccentPrimary"))
+                    .foregroundColor(tagFilter == .all ? Color.lookSecondary : Color("AccentPrimary"))
                 if tagFilter != .all {
                     Circle()
                         .fill(Color("AccentPrimary"))

@@ -15,6 +15,7 @@ use axum::{
 };
 use rusqlite::params;
 use rusqlite::OptionalExtension;
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::io::Write;
@@ -24,6 +25,9 @@ use tracing::warn;
 
 use crate::auth::get_user;
 use crate::auth::AuthUser;
+use crate::autonomy;
+use crate::enterprise_auth::CredentialContext;
+use crate::new_bot_limits::{add_limited, AddedBy};
 use crate::AppState;
 use allternit_factory_engine::LedgerQuery;
 
@@ -439,13 +443,14 @@ fn read_agent_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRow> {
         tools: parse_json_column(row.get(10)?),
         max_iterations: row.get(11)?,
         temperature: row.get(12)?,
-        config: parse_json_column(row.get(13)?),
+        // Every agent read, and every version snapshot, goes through here.
+        config: parse_json_column(row.get(13)?).map(without_secret_values),
         status: row.get(14)?,
         workspace_id: row.get(15)?,
         avatar: row.get(16)?,
         identity_key: row.get(17)?,
         trust_tier: row.get(18)?,
-        harness_config: parse_json_column(row.get(19)?),
+        harness_config: parse_json_column(row.get(19)?).map(without_harness_secrets),
         enabled_modes: parse_json_column(row.get(20)?)
             .unwrap_or(serde_json::Value::String("[\"chat\"]".to_string())),
         character_json: parse_json_column(row.get(21)?),
@@ -480,6 +485,7 @@ fn load_agent_row(
         params![id, user_id],
         read_agent_row,
     )?;
+    move_saved_secrets_or_warn(conn, id);
     agent.bot_kind = Some(crate::bot_brain::bot_kind(conn, id, user_id));
     Ok(agent)
 }
@@ -540,6 +546,9 @@ async fn list_agents(
 
     let rows = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
+        for id in agents_with_saved_secrets(&conn, &user_id)? {
+            move_saved_secrets_or_warn(&conn, &id);
+        }
         let mut sql = AGENT_SELECT.to_string();
         sql.push_str(" WHERE user_id = ?1 AND type != 'project-worker'");
         let connected = crate::bot_brain::connected_bot_ids(&conn, &user_id);
@@ -659,6 +668,9 @@ struct CreateAgentBody {
     /// Worker bots (V282): kinds of tasks this bot owns.
     #[serde(default)]
     owns: Option<Vec<String>>,
+    /// Set by in-process callers only (vendor bots): don't assign a character.
+    #[serde(skip)]
+    no_character: bool,
 }
 
 fn json_to_string(value: Option<serde_json::Value>) -> Option<String> {
@@ -709,6 +721,310 @@ fn as_str(value: Option<&serde_json::Value>) -> Option<String> {
     value.and_then(|v| v.as_str()).map(String::from)
 }
 
+/// Lists in an agent's `config` that name the keys a bot needs. Web builds
+/// before 2026-12-25 also wrote the typed values into them.
+const CONFIG_SECRET_LISTS: [&str; 2] = ["secretRefs", "secret_refs"];
+
+/// Take the key values out of `config`, leaving the names. The returned refs
+/// carry the values, ready for `persist_agent_secrets`. A value saved without
+/// a key name gets one, so that it can be stored instead of lost.
+fn take_config_secrets(config: &mut serde_json::Value) -> Vec<serde_json::Value> {
+    let mut taken = Vec::new();
+    for list in CONFIG_SECRET_LISTS {
+        let Some(refs) = config.get_mut(list).and_then(|v| v.as_array_mut()) else { continue };
+        for (i, entry) in refs.iter_mut().enumerate() {
+            let Some(entry) = entry.as_object_mut() else { continue };
+            let value = match entry.remove("value") {
+                Some(serde_json::Value::String(s)) => s,
+                None | Some(serde_json::Value::Null) => continue,
+                Some(other) => other.to_string(),
+            };
+            if value.is_empty() {
+                continue;
+            }
+            let text = |k: &str| entry.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+            let key = text("key").or_else(|| text("name")).unwrap_or_else(|| format!("UNNAMED_KEY_{}", i + 1));
+            entry.insert("key".to_string(), json!(key));
+            let mut sealed_ref = entry.clone();
+            sealed_ref.insert("value".to_string(), json!(value));
+            taken.push(serde_json::Value::Object(sealed_ref));
+        }
+    }
+    taken
+}
+
+/// `config` as it may leave the server: key names, never a value.
+pub(crate) fn without_secret_values(mut config: serde_json::Value) -> serde_json::Value {
+    take_config_secrets(&mut config);
+    config
+}
+
+/// `agent_secrets` keys that hold a bot's harness credentials, named
+/// `harness:<field path>`. They never go to a bot's own commands
+/// (`photon_routes::stored_bot_keys`) and are written only by `save_harness`.
+pub(crate) const HARNESS_KEY_PREFIX: &str = "harness:";
+
+/// What a saved provider key reads as. Web builds before 2026-12-25 pick a
+/// bot's provider by which `byok.<provider>.apiKey` is set, so it can't be
+/// missing; the mask holds nothing of the key and means "keep" when sent back.
+const SAVED_KEY_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+
+/// A blank or masked value from a client means "keep what is saved".
+fn is_blank_or_masked(value: &str) -> bool {
+    let v = value.trim();
+    v.is_empty() || v.contains(['\u{2022}', '\u{25CF}', '\u{2026}']) || v.contains("***") || v.eq_ignore_ascii_case("[redacted]")
+}
+
+/// Take the provider keys, cloud sign-in and environment values out of a
+/// harness, with the `saved` list a client may have echoed. Each comes back as
+/// its field path and `Some(value)`, or `None` where the client sent `null` to
+/// remove it. Base URLs, commands and the mode stay.
+fn take_harness_secrets(harness: &mut serde_json::Value) -> Vec<(String, Option<String>)> {
+    type Fields = serde_json::Map<String, serde_json::Value>;
+    fn take(from: &mut Fields, field: &str, path: String, taken: &mut Vec<(String, Option<String>)>) {
+        match from.remove(field) {
+            None => {}
+            Some(serde_json::Value::Null) => taken.push((path, None)),
+            Some(serde_json::Value::String(s)) if is_blank_or_masked(&s) => {}
+            Some(serde_json::Value::String(s)) => taken.push((path, Some(s))),
+            Some(other) => taken.push((path, Some(other.to_string()))),
+        }
+    }
+    fn names(map: &Fields) -> Vec<String> {
+        map.keys().cloned().collect()
+    }
+
+    let mut taken = Vec::new();
+    let Some(map) = harness.as_object_mut() else { return taken };
+    map.remove("saved");
+    if let Some(byok) = map.get_mut("byok").and_then(|v| v.as_object_mut()) {
+        for name in names(byok) {
+            let Some(provider) = byok.get_mut(&name).and_then(|v| v.as_object_mut()) else {
+                // `byok.openai: "<key>"` is a key too; a base URL has no such form.
+                if byok[&name].is_string() {
+                    take(byok, &name, format!("byok.{name}.apiKey"), &mut taken);
+                }
+                continue;
+            };
+            if name == "keys" {
+                // The terminal's shape: `byok.keys.<provider>`.
+                for p in names(provider) {
+                    take(provider, &p, format!("byok.{p}.apiKey"), &mut taken);
+                }
+            } else if name != "baseURLs" {
+                for field in ["apiKey", "api_key"] {
+                    take(provider, field, format!("byok.{name}.apiKey"), &mut taken);
+                }
+            }
+            if provider.is_empty() {
+                byok.remove(&name);
+            }
+        }
+        if byok.is_empty() {
+            map.remove("byok");
+        }
+    }
+    if let Some(cloud) = map.get_mut("cloud").and_then(|v| v.as_object_mut()) {
+        for (field, path) in [
+            ("accessToken", "cloud.accessToken"),
+            ("access_token", "cloud.accessToken"),
+            ("refreshToken", "cloud.refreshToken"),
+            ("refresh_token", "cloud.refreshToken"),
+        ] {
+            take(cloud, field, path.to_string(), &mut taken);
+        }
+        if cloud.is_empty() {
+            map.remove("cloud");
+        }
+    }
+    if let Some(sub) = map.get_mut("subprocess").and_then(|v| v.as_object_mut()) {
+        if let Some(env) = sub.get_mut("env").and_then(|v| v.as_object_mut()) {
+            for name in names(env) {
+                take(env, &name, format!("subprocess.env.{name}"), &mut taken);
+            }
+        }
+        sub.remove("env");
+    }
+    taken
+}
+
+fn name_saved(harness: &mut serde_json::Value, saved: Vec<String>) {
+    if let Some(map) = harness.as_object_mut().filter(|_| !saved.is_empty()) {
+        map.insert("saved".to_string(), json!(saved));
+    }
+}
+
+/// A harness as its owner may read it: no values, `saved` naming the fields
+/// that have one in the secret store, and `SAVED_KEY_MASK` for provider keys.
+fn without_harness_secrets(mut harness: serde_json::Value) -> serde_json::Value {
+    let mut saved: Vec<String> = as_array(harness.get("saved")).into_iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    for (path, value) in take_harness_secrets(&mut harness) {
+        if value.is_some() && !saved.contains(&path) {
+            saved.push(path);
+        }
+    }
+    for provider in saved.iter().filter_map(|path| path.strip_prefix("byok.")?.strip_suffix(".apiKey")) {
+        let Some(map) = harness.as_object_mut() else { break };
+        let byok = map.entry("byok").or_insert_with(|| json!({}));
+        if !byok.is_object() {
+            *byok = json!({});
+        }
+        if !byok[provider].is_object() {
+            byok[provider] = json!({});
+        }
+        byok[provider]["apiKey"] = json!(SAVED_KEY_MASK);
+    }
+    name_saved(&mut harness, saved);
+    harness
+}
+
+/// A harness for a copy that must hold no credentials (a bot package or an
+/// export): no values and no `saved` list.
+pub(crate) fn harness_without_credentials(mut harness: serde_json::Value) -> serde_json::Value {
+    take_harness_secrets(&mut harness);
+    harness
+}
+
+fn store_harness_secret(conn: &rusqlite::Connection, agent_id: &str, user_id: &str, path: &str, value: &str) -> rusqlite::Result<()> {
+    let entry = json!([{ "key": format!("{HARNESS_KEY_PREFIX}{path}"), "name": path, "value": value }]);
+    persist_agent_secrets(conn, agent_id, user_id, Some(&entry))
+}
+
+/// The saved harness fields of this agent, by field path.
+fn saved_harness_fields(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT key FROM agent_secrets WHERE agent_id = ?1 AND key LIKE ?2 ORDER BY key")?;
+    let keys = stmt.query_map(params![agent_id, format!("{HARNESS_KEY_PREFIX}%")], |r| r.get::<_, String>(0))?;
+    keys.map(|k| k.map(|k| k[HARNESS_KEY_PREFIX.len()..].to_string())).collect()
+}
+
+/// The only way a harness is written: values go to `agent_secrets`, sealed, and
+/// the row keeps the rest. Blank, masked and missing values keep what is saved;
+/// `null` removes it. Run it in the transaction of the write it belongs to.
+pub(crate) fn save_harness(
+    conn: &rusqlite::Connection,
+    agent_id: &str,
+    user_id: &str,
+    harness: Option<serde_json::Value>,
+) -> rusqlite::Result<()> {
+    let Some(mut harness) = harness else { return Ok(()) };
+    for (path, value) in take_harness_secrets(&mut harness) {
+        match value {
+            Some(value) => store_harness_secret(conn, agent_id, user_id, &path, &value)?,
+            None => {
+                conn.execute(
+                    "DELETE FROM agent_secrets WHERE agent_id = ?1 AND key = ?2",
+                    params![agent_id, format!("{HARNESS_KEY_PREFIX}{path}")],
+                )?;
+            }
+        }
+    }
+    name_saved(&mut harness, saved_harness_fields(conn, agent_id)?);
+    conn.execute("UPDATE agents SET harness_config = ?1 WHERE id = ?2", params![harness.to_string(), agent_id])?;
+    Ok(())
+}
+
+/// `move_saved_secrets` for the harness: same rules.
+fn move_saved_harness(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<()> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row("SELECT user_id, harness_config FROM agents WHERE id = ?1", params![agent_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((owner, Some(raw))) = row else { return Ok(()) };
+    let Ok(mut harness) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(()) };
+    let taken: Vec<(String, String)> = take_harness_secrets(&mut harness).into_iter().filter_map(|(p, v)| Some((p, v?))).collect();
+    if taken.is_empty() {
+        return Ok(());
+    }
+    for (path, value) in taken {
+        if !has_usable_secret(conn, agent_id, &format!("{HARNESS_KEY_PREFIX}{path}"))? {
+            store_harness_secret(conn, agent_id, &owner, &path, &value)?;
+        }
+    }
+    name_saved(&mut harness, saved_harness_fields(conn, agent_id)?);
+    conn.execute(
+        "UPDATE agents SET harness_config = ?1 WHERE id = ?2 AND harness_config = ?3",
+        params![harness.to_string(), agent_id, raw],
+    )?;
+    Ok(())
+}
+
+fn has_usable_secret(conn: &rusqlite::Connection, agent_id: &str, key: &str) -> rusqlite::Result<bool> {
+    let sealed: Option<String> = conn
+        .query_row("SELECT encrypted_value FROM agent_secrets WHERE agent_id = ?1 AND key = ?2", params![agent_id, key], |r| r.get(0))
+        .optional()?;
+    Ok(sealed.is_some_and(|s| !crate::token_crypto::open(&s).is_empty()))
+}
+
+/// Move values an older build saved in this agent's `config` into
+/// `agent_secrets`, then rewrite the config without them. A usable value
+/// already in `agent_secrets` is kept: it is the same one or a newer one. The
+/// config is only rewritten after every value is stored.
+pub(crate) fn move_saved_secrets(conn: &rusqlite::Connection, agent_id: &str) -> rusqlite::Result<()> {
+    move_saved_harness(conn, agent_id)?;
+    let row: Option<(String, Option<String>)> = conn
+        .query_row("SELECT user_id, config FROM agents WHERE id = ?1", params![agent_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((owner, Some(raw))) = row else { return Ok(()) };
+    let Ok(mut config) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(()) };
+    let taken = take_config_secrets(&mut config);
+    if taken.is_empty() {
+        return Ok(());
+    }
+    let mut to_store = Vec::new();
+    for entry in taken {
+        if !has_usable_secret(conn, agent_id, entry["key"].as_str().unwrap_or_default())? {
+            to_store.push(entry);
+        }
+    }
+    persist_agent_secrets(conn, agent_id, &owner, Some(&serde_json::Value::Array(to_store)))?;
+    // `config = ?3`: an edit made meanwhile wins, and the next read tries again.
+    conn.execute("UPDATE agents SET config = ?1 WHERE id = ?2 AND config = ?3", params![config.to_string(), agent_id, raw])?;
+    Ok(())
+}
+
+/// For reads: a failed move leaves the saved copy where it is (the response
+/// has no value either way) and is tried again on the next read.
+fn move_saved_secrets_or_warn(conn: &rusqlite::Connection, agent_id: &str) {
+    if let Err(error) = move_saved_secrets(conn, agent_id) {
+        warn!(%agent_id, %error, "could not move the bot's saved keys to the secret store");
+    }
+}
+
+fn agents_with_saved_secrets(conn: &rusqlite::Connection, user_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM agents WHERE user_id = ?1
+         AND (config LIKE '%\"secretRefs\"%\"value\"%' OR config LIKE '%\"secret_refs\"%\"value\"%'
+              OR harness_config LIKE '%\"apiKey\"%' OR harness_config LIKE '%\"api_key\"%' OR harness_config LIKE '%\"keys\"%' OR harness_config LIKE '%\"accessToken\"%'
+              OR harness_config LIKE '%\"access_token\"%' OR harness_config LIKE '%\"refreshToken\"%' OR harness_config LIKE '%\"refresh_token\"%' OR harness_config LIKE '%\"env\"%')",
+    )?;
+    let ids = stmt.query_map(params![user_id], |r| r.get(0))?.collect();
+    ids
+}
+
+/// A typed value with no key name can't be stored: say so instead of dropping it.
+fn check_secret_refs(secret_refs: Option<&serde_json::Value>) -> Result<(), String> {
+    let blank = |r: &serde_json::Value, k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().is_empty();
+    match as_array(secret_refs).into_iter().find(|r| !blank(*r, "value") && blank(*r, "key")) {
+        Some(_) => Err("Give each secret a key name before saving its value.".to_string()),
+        None => Ok(()),
+    }
+}
+
+/// A harness as other people, and gizzi's sessions and jobs, may get it: its
+/// mode and command, without the provider keys, cloud sign-in or environment of
+/// the person who set it up. gizzi reads only the mode, and its session schema
+/// refuses a `byok` or `cloud` block that has no key.
+pub(crate) fn shareable_harness(mut harness: serde_json::Value) -> serde_json::Value {
+    if let Some(map) = harness.as_object_mut() {
+        map.remove("byok");
+        map.remove("cloud");
+        map.remove("saved");
+        if let Some(sub) = map.get_mut("subprocess").and_then(|v| v.as_object_mut()) {
+            sub.remove("env");
+        }
+    }
+    harness
+}
+
 fn persist_agent_secrets(
     conn: &rusqlite::Connection,
     agent_id: &str,
@@ -727,6 +1043,9 @@ fn persist_agent_secrets(
         let name = as_str(r.get("name")).unwrap_or_else(|| key.clone());
         let required = r.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
         let description = as_str(r.get("description"));
+        // Never stored unencrypted: with no key to seal it, the whole save fails.
+        let sealed = crate::agent_gateway_routes::seal_strict(&value)
+            .ok_or_else(|| rusqlite::Error::ToSqlConversionFailure("no encryption key is available, so the key was not saved".into()))?;
         let id = uuid::Uuid::new_v4().to_string();
         conn.execute(
             "INSERT INTO agent_secrets (id, agent_id, user_id, name, key, encrypted_value, required, description, updated_at)
@@ -743,7 +1062,7 @@ fn persist_agent_secrets(
                 user_id,
                 name,
                 key,
-                crate::token_crypto::seal(&value),
+                sealed,
                 required as i32,
                 description
             ],
@@ -912,6 +1231,7 @@ fn validate_agent_against_checklist(body: &CreateAgentBody) -> Result<(), String
     }
 
     validate_bot_look_fields(body.bot_profile.as_ref(), body.config.as_ref())?;
+    check_secret_refs(body.secret_refs.as_ref())?;
 
     Ok(())
 }
@@ -923,9 +1243,26 @@ fn validate_agent_against_checklist(body: &CreateAgentBody) -> Result<(), String
 fn persist_agent(
     conn: &rusqlite::Connection,
     user_id: &str,
-    body: CreateAgentBody,
+    mut body: CreateAgentBody,
+    by: &AddedBy,
 ) -> Result<String, rusqlite::Error> {
+    add_limited(conn, user_id, by, || insert_agent(conn, user_id, body))
+}
+
+fn insert_agent(conn: &rusqlite::Connection, user_id: &str, mut body: CreateAgentBody) -> Result<String, rusqlite::Error> {
+    // Template and marketplace bots with no look get a character of their own too.
+    if !body.no_character {
+        let subagent = crate::new_bot_character::is_subagent(
+            body.agent_type.as_deref(),
+            body.mode.as_deref(),
+            body.parent_agent_id.as_deref(),
+        );
+        crate::new_bot_character::assign(conn, user_id, body.is_bot.unwrap_or(false), subagent, &mut body.avatar, &mut body.config);
+    }
     let id = uuid::Uuid::new_v4().to_string();
+    let typed = body.config.as_mut().map(take_config_secrets).unwrap_or_default();
+    let secret_refs = body.secret_refs.take();
+    let harness = body.harness_config.take();
     conn.execute(
         "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
                             capabilities, system_prompt, tools, max_iterations, temperature, config,
@@ -969,17 +1306,22 @@ fn persist_agent(
             body.is_bot.unwrap_or(false) as i32,
         ],
     )?;
+    persist_agent_secrets(conn, &id, user_id, Some(&serde_json::Value::Array(typed)))?;
+    persist_agent_secrets(conn, &id, user_id, secret_refs.as_ref())?;
+    save_harness(conn, &id, user_id, harness)?;
     Ok(id)
 }
 
 /// `POST /agents` for in-process callers (the gateway's one-step connect):
-/// the same validation, row and side effects, from a JSON body.
-pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
-    let body: CreateAgentBody = match serde_json::from_value(body) {
+/// the same validation, row and side effects, from a JSON body. `by` says who
+/// is adding the bot, which decides the limits it starts with.
+pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body: serde_json::Value, by: AddedBy, assign_character: bool) -> (StatusCode, serde_json::Value) {
+    let mut body: CreateAgentBody = match serde_json::from_value(body) {
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, json!({ "error": e.to_string() })),
     };
-    let resp = create_agent(State(state), Extension(user), HeaderMap::new(), Json(body)).await.into_response();
+    body.no_character = !assign_character;
+    let resp = create_agent_as(state, user, body, by, HeaderMap::new()).await;
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
     (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
@@ -988,11 +1330,23 @@ pub(crate) async fn create_agent_json(state: Arc<AppState>, user: AuthUser, body
 async fn create_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(body): Json<CreateAgentBody>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
+    create_agent_as(state, user, body, by, headers).await
+}
+
+async fn create_agent_as(state: Arc<AppState>, user: AuthUser, mut body: CreateAgentBody, by: AddedBy, headers: HeaderMap) -> axum::response::Response {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
+    }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, None, config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
     }
     // Runtime + brain rules, only when the request names a runtime itself.
     if let Err(rejection) = crate::bot_brain::validate_explicit_runtime(
@@ -1039,7 +1393,10 @@ async fn create_agent(
     if let Some(config) = merged_config.as_mut() {
         crate::bot_brain::normalize_config(config);
     }
+    // Values go to `agent_secrets`, sealed; the record keeps the names.
+    let typed_secrets = merged_config.as_mut().map(take_config_secrets).unwrap_or_default();
     let secret_refs = body.secret_refs.clone();
+    let harness = body.harness_config.take();
     let identity_channels = body.identity_channels.clone();
     let webhook_org = user.organization_id.clone();
     let webhook_name = body.name.clone();
@@ -1065,7 +1422,26 @@ async fn create_agent(
             }
         }
 
+        // A new bot nobody picked a look for gets a character of its own.
+        let mut avatar = body.avatar;
+        if !body.no_character {
+            let subagent = crate::new_bot_character::is_subagent(
+                body.agent_type.as_deref(),
+                body.mode.as_deref(),
+                body.parent_agent_id.as_deref(),
+            );
+            crate::new_bot_character::assign(
+                &conn,
+                &user_id_for_db,
+                body.is_bot.unwrap_or(false),
+                subagent,
+                &mut avatar,
+                &mut merged_config,
+            );
+        }
+
         let final_id = requested_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        add_limited(&conn, &user_id_for_db, &by, || {
         conn.execute(
             "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
                                 capabilities, system_prompt, tools, max_iterations, temperature, config,
@@ -1091,7 +1467,7 @@ async fn create_agent(
                 json_to_string(merged_config),
                 body.status.unwrap_or_else(|| "idle".to_string()),
                 body.workspace_id,
-                body.avatar,
+                avatar,
                 body.identity_key,
                 body.trust_tier.unwrap_or_else(|| "standard".to_string()),
                 json_to_string(body.harness_config),
@@ -1108,8 +1484,12 @@ async fn create_agent(
                 json!(body.owns.unwrap_or_default()).to_string(),
             ],
         )?;
+        persist_agent_secrets(&conn, &final_id, &user_id_for_db, Some(&serde_json::Value::Array(typed_secrets)))?;
         persist_agent_secrets(&conn, &final_id, &user_id_for_db, secret_refs.as_ref())?;
+        save_harness(&conn, &final_id, &user_id_for_db, harness)?;
         persist_agent_identity_channels(&conn, &final_id, &user_id_for_db, identity_channels.as_ref())?;
+        Ok(final_id.clone())
+        })?;
 
         // A:// bot linkage (BOT_AUTHORING_SPEC §0): a bot with a workspace
         // gets its fabric-transport principal in the same transaction. The
@@ -1295,7 +1675,8 @@ fn prototype_example(agent_id: &str) -> serde_json::Value {
 async fn create_prototype_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(body): Json<CreatePrototypeBody>,
 ) -> impl IntoResponse {
     let name = body.name.trim().to_string();
@@ -1325,6 +1706,7 @@ async fn create_prototype_agent(
     }
     let tools = body.tools.clone().unwrap_or_else(|| json!([]));
 
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let db = state.db.clone();
     let user_id = user.user_id;
     let user_id_for_db = user_id.clone();
@@ -1346,10 +1728,14 @@ async fn create_prototype_agent(
 
         let final_id = match existing {
             Some(id) => {
+                // The draft's config is rebuilt; its envelope and spend limit stay.
                 conn.execute(
-                    "UPDATE agents SET description = ?1, system_prompt = ?2, model = ?3,
-                             temperature = ?4, tools = ?5, config = ?6, updated_at = CURRENT_TIMESTAMP
-                     WHERE id = ?7",
+                    &format!(
+                        "UPDATE agents SET description = ?1, system_prompt = ?2, model = ?3,
+                             temperature = ?4, tools = ?5, config = {}, updated_at = CURRENT_TIMESTAMP
+                         WHERE id = ?7",
+                        autonomy::keep_limits_sql("?6", "config")
+                    ),
                     params![
                         description,
                         system_prompt,
@@ -1400,8 +1786,9 @@ async fn create_prototype_agent(
                     identity_channels: None,
                     vm_operator: None,
                     owns: None,
+                    no_character: false,
                 };
-                persist_agent(&conn, &user_id_for_db, body)?
+                persist_agent(&conn, &user_id_for_db, body, &by)?
             }
         };
 
@@ -1625,14 +2012,22 @@ async fn list_subagents(
 async fn create_subagent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(parent_id): Path<String>,
     Json(mut body): Json<CreateAgentBody>,
 ) -> impl IntoResponse {
     if let Err(err) = validate_agent_against_checklist(&body) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response();
     }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, None, config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+    }
 
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let id = uuid::Uuid::new_v4().to_string();
     let db = state.db.clone();
     let id2 = id.clone();
@@ -1640,6 +2035,9 @@ async fn create_subagent(
     let user_id_for_db = user_id.clone();
     let parent_for_db = parent_id.clone();
     let parent_for_response = parent_id.clone();
+    let typed_secrets = body.config.as_mut().map(take_config_secrets).unwrap_or_default();
+    let secret_refs = body.secret_refs.take();
+    let harness = body.harness_config.take();
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
@@ -1654,6 +2052,7 @@ async fn create_subagent(
         if !parent_exists {
             return Ok::<_, rusqlite::Error>(false);
         }
+        add_limited(&conn, &user_id_for_db, &by, || {
         conn.execute(
             "INSERT INTO agents (id, user_id, name, description, type, parent_agent_id, model, provider,
                                 capabilities, system_prompt, tools, max_iterations, temperature, config,
@@ -1694,6 +2093,11 @@ async fn create_subagent(
                 "subagent".to_string(),
             ],
         )?;
+        persist_agent_secrets(&conn, &id2, &user_id_for_db, Some(&serde_json::Value::Array(typed_secrets)))?;
+        persist_agent_secrets(&conn, &id2, &user_id_for_db, secret_refs.as_ref())?;
+        save_harness(&conn, &id2, &user_id_for_db, harness)?;
+        Ok(id2.clone())
+        })?;
         Ok::<_, rusqlite::Error>(true)
     })
     .await;
@@ -1804,9 +2208,11 @@ async fn list_templates(
 async fn instantiate_template(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Json(body): Json<InstantiateBody>,
 ) -> impl IntoResponse {
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let db = state.db.clone();
     let user_id = user.user_id;
 
@@ -1882,14 +2288,14 @@ async fn instantiate_template(
 
             // Phase 2: persist orchestrator, then subagents wired to it.
             let orch_name = orch.name.clone();
-            let orch_id = persist_agent(&conn, &user_id, orch).map_err(|e| {
+            let orch_id = persist_agent(&conn, &user_id, orch, &by).map_err(|e| {
                 (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()}))
             })?;
             let mut subs: Vec<serde_json::Value> = Vec::new();
             for mut s in sub_bodies {
                 s.parent_agent_id = Some(orch_id.clone());
                 let name = s.name.clone();
-                let id = persist_agent(&conn, &user_id, s).map_err(|e| {
+                let id = persist_agent(&conn, &user_id, s, &by).map_err(|e| {
                     (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": e.to_string()}))
                 })?;
                 subs.push(json!({ "id": id, "name": name }));
@@ -2618,7 +3024,8 @@ async fn put_bot_abilities(
             let update: UpdateAgentBody =
                 serde_json::from_value(json!({ "config": { "abilities": abilities } }))
                     .map_err(|e| rusqlite::Error::InvalidParameterName(e.to_string()))?;
-            apply_agent_update(&tx, &bot_id, &user_id, &update)?;
+            // Only `abilities` changes here, so no limit can.
+            apply_agent_update(&tx, &bot_id, &user_id, &update, false)?;
             changed = true;
         }
         if changed {
@@ -2698,11 +3105,17 @@ struct UpdateAgentBody {
 /// provided fields change (COALESCE), `is_bot` writes through to both the
 /// first-class column and the legacy config blob, and `version` bumps.
 /// Returns the number of affected rows (0 = not found / not owned).
+///
+/// A config that would loosen the bot's envelope or spend limit is refused
+/// unless a signed-in person sent it (`by_person`): nothing is written and the
+/// error is `InvalidParameterName(autonomy::PERSON_REQUIRED)`. Call it in an
+/// immediate transaction, so the config compared is the one replaced.
 fn apply_agent_update(
     conn: &rusqlite::Connection,
     id: &str,
     user_id: &str,
     body: &UpdateAgentBody,
+    by_person: bool,
 ) -> rusqlite::Result<usize> {
     let has_primitives = body.is_bot.is_some()
         || body.bot_profile.is_some()
@@ -2716,7 +3129,11 @@ fn apply_agent_update(
     let messaging_config = body.messaging_config.clone();
     let identity_channels = body.identity_channels.clone();
     let vm_operator = body.vm_operator.clone();
-    let config_from_body = body.config.clone();
+    let mut config_from_body = body.config.clone();
+    // Values an older build saved in the stored config move to
+    // `agent_secrets` before this write can replace them.
+    move_saved_secrets(conn, id)?;
+    let typed_secrets = config_from_body.as_mut().map(take_config_secrets).unwrap_or_default();
 
     // Merge autonomous primitives into config. The body's config is merged
     // key-by-key over the stored one — never a wholesale replace. Edit bot
@@ -2737,8 +3154,9 @@ fn apply_agent_update(
                     Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
                 },
             )
-            .ok()
+            .optional()?
             .flatten();
+        let before = stored_config.clone().unwrap_or_default();
         let stored_stage = stored_config
             .as_ref()
             .and_then(|c| c.get("botProfile"))
@@ -2760,12 +3178,15 @@ fn apply_agent_update(
                 keep_stored_bot_stage(config, stored_stage);
             }
         }
+        if !by_person && merged.as_ref().is_some_and(|after| autonomy::config_loosens(&before, after)) {
+            return Err(rusqlite::Error::InvalidParameterName(autonomy::PERSON_REQUIRED.to_string()));
+        }
         merged
     } else {
         None
     };
 
-    conn.execute(
+    let affected = conn.execute(
         "UPDATE agents SET
             name = COALESCE(?1, name),
             description = COALESCE(?2, description),
@@ -2816,7 +3237,7 @@ fn apply_agent_update(
             body.avatar,
             body.identity_key,
             body.trust_tier,
-            json_to_string(body.harness_config.clone()),
+            json_to_string(body.harness_config.clone().map(harness_without_credentials)),
             json_to_string(body.enabled_modes.clone()),
             json_to_string(body.character_json.clone()),
             json_to_string(body.allowed_skills.clone()),
@@ -2830,7 +3251,12 @@ fn apply_agent_update(
             user_id,
             body.owns.as_ref().map(|o| json!(o).to_string()),
         ],
-    )
+    )?;
+    if affected > 0 {
+        persist_agent_secrets(conn, id, user_id, Some(&serde_json::Value::Array(typed_secrets)))?;
+        save_harness(conn, id, user_id, body.harness_config.clone())?;
+    }
+    Ok(affected)
 }
 
 /// Field-level validation shared by PUT and PATCH.
@@ -2917,16 +3343,24 @@ fn validate_agent_update_body(body: &UpdateAgentBody) -> Result<(), axum::respon
                 .into_response());
         }
     }
-    if let Err(err) = validate_bot_look_fields(body.bot_profile.as_ref(), body.config.as_ref()) {
+    if let Err(err) = validate_bot_look_fields(body.bot_profile.as_ref(), body.config.as_ref())
+        .and_then(|_| check_secret_refs(body.secret_refs.as_ref()))
+    {
         return Err((StatusCode::BAD_REQUEST, Json(json!({"error": err}))).into_response());
     }
     Ok(())
 }
 
+/// Did a signed-in person send this agent update? Looked up only when it names a limit.
+async fn update_by_person(state: &AppState, headers: &HeaderMap, api_credential: bool, user_id: &str, body: &UpdateAgentBody) -> bool {
+    autonomy::names_limits(body.config.as_ref()) && autonomy::by_person(state, headers, api_credential, user_id).await
+}
+
 async fn update_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<UpdateAgentBody>,
 ) -> impl IntoResponse {
@@ -2936,11 +3370,18 @@ async fn update_agent(
     if let Err(response) = check_bot_brain_change(&state, &id, &user.user_id, &body).await {
         return response;
     }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, Some(&id), config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+    }
     let install_warnings = crate::bot_brain::install_warnings(
         body.config.as_ref(),
         crate::cli_catalog::runtime_registry(),
         crate::bot_brain::tool_installed,
     );
+    let by_person = update_by_person(&state, &headers, credential.is_some(), &user.user_id, &body).await;
 
     let db = state.db.clone();
     let user_id = user.user_id;
@@ -2953,10 +3394,15 @@ async fn update_agent(
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        apply_agent_update(&conn, &id, &user_id, &body)?;
-        persist_agent_secrets(&conn, &id, &user_id, secret_refs.as_ref())?;
-        persist_agent_identity_channels(&conn, &id, &user_id, identity_channels.as_ref())?;
-        snapshot_agent_version(&conn, &id, &user_id)?;
+        // One transaction: a key that can't be saved fails the whole save.
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        // 0 rows: not this user's bot, so its keys and channels stay as they are.
+        if apply_agent_update(&tx, &id, &user_id, &body, by_person)? > 0 {
+            persist_agent_secrets(&tx, &id, &user_id, secret_refs.as_ref())?;
+            persist_agent_identity_channels(&tx, &id, &user_id, identity_channels.as_ref())?;
+        }
+        snapshot_agent_version(&tx, &id, &user_id)?;
+        tx.commit()?;
         Ok::<_, rusqlite::Error>(())
     })
     .await;
@@ -2975,6 +3421,9 @@ async fn update_agent(
                 resp["warnings"] = json!(install_warnings);
             }
             Json(resp).into_response()
+        }
+        Ok(Err(rusqlite::Error::InvalidParameterName(code))) if code == autonomy::PERSON_REQUIRED => {
+            autonomy::person_required("bot config")
         }
         Ok(Err(e)) => {
             warn!("DB error updating agent: {}", e);
@@ -3003,7 +3452,8 @@ async fn update_agent(
 async fn patch_agent(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
-    _headers: HeaderMap,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<UpdateAgentBody>,
 ) -> impl IntoResponse {
@@ -3013,11 +3463,18 @@ async fn patch_agent(
     if let Err(response) = check_bot_brain_change(&state, &id, &user.user_id, &body).await {
         return response;
     }
+    let config = body.config.as_ref();
+    if let Some(refusal) =
+        crate::cli_accounts::bot_account_refusal(&state.db, &user.user_id, &headers, Some(&id), config).await
+    {
+        return (StatusCode::CONFLICT, Json(refusal)).into_response();
+    }
     let install_warnings = crate::bot_brain::install_warnings(
         body.config.as_ref(),
         crate::cli_catalog::runtime_registry(),
         crate::bot_brain::tool_installed,
     );
+    let by_person = update_by_person(&state, &headers, credential.is_some(), &user.user_id, &body).await;
 
     let db = state.db.clone();
     let user_id = user.user_id;
@@ -3029,14 +3486,17 @@ async fn patch_agent(
 
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
-        let affected = apply_agent_update(&conn, &id, &user_id, &body)?;
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        let affected = apply_agent_update(&tx, &id, &user_id, &body, by_person)?;
         if affected == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
-        persist_agent_secrets(&conn, &id, &user_id, secret_refs.as_ref())?;
-        persist_agent_identity_channels(&conn, &id, &user_id, identity_channels.as_ref())?;
-        snapshot_agent_version(&conn, &id, &user_id)?;
-        Ok::<_, rusqlite::Error>(load_agent_row(&conn, &id, &user_id)?)
+        persist_agent_secrets(&tx, &id, &user_id, secret_refs.as_ref())?;
+        persist_agent_identity_channels(&tx, &id, &user_id, identity_channels.as_ref())?;
+        snapshot_agent_version(&tx, &id, &user_id)?;
+        let agent = load_agent_row(&tx, &id, &user_id)?;
+        tx.commit()?;
+        Ok::<_, rusqlite::Error>(agent)
     })
     .await;
 
@@ -3057,6 +3517,9 @@ async fn patch_agent(
         }
         Ok(Err(rusqlite::Error::QueryReturnedNoRows)) => {
             (StatusCode::NOT_FOUND, Json(json!({"error": "not_found"}))).into_response()
+        }
+        Ok(Err(rusqlite::Error::InvalidParameterName(code))) if code == autonomy::PERSON_REQUIRED => {
+            autonomy::person_required("bot config")
         }
         Ok(Err(e)) => {
             warn!("DB error patching agent: {}", e);
@@ -4927,10 +5390,11 @@ async fn publish_agent(
                     "tools": parse_json_column(row.get(7)?),
                     "max_iterations": row.get::<_, i64>(8)?,
                     "temperature": row.get::<_, f64>(9)?,
-                    "config": parse_json_column(row.get(10)?),
+                    // Other people install this: no key values, no provider keys.
+                    "config": parse_json_column(row.get(10)?).map(without_secret_values),
                     "avatar": row.get::<_, Option<String>>(11)?,
                     "trust_tier": row.get::<_, String>(12)?,
-                    "harness_config": parse_json_column(row.get(13)?),
+                    "harness_config": parse_json_column(row.get(13)?).map(shareable_harness),
                     "enabled_modes": parse_json_column(row.get(14)?),
                     "character_json": parse_json_column(row.get(15)?),
                     "allowed_skills": parse_json_column(row.get(16)?),
@@ -5024,8 +5488,11 @@ async fn unpublish_listing(
 async fn install_listing(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let by = AddedBy::person_or_unknown(autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await);
     let db = state.db.clone();
     let user_id = user.user_id;
 
@@ -5044,12 +5511,17 @@ async fn install_listing(
         body.parent_agent_id = None;
         body.mode = Some("primary".to_string());
         body.status = Some("idle".to_string());
+        // Listings published before 2026-12-25 can still hold the publisher's
+        // keys. They must not reach the installer, or the installer's store.
+        body.config = body.config.map(without_secret_values);
+        body.harness_config = body.harness_config.map(shareable_harness);
+        body.secret_refs = None;
 
         if let Err(msg) = validate_agent_against_checklist(&body) {
             return Ok::<_, rusqlite::Error>(Err(msg));
         }
 
-        let new_agent_id = persist_agent(&conn, &user_id, body)?;
+        let new_agent_id = persist_agent(&conn, &user_id, body, &by)?;
 
         conn.execute(
             "INSERT INTO agent_marketplace_installs (id, listing_id, user_id, installed_agent_id)
@@ -5486,6 +5958,265 @@ mod tests {
         assert_eq!(payload["agent"]["is_bot"], false);
     }
 
+    const TYPED: &str = "made-up-typed-value-1234";
+    const LEGACY: &str = "made-up-legacy-value-5678";
+
+    fn stored_secret(state: &AppState, agent: &str, key: &str) -> Option<String> {
+        let sealed: Option<String> = state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT encrypted_value FROM agent_secrets WHERE agent_id = ?1 AND key = ?2", params![agent, key], |r| r.get(0))
+            .optional()
+            .unwrap();
+        sealed.map(|s| crate::token_crypto::open(&s))
+    }
+
+    /// Everything the agents tables hold for this agent, as text.
+    fn stored_record(state: &AppState, agent: &str) -> String {
+        state
+            .db
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT COALESCE(config, '') || COALESCE(harness_config, '') || COALESCE((SELECT group_concat(snapshot) FROM agent_versions WHERE agent_id = ?1), '')
+                        || COALESCE((SELECT group_concat(agent_snapshot) FROM agent_marketplace_listings WHERE source_agent_id = ?1), '')
+                 FROM agents WHERE id = ?1",
+                params![agent],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// A web build before 2026-12-25: the value is in both places.
+    fn body_with_value(name: &str, value: &str) -> serde_json::Value {
+        let refs = json!([{ "name": "Demo", "key": "DEMO_API_KEY", "required": true, "value": value }]);
+        let mut body = full_agent_body(name);
+        body["secret_refs"] = refs.clone();
+        body["config"] = json!({ "secretRefs": refs });
+        body
+    }
+
+    #[tokio::test]
+    async fn a_typed_key_is_stored_and_never_returned() {
+        let temp = beta_test::temp_dir("typed-key");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let id = create_agent(&router, &body_with_value("Key Keeper", TYPED), "user-a").await;
+        assert_eq!(stored_secret(&state, &id, "DEMO_API_KEY").as_deref(), Some(TYPED));
+
+        let path = format!("/agents/{id}");
+        let (_, one) = get_json(&router, &path, "user-a").await;
+        let (_, list) = get_json(&router, "/agents", "user-a").await;
+        assert!(!one.to_string().contains(TYPED) && !list.to_string().contains(TYPED));
+        // The name stays, so the bot still says which key it needs.
+        assert_eq!(one["agent"]["config"]["secretRefs"], json!([{ "name": "Demo", "key": "DEMO_API_KEY", "required": true }]));
+
+        let update = json!({ "config": { "secretRefs": [{ "name": "Demo", "key": "DEMO_API_KEY", "value": "made-up-second-value" }] } });
+        for method in ["PATCH", "PUT"] {
+            let (status, payload) = send_json(&router, method, &path, &update, "user-a").await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+            assert!(!payload.to_string().contains("made-up-second-value"));
+        }
+        assert_eq!(stored_secret(&state, &id, "DEMO_API_KEY").as_deref(), Some("made-up-second-value"));
+        // A later save without a value keeps the stored key.
+        let (status, _) = send_json(&router, "PATCH", &path, &json!({ "secret_refs": [{ "name": "Demo", "key": "DEMO_API_KEY" }] }), "user-a").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(stored_secret(&state, &id, "DEMO_API_KEY").as_deref(), Some("made-up-second-value"));
+        let record = stored_record(&state, &id);
+        assert!(!record.contains(TYPED) && !record.contains("made-up-second-value"));
+    }
+
+    #[tokio::test]
+    async fn keys_in_old_records_move_to_the_store_and_are_never_returned() {
+        let temp = beta_test::temp_dir("legacy-key");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let old_config = json!({ "templateId": "keep-me", "secretRefs": [
+            { "name": "Only copy", "key": "ONLY_COPY", "value": LEGACY },
+            { "name": "Demo", "key": "DEMO_API_KEY", "value": LEGACY },
+            { "name": "", "key": "", "value": LEGACY },
+        ] })
+        .to_string();
+        for read in ["get", "list", "patch"] {
+            let id = create_agent(&router, &body_with_value(&format!("Old {read}"), TYPED), "user-a").await;
+            state.db.connect().unwrap().execute("UPDATE agents SET config = ?1 WHERE id = ?2", params![old_config, id]).unwrap();
+            let path = format!("/agents/{id}");
+            let (status, payload) = match read {
+                "get" => get_json(&router, &path, "user-a").await,
+                "list" => get_json(&router, "/agents", "user-a").await,
+                // Replaces the list: the only copy must survive in the store.
+                _ => send_json(&router, "PATCH", &path, &json!({ "config": { "secretRefs": [] } }), "user-a").await,
+            };
+            assert_eq!(status, StatusCode::OK, "{read}: {payload}");
+            assert!(!payload.to_string().contains(LEGACY), "{read}");
+            assert_eq!(stored_secret(&state, &id, "ONLY_COPY").as_deref(), Some(LEGACY), "{read}");
+            assert_eq!(stored_secret(&state, &id, "UNNAMED_KEY_3").as_deref(), Some(LEGACY), "{read}");
+            // What the store already had is not overwritten by the old copy.
+            assert_eq!(stored_secret(&state, &id, "DEMO_API_KEY").as_deref(), Some(TYPED), "{read}");
+            let record = stored_record(&state, &id);
+            assert!(!record.contains(LEGACY) && record.contains("keep-me"), "{read}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_without_a_name_is_refused_and_another_user_cannot_replace_one() {
+        let temp = beta_test::temp_dir("refused-key");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let id = create_agent(&router, &body_with_value("Guarded", TYPED), "user-a").await;
+        let path = format!("/agents/{id}");
+        let (status, payload) = send_json(&router, "PATCH", &path, &json!({ "secret_refs": [{ "name": "X", "key": " ", "value": LEGACY }] }), "user-a").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(payload["error"].as_str().unwrap().contains("key name") && !payload.to_string().contains(LEGACY));
+        for method in ["PUT", "PATCH"] {
+            send_json(&router, method, &path, &json!({ "secret_refs": [{ "key": "DEMO_API_KEY", "value": LEGACY }] }), "user-b").await;
+        }
+        assert_eq!(stored_secret(&state, &id, "DEMO_API_KEY").as_deref(), Some(TYPED));
+    }
+
+    const HARNESS_FIELDS: [&str; 5] =
+        ["byok.google.apiKey", "byok.openai.apiKey", "cloud.accessToken", "cloud.refreshToken", "subprocess.env.DEMO_ENV"];
+
+    fn full_harness(value: &str) -> serde_json::Value {
+        json!({
+            "mode": "byok",
+            "byok": { "openai": { "apiKey": value, "baseURL": "https://openai.example" }, "google": { "apiKey": value } },
+            "cloud": { "baseURL": "https://cloud.example", "accessToken": value, "refreshToken": value },
+            "subprocess": { "command": "python bot.py", "env": { "DEMO_ENV": value } },
+        })
+    }
+
+    fn harness_secret(state: &AppState, agent: &str, field: &str) -> Option<String> {
+        stored_secret(state, agent, &format!("{HARNESS_KEY_PREFIX}{field}"))
+    }
+
+    #[tokio::test]
+    async fn harness_keys_are_stored_and_never_returned() {
+        let temp = beta_test::temp_dir("harness-keys");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let mut body = full_agent_body("Harness Keeper");
+        body["harness_config"] = full_harness(TYPED);
+        let id = create_agent(&router, &body, "user-a").await;
+        let path = format!("/agents/{id}");
+        let (_, one) = get_json(&router, &path, "user-a").await;
+        let (_, list) = get_json(&router, "/agents", "user-a").await;
+        assert!(!one.to_string().contains(TYPED) && !list.to_string().contains(TYPED));
+        assert_eq!(
+            one["agent"]["harness_config"],
+            json!({
+                "mode": "byok",
+                "byok": {
+                    "openai": { "apiKey": SAVED_KEY_MASK, "baseURL": "https://openai.example" },
+                    "google": { "apiKey": SAVED_KEY_MASK },
+                },
+                "cloud": { "baseURL": "https://cloud.example" },
+                "subprocess": { "command": "python bot.py" },
+                "saved": HARNESS_FIELDS,
+            })
+        );
+        for method in ["PATCH", "PUT"] {
+            let value = format!("made-up-new-{method}");
+            let (status, payload) = send_json(&router, method, &path, &json!({ "harness_config": full_harness(&value) }), "user-a").await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+            assert!(!payload.to_string().contains(&value));
+            for field in HARNESS_FIELDS {
+                assert_eq!(harness_secret(&state, &id, field).as_deref(), Some(value.as_str()), "{field}");
+            }
+            assert!(!stored_record(&state, &id).contains(&value));
+        }
+        // Another user can neither replace nor remove one.
+        for method in ["PATCH", "PUT"] {
+            for harness in [full_harness(LEGACY), json!({ "mode": "byok", "byok": { "openai": { "apiKey": null } } })] {
+                send_json(&router, method, &path, &json!({ "harness_config": harness }), "user-b").await;
+            }
+        }
+        assert_eq!(harness_secret(&state, &id, "byok.openai.apiKey").as_deref(), Some("made-up-new-PUT"));
+    }
+
+    #[tokio::test]
+    async fn blank_and_masked_harness_keys_keep_the_saved_one_and_null_removes_it() {
+        let temp = beta_test::temp_dir("harness-keep");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let mut body = full_agent_body("Harness Blank");
+        body["harness_config"] = full_harness(TYPED);
+        let id = create_agent(&router, &body, "user-a").await;
+        let path = format!("/agents/{id}");
+        // What older web builds, phones and a masked form send back.
+        for harness in [
+            json!({ "mode": "cloud" }),
+            json!({ "mode": "byok", "byok": {} }),
+            full_harness(""),
+            full_harness("   "),
+            full_harness("sk-\u{2022}\u{2022}\u{2022}\u{2022}1234"),
+            full_harness("********"),
+            full_harness(SAVED_KEY_MASK),
+        ] {
+            let (status, payload) = send_json(&router, "PATCH", &path, &json!({ "harness_config": harness }), "user-a").await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+            assert_eq!(payload["agent"]["harness_config"]["saved"], json!(HARNESS_FIELDS), "{harness}");
+            for field in HARNESS_FIELDS {
+                assert_eq!(harness_secret(&state, &id, field).as_deref(), Some(TYPED), "{field} {harness}");
+            }
+        }
+        let remove = json!({ "mode": "byok", "byok": { "openai": { "apiKey": null } }, "subprocess": { "command": "x", "env": { "DEMO_ENV": null } } });
+        let (_, payload) = send_json(&router, "PATCH", &path, &json!({ "harness_config": remove }), "user-a").await;
+        assert_eq!(payload["agent"]["harness_config"]["saved"], json!(["byok.google.apiKey", "cloud.accessToken", "cloud.refreshToken"]));
+        assert_eq!(harness_secret(&state, &id, "byok.openai.apiKey"), None);
+        assert_eq!(harness_secret(&state, &id, "subprocess.env.DEMO_ENV"), None);
+        assert_eq!(harness_secret(&state, &id, "byok.google.apiKey").as_deref(), Some(TYPED));
+    }
+
+    #[tokio::test]
+    async fn harness_keys_in_old_records_move_to_the_store() {
+        let temp = beta_test::temp_dir("harness-legacy");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        for read in ["get", "list", "patch"] {
+            let id = create_agent(&router, &full_agent_body(&format!("Old Harness {read}")), "user-a").await;
+            state
+                .db
+                .connect()
+                .unwrap()
+                .execute("UPDATE agents SET harness_config = ?1 WHERE id = ?2", params![full_harness(LEGACY).to_string(), id])
+                .unwrap();
+            let path = format!("/agents/{id}");
+            let (status, payload) = match read {
+                "get" => get_json(&router, &path, "user-a").await,
+                "list" => get_json(&router, "/agents", "user-a").await,
+                // Replaces the harness: the only copy must survive in the store.
+                _ => send_json(&router, "PATCH", &path, &json!({ "harness_config": { "mode": "local" } }), "user-a").await,
+            };
+            assert_eq!(status, StatusCode::OK, "{read}: {payload}");
+            assert!(!payload.to_string().contains(LEGACY), "{read}");
+            for field in HARNESS_FIELDS {
+                assert_eq!(harness_secret(&state, &id, field).as_deref(), Some(LEGACY), "{read} {field}");
+            }
+            assert!(!stored_record(&state, &id).contains(LEGACY), "{read}");
+        }
+    }
+
+    #[test]
+    fn the_terminal_shape_of_provider_keys_is_taken_too() {
+        let mut harness = json!({ "mode": "byok", "byok": { "keys": { "openai": TYPED }, "baseURLs": { "openai": "https://x.example" } } });
+        assert_eq!(take_harness_secrets(&mut harness), vec![("byok.openai.apiKey".to_string(), Some(TYPED.to_string()))]);
+        assert_eq!(harness, json!({ "mode": "byok", "byok": { "baseURLs": { "openai": "https://x.example" } } }));
+    }
+
+    #[test]
+    fn a_shared_harness_has_no_credentials() {
+        let shared = shareable_harness(json!({
+            "mode": "byok",
+            "byok": { "openai": { "apiKey": TYPED } },
+            "cloud": { "accessToken": TYPED },
+            "subprocess": { "command": "python bot.py", "env": { "X": TYPED } },
+            "saved": ["byok.openai.apiKey"],
+        }));
+        assert_eq!(shared, json!({ "mode": "byok", "subprocess": { "command": "python bot.py" } }));
+    }
+
     #[tokio::test]
     async fn patch_agent_partial_config_keeps_other_keys() {
         // Edit bot sends only {botProfile, avatar} in config; the stored
@@ -5521,6 +6252,235 @@ mod tests {
         assert_eq!(config["botBrain"]["mode"], "allternit_cloud", "{config}");
         assert_eq!(config["botProfile"]["displayName"], "Gizzi", "{config}");
         assert_eq!(config["avatar"]["type"], "mascot", "{config}");
+    }
+
+    /// A bot with a `draft` envelope and a 20 USD limit, and a way to save its config with or
+    /// without a signed-in person.
+    async fn limited_bot(tag: &str) -> (Arc<AppState>, Router, String) {
+        let temp = beta_test::temp_dir(tag);
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let mut body = full_agent_body("Limited Bot");
+        body["config"] = json!({ "isBot": true, "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } });
+        let id = create_agent(&router, &body, "user-a").await;
+        (state, router, id)
+    }
+
+    async fn save_config(router: &Router, method: &str, id: &str, config: serde_json::Value, by_person: bool) -> (StatusCode, serde_json::Value) {
+        let body = json!({ "name": "Renamed Bot", "config": config });
+        let mut req = request(&format!("/agents/{id}"), method, &body, "user-a");
+        if by_person {
+            req.headers_mut().insert(
+                crate::subscription_routes::HUMAN_PROOF_HEADER,
+                crate::subscription_routes::test_desktop_proof().parse().unwrap(),
+            );
+        }
+        let response = router.clone().oneshot(req).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    fn stored_agent(state: &AppState, id: &str) -> (String, i64, serde_json::Value) {
+        state
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT name, version, config FROM agents WHERE id = ?1", params![id], |r| {
+                Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap()))
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn saving_a_looser_config_needs_a_person() {
+        let (state, router, id) = limited_bot("limits-refused").await;
+        let before = stored_agent(&state, &id);
+        for method in ["PATCH", "PUT"] {
+            for looser in [
+                json!({ "envelope": "act_within_scope" }),
+                json!({ "envelope": null }),
+                json!({ "spendLimit": { "monthlyUsd": 21 } }),
+                json!({ "spendLimit": { "monthlyUsd": null } }),
+                json!({ "spendLimit": null }),
+                json!({ "envelope": "read_only", "spendLimit": {} }),
+            ] {
+                let (status, payload) = save_config(&router, method, &id, looser.clone(), false).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{method} {looser}: {payload}");
+                assert_eq!(payload["error"], "person_required");
+                assert_eq!(stored_agent(&state, &id), before, "{method} {looser} wrote something");
+            }
+        }
+        let (status, payload) =
+            save_config(&router, "PATCH", &id, json!({ "envelope": "act_within_scope", "spendLimit": { "monthlyUsd": 50 } }), true).await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let (_, _, config) = stored_agent(&state, &id);
+        assert_eq!((&config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!("act_within_scope"), &json!(50)));
+    }
+
+    /// A seat cap is not part of the config: sending the config again, a looser one, or one that
+    /// names a cap leaves it alone.
+    #[tokio::test]
+    async fn resending_a_config_leaves_the_seat_cap() {
+        let (state, router, id) = limited_bot("limits-seat-cap").await;
+        let conn = state.db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO bot_seat_caps (bot_id, owner, mode, version, created_at, updated_at) VALUES (?1,'user-a','ask',1,'t','t')",
+            params![id],
+        )
+        .unwrap();
+        for method in ["PATCH", "PUT"] {
+            for config in [json!({ "envelope": "draft" }), json!({ "envelope": "act_within_scope", "seatCap": null, "spendLimit": null })] {
+                let (status, payload) = save_config(&router, method, &id, config, true).await;
+                assert_eq!(status, StatusCode::OK, "{payload}");
+                let cap = crate::seat_caps::effective(&conn, &id).expect("still capped");
+                assert_eq!((cap.rule, cap.version), (Some(crate::seat_caps::Rule::Ask), 1));
+            }
+        }
+        assert_eq!(crate::autonomy::own_envelope_of(&state.db, &id), "act_within_scope");
+        assert_eq!(crate::autonomy::envelope_of(&state.db, &id), "act_after_approval", "the cap still asks");
+    }
+
+    #[tokio::test]
+    async fn a_new_bot_starts_limited_unless_a_person_made_it() {
+        let (state, router, _) = limited_bot("limits-new-bot").await;
+        let create = |by_person: bool| {
+            let mut body = full_agent_body("Second Bot");
+            body["config"] = json!({ "isBot": true, "envelope": "act_within_scope" });
+            let mut req = request("/agents", "POST", &body, "user-a");
+            if by_person {
+                req.headers_mut().insert(
+                    crate::subscription_routes::HUMAN_PROOF_HEADER,
+                    crate::subscription_routes::test_desktop_proof().parse().unwrap(),
+                );
+            }
+            let router = router.clone();
+            async move {
+                let response = router.oneshot(req).await.unwrap();
+                assert_eq!(response.status(), StatusCode::CREATED);
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["agent"]["id"].as_str().unwrap().to_string()
+            }
+        };
+        let (_, _, config) = stored_agent(&state, &create(false).await);
+        assert_eq!((&config["envelope"], config["spendLimit"]["monthlyUsd"].as_f64()), (&json!("act_after_approval"), Some(20.0)));
+        let (_, _, config) = stored_agent(&state, &create(true).await);
+        assert_eq!((&config["envelope"], config.get("spendLimit")), (&json!("act_within_scope"), None));
+    }
+
+    /// A capped bot can't work through a new bot with no cap.
+    #[tokio::test]
+    async fn a_new_bot_gets_the_seat_cap_of_whoever_added_it() {
+        use crate::seat_caps::{effective, Rule};
+        let (state, router, id) = limited_bot("limits-new-bot-cap").await;
+        let free = create_agent(&router, &full_agent_body("Free Bot"), "user-a").await;
+        let conn = state.db.connect().unwrap();
+        let cap = |bot: &str, mode: &str, item: Option<i64>, day: Option<i64>| {
+            conn.execute(
+                "INSERT OR REPLACE INTO bot_seat_caps (bot_id, owner, mode, per_item_cents, per_day_cents, seat_id, org, version, created_at, updated_at)
+                 VALUES (?1,'user-a',?2,?3,?4,'s1','org_1',1,'t','t')",
+                params![bot, mode, item, day],
+            )
+            .unwrap();
+        };
+        let new_body = || {
+            let mut body = full_agent_body("Added Bot");
+            body["config"] = json!({ "isBot": true });
+            body
+        };
+        // What gizzi's `bot_create` calls, for the bot whose session asked.
+        let by_bot = |bot: &str| {
+            let (state, by) = (state.clone(), AddedBy::Bot(bot.to_string()));
+            let body = new_body();
+            async move {
+                let (status, made) = create_agent_json(state, beta_test::test_user("user-a"), body, by, true).await;
+                assert_eq!(status, StatusCode::CREATED, "{made}");
+                made["agent"]["id"].as_str().unwrap().to_string()
+            }
+        };
+        let posted = |by_person: bool| {
+            let mut req = request("/agents", "POST", &new_body(), "user-a");
+            if by_person {
+                req.headers_mut().insert(
+                    crate::subscription_routes::HUMAN_PROOF_HEADER,
+                    crate::subscription_routes::test_desktop_proof().parse().unwrap(),
+                );
+            }
+            let router = router.clone();
+            async move {
+                let response = router.oneshot(req).await.unwrap();
+                assert_eq!(response.status(), StatusCode::CREATED);
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["agent"]["id"].as_str().unwrap().to_string()
+            }
+        };
+        let rule = |bot: &str| effective(&conn, bot).and_then(|c| c.rule);
+
+        // Nobody is capped: neither is a new bot.
+        assert_eq!(rule(&posted(false).await), None);
+
+        cap(&id, "limit", Some(5000), None);
+        let copied = effective(&conn, &by_bot(&id).await).expect("capped like its adder");
+        assert_eq!((copied.rule, copied.seat_id, copied.org.as_deref()), (Some(Rule::Limit { item: 5000, day: None }), None, Some("org_1")));
+        assert_eq!(rule(&by_bot(&free).await), None, "an uncapped bot adds an uncapped one");
+        assert_eq!(rule(&posted(true).await), None, "a person's bot is what they made it");
+
+        // Nobody says who: the tightest of them all.
+        cap(&free, "limit", Some(9000), Some(10_000));
+        assert_eq!(rule(&posted(false).await), Some(Rule::Limit { item: 5000, day: Some(10_000) }));
+
+        // An amount nobody can read copies as ask. Deleting the capped bot first changes nothing.
+        conn.execute("UPDATE bot_seat_caps SET per_item_cents = 'lots' WHERE bot_id = ?1", params![id]).unwrap();
+        assert_eq!(rule(&by_bot(&id).await), Some(Rule::Ask));
+        conn.execute("DELETE FROM bot_seat_caps WHERE bot_id <> ?1", params![id]).unwrap();
+        let undo = crate::trash::take_tree(&conn, "agents", "id = ?1", params![id]).unwrap();
+        crate::trash::put(&conn, crate::trash::Entry { kind: "bot".into(), id: id.clone(), owner: "user-a".into(), name: "B".into(), undo, ..Default::default() }).unwrap();
+        assert_eq!(rule(&posted(false).await), Some(Rule::Ask));
+
+        // Restoring it from Recently deleted leaves its own cap as it was.
+        cap(&id, "limit", Some(5000), None);
+        crate::trash::restore(&conn, "user-a", "bot", &id).unwrap();
+        let own = effective(&conn, &id).unwrap();
+        assert_eq!((own.rule, own.version), (Some(Rule::Limit { item: 5000, day: None }), 1));
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_or_tighter_save_needs_no_person() {
+        let (state, router, id) = limited_bot("limits-kept").await;
+        for (method, config) in [
+            // A rename that resends the whole config, one that sends other keys only, a tightening.
+            ("PATCH", json!({ "isBot": true, "envelope": "draft", "spendLimit": { "monthlyUsd": 20 }, "avatar": { "type": "mascot" } })),
+            ("PUT", json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20.0 } })),
+            ("PATCH", json!({ "avatar": { "type": "orb" } })),
+        ] {
+            let (status, payload) = save_config(&router, method, &id, config, false).await;
+            assert_eq!(status, StatusCode::OK, "{payload}");
+        }
+        let (name, _, config) = stored_agent(&state, &id);
+        assert_eq!((name.as_str(), &config["envelope"], config["spendLimit"]["monthlyUsd"].as_f64()), ("Renamed Bot", &json!("draft"), Some(20.0)));
+
+        let (status, payload) = save_config(&router, "PATCH", &id, json!({ "envelope": "read_only", "spendLimit": { "monthlyUsd": 5 } }), false).await;
+        assert_eq!(status, StatusCode::OK, "{payload}");
+        let (_, _, config) = stored_agent(&state, &id);
+        assert_eq!((&config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!("read_only"), &json!(5)));
+    }
+
+    #[tokio::test]
+    async fn a_studio_save_keeps_the_limits_it_would_overwrite() {
+        let temp = beta_test::temp_dir("prototype-limits");
+        let state = beta_test::test_app_state(&temp).await;
+        let router = agent_router().with_state(state.clone());
+        let (_, first) = post_json(&router, "/agents/prototype", &prototype_body(), "user-a").await;
+        let id = first["agent"]["id"].as_str().unwrap().to_string();
+        assert_eq!(stored_agent(&state, &id).2["envelope"], "act_after_approval", "no person made this draft");
+        let (status, _) = save_config(&router, "PATCH", &id, json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } }), false).await;
+        assert_eq!(status, StatusCode::OK);
+        // The save matches on the name, so put it back.
+        state.db.connect().unwrap().execute("UPDATE agents SET name = ?1 WHERE id = ?2", params![prototype_body()["name"].as_str(), id]).unwrap();
+        let (_, second) = post_json(&router, "/agents/prototype", &prototype_body(), "user-a").await;
+        assert_eq!(second["agent"]["id"], id.as_str());
+        let (_, _, config) = stored_agent(&state, &id);
+        assert_eq!((&config["prototype"], &config["envelope"], &config["spendLimit"]["monthlyUsd"]), (&json!(true), &json!("draft"), &json!(20)));
     }
 
     #[tokio::test]

@@ -1,0 +1,24 @@
+{
+  "name": "messages-cancelled",
+  "endpoint": "GET /api/v1/team/messages?state=cancelled",
+  "caller": "user",
+  "response": {
+    "status": 200,
+    "schema": "TeamMessagesResponse",
+    "body": {
+      "messages": [
+        {
+          "messageId": "msg_cancelled",
+          "to": "sam/api-codex",
+          "state": "cancelled",
+          "stage": "cloud",
+          "tier": "pull",
+          "note": "You cancelled it.",
+          "createdAt": "2026-12-25T12:00:00Z",
+          "expiresAt": "2027-01-01T12:00:00Z",
+          "updatedAt": "2026-12-25T12:01:05Z"
+        }
+      ]
+    }
+  }
+}

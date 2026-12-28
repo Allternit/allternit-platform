@@ -1,0 +1,14 @@
+{
+  "name": "heartbeat-old-runtime",
+  "endpoint": "POST /api/v1/runtime-presence/heartbeat",
+  "caller": "runtime",
+  "note": "No features: kept messages go one at a time, rooms show the update note.",
+  "request": {
+    "schema": "HeartbeatAdditions",
+    "body": {
+      "sessions": [],
+      "nextDue": [],
+      "failovers": []
+    }
+  }
+}

@@ -24,7 +24,7 @@ struct GroupRowLabel: View {
                 Text(group.log.last.map { $0.from == "bot" ? "\($0.displayName ?? "Bot"): \($0.text)" : $0.text }
                      ?? "No messages yet.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(1)
             }
         }
@@ -56,6 +56,8 @@ struct GroupAvatarStack: View {
 
 struct GroupsListView: View {
     @ObservedObject private var store = BotModeStore.shared
+    @ObservedObject private var rooms = RoomsStore.shared
+    @ObservedObject private var rounds = GroupChatRounds.shared
     @EnvironmentObject private var navigator: BotNavigator
     @State private var isCreating = false
     @AppStorage("allternit-overview-layout:phone:groups") private var layoutRaw = OverviewLayout.list.rawValue
@@ -76,6 +78,23 @@ struct GroupsListView: View {
         return list
     }
 
+    private var shownRooms: [RoomSummary] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return needle.isEmpty ? rooms.rooms : rooms.rooms.filter { $0.name.lowercased().contains(needle) }
+    }
+
+    /// A room you're invited to is joined on the way in.
+    private func open(_ room: RoomSummary) {
+        guard room.status == "invited" else { navigator.open(.room(room.roomId)); return }
+        Task {
+            do {
+                try await RoomsClient.accept(room.roomId)
+                await rooms.refresh()
+                navigator.open(.room(room.roomId))
+            } catch { NativeDeleteCenter.shared.message = "Couldn't join. \(error.localizedDescription)" }
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             listPage
@@ -94,25 +113,45 @@ struct GroupsListView: View {
         .background(Color("BgPrimary").ignoresSafeArea())
         .tracksScrollForHide($barHidden)
         .sheet(isPresented: $isCreating) {
-            NewGroupChatSheet { group in
-                navigator.open(.group(group.id))
-            }
+            NewGroupChatSheet(onCreated: { navigator.open(.group($0.id)) },
+                              onCreatedRoom: { navigator.open(.room($0)) })
         }
     }
 
     private var listPage: some View {
         DockingTitleList(title: "Group chats") {
-            if !store.groups.isEmpty {
-                SectionLabel("\(store.groups.count) OPEN")
+            let live = searching ? [] : store.groups.filter { rounds.isRunning($0.id) }
+            if !live.isEmpty {
+                SectionLabel("IN SESSION")
+                    .plainGroupRow(top: 4, bottom: 4)
+                ForEach(live) { group in
+                    Button { navigator.open(.group(group.id)) } label: { GroupInSessionRow(group: group) }
+                        .buttonStyle(GroupRowPressStyle())
+                        .plainGroupRow(top: 0, bottom: 8)
+                }
+            }
+            if let error = groupsFailed {
+                FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load group chats",
+                                  message: error, actionTitle: "Retry", action: { Task { await store.refreshGroups() } })
+                    .plainGroupRow(top: 0, bottom: 0, side: 0)
+            }
+            if !store.groups.isEmpty || !rooms.rooms.isEmpty {
+                SectionLabel("\(store.groups.count + rooms.rooms.count) OPEN")
                     .plainGroupRow(top: 4, bottom: 4)
             }
-            if layout != .list && !store.groups.isEmpty {
+            if layout != .list && (!store.groups.isEmpty || !rooms.rooms.isEmpty) {
                 OverviewCards(items: cards, layout: layout) { item in
                     if let group = store.groups.first(where: { $0.id == item.id }) {
                         GroupAvatarStack(members: group.members, size: layout.faceSize)
+                    } else if rooms.rooms.contains(where: { $0.roomId == item.id }) {
+                        RoomTile(size: layout.faceSize)
                     }
                 } onOpen: { item in
-                    navigator.open(.group(item.id))
+                    if let room = rooms.rooms.first(where: { $0.roomId == item.id }) {
+                        open(room)
+                    } else {
+                        navigator.open(.group(item.id))
+                    }
                 }
                 .padding(.vertical, 8)
                 .plainGroupRow(top: 0, bottom: 0, side: 0)
@@ -120,7 +159,7 @@ struct GroupsListView: View {
                 groupRows
             }
         }
-        .refreshable { await store.refreshGroups() }
+        .refreshable { await store.refreshGroups(); await rooms.refresh() }
         .background(Color("BgPrimary"))
         .phoneTopSearch(active: $searching, query: $query, placeholder: "Search group chats")
         .phoneToolbarDock(icons: 3)
@@ -149,6 +188,7 @@ struct GroupsListView: View {
             }
         }
         .task { await store.refreshGroups() }
+        .task { await rooms.refresh() }
     }
 
     private var cards: [OverviewCardItem] {
@@ -160,30 +200,43 @@ struct GroupsListView: View {
                 preview: group.log.last.map { $0.from == "bot" ? "\($0.displayName ?? "Bot"): \($0.text)" : $0.text } ?? "No messages yet.",
                 footer: "\(group.log.count) messages"
             )
+        } + shownRooms.map { room in
+            OverviewCardItem(id: room.roomId, title: room.name, group: "Agents",
+                             preview: RoomRowLabel.line(room, detail: rooms.details[room.roomId]),
+                             footer: "\(room.memberCount) members")
         }
     }
 
+    /// Group chats failed to load and there are none to show. Rooms below don't hide that.
+    private var groupsFailed: String? { store.groups.isEmpty ? store.groupsError : nil }
+
     @ViewBuilder
     private var groupRows: some View {
-        if let error = store.groupsError, store.groups.isEmpty {
-            FriendlyStateView(style: .error, icon: "exclamationmark.triangle", title: "Couldn't load group chats",
-                              message: error, actionTitle: "Retry", action: { Task { await store.refreshGroups() } })
-                .plainGroupRow(top: 0, bottom: 0, side: 0)
-        } else if store.groups.isEmpty {
-            VStack(spacing: 12) {
-                EmptyBox(icon: "person.3", title: "Group chats", line: "No group chats yet.", art: .envelope)
+        if store.groups.isEmpty && rooms.rooms.isEmpty {
+            if groupsFailed == nil {
+                VStack(spacing: 12) {
+                    EmptyBox(icon: "person.3", title: "Group chats", line: "No group chats yet.", art: .envelope)
+                }
+                .plainGroupRow(top: 8, bottom: 8)
             }
-            .plainGroupRow(top: 8, bottom: 8)
         } else {
-            let groups = shownGroups
-            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                Button { navigator.open(.group(group.id)) } label: {
+            let entries = GroupListEntry.merged(groups: shownGroups, rooms: shownRooms, byName: sortByName)
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                Button {
+                    switch entry {
+                    case .group(let group): navigator.open(.group(group.id))
+                    case .room(let room): open(room)
+                    }
+                } label: {
                     HStack(spacing: 8) {
-                        GroupRowLabel(group: group)
+                        switch entry {
+                        case .group(let group): GroupRowLabel(group: group)
+                        case .room(let room): RoomRowLabel(room: room)
+                        }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 14)
@@ -191,14 +244,14 @@ struct GroupsListView: View {
                     .contentShape(Rectangle())
                     .background(
                         UnevenRoundedRectangle(topLeadingRadius: index == 0 ? 20 : 0,
-                                               bottomLeadingRadius: index == groups.count - 1 ? 20 : 0,
-                                               bottomTrailingRadius: index == groups.count - 1 ? 20 : 0,
+                                               bottomLeadingRadius: index == entries.count - 1 ? 20 : 0,
+                                               bottomTrailingRadius: index == entries.count - 1 ? 20 : 0,
                                                topTrailingRadius: index == 0 ? 20 : 0,
                                                style: .continuous)
                             .fill(PolishTokens.neutralFill)
                     )
                     .overlay(alignment: .bottom) {
-                        if index < groups.count - 1 {
+                        if index < entries.count - 1 {
                             Rectangle().fill(PolishTokens.glassBorder).frame(height: 0.5).padding(.leading, 58)
                         }
                     }
@@ -206,15 +259,48 @@ struct GroupsListView: View {
                 .buttonStyle(GroupRowPressStyle())
                 .plainGroupRow(top: 0, bottom: 0)
                 .swipeActions {
-                    Button(holdTitle: "Delete", role: .destructive) {
-                        Task {
-                            do { try await store.deleteGroup(group.id) }
-                            catch { NativeDeleteCenter.shared.message = "Couldn't delete group. \(FriendlyErrorMessage.from(error)) Try again." }
+                    switch entry {
+                    case .group(let group):
+                        Button(holdTitle: "Delete", role: .destructive) {
+                            Task {
+                                do { try await store.deleteGroup(group.id) }
+                                catch { NativeDeleteCenter.shared.message = "Couldn't delete group. \(FriendlyErrorMessage.from(error)) Try again." }
+                            }
+                        }
+                    case .room(let room):
+                        let mine = room.ownerId == rooms.me
+                        Button(holdTitle: mine ? "Delete" : "Leave", role: .destructive) {
+                            Task {
+                                do {
+                                    if mine { try await rooms.delete(room.roomId) } else { try await rooms.leave(room.roomId) }
+                                } catch { NativeDeleteCenter.shared.message = "Couldn't \(mine ? "delete" : "leave") the chat. \(error.localizedDescription)" }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// A room whose bots are at work on what was said last.
+private struct GroupInSessionRow: View {
+    let group: BotGroupChat
+
+    var body: some View {
+        HStack(spacing: 8) {
+            GroupRowLabel(group: group)
+            Spacer(minLength: 0)
+            Circle().fill(Theme.statusSuccess).frame(width: 7, height: 7).accessibilityHidden(true)
+            Text("In session")
+                .font(.caption.weight(.medium))
+                .foregroundColor(Color("TextSecondary"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(PolishTokens.neutralFill))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -243,6 +329,8 @@ private extension View {
 /// folder, Cancel / Create group.
 struct NewGroupChatSheet: View {
     var onCreated: (BotGroupChat) -> Void
+    /// Set where the sheet may also create a chat with coding agents.
+    var onCreatedRoom: ((String) -> Void)? = nil
 
     /// GroupChatChannelDialog BULLETIN_SUGGESTIONS.
     static let topicSuggestions = ["Daily standup", "Research and findings", "Content and social",
@@ -252,6 +340,10 @@ struct NewGroupChatSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var query = ""
+    // The system drag carries a random ticket, never an account or bot ID.
+    @State private var pairTicket: (token: String, source: String)?
+    @State private var pairTarget: String?
+    @State private var pairLimit = false
     @State private var selected: Set<String> = []
     @State private var responderId = ""
     @State private var topic = ""
@@ -259,6 +351,8 @@ struct NewGroupChatSheet: View {
     @State private var isSaving = false
     @State private var error: String? = nil
     @State private var vendors: [String: String] = [:]
+    @ObservedObject private var rooms = RoomsStore.shared
+    @State private var agents: Set<RoomAgentPick> = []
 
     private var visibleBots: [AgentRecord] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -278,16 +372,21 @@ struct NewGroupChatSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         BlockText("NEW GROUP", height: 24, isHeader: true)
                         Text("A channel where bots collaborate in bounded rounds.")
-                            .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                     }
                     field("Channel name") {
                         TextField("e.g. Engineering standup", text: $name)
                             .textFieldStyle(GroupFieldStyle())
                     }
                     membersSection
+                    if onCreatedRoom != nil && rooms.available {
+                        RoomAgentsSection(picked: $agents)
+                    }
+                    // Today's group settings; a chat with coding agents has none of them.
+                    if agents.isEmpty {
                     HStack {
                         Text("Default responder").font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Spacer()
                         Menu {
                             Picker("Default responder", selection: $responderId) {
@@ -298,7 +397,7 @@ struct NewGroupChatSheet: View {
                             HStack(spacing: 8) {
                                 Text(responderLabel).lineLimit(1)
                                 Image(systemName: "chevron.down").font(.system(size: 11))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                             }
                             .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
                             .padding(.horizontal, 12).frame(height: 36)
@@ -315,6 +414,10 @@ struct NewGroupChatSheet: View {
                             .textFieldStyle(GroupFieldStyle())
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
+                    } else {
+                        Text(RoomDefaults.wakeRule)
+                            .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    }
                     if let error {
                         Text(error).font(.system(size: 12)).foregroundColor(Theme.statusError)
                             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -329,7 +432,7 @@ struct NewGroupChatSheet: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                    .font(.system(size: 15)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 15)).foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 16).frame(height: 40)
                 Button { create() } label: {
                     Text(isSaving ? "Creating\u{2026}" : "Create group")
@@ -345,29 +448,33 @@ struct NewGroupChatSheet: View {
         .background(Color("BgPrimary").ignoresSafeArea())
         .presentationDetents([.large])
         .task { vendors = await GroupVendorLabels.load(store.bots.map(\.id)) }
+        .task { if onCreatedRoom != nil { await rooms.refresh() } }
     }
 
     private var membersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Members").font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+                Text("Members").font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookSecondary)
                 Spacer()
-                Text(selected.isEmpty ? "Pick at least two" : "\(selected.count) selected")
-                    .font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                Text(!selected.isEmpty ? "\(selected.count) selected" : agents.isEmpty ? "Pick at least two" : "Optional")
+                    .font(.system(size: 12)).foregroundColor(Color.lookTertiary)
             }
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(Color.lookTertiary)
                 TextField("Search bots", text: $query).font(.system(size: 15))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             .padding(.horizontal, 12).frame(height: 40)
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color("BorderSubtle"), lineWidth: 1))
+            Text(pairLimit ? "Choose up to six bots. Remove a member to add this pair." :
+                    "Tap members or hold one avatar and drag it onto another.")
+                .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(visibleBots) { bot in memberRow(bot) }
                     if visibleBots.isEmpty {
                         Text(query.isEmpty ? "No bots available. Create a bot first." : "No bots match your search.")
-                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
@@ -381,6 +488,7 @@ struct NewGroupChatSheet: View {
     private func memberRow(_ bot: AgentRecord) -> some View {
         let on = selected.contains(bot.id)
         return Button {
+            pairLimit = false
             Haptics.light()
             if on {
                 selected.remove(bot.id)
@@ -389,15 +497,20 @@ struct NewGroupChatSheet: View {
         } label: {
             HStack(spacing: 12) {
                 BotAvatarView(bot: bot, size: 32)
+                    .onDrag {
+                        let token = UUID().uuidString
+                        pairTicket = (token, bot.id)
+                        return NSItemProvider(object: token as NSString)
+                    }
                 VStack(alignment: .leading, spacing: 0) {
                     BotNameText(bot.botDisplayName, size: 14).font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text("@\(BotModeStore.slugify(bot.botDisplayName))").font(.system(size: 12))
-                        .foregroundColor(Color("TextTertiary")).lineLimit(1)
+                        .foregroundColor(Color.lookTertiary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if let vendor = vendors[bot.id] {
-                    Text("via \(vendor)").font(.system(size: 10)).foregroundColor(Color("TextSecondary"))
+                    Text("via \(vendor)").font(.system(size: 10)).foregroundColor(Color.lookSecondary)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Capsule().fill(Color("FillNeutral")))
                 }
@@ -415,19 +528,67 @@ struct NewGroupChatSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(isSaving)
         .accessibilityAddTraits(on ? .isSelected : [])
+        .background(RoundedRectangle(cornerRadius: 12)
+            .fill(pairTarget == bot.id ? Color("FillNeutral") : Color.clear))
+        .dropDestination(for: String.self) { items, _ in
+            defer { pairTicket = nil; pairTarget = nil }
+            guard !isSaving, let ticket = pairTicket, items == [ticket.token],
+                  ticket.source != bot.id,
+                  visibleBots.contains(where: { $0.id == ticket.source }),
+                  visibleBots.contains(where: { $0.id == bot.id }) else { return false }
+            let next = selected.union([ticket.source, bot.id])
+            pairLimit = next.count > 6
+            guard !pairLimit else { return false }
+            selected = next
+            Haptics.selection()
+            return true
+        } isTargeted: { targeted in
+            if targeted, let ticket = pairTicket, ticket.source != bot.id {
+                pairTarget = bot.id
+            } else if pairTarget == bot.id {
+                pairTarget = nil
+            }
+        }
     }
 
     private func field<C: View>(_ label: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(Color("TextSecondary"))
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundColor(Color.lookSecondary)
             content()
+        }
+    }
+
+    /// Coding agents picked: the chat is a room. Bots join it by their session.
+    private func createRoom(_ name: String) {
+        var picks = Array(agents)
+        for bot in store.bots where selected.contains(bot.id) {
+            guard let pick = rooms.pick(botId: bot.id) else {
+                error = "\(bot.botDisplayName) isn't running on your computer, so it can't join a chat with coding agents."
+                return
+            }
+            picks.append(pick)
+        }
+        error = nil
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                let made = try await rooms.create(name: name, picks: picks)
+                if let problem = made.problem { NativeDeleteCenter.shared.message = problem }
+                dismiss()
+                onCreatedRoom?(made.id)
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
     private func create() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty { error = "Channel name is required."; return }
+        if !agents.isEmpty { createRoom(trimmed); return }
         if selected.count < 2 { error = "Pick at least two members."; return }
         error = nil
         isSaving = true
@@ -466,7 +627,7 @@ private struct TopicChips: View {
                 let on = selected == t
                 Button { Haptics.light(); onTap(t) } label: {
                     Text(t).font(.system(size: 12))
-                        .foregroundColor(on ? Color("BgPrimary") : Color("TextSecondary"))
+                        .foregroundColor(on ? Color("BgPrimary") : Color.lookSecondary)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(on ? Color("TextPrimary") : Color.clear))
                         .overlay(Capsule().stroke(on ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: 1))
@@ -517,19 +678,23 @@ struct GroupChatView: View {
     @ObservedObject private var store = BotModeStore.shared
     @StateObject private var attachments = AttachmentStore()
     @State private var draft = ""
-    @State private var runner = GroupTurnRunner()
-    @State private var speakingBotId: String? = nil
-    @State private var isRunning = false
-    @State private var runError: String? = nil
+    @ObservedObject private var rounds = GroupChatRounds.shared
+    private var speakingBotId: String? { rounds.speaker(groupId) }
+    private var isRunning: Bool { rounds.isRunning(groupId) }
     @State private var tail = TailFollow()
     @ReducedMotion private var reducedMotion
     @State private var isAddingMembers = false
     /// The members have flown off the stage into the header pill.
     @State private var docked = false
-    @State private var isBackgroundPresented = false
+    @State private var isCustomizePresented = false
     @ObservedObject private var backdrops = StageBackdropStore.shared
     @ObservedObject private var botColors = BotColorStore.shared
     @ReducedMotion private var reduceMotion
+    @Environment(\.activeLook) private var activeLook
+
+    private func lookPage(_ group: BotGroupChat) -> LookScreen {
+        LookScreen(surface: .group, scope: .group(groupId), colors: memberColors(group).compactMap { $0 })
+    }
 
     /// The room's background: its own look, else Settings (Plain when off).
     private var backdropVariant: String { backdrops.variant(for: .group, scope: .group(groupId)) }
@@ -555,19 +720,25 @@ struct GroupChatView: View {
                 composer(group)
             }
             .background {
-                StageBackdropView(variant: backdropVariant, colors: memberColors(group)).ignoresSafeArea()
+                if activeLook != nil {
+                    LookPageBackground(today: .clear)
+                } else {
+                    StageBackdropView(variant: backdropVariant, colors: memberColors(group)).ignoresSafeArea()
+                }
             }
             .backdropTouches(backdropVariant != "plain")
-            .environment(\.backdropUnderneath, backdropVariant != "plain")
-            .publishesRailBackdrop(backdropVariant == "plain" ? nil : RailBackdropStore.Look(
+            .environment(\.backdropUnderneath, activeLook != nil || backdropVariant != "plain")
+            .lookOnGlass()
+            .lookScreen(lookPage(group))
+            .publishesRailBackdrop(activeLook != nil || backdropVariant == "plain" ? nil : RailBackdropStore.Look(
                 colors: memberColors(group).compactMap { $0 }, variant: backdropVariant, mode: .bots))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { header(group) }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 4) {
-                        Button { isBackgroundPresented = true } label: { Image(systemName: "paintbrush") }
-                            .accessibilityLabel("Background")
+                        Button { isCustomizePresented = true } label: { Image(systemName: "paintbrush") }
+                            .accessibilityLabel("Customize")
                         Button { isAddingMembers = true } label: { Image(systemName: "person.badge.plus") }
                             .disabled(isRunning)
                             .accessibilityLabel("Add members")
@@ -577,9 +748,8 @@ struct GroupChatView: View {
             .sheet(isPresented: $isAddingMembers) {
                 AddGroupMembersSheet(group: group)
             }
-            .sheet(isPresented: $isBackgroundPresented) {
-                StageBackdropScopeSheet(scope: .group(groupId), title: "# \(group.name) background",
-                                        colors: memberColors(group))
+            .sheet(isPresented: $isCustomizePresented) {
+                CustomizePanel(target: .group(lookPage(group), title: group.name), tab: .this)
             }
             .onChange(of: groupId) { _, _ in docked = false }
             .onAppear { GroupReadMarks.markRead(groupId) }
@@ -627,7 +797,7 @@ struct GroupChatView: View {
                     }
                     Text("\(count) \(count == 1 ? "bot" : "bots") · you")
                         .font(.system(size: 11.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
@@ -646,7 +816,7 @@ struct GroupChatView: View {
                     if group.log.isEmpty && docked {
                         Text("Say hi. Everyone answers, or @mention one of them.")
                             .font(.footnote)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 24)
                     }
@@ -658,10 +828,10 @@ struct GroupChatView: View {
                             BotAvatarView(bot: bot, size: 22, live: true)
                             BotNameText("\(bot.botDisplayName) is typing…", size: 13)
                                 .font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
-                    if let runError {
+                    if let runError = rounds.problem(groupId) {
                         Text(runError).font(.caption).foregroundColor(Theme.statusError)
                     }
                     // The end of the log is in view: follow again.
@@ -711,7 +881,7 @@ struct GroupChatView: View {
             playGamesAnytime: true,
             deck: .compact,
             onSend: { staged in send(group, text: draft, staged: staged) },
-            onStop: { runner.cancel() },
+            onStop: { rounds.stop(groupId) },
             onVoiceMode: {},
             placeholderOverride: "Message #\(group.name) · @ a bot to start a thread",
             showsPermission: false,
@@ -730,46 +900,142 @@ struct GroupChatView: View {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isRunning else { Task { attachments.restore(staged) }; return }
         draft = ""
-        runError = nil
         tail.sent()
-        isRunning = true
         // Sending flies the members up into the pill.
         dock()
-        var room = group
-        room.log.append(GroupChatMessage(id: UUID().uuidString, from: "user", botId: nil, displayName: "You",
-                                         text: text, timestamp: ISO8601DateFormatter().string(from: Date()), threadId: nil))
-        room.updatedAt = ISO8601DateFormatter().string(from: Date())
-        let start = room
         Task {
-            let refs: [AttachmentRef]
             do {
-                refs = try await BotAttachmentUpload.refs(for: staged, store: attachments)
+                try await rounds.say(text, in: group.id) { try await BotAttachmentUpload.refs(for: staged, store: attachments) }
+                attachments.release(staged.map(\.id))
             } catch {
                 attachments.restore(staged)
-                draft = text
-                runError = (error as? BotAttachmentUpload.Failure)?.errorDescription ?? "Couldn't upload the files."
-                isRunning = false
-                return
+                if draft.isEmpty { draft = text }
             }
-            attachments.release(staged.map(\.id))
-            await store.saveGroup(start)
-            let finished = await runner.run(
-                room: start,
-                userText: text,
-                attachments: refs,
-                bots: store.bots,
-                onSpeaker: { speakingBotId = $0 },
-                onReply: { updated in
-                    Task { await store.saveGroup(updated) }
-                }
-            )
-            speakingBotId = nil
-            isRunning = false
-            if !finished.problems.isEmpty {
-                runError = finished.problems.joined(separator: "\n")
-            } else if finished.replies == 0 && !finished.cancelled {
-                runError = "Nobody answered. Check that the members' brains are set up."
+        }
+    }
+}
+
+/// Why words did not go into a room. Nothing was posted. The names are the
+/// ones the 3D office knows (`said`, COMPANY-FEED.md).
+struct GroupNotSaid: LocalizedError {
+    enum Reason: String { case room, rights, long, empty, busy, offline }
+    let reason: Reason
+    let errorDescription: String?
+}
+
+/// Words for a room, sent as the person who is signed in, and the bots'
+/// answers to them. The room's own message box and the 3D office both send
+/// through here, so a room has one round at a time and it goes on when its
+/// page closes.
+@MainActor
+final class GroupChatRounds: ObservableObject {
+    static let shared = GroupChatRounds()
+
+    private struct Round {
+        let runner = GroupTurnRunner()
+        var room: BotGroupChat
+        var speaker: String?
+    }
+    /// How long the words may take to reach the account, and the look whether they did.
+    private static let sending: Duration = .seconds(15), looking: Duration = .seconds(5)
+
+    /// By person and room: two people can each have a room with the same id.
+    @Published private var rounds: [String: Round] = [:]
+    @Published private var problems: [String: String] = [:]
+    private let client = BotModeClient.shared
+
+    private func key(_ room: String) -> String { "\(AuthManager.shared.currentUserId ?? ""):\(room)" }
+
+    func isRunning(_ room: String) -> Bool { rounds[key(room)] != nil }
+    func speaker(_ room: String) -> String? { rounds[key(room)]?.speaker }
+    func problem(_ room: String) -> String? { problems[key(room)] }
+    /// The room with what was said in the round that is on, which the account may not have yet.
+    func room(_ id: String) -> BotGroupChat? { rounds[key(id)]?.room }
+    func stop(_ room: String) { rounds[key(room)]?.runner.cancel() }
+
+    /// Comes back when the words are in the room; the answers come after.
+    /// Throws when they are not there and won't be. `files` uploads what goes with them.
+    func say(_ raw: String, in id: String, files: (() async throws -> [AttachmentRef])? = nil) async throws {
+        let store = BotModeStore.shared, text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw GroupNotSaid(reason: .empty, errorDescription: "Write something first.") }
+        guard let room = store.group(id) else { throw GroupNotSaid(reason: .room, errorDescription: "That room is not here any more.") }
+        let key = self.key(id)
+        guard rounds[key] == nil else { throw GroupNotSaid(reason: .busy, errorDescription: "The bots are still answering. Send it when they are done.") }
+        problems[key] = nil
+        rounds[key] = Round(room: room)
+        do {
+            guard room.members.contains(where: { store.bot($0.botId) != nil }) else {
+                throw GroupNotSaid(reason: .rights, errorDescription: "The bots in this room are not here any more.")
             }
+            let refs = try await files?() ?? []
+            // It may have changed while the files went up.
+            guard let before = store.group(id) else { throw GroupNotSaid(reason: .room, errorDescription: "That room is not here any more.") }
+            let now = ISO8601DateFormatter().string(from: Date())
+            let line = GroupChatMessage(id: UUID().uuidString, from: "user", botId: nil, displayName: "You", text: text, timestamp: now, threadId: nil)
+            var next = before
+            next.log.append(line)
+            next.updatedAt = now
+            rounds[key]?.room = next
+            store.show(next)
+            do { try await post(next, line.id) } catch {
+                store.show(before)
+                throw error
+            }
+            let start = next
+            Task { await answer(key, start, text, refs) }
+        } catch {
+            rounds[key] = nil
+            problems[key] = (error as? LocalizedError)?.errorDescription ?? "Couldn't upload the files."
+            throw error
+        }
+    }
+
+    /// Saves the room in the account.
+    private func post(_ room: BotGroupChat, _ line: String) async throws {
+        let client = client
+        do { try await Self.within(Self.sending) { try await client.saveGroup(room) } } catch {
+            // The answer can get lost on the way back, so the account says whether the words are there.
+            let saved = try? await Self.within(Self.looking) { try await client.listGroups() }
+            guard saved?.first(where: { $0.id == room.id })?.log.contains(where: { $0.id == line }) == true else {
+                throw GroupNotSaid(reason: .offline, errorDescription: "That did not send. Check your connection and try again.")
+            }
+        }
+    }
+
+    private static func within<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(for: limit)
+                throw CancellationError()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
+    }
+
+    private func answer(_ key: String, _ start: BotGroupChat, _ text: String, _ refs: [AttachmentRef]) async {
+        guard let runner = rounds[key]?.runner else { return }
+        let store = BotModeStore.shared, account = AuthManager.shared.currentUserId
+        let finished = await runner.run(
+            room: start,
+            userText: text,
+            attachments: refs,
+            bots: store.bots,
+            onSpeaker: { rounds[key]?.speaker = $0 },
+            onReply: { updated in
+                // Someone else signed in meanwhile: this room is not theirs.
+                guard AuthManager.shared.currentUserId == account else { return runner.cancel() }
+                rounds[key]?.room = updated
+                Task { await store.saveGroup(updated) }
+            }
+        )
+        rounds[key] = nil
+        if !finished.problems.isEmpty {
+            problems[key] = finished.problems.joined(separator: "\n")
+        } else if finished.replies == 0 && !finished.cancelled {
+            problems[key] = "Nobody answered. Check that the members' brains are set up."
         }
     }
 }
@@ -798,7 +1064,7 @@ struct GroupMessageRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(message.displayName ?? "Bot")
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text(LocalizedStringKey(message.text))
                         .foregroundColor(Color("TextPrimary"))
                         .textSelection(.enabled)
@@ -876,7 +1142,7 @@ struct GroupStageView: View {
                     Capsule().fill(color(index, member.botId).opacity(0.35)).frame(width: size * 0.5, height: 3)
                     Text(member.displayName)
                         .font(.system(size: 11, weight: speaking ? .semibold : .regular))
-                        .foregroundColor(speaking ? Color("TextPrimary") : Color("TextSecondary"))
+                        .foregroundColor(speaking ? Color("TextPrimary") : Color.lookSecondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
@@ -901,7 +1167,7 @@ struct GroupStageView: View {
             } else {
                 Text("Everyone answers, or @mention one of them.")
                     .font(.system(size: 13.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             HStack(spacing: 6) {
                 ForEach(group.log.isEmpty ? ["Introduce yourselves", "What can this room do?"] : ["Catch me up", "What's next?"], id: \.self) { text in
@@ -934,13 +1200,14 @@ final class GroupTurnRunner {
 
     func run(room start: BotGroupChat, userText: String, attachments: [AttachmentRef] = [], bots: [AgentRecord],
              onSpeaker: (String?) -> Void, onReply: (BotGroupChat) -> Void) async -> Outcome {
-        cancelled = false
         var room = start
         var replies = 0
         var responders = Self.responders(for: userText, members: room.members, sinceUser: [])
         var allReplies: [GroupChatMessage] = []
         var problems: [String] = []
-        defer { Self.rememberRound(room: room, userText: userText, replies: allReplies) }
+        let owner = AuthManager.shared.currentUserId
+        // Someone else signed in meanwhile: these words are not for their bots.
+        defer { if AuthManager.shared.currentUserId == owner { Self.rememberRound(room: room, userText: userText, replies: allReplies) } }
         // A vendor-bound bot never answers with a native brain.
         let vendorBound = await VendorGroupTurn.vendorBoundMembers(room.members)
         for _ in 0..<Self.maxRounds {
@@ -1144,11 +1411,11 @@ struct AddGroupMembersSheet: View {
                 if candidates.isEmpty {
                     Text("Every bot is already in this room.")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else if room == 0 {
                     Text("This room is full (6 members).")
                         .font(.footnote)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } else {
                     Section {
                         ForEach(candidates) { bot in
@@ -1163,7 +1430,7 @@ struct AddGroupMembersSheet: View {
                                         if let vendor = vendors[bot.id] {
                                             Text("Runs on \(vendor)")
                                                 .font(.caption)
-                                                .foregroundColor(Color("TextSecondary"))
+                                                .foregroundColor(Color.lookSecondary)
                                         }
                                     }
                                     Spacer()

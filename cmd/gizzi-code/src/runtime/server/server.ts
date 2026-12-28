@@ -1,3 +1,4 @@
+import { accountsOverview } from "@/runtime/session/accounts"
 import { existsSync } from "node:fs"
 import { BusEvent } from "@/shared/bus/bus-event"
 import { Bus } from "@/shared/bus"
@@ -521,6 +522,10 @@ export namespace Server {
             .route("/", CodeMapRoutes())
             .route("/", FileEditorsRoutes())
             .route("/", ProjectPanelsRoutes())
+            // Every plan sign-in here. allternit-api also reads it as proof that this
+            // gizzi understands accounts.json; `?probe=1` answers that at once, with no groups.
+            .get("/accounts", async (c) =>
+              c.json(c.req.query("probe") ? { v: 1, groups: [] } : await accountsOverview()))
             .route("/session", SessionRoutes())
             .route("/eval", EvalRoutes())
             .route("/native-session", NativeSessionRoutes())

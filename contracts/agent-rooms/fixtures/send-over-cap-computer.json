@@ -1,0 +1,24 @@
+{
+  "name": "send-over-cap-computer",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Tests are green on my branch.",
+      "idempotencyKey": "9f1c2a7e-send-1"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": null,
+      "state": "failed",
+      "tier": "pull",
+      "note": "That computer has 500 messages (or 10 MB) waiting.",
+      "code": "over_cap_computer"
+    }
+  }
+}

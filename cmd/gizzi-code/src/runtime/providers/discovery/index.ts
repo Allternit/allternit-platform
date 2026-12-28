@@ -54,6 +54,8 @@ export interface DiscoveredModel {
   id: string
   name: string
   context?: number
+  /** `context` is a stand-in for the runtime's own budgeting: the source reported none. Never show it to a person. */
+  contextAssumed?: true
   output?: number
   /** The provider's default model (catalog `default: true`; at most one per provider). */
   default?: boolean

@@ -36,7 +36,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -341,8 +340,8 @@ object AciApi {
         return error == null || error == "asleep"
     }
 
-    private suspend fun rawCall(request: okhttp3.Request): Pair<Int, String>? = suspendCancellableCoroutine { cont ->
-        val call = okHttp.newCall(request)
+    private suspend fun rawCall(request: okhttp3.Request, client: okhttp3.OkHttpClient = okHttp): Pair<Int, String>? = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resume(null) }
@@ -388,6 +387,27 @@ object AciApi {
             status == 409 || error == "cloud_computer" -> ConsoleWrite.Failed("This is an Allternit cloud computer. It can't be unpaired. Remove it from your cloud settings.")
             else -> ConsoleWrite.Failed("Couldn't remove this computer. Nothing was changed.")
         }
+    }
+
+    /** `GET api/v1/computers/:id/rebuild`: read only, never wakes the computer. An older server has no GET here (405). */
+    internal suspend fun eraseCheck(id: String): EraseCall<EraseCheck> {
+        val client = okHttp.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+        val (status, body) = rawCall(ApiCall.request("GET", consoleUrl(id, "rebuild", emptyMap()), null), client) ?: return EraseCall.Failed(null, null, null)
+        if (status !in 200..299) return ApiCall.httpError(status, body).let { EraseCall.Failed(it.status, it.code, it.message) }
+        val json = runCatching { ApiJson.default.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            ?: return EraseCall.Failed(status, null, "Couldn’t read this. Check again.")
+        return EraseCall.Ok(EraseCheck.parse(json))
+    }
+
+    /**
+     * `POST api/v1/computers/:id/rebuild {confirm, name}`: erases the computer. No way back. Only [CloudErase] calls this,
+     * after the person typed the name and held the button. Sent once: OkHttp's own resend is off. It can take a minute.
+     */
+    internal suspend fun eraseComputer(id: String, name: String): EraseCall<Unit> {
+        val client = okHttp.newBuilder().retryOnConnectionFailure(false).callTimeout(5, TimeUnit.MINUTES).build()
+        val request = ApiCall.request("POST", consoleUrl(id, "rebuild", emptyMap()), JsonObject(mapOf("confirm" to JsonPrimitive(true), "name" to JsonPrimitive(name))).toString())
+        val (status, body) = rawCall(request, client) ?: return EraseCall.Failed(null, null, null)
+        return if (status in 200..299) EraseCall.Ok(Unit) else ApiCall.httpError(status, body).let { EraseCall.Failed(it.status, it.code, it.message) }
     }
 
     private fun writeBody(method: String, body: JsonObject?): String? = body?.toString() ?: if (method == "DELETE" || method == "GET") null else "{}"
@@ -526,7 +546,7 @@ enum class AciRunStatus {
  * The ACI run protocol on the user's own allternit-api, through the relay (iOS ACIAgentClient):
  * `POST /api/aci/run`, `GET /api/aci/stream/:id` (SSE), `POST /api/aci/stop/:id`, `POST /api/aci/approve/:id`.
  */
-class AciAgentClient(private val backend: ChatBackend) {
+class AciAgentClient(internal val backend: ChatBackend) {
     data class Run(val sessionId: String, val adapterId: String?)
 
     /** 404 `computer_unavailable` from the runs route: the target Mac is offline. */
@@ -606,7 +626,7 @@ class AciAgentClient(private val backend: ChatBackend) {
      */
     suspend fun approveHandoffResult(approvalId: String, scope: String? = null, target: String? = null): AciApproveResult {
         val body = if (scope != null) buildJsonObject { put("scope", scope) }.toString() else null
-        return when (val r = backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target)) {
+        return when (val r = backend.runtimeJson("POST", "/api/aci/handoff/" + Uri.encode(approvalId) + "/approve", body, target, headers = com.allternit.feature.chat.personProof())) {
             is RuntimeCall.Ok -> {
                 val o = r.body as? JsonObject
                 AciApproveResult(true, o?.str("scope"), o?.str("note")?.takeIf { it.isNotEmpty() })
@@ -766,8 +786,13 @@ sealed interface AciComputerEvent {
         val isCredential: Boolean get() = kind == "credential" && credentialName != null
     }
 
-    data class HumanRequested(override val runId: String?, val reason: String, val secret: Boolean, val kind: String? = null, val steps: List<String> = emptyList()) : AciComputerEvent
-    data class HumanResumed(override val runId: String?) : AciComputerEvent
+    data class HumanRequested(
+        override val runId: String?, val reason: String, val secret: Boolean, val kind: String? = null, val steps: List<String> = emptyList(),
+        /** Set on a one-app ask; without it the card is the plain "needs you". */
+        val askId: String? = null, val app: String? = null, val picture: Boolean = false,
+    ) : AciComputerEvent
+    data class HumanResumed(override val runId: String?, val askId: String? = null) : AciComputerEvent
+    data class HumanWindowChanged(override val runId: String?, val askId: String, val app: String?) : AciComputerEvent
     data class BlockDetected(
         override val runId: String?, val computerId: String?, val domain: String, val kind: String, val rerunTargets: List<AciRerunTarget>,
     ) : AciComputerEvent
@@ -802,10 +827,9 @@ sealed interface AciComputerEvent {
                         actionClass = d.str("action_class"), taskGrantOffered = (d["task_grant_offered"] as? JsonPrimitive)?.booleanOrNull ?: false)
                 }
                 "computer.human_requested" -> HumanRequested(runId, d.str("reason") ?: d.str("message") ?: "", d.str("secret").let { !it.isNullOrEmpty() && it != "false" },
-                    d.str("kind"), (d["steps"] as? JsonArray).orEmpty().mapNotNull { st ->
-                        (st as? JsonPrimitive)?.contentOrNull ?: (st as? JsonObject)?.let { it.str("text") ?: it.str("title") ?: it.str("label") }
-                    })
-                "computer.human_resumed" -> HumanResumed(runId)
+                    d.str("kind"), humanSteps(d), d.str("ask_id")?.takeIf { it.isNotEmpty() }, humanAppName(d), humanPictureFlag(d))
+                "computer.human_resumed" -> HumanResumed(runId, d.str("ask_id"))
+                "computer.human_window_changed" -> HumanWindowChanged(runId, d.str("ask_id") ?: return null, humanAppName(d))
                 "computer.block_detected" -> BlockDetected(runId, d.str("computer_id"), d.str("domain") ?: return null, d.str("kind") ?: "block_page",
                     (d["rerun_targets"] as? JsonArray).orEmpty().mapNotNull { t ->
                         val o = t as? JsonObject ?: return@mapNotNull null

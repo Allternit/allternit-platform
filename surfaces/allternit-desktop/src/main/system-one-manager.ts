@@ -759,6 +759,9 @@ export class SystemOneManager {
     const scriptsDir = this.resolveLayaScriptsDir();
     if (!scriptsDir) throw new Error('Laya serve script is not available in this build.');
     const cp = this.getCheckpoint();
+    if (cp.source === 'path' && !fs.existsSync(cp.path ?? '')) {
+      throw new Error(`Laya checkpoint folder is missing: ${cp.path}. Choose another checkpoint or go back to the built-in one.`);
+    }
     const uv = this.resolveUv();
     const env: NodeJS.ProcessEnv = {
       ...this.deps.env,

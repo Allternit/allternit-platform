@@ -97,7 +97,7 @@ struct ShellSearchView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField("Search views, computers, actions and chats", text: $query)
                 .focused($focused)
                 .submitLabel(.go)
@@ -106,7 +106,7 @@ struct ShellSearchView: View {
                 .accessibilityIdentifier("shellSearchField")
             if !query.isEmpty {
                 Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(Color("TextSecondary"))
+                    Image(systemName: "xmark.circle.fill").foregroundColor(Color.lookSecondary)
                 }
                 .accessibilityLabel("Clear search")
             }
@@ -253,7 +253,7 @@ struct ShellSearchView: View {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -263,7 +263,7 @@ struct ShellSearchView: View {
                     if let subtitle {
                         Text(subtitle)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 Spacer(minLength: 0)

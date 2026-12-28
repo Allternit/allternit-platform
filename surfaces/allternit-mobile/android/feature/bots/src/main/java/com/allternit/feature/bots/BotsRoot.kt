@@ -184,8 +184,6 @@ class BotsHost(
     val currentModel: () -> Pair<String?, String?>,
     /** The stage backdrop behind a bot chat (iOS StageBackdropView, bot scope): the bot's look (`botProfile.stage`), else Settings; "plain" draws the washed page. */
     val backdrop: @Composable (bot: BotRecord) -> Unit,
-    /** The Look sheet (Shell IA M4) from the bot's ⋯ menu: background colour + 22 looks; [onSaved] refreshes the bot. */
-    val lookSheet: @Composable (bot: BotRecord, onSaved: () -> Unit, onDismiss: () -> Unit) -> Unit,
     val openConnections: () -> Unit,
     /** Opens the chat (host session id) that holds a runtime card: a card's `allternit://runtime-card/<id>` link and "Open live card". */
     val openSession: (String) -> Unit = {},
@@ -202,6 +200,10 @@ class BotsHost(
      * bot" ([BotsOfficeKit.MainBotSetup]). [onDone] runs after the choice was applied. Null falls back to [NewBotSheet].
      */
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
+    /** The shell's sign-in for a CLI subscription: a second login (accountId null), or an existing signed-out one. */
+    val accountSignIn: (@Composable (provider: String, vendor: String, accountId: String?, onDone: () -> Unit, onDismiss: () -> Unit) -> Unit)? = null,
+    /** Settings › Connections, for accounts [accountSignIn] can't add (web subscriptions). */
+    val openAccountSettings: () -> Unit = {},
     /** The account has no computer: the Bots home shows the one small chip above the composer; the composer draws no banner there. */
     val noComputer: () -> Boolean = { false },
     /** A runtime card's `allternit://code/terminal/<id>` link: the shell attaches the Code terminal and switches to Code. */
@@ -214,6 +216,12 @@ class BotsHost(
     val openSettingsPage: (String) -> Unit = {},
     /** The bot Memory page's and Reflect's "Add a computer" (no running computer): opens Computers. Null hides the action. */
     val openComputers: (() -> Unit)? = null,
+    /** For a bot computer's Setup: the agents signed in on it and its own page, looked up by any of its ids. Null hides both. */
+    val computerExtras: (suspend (computerIds: List<String>) -> BotComputerExtras?)? = null,
+    /** The company pages Office opens on, from :feature:office like [officeFloor]. */
+    val officeCompany: (@Composable (store: BotModeStore, onBack: () -> Unit, kit: BotsOfficeKit) -> Unit)? = null,
+    /** Office's Pages / 3D switch, over a room or a bot's computer that Office opened: the place's kind and id, and going back to Office. */
+    val officeSwitch: (@Composable (kind: String, id: String, toOffice: () -> Unit) -> Unit)? = null,
 )
 
 /**
@@ -233,6 +241,26 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
 
     /** The shell's sign-in (Settings), for the chief dock's signed-out state. */
     fun openSignIn() = host.openSignIn()
+
+    /** The Office's company pages ([BotsHost.officeCompany]), over the floor. */
+    val hasCompany: Boolean get() = host.officeCompany != null
+    fun openCompany() = nav.open(BotRoute.OfficeCompany)
+
+    /** A job, a room and a bot's computer, on the screens Bots mode already has. */
+    fun openThread(thread: BotThread) = nav.openThread(thread)
+    fun openGroup(groupId: String) = nav.open(BotRoute.Group(groupId))
+    fun openComputer(botId: String) = nav.open(BotRoute.Computer(botId))
+
+    /** Puts words in a room as the room's own message box does ([GroupChatRounds]). Null when they are in it. */
+    suspend fun say(text: String, groupId: String): GroupNotSaid? = GroupChatRounds.say(store, host.backend, groupId, text)
+    /** The room's bots are at work on what was said last. */
+    fun inSession(groupId: String): Boolean = GroupChatRounds.isRunning(groupId)
+    val openComputers: (() -> Unit)? get() = host.openComputers
+    fun openConnections() = host.openConnections()
+
+    /** The new group chat sheet. [onCreated] gets the room's id once it exists. */
+    @Composable
+    fun NewRoom(onDismiss: () -> Unit, onCreated: (groupId: String) -> Unit) = NewGroupChatSheet(store, onDismiss) { onCreated(it.id) }
 
     /** The shell's existing main-bot picker ([BotsHost.mainBotPicker]), or null when the shell didn't provide one. */
     val mainBotPicker: (@Composable (onDismiss: () -> Unit, onDone: () -> Unit) -> Unit)? get() = host.mainBotPicker
@@ -323,7 +351,7 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
     @Composable
     fun Screen(botId: String, modifier: Modifier = Modifier) {
         val bot = store.bot(botId) ?: return
-        Box(modifier) { BotComputerScreen(bot, nav, embedded = true) }
+        Box(modifier) { BotComputerScreen(bot, host, store, nav, embedded = true) }
     }
 }
 
@@ -343,6 +371,8 @@ sealed interface BotRoute {
     data class Settings(val botId: String) : BotRoute
     data class BotHome(val botId: String, val tab: BotHomeTab) : BotRoute
     data class Group(val groupId: String) : BotRoute
+    /** A chat with coding agents (rooms/). */
+    data class AgentRoom(val roomId: String) : BotRoute
     /** Group chats (iOS GroupsListView). */
     data object Groups : BotRoute
     data class ProjectThread(val thread: BotThread) : BotRoute
@@ -356,6 +386,8 @@ sealed interface BotRoute {
     data object Decisions : BotRoute
     /** The bots' Office floor (iOS BotRoute.office). */
     data object Office : BotRoute
+    /** The Office's company pages. */
+    data object OfficeCompany : BotRoute
 }
 
 /** The bot a pushed route is about, for the mode orb's face; null for team-level routes. */
@@ -416,6 +448,7 @@ class BotsLaunch(val openBotId: String? = null, val route: BotRoute? = null, val
 @Composable
 fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsLaunch()) {
     val c = AllternitTheme.colors
+    val look = com.allternit.core.design.LocalLookChrome.current
     val scope = rememberCoroutineScope()
     val nav = remember { BotNavigator() }
     val pause = remember { BotPauseModel(host.backend) }
@@ -456,11 +489,13 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
     LaunchedEffect(focusId) { store.focusedBotId = focusId }
     DisposableEffect(store) { onDispose { store.focusedBotId = null } }
     if (top != null) {
-        Box(Modifier.fillMaxSize().background(c.bgPrimary)) { BotRouteDestination(top, host, store, nav) }
+        // Chats and group rooms show the Look's wallpaper; every other pushed page stays solid.
+        val page = if (top is BotRoute.Chat || top is BotRoute.Group) look.pageFill(c.bgPrimary) else c.bgPrimary
+        Box(Modifier.fillMaxSize().background(page)) { BotRouteDestination(top, host, store, nav) }
         return
     }
 
-    Column(Modifier.fillMaxSize().background(c.bgPrimary).statusBarsPadding().testTag("botsModeRoot")) {
+    Column(Modifier.fillMaxSize().background(look.pageFill(c.bgPrimary)).statusBarsPadding().testTag("botsModeRoot")) {
         // Item 9: the search field drops in at the very top in place of the bar; Cancel clears and closes it.
         if (searching) LibraryTopSearch(true, query, "Search bots", "botsSearchField", onCancel = { query = ""; searching = false }) { query = it }
         else LibraryHeader(
@@ -488,7 +523,7 @@ fun BotsModeRoot(host: BotsHost, store: BotModeStore, launch: BotsLaunch = BotsL
                         onClick = { dismiss(); onClick() },
                         modifier = Modifier.testTag(tag),
                     )
-                    if (host.officeFloor != null) item("Office", com.allternit.core.design.R.drawable.ph_house, "botsMenuOffice") { nav.open(BotRoute.Office) }
+                    if (host.officeCompany != null) item("Office", com.allternit.core.design.R.drawable.ph_house, "botsMenuOffice") { nav.open(BotRoute.Office) }
                     item(
                         if (pause.paused) "Resume all bots" else "Pause all bots",
                         if (pause.paused) DesignR.drawable.ph_play_fill else com.allternit.core.design.R.drawable.ph_stop_fill, "botsMenuPause",
@@ -1232,6 +1267,18 @@ internal fun BotDockFrame(body: @Composable (Modifier) -> Unit) {
     }
 }
 
+/** A room or a bot's computer. Opened from Office, Office's Pages / 3D switch sits above it. */
+@Composable
+private fun FromOffice(kind: String, id: String, host: BotsHost, nav: BotNavigator, content: @Composable () -> Unit) {
+    fun isOffice(r: BotRoute) = r == BotRoute.Office || r == BotRoute.OfficeCompany
+    val switch = host.officeSwitch
+    if (switch == null || nav.path.none(::isOffice)) { content(); return }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        switch(kind, id) { while (nav.path.isNotEmpty() && !isOffice(nav.path.last())) nav.back() }
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+    }
+}
+
 /** iOS BotRouteDestination: each route's screen; a bot that is gone says so. */
 @Composable
 private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeStore, nav: BotNavigator) {
@@ -1261,20 +1308,25 @@ private fun BotRouteDestination(route: BotRoute, host: BotsHost, store: BotModeS
         is BotRoute.ProjectThread -> BotProjectThreadPage(route.thread, store, nav)
         is BotRoute.Tasks -> withBot(route.botId) { b -> BotScreen("Tasks", nav, subtitle = b.displayName, testTag = "botTasksScreen", dock = true) { BotThreadTasks(store, b, null, showTitle = false) { nav.openThread(it) } } }
         is BotRoute.Channels -> withBot(route.botId) { b -> BotScreen("Channels", nav, subtitle = b.displayName, testTag = "botChannelsScreen", dock = true) { BotChannelsView(b) } }
-        is BotRoute.Computer -> withBot(route.botId) { b -> BotComputerScreen(b, nav) }
+        is BotRoute.Computer -> FromOffice("bot", route.botId, host, nav) { withBot(route.botId) { b -> BotComputerScreen(b, host, store, nav) } }
         is BotRoute.Stage -> withBot(route.botId) { BotLiveStageScreen(it, host, store, nav) }
         is BotRoute.Home -> withBot(route.botId) { BotHomeScreen(it, host, store, nav) }
         is BotRoute.Settings -> withBot(route.botId) { b -> BotScreen(b.displayName, nav, testTag = "agentDetailScreen", dock = true) { AgentDetailView(b, store, nav, host) } }
         is BotRoute.BotHome -> withBot(route.botId) { BotHomeTabsScreen(it, route.tab, host, store, nav) }
-        is BotRoute.Group -> GroupRoomScreen(route.groupId, host, store, nav)
+        is BotRoute.Group -> FromOffice("room", route.groupId, host, nav) { GroupRoomScreen(route.groupId, host, store, nav) }
         BotRoute.Groups -> GroupsListScreen(store, nav)
-        BotRoute.Office -> host.officeFloor?.let { floor ->
-            Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeFloorScreen")) {
-                LibraryHeader(title = "Office", onBack = nav::back, backTag = "botsBack")
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val kit = remember(host, store, nav) { BotsOfficeKit(host, store, nav) }
-                    floor(store, host.backend, { id -> nav.open(BotRoute.Chat(id, null)) }, nav::back, kit)
-                }
+        is BotRoute.AgentRoom -> com.allternit.feature.bots.rooms.AgentRoomScreen(route.roomId, host, store, nav)
+        // Office is the company pages, which draw their own header. The 3D office is one of them.
+        BotRoute.Office -> host.officeCompany?.let { company ->
+            Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeCompanyScreen")) {
+                val kit = remember(host, store, nav) { BotsOfficeKit(host, store, nav) }
+                company(store, nav::back, kit)
+            }
+        }
+        BotRoute.OfficeCompany -> host.officeCompany?.let { company ->
+            Column(Modifier.fillMaxSize().statusBarsPadding().testTag("officeCompanyScreen")) {
+                val kit = remember(host, store, nav) { BotsOfficeKit(host, store, nav) }
+                company(store, nav::back, kit)
             }
         }
         BotRoute.Hub -> AgentHubScreen(host, store, nav)

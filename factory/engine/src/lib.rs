@@ -39,6 +39,7 @@ pub use crate::context::{
     ContextPackStoreOptions, ContractFile, DeltaFile, InputManifestEntry, SealContextPackRequest,
     SealContextPackResponse, WIH, PolicyBundleRef,
 };
+pub use crate::core::order::{OrderKind, OrderedBy, ORDER_HEADER};
 pub use crate::core::types::{
     AllternitEvent, Actor, ActorType, EventProvenance, EventScope, LeaseRecord, LeaseRequest,
     LedgerQuery, ReceiptRecord,

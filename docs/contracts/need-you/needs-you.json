@@ -1,0 +1,254 @@
+{
+  "needsYou": [
+    {
+      "id": "email:out-1",
+      "kind": "email_draft",
+      "source": "email",
+      "botId": "bot-mia",
+      "botName": "Mia",
+      "threadId": null,
+      "person": "ann@example.invalid",
+      "summary": "Email to ann@example.invalid is waiting for your OK: Invoice 12",
+      "at": "2026-12-25T15:04:05+00:00",
+      "primary": {
+        "action": "approve",
+        "label": "Review"
+      },
+      "actions": [
+        "approve",
+        "dismiss",
+        "snooze"
+      ],
+      "approveInline": false,
+      "approveFrom": [
+        "ios_sheet",
+        "android_sheet",
+        "desktop_inbox",
+        "web_inbox",
+        "gizzi"
+      ],
+      "contentHash": "0f3c5a7e9b1d2f4a6c8e0a2b4c6d8e0f",
+      "senderKind": "bot",
+      "private": true,
+      "review": {
+        "kind": "email",
+        "from": {
+          "name": "Mia",
+          "address": "mia@example.invalid"
+        },
+        "recipients": [
+          {
+            "role": "to",
+            "name": null,
+            "address": "ann@example.invalid"
+          },
+          {
+            "role": "cc",
+            "name": null,
+            "address": "books@example.invalid"
+          },
+          {
+            "role": "bcc",
+            "name": null,
+            "address": "archive@example.invalid"
+          }
+        ],
+        "subject": "Invoice 12",
+        "body": "Hi Ann,\n\nInvoice 12 is attached. It is due on January 9.\n\nMia",
+        "bodyHtml": null,
+        "purpose": null,
+        "attachments": [
+          {
+            "filename": "invoice-12.pdf",
+            "contentType": "application/pdf",
+            "size": 48213,
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
+        ]
+      }
+    },
+    {
+      "id": "email:out-0",
+      "kind": "email_draft",
+      "source": "email",
+      "botId": "bot-mia",
+      "botName": "Mia",
+      "threadId": null,
+      "person": "bo@example.invalid",
+      "summary": "Email to bo@example.invalid is waiting for your OK: Hello",
+      "at": "2026-12-20T09:00:00+00:00",
+      "primary": {
+        "action": "open",
+        "label": "Review"
+      },
+      "actions": [
+        "deny",
+        "dismiss",
+        "snooze"
+      ],
+      "approveInline": false,
+      "approveFrom": [],
+      "contentHash": "1a2b3c4d5e6f708192a3b4c5d6e7f809",
+      "senderKind": "bot",
+      "private": true,
+      "review": null,
+      "reviewUnavailable": {
+        "code": "full_text_missing",
+        "message": "This email was held before Allternit kept the whole message, so it can't be reviewed or sent. Deny it and ask the bot to send it again."
+      }
+    },
+    {
+      "id": "approval:apr-text",
+      "kind": "approval",
+      "subkind": "text_send",
+      "source": "imessage",
+      "botId": "bot-mia",
+      "botName": "Mia",
+      "threadId": null,
+      "person": null,
+      "summary": "Mia wants to send a text. Open it to review.",
+      "at": "2026-12-25T14:58:00+00:00",
+      "primary": {
+        "action": "approve",
+        "label": "Review"
+      },
+      "actions": [
+        "approve",
+        "dismiss",
+        "snooze"
+      ],
+      "approveInline": false,
+      "approveFrom": [
+        "ios_sheet",
+        "android_sheet",
+        "desktop_inbox",
+        "web_inbox",
+        "gizzi"
+      ],
+      "contentHash": "2b3c4d5e6f708192a3b4c5d6e7f8091a",
+      "payloadHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+      "expiresAt": "2026-12-25T15:28:00Z",
+      "senderKind": "bot",
+      "private": true,
+      "review": {
+        "kind": "text",
+        "from": null,
+        "recipients": [
+          {
+            "role": "to",
+            "name": "Ann Lee",
+            "address": ""
+          }
+        ],
+        "subject": null,
+        "body": "Running ten minutes late, sorry.",
+        "bodyHtml": null,
+        "purpose": null,
+        "attachments": []
+      }
+    },
+    {
+      "id": "approval:apr-call",
+      "kind": "approval",
+      "subkind": "phone_action",
+      "source": "tool",
+      "botId": "bot-mia",
+      "botName": "Mia",
+      "threadId": "th-1",
+      "person": "Book the table",
+      "summary": "Mia needs approval on Work phone: Call +1 555 0100",
+      "at": "2026-12-25T14:50:00+00:00",
+      "primary": {
+        "action": "approve",
+        "label": "Review"
+      },
+      "actions": [
+        "approve",
+        "dismiss",
+        "snooze"
+      ],
+      "approveInline": false,
+      "approveFrom": [
+        "ios_sheet",
+        "android_sheet",
+        "desktop_inbox",
+        "web_inbox",
+        "gizzi"
+      ],
+      "contentHash": "3c4d5e6f708192a3b4c5d6e7f8091a2b",
+      "senderKind": "bot",
+      "private": true,
+      "review": {
+        "kind": "call",
+        "from": null,
+        "recipients": [
+          {
+            "role": "to",
+            "name": null,
+            "address": "+1 555 0100"
+          }
+        ],
+        "subject": null,
+        "body": "",
+        "bodyHtml": null,
+        "purpose": "Book a table for four at 7 pm",
+        "attachments": []
+      }
+    },
+    {
+      "id": "factory:fa-1",
+      "kind": "factory_approval",
+      "source": "factory",
+      "botId": "bot-rex",
+      "botName": "Rex",
+      "threadId": null,
+      "person": null,
+      "summary": "Rex needs approval: merge the change",
+      "at": "2026-12-25T14:40:00+00:00",
+      "primary": {
+        "action": "approve",
+        "label": "Approve"
+      },
+      "actions": [
+        "approve",
+        "dismiss",
+        "snooze"
+      ],
+      "approveInline": true,
+      "contentHash": "4d5e6f708192a3b4c5d6e7f8091a2b3c",
+      "senderKind": "bot"
+    },
+    {
+      "id": "approval:apr-flow",
+      "kind": "approval",
+      "subkind": "flow_step",
+      "source": "workflow",
+      "botId": "bot-rex",
+      "botName": "Rex",
+      "threadId": null,
+      "person": null,
+      "summary": "Weekly report is waiting at: Publish the page",
+      "at": "2026-12-25T14:30:00+00:00",
+      "primary": {
+        "action": "approve",
+        "label": "Approve"
+      },
+      "actions": [
+        "approve",
+        "dismiss",
+        "snooze"
+      ],
+      "approveInline": true,
+      "contentHash": "5e6f708192a3b4c5d6e7f8091a2b3c4d",
+      "senderKind": "bot",
+      "detail": {
+        "flow": {
+          "runId": "run-1",
+          "stepId": "publish",
+          "name": "Publish the page"
+        }
+      }
+    }
+  ],
+  "needsYouCount": 6
+}

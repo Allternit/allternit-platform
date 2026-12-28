@@ -279,7 +279,7 @@ struct ArtifactDetailsView: View {
                     .tint(Color("AccentPrimary"))
                 Text("Loading artifact…")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
 
         case .failed(let message):

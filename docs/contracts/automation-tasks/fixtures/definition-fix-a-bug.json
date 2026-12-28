@@ -1,0 +1,150 @@
+{
+  "format": 1,
+  "id": "atm_fixabug01",
+  "name": "Fix a bug",
+  "version": 3,
+  "enabled": true,
+  "runsOn": "computer_studio01",
+  "brain": null,
+  "start": {
+    "kind": "event",
+    "source": "github",
+    "repo": "example-co/storefront",
+    "event": "issues.labeled",
+    "label": "bug"
+  },
+  "inputs": [],
+  "limits": {
+    "maxRunsPerDay": 20,
+    "maxStepsPerRun": 100
+  },
+  "steps": [
+    {
+      "id": "repro",
+      "kind": "bot",
+      "title": "Make it happen again",
+      "after": [],
+      "botId": "bot_scout01",
+      "instructions": "Read the report and make the bug happen. Report title: {{start.title}}",
+      "outputFields": [
+        "happened",
+        "steps"
+      ]
+    },
+    {
+      "id": "happened",
+      "kind": "if",
+      "title": "Did it happen?",
+      "after": [
+        "repro"
+      ],
+      "decide": "rule",
+      "question": "Did it happen?",
+      "rule": {
+        "path": "steps.repro.happened",
+        "op": "eq",
+        "value": "yes"
+      }
+    },
+    {
+      "id": "ask_detail",
+      "kind": "ask",
+      "title": "You say yes to the question",
+      "after": [
+        "happened"
+      ],
+      "branch": {
+        "of": "happened",
+        "is": "no"
+      },
+      "covers": [
+        "more_detail"
+      ],
+      "ifNoAnswer": "stop",
+      "stopAfterHours": 72
+    },
+    {
+      "id": "more_detail",
+      "kind": "app",
+      "title": "Ask for more detail",
+      "after": [
+        "ask_detail"
+      ],
+      "connectorId": "github",
+      "tool": "issues.comment",
+      "args": {
+        "repo": "example-co/storefront",
+        "number": "{{start.number}}",
+        "body": "Which phone and browser did you use?"
+      }
+    },
+    {
+      "id": "fix",
+      "kind": "code",
+      "title": "Write the fix",
+      "after": [
+        "happened"
+      ],
+      "branch": {
+        "of": "happened",
+        "is": "yes"
+      },
+      "botId": "bot_gizzi01",
+      "instructions": "Fix it on a new branch and add a test that fails without the fix. Steps: {{steps.repro.steps}}",
+      "workdir": "storefront",
+      "outputFields": [
+        "branch",
+        "notes"
+      ]
+    },
+    {
+      "id": "check",
+      "kind": "command",
+      "title": "Run the tests",
+      "after": [
+        "fix"
+      ],
+      "command": "npm test -- \"$AREA\"",
+      "env": {
+        "AREA": "checkout"
+      },
+      "workdir": "storefront",
+      "onFail": {
+        "do": "retry",
+        "goTo": "fix",
+        "maxTries": 3
+      }
+    },
+    {
+      "id": "review",
+      "kind": "ask",
+      "title": "You say yes",
+      "after": [
+        "check"
+      ],
+      "covers": [
+        "open_pr"
+      ],
+      "sendBackTo": "fix",
+      "ifNoAnswer": "wait",
+      "stopAfterHours": 72
+    },
+    {
+      "id": "open_pr",
+      "kind": "app",
+      "title": "Send the fix for merge",
+      "after": [
+        "review"
+      ],
+      "connectorId": "github",
+      "tool": "pulls.create",
+      "args": {
+        "repo": "example-co/storefront",
+        "head": "{{steps.fix.branch}}",
+        "title": "Fix: pay button",
+        "body": "{{steps.fix.notes}}"
+      }
+    }
+  ],
+  "migratedFrom": null
+}

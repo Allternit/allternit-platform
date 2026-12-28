@@ -30,7 +30,13 @@ Each line is the name, what it is for, and its state. An app that needs a comput
 
 `gizzi connect --status connected` or `--status needs` limits the normal list to rows in that state.
 
-`gizzi connect <id>` also accepts an id from the catalog. A `<provider>-key` id runs the key flow. An app says **Runs on a computer.** and points you to Settings → Connections in Allternit.
+`gizzi connect <id>` also accepts an id from the catalog. A `<provider>-key` id runs the key flow. An app is connected on this computer:
+
+```bash
+gizzi connect gmail
+```
+
+It opens the app's sign-in page in your browser (or shows a code to enter there) and waits up to five minutes until the app reads **Connected**. An app that takes a key asks for it with the typing hidden. An app that needs several values is connected in Allternit, under Settings → Connections. This needs you signed in (`gizzi login`) and allternit-api running on this computer (Desktop or `gizzi serve`).
 
 ## Browse connections in the terminal
 

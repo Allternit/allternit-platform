@@ -155,11 +155,11 @@ async fn provision_runtime(
     let agent = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
-            "SELECT id, user_id, config FROM agents WHERE id = ?1",
+            "SELECT id, user_id FROM agents WHERE id = ?1",
         )?;
-        let row: Option<(String, String, Option<String>)> = stmt
+        let row: Option<(String, String)> = stmt
             .query_row(rusqlite::params![agent_id_for_lookup], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                Ok((row.get(0)?, row.get(1)?))
             })
             .optional()?;
         Ok::<_, rusqlite::Error>(row)
@@ -168,8 +168,8 @@ async fn provision_runtime(
     .map_err(internal)?
     .map_err(internal)?;
 
-    let (_owner_id, existing_config): (String, Option<String>) = match agent {
-        Some((id, owner_id, config)) if owner_id == user_id => (id, config),
+    match agent {
+        Some((_, owner_id)) if owner_id == user_id => {}
         Some(_) => {
             return Err(error(
                 StatusCode::FORBIDDEN,
@@ -270,22 +270,16 @@ async fn provision_runtime(
             .map_err(scheduler_error)?
     };
 
-    // Update agent config with the provisioned Fabric resource id.
-    let mut config: Value = existing_config
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!({}));
-    config["fabric_resource_id"] = json!(resource_id);
-    config["runtime_status"] = json!("active");
-    config["runtime_class"] = json!(full_class);
-
+    // Update agent config with the provisioned Fabric resource id. Only these keys are written: provisioning takes a while,
+    // and writing back the config read before it would undo a limit lowered meanwhile.
     let db = state.db.clone();
     let agent_id_for_update = agent_id.clone();
-    let config_string = config.to_string();
+    let (resource_id_for_update, class_for_update) = (resource_id.to_string(), full_class.to_string());
     tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         conn.execute(
-            "UPDATE agents SET config = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-            rusqlite::params![config_string, agent_id_for_update],
+            "UPDATE agents SET config = json_set(CASE WHEN json_valid(config) THEN config ELSE '{}' END, '$.fabric_resource_id', ?1, '$.runtime_status', 'active', '$.runtime_class', ?2), updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
+            rusqlite::params![resource_id_for_update, class_for_update, agent_id_for_update],
         )?;
         Ok::<_, rusqlite::Error>(())
     })
@@ -400,18 +394,14 @@ async fn terminate_runtime(
         }
     }
 
-    // Always update the agent config to mark runtime as terminated.
-    let mut config = config;
-    config["runtime_status"] = json!("terminated");
-
+    // Always update the agent config to mark runtime as terminated (that key only, as above).
     let db = state.db.clone();
     let agent_id_for_update = agent_id.clone();
-    let config_string = config.to_string();
     tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         conn.execute(
-            "UPDATE agents SET config = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-            rusqlite::params![config_string, agent_id_for_update],
+            "UPDATE agents SET config = json_set(CASE WHEN json_valid(config) THEN config ELSE '{}' END, '$.runtime_status', 'terminated'), updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
+            rusqlite::params![agent_id_for_update],
         )?;
         Ok::<_, rusqlite::Error>(())
     })
@@ -454,11 +444,11 @@ async fn provision_harness(
     let agent = tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         let mut stmt = conn.prepare(
-            "SELECT id, user_id, config, harness_config FROM agents WHERE id = ?1",
+            "SELECT id, user_id, harness_config FROM agents WHERE id = ?1",
         )?;
-        let row: Option<(String, String, Option<String>, Option<String>)> = stmt
+        let row: Option<(String, String, Option<String>)> = stmt
             .query_row(rusqlite::params![agent_id_for_lookup], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .optional()?;
         Ok::<_, rusqlite::Error>(row)
@@ -467,8 +457,8 @@ async fn provision_harness(
     .map_err(internal)?
     .map_err(internal)?;
 
-    let (existing_config, harness_config_json): (Option<String>, Option<String>) = match agent {
-        Some((_id, owner_id, config, harness_config)) if owner_id == user_id => (config, harness_config),
+    let harness_config_json: Option<String> = match agent {
+        Some((_id, owner_id, harness_config)) if owner_id == user_id => harness_config,
         Some(_) => {
             return Err(error(
                 StatusCode::FORBIDDEN,
@@ -624,21 +614,16 @@ async fn provision_harness(
             .map_err(scheduler_error)?
     };
 
-    let mut config: Value = existing_config
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!({}));
-    config["harness_resource_id"] = json!(resource_id);
-    config["harness_status"] = json!("active");
-    config["harness_class"] = json!(full_class);
-
+    // Only these keys are written: provisioning takes a while,
+    // and writing back the config read before it would undo a limit lowered meanwhile.
     let db = state.db.clone();
     let agent_id_for_update = agent_id.clone();
-    let config_string = config.to_string();
+    let (resource_id_for_update, class_for_update) = (resource_id.to_string(), full_class.to_string());
     tokio::task::spawn_blocking(move || {
         let conn = db.connect()?;
         conn.execute(
-            "UPDATE agents SET config = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-            rusqlite::params![config_string, agent_id_for_update],
+            "UPDATE agents SET config = json_set(CASE WHEN json_valid(config) THEN config ELSE '{}' END, '$.harness_resource_id', ?1, '$.harness_status', 'active', '$.harness_class', ?2), updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
+            rusqlite::params![resource_id_for_update, class_for_update, agent_id_for_update],
         )?;
         Ok::<_, rusqlite::Error>(())
     })

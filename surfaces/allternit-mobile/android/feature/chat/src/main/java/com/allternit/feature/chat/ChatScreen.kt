@@ -173,7 +173,8 @@ fun ChatScreen(
     val runtimeLatest = remember(messages.toList()) {
         buildMap<String, String> { messages.forEach { m -> m.runtimeCards.forEachIndexed { i, id -> put(id, "${m.id}:rc$i") } } }
     }
-    val actions = remember(viewModel, callbacks, hasSession) {
+    val streaming = viewModel.isStreaming
+    val actions = remember(viewModel, callbacks, hasSession, streaming) {
         RowActions(
             onChooseModel = callbacks.onChooseModel,
             onRetry = { id ->
@@ -207,6 +208,11 @@ fun ChatScreen(
             onOpenArtifact = callbacks.onOpenArtifact,
             onOpenConnections = callbacks.onOpenConnections,
             onOpenSession = { sid -> viewModel.loadSession(sid) },
+            // A send while a reply streams is dropped, so there is no Retry then.
+            onSendPrompt = if (streaming) null else ({ text ->
+                val (model, effort) = callbacks.currentModel()
+                viewModel.send(ChatSendRequest(text, runtimeModelId = model, effort = effort))
+            }),
         )
     }
 
@@ -416,11 +422,15 @@ fun ChatScreen(
         // Running generations: one chip each; tap opens the full view, press and hold peeks.
         RunningStrip()
         BrowserImageControls(viewModel)
-        GuidanceControl(viewModel)
+        // Guidance sits in the composer's + sheet; this keeps it fresh.
+        LaunchedEffect(viewModel.currentSessionId, viewModel.binding) {
+            while (true) { viewModel.refreshGuidance(); kotlinx.coroutines.delay(3000) }
+        }
+        val guidanceHost = remember(viewModel) { GuidanceHost(viewModel) }
         val subscriptions = rememberSubscriptions(backend, viewModel.currentSessionId, viewModel.isStreaming)
         SubscriptionNotice(subscriptions)
         if (!subscriptionInComposer) SubscriptionChip(subscriptions)
-        androidx.compose.runtime.CompositionLocalProvider(LocalThreadSubscriptions provides subscriptions) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalThreadSubscriptions provides subscriptions, LocalGuidance provides guidanceHost) {
             composer()
         }
     }

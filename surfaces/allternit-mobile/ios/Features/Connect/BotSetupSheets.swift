@@ -133,7 +133,7 @@ struct ImportBotSheet: View {
         NavigationStack {
             Form {
                 if !auth.isSignedIn {
-                    Section { Text("Sign in to import bots.").foregroundColor(Color("TextSecondary")) }
+                    Section { Text("Sign in to import bots.").foregroundColor(Color.lookSecondary) }
                 }
                 Section {
                     Picker("Source", selection: $source) {
@@ -144,7 +144,7 @@ struct ImportBotSheet: View {
                     if source == "file" {
                         Button("Choose a team file or bot package") { picking = true }.disabled(busy || reading)
                         if reading {
-                            HStack(spacing: 8) { ProgressView(); Text("Reading the file…").foregroundColor(Color("TextSecondary")) }
+                            HStack(spacing: 8) { ProgressView(); Text("Reading the file…").foregroundColor(Color.lookSecondary) }
                         }
                     } else {
                         TextField("https://github.com/…/team.json or bot.zip", text: $link)
@@ -161,7 +161,7 @@ struct ImportBotSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(b.name).font(.subheadline.weight(.semibold))
-                                    if !b.tagline.isEmpty { Text(b.tagline).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2) }
+                                    if !b.tagline.isEmpty { Text(b.tagline).font(.caption).foregroundColor(Color.lookSecondary).lineLimit(2) }
                                 }
                                 Spacer()
                                 if made.contains(b.name) {
@@ -185,7 +185,7 @@ struct ImportBotSheet: View {
                                 }
                             }
                             if !p.description.isEmpty {
-                                Text(p.description).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(4)
+                                Text(p.description).font(.caption).foregroundColor(Color.lookSecondary).lineLimit(4)
                             }
                         }
                         if let category = p.category, !category.isEmpty {
@@ -193,12 +193,12 @@ struct ImportBotSheet: View {
                         }
                         LabeledContent("Includes", value: p.contents.isEmpty ? "Just the bot’s settings" : p.contents.joined(separator: " · "))
                         LabeledContent("Files", value: "\(p.fileCount)")
-                        ForEach(p.warnings, id: \.self) { Text($0).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                        ForEach(p.warnings, id: \.self) { Text($0).font(.footnote).foregroundColor(Color.lookSecondary) }
                     }
                 }
                 if !warnings.isEmpty {
                     Section("Imported with notes") {
-                        ForEach(warnings, id: \.self) { Text($0).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                        ForEach(warnings, id: \.self) { Text($0).font(.footnote).foregroundColor(Color.lookSecondary) }
                     }
                 }
                 if !failures.isEmpty {

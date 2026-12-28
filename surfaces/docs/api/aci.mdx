@@ -196,7 +196,7 @@ Only a person approves. Errors:
 |---|---|---|
 | `403` | `not_run_owner` | The caller does not own this run or computer. |
 | `403` | `forbidden_caller` | An agent, run, API-key, MCP or service credential called it. |
-| `403` | `person_required` | `scope: "task"` without a person's session. |
+| `403` | `person_required` | Approving a saved login, or `scope: "task"`, without the signed-in person's proof (`X-Allternit-Human-Proof`). The approval stays open. |
 
 ### Batch confirmations
 

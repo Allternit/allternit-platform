@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     DeepLinkRouter.shared.open(url: url)
                 }
                 await StatusSnapshotWriter.refreshFromCloud()
+                await RenewalsWidgetWriter.refresh()
                 await SpotlightIndexer.refresh()
                 // Send anything the share extension left behind.
                 await ShareOutboxDrainer.shared.drain()

@@ -33,7 +33,7 @@ struct SessionDateModeControl: View {
             } label: {
                 Image(systemName: icon)
                     .font(.system(size: 15, weight: .regular))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -102,13 +102,13 @@ struct SessionDateBrowser: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Loaded sessions by last activity")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if loading { ProgressView("Loading sessions…") }
-            if let error { Text(error).font(.caption).foregroundColor(Color("TextSecondary")) }
+            if let error { Text(error).font(.caption).foregroundColor(Color.lookSecondary) }
             navigation
             Text("Darker days have more loaded sessions.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             switch mode {
             case .year: year(data)
             case .month: month(anchor, data: data)
@@ -126,7 +126,7 @@ struct SessionDateBrowser: View {
                 if days.isEmpty {
                     Text("No loaded sessions for \(selectedDay == nil ? "this period" : "this day").")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .padding(.vertical, 16)
                 }
                 ForEach(days, id: \.self) { day in
@@ -227,7 +227,7 @@ struct SessionDateBrowser: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 2) {
                 ForEach(0..<7, id: \.self) { index in
                     Text(calendar.veryShortStandaloneWeekdaySymbols[(index + 1) % 7])
-                        .font(.caption).foregroundColor(Color("TextSecondary"))
+                        .font(.caption).foregroundColor(Color.lookSecondary)
                         .accessibilityHidden(true)
                 }
                 ForEach(Array(cells(date).enumerated()), id: \.offset) { _, day in
@@ -274,7 +274,7 @@ struct SessionDateBrowser: View {
                             }
                             .accessibilityHidden(true)
                             Text("\(monthCount(date, data: data)) sessions").font(.caption)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         .padding(8)
                         .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading)
@@ -317,10 +317,10 @@ struct SessionDateBrowser: View {
                 Button { onOpen(session) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: ShellSearchView.icon(for: session))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Text(session.displayTitle).multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").foregroundColor(Color("TextSecondary"))
+                        Image(systemName: "chevron.right").foregroundColor(Color.lookSecondary)
                     }
                     .font(.subheadline)
                     .padding(12)

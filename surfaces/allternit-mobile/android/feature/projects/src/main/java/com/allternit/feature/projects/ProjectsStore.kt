@@ -167,7 +167,8 @@ class ProjectsLibraryStore(private val context: Context) {
     /** Live account projects (kind chat / code / design / bot), by the cloud-api `account-projects` rows. */
     private suspend fun accountProjects(): List<LibraryProject> =
         (LibraryNet.account("GET") as? ApiResult.Ok)?.value.listUnder("projects").mapNotNull { o ->
-            if (o.str("deleted_at") != null) return@mapNotNull null
+            // `officeCompany` is the company Office keeps in the account, not a project.
+            if (o.str("deleted_at") != null || o.child("metadata").str("officeCompany") != null) return@mapNotNull null
             val id = o.str("id") ?: return@mapNotNull null
             val mode = when (o.str("kind")) { "code" -> ProjectMode.Code; "design" -> ProjectMode.Design; "bot", "bots" -> ProjectMode.Bot; else -> ProjectMode.Chat }
             LibraryProject(
@@ -358,11 +359,26 @@ object AppearanceClient {
 
     private fun path(mode: ProjectMode, id: String) = "appearance/" + java.net.URLEncoder.encode(key(mode, id), "UTF-8").replace("+", "%20")
 
-    suspend fun get(mode: ProjectMode, id: String): Appearance? =
-        (ProjectRuntime.get(path(mode, id)) as? ApiResult.Ok)?.value.obj.child("appearance")?.let { Appearance(it) }
+    suspend fun get(mode: ProjectMode, id: String): Appearance? = read(mode, id).getOrNull()
 
-    suspend fun put(mode: ProjectMode, id: String, a: Appearance): AppearanceSave =
-        when (val r = ProjectRuntime.send("PUT", path(mode, id), buildJsonObject { put("appearance", a.raw) })) {
+    /** The saved cover, null for a project without one; fails with words when it could not be read. */
+    suspend fun read(mode: ProjectMode, id: String): Result<Appearance?> = when (val r = ProjectRuntime.get(path(mode, id))) {
+        is ApiResult.Ok -> Result.success(r.value.obj.child("appearance")?.let { Appearance(it) })
+        is ApiResult.HttpError -> Result.failure(
+            IllegalStateException(
+                when (r.status) {
+                    503 -> "No computer is connected. Connect one to change this cover."
+                    404 -> "Update your computer to change covers."
+                    else -> "The cover could not be loaded."
+                },
+            ),
+        )
+        else -> Result.failure(IllegalStateException("The cover could not be loaded."))
+    }
+
+    /** [a] null takes the project's own cover off. */
+    suspend fun put(mode: ProjectMode, id: String, a: Appearance?): AppearanceSave =
+        when (val r = ProjectRuntime.send("PUT", path(mode, id), buildJsonObject { put("appearance", a?.raw ?: JsonNull) })) {
             is ApiResult.Ok -> AppearanceSave.Ok
             is ApiResult.HttpError -> AppearanceSave.Failed(
                 when (r.status) {

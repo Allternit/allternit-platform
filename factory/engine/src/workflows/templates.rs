@@ -32,6 +32,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 use crate::core::io::{ensure_dir, read_json, write_json_atomic};
+use crate::core::order::OrderedBy;
 use crate::dependencies::{DependencyEdge, DependencyGraph, DependencyKind};
 use crate::gate::gate::{DagMutation, PromptOrigin};
 use crate::gate::Gate;
@@ -858,6 +859,23 @@ pub async fn plan_from_template_with_roles(
     origin: Option<&PromptOrigin>,
     roles: Option<&RoleMap>,
 ) -> Result<TemplatePlanResult> {
+    let ordered_by = origin.map(|o| OrderedBy::from_origin(&o.actor));
+    plan_from_template_ordered(gate, template, params, raw_text, project_id, origin, roles, ordered_by.as_ref()).await
+}
+
+/// [`plan_from_template_with_roles`], recording who gave the order (see
+/// [`Gate::plan_new_ordered`]).
+#[allow(clippy::too_many_arguments)]
+pub async fn plan_from_template_ordered(
+    gate: &Gate,
+    template: &Template,
+    params: &HashMap<String, String>,
+    raw_text: Option<&str>,
+    project_id: Option<String>,
+    origin: Option<&PromptOrigin>,
+    roles: Option<&RoleMap>,
+    ordered_by: Option<&OrderedBy>,
+) -> Result<TemplatePlanResult> {
     // Validate (params, steps, edges, placeholders, roles) before creating anything.
     template.expand_dag_with_roles("__root__", params, roles)?;
     let effective = template.resolve_params(params)?;
@@ -877,7 +895,7 @@ pub async fn plan_from_template_with_roles(
         }
     };
     let (prompt_id, dag_id, root_node_id) =
-        gate.plan_new_with_origin(&text, project_id, origin).await?;
+        gate.plan_new_ordered(&text, project_id, origin, ordered_by).await?;
     let expansion = template.expand_dag_with_roles(&root_node_id, params, roles)?;
     let delta = format!(
         "instantiate template {} ({}){}",

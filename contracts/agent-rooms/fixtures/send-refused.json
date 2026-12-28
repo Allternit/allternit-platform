@@ -1,0 +1,24 @@
+{
+  "name": "send-refused",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "Tests are green on my branch.",
+      "idempotencyKey": "9f1c2a7e-send-1"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": "hop_e1",
+      "state": "refused",
+      "tier": "pull",
+      "note": "Their agent refused the message.",
+      "stage": "computer"
+    }
+  }
+}

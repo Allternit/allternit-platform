@@ -72,7 +72,9 @@ private fun JsonObject?.n(vararg keys: String): Double? = keys.firstNotNullOfOrN
 
 /** iOS AutomationTaskItem.Kind. */
 enum class TaskType(val label: String, val plural: String) {
-    Goal("Goal", "Goals"), Routine("Routine", "Routines"), Loop("Loop", "Loops"), Heartbeat("Heartbeat", "Agent Heartbeats")
+    Goal("Goal", "Goals"), Routine("Task", "Tasks"), Loop("Loop", "Loops"), Heartbeat("Heartbeat", "Agent Heartbeats"),
+    /** A task or workflow of the Automation Tasks contract (FlowTypes.kt). */
+    Flow("Task", "Tasks"),
 }
 
 /** One run in a routine's strip (iOS AutomationRunTick). */
@@ -103,8 +105,19 @@ data class AutoTask(
     val progress: Double? = null,
     val priority: String? = null,
     val targetDate: String? = null,
+    /** This row in `GET /automation/items`: its start, live state and step count. Null on an older computer. */
+    val item: FlowItem? = null,
+    /** The schedule's own time zone; null reads as this phone's. */
+    val zone: String? = null,
+    /** The stored `config` of a routine: a save sends it back whole, with only the words changed. */
+    val config: JsonObject? = null,
 ) {
     val key: String get() = "${type.name}/$id"
+    val isWorkflow: Boolean get() = item?.kind == "workflow"
+    /** What starts it, in words. */
+    val startsWords: String get() = item?.start?.let { startWords(it) } ?: CronWords.of(this)
+    /** `off`, `on`, `running`, `waiting`, `needs_you` or `done`. */
+    val state: String get() = item?.status ?: if (isActive) "on" else "off"
     val isActive: Boolean get() = status == "active"
     val isCron: Boolean get() = scheduleType == "cron"
     val canRun: Boolean get() = type != TaskType.Goal
@@ -222,7 +235,7 @@ internal fun parseRoutine(o: JsonObject, type: TaskType = TaskType.Routine): Aut
         o.s("scheduleType", "schedule_type") ?: "cron", o.s("scheduleExpression", "schedule_expression").orEmpty(),
         o.s("agentId", "agent_id"), o.s("goalId", "goal_id"), o.s("nextRunAt", "next_run_at"), o.s("lastRunAt", "last_run_at"),
         o.s("createdAt", "created_at"), o.ticks(), o.promptOf(), o.child("config").str("kind"),
-        o.child("metadata").str("origin") == "agent",
+        o.child("metadata").str("origin") == "agent", config = o.child("config"),
     )
 }
 
@@ -290,6 +303,7 @@ class AutomationApi(val backend: ChatBackend) {
         TaskType.Loop -> "automation/loops/${esc(t.id)}"
         TaskType.Goal -> "automation/goals/${esc(t.id)}"
         TaskType.Heartbeat -> "v1/cron/jobs/${esc(t.id)}"
+        TaskType.Flow -> "automation/flows/${esc(t.id)}"
     }
 
     private suspend fun call(t: AutoTask, method: String, suffix: String, body: JsonElement?, doing: String): AResult<JsonElement> =
@@ -327,11 +341,18 @@ class AutomationApi(val backend: ChatBackend) {
         RunRecord(it.str("id") ?: return@mapList null, it.str("status").orEmpty(), it.s("scheduledAt", "scheduled_at"), it.n("durationMs", "duration_ms"), it.str("output"), it.str("error"))
     }
 
-    suspend fun createRoutine(name: String, prompt: String, agentId: String, cron: String, goalId: String? = null) = v1("POST", "automation/routines", buildJsonObject {
-        put("name", name); put("agent_id", agentId); put("schedule_type", "cron"); put("schedule_expression", cron); put("timezone", tz())
+    suspend fun createRoutine(name: String, prompt: String, agentId: String, cron: String, goalId: String? = null, zone: String = tz()) = v1("POST", "automation/routines", buildJsonObject {
+        put("name", name); put("agent_id", agentId); put("schedule_type", "cron"); put("schedule_expression", cron); put("timezone", zone)
         put("execution_domain", "local"); goalId?.let { put("goal_id", it) }
         putJsonObject("config") { put("jobType", "agent"); put("prompt", prompt) }
     }, "create the routine")
+
+    /** Saves a one-step task that lives on the routine routes. The time goes along only when it changed. */
+    suspend fun saveRoutine(t: AutoTask, name: String, prompt: String, agentId: String, cron: String?, zone: String) = v1("PUT", "automation/routines/${esc(t.id)}", buildJsonObject {
+        put("name", name); put("agent_id", agentId)
+        if (cron != null) { put("schedule_type", "cron"); put("schedule_expression", cron); put("timezone", zone) }
+        put("config", (t.config ?: JsonObject(emptyMap())).with("prompt" to js(prompt)))
+    }, "save the task")
 
     suspend fun createLoop(name: String, prompt: String, agentId: String?, cron: String, goalId: String? = null) = v1("POST", "automation/loops", buildJsonObject {
         put("name", name); put("description", prompt); agentId?.let { put("agent_id", it) }; put("schedule_type", "cron"); put("schedule_expression", cron)
@@ -400,6 +421,8 @@ class AutomationApi(val backend: ChatBackend) {
 
 /** iOS AutomationStore + the unified task list of AutomationTasksPhoneView. */
 class AutomationStore(val api: AutomationApi) {
+    /** Tasks and workflows of the contract, their runs and live updates. */
+    val flows = FlowStore(FlowClient(api.backend))
     var tasks by mutableStateOf<List<AutoTask>>(emptyList())
     var loading by mutableStateOf(true)
     var loaded by mutableStateOf(false)
@@ -423,18 +446,27 @@ class AutomationStore(val api: AutomationApi) {
         val g = async { api.goals() }
         val h = async { api.heartbeats() }
         val b = async { api.bots() }
+        val f = async { flows.load() }
         val routines = r.await()
         val goals = g.await()
         val loops = l.await()
         val beats = h.await()
         bots = b.await()
+        f.await()
         noComputer = routines is AResult.NoComputer && goals is AResult.NoComputer
         error = (routines as? AResult.Failed)?.message
         heartbeatsAway = beats !is AResult.Ok
-        tasks = goals.orNull().orEmpty() + routines.orNull().orEmpty() + loops.orNull().orEmpty() + beats.orNull().orEmpty()
+        older = goals.orNull().orEmpty() + routines.orNull().orEmpty() + loops.orNull().orEmpty() + beats.orNull().orEmpty()
+        remix()
         loaded = true
         loading = false
     }
+
+    /** Goals, routines, loops and heartbeats as their own routes list them. */
+    private var older: List<AutoTask> = emptyList()
+
+    /** One list out of the older routes and the contract's list. Cheap: called again after every live change. */
+    fun remix() { tasks = mergeRows(flows.items, older, flows.place) }
 
     private suspend fun act(doing: AResult<*>, reload: Boolean = true): Boolean {
         val ok = doing is AResult.Ok
@@ -447,14 +479,18 @@ class AutomationStore(val api: AutomationApi) {
         return ok
     }
 
-    suspend fun toggle(t: AutoTask) { act(api.setEnabled(t, !t.isActive)) }
-    suspend fun delete(t: AutoTask): Boolean = act(api.delete(t))
-    suspend fun setCron(t: AutoTask, cron: String): Boolean = act(api.setCron(t, cron))
+    suspend fun toggle(t: AutoTask) {
+        if (t.type == TaskType.Flow) { flows.setEnabled(t.id, !t.isActive); load() } else act(api.setEnabled(t, !t.isActive))
+    }
+    suspend fun delete(t: AutoTask): Boolean = if (t.type == TaskType.Flow) flows.delete(t.id).also { load() } else act(api.delete(t))
+    suspend fun setCron(t: AutoTask, cron: String): Boolean =
+        if (t.type == TaskType.Flow) flows.move(t.id, cron, t.zone ?: tz()).also { load() } else act(api.setCron(t, cron))
     suspend fun setGoal(t: AutoTask, status: String?, progress: Double?): Boolean = act(api.setGoal(t, status, progress))
     suspend fun create(doing: AResult<*>): String? { act(doing); return (doing as? AResult.Failed)?.message ?: if (doing is AResult.NoComputer) "Connect a computer to do that." else null }
 
     /** Run now, then poll the live run while it goes (iOS pollLive). */
     suspend fun runNow(t: AutoTask) {
+        if (t.type == TaskType.Flow) { if (flows.run(t.id) != null) load(); return }
         runningKeys = runningKeys + t.key
         val r = api.runNow(t)
         if (!act(r, reload = false)) { runningKeys = runningKeys - t.key; return }

@@ -1,0 +1,23 @@
+{
+  "name": "send-queued-older-app",
+  "endpoint": "POST /api/v1/team/send",
+  "caller": "user",
+  "note": "Today's four fields alone stay valid.",
+  "request": {
+    "schema": "TeamSendRequest",
+    "body": {
+      "to": "sam/api-codex",
+      "message": "hi"
+    }
+  },
+  "response": {
+    "status": 200,
+    "schema": "TeamSendResponse",
+    "body": {
+      "hopId": "hop_b3",
+      "state": "queued",
+      "tier": "pull",
+      "note": "Queued; it lands when their session next checks in."
+    }
+  }
+}

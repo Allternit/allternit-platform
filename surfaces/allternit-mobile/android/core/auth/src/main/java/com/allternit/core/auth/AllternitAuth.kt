@@ -301,6 +301,23 @@ object AllternitAuth {
         signOutHooks += hook
     }
 
+    /** Saves that must land before the account goes away. Each returns false when some changes could not be saved. */
+    private val savesBeforeLeaving = java.util.concurrent.CopyOnWriteArrayList<suspend () -> Boolean>()
+
+    fun addSaveBeforeLeaving(save: suspend () -> Boolean) {
+        savesBeforeLeaving += save
+    }
+
+    /**
+     * Saves everything still unsaved. False means signing out now would delete changes, so a screen asks
+     * the person first and calls [signOut] only when they agree.
+     */
+    suspend fun saveBeforeLeaving(): Boolean {
+        var saved = true
+        for (save in savesBeforeLeaving) if (!runCatching { save() }.getOrDefault(false)) saved = false
+        return saved
+    }
+
     /** One organization the person belongs to (iOS SettingsView memberships). */
     data class OrgMembership(val id: String, val name: String)
 
@@ -318,6 +335,8 @@ object AllternitAuth {
     /** iOS AccountSwitch.activate: `setActive` on the current session with the picked organization. */
     suspend fun switchOrganization(orgId: String): StepResult {
         val session = Clerk.session ?: return StepResult("You're signed out.")
+        // While the leaving organization is still active. What can't be saved stays on this phone for the next visit.
+        saveBeforeLeaving()
         tokenProvider.clear()
         return when (val r = Clerk.auth.setActive(session.id, orgId)) {
             is ClerkResult.Success -> StepResult.OK

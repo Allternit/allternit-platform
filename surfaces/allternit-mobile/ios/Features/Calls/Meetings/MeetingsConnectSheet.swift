@@ -28,7 +28,7 @@ struct MeetingsConnectSheet: View {
                         .accessibilityAddTraits(.isHeader)
                     Text("Gizzi joins the calls on your calendars and from your accounts.")
                         .font(.system(size: 14))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -59,7 +59,7 @@ struct MeetingsConnectSheet: View {
             if teamsNote {
                 Text("Teams arrives soon — paste a Teams link for now.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 4)
                     .padding(.top, 10)
                     .transition(.opacity)
@@ -80,12 +80,12 @@ struct MeetingsConnectSheet: View {
                         Text("Paste a call link").font(.system(size: 16, weight: .semibold))
                             .foregroundColor(Color("TextPrimary"))
                         Text("Send Gizzi to any Meet, Zoom or Teams call.")
-                            .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                            .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 12)
                 .contentShape(Rectangle())
@@ -115,7 +115,7 @@ struct MeetingsConnectSheet: View {
                     if connected {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundColor(.green)
                     }
-                    Text(detail).font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                    Text(detail).font(.system(size: 13)).foregroundColor(Color.lookSecondary)
                 }
             }
             Spacer(minLength: 8)
@@ -124,7 +124,7 @@ struct MeetingsConnectSheet: View {
             } else if connected {
                 Text("Connected")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             } else {
                 Button { Haptics.light(); action() } label: { Text("Connect").fixedSize() }
                     .buttonStyle(SettingsPrimaryButtonStyle())

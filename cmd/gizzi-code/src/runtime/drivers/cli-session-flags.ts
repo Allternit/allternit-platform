@@ -1,5 +1,6 @@
 import type { AgentTask } from "@/runtime/runtime-driver"
 import { claudeBotFlags, claudeDisallowed } from "@/runtime/bots/bot-turn"
+import { claudeStepFlags } from "@/runtime/drivers/step-limits"
 import { getRuntime, listRuntimes, type SystemLayerVia } from "@/runtime/providers/discovery/runtime-registry"
 
 /**
@@ -31,7 +32,10 @@ export function claudePermissionFlags(ctx: {
   plan?: AgentTask["plan"]
   /** The caller approves tools itself (AgentTask.approveTool) over the stdio control channel. */
   approval?: { mode: string }
+  /** A step of a task: its own tools and nothing else, for a bot too. */
+  stepLimits?: AgentTask["stepLimits"]
 }): string[] {
+  if (ctx.stepLimits) return claudeStepFlags(ctx.stepLimits)
   if (ctx.bot) return claudeBotFlags(ctx.bot, ctx.mcp?.name)
   if (ctx.plan) {
     return ["--permission-mode", "plan", ...(ctx.mcp ? ["--permission-prompt-tool", `mcp__${ctx.mcp.name}__${CLI_PERMISSION_TOOL}`] : [])]

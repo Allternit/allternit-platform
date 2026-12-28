@@ -154,13 +154,13 @@ struct McpWatchStrip: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Watching \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Text("\(w.server) · \(note(w)) · \(McpWatchStrip.eventCountText(w.eventCount ?? 0))")
-                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .font(.caption).foregroundColor(Color.lookSecondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if w.truncated == true { missedLine }
                     if w.budgetReached != nil { limitWarning(Self.limitNote(w)) }
                     limitError(w)
                     if w.resolvedMode == "webhook" {
                         if let woke = wokeText(w.lastWokeAt, count: w.lastWakeCount) {
-                            Text(woke).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            Text(woke).font(.caption).foregroundColor(Color.lookSecondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         if let err = w.lastWakeError, !err.isEmpty {
                             Text(err).font(.caption).foregroundColor(Theme.statusWarning).lineLimit(1).truncationMode(.tail)
@@ -184,11 +184,11 @@ struct McpWatchStrip: View {
             if w.resolvedMode == "live", let tail = w.tail, !tail.isEmpty {
                 ForEach(Array(tail.suffix(3).enumerated()), id: \.offset) { _, line in
                     Text(line).font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        .foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
                 if let n = w.lineCount, n > 0 {
                     Button("Open all \(n) lines") { allLines = w }
-                        .font(.caption).foregroundColor(Color("TextSecondary"))
+                        .font(.caption).foregroundColor(Color.lookSecondary)
                         .frame(minHeight: 44, alignment: .leading)
                 }
             }
@@ -249,13 +249,13 @@ struct McpWatchStrip: View {
         if !budget, let ago = agoText(w.stateAt ?? w.lastEventAt) { reason += " · \(ago)" }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
-                Circle().fill(Color("TextSecondary").opacity(0.5)).frame(width: 8, height: 8).padding(.top, 5).accessibilityHidden(true)
+                Circle().fill(Color.lookSecondary.opacity(0.5)).frame(width: 8, height: 8).padding(.top, 5).accessibilityHidden(true)
                 Image(systemName: "eye").font(.system(size: 16))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(isPaused ? "Paused" : "Stopped"): \(Self.eventTitle(w.event))").font(.footnote.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Text("\(w.server) · \(w.eventCount ?? 0) event\(w.eventCount == 1 ? "" : "s")")
-                        .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Text(reason).font(.caption).foregroundColor(budget ? Self.warningText : Color("TextSecondary")).fixedSize(horizontal: false, vertical: true)
+                        .font(.caption).foregroundColor(Color.lookSecondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(reason).font(.caption).foregroundColor(budget ? Self.warningText : Color.lookSecondary).fixedSize(horizontal: false, vertical: true)
                     limitError(w)
                     if w.truncated == true { missedLine }
                 }
@@ -306,7 +306,7 @@ struct McpWatchStrip: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Watching \(Self.eventTitle(p.event))").font(.footnote.weight(.medium)).lineLimit(1)
                 Text("\(p.server) · Paused · \(McpWatchStrip.eventCountText(p.eventCount ?? 0))")
-                    .font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    .font(.caption).foregroundColor(Color.lookSecondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             button("Resume") { Task { await resume(p) } }
@@ -423,7 +423,7 @@ struct McpWatchAppEventSheet: View {
             List {
                 if let picked {
                     Section(picked.name ?? picked.id) {
-                        if events.isEmpty { Text(loading ? "Loading…" : "This app offers no events.").foregroundColor(Color("TextSecondary")) }
+                        if events.isEmpty { Text(loading ? "Loading…" : "This app offers no events.").foregroundColor(Color.lookSecondary) }
                         ForEach(events) { e in
                             Button { watchFor = e } label: {
                                 HStack { Image(systemName: "dot.radiowaves.left.and.right"); Text(e.title ?? e.name); Spacer() }
@@ -432,7 +432,7 @@ struct McpWatchAppEventSheet: View {
                         }
                     }
                 } else {
-                    if connectors.isEmpty { Text(loading ? "Loading…" : "No connected apps.").foregroundColor(Color("TextSecondary")) }
+                    if connectors.isEmpty { Text(loading ? "Loading…" : "No connected apps.").foregroundColor(Color.lookSecondary) }
                     ForEach(connectors) { c in
                         Button { Task { await pick(c) } } label: {
                             HStack { Text(c.name ?? c.id); Spacer(); Image(systemName: "chevron.right").font(.caption) }
@@ -440,7 +440,7 @@ struct McpWatchAppEventSheet: View {
                         }
                     }
                 }
-                if let message { Text(message).font(.footnote).foregroundColor(Color("TextSecondary")) }
+                if let message { Text(message).font(.footnote).foregroundColor(Color.lookSecondary) }
             }
             .navigationTitle("Watch an app event")
             .navigationBarTitleDisplayMode(.inline)
@@ -537,9 +537,9 @@ struct McpWatchSheetView: View {
             Form {
                 if let template, !watchStarted {
                     Section {
-                        Text(template.description).font(.footnote).foregroundColor(Color("TextSecondary"))
+                        Text(template.description).font(.footnote).foregroundColor(Color.lookSecondary)
                         Text("Review it, change what you want, then start. Nothing starts until you do.")
-                            .font(.footnote).foregroundColor(Color("TextSecondary"))
+                            .font(.footnote).foregroundColor(Color.lookSecondary)
                     }
                 }
                 Section {
@@ -550,7 +550,7 @@ struct McpWatchSheetView: View {
                                     .foregroundColor(Color("TextPrimary")).padding(.top, 2)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.title).font(.subheadline).foregroundColor(Color("TextPrimary"))
-                                    Text(c.reason).font(.caption).foregroundColor(Color("TextSecondary"))
+                                    Text(c.reason).font(.caption).foregroundColor(Color.lookSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer(minLength: 0)
@@ -573,7 +573,7 @@ struct McpWatchSheetView: View {
                         }
                         .disabled(watchStarted)
                         if let template, !template.instruction.isEmpty {
-                            Text(template.instruction).font(.caption).foregroundColor(Color("TextSecondary"))
+                            Text(template.instruction).font(.caption).foregroundColor(Color.lookSecondary)
                         }
                     }
                 }
@@ -592,14 +592,14 @@ struct McpWatchSheetView: View {
                 if watchStarted {
                     Section("Started. Recent activity:") {
                         if let history {
-                            if history.isEmpty { Text("Nothing yet.").font(.footnote).foregroundColor(Color("TextSecondary")) }
+                            if history.isEmpty { Text("Nothing yet.").font(.footnote).foregroundColor(Color.lookSecondary) }
                             ForEach(Array(history.prefix(5))) { h in
-                                Text("\(Self.when(h.at)) · \(h.line)").font(.caption).foregroundColor(Color("TextSecondary"))
+                                Text("\(Self.when(h.at)) · \(h.line)").font(.caption).foregroundColor(Color.lookSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         } else {
                             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading…").font(.caption) }
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                     }
                 }

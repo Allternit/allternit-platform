@@ -9,6 +9,9 @@ import com.allternit.feature.artifacts.child
 import com.allternit.feature.artifacts.list
 import com.allternit.feature.artifacts.num
 import com.allternit.feature.artifacts.str
+import com.allternit.feature.chat.RuntimeCall
+import com.allternit.feature.chat.mayHaveLeft
+import com.allternit.feature.chat.sendProblem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -128,19 +131,6 @@ class TeamMap(
     private fun rank(n: TeamNode): Int = if (n.id == me) 0 else if (!n.isBot) 1 else if (n.isMain == true) 2 else 3
     fun ordered(list: List<TeamNode>): List<TeamNode> =
         list.sortedWith(compareBy<TeamNode> { rank(it) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-    val roots: List<TeamNode>
-        get() = ordered(nodes.filter { n -> val p = parent(n.id); p == null || node(p) == null || createsCycle(n.id) })
-    private fun createsCycle(id: String): Boolean {
-        val seen = mutableSetOf(id)
-        var cursor = parent(id)
-        while (cursor != null && node(cursor) != null) {
-            if (cursor in seen) return cursor == id
-            seen += cursor
-            cursor = parent(cursor)
-        }
-        return false
-    }
-    fun children(of: String): List<TeamNode> = ordered(nodes.filter { it.id != of && parent(it.id) == of && !createsCycle(it.id) })
 
     fun waitingOn(botId: String): String? {
         jobs.firstOrNull { it.actor == botId && it.waitingOn != null && it.state == "waiting_approval" }?.let { return it.waitingOn }
@@ -154,11 +144,12 @@ class TeamMap(
         val uid = n.userId
         return asks.filter { it.actor == n.id || (uid != null && it.approverUserId == uid) }
     }
+    /** Rules about this one: scoped to it, for everyone when it is a bot, naming it as approver, or behind one of its asks. */
     fun rules(n: TeamNode): List<TeamRule> {
         val uid = n.userId
         val askRules = asks(n).mapNotNull { it.ruleId }.toSet()
         return rules.filter { r ->
-            r.id in askRules || (r.scopeKind == "bot" && r.scopeRef == n.id) ||
+            r.id in askRules || (n.isBot && r.scopeKind == "org") || (r.scopeKind == "bot" && r.scopeRef == n.id) ||
                 (r.scopeKind == "person" && uid != null && r.scopeRef == uid) || (uid != null && r.approverUserId == uid)
         }
     }
@@ -175,8 +166,6 @@ class TeamMap(
             for (a in asks) "${a.title} ${a.summary.orEmpty()}".firstOrNull { it in "€$£¥" }?.let { return it.toString() }
             return ""
         }
-    val botCount: Int get() = bots.size
-    val peopleCount: Int get() = people.size
 
     companion object {
         private fun app(o: JsonObject?): TeamAppRef? = o?.let { TeamAppRef(it.str("kind") ?: return null, it.str("ref") ?: return null, it.str("name")) }
@@ -298,8 +287,8 @@ sealed class TeamMapError(val text: String) {
                 "no_org" -> return Refused("Make a team first to set who reports to whom.")
                 "above_ceiling" -> return Refused("That level is above what this app allows here. Pick a lower level.")
                 "app_not_installed" -> return Refused("This app isn't installed for the bot's owner, so its level can't change.")
-                "bot_not_found" -> return Refused("This bot isn't on the team anymore. Reload the map.")
-                "rule_not_found" -> return Refused("This rule was deleted. Reload the map.")
+                "bot_not_found" -> return Refused("This bot isn't on the team anymore. Reload and try again.")
+                "rule_not_found" -> return Refused("This rule was deleted. Reload and try again.")
                 "invalid_rule" -> return Refused(plain(message) ?: "That rule doesn't work. Check each part and try again.")
             }
             return when {
@@ -331,14 +320,14 @@ object TeamMapClient {
 
     suspend fun map(): TeamResult<TeamMap> = wrap(LibraryNet.get("team/map")) { TeamMap.parse(it) }
 
-    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.send("PUT", "team/grants", buildJsonObject {
+    suspend fun setLevel(grant: TeamGrant, level: String): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("PUT", "team/grants", buildJsonObject {
         put("bot_kind", grant.botKind); put("bot_id", grant.botId); put("app_kind", grant.app.kind); put("app_ref", grant.app.ref); put("level", level)
     }))
 
     suspend fun setReportsTo(userId: String, managerUserId: String?): TeamResult<Unit> =
-        unit(LibraryNet.send("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
+        unit(LibraryNet.sendAsPerson("PUT", "team/people/${LibraryNet.escape(userId)}", JsonObject(mapOf("reports_to_user_id" to (managerUserId?.let { JsonPrimitive(it) } ?: JsonNull)))))
 
-    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.send("POST", "team/rules", input.json()))
+    suspend fun createRule(input: TeamRuleInput): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("POST", "team/rules", input.json()))
 
     /** `GET /team/rules`: every rule with all its fields. */
     suspend fun rules(): TeamResult<List<TeamFullRule>> = wrap(LibraryNet.get("team/rules")) { e ->
@@ -351,20 +340,20 @@ object TeamMapClient {
 
     /** `PATCH /team/rules/:id` (org owner/admin): cleared blanks are sent as null. */
     suspend fun updateRule(id: String, input: TeamRuleInput): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
+        unit(LibraryNet.sendAsPerson("PATCH", "team/rules/${LibraryNet.escape(id)}", input.json(clearsMissing = true)))
 
     /** `PATCH /team/rules/:id` with only `enabled` (the row's On/Off). */
     suspend fun setRuleEnabled(id: String, enabled: Boolean): TeamResult<Unit> =
-        unit(LibraryNet.send("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
+        unit(LibraryNet.sendAsPerson("PATCH", "team/rules/${LibraryNet.escape(id)}", buildJsonObject { put("enabled", enabled) }))
 
     /** `DELETE /team/grants?bot_kind&bot_id&app_kind&app_ref` (bot owner, org owner, admin). */
-    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.send(
+    suspend fun revokeGrant(grant: TeamGrant): TeamResult<Unit> = unit(LibraryNet.sendAsPerson(
         "DELETE",
         "team/grants?bot_kind=${LibraryNet.escape(grant.botKind)}&bot_id=${LibraryNet.escape(grant.botId)}" +
             "&app_kind=${LibraryNet.escape(grant.app.kind)}&app_ref=${LibraryNet.escape(grant.app.ref)}",
     ))
 
-    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.send("DELETE", "team/rules/${LibraryNet.escape(id)}"))
+    suspend fun deleteRule(id: String): TeamResult<Unit> = unit(LibraryNet.sendAsPerson("DELETE", "team/rules/${LibraryNet.escape(id)}"))
 
     /** Each store's own route from `ask.resolve`, with `decision` added (no new write path). */
     suspend fun resolve(ask: TeamAsk, approve: Boolean): TeamResult<Unit> {
@@ -373,8 +362,19 @@ object TeamMapClient {
         val url = (if (resolve.path.startsWith("/")) LibraryNet.absolute(resolve.path) else LibraryNet.url(resolve.path).toString()).toHttpUrlOrNull()
             ?: return TeamResult.Failed(TeamMapError.StoreUnavailable)
         val body = JsonObject((resolve.body ?: JsonObject(emptyMap())) + ("decision" to JsonPrimitive(if (approve) "approve" else "deny")))
-        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString())
-        return when (val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())) {
+        val proof = if (approve) com.allternit.feature.chat.personProof() else emptyMap()
+        val request = ApiCall.request(method, url, if (method == "GET") null else body.toString()).newBuilder()
+            .apply { proof.forEach { (k, v) -> header(k, v) } }.build()
+        val r = ApiCall.execute(LibraryNet.okHttp, ApiJson.default, request, JsonElement.serializer())
+        // What became of the send: an older computer's 200 can still mean it did not go out.
+        val answer = when (r) {
+            is ApiResult.Ok -> RuntimeCall.Ok(r.value)
+            is ApiResult.HttpError -> RuntimeCall.Http(r.status, r.code, r.message)
+            is ApiResult.Network -> RuntimeCall.Failed("", mayHaveRun = mayHaveLeft(r.cause))
+            is ApiResult.Decode -> null
+        }
+        answer?.let { sendProblem(it, approve) }?.let { return TeamResult.Failed(TeamMapError.Refused(it.message)) }
+        return when (r) {
             is ApiResult.Decode -> TeamResult.Ok(Unit)
             else -> unit(r)
         }

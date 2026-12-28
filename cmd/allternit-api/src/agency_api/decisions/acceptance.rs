@@ -232,7 +232,10 @@ pub fn explain_with(conn: &Connection, head: &str, kind: &str, b: &Bar) -> rusql
             (Some((to, why)), _) if *to == flywheel::LIVE => why.clone(),
             (_, flywheel::SHADOW) if !b.auto_promote => format!("auto-promotion is off for kind {kind}"),
             (_, flywheel::SHADOW) => format!(
-                "needs ≥ {} labelled at accuracy ≥ {} (have {} at {})", b.min_samples, b.promote_at, m.labelled, fmt(m.accuracy)
+                "needs ≥ {} labelled at accuracy ≥ {} with a 95% error bound ≤ {} (have {} at {}, bound {:.4}); most common answer {}, distinct decisions {}",
+                b.min_samples, b.promote_at, b.max_error_upper, m.labelled, fmt(m.accuracy),
+                flywheel::error_upper(m.labelled - m.correct, m.labelled), fmt(m.baseline),
+                m.distinct.map_or("n/a".into(), |d| d.to_string())
             ),
             _ => format!("head is {st}; only a shadow head is promoted"),
         },

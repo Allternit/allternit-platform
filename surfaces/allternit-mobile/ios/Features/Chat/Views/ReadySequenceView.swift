@@ -143,7 +143,9 @@ final class ReadySequenceModel: ObservableObject {
     func answer() async {
         guard !busy, let item, item.approveInline != false, trustedAnswerItemId != item.id else { return }
         switch item.answerKind {
-        case .approve: await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
+        case .approve:
+            guard item.approvesInline else { return }
+            await perform(item) { _ = try await self.approve(item.id, item.contentHash) }
         case .resolve:
             guard let kernel = item.kernel else { return }
             // D2-16i: Face ID / passcode first; only a passed check sends the approval.
@@ -240,6 +242,7 @@ final class ReadySequenceModel: ObservableObject {
     }
 
     private func perform(_ item: InboxItem, _ work: () async throws -> Void) async {
+        if let closed, closed.id == item.id { error = closed.problem.message; return }
         busy = true
         error = nil
         defer { busy = false }
@@ -248,10 +251,17 @@ final class ReadySequenceModel: ObservableObject {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             cardAnswered(from: index, settle: false)
         } catch {
-            if Self.isConflict(error) { await reloadCurrent(item) }
+            if let problem = error as? SendProblem {
+                self.error = problem.message
+                if problem.isClosed { closed = (item.id, problem) }
+            }
+            else if Self.isConflict(error) { await reloadCurrent(item) }
             else { self.error = FriendlyErrorMessage.from(error.localizedDescription) }
         }
     }
+
+    /// The card whose send was decided before or has no clear outcome: its message stays and only Skip moves on.
+    private var closed: (id: String, problem: SendProblem)?
 
     static func isConflict(_ error: Error) -> Bool {
         if case APIError.httpError(let status, _) = error { return status == 409 }
@@ -349,7 +359,16 @@ final class ReadySequenceModel: ObservableObject {
             sendPrompt: nil,
             runMutation: { [weak self] action in
                 guard let self else { return nil }
-                let line = try await self.approve(item.id, action.contentHash ?? item.contentHash)
+                // Only a ready draft's own card shows all it approves; the rest open to be read.
+                guard item.kind == "ready_action" || item.approvesInline else { self.openCurrent(); return nil }
+                if let closed = self.closed, closed.id == item.id { throw closed.problem }
+                let line: String?
+                do {
+                    line = try await self.approve(item.id, action.contentHash ?? item.contentHash)
+                } catch let problem as SendProblem {
+                    if problem.isClosed { self.closed = (item.id, problem) }
+                    throw problem
+                }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 self.cardAnswered(from: from)
                 return line
@@ -422,7 +441,7 @@ struct ReadySequenceView: View {
                     Text("All caught up")
                 }
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
                 .transition(.opacity)
@@ -443,12 +462,12 @@ struct ReadySequenceView: View {
         HStack {
             Text("\(model.index + 1) of \(model.total) ready for you")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityAddTraits(.updatesFrequently)
             Spacer()
             Button("Go to home") { model.goHome() }
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 32)
                 .overlay(Capsule().stroke(Color("BorderStrong").opacity(0.6), lineWidth: 1))
@@ -508,20 +527,20 @@ struct ReadyKindCard: View {
             if kind == .resolve, item.kernel != nil, let line = kernelAuthLine {
                 Text(line)
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityAddTraits(.isStaticText)
                     .accessibilityIdentifier("ready-kernel-auth-line")
             }
             if let error = model.error {
                 Text(error)
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityAddTraits(.isStaticText)
             }
             if kind == .resolve, let approval = trustApproval, let target = trustTarget,
                let host = approval.kernel.trustHost, model.trustedAnswerItemId != item.id {
                 Text(TrustedHostsClient.askFirstNote)
-                    .font(.footnote).foregroundColor(Color("TextSecondary"))
+                    .font(.footnote).foregroundColor(Color.lookSecondary)
                 Button("Approve and trust \(host)") {
                     Task { await model.answerAndTrust(approval, on: target) }
                 }
@@ -558,7 +577,7 @@ struct ReadyKindCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.person.map { "\(item.botName) · \($0)" } ?? item.botName)
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             if let kernel = item.kernel {
                 Text(kernel.actionSummary ?? item.summary)
                     .font(.system(size: 14, weight: .medium))
@@ -566,7 +585,7 @@ struct ReadyKindCard: View {
                 if let line = kernelLine(kernel) {
                     Text(line)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             } else {
                 Text(item.summary)
@@ -576,7 +595,7 @@ struct ReadyKindCard: View {
             if let body = item.text, !body.isEmpty, body != item.summary {
                 Text(body)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -623,7 +642,7 @@ struct ReadyKindCard: View {
                 if item.kernel != nil { quiet("Deny") { Task { await model.denyCurrent() } } }
             }
         case .approve:
-            if item.canApprove && item.approveInline != false {
+            if item.approvesInline {
                 primary(item.primary.label.isEmpty ? "Approve" : item.primary.label) { Task { await model.answer() } }
                 quiet(denyLabel) { Task { await model.denyCurrent() } }
             } else {
@@ -658,7 +677,7 @@ struct ReadyKindCard: View {
         } label: {
             Text(title)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
         }

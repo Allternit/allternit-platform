@@ -23,7 +23,7 @@ struct WorktreeCard: View {
                 Image(systemName: "arrow.triangle.branch")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Worktree")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer(minLength: 0)
                 Text(state)
                     .foregroundColor(gap.result == "refused" ? Color.orange : Color("TextPrimary"))
@@ -39,14 +39,14 @@ struct WorktreeCard: View {
             if let path = gap.path, !path.isEmpty {
                 Text(path)
                     .font(.caption.monospaced())
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(2)
                     .truncationMode(.head)
             }
             if let reason = gap.reason, !reason.isEmpty {
                 Text(reason)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(2)
             }
         }

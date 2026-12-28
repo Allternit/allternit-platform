@@ -191,7 +191,7 @@ internal class ReadySequenceModel(
         val current = item ?: return
         if (busy || current.approveInline == false) return
         when (current.answerKind) {
-            ReadyAnswerKind.Approve -> perform(current) { approve(current.id, current.contentHash) }
+            ReadyAnswerKind.Approve -> if (current.approvesInline) perform(current) { approve(current.id, current.contentHash) }
             ReadyAnswerKind.Resolve -> {
                 val kernel = current.kernel ?: return
                 perform(current) { ApproveOutcome(resolve(kernel.requestId, true)) }
@@ -231,7 +231,11 @@ internal class ReadySequenceModel(
         cardAnswered(index, settle = false)
     }
 
+    /** The card whose send was decided before or has no clear outcome: its message stays and only Skip moves on. */
+    private var closed: Pair<String, String>? = null
+
     private suspend fun perform(current: InboxItem, call: suspend () -> ApproveOutcome) {
+        closed?.takeIf { it.first == current.id }?.let { error = it.second; return }
         busy = true
         error = null
         try {
@@ -239,7 +243,10 @@ internal class ReadySequenceModel(
             when {
                 // A 409 = the item changed after it was drafted: reload the card.
                 out.conflict -> reloadCurrent(current)
-                out.failure != null -> error = out.failure
+                out.failure != null -> {
+                    error = out.failure
+                    if (out.closed) closed = current.id to out.failure
+                }
                 else -> cardAnswered(index, settle = false)
             }
         } finally {
@@ -334,8 +341,12 @@ internal class ReadySequenceModel(
         val from = index
         return AnswerCardHooks(
             approve = { action ->
+                closed?.takeIf { it.first == current.id }?.let { throw IllegalStateException(it.second) }
                 val out = approve(current.id, action.contentHash ?: current.contentHash)
-                if (out.failure != null) throw IllegalStateException(out.failure)
+                if (out.failure != null) {
+                    if (out.closed) closed = current.id to out.failure
+                    throw IllegalStateException(out.failure)
+                }
                 cardAnswered(from)
                 out.answerLine
             },
@@ -572,7 +583,7 @@ private fun ReadyCard(item: InboxItem, model: ReadySequenceModel, backend: ChatB
                         ReadyQuietButton("Deny", !model.busy && !authing, "readyDeny") { scope.launch { model.denyCurrent() } }
                     }
                 ReadyAnswerKind.Approve ->
-                    if (item.canApprove && inline) {
+                    if (item.approvesInline) {
                         ReadyPrimaryButton(
                             if (item.primaryAction == "approve" && item.primaryLabel.isNotBlank()) item.primaryLabel else "Approve",
                             !model.busy, "readyAnswer",

@@ -26,6 +26,11 @@ private enum IntentDirectory {
         return []
     }
 
+    static func tasks() async -> [TaskInfo] {
+        guard let svc = IntentServiceRegistry.current as? any TaskIntentServicing else { return [] }
+        return (try? await svc.listTasks()) ?? []
+    }
+
     static func matches(_ haystack: [String], _ needle: String) -> Bool {
         let n = needle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !n.isEmpty else { return true }
@@ -135,6 +140,40 @@ struct RoutineQuery: EntityStringQuery {
         await IntentDirectory.routines().filter { IntentDirectory.matches([$0.name], string) }.map(RoutineEntity.init)
     }
     func suggestedEntities() async throws -> [RoutineEntity] { await IntentDirectory.routines().map(RoutineEntity.init) }
+}
+
+// MARK: Task or workflow (Automation Tasks)
+
+struct TaskEntity: AppEntity, Sendable {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Task or Workflow"
+    static let defaultQuery = TaskQuery()
+
+    var id: String
+    var name: String
+    var detail: String
+
+    init(_ info: TaskInfo) { id = info.id; name = info.name; detail = TaskWording.subtitle(info) }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)", subtitle: "\(detail)")
+    }
+}
+
+struct TaskQuery: EntityStringQuery {
+    init() {}
+    /// A saved task that can't be looked up now (signed out, computer off,
+    /// deleted) keeps its id, so the action runs and says what is wrong.
+    func entities(for identifiers: [String]) async throws -> [TaskEntity] {
+        let list = await IntentDirectory.tasks()
+        return identifiers.compactMap { id in
+            if let hit = IntentDirectory.pick(list, id: id, name: \.name, itemId: \.id) { return TaskEntity(hit) }
+            return TaskInfo.isId(id) ? TaskEntity(TaskInfo(id: id, name: "Your task")) : nil
+        }
+    }
+    func entities(matching string: String) async throws -> [TaskEntity] {
+        await IntentDirectory.tasks().filter { IntentDirectory.matches([$0.name], string) }.map(TaskEntity.init)
+    }
+    func suggestedEntities() async throws -> [TaskEntity] { await IntentDirectory.tasks().map(TaskEntity.init) }
 }
 
 // MARK: Approval (inbox item). Never indexed in Spotlight.

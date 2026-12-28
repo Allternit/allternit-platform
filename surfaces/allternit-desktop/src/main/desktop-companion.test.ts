@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 
-const mocks = vi.hoisted(() => ({ appEvents: new Map<string, Function>(), handlers: new Map<string, Function>(), events: new Map<string, Function>(), windows: [] as any[], menu: [] as any[], stores: [] as any[], watchers: [] as Array<(event: string, file: string) => void>, cursor: { x: 100, y: 100 } }));
+const mocks = vi.hoisted(() => ({ appEvents: new Map<string, Function>(), handlers: new Map<string, Function>(), events: new Map<string, Function>(), windows: [] as any[], menu: [] as any[], stores: [] as any[], watchers: [] as Array<(event: string, file: string) => void>, cursor: { x: 100, y: 100 }, display: { workArea: { x: 0, y: 0, width: 1280, height: 800 }, bounds: { x: 0, y: 0, width: 1280, height: 800 } } }));
 vi.mock('node:fs', async (importOriginal) => ({ ...(await importOriginal<typeof import('node:fs')>()), watch: (_dir: string, cb: any) => { mocks.watchers.push(cb); return { unref() {} }; } }));
 vi.mock('electron-store', () => ({ default: class {
   store: any;
@@ -12,7 +12,7 @@ vi.mock('electron-store', () => ({ default: class {
 } }));
 vi.mock('electron', () => ({
   app: { whenReady: () => Promise.resolve(), on: (name: string, fn: Function) => mocks.appEvents.set(name, fn) },
-  screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getCursorScreenPoint: () => mocks.cursor, on: vi.fn() },
+  screen: { getPrimaryDisplay: () => mocks.display, getDisplayNearestPoint: () => mocks.display, getDisplayMatching: () => mocks.display, getCursorScreenPoint: () => mocks.cursor, on: vi.fn() },
   ipcMain: { handle: (name: string, fn: Function) => mocks.handlers.set(name, fn), on: (name: string, fn: Function) => mocks.events.set(name, fn) },
   Menu: { buildFromTemplate: (items: any[]) => { mocks.menu = items; return { popup: vi.fn() }; } },
   BrowserWindow: class extends EventEmitter {
@@ -64,25 +64,27 @@ describe('desktop companion windows', () => {
       vi.useRealTimers();
     }
   });
-  it('opens the bot HUD and keeps the pet anchored and scaled as HUD bounds change', () => {
+  it('opens the bot HUD from the pet, and never lets the HUD change the pet', () => {
     const openHud = vi.fn();
     const manager = installDesktopCompanion({ origin: () => 'http://localhost:8013', main: () => null, preload: '/preload.js', openHud });
     manager.start();
     const pet = mocks.windows[0];
     mocks.handlers.get('companion:update')!(sender(pet), { agentId: 'bot-1' });
     mocks.handlers.get('companion:open')!(sender(pet), 'chat');
-    expect(openHud).toHaveBeenCalledWith('bot-1');
+    const { x, y, width, height } = pet.getBounds();
+    const stood = { x, y, width, height };
+    // A click: the box opens from where the pet stands, or closes when open.
+    expect(openHud).toHaveBeenCalledWith('bot-1', expect.objectContaining({ x: stood.x, y: stood.y }), true);
     expect(mocks.windows).toHaveLength(1);
     manager.attachPetToHud({ x: 200, y: 260, width: 600, height: 300 });
-    expect(pet.getBounds()).toMatchObject({ x: 688, y: 192, width: 88, height: 88 });
     manager.attachPetToHud({ x: 400, y: 350, width: 800, height: 400 });
-    expect(pet.getBounds()).toMatchObject({ x: 1064, y: 258, width: 112, height: 112 });
-    mocks.handlers.get('companion:update')!(sender(pet), { agentId: 'bot-2' });
-    expect(pet.getBounds()).toMatchObject({ x: 1064, y: 258, width: 112, height: 112 });
-    mocks.handlers.get('companion:update')!(sender(pet), { size: 120 });
-    expect(pet.getBounds()).toMatchObject({ x: 1064, y: 258, width: 112, height: 112 });
+    expect(pet.getBounds()).toMatchObject(stood);
+    expect(mocks.stores[0].store.size).toBe(80);
+    // Opened on a mark: the pet stands at the box's bottom-right corner, at its own size.
+    manager.attachPetToHud({ x: 200, y: 260, width: 600, height: 300 }, true);
+    expect(pet.getBounds()).toMatchObject({ x: 796, y: 470, width: 96, height: 96 });
     manager.detachPetFromHud();
-    expect(pet.getBounds().y).toBeGreaterThan(500);
+    expect(pet.getBounds()).toMatchObject(stood);
   });
   it('uses an independent transparent pet and separate quick chat window', async () => {
     const manager = installDesktopCompanion({ origin: () => 'http://localhost:8013', main: () => null, preload: '/preload.js' });
@@ -462,5 +464,137 @@ describe('desktop pet offers', () => {
       const next = await t.invoke('companion:offer-settings-set', t.main, { cooldownMs: 5, bubbleMs: 'x', blockList: ['Slack', ' slack ', 'Slack', 7], tailChars: 99_999 });
       expect(next).toMatchObject({ cooldownMs: 30_000, bubbleMs: 12_000, blockList: ['Slack'], tailChars: 8000, enabled: true });
     } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
+  });
+});
+
+describe('the pet on the Dock (Mac)', () => {
+  const screenRect = { x: 0, y: 0, width: 1280, height: 800 };
+  const shown = { v: 1 as const, trusted: true, found: true, edge: 'bottom' as const, hidden: false, screen: screenRect,
+    icon: { x: 600, y: 730, width: 60, height: 60 }, dock: { x: 300, y: 724, width: 680, height: 72 } };
+  const hidden = { ...shown, hidden: true, icon: { ...shown.icon, y: 805 }, dock: { ...shown.dock, y: 799 } };
+  // Standing on the icon's top, and on the screen's bottom edge at the icon's x (pet side 96).
+  const onIcon = { x: 582, y: 634, width: 96 };
+  const onEdge = { x: 582, y: 704, width: 96 };
+
+  function setup() {
+    const main = { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false, isFocused: () => false, getBounds: () => ({ x: 0, y: 0, width: 200, height: 200 }), webContents: { mainFrame: {}, send: vi.fn() } } as any;
+    const openHud = vi.fn(); const onPetDropped = vi.fn(); const onPetLanded = vi.fn();
+    const stop = vi.fn();
+    let hudOpen = false;
+    let read: (reading: any) => void = () => {};
+    const manager = installDesktopCompanion({
+      origin: () => 'http://localhost:8013', main: () => main, preload: '/preload.js', openHud, onPetDropped, onPetLanded,
+      closeHud: () => manager.detachPetFromHud(), moveHudWithPet: () => hudOpen,
+      dock: (onReading) => { read = onReading; return { stop }; },
+    });
+    manager.start();
+    const pet = mocks.windows[0];
+    const drag = (phase: string) => mocks.events.get('companion:drag')!(sender(pet), phase);
+    const dragTo = (x: number, y: number) => {
+      const b = pet.getBounds();
+      mocks.cursor = { x: b.x + 48, y: b.y + 48 }; drag('start');
+      mocks.cursor = { x, y }; drag('move'); drag('end');
+    };
+    return { main, manager, pet, openHud, onPetDropped, onPetLanded, stop, drag, dragTo, read: (r: any) => read(r), setHud: (open: boolean) => { hudOpen = open; }, store: mocks.stores[0] };
+  }
+
+  it('starts bottom right, stands on the icon once the Dock answers, and steps with a hiding Dock', () => {
+    const t = setup();
+    expect(t.pet.getBounds()).toMatchObject({ x: 1160, y: 680 });
+    t.read({ v: 1, trusted: false, found: false });
+    expect(t.pet.getBounds()).toMatchObject({ x: 1160, y: 680 });
+    t.read(hidden);
+    expect(t.pet.getBounds()).toMatchObject(onEdge);
+    t.read(shown);
+    expect(t.pet.getBounds()).toMatchObject(onIcon);
+    t.read(hidden);
+    expect(t.pet.getBounds()).toMatchObject(onEdge);
+    // The Dock spot is never written down as the pet's own.
+    expect(t.store.store.position).toBeUndefined();
+  });
+
+  it('stays exactly where it is dropped, opens nothing, and ignores the Dock from then on', () => {
+    const t = setup();
+    t.read(shown);
+    t.dragTo(400, 300);
+    expect(t.pet.getBounds()).toMatchObject({ x: 352, y: 252 });
+    expect(t.openHud).not.toHaveBeenCalled();
+    expect(t.onPetDropped).toHaveBeenLastCalledWith(expect.objectContaining({ x: 352, y: 252 }));
+    expect(t.stop).toHaveBeenCalled();
+    t.read(hidden);
+    expect(t.pet.getBounds()).toMatchObject({ x: 352, y: 252 });
+  });
+
+  it('keeps its Dock seat through a click, and offers no window for it', () => {
+    const t = setup();
+    t.read(shown);
+    t.drag('start'); t.drag('end');
+    t.read(hidden);
+    expect(t.pet.getBounds()).toMatchObject(onEdge);
+    expect(t.onPetDropped).not.toHaveBeenCalled();
+  });
+
+  it('goes back above the icon when dropped on the Dock, or reset', () => {
+    const t = setup();
+    t.read(shown);
+    t.dragTo(400, 300);
+    const b = t.pet.getBounds();
+    mocks.cursor = { x: b.x + 48, y: b.y + 48 }; t.drag('start');
+    mocks.cursor = { x: 350, y: 760 }; t.drag('move');
+    t.read(shown); // the helper runs again while the pet is dragged
+    t.drag('end');
+    expect(t.pet.getBounds()).toMatchObject(onIcon);
+    expect(t.onPetDropped).toHaveBeenLastCalledWith(null);
+    expect(t.store.store.position).toBeUndefined();
+    t.dragTo(400, 300);
+    t.manager.reset();
+    expect(t.pet.getBounds()).toMatchObject(onIcon);
+  });
+
+  it('attaches the window at once when it is dropped with its box open', () => {
+    const t = setup();
+    t.read(shown);
+    t.setHud(true);
+    t.manager.attachPetToHud({ x: 300, y: 400, width: 600, height: 220 });
+    t.dragTo(400, 300);
+    expect(t.onPetLanded).toHaveBeenCalledTimes(1);
+    expect(t.onPetDropped).not.toHaveBeenCalled();
+  });
+
+  it('is back on the Dock after a bot was carried out and brought home', () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.read(shown);
+      const carry = (phase: string, agentId?: string) => mocks.events.get('companion:carry')!(sender(t.main), { phase, agentId });
+      mocks.cursor = { x: 500, y: 300 };
+      carry('start', 'scout'); carry('drop');
+      expect(t.pet.getBounds()).toMatchObject({ x: 452, y: 252 });
+      mocks.cursor = { x: 100, y: 100 };
+      t.drag('end');
+      t.read(shown);
+      expect(t.pet.getBounds()).toMatchObject(onIcon);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('runs after the mouse while pointing, never takes the click, and goes back to its seat', () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.read(shown);
+      t.pet.visible = true;
+      t.manager.startFollowing();
+      mocks.cursor = { x: 200, y: 200 };
+      vi.advanceTimersByTime(20);
+      expect(t.pet.getBounds()).toMatchObject({ x: 208, y: 210 });
+      mocks.events.get('companion:ignore-mouse')!(sender(t.pet), false);
+      expect(t.pet.ignoreMouse).toBe(true);
+      t.read(hidden);
+      expect(t.pet.getBounds()).toMatchObject({ x: 208, y: 210 });
+      t.manager.stopFollowing();
+      vi.advanceTimersByTime(1);
+      expect(t.pet.ignoreMouse).toBe(false);
+      expect(t.pet.getBounds()).toMatchObject(onEdge);
+    } finally { vi.useRealTimers(); }
   });
 });

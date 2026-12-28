@@ -43,8 +43,10 @@ COALESCE_S = 0.25  # A reader that waited on another reader reuses a map this fr
 PREWARM_WHILE_USED_S = 600.0  # Prewarm the frontmost app while a read happened this recently.
 
 # Control (Agents wall D6/D7). These always answer, halted or not.
-# ``own_screen`` is here too: "Bring it here" must work after a Stop.
-CONTROL_METHODS = frozenset({"ping", "status", "hello", "router", "halt", "resume", "person_activity", "own_screen"})
+# ``own_screen`` is here too: "Bring it here" must work after a Stop. So is
+# ``human_window``: it carries a person's own actions, never an agent's.
+CONTROL_METHODS = frozenset({"ping", "status", "hello", "router", "halt", "resume", "person_activity", "own_screen",
+                             "human_window"})
 # Ops that put input on this computer. While one runs, and for
 # PERSON_WINDOW_S after, a person's own input pauses the driver.
 INPUT_METHODS = frozenset({"act", "run_batch", "safari_window"})
@@ -114,6 +116,9 @@ class Driver:
         # display. Their input never arms or waits on a person pause (the person's
         # mouse is theirs), but a halt still stops it.
         self._own_pids: dict[int, str] = {}
+        # Own-screen apps with a window here for a person (human_window): pid -> that
+        # window, or None for all of them.
+        self._human_here: dict[int, int | None] = {}
         self._own_inputs = 0
         self._own_input_end = float("-inf")
         self._own_follow: threading.Thread | None = None
@@ -244,16 +249,25 @@ class Driver:
             return False
         try:
             if p.get("pid"):
-                return int(p["pid"]) in self._own_pids
+                return self._own_window(int(p["pid"]), p.get("window_id"))
             if p.get("element"):
                 key = self.maps.window_of(p["element"]) or self.vision.maps.window_of(p["element"])
                 t = self._targets.get(key) if key else None
-                return t is not None and t.pid in self._own_pids
+                return t is not None and self._own_window(t.pid, t.window_id)
             app = str(p.get("app") or "").strip().lower()
             pid = self._pids.get(app) if app else None
-            return pid is not None and pid in self._own_pids
+            return pid is not None and self._own_window(pid, p.get("window_id"))
         except Exception:
             return False
+
+    def _own_window(self, pid: int, window_id: Any = None) -> bool:
+        """An own-screen app's window, unless a person has it here (``human_window``)."""
+        if pid not in self._own_pids:
+            return False
+        if pid not in self._human_here:
+            return True
+        here = self._human_here[pid]
+        return here is not None and bool(window_id) and int(window_id) != here
 
     def _person_seen(self, source: str) -> bool:
         """A person used the keyboard or pointer. Pauses the driver when an
@@ -439,6 +453,7 @@ class Driver:
                     self._own_pids[pid] = label
                 else:
                     self._own_pids.pop(pid, None)
+                    self._human_here.pop(pid, None)
             moved.append({"pid": pid, "app": label})
         if self._own_pids:
             self._start_own_follow()
@@ -449,6 +464,13 @@ class Driver:
             out["message"] = failed[0]["reason"] if failed else "No app window could move to the agents' screen."
         log.info("own_screen %s: moved=%d failed=%d", mode, len(moved), len(failed))
         return out
+
+    def human_window(self, p: dict[str, Any] | None = None) -> dict[str, Any]:
+        """One app for a person, while an agent waits for them (``request_human``):
+        ``op`` probe, bring, return, picture or input. See ``human_window.py``."""
+        from . import human_window
+
+        return human_window.run(self, p or {})
 
     def _sleep(self, seconds: float) -> None:
         """A batch's wait step: wakes at once on halt or a person pause."""
@@ -776,6 +798,8 @@ class Driver:
         t = self._targets.pop(key, None)
         self._snaps.pop(key, None)
         self.maps.forget(key)
+        if t is not None and t.pid in self._own_pids and self._arc_ok() and self.arc.running(t.pid):
+            return  # Releasing it would bring its windows back here while an agent waits.
         if t is not None and self._arc_ok() and not any(o.pid == t.pid for o in self._targets.values()):
             self.arc.release(t.pid)
             self._labels.pop(t.pid, None)
@@ -1475,6 +1499,8 @@ class Driver:
             # A Safari window per agent run, act's focus option and the Safari
             # key queue (macOS, arc engine).
             "safari_window": self._arc_ok(),
+            # One app for a person (request_human). Windows: probe, bring and return only.
+            "human_window": self._arc_ok() or (self._native_ok() and hasattr(self.native, "bring_forward")),
             # halt / resume / person_activity, and the driver_halted /
             # person_active refusals (Agents wall D6/D7).
             "halt": True,

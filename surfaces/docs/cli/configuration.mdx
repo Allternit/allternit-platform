@@ -165,6 +165,10 @@ To choose the mascot yourself, set `headerArt` in `~/.gizzi/settings.json` or `G
 
 The `config.toml` file is created with `0o600` permissions when auth profiles containing secrets are written.
 
+## `.env` files
+
+`.env` files often hold passwords and keys. Reading one asks you first. A search of a folder (`grep`) skips them, unless your configuration lets `read` open that file. Naming the file in the search asks, as reading does. Example and template files such as `.env.example` are not skipped. Steps of an [Automation Task](/guides/automation-tasks) cannot read or search them.
+
 ## Usage sharing
 
 When you are signed in to Allternit Cloud, Gizzi Code sends two usage events: `code.session_started` (which harness started) and `gizzi.command` (the name of a slash command, such as `plan`). It never sends prompts, replies, file names or paths, or command arguments. When you are not signed in, it sends nothing.

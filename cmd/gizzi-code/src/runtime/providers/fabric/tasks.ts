@@ -23,6 +23,9 @@ export interface FabricTask {
   status_detail: string | null
   result: { text?: string; artifact_ids: string[]; context?: FabricContext.Report } | null
   error: { class?: string; detail?: string; user_action?: string | null } | null
+  /** The account the task runs on, once routed. */
+  routing?: { provider?: string; account_id?: string | null }
+  attempts?: Array<{ account_id?: string | null; provider_thread_id?: string | null }>
 }
 
 export interface FabricTaskBody {

@@ -185,6 +185,88 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AgentSession" }
         default: { $ref: "#/components/responses/Error" }
+  /agent-sessions/{id}/accounts:
+    get:
+      operationId: getThreadAccounts
+      summary: The coding accounts this thread can use, their plan usage, and whether it can switch
+      x-base: api
+      x-handler: cmd/allternit-api/src/agent_session_routes.rs thread_accounts
+      tags: [Sessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The thread's accounts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ThreadAccounts" }
+        "403":
+          description: "`not_personal_runtime`, or `remote_runtime` when another computer runs this thread's CLI."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`accounts_unavailable`. The web subscriptions' computer did not answer; try again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "404":
+          description: No such thread (`not_found`), or this runtime predates accounts (`accounts_not_supported`; use the older subscriptions route).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: switchThreadAccount
+      summary: Move this one thread to another account. Refetch on 409, never retry by itself
+      x-base: api
+      x-handler: cmd/allternit-api/src/agent_session_routes.rs thread_accounts
+      tags: [Sessions]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, revision, shareRecentText]
+              properties:
+                account: { type: string }
+                revision: { type: string, description: "`revision` from the GET." }
+                shareRecentText: { type: boolean, const: true, description: The new account gets the thread's recent text. }
+      responses:
+        "200":
+          description: Switched.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [switched]
+                properties:
+                  switched: { type: boolean }
+        "403":
+          description: "`not_personal_runtime`, or `remote_runtime` when another computer runs this thread's CLI."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "503":
+          description: "`accounts_unavailable`. The web subscriptions' computer did not answer; try again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: Not switched.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, reason]
+                properties:
+                  error: { type: string, enum: [conflict] }
+                  reason: { type: string, enum: [stale_revision, busy, account_unavailable] }
+        default: { $ref: "#/components/responses/Error" }
   /sessions/{id}/tool-calls:
     parameters:
       - name: id
@@ -570,6 +652,182 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderList" }
         default: { $ref: "#/components/responses/Error" }
+  /providers/accounts:
+    get:
+      operationId: listAllProviderAccounts
+      summary: Every subscription provider on this computer with its accounts and plan usage
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs list_all_accounts
+      tags: [Models]
+      responses:
+        "200":
+          description: Accounts grouped by provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups:
+                    type: array
+                    items: { $ref: "#/components/schemas/AccountGroup" }
+        "403": { $ref: "#/components/responses/NotPersonalRuntime" }
+        "404":
+          description: "`accounts_not_supported`. This runtime predates accounts."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts:
+    get:
+      operationId: listProviderAccounts
+      summary: One provider's accounts, the default login first
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs list_cli_accounts
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts, multi, tier, can_add]
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProviderAccount" }
+                  multi: { type: boolean, description: "Older name for tier multi." }
+                  tier: { type: string, enum: [multi, single] }
+                  can_add: { type: boolean }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts/{account}/connect:
+    post:
+      operationId: reconnectProviderAccount
+      summary: Sign in again to an existing account that is signed out. Never changes the default brain
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs reconnect_cli_account
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: path, required: true, schema: { type: string }, description: "An account id, or `default` for the CLI's stock login (single-account CLIs too)." }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remote: { type: boolean, default: false, description: The person is not at this computer. Prefer a sign-in they can finish on any device. }
+      responses:
+        "200":
+          description: "`started`, or `not_installed` when the CLI is missing. Then poll the account's `/status`; paste a code with `/connect/code`."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider, label, page]
+                properties:
+                  status: { type: string, enum: [started, not_installed] }
+                  provider: { type: string }
+                  label: { type: string }
+                  page: { type: string }
+                  account:
+                    type: object
+                    required: [id, label]
+                    properties:
+                      id: { type: string }
+                      label: { type: string }
+                  login: { $ref: "#/components/schemas/AccountLogin" }
+                additionalProperties: true
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`already_signed_in`, `account_unavailable` (its folder is missing, a link, or open to other users) or `gizzi_update_needed`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts/{account}/status:
+    get:
+      operationId: getProviderAccountStatus
+      summary: How an account's sign-in is going. Never changes the default brain
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs cli_account_status
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: path, required: true, schema: { type: string }, description: "An account id, or `default` for the CLI's stock login (single-account CLIs too)." }
+      responses:
+        "200":
+          description: The sign-in's state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, provider, label, account, login]
+                properties:
+                  status: { type: string, enum: [success, failed, pending] }
+                  provider: { type: string }
+                  label: { type: string }
+                  account: { $ref: "#/components/schemas/ProviderAccount" }
+                  login:
+                    oneOf:
+                      - { $ref: "#/components/schemas/AccountLogin" }
+                      - { type: "null" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/accounts/{account}/connect/code:
+    post:
+      operationId: submitProviderAccountCode
+      summary: Paste the code a sign-in page showed into the waiting sign-in
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs submit_cli_account_code
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: path, required: true, schema: { type: string }, description: "An account id, or `default` for the CLI's stock login (single-account CLIs too)." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 4096 }
+      responses:
+        "200":
+          description: Sent to the CLI.
+          content:
+            application/json:
+              schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`no_login_waiting`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{id}/quota:
+    get:
+      operationId: getProviderQuota
+      summary: Plan usage windows for a subscription provider, for the default login or one account
+      x-base: api
+      x-handler: cmd/allternit-api/src/provider_routes.rs get_provider_quota
+      tags: [Models]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: account, in: query, required: false, schema: { type: string }, description: An account id. Left out or `default` reads the default login. }
+      responses:
+        "200":
+          description: "The reading, or a `status` that says why there is none (`unsupported`, `error`, signed out)."
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string } }, additionalProperties: true }
+        "403": { $ref: "#/components/responses/NotPersonalRuntime" }
+        default: { $ref: "#/components/responses/Error" }
   /api/agent-chat:
     post:
       operationId: agentChat
@@ -790,6 +1048,7 @@ paths:
         - `computer.action`: `ComputerActionEventData`
         - `computer.confirmation_required`: `ComputerConfirmationRequiredEventData`
         - `computer.human_requested` / `computer.human_resumed`: `ComputerHumanEventData`
+        - `computer.human_window_changed`: `ComputerHumanWindowChangedEventData`
         - `computer.block_detected`: `ComputerBlockDetectedEventData`
         - `computer.block_resolved`: `ComputerBlockResolvedEventData`
         - `computer.agent_display`: `ComputerAgentDisplayEventData`
@@ -864,13 +1123,164 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorBody" }
         default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/human-window:
+    get:
+      operationId: getComputerHumanWindow
+      summary: The oldest open `request_human` ask on this computer
+      description: |
+        For a screen opened after `computer.human_requested` went out (from a
+        notification, or after a reconnect). Owner only; it changes nothing, so
+        no person proof. `ask` is null when nothing waits. A secret ask is never
+        returned. A 404 means an older server.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_v2.rs get_human_window
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "The open ask; `ask` is null when nothing waits."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowLookup" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: answerComputerHumanWindow
+      summary: Answer an open `request_human` ask (bring the app here, done, or stop)
+      description: |
+        `bring` moves only the ask's app to the person's screen (`phase: here`).
+        It must come from Desktop on that same Mac. `done` sends the app back,
+        restores the person's front app and resumes the agent. `stop` does the
+        same and stops the run. Both answer `phase: closed`. Owner only, with
+        person proof (`X-Allternit-Human-Proof`, or the Clerk session bearer).
+        `POST /computers/{id}/human-done` stays for older clients and completes
+        the oldest open ask, or only the one named by an optional
+        `{ "ask_id": ... }` body (409 `ask_changed` / `no_open_ask`). It needs no
+        person proof but refuses `machine_caller`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_v2.rs post_human_window
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HumanWindowRequest" }
+      responses:
+        "200":
+          description: Done.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowResponse" }
+        "400":
+          description: "`bad_input`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "403":
+          description: "`person_required` (no person proof), `machine_caller` (a run, agent, API key or MCP credential), or `not_this_mac` (`bring` from anywhere but Desktop on that Mac)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "409":
+          description: "`no_open_ask`, `ask_changed` (`ask_id` is not the open ask), `cannot_bring` or `app_not_running`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/human-window/picture:
+    get:
+      operationId: getComputerHumanWindowPicture
+      summary: A picture of the open ask's app window only
+      description: |
+        The server picks the window from the ask; a client can't name one. Send
+        the last `hash` as `after` to get `{ "unchanged": true, "hash" }` when
+        nothing moved. Owner only, with the same person proof as
+        `POST /computers/{id}/human-window`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_v2.rs get_human_picture
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: ask_id, in: query, required: true, schema: { type: string } }
+        - { name: after, in: query, required: false, schema: { type: string }, description: The `hash` of the picture the client already shows. }
+      responses:
+        "200":
+          description: The picture, or `unchanged`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowPicture" }
+        "400":
+          description: "`bad_input`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "403":
+          description: "`person_required` (no person proof) or `machine_caller` (a run, agent, API key or MCP credential)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "409":
+          description: "`no_open_ask`, `ask_changed`, `app_not_running` or `no_picture`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        default: { $ref: "#/components/responses/Error" }
+  /computers/{id}/human-window/input:
+    post:
+      operationId: sendComputerHumanWindowInput
+      summary: One tap, text, key or scroll into the open ask's app window
+      description: |
+        Goes to that window only, in the background. `x` and `y` are fractions
+        of the picture (0 to 1). `text` is never logged, stored, returned or
+        shown to the agent. Owner only, with the same person proof as
+        `POST /computers/{id}/human-window`.
+      x-base: api
+      x-handler: cmd/allternit-api/src/computer_v2.rs post_human_input
+      tags: [Computers]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HumanWindowInput" }
+      responses:
+        "200":
+          description: Sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+        "400":
+          description: "`bad_input`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "403":
+          description: "`person_required` (no person proof) or `machine_caller` (a run, agent, API key or MCP credential)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "409":
+          description: "`no_open_ask`, `ask_changed`, `app_not_running` or `no_picture`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HumanWindowError" }
+        "423":
+          description: "`computer_controlled_elsewhere`: another person has control of this computer."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        default: { $ref: "#/components/responses/Error" }
   /computers/{id}/block-resolve:
     post:
       operationId: resolveComputerBlock
       summary: Answer a `computer.block_detected` hold (continue, stop, or re-run on the person's Mac)
       description: |
         `continue`: the person signed in or solved the page; the run goes on and
-        the same domain + kind won't hold this run again. `stop`: the run ends.
+        the same domain + kind won't hold this run again. `stop`: the run ends,
+        and later calls with its `run_id` answer `run_stopped`.
         `rerun`: the run ends here and the CLIENT starts a new run on
         `rerun_target` (one of the event's `rerun_targets`) with
         `rerun_of` set to the returned `run_id` on its toolset calls. The server
@@ -3381,6 +3791,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorBody" }
+    NotPersonalRuntime:
+      description: "`not_personal_runtime`. Accounts are listed and switched only by their owner, on the owner's own computer."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
     HumanOnly:
       description: "`human_only`. Only a person in an Allternit app can do this. OAuth clients, API keys and bot tokens are refused, here and at the MCP edge (MCP tools runtime_session_respond and runtime_session_chain)."
       content:
@@ -3588,6 +4003,9 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
+        context_window: { type: integer, description: "Tokens. Omitted when unknown and on Allternit Cloud rows (read /v1/models)." }
+        input_per_1m_usd: { type: number, description: "List price, USD per 1M input tokens. Omitted when unknown and on Allternit Cloud rows." }
+        output_per_1m_usd: { type: number, description: "List price, USD per 1M output tokens. Omitted when unknown and on Allternit Cloud rows." }
     ProviderInfo:
       type: object
       description: provider_routes.rs `ProviderInfo`.
@@ -3602,6 +4020,77 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ProviderModel" }
         status: { type: string }
+    AccountUsage:
+      type: object
+      description: Plan usage. No reading is never filled in with a guess.
+      required: [state, windows, observedAt, source]
+      properties:
+        state: { type: string, enum: [ok, unavailable, error] }
+        windows:
+          type: array
+          items:
+            type: object
+            required: [id, label, usedRatio, resetAt]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              usedRatio: { type: number, minimum: 0, maximum: 1 }
+              resetAt: { type: [string, "null"], format: date-time }
+        observedAt: { type: [string, "null"], format: date-time }
+        source: { type: string, enum: [live, last_run, page] }
+    ProviderAccount:
+      type: object
+      required: [id, label, identity, authenticated, is_default, plan, usage]
+      properties:
+        id: { type: string, description: "`default` (the CLI's stock login), `ca_…`, or a web subscription's account id." }
+        label: { type: string }
+        identity: { type: [string, "null"] }
+        authenticated: { type: boolean }
+        is_default: { type: boolean }
+        plan: { type: [string, "null"] }
+        usage: { $ref: "#/components/schemas/AccountUsage" }
+    AccountLogin:
+      type: object
+      description: The CLI's own sign-in, as it runs.
+      properties:
+        url: { type: [string, "null"] }
+        code: { type: [string, "null"] }
+        needsCode: { type: boolean }
+        exited: { type: boolean }
+        error: { type: [string, "null"] }
+        hint: { type: [string, "null"] }
+    AccountGroup:
+      type: object
+      required: [kind, provider, tool, tier, can_add, installed, accounts]
+      properties:
+        kind: { type: string, enum: [cli, web] }
+        provider: { type: string }
+        tool: { type: [string, "null"] }
+        tier: { type: string, enum: [multi, single] }
+        can_add: { type: boolean }
+        installed: { type: boolean }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderAccount" }
+    ThreadAccounts:
+      type: object
+      required: [kind, accounts]
+      properties:
+        kind: { type: string, enum: [cli, web, none] }
+        provider: { type: [string, "null"] }
+        tool: { type: [string, "null"] }
+        tier: { type: string, enum: [multi, single] }
+        can_add: { type: boolean }
+        can_switch: { type: boolean }
+        blocked: { type: [string, "null"], enum: [busy, remote_runtime, child_thread, null] }
+        current: { type: [string, "null"] }
+        revision: { type: string, description: Opaque. Send it back with a switch. }
+        paused: { type: boolean }
+        approaching: { type: boolean }
+        resetAt: { type: [integer, "null"], format: int64, description: Epoch milliseconds. }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderAccount" }
     ProviderList:
       type: object
       required: [providers]
@@ -3751,7 +4240,7 @@ components:
       properties:
         type:
           type: string
-          enum: [computer.action, computer.confirmation_required, computer.human_requested, computer.human_resumed, computer.block_detected, computer.block_resolved, computer.agent_display]
+          enum: [computer.action, computer.confirmation_required, computer.human_requested, computer.human_window_changed, computer.human_resumed, computer.block_detected, computer.block_resolved, computer.agent_display]
         ts: { type: string }
         data:
           type: object
@@ -3948,7 +4437,7 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/ApprovalCardItem" }, description: "`run_batch` only." }
     ComputerHumanEventData:
       type: object
-      description: computer_v2.rs `emit_human_event` (`human_requested` / `human_resumed`). `human_requested` is also pushed as `aci_human`. Done is `POST /computers/{id}/human-done`.
+      description: computer_v2.rs `emit_human_event` (`human_requested` / `human_resumed`). `human_requested` is also pushed as `aci_human`. With an `ask_id`, answer through `POST /computers/{id}/human-window`; without one, done is `POST /computers/{id}/human-done`. A secret ask has none of the `ask_id` fields.
       required: [computer_id, reason, run_id, live_view, input_enabled]
       properties:
         computer_id: { type: string }
@@ -3963,6 +4452,100 @@ components:
         kind: { type: string, enum: [safari_profile], description: "`safari_profile`: a browser run on this Mac needs the \"Allternit Agent\" Safari profile; show `steps`, then Continue (`human-done`)." }
         steps: { type: array, items: { type: string }, description: "With `kind: safari_profile`: the driver's setup steps." }
         setup_reason: { type: string, description: "With `kind: safari_profile`: why the driver couldn't make the profile." }
+        ask_id: { type: string, description: "This ask. Absent from an older server." }
+        app: { $ref: "#/components/schemas/HumanWindowApp" }
+        can_bring: { type: boolean, description: "`human_requested`: Desktop on that Mac can bring the app here." }
+        app_place: { type: string, enum: [own, here], description: "`human_requested`: where the app is now, the agents' own screen or the person's." }
+        picture: { type: boolean, description: "`human_requested`: `GET /computers/{id}/human-window/picture` can show it." }
+        phase: { type: string, enum: [asked], description: "`human_requested` only." }
+        stopped: { type: boolean, description: "`human_resumed`: the person stopped the run." }
+        app_returned: { type: boolean, description: "`human_resumed`: the app went back to where it was." }
+        front_restored: { type: boolean, description: "`human_resumed`: the person's front app is in front again." }
+        return_note: { type: string, enum: [app_quit, was_here, driver_unavailable], description: "`human_resumed`: why the app did not go back." }
+    ComputerHumanWindowChangedEventData:
+      type: object
+      description: The open ask's app came to the person's screen (`here`) or is waiting again (`asked`). Ignore it when `ask_id` is not the ask on show.
+      required: [computer_id, run_id, ask_id, phase]
+      properties:
+        computer_id: { type: string }
+        run_id: { type: string }
+        ask_id: { type: string }
+        phase: { type: string, enum: [asked, here] }
+        can_bring: { type: boolean, description: "False once the app turned out not to come forward: show Click when done." }
+        app: { $ref: "#/components/schemas/HumanWindowApp" }
+    HumanWindowLookup:
+      type: object
+      required: [ask]
+      properties:
+        ask:
+          oneOf:
+            - { $ref: "#/components/schemas/HumanWindowAsk" }
+            - { type: "null" }
+    HumanWindowAsk:
+      type: object
+      description: An open ask, with the same field meanings as `computer.human_requested`.
+      required: [ask_id, run_id, reason, can_bring, app_place, picture, phase, timeout_at]
+      properties:
+        ask_id: { type: string }
+        run_id: { type: string }
+        reason: { type: string }
+        app: { $ref: "#/components/schemas/HumanWindowApp" }
+        can_bring: { type: boolean }
+        app_place: { type: string, enum: [own, here] }
+        picture: { type: boolean }
+        phase: { type: string, enum: [asked, here] }
+        timeout_at: { type: string, format: date-time }
+        steps: { type: array, items: { type: string }, description: "With `kind: safari_profile`: the setup steps." }
+        kind: { type: string, enum: [safari_profile] }
+    HumanWindowApp:
+      type: object
+      description: The app an ask is about.
+      required: [name]
+      properties:
+        name: { type: string }
+        bundle_id: { type: string }
+    HumanWindowRequest:
+      type: object
+      required: [ask_id, action]
+      properties:
+        ask_id: { type: string, description: "From `computer.human_requested`." }
+        action: { type: string, enum: [bring, done, stop] }
+    HumanWindowResponse:
+      type: object
+      required: [ok, ask_id, phase]
+      properties:
+        ok: { type: boolean }
+        ask_id: { type: string }
+        phase: { type: string, enum: [here, closed] }
+    HumanWindowPicture:
+      type: object
+      description: "`{ unchanged: true, hash }` when `after` is still current; otherwise every other field except `unchanged` (`app` is left out when unknown)."
+      required: [hash]
+      properties:
+        hash: { type: string }
+        unchanged: { type: boolean }
+        ask_id: { type: string }
+        app: { $ref: "#/components/schemas/HumanWindowApp" }
+        png_base64: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+    HumanWindowInput:
+      type: object
+      required: [ask_id, kind]
+      properties:
+        ask_id: { type: string }
+        kind: { type: string, enum: [tap, type, key, scroll] }
+        x: { type: number, minimum: 0, maximum: 1, description: Fraction of the picture's width. }
+        y: { type: number, minimum: 0, maximum: 1, description: Fraction of the picture's height. }
+        text: { type: string, description: "`type` only." }
+        key: { type: string, enum: [ENTER, TAB, BACKSPACE, DELETE, ESCAPE, SPACE, UP, DOWN, LEFT, RIGHT], description: "`key` only. Any case; `RETURN` is read as `ENTER`. No modifier combinations." }
+        dy: { type: number, description: "`scroll` only, required: a fraction of the picture's height, positive scrolls down (0.5 = half the picture). Clamped to -5..5." }
+    HumanWindowError:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, enum: [person_required, machine_caller, not_this_mac, no_open_ask, ask_changed, cannot_bring, app_not_running, no_picture, bad_input] }
+        message: { type: string }
     RerunTarget:
       type: object
       description: |
@@ -4217,6 +4800,8 @@ components:
         message: { type: string, description: "aci_approval only." }
         reason: { type: string, description: "aci_human only: what the agent asked for." }
         secret: { type: boolean, description: "aci_human only: true for a masked-box secret request." }
+        ask_id: { type: string, description: "aci_human only: the ask. Never set for a secret request." }
+        app_name: { type: string, description: "aci_human only: the app the person must use, when known. Never set for a secret request." }
         domain: { type: [string, "null"], description: "aci_blocked only." }
         block_kind: { type: string, enum: [login, two_factor, captcha, block_page, rate_limited], description: "aci_blocked only." }
         rerun_targets: { type: array, items: { type: string }, description: "aci_blocked only: computer ids of the person's online Macs." }

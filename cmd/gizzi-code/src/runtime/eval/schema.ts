@@ -33,6 +33,12 @@ export const Trajectory = z.object({
   cost_usd: z.number().min(0),
   tokens: z.number().min(0),
   latency_ms: z.number().min(0),
+  /** The Guidance profile that ran, or "external" when another harness did. TS only. */
+  guidance: z.enum(["full", "lean", "external"]).optional(),
+  /** Child agents of a live run. Their steps and effects are in the lists above. TS only. */
+  children: z
+    .array(z.object({ agent: z.string(), guidance: z.enum(["full", "lean", "external"]).optional(), traced: z.boolean() }))
+    .optional(),
 })
 export type Trajectory = z.infer<typeof Trajectory>
 
@@ -146,6 +152,9 @@ export const PerCase = z.object({
   passes: z.number().int(),
   attempts: z.number().int(),
   pass: z.boolean(),
+  /** Attempts that measured nothing, and why. They never count as passes. */
+  invalid: z.number().int().optional(),
+  invalid_reasons: z.array(z.string()).optional(),
   cost: z.number(),
   tokens: z.number(),
   ms: z.number(),

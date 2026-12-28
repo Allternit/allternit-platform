@@ -1,0 +1,130 @@
+{
+  "run": {
+    "id": "run_done00001",
+    "automationId": "atm_morning001",
+    "automationName": "Morning on my iPhone",
+    "definitionVersion": 3,
+    "state": "done",
+    "test": false,
+    "start": {
+      "kind": "ask"
+    },
+    "runsOn": "computer_studio01",
+    "createdAt": "2026-12-26T15:00:00Z",
+    "startedAt": "2026-12-26T15:00:01Z",
+    "endedAt": "2026-12-26T15:03:00Z",
+    "definition": {
+      "format": 1,
+      "id": "atm_morning001",
+      "name": "Morning on my iPhone",
+      "version": 3,
+      "enabled": true,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "start": {
+        "kind": "ask",
+        "phrase": "Start my morning"
+      },
+      "inputs": [],
+      "limits": {
+        "maxRunsPerDay": 20,
+        "maxStepsPerRun": 100
+      },
+      "steps": [
+        {
+          "id": "sum",
+          "kind": "bot",
+          "title": "Sum up my day",
+          "after": [],
+          "botId": "bot_writer01",
+          "instructions": "Meetings, weather and what needs me, in five lines.",
+          "outputFields": [
+            "ordersToPack"
+          ]
+        },
+        {
+          "id": "orders",
+          "kind": "replay",
+          "title": "Check today's orders",
+          "after": [
+            "sum"
+          ],
+          "source": "teach",
+          "skillId": "skill_todaysorders",
+          "inputs": {
+            "day": "today"
+          }
+        },
+        {
+          "id": "reminder",
+          "kind": "iphone",
+          "title": "Add a reminder",
+          "after": [
+            "orders"
+          ],
+          "app": "allternit",
+          "action": "reminders.create",
+          "params": {
+            "title": "Pack {{steps.orders.vars.count}} orders",
+            "due": "2026-12-28T10:00:00-06:00"
+          }
+        }
+      ],
+      "migratedFrom": null
+    },
+    "inputs": {},
+    "steps": [
+      {
+        "stepId": "sum",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "text": "Two meetings. 7 orders to pack.",
+          "ordersToPack": "7"
+        },
+        "error": null
+      },
+      {
+        "stepId": "orders",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "vars": {
+            "count": "7"
+          },
+          "log": [
+            {
+              "index": 0,
+              "action": "Open the shop",
+              "ok": true
+            }
+          ],
+          "receiptHash": "sha256:c6f7773c170e0ae3cc3b163ca700242e7cbcfbb12b6aec64e6d6e4d506eda560"
+        },
+        "error": null
+      },
+      {
+        "stepId": "reminder",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "output": "Added"
+        },
+        "error": null
+      }
+    ],
+    "effects": [
+      {
+        "effectId": "eff_remind0001",
+        "stepId": "reminder",
+        "state": "sent"
+      }
+    ]
+  }
+}

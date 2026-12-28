@@ -120,6 +120,8 @@ pub struct ComputerWsPaths {
 
 #[derive(Debug, Serialize)]
 pub struct ComputerStatusResponse {
+    pub screen_route: &'static str,
+    pub screen_transports: &'static [&'static str],
     pub id: String,
     pub status: ComputerStatus,
     pub os: Option<String>,
@@ -133,6 +135,14 @@ pub struct ComputerStatusResponse {
 fn status_response(computer: &crate::computer_routes::ComputerResponse) -> ComputerStatusResponse {
     let id = &computer.id;
     ComputerStatusResponse {
+        screen_route: if crate::computer_routes::is_this_device(computer) {
+            "host"
+        } else if computer.provider == crate::mesh_bridge::FABRIC_PROVIDER {
+            "mesh"
+        } else {
+            "driver"
+        },
+        screen_transports: &["rfb"],
         id: computer.id.clone(),
         status: computer.status,
         os: computer.os.clone(),

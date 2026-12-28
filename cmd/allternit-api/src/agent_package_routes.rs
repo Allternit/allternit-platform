@@ -8,22 +8,31 @@
 //! brain, settings, skills) and the workspace text files (Soul, instructions,
 //! memory). It never carries credentials, inbound addresses, phone numbers or
 //! channel bindings: those stay on the home computer.
+//!
+//! A package replaces the whole config of a bot that is already here, so one
+//! that would loosen that bot's envelope or spend limit needs the person's own
+//! session (`autonomy::by_person`), else 403 `person_required`. A bot that is new here
+//! starts limited when no person sent it (`new_bot_limits`).
 
 use axum::{
     extract::{Extension, Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::get,
     Json, Router,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::agent_routes::{harness_without_credentials, move_saved_secrets, save_harness};
 use crate::agent_workspace_paths::workspace_dir_for;
 use crate::agent_workspace_routes::{unify_legacy_files, ROOT_FILES};
 use crate::auth::AuthUser;
+use crate::autonomy;
+use crate::enterprise_auth::CredentialContext;
+use crate::new_bot_limits::{add_limited, AddedBy};
 use crate::AppState;
 
 pub fn agent_package_router() -> Router<Arc<AppState>> {
@@ -54,11 +63,13 @@ const JSON_COLUMNS: [&str; 11] = [
 /// Config keys that hold credentials or per-computer bindings (inbound email,
 /// numbers, chat channels, signed-in sessions). Matched case-insensitively
 /// as substrings.
-const PRIVATE_CONFIG_MARKERS: [&str; 15] = [
+const PRIVATE_CONFIG_MARKERS: [&str; 16] = [
     "secret", "token", "password", "credential", "apikey", "api_key", "phone", "email",
     "channel", "binding", "messaging", "webhook", "vmoperator", "session",
     // Always on / failover is about the home computer; on the cloud copy it would point at itself.
     "availability",
+    // `cli_account_id` is a sign-in on one computer; elsewhere every turn would fail on it.
+    "cli_account",
 ];
 
 /// The config with credentials and per-computer bindings removed (top level).
@@ -158,6 +169,9 @@ fn load_agent_fields(conn: &rusqlite::Connection, id: &str, user_id: &str) -> ru
         if let Some(c) = m.remove("config") {
             m.insert("config".into(), strip_private_config(c));
         }
+        if let Some(h) = m.remove("harness_config") {
+            m.insert("harness_config".into(), harness_without_credentials(h));
+        }
         Ok(m)
     })
     .optional()
@@ -175,14 +189,25 @@ fn to_sql(col: &str, v: Option<&Value>) -> rusqlite::types::Value {
     }
 }
 
+#[derive(Debug, PartialEq)]
 enum Upsert {
     Saved,
     OwnedByOther,
+    /// It would loosen the bot already here, and no signed-in person sent it.
+    PersonRequired,
 }
 
 /// Create or update the agent row with this id for this user. The receiver's
-/// own private config keys (its channels, sign-ins) are kept on update.
-fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>) -> rusqlite::Result<Upsert> {
+/// own private config keys (its channels, sign-ins) and saved provider keys are
+/// kept on update.
+fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>, by_person: bool) -> rusqlite::Result<Upsert> {
+    let tx = conn.unchecked_transaction()?;
+    let saved = upsert_agent_row(&tx, id, user_id, agent, by_person)?;
+    tx.commit()?;
+    Ok(saved)
+}
+
+fn upsert_agent_row(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Map<String, Value>, by_person: bool) -> rusqlite::Result<Upsert> {
     let existing: Option<(String, Option<String>)> = conn
         .query_row("SELECT user_id, config FROM agents WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
@@ -196,6 +221,8 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
         if owner != user_id {
             return Ok(Upsert::OwnedByOther);
         }
+        // Keys an older build saved in this row go to the secret store before it is replaced.
+        move_saved_secrets(conn, id)?;
         // Keep what only this computer knows (its own channels and sign-ins).
         if let Some(Value::Object(local)) = local_config.as_deref().and_then(|s| serde_json::from_str(s).ok()) {
             for (k, v) in local {
@@ -210,11 +237,19 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
     // (Harness & Bots 2.0), so a package from an older build gets `runtime`.
     let mut config_value = Value::Object(config);
     crate::bot_brain::normalize_config(&mut config_value);
+    if let Some((_, stored)) = existing.as_ref().filter(|_| !by_person) {
+        let stored = stored.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        if autonomy::config_loosens(&stored, &config_value) {
+            return Ok(Upsert::PersonRequired);
+        }
+    }
     let config = match config_value {
         Value::Object(m) => m,
         _ => Map::new(),
     };
     fields.insert("config".into(), Value::Object(config.clone()));
+    // A package from an older build may still carry keys; they stay on the computer it came from.
+    let harness = fields.remove("harness_config").filter(Value::is_object).map(harness_without_credentials);
     let is_bot = config.get("isBot").and_then(Value::as_bool).unwrap_or(true);
     let name = fields.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if name.is_empty() {
@@ -259,8 +294,11 @@ fn upsert_agent(conn: &rusqlite::Connection, id: &str, user_id: &str, agent: &Ma
         values.push(rusqlite::types::Value::Integer(is_bot as i64));
         values.push(id.to_string().into());
         values.push(user_id.to_string().into());
-        conn.execute(&sql, rusqlite::params_from_iter(values))?;
+        add_limited(conn, user_id, &AddedBy::person_or_unknown(by_person), || {
+            conn.execute(&sql, rusqlite::params_from_iter(values)).map(|_| id.to_string())
+        })?;
     }
+    save_harness(conn, id, user_id, harness)?;
     Ok(Upsert::Saved)
 }
 
@@ -293,6 +331,8 @@ async fn get_package(
 async fn put_package(
     State(state): State<Arc<AppState>>,
     Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<CredentialContext>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> axum::response::Response {
@@ -307,19 +347,25 @@ async fn put_package(
         .get("files")
         .and_then(|f| serde_json::from_value(f.clone()).ok())
         .unwrap_or_default();
+    let by_person = autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await;
     let db = state.db.clone();
     let agent_id = id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let conn = db.connect().map_err(|e| e.to_string())?;
-        match upsert_agent(&conn, &agent_id, &user.user_id, &agent).map_err(|e| e.to_string())? {
-            Upsert::OwnedByOther => Ok(None),
-            Upsert::Saved => unpack_files(&workspace_dir_for(&agent_id), &files).map(Some).map_err(|e| e.to_string()),
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        match upsert_agent_row(&tx, &agent_id, &user.user_id, &agent, by_person).map_err(|e| e.to_string())? {
+            Upsert::Saved => {
+                tx.commit().map_err(|e| e.to_string())?;
+                unpack_files(&workspace_dir_for(&agent_id), &files).map(Ok).map_err(|e| e.to_string())
+            }
+            refused => Ok(Err(refused)),
         }
     })
     .await;
     match result {
-        Ok(Ok(Some(written))) => Json(json!({ "ok": true, "id": id, "files": written })).into_response(),
-        Ok(Ok(None)) => error(StatusCode::CONFLICT, "agent_id_taken", "Another account has a bot with this id on this computer."),
+        Ok(Ok(Ok(written))) => Json(json!({ "ok": true, "id": id, "files": written })).into_response(),
+        Ok(Ok(Err(Upsert::PersonRequired))) => autonomy::person_required("bot package"),
+        Ok(Ok(Err(_))) => error(StatusCode::CONFLICT, "agent_id_taken", "Another account has a bot with this id on this computer."),
         Ok(Err(e)) => error(StatusCode::BAD_REQUEST, "package_failed", &format!("Could not save the bot: {e}")),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "package_failed", "Could not save the bot."),
     }
@@ -349,12 +395,62 @@ mod tests {
         assert!(!b.path().parent().unwrap().join("escape.md").exists());
     }
 
+    #[tokio::test]
+    async fn provider_keys_never_travel_and_the_receiver_keeps_its_own() {
+        let temp = crate::beta_session_routes::tests::temp_dir("package-harness");
+        let state = crate::beta_session_routes::tests::test_app_state(&temp).await;
+        let conn = state.db.connect().unwrap();
+        let harness = |v: &str| {
+            json!({ "mode": "byok", "byok": { "openai": { "apiKey": v, "baseURL": "https://x.example" } }, "cloud": { "accessToken": v } })
+        };
+        let package = |v: &str| json!({ "name": "Demo Bot", "harness_config": harness(v) }).as_object().unwrap().clone();
+        // The receiver's row was saved by an older build, with its own key in it.
+        assert!(matches!(upsert_agent(&conn, "b1", "u1", &package(""), true).unwrap(), Upsert::Saved));
+        conn.execute("UPDATE agents SET harness_config = ?1 WHERE id = 'b1'", params![harness("made-up-own").to_string()]).unwrap();
+        assert!(matches!(upsert_agent(&conn, "b1", "u1", &package("made-up-sent"), true).unwrap(), Upsert::Saved));
+        let sealed: String = conn
+            .query_row("SELECT encrypted_value FROM agent_secrets WHERE agent_id = 'b1' AND key = 'harness:byok.openai.apiKey'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(crate::token_crypto::open(&sealed), "made-up-own");
+        let row: String = conn.query_row("SELECT harness_config FROM agents WHERE id = 'b1'", [], |r| r.get(0)).unwrap();
+        assert!(!row.contains("made-up"));
+
+        conn.execute("UPDATE agents SET harness_config = ?1 WHERE id = 'b1'", params![harness("made-up-old").to_string()]).unwrap();
+        let sent = load_agent_fields(&conn, "b1", "u1").unwrap().unwrap();
+        assert_eq!(sent["harness_config"], json!({ "mode": "byok", "byok": { "openai": { "baseURL": "https://x.example" } } }));
+    }
+
+    #[test]
+    fn a_package_loosens_a_bot_already_here_only_for_a_person() {
+        let conn = crate::db::DbHandle::new_memory().expect("migrated db").connect().expect("connect");
+        conn.execute("INSERT OR IGNORE INTO users (id, email, name) VALUES ('u1', 'u1@x.test', 'U')", []).unwrap();
+        let put = |config: Value, by_person: bool| {
+            let agent = json!({ "name": "Ada", "config": config }).as_object().cloned().unwrap();
+            upsert_agent(&conn, "bot-1", "u1", &agent, by_person).unwrap()
+        };
+        let stored = || -> Value {
+            let raw: String = conn.query_row("SELECT config FROM agents WHERE id = 'bot-1'", [], |r| r.get(0)).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        let limited = json!({ "isBot": true, "envelope": "draft", "spendLimit": { "monthlyUsd": 20 } });
+        assert_eq!(put(limited.clone(), false), Upsert::Saved, "a new bot");
+        assert_eq!(put(limited.clone(), false), Upsert::Saved, "the same package again");
+        // The config is replaced whole, so a package without the keys removes the limits.
+        for looser in [json!({ "isBot": true }), json!({ "envelope": "draft", "spendLimit": { "monthlyUsd": 30 } })] {
+            assert_eq!(put(looser, false), Upsert::PersonRequired);
+            assert_eq!(stored(), limited, "a refused package writes nothing");
+        }
+        assert_eq!(put(json!({ "envelope": "read_only", "spendLimit": { "monthlyUsd": 5 } }), false), Upsert::Saved);
+        assert_eq!(put(json!({ "isBot": true }), true), Upsert::Saved);
+        assert_eq!(stored(), json!({ "isBot": true }));
+    }
+
     #[test]
     fn private_config_keys_never_travel() {
         let c = strip_private_config(json!({
             "botBrain": "claude", "availability": {"alwaysOn": true}, "isBot": true,
             "messagingConfig": {}, "identityChannels": [], "connectorBindings": [], "secretRefs": [],
-            "emailAddress": "a@b", "phoneNumber": "+1", "token": "t"
+            "emailAddress": "a@b", "phoneNumber": "+1", "token": "t", "cli_account_id": "ca_1"
         }));
         assert_eq!(c, json!({"botBrain": "claude", "isBot": true}));
     }

@@ -86,6 +86,8 @@ The Bots home puts the main bot (Gizzi) large at the top. Under it are up to 3 p
 
 ## Automation Tasks
 
+For tabs, views and what a task can do, see [Automation tasks](/guides/automation-tasks#the-page). The notes below are about phone layout.
+
 Automation Tasks uses the Artifacts layout. The title reads **AUTOMATION TASKS**. One row of pills reads All, Scheduled, Running and Paused. When N is above 0, one line reads "N tasks need a computer · Connect". It is hidden at 0. The metadata line is gone, the list starts right under the pills, and search is in the capsule. **+ New task** is the dark pill at the bottom right and follows the New pill rule below.
 
 One View button cycles five layouts: List, Grid, Deck, Graph and Calendar. Its icon shows the current layout. Deck is paged cards, each with a mark, the name, a status pill, the schedule, the next run, the last result, and **Run now** and **Pause**. Graph shows each task with its next and last run.
@@ -282,6 +284,4 @@ Shell and review arguments: `-shell-mode bots|code|aci|home` starts in that mode
 
 ## Drawer editor preferences
 
-The shared Edit sheet exposes Rail, Widgets, Modes and Recents; iOS and web also expose Dock. Add a view and Pinned chats remain navigable during reordering. The switcher preferences append missing Home (`chat`), Code (`code`), Bots (`bot`) and ACI (`browser`) entries when reading older data. Bots opens the existing Bots rail and retains the underlying workspace mode.
-
-Round view shortcuts use `allternit:rail:icons`, a JSON array of ACI view IDs in insertion order. All clients filter unknown and duplicate IDs. Each shortcut calls the same view route as a drawer row. These preferences remain device-local and require no server endpoint. A horizontally scrolling strip preserves touch targets on narrow drawers.
+The **Sidebar** tab of the Customize sheet edits tabs, widgets, Recents, sections and the mode switcher. See the [Sidebar editor contract](/dev/drawer-editor). The switcher preferences append missing Home (`chat`), Code (`code`), Bots (`bot`) and ACI (`browser`) entries when reading older data. Bots opens the existing Bots rail and retains the underlying workspace mode. These preferences remain device-local and require no server endpoint.

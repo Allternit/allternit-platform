@@ -72,8 +72,8 @@ class CoworkHost(
     /** Opens a Cowork session's conversation in the shell's chat (iOS ChatContentView on a cowork session). */
     val openChat: (sessionId: String) -> Unit,
     /**
-     * The Team map sheet (`:feature:bots` TeamMapSheet), given by the shell only while flag `team.map` is on.
-     * [focus] opens a node (`p:<user>`, `b:<bot>`); null opens the whole map. Null here hides every Team map entry.
+     * "Access and rules" (`:feature:bots` TeamMapSheet), given by the shell only while flag `team.map` is on.
+     * [focus] opens a person or bot (`p:<user>`, `b:<bot>`); null opens the list. Null here hides "Who approves this".
      */
     val teamMapSheet: (@Composable (focus: String?, onDismiss: () -> Unit) -> Unit)? = null,
     /** The "Team approvals" section (`:feature:bots` TeamAsksSection), given by the shell only while flag `team.map` is on. */
@@ -127,7 +127,6 @@ private fun CoworkLaunchpad(host: CoworkHost, api: CoworkApi, onOpen: (String) -
     var createError by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
-    var teamMapOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(host.signedIn, attempt) {
         if (!host.signedIn) return@LaunchedEffect
@@ -153,10 +152,8 @@ private fun CoworkLaunchpad(host: CoworkHost, api: CoworkApi, onOpen: (String) -
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().testTag("coworkWorkspace")) {
         LibraryHeader(title = "Cowork", onBack = null, leading = host.menuButton, trailing = {
-            if (host.teamMapSheet != null && host.signedIn) LibraryIconButton(DesignR.drawable.ph_tree_structure, "Team map", "coworkTeamMapButton") { teamMapOpen = true }
             LibraryIconButton(DesignR.drawable.ph_arrows_down_up, "Fabric Transport", "coworkFabricButton", onClick = onApprovals)
         })
-        if (teamMapOpen) host.teamMapSheet?.invoke(null) { teamMapOpen = false }
         if (!host.signedIn) {
             FriendlyState(FriendlyStyle.Empty, "Sign in to use Cowork", "Your sessions and tasks live in your account.",
                 Modifier.padding(horizontal = 20.dp), "Sign in", host.openSignIn) { Icon(painterResource(DesignR.drawable.ph_identification_card), null, tint = c.textSecondary) }

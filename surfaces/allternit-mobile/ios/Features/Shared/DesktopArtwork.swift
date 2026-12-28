@@ -213,7 +213,7 @@ enum PolishStatus {
         switch self {
         case .ok: return Color(hex: "#10B981")
         case .attention: return Color(hex: "#F59E0B")
-        case .idle: return Color("TextTertiary")
+        case .idle: return Color.lookTertiary
         case .error: return Theme.statusError
         }
     }
@@ -268,7 +268,7 @@ struct PolishCard<Logo: View, Action: View, Extras: View, Controls: View>: View 
                             Text(description)
                                 .font(.system(size: 12.5))
                                 .lineSpacing(1.5)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -287,7 +287,7 @@ struct PolishCard<Logo: View, Action: View, Extras: View, Controls: View>: View 
                             Text(footer).lineLimit(1)
                         }
                         .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                         .padding(.horizontal, 10)
                         .padding(.top, 8)
                         .padding(.bottom, 6)
@@ -345,7 +345,7 @@ struct PolishCardAddButton: View {
                     PhIcon(added ? "check" : "plus", size: 14)
                 }
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .frame(width: 28, height: 28)
             .background(Circle().fill(Color("BgPanel")))
             .overlay(Circle().stroke(Color("BorderSubtle"), lineWidth: 1))
@@ -423,7 +423,7 @@ struct ConnectionHardware: View {
                                       error: state == .error)
                 .frame(width: compact ? 40 : 100, height: compact ? 61 : 152)
                 .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: state)
-            Text(destination).font(.system(size: compact ? 9 : 10)).foregroundColor(Color("TextSecondary"))
+            Text(destination).font(.system(size: compact ? 9 : 10)).foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: compact ? 72 : 100)

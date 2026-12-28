@@ -1,37 +1,34 @@
 ---
-title: "Team map"
-description: "See who is on your team, which bots they own, what each bot can use, who approves what, and the asks waiting on people."
+title: "Bot access and approval rules"
+description: "Choose what each bot can use, set when a person must approve, and answer the asks waiting on people."
 ---
 
 **Status: BUILDING.** This is built and waiting to ship. It stays off until the `team.map` flag is turned on. See [status labels](/architecture#status-labels).
 
-The team map is one picture of your organization: people, the bots each person owns, and the sub-bots under them. On it you can see which bots are working, which need input and which are waiting on an approval. You can also set who reports to whom, what each bot may use, and the rules that decide when a person must approve.
+**Access and rules** is where you decide what each bot may use and when a person must approve. It also shows the asks waiting on people and who each person reports to.
 
-## The map
+Your company's chart, and what every team is doing now, are in [People and teams](/guides/office-company#people-and-teams).
 
-- **People** are drawn with their role. Lines show who reports to whom.
-- **Bots** hang under their owner. A sub-bot hangs under its parent bot.
-- Each node shows a state: Idle, Working, Needs input, Waiting on approval or Offline.
-- A small count shows how many asks and jobs belong to that node.
-- A job waiting on someone shows as a line such as "refunds asks Noah".
+## Where to find it
 
-On a computer the map is a view in Workspace. On a phone it opens as a sheet from the floor menu. On iPhone, open it from the Office floor menu. It needs the `team.map` flag.
+Turn on the `team.map` flag first. Without it, none of the entries below show.
 
-On iPhone, approvals show **Who approves this**, and a bot page shows **Levels and rules**.
+On Desktop, on the web and on the phone apps:
 
-On iPhone you can also edit or turn a rule on or off, remove a bot's access, and choose **Who can use this** from Connectors.
+1. Open **Office**, then **People and teams**.
+2. Choose a bot.
+3. Choose **Access and rules**.
 
-### Android
+It opens on that bot: its apps and levels, the asks it raised and the rules about it. A rule that covers everyone is marked **For every bot**.
 
-On Android the Team map works the same way, behind the `team.map` flag:
+On the phone apps you can also open it from:
 
-- **Team map** is in the Cowork header.
-- **Who approves this** is on approval rows in Inbox and Cowork.
-- **Levels and rules** is on a bot's project page. An owner or admin can edit a rule, turn it on or off, and remove a bot's access.
-- **Who can use this** opens from a bot's app rows and from a connected connector.
-- Team asks show **Approve** and **Deny** on the approvals screens.
+- **Access and rules** on a bot's project page.
+- **Who approves this** on an approval.
 
-A rule can be locked: a built-in rule that cannot be turned off or deleted. There are none yet, so no rule shows as locked today. There is no Map tab. From the terminal, use [gizzi team map](/cli/team).
+There, go back from a bot to see everything in one list: the asks waiting, all rules, then your people and bots.
+
+From the terminal, use [gizzi team](/cli/team).
 
 ## Owners
 
@@ -55,6 +52,10 @@ Each level has a **ceiling**: the owner cannot give a bot more than the owner ha
 
 Some limits to know:
 
+- A bot nobody has set a level for keeps the access it has today. Setting a level for one bot does not change your other bots.
+- Removing an app from a bot blocks that bot from the app until you give it back.
+- If you set levels before this changed, your bots stay on the stricter rule: a bot needs a level for each app it uses.
+- Only you, signed in to Allternit, can raise a level, give back an app or weaken a rule. A bot cannot do it for itself, and neither can the terminal.
 - A bot using an app from a connected vendor needs access to the app and to the connection behind it.
 - Changing the access of another member's bot on an artifact or vendor app can answer "Can't change this right now". It fails closed rather than guess.
 
@@ -68,7 +69,8 @@ You build a rule from chips: who it covers (everyone, one person or one bot), th
 
 - Who approves can be the bot's owner, the person's manager, or a named person.
 - A condition is "always", or compares one input of the tool: is over, is at least, is, or is one of. Amounts are compared as numbers. There is no currency conversion; the unit is only a label.
-- An organization owner or admin edits rules. Other members can read them.
+- An organization owner or admin adds, edits, turns off and deletes rules. Other members can read them.
+- A rule can be locked, which means it is built in and cannot be turned off or deleted. There are none yet.
 - A person cannot approve a run that a rule says someone else must approve.
 
 ## Asks
@@ -80,15 +82,21 @@ An ask is a request waiting for a person to decide. It names the bot, the app an
 - Some asks cannot be decided from here. Those show read-only, with where to decide them.
 - If a source is unavailable, the list says some approvals may be missing.
 
+## Who reports to whom
+
+Open a person to see who they report to. A rule that asks **the manager** asks that person. An organization owner or admin can change it.
+
+This is separate from the seats in [People and teams](/guides/office-company#people-and-teams). Changing one does not change the other.
+
 ## Who can use this
 
-Open an app in the connect screen and choose **Who can use this**. It lists the people who have installed the app, with their level, and the bots that may use it, with their owner and level. Bots outside your organization are not shown.
+Open **Connectors**, pick a connected app and choose **Who can use this**. It lists the people who have installed the app, with their level, and the bots that may use it, with their owner and level. Bots outside your organization are not shown.
 
 ## Who can change what
 
 | Action | Who |
 | --- | --- |
-| Read the map, asks and rules | Any member |
+| Read access, asks and rules | Any member |
 | Set who reports to whom | Organization owner or admin |
 | Change a bot's levels | The bot's owner, an organization owner or an admin |
 | Add, edit or remove rules | Organization owner or admin |
@@ -101,6 +109,7 @@ Every message between bots is a delivery, and each delivery now records who sent
 
 ## Related
 
+- [Your company in Office](/guides/office-company)
 - [The Island bar](/guides/island-bar)
 - [Team API](/api/island-bar#team-routes)
 - [gizzi team](/cli/team)

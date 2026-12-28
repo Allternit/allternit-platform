@@ -2,14 +2,15 @@ import Foundation
 
 /// "Start from a template" on Artifacts › Make an app (FEEDBACK 71).
 ///
-/// The table is copied word for word from
+/// The first 12 are copied word for word from
 /// handoffs/desktop-ui-feedback-2026-11-29/TEMPLATES-research.md
-/// ("Shortlist (12) for Allternit"). The web (src/views/library/app-templates.ts)
+/// ("Shortlist (12) for Allternit"); Booking page, Café orders, Task board and
+/// Map search come from Eoj's saved clip 22 (2026-12-24). The web (src/views/library/app-templates.ts)
 /// and Android (feature/artifacts/MakeAnApp.kt) carry the same table; change
 /// all three together.
 ///
 /// `blurb` is the card's one-line description. The first four are the Desktop
-/// mockup's lines (make-app-after.jpg); the other eight follow the same style.
+/// mockup's lines (make-app-after.jpg); the others follow the same style.
 struct AppTemplate: Identifiable, Hashable, Sendable {
     enum Category: String, CaseIterable, Sendable {
         case everyday = "Everyday"
@@ -92,6 +93,22 @@ enum AppTemplates {
                     prompt: "Line items, tax, discount, printable quote (a draft for review)",
                     source: "our own addition", usesGizzi: .no, savesData: "yes",
                     blurb: "Line items to a printable quote"),
+        AppTemplate(id: "booking", name: "Booking page", category: .business,
+                    prompt: "Pick a service, a day and an open time; no double bookings; a list of bookings I can cancel",
+                    source: "saved clip 22", usesGizzi: .no, savesData: "yes",
+                    blurb: "Services, days and open times"),
+        AppTemplate(id: "cafe", name: "Café orders", category: .business,
+                    prompt: "A menu with sizes and extras, a cart with the total, and an order list to mark ready; no card payments",
+                    source: "saved clip 22", usesGizzi: .no, savesData: "yes",
+                    blurb: "A menu, a cart and an order list"),
+        AppTemplate(id: "board", name: "Task board", category: .business,
+                    prompt: "To do, Doing and Done columns; cards with an owner and a due date; move cards between columns",
+                    source: "saved clip 22", usesGizzi: .no, savesData: "yes",
+                    blurb: "Cards that move from To do to Done"),
+        AppTemplate(id: "map", name: "Map search", category: .everyday,
+                    prompt: "My places as pins on a simple drawn map beside a list; filter by price and type; tap a pin to see the place",
+                    source: "saved clip 22", usesGizzi: .no, savesData: "yes",
+                    blurb: "Your places as pins and a list"),
         AppTemplate(id: "story", name: "Story game", category: .fun,
                     prompt: "Text adventure, 3 choices a turn, inventory, characters remember you",
                     source: "Anthropic \"AI games\"", usesGizzi: .yes, savesData: "no",

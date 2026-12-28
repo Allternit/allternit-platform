@@ -14,7 +14,7 @@ struct EndConversationRow: View {
                 Image(systemName: "xmark.bubble")
                     .foregroundColor(Color("AccentPrimary"))
                 Text("Conversation ended")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
             if !line.isEmpty {

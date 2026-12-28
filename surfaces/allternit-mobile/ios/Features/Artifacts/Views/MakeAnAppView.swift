@@ -55,7 +55,7 @@ struct MakeAnAppView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Describe it. Gizzi builds a working app you can use and share.")
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             AppBuildStage(assembled: assembled, chromeOn: chromeOn, content: stageContent, address: stageAddress)
@@ -287,7 +287,7 @@ struct MakeAnAppView: View {
                     }
                     Text(template.blurb)
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 11)
@@ -328,7 +328,7 @@ struct MakeAnAppView: View {
         case .optional:
             Text("Can use Gizzi")
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(Capsule().fill(Color("FillNeutral")))
         case .no:
@@ -404,7 +404,7 @@ private struct AppBuildStage: View {
                 Circle().fill(Color("BorderStrong")).frame(width: 7, height: 7)
                 Text(address)
                     .font(.system(size: 10.5))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .lineLimit(1)
                     .padding(.leading, 6)
                     .contentTransition(.opacity)
@@ -422,7 +422,7 @@ private struct AppBuildStage: View {
                         Circle().fill(Color(hex: "#15803D")).frame(width: 6, height: 6)
                         Text("Gizzi is building…")
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Capsule().fill(Color("BgPanel")))
@@ -551,7 +551,7 @@ struct AppTemplatePreview: View {
             Spacer(minLength: 4)
             if let trailing {
                 Text(trailing).font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundColor(trailingColor ?? Color("TextSecondary"))
+                    .foregroundColor(trailingColor ?? Color.lookSecondary)
                     .contentTransition(.numericText())
             }
         }
@@ -577,9 +577,97 @@ struct AppTemplatePreview: View {
         case "data-explorer": dataExplorer
         case "faq": faq
         case "quote": quote
+        case "booking": booking
+        case "cafe": cafe
+        case "board": board
+        case "map": map
         case "story": story
         case "art": art
         default: bar(0.6)
+        }
+    }
+
+    private var booking: some View {
+        let day = 8 + step % 4
+        return VStack(alignment: .leading, spacing: 6) {
+            title("Haircut", trailing: "45 min")
+            VStack(spacing: 3) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 3) {
+                        ForEach(0..<7, id: \.self) { col in
+                            let n = row * 7 + col
+                            Text("\(n + 1)").font(.system(size: 7).monospacedDigit())
+                                .foregroundColor(n == day ? Color("BgPanel") : Color("TextSecondary"))
+                                .frame(maxWidth: .infinity, minHeight: 12)
+                                .background(RoundedRectangle(cornerRadius: 2).fill(n == day ? Color("TextPrimary") : Color("FillNeutral")))
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 5) {
+                pill("9:00", filled: step % 2 == 0)
+                pill("10:30", filled: step % 2 == 1)
+            }
+        }
+    }
+
+    private var cafe: some View {
+        let count = 1 + step % 3
+        return VStack(alignment: .leading, spacing: 6) {
+            title("Menu", trailing: "Cart \(count)")
+            ForEach(Array([("Latte", "$4"), ("Bagel", "$3")].enumerated()), id: \.offset) { _, item in
+                HStack {
+                    Text(item.0).font(.system(size: 9.5)).foregroundColor(Color("TextPrimary"))
+                    Spacer(minLength: 4)
+                    Text(item.1).font(.system(size: 9.5).monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                }
+            }
+            pill("Order · $\(count * 4)", filled: true)
+        }
+    }
+
+    private var board: some View {
+        let moved = step % 3
+        return VStack(alignment: .leading, spacing: 6) {
+            title("Launch", trailing: "4 cards")
+            HStack(alignment: .top, spacing: 5) {
+                ForEach(0..<3, id: \.self) { col in
+                    VStack(alignment: .leading, spacing: 3) {
+                        bar(0.6, Color("TextTertiary"), height: 3)
+                        ForEach(0..<(1 + (col == moved ? 1 : 0)), id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(i == 1 ? blue.opacity(0.4) : Color("FillNeutral"))
+                                .frame(height: 14)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
+            }
+            .frame(height: 40, alignment: .top)
+        }
+    }
+
+    private var map: some View {
+        let picked = step % 3
+        let pins: [CGPoint] = [CGPoint(x: 0.2, y: 0.35), CGPoint(x: 0.55, y: 0.7), CGPoint(x: 0.82, y: 0.25)]
+        return VStack(alignment: .leading, spacing: 6) {
+            title("Near me", trailing: ["$1,450", "$1,700", "$1,320"][picked])
+            GeometryReader { geo in
+                let w = geo.size.width, h = geo.size.height
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: h * 0.7)); p.addLine(to: CGPoint(x: w, y: h * 0.3))
+                    p.move(to: CGPoint(x: w * 0.35, y: 0)); p.addLine(to: CGPoint(x: w * 0.42, y: h))
+                    p.move(to: CGPoint(x: w * 0.7, y: 0)); p.addLine(to: CGPoint(x: w * 0.66, y: h))
+                }
+                .stroke(Color("BorderStrong"), lineWidth: 1.5)
+                ForEach(0..<3, id: \.self) { i in
+                    Circle().fill(i == picked ? PolishTokens.coral : Color("TextSecondary"))
+                        .frame(width: i == picked ? 10 : 7, height: i == picked ? 10 : 7)
+                        .position(x: w * pins[i].x, y: h * pins[i].y)
+                }
+            }
+            .frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color("FillNeutral")))
         }
     }
 
@@ -608,7 +696,7 @@ struct AppTemplatePreview: View {
     private func pill(_ text: String, filled: Bool) -> some View {
         Text(text)
             .font(.system(size: 9, weight: .medium))
-            .foregroundColor(filled ? Color("BgPanel") : Color("TextSecondary"))
+            .foregroundColor(filled ? Color("BgPanel") : Color.lookSecondary)
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Capsule().fill(filled ? Color("TextPrimary") : Color("FillNeutral")))
     }
@@ -658,9 +746,9 @@ struct AppTemplatePreview: View {
                 HStack(spacing: 5) {
                     Image(systemName: i < ticked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 9))
-                        .foregroundColor(i < ticked ? green : Color("TextTertiary"))
+                        .foregroundColor(i < ticked ? green : Color.lookTertiary)
                     Text(items[i]).font(.system(size: 9.5)).foregroundColor(Color("TextPrimary"))
-                        .strikethrough(i < ticked, color: Color("TextTertiary"))
+                        .strikethrough(i < ticked, color: Color.lookTertiary)
                 }
             }
         }
@@ -686,10 +774,10 @@ struct AppTemplatePreview: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 pill("English", filled: false)
-                Image(systemName: "arrow.right").font(.system(size: 8)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "arrow.right").font(.system(size: 8)).foregroundColor(Color.lookTertiary)
                 pill("Spanish", filled: true)
                 Spacer(minLength: 0)
-                Text("Friendly").font(.system(size: 9)).foregroundColor(Color("TextTertiary"))
+                Text("Friendly").font(.system(size: 9)).foregroundColor(Color.lookTertiary)
             }
             Text(spanish ? "Buenos días, ¿cómo estás?" : "Good morning, how are you?")
                 .font(.system(size: 10.5, weight: .medium))
@@ -699,7 +787,7 @@ struct AppTemplatePreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color("FillNeutral")))
             Label("Saved phrases · 8", systemImage: "star")
-                .font(.system(size: 9)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 9)).foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -710,10 +798,10 @@ struct AppTemplatePreview: View {
             bar(0.9); bar(0.7)
             ForEach(0..<3, id: \.self) { i in
                 HStack(spacing: 5) {
-                    Text("\(i + 1).").font(.system(size: 9).monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                    Text("\(i + 1).").font(.system(size: 9).monospacedDigit()).foregroundColor(Color.lookSecondary)
                     bar([0.5, 0.65, 0.4][i])
                     Image(systemName: i < checked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 9)).foregroundColor(i < checked ? green : Color("TextTertiary"))
+                        .font(.system(size: 9)).foregroundColor(i < checked ? green : Color.lookTertiary)
                 }
             }
         }
@@ -757,7 +845,7 @@ struct AppTemplatePreview: View {
                 HStack {
                     Text(rows[i].0).font(.system(size: 9.5)).foregroundColor(Color("TextPrimary"))
                     Spacer()
-                    Text("$\(rows[i].1)").font(.system(size: 9.5).monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                    Text("$\(rows[i].1)").font(.system(size: 9.5).monospacedDigit()).foregroundColor(Color.lookSecondary)
                 }
                 .opacity(i < shown ? 1 : 0.3)
             }
@@ -801,7 +889,7 @@ struct AppTemplatePreview: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
             HStack(spacing: 6) {
-                bar(0.3 + CGFloat(step % 4) * 0.15, Color("TextSecondary"), height: 3)
+                bar(0.3 + CGFloat(step % 4) * 0.15, Color.lookSecondary, height: 3)
                 pill("Randomize", filled: true)
             }
             bar(0.6, Color("BorderStrong"), height: 3)

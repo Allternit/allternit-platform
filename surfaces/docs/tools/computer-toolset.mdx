@@ -46,7 +46,7 @@ The structured members. They read and drive the UI through the [Allternit Driver
 | `act` | risky | on non-sandbox targets for `set_value` / `select` / `press` (same rule as `type`) | `id` (element id from `read_ui`), `op` (`click`, `set_value`, `select`, `press`, `menu`, `focus`), `value?`, `key?`, `path?` (menu path), `version?` |
 | `run_batch` | risky | on non-sandbox targets, when any `act` step enters text | `steps` (1–50): `{act? {id, op, value?, key?}, menu?, pixel? {tool, args}, wait? ms, wait_for?, expect?, timeout_ms?}`; `version?` |
 | `verify` | reversible | no | `checks` (1–20): `{id?, role?, name?, text?, gone?, value?, enabled?}`, `timeout_ms?` |
-| `request_human` | reversible | no | `reason?`, `timeout_ms?` (default 5 min) |
+| `request_human` | reversible | no | `reason?`, `app?`, `timeout_ms?` (default 5 min) |
 | `use_credential` | risky | always (every target) | `name`, `kind?` (`secret` or `totp`), `source?` (`vault`, `keychain`, `bitwarden`, `onepassword`), `domain?` (must match the credential's binding) |
 | `run_subtask` | risky | on non-sandbox targets, **once per subtask** (its steps carry that grant) | `goal`, `inputs?` (`[{name, value}]`, the only text it may type), `success?` (1–10 `verify` checks, or `{ask}` for a fuzzy yes/no), `constraints?` (`ops?`, `avoid?`, `allow_irreversible?`), `max_steps?` (default 12, max 40), `budget_ms?` (default 60 000), `app?` / `pid?` / `window_id?`, `query?`, `max_elements?` (default 300), `cache?` (`auto` default, `refresh`, `off`), `save_as?` (save the recording as a named skill), `api_options?` (`[{tool, description?}]`, MCP tools / API actions the planner holds), `best_of?` (2–5) + `computers?` + `max_cost_usd?` for [Best-of-N](/tools/computer-parallel) |
 | `run_parallel` | risky | **once per call** when any subtask targets a non-sandbox computer | `subtasks` (1–8): each `{computer?, …run_subtask fields}`; `max_parallel?` (default 4, max 8), `budget_ms?` (whole call, default 120 000), `max_cost_usd?` (default 0.25). See [Parallel subtasks and Best-of-N](/tools/computer-parallel) |
@@ -128,7 +128,7 @@ POST /api/v1/computers/:id/toolset
 }
 ```
 
-`session_id` is optional. Send the root chat session (the chat the run belongs to) so the run shows under that chat in the [Agents wall](/dev/agents-wall-contract). The server stores it only when it is one of the caller's own sessions. It is a display link and grants nothing.
+`session_id` is optional. Send the root chat session (the chat the run belongs to) so the run shows under that chat in the [Agents wall](/dev/agents-wall-contract). The server stores it only when it is one of the caller's own sessions. It grants nothing by itself. A [Vault rule](/tools/computer-credentials#vault-rules) for a login applies only when it is a chat of the bot that owns the computer; without it the login asks.
 
 `model_frame` is the size of the last screenshot the model saw. Leave it out and the executor uses the default frame for the screen. `coordinate_space` is `pixels` (the default) or `normalized_1000`.
 
@@ -224,13 +224,65 @@ To redeem a grouped approval, wait until the person approves it, then send each 
 
 ### Human hand-off
 
-`request_human` opens a human window on the computer: `computer.human_requested` and `computer.human_resumed` events on the events stream carry `{ reason, live_view: true, input_enabled: true }` for the UI, and on cloud computers the agent's lease is released for the window (on this-device the person already is the controller). The person signals done with:
+`request_human` pauses the run until a person has done something: a sign-in, a captcha, a two-factor step, a judgment call. The same session resumes when the person is done or the timeout passes. A password or code that can be typed into one field uses the [masked secret box](#masked-secret-box) instead, which works as before.
 
-```http
-POST /api/v1/computers/:id/human-done
-```
+The one-app card below needs the Allternit version that ships it, on the computer that does the work and on the device you answer from. With an older one you get the earlier card (Continue and Stop) and nothing moves on your screen.
 
-which wakes the waiting call; it re-takes the lease (a person still driving keeps control — agents never preempt a person) and returns "The session has control again." `computer.human_requested` also goes out as an `aci_human` push (`secret: false`; a masked-box request sends `secret: true`).
+#### What you see
+
+The card is titled **Safari needs you** (with the app's name), or the bot's name when no app is known, followed by the agent's reason.
+
+| Where you are | Buttons | What happens |
+|---|---|---|
+| Allternit Desktop on the Mac the agent runs on, when that app can be moved on its own | **Bring Safari here**, **Stop**. After it is here: **Click when done**, **Stop** | Only that app's window comes to your screen. It goes back when you press **Click when done** or **Stop**, or when the wait runs out. The app you were using comes back to the front if you have not moved on to another one. |
+| The same Mac, when it can't be moved | **Click when done**, **Stop** | Nothing moves. |
+| A phone, or a browser on another computer | **Click when done**, **Stop** | You see a picture of that one app and can tap and type into it. Nothing comes to your device's screen except that picture. |
+
+What goes back to the agent is that you are done, or that you stopped the run. The text you type into the picture is not logged and is not sent to the model. The agent then reads the screen again, so whatever is on that screen afterwards, it can see.
+
+- **One at a time.** Two asks on one computer wait in line. The next card appears when the first one closes, and its timeout starts then.
+- **Windows.** The app can come to the front and stays there. There is no picture and no typing from another device.
+- **Linux cloud computers.** No **Bring**. Use the live view, as before.
+- **No app known.** The agent names the app, or Allternit uses the run's Safari agent window or the last app the agent used. It never guesses from whatever is in front.
+
+#### Input and events
+
+`app` (string, optional) is the name or bundle id of the app the person must use. Order used: `app`, the run's Safari agent window, the actor's last app, unknown.
+
+The events stream carries:
+
+| Event | `data` |
+|---|---|
+| `computer.human_requested` | `{ computer_id, run_id, reason, live_view: true, input_enabled: true, ask_id, app: { name, bundle_id? }, can_bring, app_place: "own" \| "here", picture, phase: "asked" }`. `app` is left out when unknown. |
+| `computer.human_window_changed` | `{ computer_id, run_id, ask_id, phase: "asked" \| "here", app, can_bring }`. `can_bring` turns false when a bring failed, so every screen switches to **Click when done**. |
+| `computer.human_resumed` | `{ computer_id, run_id, reason, ask_id, stopped, app_returned, front_restored, return_note? }`. `return_note` is `app_quit`, `was_here` or `driver_unavailable`. |
+
+All the new fields are optional for readers. A secret ask carries none of them. On cloud computers the agent's lease is released for the wait and taken back afterwards; a person still driving keeps control. `computer.human_requested` also goes out as an `aci_human` push, which adds `ask_id` and `app_name` (`secret: false`; a masked-box request sends `secret: true`).
+
+#### Routes
+
+All under `/api/v1/computers/:id`, for the computer's owner only.
+
+| Route | Body or query | Answer |
+|---|---|---|
+| `GET /human-window` | | `{ "ask": null }`, or the oldest open ask: `ask_id, run_id, reason, app?, can_bring, app_place, picture, phase, timeout_at, steps?, kind?`. For a screen opened late, for example from a notification. Secret asks are not returned. A `404` means an older server. |
+| `POST /human-window` | `{ ask_id, action: "bring" \| "done" \| "stop" }` | `{ ok, ask_id, phase: "here" \| "closed" }` |
+| `GET /human-window/picture` | `?ask_id=&after=<hash>` | `{ ask_id, app, png_base64, width, height, hash }`, or `{ "unchanged": true, "hash" }` |
+| `POST /human-window/input` | `{ ask_id, kind: "tap" \| "type" \| "key" \| "scroll", x?, y?, text?, key?, dy? }`. `x` and `y` are fractions from 0 to 1 of the picture. | `{ ok }` |
+| `POST /human-done` | optional `{ ask_id }` | With `ask_id`, completes only that ask: `409 ask_changed` if another one is open, `409 no_open_ask` if none. With no body, completes the oldest open ask, as before. |
+
+`POST /human-window`, the picture and the input need proof that a person acted (the Desktop window's proof or your signed-in session) and refuse machine credentials: API keys, access tokens, worker tokens, run and agent markers, and MCP clients. `bring` must also come from Desktop on that same Mac. `human-done` refuses machine credentials too.
+
+| Status | `error` |
+|---|---|
+| 400 | `bad_input` |
+| 403 | `person_required`, `machine_caller`, `not_this_mac` (bring) |
+| 409 | `no_open_ask`, `ask_changed`, `cannot_bring`, `app_not_running`, `no_picture` (the last two can come from the picture and input routes) |
+| 423 | `computer_controlled_elsewhere` (the input route, when another person has control of that computer) |
+
+For `kind: "key"`, `key` is one of `ENTER`, `TAB`, `BACKSPACE`, `DELETE`, `ESCAPE`, `SPACE`, `UP`, `DOWN`, `LEFT` or `RIGHT`. The server upper-cases what it gets and accepts `RETURN` as `ENTER`; anything else is `400 bad_input`. The Delete button on a phone or web card sends `BACKSPACE`. Key combinations are not supported. For `kind: "scroll"`, `dy` is a fraction of the picture's height: positive scrolls down, and it is clamped to the range -5 to 5.
+
+`stop` stops the run. The move on your screen is done by the driver's [`human_window` operation](/tools/allternit-driver#one-app-for-a-person).
 
 ### Blocked pages
 
@@ -266,7 +318,7 @@ POST /api/v1/computers/:id/block-resolve
 ```
 
 - `continue`: they dealt with it. The call reads the page again and returns the fresh read; the same domain and kind won't hold this run again.
-- `stop`: the run ends here. The call returns an error result (`run_stopped`) telling the model to stop.
+- `stop`: the run ends here. The call returns an error result (`run_stopped`) telling the model to stop, and any later call with the same run id is refused with `run_stopped` too, even when the blocked page was the run's first call.
 - `rerun`: the run ends here (`rerun_elsewhere`), and **the client** starts a new run on `rerun_target` with `rerun_of` set to the old run id (the route answers it as `run_id`), through [`POST /api/v1/computers/:id/runs`](#start-a-run-on-a-computer) on that Mac's runtime (`runtime_id`). The server never moves a run between computers, and cloud sign-ins don't carry over to the Mac.
 
 The answer is `{ ok, action, run_id, domain, kind, rerun_target }`; `409 no_block_pending` when nothing is waiting, `400 invalid_rerun_target` for a computer not in `rerun_targets`. A hold nobody answers in 10 minutes lets the run go on with a note telling the model to call `request_human`: detection is a heuristic with false positives and misses, so it pauses and asks but never ends a run by itself. `computer.block_resolved` (`{ run_id, computer_id, domain, kind, action, rerun_target }`, `action` also `timed_out`) closes the hold.
@@ -289,7 +341,7 @@ A run started with `rerun_of` (above), or a toolset call that carries `rerun_of:
 A browser run on this device (macOS), started with `POST /api/aci/run` or `POST /api/v1/computers/:id/runs`, gets its own Safari window in the "Allternit Agent" profile on its first toolset call: allternit-api asks the local driver for `safari_window {op: "open"}` and keeps the returned window (`pid`, `window_id`) for the run (`cmd/allternit-api/src/computer_safari_window.rs`). A `read_ui` of that run that names no `app`, `pid` or `window_id` reads that window, so the agent's element ids (and its `act` calls on them) stay in its own window and never touch the person's. See [Safari on this Mac](/tools/allternit-driver#safari-on-this-mac).
 
 - **Run end.** The window closes (`safari_window {op: "close"}`; the driver closes only windows it opened) when the run finishes or is stopped, when the person stops it or re-runs it at a blocked page, or after 15 minutes without a call: the same places the Linux agent display stops.
-- **No agent profile.** When Safari has no "Allternit Agent" profile and the driver can't make one by script, it answers `profile_missing` with setup `steps`. The run holds like `request_human`: `computer.human_requested` with `reason: "Set up the Allternit Agent Safari profile"`, `kind: "safari_profile"`, the driver's `steps` and `setup_reason`, plus an `aci_human` push. Desktop and the phones show the steps; the person sets the profile up and taps Continue (`POST /api/v1/computers/:id/human-done`). The window is then opened again. If the profile is still missing, the call returns an error result `safari_profile_missing` telling the model to stop, and the run doesn't drive the person's own Safari windows.
+- **No agent profile.** When Safari has no "Allternit Agent" profile and the driver can't make one by script, it answers `profile_missing` with setup `steps`. The run holds like `request_human`: `computer.human_requested` with `reason: "Set up the Allternit Agent Safari profile"`, `kind: "safari_profile"`, the driver's `steps` and `setup_reason`, plus an `aci_human` push. Desktop and the phones show the steps; the person sets the profile up and taps **Click when done**, or Continue with an older server (`POST /api/v1/computers/:id/human-done`). The window is then opened again. If the profile is still missing, the call returns an error result `safari_profile_missing` telling the model to stop, and the run doesn't drive the person's own Safari windows.
 - **Other refusals.** Without the arc engine or the driver sidecar, the run goes on as before, with no window of its own.
 
 ### Control
@@ -302,7 +354,7 @@ The live view's Take over and Give back buttons, and the phones', use the contro
 | `POST /api/v1/computers/:id/control/take` | The caller takes control, or renews it (`kind: "user"`; the device from the `x-allternit-device-id` header). `{ "control": {...} }`. A lease lasts 120 s without a renew. A person may take over from an agent; another person holding it answers `423 computer_controlled_elsewhere` with `control`. On this device, holding control is how a person lets agents drive their own screen. |
 | `POST /api/v1/computers/:id/control/release` | Hands control back. `{ "released": true \| false, "control": null }` |
 
-Phones start the re-run with `POST /api/v1/computers/:id/runs` sent to the target's own `runtime_id` (falling back to `computer_id`) and read `run_id` from the answer; `404 computer_unavailable` shows "Your Mac isn't reachable". Gizzi Code reaches only the runtime behind its own API base, so it starts the re-run there using the target's `computer_id`. A `computer.human_requested` with `kind: "safari_profile"` carries `steps` for Safari setup on the Mac; clients list them and offer Continue.
+Phones start the re-run with `POST /api/v1/computers/:id/runs` sent to the target's own `runtime_id` (falling back to `computer_id`) and read `run_id` from the answer; `404 computer_unavailable` shows "Your Mac isn't reachable". Gizzi Code reaches only the runtime behind its own API base, so it starts the re-run there using the target's `computer_id`. A `computer.human_requested` with `kind: "safari_profile"` carries `steps` for Safari setup on the Mac; clients list them and offer **Click when done** (Continue without an `ask_id`).
 
 ### Masked secret box
 
@@ -320,6 +372,20 @@ Pass `element_id`, the field's id from `read_ui`. On this computer it is require
 | `GET /api/v1/computers/:id/secret` | `{ "pending": true, "label", "waiting_s" }` or `{ "pending": false }`, so a surface that connected late can show the box. Never a value. |
 
 One request can wait per computer at a time. Desktop, the ai.allternit.com phone layout and the m.allternit.com PWA all show the same box under the live view.
+
+### Reading a page right after an action
+
+Browser actions reply at once. The next read of the same tab waits while requests started since that action are still in flight, so it is less likely to read a half-loaded page. It stops waiting after a short quiet gap or at a cap counted from the end of the action. WebSocket, EventSource, media and ping requests, requests started before the action, and endpoints already seen to long-poll are not counted. A read sent right after an action that requests nothing waits for the quiet gap.
+
+Settings are environment variables on the browser gateway:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACU_SETTLE` | on | `off` turns the wait off. |
+| `ACU_SETTLE_QUIET_MS` | 150 | How long nothing may be in flight before the read goes. |
+| `ACU_SETTLE_CAP_MS` | 3000 | The longest wait, counted from the end of the action. |
+
+This needs the Allternit version that ships it.
 
 ### Browser results
 
@@ -381,9 +447,11 @@ gizzi answers the three things that stop an agent browser run through its normal
 | What stops the run | Prompt | Buttons | Call |
 |---|---|---|---|
 | A step that would fill a saved login (`409`/`403` with `kind: "credential"`) | Fill your *name* login on *domain*? | Approve, Allow for this run, Deny | `POST /api/aci/handoff/:approval_id/approve` (`{"scope":"run"}` for the second) or `/deny`, then the call is retried once |
-| `request_human` (`computer.human_requested`) | *bot* needs you: *reason* | Continue, Stop | `POST /api/v1/computers/:id/human-done` |
+| `request_human` (`computer.human_requested`) | *app* needs you: *reason* (the bot's name when no app is known) | Click when done, Stop, no Bring (Continue, Stop when the server sends no `ask_id`) | `POST /api/v1/computers/:id/human-done` with `{ ask_id }` when there is one |
 | `request_human` with a `secret` (`computer.secret_requested`) | *bot* needs you: *label* | Send, Cancel | The value is typed into a masked input and goes straight to `POST /api/v1/computers/:id/secret`. It is never logged, never in the transcript, never shown to the model. A client with no masked input leaves the box open in the live view. |
 | A held block (`computer.block_detected`) | *domain* blocked *bot* | Continue, Re-run on my Mac, Stop | `POST /api/v1/computers/:id/block-resolve`; Re-run starts a new run on the Mac with `rerun_of`, and later steps in the session follow it |
+
+The terminal offers **Click when done** and **Stop**, but not **Bring**. It cannot show the picture either. gizzi's token is not a person's session, so `/human-window` would refuse it; it answers with `human-done` and the `ask_id`, and an ask already answered elsewhere is left alone. If gizzi is signed in with only an API key or access token, `human-done` refuses it (`403 machine_caller`) and gizzi says: "Gizzi is signed in with an API key, which can't answer for you. Run gizzi login, or answer in the Allternit app." The agent keeps waiting until you do, or until the timeout. If the answer can't be sent at all, gizzi says it didn't go through. **Stop** still ends gizzi's own waiting call in each case. Bring the app from Allternit Desktop on that Mac, or see it in the Allternit app; the prompt says so when a picture is available. If the ask is answered somewhere else, or times out, gizzi takes its prompt back.
 
 Stop ends the waiting call. Every fill asks: "Allow for this run" covers one credential name and domain for that run and is never remembered.
 
@@ -428,7 +496,8 @@ The same stream carries the run's gates, so a client that shows the live view ca
 | Event | `data` | Push kind |
 |---|---|---|
 | `computer.confirmation_required` | `{ run_id, computer_id, approval_id, kind: "action" \| "credential" \| "batch", credential: { name, domain } \| null, confirmation_class, member, message, count?, title?, items?, action_class?, task_grant_offered? }` (the last five on a batch, see the [ACI API](/api/aci#batch-confirmations)) | `aci_approval` |
-| `computer.human_requested` / `computer.human_resumed` | `{ computer_id, run_id, reason, live_view, input_enabled, … }` ([Human hand-off](#human-hand-off)) | `aci_human` |
+| `computer.human_requested` / `computer.human_resumed` | `{ computer_id, run_id, reason, live_view, input_enabled, ask_id?, app?, … }` ([Human hand-off](#human-hand-off)) | `aci_human` |
+| `computer.human_window_changed` | `{ computer_id, run_id, ask_id, phase, app }` | none |
 | `computer.block_detected` / `computer.block_resolved` | see [Blocked pages](#blocked-pages) | `aci_blocked` |
 | `computer.agent_display` | `{ run_id, computer_id, agent_id, display, vnc_port, state: "started" \| "stopped" }`: a run on a Linux cloud computer got (or gave back) its own X display and browser ([Agent displays](#agent-displays-on-linux-cloud-computers)) | none |
 
@@ -447,7 +516,7 @@ A call that names a `run_id` on a Linux cloud computer gets the run its own X di
 - **Older images.** An image without the launcher, or one whose launcher fails for another reason (no Chrome, no Xvfb), runs the call on the shared desktop display as before.
 - **Run end.** The display stops (`allternit-agent-display stop`, the profile stays for the agent's next run) when the ACI run finishes or is stopped, when the person stops the run or re-runs it on their Mac at a blocked page, or after 15 minutes without a call. Two runs of the same agent share its display, which stops when the last one ends. Windows cloud computers have one desktop; the control lease keeps one agent on it at a time.
 
-Pushes go from allternit-api to cloud-api `POST /push/notify/:runtime_id`, relay-signed the same way as `/api/v1/runtime/events`, only when the runtime is paired to the run's owner. The body is `{ data, bot_name? }`, where `data` is `{ kind: "aci_approval", run_id, computer_id, approval_id, approval_kind, credential?, message }`, `{ kind: "aci_human", run_id, computer_id, reason, secret }` or `{ kind: "aci_blocked", run_id, computer_id, domain, block_kind, rerun_targets }` (computer ids). cloud-api rebuilds it from an allowlist and fans it out to web push, APNs and FCM. A credential goes by name and domain only. The shapes are in `cmd/allternit-api/openapi/app-v1.yaml`.
+Pushes go from allternit-api to cloud-api `POST /push/notify/:runtime_id`, relay-signed the same way as `/api/v1/runtime/events`, only when the runtime is paired to the run's owner. The body is `{ data, bot_name? }`, where `data` is `{ kind: "aci_approval", run_id, computer_id, approval_id, approval_kind, credential?, message }`, `{ kind: "aci_human", run_id, computer_id, reason, secret, ask_id?, app_name? }` or `{ kind: "aci_blocked", run_id, computer_id, domain, block_kind, rerun_targets }` (computer ids). cloud-api rebuilds it from an allowlist and fans it out to web push, APNs and FCM. A credential goes by name and domain only. The shapes are in `cmd/allternit-api/openapi/app-v1.yaml`.
 
 ## Adapters
 

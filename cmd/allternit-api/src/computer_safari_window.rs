@@ -242,8 +242,15 @@ fn spawn_idle_watch(run_id: String) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            let idle = match WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id) {
-                Some(e) => e.last_used.elapsed() >= IDLE_STOP,
+            // Waiting for a person counts as use.
+            let asking = crate::computer_v2::run_has_ask(&run_id);
+            let idle = match WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).get_mut(&run_id) {
+                Some(e) => {
+                    if asking {
+                        e.last_used = Instant::now();
+                    }
+                    e.last_used.elapsed() >= IDLE_STOP
+                }
                 None => return,
             };
             if idle {

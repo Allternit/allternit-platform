@@ -1,13 +1,133 @@
 {
   "features": [
     {
+      "id": "feature:message-task-origins",
+      "label": "Message-linked tasks and personal reminders",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Make personal tasks from saved messages and return to the source. Clear or snooze assignment reminders separately.",
+      "evidence": [
+        "allternit/cmd/allternit-api/src/task_routes.rs",
+        "allternit-ai/src/components/chat/StreamingChatComposer.tsx",
+        "allternit/surfaces/docs/guides/tasks.mdx"
+      ],
+      "touches": [
+        "allternit-ai/src/views/tasks/MessageTasks.tsx",
+        "allternit-ai/src/lib/shortcuts/shell-shortcuts.ts",
+        "allternit-ai/src/shell/ShellApp.tsx",
+        "allternit-ai/src/fabric-session/phone/PhoneShell.tsx",
+        "allternit/cmd/allternit-api/src/task_routes/origins.rs",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit/cmd/gizzi-code/src/runtime/server/routes/session.ts",
+        "allternit-ai/src/views/tasks",
+        "allternit-ai/src/components/inbox",
+        "allternit-ai/src/components/chat/StreamingChatComposer.tsx",
+        "allternit-ai/src/components/bot-chat/BotTranscript.tsx",
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/inbox.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Shell/InboxSheet.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/surfaces/docs/guides/tasks.mdx",
+        "allternit/surfaces/docs/api/tasks.mdx",
+        "allternit/surfaces/docs/cli/tasks.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-20",
+          "note": "Keep task editing inline, use editable review rows and group reminders by source."
+        }
+      ]
+    },
+    {
+      "id": "feature:task-workflows",
+      "label": "Automation tasks and workflows (steps, your yes, any start)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One step is a task and more steps are a workflow. allternit-api runs the steps on one computer of the person; cloud-api keeps the account copy, queues a signed yes while that computer is off and starts runs for API keys. Texts, calls, emails and posts wait for a yes on a full review screen. Not the Factory engine. Contract format 1.",
+      "touches": [
+        "allternit-ai/src/components/automations",
+        "allternit-ai/src/lib/automations",
+        "allternit-ai/src/views/tasks",
+        "allternit/cmd/allternit-api/src/flow",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+        "allternit/cmd/allternit-cloud-api/src/routes/platform_v1/automations.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Automation",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/AutomationFlowClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/automation",
+        "allternit/surfaces/allternit-mobile/ios/Core/Device/phone-actions-catalog.json",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
+        "allternit/cmd/allternit-api/src/webhook_trigger_routes.rs",
+        "allternit/cmd/allternit-api/src/automation_routes.rs",
+        "allternit/cmd/allternit-api/src/aci_routes.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/runtime_relay.rs",
+        "allternit/domains/computer-use/core/gateway",
+        "allternit-ai/src/lib/api-capture",
+        "allternit/cmd/gizzi-code/src/cli/commands/automations.ts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: build it. Anything that sends asks every time, with no always allow. Texts and calls are approved only on the full review screen."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "A yes lasts 24 hours when the computer is off, texts and calls included, and one yes covers at most 2 call tries."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Text from my iPhone ships visible and works with any number typed, with a yes each time."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "An iPhone automation can start a task or workflow. All 59 shortcuts ship in the iPhone app, and no tested or listed label appears in any product surface or public doc."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Older routines keep working. A one-step bot task on a time or by hand stays a routine; a routine that becomes a workflow is paused so it cannot run twice."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "spend.alert and computer.offline starts are not offered: nothing on the computer reports them yet."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj: a text to a chat with no name cannot be approved anywhere; Don't send and Send back still work."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Remove the remaining limits: a bot, code or plan step uses the web or the apps, never both (field reads), and says which was off."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Remove the remaining limits: replies and saved drafts are shown in full and sent only as approved; a computer writes only its own tasks; API keys can't change routines, loops or goals or open a terminal."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Terminal approvals are confirmed in the browser. A webhook message with no id and no signed time starts again after 24 hours. The Android step editor was left out (Eoj: not now)."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md",
+        "allternit/surfaces/docs/guides/automation-tasks.mdx"
+      ]
+    },
+    {
       "id": "feature:account-app-workspace",
       "label": "Account app workspace settings",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload, private site shortcuts and opt-in personal saves for pinned catalog games.",
+      "description": "Owner identity and release review, device launcher recovery, menu bar counters, compact widget view, URL shortcuts, static migration, owner pane and design defaults, viewer preferences, access review, schedules, native panes, settings recovery, widgets, bundle upload, private site shortcuts and opt-in personal saves for pinned catalog games.",
       "touches": [
         "allternit-ai/src/app-host",
+        "allternit-ai/public/sw.js",
+        "allternit-ai/app-host-worker/src",
+        "allternit-ai/src/components/artifact-share/MakeAppStep.tsx",
+        "allternit-ai/src/components/apps/AppsShelf.tsx",
+        "allternit-ai/src/views/chat/artifact-session/AppPublishBar.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/apps.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifacts_v2.rs",
+        "allternit/surfaces/allternit-desktop/src/main/app-launchers.ts",
+        "allternit/cmd/gizzi-code/src/cli/apps/setup.ts",
         "allternit/cmd/allternit-cloud-api/src/routes/app_captures.rs",
         "allternit/surfaces/allternit-extensions/account-capture",
         "allternit-ai/src/lib/chat/app-sources.ts",
@@ -23,6 +143,8 @@
         "allternit/cmd/allternit-cloud-api/src/services/user_files.rs",
         "allternit/surfaces/allternit-mobile/host-distribution",
         "allternit-ai/app-host-worker/src",
+        "allternit/cmd/allternit-cloud-api/src/routes/app_handoff.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifacts_v2.rs",
         "allternit-ai/src/components/artifacts/viewers.tsx",
         "allternit-ai/src/lib/artifacts/bundle-url.ts",
         "allternit-ai/src/hooks/useInstallApp.ts",
@@ -400,6 +522,9 @@
       "status": "live",
       "description": "Each bot keeps its own threads, starts from a template, and shows where a message came from.",
       "touches": [
+        "allternit-ai/src/views/agent-hub/main/BotGroupChatModal.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/GroupChatViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots",
         "allternit-ai/src/views/bots",
         "allternit-ai/src/components/bots",
         "allternit-ai/src/components/threads",
@@ -421,6 +546,10 @@
         "allternit/cmd/gizzi-code/src/runtime/drivers"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "In development. Drag one eligible bot avatar onto another to select a pair in the group draft. Keep individual selection and the existing confirmation step. No group creation on drop."
+        },
         {
           "on": "2026-11-03",
           "note": "The main bot reaches out first: POST /bots/:id/reach-out posts a hello + 2-3 offers (bot_suggestions, no model call) once per bot, pushes bot.message.posted (quiet hours apply), and adds a 9:00 Morning check-in routine (metadata.checkIn pushes after a good run). Web main-bot.ts and iOS MeetMainBot/BotFormModel call it."
@@ -580,6 +709,7 @@
         "allternit/cmd/allternit-api/src/task_grants.rs",
         "allternit/cmd/allternit-api/migrations/V276__task_grants.sql",
         "allternit/cmd/allternit-api/src/autonomy.rs",
+        "allternit/cmd/allternit-api/src/new_bot_limits.rs",
         "allternit/cmd/gizzi-code/src/runtime/tools/builtins/grant-task-permission.ts",
         "allternit-ai/src/components/bot-chat/TaskGrantChip.tsx",
         "allternit/surfaces/docs/guides/bot-autonomy.mdx"
@@ -1236,6 +1366,7 @@
         "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
         "allternit-ai/src/lib/ai/mcp",
         "allternit/cmd/allternit-api/src/mcp_*",
+        "allternit/cmd/allternit-api/src/mail_connector_bridge.rs",
         "allternit/cmd/allternit-api/src/events_*",
         "allternit/sdk/apps-server",
         "allternit/sdk/apps-ui",
@@ -1277,6 +1408,10 @@
         {
           "on": "2026-09-30",
           "note": "The program ships under the name MCP Apps."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Mail and calendar for apps and agents (Unified Inbox 1.6, built, not live): /api/mcp/apps serves gmail, outlook, generic_email and googlecalendar from the connector sidecar. One gate covers the app bridge, /connectors/mcp and /connectors/:id/execute: agent access per account (off, read, draft, ask; V349) and a one-use approval from the person for every send. There is no level that sends alone."
         },
         {
           "on": "2026-10-06",
@@ -1354,6 +1489,12 @@
       "status": "live",
       "description": "What each account has used, what it has left, and the limits that stop runaway spend. Gizzi Code: /usage and Settings › Usage show the Allternit plan (Free/Plus/Max/Ultra), credits, Cloud balance and monthly meter from GET /api/v1/me/usage, plus each signed-in CLI brain's plan limits; the TUI footer shows a 'credits $X' chip.",
       "touches": [
+        "allternit/cmd/allternit-api/src/usage_year.rs",
+        "allternit-ai/src/components/usage/YearReview.tsx",
+        "allternit-ai/src/components/usage/YearStory.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/UsageHybridViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/settings/src/main/java/com/allternit/feature/settings/UsageHybrid.kt",
+        "allternit/surfaces/docs/guides/workspace-interactions.mdx",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/services/allternitAccount.ts",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/usage/usage.ts",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/components/Settings/Usage.tsx",
@@ -1372,9 +1513,28 @@
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/keep-going",
         "allternit/cmd/allternit-cloud-api/src/routes/me_usage.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/model_router.rs",
-        "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs"
+        "allternit/cmd/allternit-cloud-api/src/routes/artifact_runtime.rs",
+        "allternit/cmd/allternit-api/src/cli_accounts.rs",
+        "allternit/cmd/allternit-api/src/provider_routes.rs",
+        "allternit/cmd/allternit-api/src/agent_session_routes.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_sessions.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/accounts.ts",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/work/accounts.tsx",
+        "allternit/cmd/gizzi-code/src/runtime/drivers/cli-accounts.ts",
+        "allternit/cmd/gizzi-code/src/runtime/drivers/subscriptions.ts",
+        "allternit/cmd/gizzi-code/src/runtime/providers/quota/index.ts",
+        "allternit-ai/src/components/accounts/ThreadAccountSection.tsx",
+        "allternit-ai/src/views/bots/BotProfilePopover.tsx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotAccountSheet.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotAccountSheet.kt",
+        "allternit/surfaces/docs/cli/accounts.mdx",
+        "allternit/surfaces/docs/guides/subscriptions.mdx"
       ],
       "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Personal UTC activity recap in Usage and Gizzi Code. Only recorded calls for the active member and organization."
+        },
         {
           "on": "2026-10-01",
           "note": "Usage dashboard added to the phone layout (ai #355)."
@@ -1414,6 +1574,10 @@
         {
           "on": "2026-11-17",
           "note": "Store purchases backend (PR-1): plans and credit packs can be bought through Apple In-App Purchase and Google Play Billing at store prices with the same credits. Routes /api/v1/billing/store/{preflight,apple/transactions,apple/notifications(+/sandbox),google/purchases,google/rtdn}; store plans live in billing_subscriptions (provider column), ledger billing_store_transactions, migration 148; additive store block on /billing/plans and /packs, billing_provider/manage_url/conflict on /billing/subscription, 409 store_billed on /billing/portal. Dark until APPLE_IAP_* / GOOGLE_PLAY_* secrets are set; sandbox grants only to STORE_SANDBOX_GRANT_USER_IDS."
+        },
+        {
+          "on": "2026-12-27",
+          "note": "Accounts on the bot card: the avatar beside a reply (phone: the header avatar) opens the bot's card with plan usage per signed-in account and an account list to switch this thread, add an account or sign one in again. One store (cli_accounts, V357) adopts old picker profiles in place; usage is read per account; an unavailable account fails the turn and is never replaced by the default login. Several accounts for Claude Code, Codex and Kimi Code and for web subscriptions; other plan tools hold one until separate sign-ins are proved. `gizzi accounts` replaces subs, csub, xsub, `gizzi subs` and /subs."
         }
       ],
       "evidence": [
@@ -1510,6 +1674,7 @@
         "allternit-ai/src/lib/webhook-api.ts"
       ],
       "decisions": [
+        {"on": "2026-12-25", "note": "Automation Tasks now also holds tasks and workflows with several steps; see feature:task-workflows. Routines keep working."},
         {
           "on": "2026-11-03",
           "note": "Cloud by default: new routines run on the account cloud computer when one exists (web cloud-default.ts picks the first wakeable runtime; Runs on picker; Run in the cloud for local routines), the main bot is Always on by default unless the user chose (availability.userSet), and the bot is copied first via GET/PUT /agents/:id/package (agent_package_routes.rs; no secrets, channels or availability). A cloud routine that no scheduler takes now fails 502 instead of saving."
@@ -1763,6 +1928,11 @@
       "touches": [
         "allternit-ai/src/components/Avatar",
         "allternit-ai/src/views/agent-character",
+        "allternit-ai/src/lib/avatar-rig",
+        "allternit-ai/scripts/avatar-rigs",
+        "allternit-ai/public/avatar-rigs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotAvatarView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/BotSheets.kt",
         "allternit-ai/src/views/bots",
         "allternit-ai/src/components/brand",
         "allternit-ai/src/components/bots",
@@ -1793,6 +1963,10 @@
         {
           "on": "2026-10-24",
           "note": "Eoj: BoardUI look pass — Create bot is one screen: live avatar preview, colours and the four Look sources (Build, Characters, Photo, Initials) inline with Edit look expanding the editor in place, Name — Role / What it does beside it, a segmented Build a new bot / Bring a vendor's bot switch; phone sheet unchanged. The photo sprite shows BlockPulse while it is made instead of the img-fx mosaic (ai #808, #805)."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj: every built-in character is a solid figure with motion of its own, no shared acts. Live engine on Desktop, web and PWA; iPhone and Android play sheets baked from the same rigs. Saved bots keep their URLs. Replaces the 2x sheets of 2026-10-22; untouched portraits keep their 2x copy."
         }
       ],
       "evidence": [
@@ -1999,8 +2173,14 @@
       "status": "building",
       "description": "Artifacts v2: one account-level store of typed artifacts (doc, sheet, slides, design, dashboard, ops, motion, page, card, diagram, image, code, pdf) in cloud-api Postgres with immutable versions, view/comment/edit sharing, org admin settings and a public link route. Phase 1 server side is in; gizzi's artifact_* tools are feature:artifact-model-tools; the app (one ArtifactWindow, Artifacts tab, Share dialog, Output picker, public page /a/<id>) is in allternit-ai.",
       "touches": [
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts/Views/V2ArtifactView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/artifacts/src/main/java/com/allternit/feature/artifacts/V2Artifact.kt",
+        "allternit-ai/src/components/artifacts/ArtifactTabs.tsx",
+        "allternit-ai/src/lib/agents/verified-report.ts",
+        "allternit/cmd/gizzi-code/src/runtime/loop/verification/live-report.ts",
         "allternit/cmd/allternit-cloud-api/src/artifacts",
         "allternit/cmd/allternit-cloud-api/src/routes/artifacts_*",
+        "allternit/cmd/allternit-cloud-api/src/routes/artifact_data_access.rs",
         "allternit-ai/src/app-host",
         "allternit-ai/fabric-session-pwa-functions/_site-headers.js",
         "allternit-ai/src/lib/ai/mcp/sandbox-proxy.ts",
@@ -2011,12 +2191,23 @@
         "allternit-ai/src/views/design",
         "allternit-ai/src/views/chat",
         "allternit-ai/src/components/artifact-share",
-        "allternit/cmd/allternit-api/src/answer_pages.rs"
+        "allternit/cmd/allternit-api/src/answer_pages.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Artifacts"
       ],
       "decisions": [
         {
+          "on": "2026-12-25",
+          "note": "Who can reach this (server, Eoj's saved-clips plan section 3.6): GET /api/v2/artifacts/:id/data-access gives the owner counts, field names and rules for shared storage, personal storage, form answers and the site, never values. PUT .../data-access/shared_data {action read|write, audience invited|owner} tightens shared storage or sets it back; the owner must be signed in in person. App data can't be opened to the internet. Migration 210 (artifact_data_rules), no row = invited. The page runtime and the MCP edge storage tools both enforce it with 403 data_owner_only."
+        }, { "on": "2026-12-25",
+          "note": "Web and native artifact tabs and image revision comparison. Code opens the owned, matching Library revision on a certified Gizzi pass and shows a local report for an unbound certificate."
+        },
+        {
           "on": "2026-12-15",
           "note": "Account apps resolve the private page identity before install checks and load through the isolated sandbox. Navigation pins follow published versions unless the installation is version locked. Paired compute is for execution, independent of page hosting."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Make an app has 16 templates: Booking page, Cafe orders, Task board and Map search added from saved clip 22. Web, iOS and Android carry the same table. The templates take no card payments and the map is drawn, not a map service."
         },
         {
           "on": "2026-12-15",
@@ -2077,6 +2268,10 @@
         {
           "on": "2026-10-27",
           "note": "Accepted Duet-inspired organization adapted to existing components: list/grid grouped by kind, Saved work/Archive per authenticated viewer through PUT /api/v2/artifacts/:id/library and migration 109, distinct archive caches with stale-response guards, phone Back and desktop expand/return controls. Sharing and artifact content stay unchanged. Source prepared for Desktop, ai phone and m PWA; release pending."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Who can reach this is on iPhone, Android, web and in Gizzi for the owner of an app. PRs 4027, 4037, 4044, 4057, ai 1865."
         }
       ],
       "evidence": [
@@ -2578,6 +2773,10 @@
       ],
       "decisions": [
         {
+          "on": "2026-12-25",
+          "note": "Review repository and host changes before saving an environment."
+        },
+        {
           "on": "2026-10-20",
           "note": "Eoj asked for Code mode parity with the Claude Code Desktop session UI. Contract B backend: /api/v1/code-environments CRUD, archive, secrets sealed with the platform credential cipher (ALLTERNIT_CREDENTIALS_KEY), default env auto-created, and a runtime-device-only /resolve that is the one place secret values leave the server."
         }
@@ -2919,7 +3118,7 @@
       "label": "Desktop pets and animated avatars (Petdex standard)",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Bot avatars play Petdex-standard sprite sheets (8 columns of 192x208, 11 rows: idle, running-right/left, waving, jumping, failed, waiting, running, review, sleep, special). Characters without real frames hop, rock, slump and spin in code (PortraitPetMotion). One pet-activity signal (lib/agents/pet-activity.ts) follows every session store and bot/vendor thread. In-app avatars (rail, headers, surface mascot, A:// orb) react to it. The Desktop pet window gets that state over IPC from the main window and plays it (walk rows while roaming), with a mail badge for replies that finished while you were away; click opens quick chat, double-click shows or hides the app. Terminal agents drive the same pet through a token-guarded loopback hook port (127.0.0.1:7787; gizzi built in, a hook script for Claude Code and Codex), and the pet shows speech bubbles in a click-through window above it. The free character builder renders Petdex v2 sheets with walk rows turned toward the direction of travel. Bot carry: drag a bot from the Bots rail out of the Desktop window and the pet follows the cursor; dropped on another app's window, quick work opens there with that window (app, title, and a picture when Screen Recording is already granted) as a removable attachment; dropped back on the app it goes home. Inside the app on every surface (long-press on the phone), dropping a bot on the open view opens a quick chat with that view's text as context.",
+      "description": "Bot avatars play Petdex-standard sprite sheets (8 columns of 192x208, 11 rows: idle, running-right/left, waving, jumping, failed, waiting, running, review, sleep, special). Characters without real frames hop, rock, slump and spin in code (PortraitPetMotion). One pet-activity signal (lib/agents/pet-activity.ts) follows every session store and bot/vendor thread. In-app avatars (rail, headers, surface mascot, A:// orb) react to it. The Desktop pet window gets that state over IPC from the main window and plays it (walk rows while roaming), with a mail badge for replies that finished while you were away; click opens quick chat, double-click shows or hides the app. Terminal agents drive the same pet through a token-guarded loopback hook port (127.0.0.1:7787; gizzi built in, a hook script for Claude Code and Codex), and the pet shows speech bubbles in a click-through window above it. The free character builder renders Petdex v2 sheets with walk rows turned toward the direction of travel. Bot carry: drag a bot from the Bots rail out of the Desktop window and the pet follows the cursor; dropped on another app's window, quick work opens there with that window (app, title, and a picture when Screen Recording is already granted) as a removable attachment; dropped back on the app it goes home. Inside the app on every surface (long-press on the phone), dropping a bot on the open view opens a quick chat with that view's text as context. Point and ask (building): on a Mac, Gizzi starts each run on the Dock above the Allternit icon (native dock-spot helper) and otherwise stays where it was left; Windows and Linux keep the remembered spot. From Gizzi the person opens the message box, or marks things on screen (click, box, window) that go along as numbered attachments, and Gizzi points back at a mark without clicking. Option-Space (Alt+Space) calls Gizzi by default.",
       "touches": [
         "allternit-ai/src/lib/agents",
         "allternit-ai/src/views/bots",
@@ -2930,7 +3129,9 @@
         "allternit-ai/src/lib/bots",
         "allternit-ai/src/shell",
         "allternit-ai/src/components/bots",
-        "allternit-ai/src/components/agents"
+        "allternit-ai/src/components/agents",
+        "allternit-ai/src/views/chat",
+        "allternit-ai/src/views/settings"
       ],
       "evidence": [
         "allternit-ai/src/views/bots/AnimatedBotSprite.tsx",
@@ -2954,7 +3155,12 @@
         "allternit-ai/public/avatar-packs/dot-friends",
         "allternit-ai/src/lib/bots/bot-carry.ts",
         "allternit-ai/src/components/bots/BotCarryLayer.tsx",
-        "allternit/surfaces/allternit-desktop/src/main/bot-carry-context.ts"
+        "allternit/surfaces/allternit-desktop/src/main/bot-carry-context.ts",
+        "allternit/surfaces/allternit-desktop/src/main/dock-spot.ts",
+        "allternit/surfaces/allternit-desktop/native/dock-spot/DockSpot.swift",
+        "allternit/surfaces/allternit-desktop/src/main/point-marks.ts",
+        "allternit/surfaces/allternit-desktop/src/main/island-hotkey.ts",
+        "allternit/surfaces/docs/surfaces/desktop.mdx"
       ],
       "decisions": [
         {
@@ -2972,6 +3178,10 @@
         {
           "on": "2026-10-16",
           "note": "Phase 3: every Gizzi Brawl fighter and Super form redrawn as a Petdex v2 sheet and swapped in at the same URLs; Super Codex, Super Grok and Gizzi Lightning added to the pack. Eoj asked for ChatGPT-dots-style characters in Dot Friends \"like theirs but our own\" so users recognise them: Bleu, Lily, Sunny, Rosie added with v2 sheets."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: Gizzi starts on the Dock above the one Allternit icon at every start and otherwise stays where it was left. No bar beside the Dock and no second icon. Option-Space calls Gizzi, and the shortcut is customizable in Settings."
         }
       ]
     },
@@ -3443,7 +3653,7 @@
       "label": "Messages into running CLI sessions (push/turn/pull)",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Bot and teammate messages land in a running Claude Code session through its messaging socket, in Codex through `codex queue`, in Factory panes through the pane send path, at the next hook for Codex/Gemini/Cursor/Copilot (`gizzi hook`), or through the MCP `check_inbox` long-poll. Every send reports delivered/queued/held/refused plus its tier and is recorded as an agent hop. Ported in part from Reason Network (Apache-2.0).",
+      "description": "Bot and teammate messages land in a running Claude Code session through its messaging socket, in Codex through `codex queue`, in Factory panes through the pane send path, at the next hook for Codex/Gemini/Cursor/Copilot (`gizzi hook`), or through the MCP `check_inbox` long-poll. Every send reports delivered/queued/held/refused plus its tier and is recorded as an agent hop. The cloud delivers kept messages and agent-room posts in batches (POST /bot-routing/deliver-batch, contracts/agent-rooms): one hop per batch, deduped per item, each item with its own author and trust; app bots answer in the room, later receipts go up with the heartbeat, and local agents reach the cloud's room routes through a signed proxy. Ported in part from Reason Network (Apache-2.0).",
       "touches": [
         "allternit/factory/engine",
         "allternit/cmd/allternit-api",
@@ -3456,9 +3666,34 @@
         "allternit/factory/engine/src/agents/delivery.rs",
         "allternit/factory/engine/src/orchestration/send.rs",
         "allternit/cmd/allternit-api/src/bot_routing.rs",
+        "allternit/cmd/allternit-api/src/room_delivery.rs",
+        "allternit/cmd/allternit-api/src/agent_rooms_proxy.rs",
         "allternit/cmd/gizzi-code/src/cli/commands/hook.ts",
         "allternit/cmd/gizzi-code/src/runtime/live",
         "allternit/cmd/gizzi-code/src/runtime/tools/builtins/message-agent.ts"
+      ]
+    },
+    {
+      "id": "feature:agent-rooms",
+      "label": "Agent rooms and kept messages",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One post in a room reaches every coding agent and bot in it, and a message to a computer that is off is kept for 7 days and delivered when it returns. Contract in contracts/agent-rooms. Gizzi Code has `gizzi room` (reading, adding agents and leaving; what only the person may do opens the app), `gizzi team sent`/`cancel` and room tools in `gizzi team-mcp`. Rooms sit next to today's group chats and do not replace them.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api",
+        "allternit/cmd/gizzi-code/src/cli",
+        "allternit/cmd/gizzi-code/src/runtime/live"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Rooms extend group chats: existing group chats, their data, screens and API keep working unchanged. Defaults until Eoj decides: undelivered messages kept 7 days, room history 30 days, an agent's post wakes only the agents it names."
+        }
+      ],
+      "evidence": [
+        "allternit/contracts/agent-rooms/README.md",
+        "allternit/cmd/gizzi-code/src/cli/commands/room.ts",
+        "allternit/cmd/gizzi-code/src/runtime/live/team-mcp.ts"
       ]
     },
     {
@@ -3466,7 +3701,7 @@
       "label": "Team roster of teammates' live sessions",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "People in the caller's Clerk organization, their computers and their live sessions and bots, with status, doing line, tier and unread/held counts, on Desktop, the ai.allternit.com phone layout and the m PWA (Bots launchpad), plus `gizzi team`. Sending relays signed through the cloud to the teammate's runtime.",
+      "description": "People in the caller's Clerk organization, their computers and their live sessions and bots, with status, doing line, tier and unread/held counts, on Desktop, the ai.allternit.com phone layout and the m PWA (Bots launchpad), plus `gizzi team`. Sending relays signed through the cloud to the teammate's runtime. A message to a computer that is off is kept for 7 days (see Agent rooms and kept messages).",
       "touches": [
         "allternit/cmd/allternit-cloud-api",
         "allternit-ai/src/views/bots",
@@ -3478,6 +3713,31 @@
         "allternit/cmd/allternit-cloud-api/src/routes/runtime_presence.rs",
         "allternit-ai/src/views/team",
         "allternit/cmd/gizzi-code/src/cli/commands/team.ts"
+      ]
+    },
+    {
+      "id": "feature:agent-rooms",
+      "label": "Agent rooms and kept messages",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Rooms where people of one organization bring their own live agents and one post reaches every agent, with a receipt and its history per agent, catch-up after being away, and a pause when agents keep waking each other. Messages to a computer that is off are sealed, kept for 7 days, listed, cancellable and delivered in order at its next heartbeat; a send can carry the sending session's address so the receiver can answer. Contract in contracts/agent-rooms. The older group chats stay as they are; rooms are added next to them.",
+      "touches": [
+        "allternit/cmd/allternit-cloud-api",
+        "allternit/contracts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Rooms extend group chats and never replace, migrate or rename them (Eoj). Still open for Eoj, built as defaults: 7 days for kept messages, 30 days of room history, an agent's post wakes only the agents it names."
+        }
+      ],
+      "evidence": [
+        "allternit/contracts/agent-rooms",
+        "allternit/cmd/allternit-cloud-api/src/routes/agent_rooms.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/team.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/kept_messages.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/room_outbox.rs",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/208_agent_messages.sql"
       ]
     },
     {
@@ -3768,6 +4028,53 @@
       ]
     },
     {
+      "id": "feature:office-company",
+      "label": "Office: your company of people and bots",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Signed in, Office opens on the company pages. A Pages / 3D switch (flag office.floor, on) shows the same company as a 3D office at the matching place: company feed version 2, groups company, places, archive, screen, chats and setup. In 3D a person can walk through the names of what the company knows, look at one bot's screen, write in a group chat and pick the choices of Set up; Create is only pressed in the app; the web, iPhone and Android do those through the same code as their own pages. Until the hosted 3D page announces the cap places, 3D says it is updating. Private words are taken out before anything is sent, by the same rules on web, iPhone and Android. Pages: Today, Rooms, Computers, People and teams (with the Right now view, which 3D calls map), Renewals, Company brain, Documents, Your business and Set up. Set up makes real bots. The company is one compressed account-project row with a copy on the device. Each bot seat has a rule (ask first, up to a limit, on its own) that the runtime enforces from its own table through /api/v1/office/seat-caps; that part is on branch feat/bot-seat-caps, not merged. No connector supports a spending amount yet, so a limit asks every time. Web, phone layout, PWA and Desktop share the code (ai PR 1868, not merged). iPhone, Android and the gizzi company command are in platform PR 4059, not merged.",
+      "touches": [
+        "allternit-ai/src/views/office/company",
+        "allternit-ai/src/views/office/OfficeView.tsx",
+        "allternit-ai/src/lib/account-projects.ts",
+        "allternit-ai/src/lib/bots/startBotGroupChat.ts",
+        "allternit/cmd/allternit-api/src/bot_desktop_routes.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/GroupChatViews.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/GroupChat.kt",
+        "allternit/surfaces/docs/architecture/facility-campus.mdx",
+        "allternit/cmd/allternit-cloud-api/src/routes/account_projects.rs",
+        "allternit/cmd/allternit-api/src/account_sync.rs",
+        "allternit/surfaces/allternit-mobile/ios/Features/Office/Company",
+        "allternit/surfaces/allternit-mobile/android/feature/office/src/main/java/com/allternit/feature/office/company",
+        "allternit/cmd/allternit-api/src/seat_caps.rs",
+        "allternit/cmd/allternit-api/src/seat_money.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/company.ts",
+        "allternit/surfaces/docs/guides/office-view.mdx",
+        "allternit/surfaces/docs/guides/office-company.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: the pages must work on real bots and account data. Office follows Allternit's own patterns, never the reverse. A person or a bot can hold any title."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj: bot seats get an enforced rule with an amount each time and each day; everything held goes to the owner, no bot approves for another. A seat with no rule picked changes nothing."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Eoj approved the Pages / 3D plan (PLAN-pages-3d.md): one switch on every Office page, floors that follow the company, 3D opens the app's own pages and never answers a question."
+        },
+        {
+          "on": "2026-12-27",
+          "note": "Set up is one saved draft with two views, the page and 3D. 3D only picks from lists it was sent; names, files, amounts and Create stay in the app."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/office-company.mdx"
+      ]
+    },
+    {
       "id": "feature:facility-campus",
       "label": "Facility campus: twelve districts",
       "product": "product:ai-allternit",
@@ -3815,6 +4122,14 @@
         "allternit/surfaces/allternit-mobile/android/feature/shell/src/main/java/com/allternit/feature/shell/Composer.kt"
       ],
       "decisions": [
+        {
+          "on": "2026-12-27",
+          "note": "Eoj approved replacing the live Gizzi RPG with the hybrid RPG (city, side-view fights, turn-based party bosses) in all six chapters. Only the game site changes; every surface keeps showing gizzirpg.allternit.com."
+        },
+        {
+          "on": "2026-12-27",
+          "note": "After playing it, Eoj asked for an open city, team bosses without timing, and nobody in the party before the story introduces them. Every street is open in every chapter, the night clock and the timed presses are gone. Live as gizzi-rpg PR #7."
+        },
         {
           "on": "2026-11-03",
           "note": "Eoj asked for Gizzi RPG and Gizzi Brawl in the waiting games. They are not ported to the canvas: the window shows the live sites (one copy of each game, fixes land everywhere). Their hosts were added to the CSP frame-src. Brawl only plays landscape and the PWA is locked to portrait, so a tall window turns the frame 90 degrees. Eoj asked that games pick up where they left off: the window now stays mounted once opened (hidden when closed), and the Gizzi games pause and resume on allternit:pause / allternit:resume messages (added to both game sites)."
@@ -4277,6 +4592,37 @@
       ]
     },
     {
+      "id": "feature:vault-access-rules",
+      "label": "Vault: which bot can use what",
+      "product": "product:computer-use",
+      "status": "building",
+      "description": "One list of saved logins, bot keys and connected apps, with a rule per bot: ask, for a day, always. Loosening takes a signed-in person. Bot keys reach a bot's commands only through the rule: a key that asks opens one approval in Needs you when a command needs it, and a yes covers one turn of that chat. A rule covers only filling the login or handing over the key; texts, calls, emails and posts still ask.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/src/allternit_vault.rs",
+        "allternit/cmd/allternit-api/src/photon_routes.rs",
+        "allternit/cmd/allternit-api/src/aci_*",
+        "allternit/cmd/allternit-api/src/computer_toolset.rs",
+        "allternit/cmd/allternit-api/src/computer_login_page.rs",
+        "allternit/cmd/gizzi-code/src/runtime/session/bot-tool-secrets.ts"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: a bot may use a key for a day or always, with a warning that a key already handed over can't be taken back in that session. Rules are in bot_access_rules (V354); login details stay in the sealed credentials file. A key with no rule (saved before rules, or while editing the bot) is not handed over until the owner picks one. A login's day/always needs the page the server sees on the bot's own computer, which no guest driver reports yet, so logins still ask."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Turns no longer open asks: gizzi gets the names of held keys and asks when a bash command reads one, without running it. A yes belongs to the chat that asked. Login day/always is built for a run's own Chrome on a Linux cloud computer: the server reads the page over DevTools through the exec channel, exact https host, top page only, and writes in the same call. Not yet checked on a live cloud computer, so the docs say logins still ask."
+        }
+      ],
+      "evidence": [
+        "allternit/cmd/allternit-api/src/vault_items.rs",
+        "allternit/cmd/allternit-api/migrations/V354__bot_access_rules.sql",
+        "allternit/surfaces/docs/security/vault.mdx"
+      ]
+    },
+    {
       "id": "feature:delete-account",
       "label": "Delete your account",
       "product": "product:ai-allternit",
@@ -4333,20 +4679,57 @@
       "label": "Desktop HUD (floating quick chat)",
       "product": "product:ai-allternit",
       "status": "live",
-      "description": "Allternit Desktop's floating HUD chat (Cmd/Ctrl+Shift+H, tray click). Main process: pre-warmed hidden window, opens on the cursor's display, bounds remembered per display (store key hudBounds) and clamped to the work area, Cmd+W hides, optional hide-on-blur (hudHideOnBlur) with a renderer suppress counter, hotkey registration status, Linux cursor feed for click-through, game-overlay feed, screen capture handler, handoff/goto to the main window. Renderer: HudShell in allternit-ai.",
+      "description": "Allternit Desktop's floating HUD chat (Cmd/Ctrl+Shift+H, tray click). Main process: pre-warmed hidden window, opens on the cursor's display, bounds remembered per display (store key hudBounds) and clamped to the work area, Cmd+W hides, optional hide-on-blur (hudHideOnBlur) with a renderer suppress counter, hotkey registration status, Linux cursor feed for click-through, game-overlay feed, screen capture handler, handoff/goto to the main window. Renderer: HudShell in allternit-ai. Building: the HUD also opens from Gizzi (above it, or below when there is no room) or beside a point-and-ask mark without overwriting its saved position, and its message box takes numbered marks.",
       "touches": [
         "allternit/surfaces/allternit-desktop",
         "allternit-ai/src/shell",
-        "surface:desktop"
+        "surface:desktop",
+        "allternit-ai/src/views/chat"
       ],
       "decisions": [
         {
           "on": "2026-10-29",
           "note": "Eoj: fix all 18 HUD audit gaps. Main half: cursor-display placement with per-display memory and work-area clamping (hud-geometry.ts is the one geometry module), close hides, focus + shell:hud:shown on every show, hide-on-blur pref + hotkey status (shell:hud:get-prefs/set-prefs), pre-warm, pop-up-menu level on Windows/Linux, Linux cursor feed, game-overlay feed, getDisplayMedia handler, handoff/goto, sender checks, frost removed."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: the message box opens from Gizzi, wherever Gizzi stands (on the Dock at start, else where it was left). No bar beside the Dock. Option-Space calls Gizzi and is customizable in Settings."
         }
       ],
       "evidence": [
-        "allternit/surfaces/docs/surfaces/desktop.mdx"
+        "allternit/surfaces/docs/surfaces/desktop.mdx",
+        "allternit/surfaces/allternit-desktop/src/main/hud-geometry.ts",
+        "allternit/surfaces/allternit-desktop/src/main/point-marks.ts"
+      ]
+    },
+    {
+      "id": "feature:needs-you-one-app",
+      "label": "Needs you, one app",
+      "product": "product:digital-twin",
+      "status": "building",
+      "description": "When an agent asks a person to do a step, the card names the app. On that Mac it can bring only that app's window to the screen and send it back; phones and other machines see a picture of it and can tap and type. Asks queue per computer.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/computer_*",
+        "allternit/cmd/allternit-api/src/live_run.rs",
+        "allternit/domains/computer-use/driver",
+        "allternit/domains/computer-use/core",
+        "allternit/cmd/allternit-cloud-api",
+        "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset",
+        "allternit-ai/src/components/computers",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit/surfaces/docs"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-26",
+          "note": "Eoj picked option B: the card asks first, then Bring moves only that app here; Click when done sends it back and resumes the agent. Only the Mac itself can bring. Unanswered asks send the app back."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/tools/computer-toolset.mdx",
+        "allternit/cmd/gizzi-code/src/runtime/tools/computer-toolset/needs-you.ts",
+        "allternit/domains/computer-use/driver/allternit_driver/human_window.py"
       ]
     },
     {
@@ -5383,6 +5766,10 @@
       ],
       "decisions": [
         {
+          "on": "2026-12-25",
+          "note": "FreeWeights Playground preview uses shared inference details for desktop and device replies. Session rates stay local to the current playground and model. No new backend contract."
+        },
+        {
           "on": "2026-11-15",
           "note": "Freeweights Studio catalog and model page match freeweights.allternit.com (on-device W2, shipped ahead of the rest of the on-device lane): vendored site card faces (src/vendor/fw-cards, pinned, drift check in CI), per-device fit from the device index (C1 rule, src/lib/on-device), and the model page = the site model page head + the site action bar (actionsFor) + a build table with fit here."
         },
@@ -6025,6 +6412,25 @@
       ],
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/routes/computers_console.rs",
+        "allternit/cmd/allternit-api/src/computer_routes.rs",
+        "allternit/cmd/allternit-api/src/computer_control_lease.rs",
+        "allternit/cmd/allternit-api/src/computer_ws.rs",
+        "allternit/cmd/allternit-api/src/computer_embed.rs",
+        "allternit/cmd/allternit-api/src/vnc_readonly.rs",
+        "allternit/cmd/allternit-api/src/bot_desktop_stream.rs",
+        "allternit-ai/src/lib/computers-control.ts",
+        "allternit-ai/src/lib/control",
+        "allternit-ai/src/lib/fetch-interceptor.ts",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/APIClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/RuntimeRelayClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/BotModeClient.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Bots/ComputerDriveViews.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Onboarding/Setup/SetupPanels.swift",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/Desktop/RFBClient.swift",
+        "allternit/surfaces/allternit-mobile/android/core/rfb/src/main/java/com/allternit/core/rfb/RfbClient.kt",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/remote/remote.tsx",
+        "allternit/cmd/allternit-cloud-api/src/routes/computers_cloud.rs",
+        "allternit/cmd/allternit-cloud-api/src/services/provision_orgo.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/computer_machines.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/runtime_pairing.rs",
         "allternit/cmd/allternit-cloud-api/migrations_pg/206_runtime_version_report.sql",
@@ -6035,12 +6441,21 @@
         "allternit/surfaces/allternit-mobile/ios/Features/ACI/Services/ACIComputersClient.swift",
         "allternit/surfaces/allternit-mobile/android/feature/computer/src/main/java/com/allternit/feature/computer/AciData.kt",
         "allternit-ai/src/components/computers",
-        "allternit/surfaces/docs/dev/computer-pairing.mdx"
+        "allternit/surfaces/docs/dev/computer-pairing.mdx",
+        "allternit/surfaces/allternit-mobile/ios/Features/Agents/Desktop"
       ],
       "decisions": [
         {
+          "on": "2026-12-20",
+          "note": "Lane C local draft adds RFB attempt stages and lease checks within Allternit. Hold consolidation until signed-in phone traces and input tests pass."
+        },
+        {
           "on": "2026-11-23",
           "note": "Pairing review: explicit machine IDs override weak identity evidence; ambiguous or generic legacy names do not merge; unavailable unpair routes do not imply a successful removal. Builds and surface verification remain with the train."
+        },
+        {
+          "on": "2026-12-25",
+          "note": "Erase a cloud computer (Eoj: ships although there is no way back; Settings only, never Rescue): GET and POST /api/v1/computers/:id/rebuild. A person's own session and the exact console name are required, the row is claimed before the delete, a retry after a failed create deletes nothing, and no readable backup from the last 48 hours means nothing is deleted. Server side only so far; checked against a fake provider, not a real computer."
         }
       ]
     },
@@ -6069,6 +6484,10 @@
         {
           "on": "2026-11-23",
           "note": "2026-11-23 Eoj approved mobile refresh A/A2/B: block-type tab titles that dock letter by letter on scroll, first-visit intros per tab and mode"
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Phones: Point asks a bot about part of its screen; Setup shows a bot's computer, its idle sleep and its copies. Erase and restore take only the person's own sign-in, so Gizzi explains them and opens the web page. PRs 4025, 4038, 4043, 4049, 4050, 4052."
         },
         {
           "on": "2026-11-24",
@@ -6129,10 +6548,10 @@
     },
     {
       "id": "feature:team-map",
-      "label": "Team map, access levels and approval rules",
+      "label": "Bot access levels and approval rules",
       "product": "product:mcp-apps",
       "status": "building",
-      "description": "One map of people, the bots they own and sub-bots, with per-bot app levels (browser, app, full) capped by the owner's own level, structured approval rules shown as a sentence, and asks routed to the right approver across Cowork, Factory and cloud approvals (allternit-api V294, /api/v1/team/*, cloud-api GET /api/v1/approvals?approver=me and /approvals/routed). Who can use this lists people and bots per app. gizzi team map|asks|rules|grant. Behind the team.map flag, default off. Files in open lane PRs (team_routes.rs, team_rules, the ai src/lib/team and map view, phone sheets) join touches once they merge.",
+      "description": "Access and rules: per-bot app levels (browser, app, full) capped by the owner's own level, who a person reports to, structured approval rules shown as a sentence, and asks routed to the right approver across Cowork, Factory and cloud approvals (allternit-api V294, /api/v1/team/*, cloud-api GET /api/v1/approvals?approver=me and /approvals/routed). Who can use this lists people and bots per app. gizzi team map|asks|rules|grant. Opened from a bot in Office > People and teams, a bot project page or an approval. The old Team map chart is gone: People and teams is the chart. Behind the team.map flag, default off.",
       "touches": [
         "allternit/cmd/allternit-api/src/agent_session_routes.rs",
         "allternit/cmd/allternit-api/src/factory_approvals.rs",
@@ -6140,6 +6559,9 @@
         "allternit/cmd/gizzi-code/src/cli/commands/team.ts",
         "allternit/cmd/gizzi-code/src/cli/commands/registry.ts",
         "allternit-ai/src/components/mcp",
+        "allternit/surfaces/allternit-mobile/ios/Features/Office/TeamMap",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/TeamMapSheet.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/bots/src/main/java/com/allternit/feature/bots/TeamMapData.kt",
         "allternit/surfaces/docs/guides/team-map.mdx",
         "allternit/surfaces/docs/cli/team.mdx"
       ],
@@ -6159,6 +6581,10 @@
         {
           "on": "2026-11-25",
           "note": "Round 3 components (join touches when their PRs merge): ai office TeamMap; iOS Features/Office/TeamMap (#3038); android feature/bots TeamMap*.kt (#3041); api team_routes.rs, team_rules.rs. Rules carry locked (always false today), review approver.role, rule unit_label filled from the tool's currency (#3036, #3000)."
+        },
+        {
+          "on": "2026-12-27",
+          "note": "Eoj: the Team map chart and the Map page repeat People and teams, so both are retired. Map is its Right now view; levels, rules, reporting line and asks stay in Access and rules."
         }
       ],
       "evidence": [
@@ -7452,7 +7878,7 @@
       "label": "Native Guidance profiles",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Full, Lean and conservative Auto with durable state, shared composer and native mobile controls, CLI execution, authenticated selected-computer routing, Factory selection and paired eval accounting. Source implementation under review; executable verification pending.",
+      "description": "Full, Lean and conservative Auto with durable state, shared composer and native mobile controls, CLI execution, authenticated selected-computer routing and Factory selection. Lean is a port of Microsoft Freehand with context the model can edit; permissions never read it. Child agents of a Lean chat run Lean only with evidence for their own model. gizzi eval compare measures Full against Lean and never changes Auto.",
       "touches": [
         "allternit/cmd/gizzi-code/src/runtime/session",
         "allternit/cmd/gizzi-code/src/runtime/server/routes/session-start.ts",
@@ -7469,6 +7895,7 @@
         "allternit/surfaces/docs/guides/guidance.mdx",
         "allternit/surfaces/docs/api/guidance.mdx",
         "allternit-ai/src/components/session-composer",
+        "allternit-ai/src/views/chat/ChatComposer.tsx",
         "allternit-ai/src/lib",
         "allternit/surfaces/allternit-mobile"
       ],
@@ -7518,6 +7945,58 @@
       ]
     },
     {
+      "id": "feature:review-before-send",
+      "label": "Review a held email, text or call before it goes out",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "A held email, text or call shows every recipient, the full text and the attachment names in Needs you, and is approved only from a full review surface with the contentHash it showed. Both approve paths check it: POST /api/v1/inbox/{id}/approve and POST /api/factory/mail/decide. The whole message is stored while the email waits (V352, agent_email_outbound.message_json) and deleted once decided. An email held before that can only be denied. Deny works anywhere. The Unified Inbox send approval is a separate path that shares the review shape. Server built, not compiled or run; clients follow docs/contracts/CONTRACT-need-you.md.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/send_review.rs",
+        "allternit/cmd/allternit-api/src/inbox_needs.rs",
+        "allternit/cmd/allternit-api/src/agent_email_routes.rs",
+        "allternit/cmd/allternit-api/src/gateway_runner.rs",
+        "allternit/cmd/allternit-api/src/rails/mod.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit/docs/contracts/CONTRACT-need-you.md",
+        "allternit-ai/src/lib/inbox",
+        "allternit-ai/src/components/inbox",
+        "allternit/surfaces/allternit-mobile/ios/Core/API/InboxClient.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/shell",
+        "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox"
+      ],
+      "decisions": [],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-need-you.md",
+        "allternit/surfaces/docs/api/inbox.mdx",
+        "allternit/surfaces/docs/guides/needs-you-inbox.mdx"
+      ]
+    },
+    {
+      "id": "feature:job-order-and-prs",
+      "label": "Who gave the order, and pull requests on a job",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Every thread and Factory run records who gave the order (orderedBy: person, bot or unknown, with how it came in). The server works it out from the request's credential in order_source.rs and writes it once: V353 bot_threads.ordered_by_json for threads, the DagCreated event for Factory runs. A value in a body or header is ignored, so a bot can't sign as a person. Older jobs read Not recorded. GET /api/factory/job-facts?dagId= lists the pull requests each job's threads opened, for the caller's own threads only. Server built, not compiled or run; clients follow docs/contracts/CONTRACT-job-facts.md.",
+      "touches": [
+        "allternit/cmd/allternit-api/src/order_source.rs",
+        "allternit/cmd/allternit-api/src/job_facts.rs",
+        "allternit/cmd/allternit-api/src/thread_routes.rs",
+        "allternit/cmd/allternit-api/src/coordinator_routes.rs",
+        "allternit/cmd/allternit-api/src/factory_proxy.rs",
+        "allternit/cmd/allternit-api/migrations",
+        "allternit/factory/engine/src/core/order.rs",
+        "allternit/factory/engine/src/gate/gate.rs",
+        "allternit/factory/engine/src/api/factory.rs",
+        "allternit/docs/contracts/CONTRACT-job-facts.md"
+      ],
+      "decisions": [],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-job-facts.md",
+        "allternit/surfaces/docs/factory/api-reference.mdx",
+        "allternit/surfaces/docs/guides/bot-threads.mdx"
+      ]
+    },
+    {
       "id": "feature:ready-for-you-v2",
       "label": "Ready for you v2",
       "product": "product:ai-allternit",
@@ -7535,12 +8014,18 @@
         "allternit/surfaces/allternit-mobile/android/feature/shell",
         "allternit/cmd/gizzi-code/src/runtime/services/api",
         "allternit/cmd/gizzi-code/src/cli/ui/ink-app/commands/inbox",
-        "allternit/surfaces/docs/api/inbox.mdx"
+        "allternit/surfaces/docs/api/inbox.mdx",
+        "allternit/surfaces/allternit-mobile/android/feature/chat",
+        "allternit/cmd/gizzi-code/src/runtime/services/api/inbox.ts"
       ],
       "decisions": [
         {
           "on": "2026-12-03",
           "note": "2026-12-03 Eoj: Ready for you takes all nine needs_you kinds. Contract B: ?scope=ready&v=2 answers { items, ready, kinds }; V317 inbox_ready_seq is additive. Files in the train-ready PRs (not on main yet): migrations/V317__inbox_ready_seq.sql (platform #3572), ready_scan.rs changes (#3574), ReadySequenceView.swift and ReadySequence.kt (#3576), inbox-ready.ts (#3577), ReadyKindCard.tsx (allternit-ai #1610)."
+        },
+        {
+          "on": "2026-12-26",
+          "note": "Held emails, texts and calls on iPhone, Android and in Gizzi: approved only from a full review, with the person's own sign-in. Gizzi shows the message and opens it in the app; a no works in the terminal. Every surface says not sent, may have gone out or already answered. PRs 4017, 4021, 4029, ai 1854."
         }
       ],
       "evidence": [
@@ -7733,13 +8218,20 @@
       "label": "Publish versioned public websites from HTML apps",
       "product": "product:ai-allternit",
       "status": "building",
-      "description": "Owner publishing, release restore, isolated public runtime and a shared capability catalog across creator surfaces.",
+      "description": "Owner publishing, release restore, verified custom domains, QR sharing, usage, isolated public runtime and a shared capability catalog across creator surfaces.",
       "evidence": [
         "allternit/surfaces/docs/guides/public-sites.mdx",
         "allternit/cmd/allternit-cloud-api/src/routes/hosted_sites.rs",
         "allternit-ai/app-host-worker/src/sites.ts"
       ],
       "touches": [
+        "allternit-ai/src/components/artifact-share/SiteDomains.tsx",
+        "allternit-ai/src/routes.tsx",
+        "allternit/cmd/allternit-cloud-api/migrations_pg/207_hosted_site_domains.sql",
+        "allternit/cmd/allternit-cloud-api/src/routes/site_domains.rs",
+        "allternit/cmd/gizzi-code/src/cli/apps/site-domains.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/AppsShelf/AppsShelfModels.swift",
+        "allternit/ops/site-domains/reconcile.py",
         "allternit-ai/app-host-worker/src/forms.ts",
         "allternit-ai/app-host-worker/src/host.ts",
         "allternit-ai/app-host-worker/src/index.ts",
@@ -7933,7 +8425,10 @@
         "allternit/docs/architecture/ADR-0045-ZERO-COST-INFERENCE-FABRIC.md"
       ],
       "decisions": [
-        {"on": "2026-12-20", "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."},
+        {
+          "on": "2026-12-20",
+          "note": "Choose the provider first. Require fresh confirmation before every switch after a 429."
+        },
         {
           "on": "2026-12-03",
           "note": "Spec 'Allternit Inference Fabric' slice 1: no company-held free tier passed the 2026-12-03 terms review (resale bans, free-tier training, card-required, unreadable terms), so every company route ships disabled; only user_byok and user_device routes are eligible. Opt-in header; non-opt-in path unchanged; /v1/responses refuses the header."
@@ -7995,6 +8490,35 @@
       ]
     },
     {
+      "id": "feature:models-providers-cost",
+      "label": "Models & providers (a tab per provider, and what each model costs)",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "Settings > Account > Models & providers shows a tab for Allternit Cloud, each provider in use and the current pick's provider, then three facts and a model table: Cloud retail prices per 1M tokens, Included for subscriptions with the plan limit left, list prices or 'billed by' for API keys, Free for local engines. No status reads Ready until its provider is connected. Cloud rows come from GET /v1/models (public); other rows from GET /api/v1/providers, whose models carry optional context_window, input_per_1m_usd and output_per_1m_usd. No surface shows an upstream cost.",
+      "touches": [
+        "allternit-ai/src/components/settings/BrainsPanel.tsx",
+        "allternit-ai/src/lib/provider-list.ts",
+        "allternit-ai/src/lib/cloud-api.ts",
+        "allternit/surfaces/allternit-mobile/ios/Features/Settings/ModelManagementView.swift",
+        "allternit/surfaces/allternit-mobile/android/feature/models/src/main/java/com/allternit/feature/models/ModelsScreens.kt",
+        "allternit/surfaces/allternit-mobile/android/feature/models/src/main/java/com/allternit/feature/models/ModelsData.kt",
+        "allternit/cmd/allternit-api/src/provider_routes.rs",
+        "allternit/cmd/gizzi-code/src/cli/commands/models.ts",
+        "allternit/cmd/gizzi-code/src/cli/commands/models-rows.ts",
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx",
+        "allternit/surfaces/docs/cli/models.mdx"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-26",
+          "note": "Provider tabs replace the three group tiles (Eoj approved the mockup). The catalog's 300 or so providers never get a tab each. A local engine needs at least one listed model, because auth/status reports Ollama as ready without checking. Gizzi marks stand-in context sizes context_assumed, and the API leaves them out."
+        }
+      ],
+      "evidence": [
+        "allternit/surfaces/docs/guides/computers-and-apps.mdx"
+      ]
+    },
+    {
       "id": "feature:allternit-os-image",
       "label": "AllternitOS image (boot, install, update, authority)",
       "product": "product:allternit-desktop",
@@ -8026,9 +8550,117 @@
         "allternit/surfaces/docs/architecture/allternit-os-image.mdx",
         "allternit/surfaces/docs/guides/allternit-os.mdx"
       ]
+    },
+    {
+      "id": "feature:look-panel",
+      "label": "Customize panel: look, sidebar and the open screen",
+      "product": "product:ai-allternit",
+      "status": "building",
+      "description": "One Customize panel (Look, Sidebar, the thing on screen) on Desktop, web, PWA, iOS and Android. Look is one account document (wallpaper photo or ASCII/Classic look, per-part glass, logo, greeting) with per-screen patches and private photo routes in cloud-api. Sidebar edits each mode's tabs (top and bottom), widgets, Recents, sections and the mode switcher, where a mode can be hidden. The third tab edits a bot, project, group, ACI or Home; replacing dashboard tiles asks first. See surfaces/docs/guides/customize-panel.mdx, architecture/look.mdx and dev/drawer-editor.mdx. Not released.",
+      "evidence": [
+        "allternit/cmd/allternit-cloud-api/src/routes/account_look.rs",
+        "allternit-ai/src/lib/look/look-model.ts",
+        "allternit/surfaces/docs/architecture/look.mdx",
+        "allternit/surfaces/docs/dev/drawer-editor.mdx"
+      ],
+      "touches": [
+        "allternit/cmd/allternit-cloud-api/src/routes",
+        "allternit/surfaces/allternit-mobile/ios",
+        "allternit/surfaces/allternit-mobile/android",
+        "allternit-ai/src/shell",
+        "allternit-ai/src/lib"
+      ],
+      "decisions": [
+        {
+          "on": "2026-12-25",
+          "note": "Eoj: bottom tabs confirmed as drawn. One Customize panel, with no way in or second editor that the redesign does not have (New project no longer sets the cover and pad). Replacing a dashboard's tiles (template, Describe one, Reset) asks first on every surface."
+        }
+      ]
     }
   ],
   "journeys": [
+    {
+      "id": "journey:task-fix-a-bug",
+      "label": "Fix a bug with a workflow",
+      "description": "A bot reproduces a bug, writes the fix, tests it, and asks before the pull request.",
+      "steps": [
+        {
+          "at": "allternit-ai/src/components/automations",
+          "says": "Start from the Fix a bug template, pick the bots, save."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Runs each step; a failed test goes back to the fix step."
+        },
+        {
+          "at": "allternit/cmd/gizzi-code",
+          "says": "Does the bot and code turns with read-only app tools."
+        },
+        {
+          "at": "allternit-ai/src/components/automations",
+          "says": "The review shows the exact action; approve or send back."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "After the yes, opens the pull request once."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md"
+      ]
+    },
+    {
+      "id": "journey:task-chase-invoices",
+      "label": "Chase unpaid invoices with texts and a call",
+      "description": "Drafts, one yes for every text, a wait for replies, then calls to those who did not answer.",
+      "steps": [
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Reads the invoices from a connected app and writes drafts."
+        },
+        {
+          "at": "allternit-ai/src/components/automations",
+          "says": "The review shows every recipient and every text in full."
+        },
+        {
+          "at": "allternit/cmd/allternit-cloud-api/src/routes/account_automations",
+          "says": "If the computer is off, keeps a signed one-use yes for up to 24 hours."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Sends each approved text once, waits for replies, asks again before calling."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md"
+      ]
+    },
+    {
+      "id": "journey:task-morning-iphone",
+      "label": "Start a task from the iPhone in the morning",
+      "description": "Siri or an iPhone automation starts a task that does something on the phone and replays a recording.",
+      "steps": [
+        {
+          "at": "allternit/surfaces/allternit-mobile/ios/SystemSurfaces",
+          "says": "Run a Task or Workflow starts it from Siri or a personal automation."
+        },
+        {
+          "at": "allternit/cmd/allternit-api/src/flow",
+          "says": "Starts one run and waits for the unlocked phone for an iPhone step."
+        },
+        {
+          "at": "allternit/surfaces/allternit-mobile/ios/Core/Device",
+          "says": "Runs the iPhone action through its shortcut."
+        },
+        {
+          "at": "allternit/surfaces/allternit-desktop",
+          "says": "Replays the Teach recording in the Desktop window."
+        }
+      ],
+      "evidence": [
+        "allternit/docs/contracts/CONTRACT-automation-tasks.md"
+      ]
+    },
     {
       "id": "journey:move-terminal-session-into-allternit",
       "label": "Move a Terminal session into Allternit",

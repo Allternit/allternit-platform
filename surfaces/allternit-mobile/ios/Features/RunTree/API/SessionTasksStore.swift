@@ -75,30 +75,61 @@ final class SessionTasksStore: ObservableObject {
     private let sessionId: String?
     private let client: SessionTasksClient
     private var pollTask: Task<Void, Never>? = nil
+    private var watchers = 0
+    private static let live = NSMapTable<NSString, SessionTasksStore>.strongToWeakObjects()
+
+    /// One store per session, so a chat with several agent pills reads its task list once.
+    static func shared(sessionId: String?) -> SessionTasksStore {
+        guard let sessionId else { return SessionTasksStore(sessionId: nil) }
+        if let store = live.object(forKey: sessionId as NSString) { return store }
+        let store = SessionTasksStore(sessionId: sessionId)
+        live.setObject(store, forKey: sessionId as NSString)
+        return store
+    }
 
     init(sessionId: String?, client: SessionTasksClient = .shared) {
         self.sessionId = sessionId
         self.client = client
     }
 
+    /// Polls until every `start()` is matched by a `stop()`.
     func start() {
+        watchers += 1
         guard pollTask == nil, let sessionId else {
             hasLoaded = true
             return
         }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
-                await self.refresh(sessionId: sessionId)
-                let active = self.tasks.contains { $0.isLive || $0.children.contains(where: \.isLive) }
+                guard let active = await self?.poll(sessionId: sessionId) else { return }
                 try? await Task.sleep(nanoseconds: active ? 2_000_000_000 : 15_000_000_000)
             }
         }
     }
 
     func stop() {
+        watchers = max(0, watchers - 1)
+        guard watchers == 0 else { return }
         pollTask?.cancel()
         pollTask = nil
+    }
+
+    private func poll(sessionId: String) async -> Bool {
+        await refresh(sessionId: sessionId)
+        return tasks.contains { $0.isLive || $0.children.contains(where: \.isLive) }
+    }
+
+    /// Stops these background agents. Throws the first failure after trying them all.
+    func stopAll(taskIds: [String]) async throws {
+        guard let sessionId else { return }
+        var failure: Error?
+        for id in taskIds {
+            do {
+                try await client.cancel(sessionId: RunTreeBuilder.owner(of: id, in: tasks, rootSessionId: sessionId) ?? sessionId, taskId: id)
+            } catch { failure = failure ?? error }
+        }
+        await refresh(sessionId: sessionId)
+        if let failure { throw failure }
     }
 
     /// Stop, Pause or Resume one background subagent, then refresh so the
@@ -107,11 +138,12 @@ final class SessionTasksStore: ObservableObject {
         guard let sessionId, !busyTaskIds.contains(taskId) else { return }
         busyTaskIds.insert(taskId)
         defer { busyTaskIds.remove(taskId) }
+        let owner = RunTreeBuilder.owner(of: taskId, in: tasks, rootSessionId: sessionId) ?? sessionId
         do {
             switch action {
-            case .stop: try await client.cancel(sessionId: sessionId, taskId: taskId)
-            case .pause: try await client.interrupt(sessionId: sessionId, taskId: taskId, reason: "Paused from the iOS app")
-            case .resume: try await client.resume(sessionId: sessionId, taskId: taskId)
+            case .stop: try await client.cancel(sessionId: owner, taskId: taskId)
+            case .pause: try await client.interrupt(sessionId: owner, taskId: taskId, reason: "Paused from the iOS app")
+            case .resume: try await client.resume(sessionId: owner, taskId: taskId)
             }
             actionError = nil
         } catch {
@@ -125,6 +157,7 @@ final class SessionTasksStore: ObservableObject {
             tasks = try await client.listTasks(sessionId: sessionId)
             loadError = nil
         } catch {
+            if Task.isCancelled { return }
             // Older runtimes have no tasks route; the tree still draws from
             // the reply's own steps, so this is a quiet note, not a wall.
             if tasks.isEmpty {

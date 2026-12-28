@@ -141,6 +141,14 @@ internal data class WholeDisk(val enabled: Boolean, val available: Boolean, val 
     }
 }
 
+/** One row of the Computers console for the shell: whether it is the computer the app runs on, and which page to open. */
+data class ConsoleComputerRef(val id: String, val runtimeId: String?, val isCloud: Boolean)
+
+/** The console row of a computer known by any of [ids], or null (none, signed out, offline). */
+suspend fun findConsoleComputer(ids: List<String>): ConsoleComputerRef? =
+    (AciApi.console() as? AciApi.Result.Ok)?.value?.firstOrNull { row -> ids.any { row.matches(it) } }
+        ?.let { ConsoleComputerRef(it.id, it.runtimeId?.takeIf { r -> r.isNotBlank() }, it.kind == "cloud") }
+
 private sealed interface ConsolePhase {
     data object Loading : ConsolePhase
     data object Unavailable : ConsolePhase

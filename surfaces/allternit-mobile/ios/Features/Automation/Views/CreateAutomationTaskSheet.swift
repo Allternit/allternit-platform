@@ -37,7 +37,7 @@ struct CreateAutomationTaskSheet: View {
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(width: 32, height: 32)
                         .background(Color("BgPanel"))
                         .clipShape(Circle())
@@ -80,7 +80,7 @@ struct CreateAutomationTaskSheet: View {
                         )
                         Text("A cron expression (e.g. \"0 9 * * *\" for 9am daily) or plain-language schedule — the server validates it.")
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
 
                     // Day-of-week shortcut (parity with the web cowork
@@ -92,7 +92,7 @@ struct CreateAutomationTaskSheet: View {
                             Text("Days of week")
                                 .font(.caption)
                                 .fontWeight(.semibold)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                             DayOfWeekSelector(
                                 selectedDays: CronDays.parseCronDays(schedule),
                                 onChange: { days in
@@ -105,7 +105,7 @@ struct CreateAutomationTaskSheet: View {
                     Button(action: create) {
                         Text("Create task")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(canCreate ? Color("BgPrimary") : Color("TextSecondary"))
+                            .foregroundColor(canCreate ? Color("BgPrimary") : Color.lookSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 48)
                             .background(canCreate ? Color("AccentPrimary") : Color("BgSecondary"))
@@ -137,7 +137,7 @@ struct CreateAutomationTaskSheet: View {
             Text(label)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             TextField(placeholder, text: text, axis: multiline ? .vertical : .horizontal)
                 .lineLimit(multiline ? 3...6 : 1...1)
                 .font(.subheadline)

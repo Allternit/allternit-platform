@@ -22,7 +22,7 @@ struct FileDiffDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(diff.file)
                 .font(.system(.caption, design: .monospaced))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             HStack(spacing: 10) {

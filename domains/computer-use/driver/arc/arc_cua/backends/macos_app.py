@@ -56,6 +56,7 @@ class MacOSApp:
         self._made_key: set[int] = set()  # Restored windows already made key.
         self._user_pid: int | None = None
         self._last_input = 0.0
+        self._brought = False  # A person asked for a window of this app in front (``bring_here``).
 
     @classmethod
     def from_bundle_id(cls, bundle_id: str) -> MacOSApp:
@@ -161,6 +162,93 @@ class MacOSApp:
             self._made_key.clear()
         return moved
 
+    # ---- one window for the person (the driver's human_window) --------------------
+
+    @property
+    def own(self) -> bool:
+        """True while the app's windows live on the agents' own screen."""
+        return self._parking.own
+
+    def on_own_screen(self, window_id: int | None = None) -> bool:
+        """Whether the window (None: the app) lives on the agents' own screen."""
+        return self._parking.on_own(window_id)
+
+    def can_bring(self, window_id: int, *, alone: bool) -> bool:
+        """Whether ``bring_here`` can raise this window. ``alone``: without showing or
+        raising any other window of the app. Moves nothing."""
+        if not background.can_front_window() or self.ax_window(window_id) is None:
+            return False
+        if alone and not self._parking.own and self._parking.app_hidden:
+            # Unhiding an app shows all its open windows.
+            return all(background.window_id(window) == window_id or _attr(window, "AXMinimized") is True
+                       for window in self._parking.windows())
+        return True
+
+    def bring_here(self, window_id: int, *, alone: bool) -> tuple[bool, bool]:
+        """Bring the window to the person and raise it: (raised, was on the agents' screen).
+        When it can't be raised it goes back where it was. ``alone`` moves only this
+        window; otherwise all the app's windows come from the agents' screen."""
+        self.check_running()
+        try:
+            was_own = self._parking.own_here(window_id if alone else None)
+        except TargetUnavailable:
+            return False, True
+        if self._parking.active and not self._parking.own:
+            self._parking.restore()  # Off the invisible display; it opens on the person's screen below.
+        self._made_key.clear()
+        self._brought, self._user_pid = True, None
+        raised = False
+        try:
+            raised = self.raise_window(window_id)
+        finally:
+            if not raised:
+                self.send_back()
+        return raised, was_own
+
+    def send_back(self) -> str:
+        """Undo ``bring_here``; see ``WindowParking.own_back`` for the answer. Windows the app
+        opened meanwhile go too. The focus is ``macos_front.give_back``'s."""
+        self._brought = False
+        state = self._parking.own_back()
+        self._parking.follow()
+        self._made_key.clear()
+        return state
+
+    def raise_window(self, window_id: int) -> bool:
+        """Bring one window to the front, checked. The app's other windows keep their place."""
+        import AppKit  # type: ignore
+        import ApplicationServices as AS  # type: ignore
+
+        if self._parking.hidden():
+            running = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.pid)
+            if running is not None:
+                running.unhide()
+            wait_until(lambda: not self._parking.hidden(), 2)
+        window = self.ax_window(window_id)
+        if window is None:
+            return False
+        if _attr(window, "AXMinimized") is True:
+            AS.AXUIElementSetAttributeValue(window, "AXMinimized", False)
+            wait_until(lambda: _attr(window, "AXMinimized") is not True, 2)
+        # Main first: an app that becomes active brings its main window forward, which
+        # would otherwise be another one, perhaps the person's.
+        if AS.AXUIElementSetAttributeValue(window, "AXMain", True) != 0:
+            return False
+        if not background.front_window(self.pid, window_id):
+            return False
+        AS.AXUIElementPerformAction(window, "AXRaise")
+
+        def in_front() -> bool:
+            if background.front_pid() != self.pid:
+                return False
+            front = next(iter(self.windows()), None)
+            return front is not None and (
+                front.window_id == window_id
+                or front.window_id in {sheet.window_id for sheet in self.attached_windows(window_id)}
+            )
+
+        return wait_until(in_front, 2)
+
     def close(self) -> None:
         """Undo ``open()``: minimize or hide parked windows again and move them back."""
         if self._parking.active:
@@ -212,6 +300,11 @@ class MacOSApp:
     def exists(self, window_id: int) -> bool:
         """Whether the window still exists (open, minimized or hidden), not closed."""
         return window_server_info(window_id) is not None
+
+    def owns(self, window_id: int) -> bool:
+        """Whether the window exists and is this app's."""
+        info = window_server_info(window_id)
+        return info is not None and info["pid"] == self.pid
 
     def on_display(self, window_id: int) -> bool:
         """Whether one of the app's windows is on a display (the user's, or the invisible one)."""
@@ -333,7 +426,7 @@ class MacOSApp:
     def scroll_at(self, point: tuple[float, float], *, dx: int, dy: int, window_id: int | None = None) -> None:
         """Scroll the content under a screen point: by moving the scroll bars of the
         scroll area there, through accessibility, else with scroll events."""
-        if scroll_area_by_bars(self.ax, point, dx=dx, dy=dy):
+        if scroll_area_by_bars(self.ax, point, dx=dx, dy=dy, window_id=window_id):
             return
         window = self._input_window(window_id, point)
         with self.input_scope():
@@ -414,6 +507,8 @@ class _InputScope:
         front = background.front_pid()
         if front is not None and front != self.app.pid:
             self.app._user_pid = front
+        elif self.app._brought:
+            self.app._user_pid = None  # The person has this app in front on purpose; leave it there.
         self.app._last_input = time.monotonic()
 
     def __exit__(self, *exc: Any) -> None:
@@ -421,15 +516,20 @@ class _InputScope:
         self.app.keep_behind()
 
 
-def scroll_area_by_bars(app_ax: Any, point: tuple[float, float], *, dx: float, dy: float) -> bool:
+def scroll_area_by_bars(
+    app_ax: Any, point: tuple[float, float], *, dx: float, dy: float, window_id: int | None = None,
+) -> bool:
     """Scroll the scroll area under ``point`` by ``dx``/``dy`` points (positive ``dy``
-    shows what is above) by setting its scroll bars. False when there is none to set."""
+    shows what is above) by setting its scroll bars. False when there is none to set,
+    or, with ``window_id``, when another window of the app covers the point."""
     import ApplicationServices as AS  # type: ignore
 
     error, element = AS.AXUIElementCopyElementAtPosition(app_ax, float(point[0]), float(point[1]), None)
     while error == 0 and element is not None and _attr(element, "AXRole") != "AXScrollArea":
         element = _attr(element, "AXParent")
     if element is None or error != 0:
+        return False
+    if window_id is not None and background.window_id(_attr(element, "AXWindow")) not in (None, window_id):
         return False
     frame = _ax_frame(element)
     content = [_ax_frame(child) for child in (_attr(element, "AXChildren") or ())]

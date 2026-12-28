@@ -74,7 +74,7 @@ struct CustomizeSourcesView: View {
                     ForEach(visible) { source in
                         HStack(spacing: 12) {
                             PhIcon("books", size: 17)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                                 .frame(width: 36, height: 36)
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color("BorderSubtle"), lineWidth: 1))
                             VStack(alignment: .leading, spacing: 2) {
@@ -84,7 +84,7 @@ struct CustomizeSourcesView: View {
                                     .lineLimit(1)
                                 Text("\(source.type) · \(source.value)")
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,7 +93,7 @@ struct CustomizeSourcesView: View {
                                 sources = PersonalSources.load()
                             } label: {
                                 PhIcon("x", size: 13)
-                                    .foregroundColor(Color("TextTertiary"))
+                                    .foregroundColor(Color.lookTertiary)
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
@@ -187,7 +187,7 @@ struct CustomizePublishView: View {
                                     .foregroundColor(Color("TextPrimary"))
                                 Text(step.1)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }

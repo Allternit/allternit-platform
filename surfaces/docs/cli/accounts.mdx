@@ -1,0 +1,69 @@
+---
+title: Accounts
+description: Start a coding tool on one of your signed-in subscriptions, add accounts, and switch one thread with gizzi accounts
+---
+
+`gizzi accounts` starts a coding tool in your terminal on the account you pick. It can also switch one Allternit thread to another account. It replaces `gizzi subs` and the `subs` picker.
+
+## Pick and start
+
+```bash
+gizzi accounts
+```
+
+You get a list grouped by tool, with each account's plan and usage. Use the arrow keys (or `j` and `k`), press Enter to start, or press `q` or Esc to quit. Choose **+ Add account** to sign in another one. Outside an interactive terminal the list is printed instead.
+
+```bash
+gizzi accounts claude          # only Claude Code accounts
+gizzi accounts claude work     # start Claude Code on the account named work
+gizzi accounts --list          # print accounts and usage
+gizzi accounts --json          # the same, as JSON
+```
+
+Name a tool by its short name, such as `claude`, `codex` or `kimi`. Name an account by its label, email or id. `default` or `main` means the tool's own sign-in.
+
+API keys and tokens in your shell that would override the chosen sign-in are removed for that run. If the account you asked for is not available on this computer, nothing starts.
+
+## Add an account
+
+```bash
+gizzi accounts add claude
+gizzi accounts claude --add work
+```
+
+Gizzi asks for a name if you did not give one, then shows the sign-in link or code. Adding needs Allternit running and an interactive terminal. To sign a saved account in again, start it: `gizzi accounts claude work` opens the tool, which asks you to sign in. Claude Code, Codex and Kimi Code can hold several accounts. Other tools hold one for now. A real second sign-in for Kimi Code has not been tested yet.
+
+## Switch one thread
+
+```bash
+gizzi accounts use work --session SESSION_ID
+```
+
+Wait for the current reply to finish. Only that thread changes. Recent messages are shared with the new account. Gizzi never switches on its own, and never retries a refused switch.
+
+Inside an interactive Gizzi Code session, `/accounts` opens the same list for the current Allternit chat. `/accounts SESSION_ID` opens it for another one. Press Enter to switch and `r` to refresh.
+
+## Check that two sign-ins stay separate
+
+```bash
+gizzi accounts check claude
+```
+
+This asks the tool whether a new, empty folder is signed in. The result should be signed out, and your own login file should not change. Gizzi looks at the file's size and time only, and no message goes to a model. The check works for Claude Code, Codex and Kimi Code. Other tools cannot be asked this way.
+
+## Usage
+
+Claude Code and Kimi Code show live usage. Codex shows the reading from its last run. A reading that is old, or from the last run, says **as of** and the time. Without a real reading you see **Usage not available**.
+
+## When Allternit does not answer
+
+The list still shows your saved accounts, without usage, and you can still start a tool. Adding and switching need Allternit.
+
+## Custom tools
+
+`--add-tool` was removed. Folders created by it are still in `~/.allternit/account-tools`.
+
+## Related pages
+
+- [Accounts on the bot card](/guides/subscriptions#accounts-on-the-bot-card)
+- [Usage](/cli/usage)

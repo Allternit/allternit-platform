@@ -127,14 +127,14 @@ struct PDFSignView: View {
                 } else if let request {
                     Text("This request is \(request.status.rawValue).")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .frame(maxWidth: .infinity).frame(height: 56)
                 }
             } else if placed {
                 Text(mode == .local ? "Placed on this device. No signing record was made."
                                     : "Signed and saved to your files.")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity).frame(height: 44)
             }
         }

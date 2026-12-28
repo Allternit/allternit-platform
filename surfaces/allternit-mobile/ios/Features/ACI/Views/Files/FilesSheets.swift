@@ -39,7 +39,7 @@ struct FilesWakeSheet: View {
         VStack(spacing: 14) {
             Image(systemName: "moon.fill")
                 .font(.system(size: 22))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .background(Color("FillNeutral"))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -48,7 +48,7 @@ struct FilesWakeSheet: View {
                 .foregroundColor(Color("TextPrimary"))
             Text("\(model.name) is asleep. Waking takes about 40 seconds, and while it is awake it bills credits at your plan's awake rate. Browsing the saved list stays free.")
                 .font(.system(size: 14))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
             Toggle(isOn: $remember) {
                 Text("Wake automatically from now on")
@@ -68,7 +68,7 @@ struct FilesWakeSheet: View {
             }
             Text("You can change this in Settings > Files.")
                 .font(.system(size: 12))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
         }
         .padding(.horizontal, 20)
         .padding(.top, 24)
@@ -113,7 +113,7 @@ struct FilesItemSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Keep on this iPhone").font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
                             Text("Opens without the network, in this app and the Files app.")
-                                .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                         }
                     }
                     .tint(Color("TextPrimary"))
@@ -153,18 +153,18 @@ struct FilesItemSheet: View {
         HStack(spacing: 12) {
             Image(systemName: FilesFolderScreen.symbol(for: item))
                 .font(.system(size: 22))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .background(Color("FillNeutral"))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(FilesFormat.bytes(item.size)) · \(FilesFormat.date(item.modifiedAt))")
-                    .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
                 if let by = item.modifiedBy?.displayName, !by.isEmpty {
-                    Text("Changed by \(by)").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    Text("Changed by \(by)").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
                 if item.provenance?.aiGenerated == true {
-                    Text("Made by your agent").font(.system(size: 12)).foregroundColor(Color("TextTertiary"))
+                    Text("Made by your agent").font(.system(size: 12)).foregroundColor(Color.lookTertiary)
                 }
             }
         }
@@ -176,7 +176,7 @@ struct FilesItemSheet: View {
             Text("\(task.droppedByLabel) dropped this in Inbox. Your agent hasn't read it.")
                 .font(.system(size: 14)).foregroundColor(Color("TextPrimary"))
             Text("If you approve, the agent reads only this file, summarizes it with no other tools, and saves the result next to it.")
-                .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
             HStack(spacing: 10) {
                 FilesBigButton(title: "Ask my agent to read it") { Task { await model.approve(task); dismiss() } }
                 FilesBigButton(title: "Reject", primary: false) { Task { await model.reject(task) } }
@@ -225,7 +225,7 @@ struct FilesAddSheet: View {
                         // PhotosPicker's label closure isn't main-actor, so plain views here.
                         HStack(spacing: 12) {
                             Image(systemName: "photo.on.rectangle").font(.system(size: 18))
-                                .foregroundColor(Color("TextSecondary")).frame(width: 26)
+                                .foregroundColor(Color.lookSecondary).frame(width: 26)
                             Text("Photo Library").font(.system(size: 16)).foregroundColor(Color("TextPrimary"))
                             Spacer()
                         }
@@ -388,9 +388,9 @@ struct FilesModelImportSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(manifest.name).font(.system(size: 17, weight: .semibold))
             Text("\(manifest.weightsFormat.uppercased()) · \(FilesFormat.bytes(manifest.totalBytes)) · \(manifest.files.count) files")
-                .font(.system(size: 14)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 14)).foregroundColor(Color.lookSecondary)
             Text("The files are copied from \(model.name) and checked against the checksums it sent. The model then runs on this iPhone, with nothing sent anywhere.")
-                .font(.system(size: 13)).foregroundColor(Color("TextSecondary"))
+                .font(.system(size: 13)).foregroundColor(Color.lookSecondary)
             FilesBigButton(title: "Copy and install", systemImage: "arrow.down.circle") { start(manifest) }
         }
     }

@@ -168,12 +168,12 @@ pub fn files_drive_on(user_id: &str) -> bool {
     )
 }
 
-/// The owner's `native_bridge` flag: `ALLTERNIT_NATIVE_BRIDGE_ENABLED` for everyone,
-/// else the ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS`. Same rule as the runtime's
+/// The owner's `native_bridge` flag: on for everyone while `ALLTERNIT_NATIVE_BRIDGE_ENABLED` is
+/// unset or true, else the ids in `ALLTERNIT_NATIVE_BRIDGE_USER_IDS`. Same rule as the runtime's
 /// `phone_messages::enabled_for`.
 pub fn native_bridge_on(user_id: &str) -> bool {
     feature_on(
-        std::env::var("ALLTERNIT_NATIVE_BRIDGE_ENABLED").ok().as_deref(),
+        Some(std::env::var("ALLTERNIT_NATIVE_BRIDGE_ENABLED").ok().filter(|v| !v.trim().is_empty()).as_deref().unwrap_or("on")),
         std::env::var("ALLTERNIT_NATIVE_BRIDGE_USER_IDS").ok().as_deref(),
         user_id,
         false,

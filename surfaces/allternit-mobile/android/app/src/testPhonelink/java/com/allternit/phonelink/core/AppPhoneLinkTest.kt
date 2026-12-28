@@ -212,6 +212,36 @@ class AppPhoneLinkTest {
         assertEquals("unknown_method", appOpen(s.texts.last()).getJSONObject("error").getString("code"))
     }
 
+    @Test fun textCallsGoToTheAppAndTheSwitchIsReported() {
+        paired()
+        val asked = ArrayList<String>()
+        val texts = object : DeviceTexts {
+            override fun on() = true
+            override fun call(method: String, params: JSONObject): JSONObject {
+                asked.add("$method ${params.getString("job_id")} ${params.getString("account_id")}")
+                return JSONObject("""{"result":{"outcome":"submitted_to_os"}}""")
+            }
+        }
+        redeemOk()
+        AppPhoneLink(base, http, sockets, store, runtime, host, input, "moto g play", listener, texts = texts) { appPriv }.startControl()
+        val s = sockets.sockets.last()
+        s.listener.onOpen()
+        assertTrue(appOpen(s.texts[0]).getJSONObject("deviceAccess").getBoolean("messages"))
+        s.listener.onText(nodeSeal(JSONObject("""{"id":"t1","method":"device.messages.send.execute","params":{"job_id":"pmj1","account_id":"user_mia"}}""")))
+        assertEquals(listOf("device.messages.send.execute pmj1 user_mia"), asked)
+        val reply = appOpen(s.texts.last())
+        assertEquals("t1", reply.getString("id"))
+        assertEquals("submitted_to_os", reply.getJSONObject("result").getString("outcome"))
+    }
+
+    @Test fun textCallsAreRefusedWhereTheyAreNotOffered() {
+        paired()
+        val (_, s) = openControl()
+        assertFalse(appOpen(s.texts[0]).has("deviceAccess"))
+        s.listener.onText(nodeSeal(JSONObject("""{"id":"t2","method":"device.messages.send.execute"}""")))
+        assertEquals("unknown_method", appOpen(s.texts.last()).getJSONObject("error").getString("code"))
+    }
+
     @Test fun screenRequestCallsTheHost() {
         paired()
         val (_, s) = openControl()

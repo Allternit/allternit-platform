@@ -1,0 +1,267 @@
+{
+  "run": {
+    "id": "run_needsyou01",
+    "automationId": "atm_fixabug01",
+    "automationName": "Fix a bug",
+    "definitionVersion": 3,
+    "state": "needs_you",
+    "test": false,
+    "start": {
+      "kind": "event",
+      "source": "github"
+    },
+    "runsOn": "computer_studio01",
+    "createdAt": "2026-12-26T15:00:00Z",
+    "startedAt": "2026-12-26T15:00:01Z",
+    "endedAt": null,
+    "needsYou": {
+      "reason": "approval",
+      "stepId": "review",
+      "approvalId": "apv_openpr0001",
+      "message": "Waiting for your yes."
+    },
+    "definition": {
+      "format": 1,
+      "id": "atm_fixabug01",
+      "name": "Fix a bug",
+      "version": 3,
+      "enabled": true,
+      "runsOn": "computer_studio01",
+      "brain": null,
+      "start": {
+        "kind": "event",
+        "source": "github",
+        "repo": "example-co/storefront",
+        "event": "issues.labeled",
+        "label": "bug"
+      },
+      "inputs": [],
+      "limits": {
+        "maxRunsPerDay": 20,
+        "maxStepsPerRun": 100
+      },
+      "steps": [
+        {
+          "id": "repro",
+          "kind": "bot",
+          "title": "Make it happen again",
+          "after": [],
+          "botId": "bot_scout01",
+          "instructions": "Read the report and make the bug happen. Report title: {{start.title}}",
+          "outputFields": [
+            "happened",
+            "steps"
+          ]
+        },
+        {
+          "id": "happened",
+          "kind": "if",
+          "title": "Did it happen?",
+          "after": [
+            "repro"
+          ],
+          "decide": "rule",
+          "question": "Did it happen?",
+          "rule": {
+            "path": "steps.repro.happened",
+            "op": "eq",
+            "value": "yes"
+          }
+        },
+        {
+          "id": "ask_detail",
+          "kind": "ask",
+          "title": "You say yes to the question",
+          "after": [
+            "happened"
+          ],
+          "branch": {
+            "of": "happened",
+            "is": "no"
+          },
+          "covers": [
+            "more_detail"
+          ],
+          "ifNoAnswer": "stop",
+          "stopAfterHours": 72
+        },
+        {
+          "id": "more_detail",
+          "kind": "app",
+          "title": "Ask for more detail",
+          "after": [
+            "ask_detail"
+          ],
+          "connectorId": "github",
+          "tool": "issues.comment",
+          "args": {
+            "repo": "example-co/storefront",
+            "number": "{{start.number}}",
+            "body": "Which phone and browser did you use?"
+          }
+        },
+        {
+          "id": "fix",
+          "kind": "code",
+          "title": "Write the fix",
+          "after": [
+            "happened"
+          ],
+          "branch": {
+            "of": "happened",
+            "is": "yes"
+          },
+          "botId": "bot_gizzi01",
+          "instructions": "Fix it on a new branch and add a test that fails without the fix. Steps: {{steps.repro.steps}}",
+          "workdir": "storefront",
+          "outputFields": [
+            "branch",
+            "notes"
+          ]
+        },
+        {
+          "id": "check",
+          "kind": "command",
+          "title": "Run the tests",
+          "after": [
+            "fix"
+          ],
+          "command": "npm test -- \"$AREA\"",
+          "env": {
+            "AREA": "checkout"
+          },
+          "workdir": "storefront",
+          "onFail": {
+            "do": "retry",
+            "goTo": "fix",
+            "maxTries": 3
+          }
+        },
+        {
+          "id": "review",
+          "kind": "ask",
+          "title": "You say yes",
+          "after": [
+            "check"
+          ],
+          "covers": [
+            "open_pr"
+          ],
+          "sendBackTo": "fix",
+          "ifNoAnswer": "wait",
+          "stopAfterHours": 72
+        },
+        {
+          "id": "open_pr",
+          "kind": "app",
+          "title": "Send the fix for merge",
+          "after": [
+            "review"
+          ],
+          "connectorId": "github",
+          "tool": "pulls.create",
+          "args": {
+            "repo": "example-co/storefront",
+            "head": "{{steps.fix.branch}}",
+            "title": "Fix: pay button",
+            "body": "{{steps.fix.notes}}"
+          }
+        }
+      ],
+      "migratedFrom": null
+    },
+    "inputs": {},
+    "steps": [
+      {
+        "stepId": "repro",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "happened": "yes",
+          "steps": "Open checkout on a phone and tap Pay."
+        },
+        "error": null
+      },
+      {
+        "stepId": "happened",
+        "state": "done",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "answer": "yes"
+        },
+        "error": null
+      },
+      {
+        "stepId": "ask_detail",
+        "state": "skipped",
+        "tries": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      },
+      {
+        "stepId": "more_detail",
+        "state": "skipped",
+        "tries": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      },
+      {
+        "stepId": "fix",
+        "state": "done",
+        "tries": 2,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "branch": "fix/pay-button",
+          "notes": "Pay now fires on phones."
+        },
+        "error": null
+      },
+      {
+        "stepId": "check",
+        "state": "done",
+        "tries": 2,
+        "startedAt": null,
+        "endedAt": null,
+        "result": {
+          "stdout": "12 passed",
+          "exitCode": 0
+        },
+        "error": null
+      },
+      {
+        "stepId": "review",
+        "state": "needs_you",
+        "tries": 1,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      },
+      {
+        "stepId": "open_pr",
+        "state": "pending",
+        "tries": 0,
+        "startedAt": null,
+        "endedAt": null,
+        "result": null,
+        "error": null
+      }
+    ],
+    "effects": [
+      {
+        "effectId": "eff_openpr0001",
+        "stepId": "open_pr",
+        "state": "frozen"
+      }
+    ]
+  }
+}

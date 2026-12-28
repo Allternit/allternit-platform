@@ -91,18 +91,30 @@ struct TeamMapClient {
         if method != "GET" {
             request.httpBody = try JSONEncoder().encode(body)
         }
-        _ = try await send(request)
+        if approve { try await request.addPersonProof() }
+        _ = try await send(request, answer: approve)
     }
 
     // MARK: Transport
 
+    /// A write is the person's own act, so it carries their Clerk session as
+    /// the D16 person proof (web fetch-interceptor personProofHeaders). Without
+    /// it the runtime refuses a change that gives a bot more (`person_required`).
+    private func personRequest(_ path: String, method: String) async throws -> URLRequest {
+        var request = try await client.authorizedRequest(path: path, method: method)
+        if method != "GET", let token = try await AuthManager.shared.getToken(), !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Allternit-Human-Proof")
+        }
+        return request
+    }
+
     private func call<T: Decodable>(_ path: String, method: String = "GET") async throws -> T {
-        let request = try await client.authorizedRequest(path: path, method: method)
+        let request = try await personRequest(path, method: method)
         return try decode(try await send(request))
     }
 
     private func call<T: Decodable, B: Encodable>(_ path: String, method: String, body: B) async throws -> T {
-        var request = try await client.authorizedRequest(path: path, method: method)
+        var request = try await personRequest(path, method: method)
         request.httpBody = try JSONEncoder().encode(body)
         return try decode(try await send(request))
     }
@@ -116,11 +128,18 @@ struct TeamMapClient {
     }
 
     /// Sends and returns the body of a 2xx reply; anything else is a `TeamMapError`.
-    private func send(_ request: URLRequest) async throws -> Data {
+    /// `answer`: this decides an ask, so what became of the send is read too.
+    private func send(_ request: URLRequest, answer: Bool? = nil) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await client.send(request)
+            do {
+                (data, response) = try await client.send(request)
+            } catch {
+                throw SendProblem.lost(error, maySend: answer == true)
+            }
+        } catch let problem as SendProblem {
+            throw TeamMapError.refused(problem.message)
         } catch let error as APIError {
             // `.unavailable` routing (Cloud picked, no paired computer) arrives as a 503 here.
             if case .httpError(let status, _) = error, status == 503 || status == 409 || status == 428 {
@@ -134,6 +153,9 @@ struct TeamMapClient {
             throw TeamMapError.noRuntime
         }
         guard let http = response as? HTTPURLResponse else { throw TeamMapError.storeUnavailable }
+        if let answer, let problem = SendProblem.read(status: http.statusCode, data: data, approve: answer) {
+            throw TeamMapError.refused(problem.message)
+        }
         guard (200...299).contains(http.statusCode) else {
             throw TeamMapError.from(status: http.statusCode, body: TeamErrorBody.parse(data))
         }
@@ -327,8 +349,8 @@ enum TeamMapError: LocalizedError, Equatable {
         case "no_org": return .refused("Make a team first to set who reports to whom.")
         case "above_ceiling": return .refused("That level is above what this app allows here. Pick a lower level.")
         case "app_not_installed": return .refused("This app isn't installed for the bot's owner, so its level can't change.")
-        case "bot_not_found": return .refused("This bot isn't on the team anymore. Reload the map.")
-        case "rule_not_found": return .refused("This rule was deleted. Reload the map.")
+        case "bot_not_found": return .refused("This bot isn't on the team anymore. Reload and try again.")
+        case "rule_not_found": return .refused("This rule was deleted. Reload and try again.")
         case "invalid_rule":
             return .refused(plainSentence(body.message) ?? "That rule doesn't work. Check each part and try again.")
         default: break

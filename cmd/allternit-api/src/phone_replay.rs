@@ -896,7 +896,23 @@ pub async fn run_skill(
     run_id: Option<String>,
     ctx: &TaskCtx,
 ) -> Result<Value, String> {
-    let mut skill = load(data_dir, name).ok_or_else(|| format!("no phone skill named \"{}\"", name.trim()))?;
+    let skill = load(data_dir, name).ok_or_else(|| format!("no phone skill named \"{}\"", name.trim()))?;
+    run_loaded(db, data_dir, skill, serial, inputs, model, source, run_id, ctx).await
+}
+
+/// The same with a skill that was read before: what runs is this copy, whatever the file says now.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_loaded(
+    db: &crate::db::DbHandle,
+    data_dir: &FsPath,
+    mut skill: Skill,
+    serial: Option<&str>,
+    inputs: &[(String, String)],
+    model: Option<(String, String)>,
+    source: &str,
+    run_id: Option<String>,
+    ctx: &TaskCtx,
+) -> Result<Value, String> {
     let missing: Vec<&String> = skill.inputs.iter().filter(|n| !inputs.iter().any(|(k, _)| k == *n)).collect();
     if !missing.is_empty() {
         return Err(format!("this skill needs inputs: {}", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));

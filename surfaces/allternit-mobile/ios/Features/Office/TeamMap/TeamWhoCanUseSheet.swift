@@ -46,7 +46,7 @@ struct TeamWhoCanUseSheet: View {
                 }
             }
             .font(.subheadline)
-            .foregroundStyle(Color("TextSecondary"))
+            .foregroundStyle(Color.lookSecondary)
             .multilineTextAlignment(.center)
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -61,11 +61,11 @@ struct TeamWhoCanUseSheet: View {
         List {
             Section("People") {
                 if access.people.isEmpty {
-                    Text("No one yet.").font(.footnote).foregroundStyle(Color("TextSecondary"))
+                    Text("No one yet.").font(.footnote).foregroundStyle(Color.lookSecondary)
                 }
                 ForEach(access.people) { person in
                     HStack(spacing: 10) {
-                        Image(systemName: "person.crop.circle").foregroundStyle(Color("TextSecondary")).accessibilityHidden(true)
+                        Image(systemName: "person.crop.circle").foregroundStyle(Color.lookSecondary).accessibilityHidden(true)
                         Text(name(person.user)).foregroundStyle(Color("TextPrimary"))
                         Spacer()
                         chip(person.level)
@@ -76,16 +76,16 @@ struct TeamWhoCanUseSheet: View {
             }
             Section {
                 if access.bots.isEmpty {
-                    Text("No bots yet.").font(.footnote).foregroundStyle(Color("TextSecondary"))
+                    Text("No bots yet.").font(.footnote).foregroundStyle(Color.lookSecondary)
                 }
                 ForEach(access.bots) { bot in
                     HStack(spacing: 10) {
-                        Image(systemName: "cpu").foregroundStyle(Color("TextSecondary")).accessibilityHidden(true)
+                        Image(systemName: "cpu").foregroundStyle(Color.lookSecondary).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(name(bot.bot)).foregroundStyle(Color("TextPrimary"))
                             Text(botDetail(bot))
                                 .font(.caption)
-                                .foregroundStyle(Color("TextSecondary"))
+                                .foregroundStyle(Color.lookSecondary)
                         }
                         Spacer()
                         chip(bot.level)
@@ -99,7 +99,7 @@ struct TeamWhoCanUseSheet: View {
                 if app.kind == "vendor" || appCeiling == "app" {
                     Text("Vendor app: levels stop at App.")
                 } else {
-                    Text("Change a bot's level from its page on the team map.")
+                    Text("Change a bot's level in its Access and rules.")
                 }
             }
         }

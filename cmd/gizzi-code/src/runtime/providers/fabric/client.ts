@@ -17,6 +17,12 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   chatgpt: "ChatGPT",
   claude: "Claude",
   kimi: "Kimi",
+  google: "Gemini",
+  microsoft: "Copilot",
+  abacusai: "Abacus.AI",
+  "gemini-spark": "Gemini Spark",
+  "claude-duet": "Claude Duet",
+  slashy: "Slashy",
 }
 
 /** "chatgpt" → "ChatGPT"; unknown providers keep their id. */

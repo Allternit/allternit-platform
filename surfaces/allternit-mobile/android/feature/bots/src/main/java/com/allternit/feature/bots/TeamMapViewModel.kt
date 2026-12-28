@@ -43,13 +43,18 @@ class TeamMapViewModel(private val client: TeamMapClient = TeamMapClient) {
     /** The full rule (every field) for the editor; a failure is one plain sentence. */
     suspend fun fullRule(id: String): TeamResult<TeamFullRule> = when (val r = client.rules()) {
         is TeamResult.Ok -> r.value.firstOrNull { it.id == id }?.let { TeamResult.Ok(it) }
-            ?: TeamResult.Failed(TeamMapError.Refused("This rule no longer exists. Reload the map."))
+            ?: TeamResult.Failed(TeamMapError.Refused("This rule no longer exists. Reload and try again."))
         is TeamResult.Failed -> r
     }
 
     suspend fun appAccess(kind: String, ref: String): TeamResult<TeamAppAccess> = client.appAccess(kind, ref)
 
-    suspend fun decide(ask: TeamAsk, approve: Boolean): String? = write { client.resolve(ask, approve) }
+    suspend fun decide(ask: TeamAsk, approve: Boolean): String? {
+        val why = write { client.resolve(ask, approve) }
+        // Decided before, or it may have gone out: read the asks again before another try.
+        if (why != null) load()
+        return why
+    }
 
     private suspend fun write(body: suspend () -> TeamResult<Unit>): String? = when (val r = body()) {
         is TeamResult.Ok -> { load(); null }

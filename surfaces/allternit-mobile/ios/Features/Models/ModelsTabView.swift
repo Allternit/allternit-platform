@@ -45,7 +45,7 @@ struct ModelsTabView: View {
                         OnThisIPhoneView(onBrowse: { segment = .catalog }, onRun: openChat, top: AnyView(segmentPicker))
                     }
                 }
-                .background(Color("BgPrimary").ignoresSafeArea())
+                .lookTabPage()
                 // The docked title sits between the menu button and the three-icon capsule.
                 .phoneToolbarDock(icons: 3)
                 .toolbar {
@@ -115,7 +115,7 @@ struct ModelsTabView: View {
             PhoneFilterRow(title: "Phone collection", icon: "tray.full", selected: browse.filter == .phone) { browse.filter = .phone }
         }
         PhoneFilterGroupTitle(title: "Models")
-        PhoneFilterRow(title: "Providers and default model", icon: "slider.horizontal.3", selected: false) { isProvidersPresented = true }
+        PhoneFilterRow(title: "Models & providers", icon: "slider.horizontal.3", selected: false) { isProvidersPresented = true }
         PhoneFilterRow(title: "Refresh models", icon: "arrow.clockwise", selected: false) {
             Task { await browse.reload() }
             OnDeviceRuntime.shared.refreshInstalls()
@@ -230,7 +230,7 @@ struct FreeweightsCatalogView: View {
             more(total: ids.count, shown: shown.count)
             if let age = store.staleAge {
                 Text("Offline copy from \(FreeweightsSection.ageText(age)). Pull to refresh.")
-                    .font(.caption).foregroundColor(Color("TextSecondary"))
+                    .font(.caption).foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -238,7 +238,7 @@ struct FreeweightsCatalogView: View {
     private var budgetLine: some View {
         Text("This iPhone can give a model up to \(FwText.deviceSize(rt.budget.fastBytes)) of memory.")
             .font(.system(size: 12))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
     }
 
     private func faceModel(_ id: String, _ fit: FitResult) -> FwFaceModel {
@@ -287,11 +287,11 @@ struct FreeweightsCatalogView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(m.name).font(.system(size: 15, weight: .medium)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                     Text([FwText.params(m.params).map { "\($0) params" }, id.split(separator: "/").first.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                        .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Color.lookSecondary).lineLimit(1)
                     FitLabel(fit: fit)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(Color("TextTertiary"))
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(Color.lookTertiary)
             }
             .padding(.vertical, 8)
             .contentShape(Rectangle())
@@ -360,10 +360,22 @@ struct OnThisIPhoneView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(l.install.map { short($0.modelId) } ?? "Apple Intelligence").font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
-                        Text(runningDetail(l)).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        Text(runningDetail(l)).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     Button("Stop") { Task { await rt.unload(reason: "stopped by user") } }.buttonStyle(.borderless)
+                }
+                if let stats = rt.lastStats, stats.generateSeconds > 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(format: "%.1f tok/s", stats.tokensPerSecond))
+                            .font(.title2.bold()).monospacedDigit()
+                        Text(stats.finishReason == "cancelled" ? "Interrupted turn" : "Last turn").font(.caption)
+                        LabeledContent("First token", value: String(format: "%.2fs", stats.promptSeconds))
+                        LabeledContent("Generation", value: String(format: "%.2fs", stats.generateSeconds))
+                        LabeledContent("Tokens in / out", value: "\(stats.promptTokens) / \(stats.generatedTokens)")
+                    }
+                    .font(.subheadline).padding(12)
+                    .background(Color("TextPrimary").opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
                 }
             }
             let used = Double(rt.loaded.map { $0.memBytes > 0 ? $0.memBytes : ($0.install?.sizeBytes ?? 0) } ?? 0)
@@ -373,7 +385,7 @@ struct OnThisIPhoneView: View {
                 Text(rt.loaded == nil
                      ? "Nothing is loaded. Allternit can give a model up to \(FwText.deviceSize(rt.budget.fastBytes)) of memory on this iPhone."
                      : "\(FwText.deviceSize(used)) of \(FwText.deviceSize(rt.budget.fastBytes)) this app can use for models")
-                    .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                    .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 2)
@@ -387,7 +399,6 @@ struct OnThisIPhoneView: View {
 
     private func runningDetail(_ l: OnDeviceRuntime.Loaded) -> String {
         var parts = [l.engine == .mlx ? "MLX" : l.engine == .llamaCpp ? "llama.cpp" : "Built in"]
-        if let s = rt.lastStats, s.tokensPerSecond > 0 { parts.append(String(format: "%.0f tok/s", s.tokensPerSecond)) }
         parts.append("unloads in the background")
         return parts.joined(separator: " · ")
     }
@@ -396,11 +407,11 @@ struct OnThisIPhoneView: View {
         Section("Engines") {
             ForEach(rt.runtimes) { r in
                 HStack {
-                    Circle().fill(r.state == .ready ? Theme.statusSuccess : r.state == .off ? Theme.statusWarning : Color("TextTertiary"))
+                    Circle().fill(r.state == .ready ? Theme.statusSuccess : r.state == .off ? Theme.statusWarning : Color.lookTertiary)
                         .frame(width: 7, height: 7)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(engineName(r)).font(.system(size: 15)).foregroundColor(Color("TextPrimary"))
-                        Text(r.note ?? engineDetail(r)).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                        Text(r.note ?? engineDetail(r)).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     if r.id == .appleFM, r.state == .ready {
@@ -444,7 +455,7 @@ struct OnThisIPhoneView: View {
                         } else {
                             ProgressView(value: p?.fraction ?? 0).tint(Color("TextPrimary"))
                             Text(p.map { $0.totalBytes > 0 ? "\(Int(($0.fraction * 100).rounded()))% · \(FwText.deviceSize(Double($0.receivedBytes))) of \(FwText.deviceSize(Double($0.totalBytes))) · background" : "Checking the signed manifest…" } ?? "Starting…")
-                                .font(.system(size: 12).monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 12).monospacedDigit()).foregroundColor(Color.lookSecondary)
                         }
                     }
                     Spacer()
@@ -473,7 +484,7 @@ struct OnThisIPhoneView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(short(i.modelId)).font(.system(size: 15)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                             Text("\(i.quant) · \(i.engine == .mlx ? "MLX" : "llama.cpp") · \(FwText.deviceSize(Double(i.sizeBytes)))\(i.verified ? " · checked" : "")")
-                                .font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+                                .font(.system(size: 12)).foregroundColor(Color.lookSecondary)
                         }
                         Spacer()
                         Button("Remove") { confirmRemove = i }

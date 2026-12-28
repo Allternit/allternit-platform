@@ -84,6 +84,7 @@ export class ClerkTokenBroker {
   private inFlight: Promise<string | null> | null = null;
   private failureUntil = 0;
   private failures = 0;
+  private revision = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly now: () => number;
 
@@ -94,6 +95,7 @@ export class ClerkTokenBroker {
   /** Store a token obtained elsewhere (pairing, email recovery). */
   remember(token: string): void {
     if (!token) return;
+    this.revision++;
     this.failures = 0;
     this.failureUntil = 0;
     this.clearRetryTimer();
@@ -107,10 +109,23 @@ export class ClerkTokenBroker {
 
   /** Forget the token, failures and any scheduled retry (sign-out / revoke). */
   reset(): void {
+    this.revision++;
+    this.inFlight = null;
     this.cache = null;
     this.failures = 0;
     this.failureUntil = 0;
     this.clearRetryTimer();
+    this.options.onChange?.();
+  }
+
+  /**
+   * Drop the token and go straight to `reconnect` (a token for the wrong
+   * account was refused). Background retries keep their backoff, so a later
+   * refresh that returns the right account still recovers on its own.
+   */
+  requireReconnect(): void {
+    this.cache = null;
+    this.failures = Math.max(this.failures, RECONNECT_AFTER_FAILURES);
     this.options.onChange?.();
   }
 
@@ -122,6 +137,11 @@ export class ClerkTokenBroker {
       failures: this.failures,
       retryAt: this.failureUntil > now ? this.failureUntil : null,
     };
+  }
+
+  /** Reject work started before reset or a replacement credential. */
+  currentRevision(): number {
+    return this.revision;
   }
 
   cachedToken(): string | null {
@@ -156,13 +176,16 @@ export class ClerkTokenBroker {
     if (this.inFlight) return this.inFlight;
     if (this.now() < this.failureUntil) return null;
     this.clearRetryTimer();
-    this.inFlight = this.options
+    const revision = this.revision;
+    const pending: Promise<string | null> = this.options
       .refresh()
       .then((token) => {
+        if (revision !== this.revision) return null;
         this.remember(token);
         return token;
       })
       .catch((error) => {
+        if (revision !== this.revision) return null;
         this.failures += 1;
         const base = this.options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
         const max = this.options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
@@ -173,11 +196,13 @@ export class ClerkTokenBroker {
         return null;
       })
       .finally(() => {
+        if (this.inFlight !== pending) return;
         this.inFlight = null;
         this.options.onChange?.();
       });
+    this.inFlight = pending;
     this.options.onChange?.();
-    return this.inFlight;
+    return pending;
   }
 
   private scheduleRetry(retryInMs: number): void {

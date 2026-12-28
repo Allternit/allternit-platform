@@ -110,6 +110,8 @@ struct AgentSession: Decodable, Sendable, Identifiable {
     /// worktree (agent_session_routes.rs). nil when not in one.
     let worktreeBranch: String?
     let worktreePath: String?
+    /// `metadata.workspaceId` — Code keeps one Look per workspace.
+    private(set) var workspaceId: String? = nil
     // The rest of `metadata` (directory, version, permission, …) stays
     // skipped — not rendered anywhere on iOS.
 
@@ -149,6 +151,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
         case completed, snoozed, sideChatOf, settleRule
         case ended
         case worktree
+        case workspaceId
     }
 
     struct EndedInfo: Decodable, Sendable, Equatable { let at: String?; let reason: String? }
@@ -205,6 +208,7 @@ struct AgentSession: Decodable, Sendable, Identifiable {
             let worktree = ((try? metadata.decodeIfPresent(WorktreeTag.self, forKey: .worktree)) ?? nil)
             worktreeBranch = Self.clean(worktree?.branch)
             worktreePath = Self.clean(worktree?.path)
+            workspaceId = Self.clean((try? metadata.decodeIfPresent(String.self, forKey: .workspaceId)) ?? nil)
             needsInput = ((try? metadata.decodeIfPresent(Bool.self, forKey: .needsInput)) ?? nil) ?? false
             needsInputKind = needsInput ? Self.clean((try? metadata.decodeIfPresent(String.self, forKey: .needsInputKind)) ?? nil) : nil
             needsInputAt = needsInput ? ((try? metadata.decodeIfPresent(String.self, forKey: .needsInputAt)) ?? nil) : nil

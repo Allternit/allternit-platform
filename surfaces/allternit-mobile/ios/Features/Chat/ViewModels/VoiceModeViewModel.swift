@@ -938,7 +938,8 @@ struct LiveRunClient: Sendable {
     func command(runId: String, _ body: [String: Any]) async throws -> LiveRunSnapshot? {
         var body = body
         body["runId"] = runId
-        return LiveRunSnapshot(try await BarWire.call(api, "POST", "live/runs/\(BarWire.escape(runId))/commands", body: body))
+        return LiveRunSnapshot(try await BarWire.call(api, "POST", "live/runs/\(BarWire.escape(runId))/commands", body: body,
+                                                      personProof: body["action"] as? String == "approve" || body["action"] as? String == "send"))
     }
 }
 

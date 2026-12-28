@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A person or bot on the Team map: state, the apps a bot may use and at
+/// A person or bot in "Access and rules": state, the apps a bot may use and at
 /// which level (Browser · App · Full, capped by the ceiling), who a person
 /// reports to, the asks, and the rules about them with "New rule".
 /// Mirrors ai `TeamMapDetail` + `TeamLevelPicker` + `ReportsToPicker`.
@@ -31,8 +31,8 @@ struct TeamNodeDetailView: View {
                 .refreshable { await store.load() }
                 .navigationTitle(node.name)
             } else {
-                ContentUnavailableView("Not on the team map", systemImage: "person.crop.circle.badge.questionmark",
-                                       description: Text("This person or bot isn't on the map anymore."))
+                ContentUnavailableView("Not here any more", systemImage: "person.crop.circle.badge.questionmark",
+                                       description: Text("This person or bot isn't in your team any more."))
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -45,26 +45,12 @@ struct TeamNodeDetailView: View {
 
     private func summary(_ map: TeamMap, _ node: TeamNode) -> some View {
         Section {
-            HStack(spacing: 12) {
-                TeamNodeAvatar(node: node, ring: TeamMapPalette.ring(node.state, waiting: map.waitingOn(node.id) != nil))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(node.id == map.me ? "\(node.name) (you)" : node.name)
-                        .font(.headline)
-                        .foregroundStyle(Color("TextPrimary"))
-                    Text(node.subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(Color("TextSecondary"))
-                    Text(map.stateText(node))
-                        .font(.footnote)
-                        .foregroundStyle(map.waitingOn(node.id) != nil ? TeamMapPalette.waiting : Color("TextSecondary"))
-                }
-            }
-            .accessibilityElement(children: .combine)
+            TeamNodeSummary(map: map, node: node)
             if node.isBot, let owner = map.owner(of: node.id), let ownerNode = map.node(owner) {
                 Button { path.append(.node(owner)) } label: {
                     LabeledContent("Owner", value: ownerNode.name)
                 }
-                .accessibilityHint("Opens \(ownerNode.name) on the team map")
+                .accessibilityHint("Opens \(ownerNode.name)")
             }
             let waiting = map.waitingOnMe(node.id)
             if !waiting.isEmpty {
@@ -82,7 +68,7 @@ struct TeamNodeDetailView: View {
             if grants.isEmpty {
                 Text("No apps yet. Give this bot an app from its settings.")
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             ForEach(grants) { grant in
                 TeamLevelPicker(store: store, grant: grant, canEdit: map.canEditLevels(of: node.id),
@@ -150,13 +136,14 @@ struct TeamNodeDetailView: View {
             if list.isEmpty {
                 Text("No rules about \(node.id == map.me ? "you" : node.name) yet.")
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             ForEach(list) { rule in
                 TeamRuleRow(rule: rule,
                             onDelete: map.viewerIsAdmin ? { deleteRule(rule) } : nil,
                             onEdit: map.viewerIsAdmin ? { path.append(.editRule(id: rule.id, scope: rule.scopeKey)) } : nil,
-                            onToggle: map.viewerIsAdmin ? { toggleRule(rule, $0) } : nil)
+                            onToggle: map.viewerIsAdmin ? { toggleRule(rule, $0) } : nil,
+                            note: node.isBot && rule.scope.kind == "org" ? "For every bot" : nil)
             }
             if let ruleError {
                 Text(ruleError).font(.footnote).foregroundStyle(.red)
@@ -238,14 +225,14 @@ struct TeamLevelPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "square.grid.2x2").foregroundStyle(Color("TextSecondary")).accessibilityHidden(true)
+                Image(systemName: "square.grid.2x2").foregroundStyle(Color.lookSecondary).accessibilityHidden(true)
                 Text(grant.app.displayName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color("TextPrimary"))
                 Spacer()
                 Text(TeamLevel.label(grant.level))
                     .font(.footnote)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
             }
             .accessibilityElement(children: .combine)
             HStack(spacing: 6) {
@@ -256,13 +243,13 @@ struct TeamLevelPicker: View {
             if let reason = ceilingReason {
                 Text(reason)
                     .font(.caption)
-                    .foregroundStyle(Color("TextSecondary"))
+                    .foregroundStyle(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !canEdit {
                 Text("Only the bot's owner or an admin can change its level.")
                     .font(.caption)
-                    .foregroundStyle(Color("TextTertiary"))
+                    .foregroundStyle(Color.lookTertiary)
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -317,7 +304,7 @@ struct TeamLevelPicker: View {
                 if !ok { Image(systemName: "lock.fill").font(.caption2) }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(on ? Color("OnAccent") : (ok ? Color("TextPrimary") : Color("TextTertiary")))
+            .foregroundStyle(on ? Color("OnAccent") : (ok ? Color("TextPrimary") : Color.lookTertiary))
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(on ? Color("AccentPrimary") : Color("FillNeutral")))
             .contentShape(Rectangle())

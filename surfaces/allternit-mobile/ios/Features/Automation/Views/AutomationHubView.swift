@@ -248,16 +248,16 @@ struct RoutineRunRowView: View {
                         }
                         Text(CronWords.describe(type: routine.scheduleType, expression: routine.scheduleExpression))
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Text(statusLine)
                             .font(.caption)
-                            .foregroundColor(isRunning ? Color("AccentPrimary") : Color("TextSecondary"))
+                            .foregroundColor(isRunning ? Color("AccentPrimary") : Color.lookSecondary)
                             .lineLimit(1)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -348,7 +348,7 @@ struct RoutineRunRowView: View {
                         Image(systemName: step.status == "completed" ? "checkmark.circle.fill"
                               : step.status == "in_progress" ? "circle.dotted" : "circle")
                             .font(.caption)
-                            .foregroundColor(step.status == "completed" ? Theme.statusSuccess : Color("TextSecondary"))
+                            .foregroundColor(step.status == "completed" ? Theme.statusSuccess : Color.lookSecondary)
                         Text(step.content ?? "")
                             .font(.caption)
                             .foregroundColor(Color("TextPrimary"))
@@ -357,14 +357,14 @@ struct RoutineRunRowView: View {
                 if let text = liveRun.text, !text.isEmpty {
                     Text(text)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(6)
                 }
             }
             if let description = routine.description, !description.isEmpty {
                 Text(description)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if let runs = routine.recentRuns, !runs.isEmpty {
                 Text("History")
@@ -386,7 +386,7 @@ struct RoutineRunRowView: View {
                         }
                     }
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -437,7 +437,7 @@ struct RoutineBadge: View {
     var body: some View {
         Text(text)
             .font(.system(size: 10, weight: .semibold))
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(Capsule().fill(Color("FillNeutral")))
@@ -469,7 +469,7 @@ struct RunStrip: View {
         case "failed": return Theme.statusError
         case "running", "pending": return Color("AccentPrimary")
         case "cancelled": return Theme.statusWarning
-        default: return Color("TextSecondary").opacity(0.4)
+        default: return Color.lookSecondary.opacity(0.4)
         }
     }
 
@@ -513,10 +513,10 @@ struct GoalsListView: View {
                                 .padding(.horizontal, 8).padding(.vertical, 2)
                                 .background(Color("BgSecondary"))
                                 .clipShape(Capsule())
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                         }
                         if let description = goal.description, !description.isEmpty {
-                            Text(description).font(.caption).foregroundColor(Color("TextSecondary")).lineLimit(2)
+                            Text(description).font(.caption).foregroundColor(Color.lookSecondary).lineLimit(2)
                         }
                         PlanUsageBar(label: goal.status.capitalized, detail: "", fraction: goal.progress / 100)
                         HStack(spacing: 10) {

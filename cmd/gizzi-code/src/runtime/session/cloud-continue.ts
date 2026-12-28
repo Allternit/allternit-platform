@@ -27,6 +27,8 @@ export namespace CloudContinue {
     upstream_id?: string
     aliases?: string[]
     lane?: string
+    /** Context window in tokens. */
+    context_length?: number
     default?: boolean
     hidden?: boolean
     /** The catalog provider that serves the row ("openrouter"…); a key the person connected for it unlocks the row. */

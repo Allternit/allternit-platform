@@ -21,6 +21,9 @@ enum NotificationCategoryID {
     static let aciApproval = "ACI_APPROVAL"
     /// An agent browser run needs the owner (sign in, puzzle, secret).
     static let aciHuman = "ACI_HUMAN"
+    /// ACI_HUMAN with an `ask_id`: the notification service extension renames
+    /// the category so the button can read "Click when done".
+    static let aciHumanAsk = "ACI_HUMAN_ASK"
     /// A site blocked the bot; Open shows the choices (continue / stop / re-run).
     static let aciBlocked = "ACI_BLOCKED"
 
@@ -33,7 +36,7 @@ enum NotificationCategoryID {
     /// approved on its full review screen, never from a notification.
     static let textHold = "TEXT_HOLD"
 
-    static let allACI: Set<String> = [aciApproval, aciHuman, aciBlocked]
+    static let allACI: Set<String> = [aciApproval, aciHuman, aciHumanAsk, aciBlocked]
 
     /// MCP app events (platform #3645/#3661, contract C6). Event and watch
     /// banners are Open only; the approval banner has Approve (device auth)
@@ -72,6 +75,7 @@ enum NotificationStrings {
     static let retry = String(localized: "Retry")
     static let snooze = String(localized: "Snooze")
     static let continueRun = String(localized: "Continue")
+    static let clickWhenDone = String(localized: "Click when done")
     static let stop = String(localized: "Stop")
     static let allow = String(localized: "Allow")
     static let decline = String(localized: "Decline")
@@ -135,6 +139,10 @@ enum NotificationCategories {
                                    actions: [button(.continueRun, NotificationStrings.continueRun, auth),
                                              button(.stop, NotificationStrings.stop, [.destructive])],
                                    intentIdentifiers: []),
+            UNNotificationCategory(identifier: NotificationCategoryID.aciHumanAsk,
+                                   actions: [button(.continueRun, NotificationStrings.clickWhenDone, auth),
+                                             button(.stop, NotificationStrings.stop, [.destructive])],
+                                   intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.aciBlocked,
                                    actions: [open], intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategoryID.kernelApproval,
@@ -194,6 +202,8 @@ enum NotificationActions {
         /// No credential worked (401/403, or none available).
         case signedOut
         case failed(String)
+        /// The answer did not end as asked; `closed` = the item is not offered again.
+        case refused(String, closed: Bool)
         /// The action does not apply (no inbox id, no session, empty reply).
         case invalid
     }
@@ -205,6 +215,13 @@ enum NotificationActions {
         case reply(sessionId: String, text: String)
         case retry
         case snooze(minutes: Int)
+
+        var maySend: Bool {
+            switch self {
+            case .approve, .retry: return true
+            case .deny, .reply, .snooze: return false
+            }
+        }
     }
 
     /// What to do with the notification afterwards.
@@ -238,8 +255,9 @@ enum NotificationActions {
 
     /// Approve from a notification is refused for review-only items: text
     /// holds (`subkind: "text_send"`), Messages access requests, any push in
-    /// the TEXT_HOLD category or marked `approveInline: false`, even when the
-    /// server sent them under a category with an Approve button. Pure, tested.
+    /// the TEXT_HOLD category and any push not marked `approveInline: true`
+    /// (missing means no), even when the server sent them under a category
+    /// with an Approve button. Pure, tested.
     static func approveAllowed(category: String, data: [String: Any]) -> Bool {
         if category == NotificationCategoryID.textHold { return false }
         let subkind = data["subkind"] as? String
@@ -247,8 +265,7 @@ enum NotificationActions {
         if subkind == "text_send" || subkind == "messages_access" || kind == "text_send" || kind == "messages_access" {
             return false
         }
-        if let inline = data["approveInline"] as? Bool, !inline { return false }
-        return true
+        return data["approveInline"] as? Bool == true
     }
 
     // MARK: Agent browser buttons (ACI_APPROVAL / ACI_HUMAN)
@@ -258,6 +275,7 @@ enum NotificationActions {
         case approve(approvalId: String)
         case deny(approvalId: String)
         case humanDone(computerId: String)
+        case askDone(computerId: String, askId: String)
         case stop(runId: String)
     }
 
@@ -273,9 +291,11 @@ enum NotificationActions {
             return value("approval_id", "approvalId").map { .approve(approvalId: $0) }
         case (NotificationCategoryID.aciApproval, .deny):
             return value("approval_id", "approvalId").map { .deny(approvalId: $0) }
-        case (NotificationCategoryID.aciHuman, .continueRun):
-            return value("computer_id", "computerId").map { .humanDone(computerId: $0) }
-        case (NotificationCategoryID.aciHuman, .stop):
+        case (NotificationCategoryID.aciHuman, .continueRun), (NotificationCategoryID.aciHumanAsk, .continueRun):
+            guard let computer = value("computer_id", "computerId") else { return nil }
+            if let askId = value("ask_id", "askId") { return .askDone(computerId: computer, askId: askId) }
+            return .humanDone(computerId: computer)
+        case (NotificationCategoryID.aciHuman, .stop), (NotificationCategoryID.aciHumanAsk, .stop):
             return value("run_id", "runId").map { .stop(runId: $0) }
         default:
             return nil
@@ -288,6 +308,9 @@ enum NotificationActions {
         guard let op = aciOperation(category: category, action: action, data: data) else { return .invalid }
         let credential = await BackgroundCredential.current()
         guard let token = credential.token else { return .signedOut }
+        // "Done" on an ask needs the person's own session as proof. The device
+        // token is not one, so the follow-up opens the app instead.
+        if case .askDone = op, credential.kind != .clerk { return .signedOut }
         let runtime = ((data["computer_id"] as? String) ?? (data["computerId"] as? String))?.nilIfBlank
         let client = ACIAgentClient()
         do {
@@ -296,11 +319,15 @@ enum NotificationActions {
                 case .approve(let id): try await client.approveHandoff(approvalId: id, runtimeId: runtime, bearer: token)
                 case .deny(let id): try await client.denyHandoff(approvalId: id, runtimeId: runtime, bearer: token)
                 case .humanDone(let computer): try await client.humanDone(computerId: computer, runtimeId: runtime, bearer: token)
+                case .askDone(let computer, let askId):
+                    try await client.answerHumanAsk(computerId: computer, askId: askId, action: "done", runtimeId: runtime, bearer: token)
                 case .stop(let run): try await client.stopRun(runId: run, runtimeId: runtime, bearer: token)
                 }
             }
             return .done
         } catch {
+            // 409 on an ask: it closed (or was replaced) before the tap.
+            if case .askDone = op, case APIError.httpError(409, _) = error { return .alreadyHandled }
             return classify(error)
         }
     }
@@ -401,6 +428,7 @@ enum NotificationActions {
 
     static func classify(_ error: Error) -> Result {
         switch error {
+        case let problem as SendProblem: return .refused(problem.message, closed: problem.isClosed)
         case APIError.httpError(let status, _):
             switch status {
             case 404: return .alreadyHandled
@@ -424,6 +452,7 @@ enum NotificationActions {
         case .offline: return .notify(NotificationStrings.offline)
         case .signedOut: return .notify(NotificationStrings.signedOut)
         case .failed: return .notify(NotificationStrings.failed)
+        case .refused(let message, let closed): return closed ? .replace(message) : .notify(message)
         case .invalid: return .none
         }
     }
@@ -452,7 +481,8 @@ enum NotificationActions {
             }
             result = .done
         } catch {
-            result = classify(error)
+            // Out of time while an approve or resend was on its way: nobody knows whether it went out.
+            result = classify(SendProblem.lost(error, maySend: operation.maySend))
         }
         let elapsed = ContinuousClock.now - started
         log.notice("action \(action.rawValue, privacy: .public) result=\(String(describing: result), privacy: .public) credential=\(credential.kind.rawValue, privacy: .public) elapsed_ms=\(elapsed.milliseconds, privacy: .public)")

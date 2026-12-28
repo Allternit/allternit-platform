@@ -9,7 +9,7 @@ import SwiftUI
 /// why under it, with Retry on the latest reply; a row whose call waits on
 /// a permission carries Deny / Always / Allow.
 /// Done: one line "Used 4 tools · 12s ›"; a tap opens every row.
-/// Two or more subagents add an "Agents" row that opens the run tree.
+/// Two or more subagents add the agent pill (`AgentRunPill`).
 struct ToolCallsRail: View {
     let calls: [ToolCallRecord]
     let isStreaming: Bool
@@ -21,6 +21,8 @@ struct ToolCallsRail: View {
     var permissions: [AgentPermissionAsk] = []
     /// Opens the agent run tree sheet.
     var onOpenRunTree: () -> Void = {}
+    /// Sends a prompt to the agent as a new turn (the agent pill's Retry).
+    var onSendPrompt: ((String) -> Void)? = nil
     /// Runs the turn again; only given on the latest finished reply.
     var onRetry: (() -> Void)? = nil
 
@@ -73,6 +75,11 @@ struct ToolCallsRail: View {
                 if stopFailed { Text("Couldn’t stop the job. Try again.").foregroundStyle(.red) }
             }
             railBody(shown)
+            let agentSteps = shown.filter(\.isAgentStep)
+            if agentSteps.count >= Self.minAgentsForTree {
+                AgentRunPill(steps: agentSteps, sessionId: sessionId, isStreaming: isStreaming,
+                             onOpenRunTree: onOpenRunTree, onSendPrompt: onSendPrompt)
+            }
             ForEach(computerCalls) { ACIComputerSubagentLine(call: $0, isStreaming: isStreaming) }
         }
     }
@@ -95,7 +102,6 @@ struct ToolCallsRail: View {
     private func content(_ shown: [ToolCallRecord], now: Date) -> some View {
         let failed = shown.filter { $0.state == .failed }.count
         let waiting = shown.contains { call in permissions.contains { $0.toolCallId == call.id } }
-        let agentSteps = shown.filter(\.isAgentStep)
         let railOpen = isStreaming || isExpanded
 
         VStack(alignment: .leading, spacing: 6) {
@@ -114,7 +120,7 @@ struct ToolCallsRail: View {
                     if window.count < shown.count {
                         Text("+\(shown.count - window.count) earlier")
                             .font(.caption2)
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                             .padding(.leading, 18)
                             .padding(.vertical, 2)
                     }
@@ -131,10 +137,6 @@ struct ToolCallsRail: View {
                         .padding(.vertical, 6)
                 }
                 .transition(.opacity)
-            }
-
-            if agentSteps.count >= Self.minAgentsForTree {
-                agentsRow(agentSteps)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -160,17 +162,17 @@ struct ToolCallsRail: View {
             if #available(iOS 17, *) {
                 Image(systemName: symbol)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .symbolEffect(.pulse, options: .repeating, isActive: running)
             } else {
                 Image(systemName: symbol)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             if done && !running {
                 Image(systemName: "checkmark")
                     .font(.system(size: 7, weight: .bold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
     }
@@ -188,13 +190,13 @@ struct ToolCallsRail: View {
 
             Text(headerText(count: count, failed: failed, waiting: waiting, elapsed: elapsed))
                 .font(.caption.weight(.medium))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
 
             if !isStreaming {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
         }
@@ -241,12 +243,12 @@ struct ToolCallsRail: View {
                     if let elapsed = call.elapsed(now: now), call.state != .running || elapsed >= 1 {
                         Text(RunFormat.duration(elapsed))
                             .font(.caption2.monospacedDigit())
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     if let receipt = call.receiptLabel {
                         Text(receipt)
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Capsule().fill(Color("FillNeutral")))
                             .accessibilityLabel("Delivery: \(receipt)")
@@ -312,7 +314,7 @@ struct ToolCallsRail: View {
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(width: 18, height: 18)
@@ -322,7 +324,7 @@ struct ToolCallsRail: View {
     private func rowWords(_ summary: ToolDescription) -> some View {
         (Text(summary.verb).foregroundColor(Color("TextPrimary"))
          + Text(summary.detail.isEmpty ? "" : (summary.subagent != nil ? " · " : " ") + summary.detail)
-            .foregroundColor(Color("TextSecondary")))
+            .foregroundColor(Color.lookSecondary))
             .font(.caption)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -338,7 +340,7 @@ struct ToolCallsRail: View {
         case .done:
             Image(systemName: "checkmark")
                 .font(.system(size: 10, weight: .bold))
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .frame(width: 14, height: 14)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
@@ -356,52 +358,23 @@ struct ToolCallsRail: View {
             .prefix(6)
         return VStack(alignment: .leading, spacing: 2) {
             if let title = call.title, !title.isEmpty {
-                Text(title).font(.caption).foregroundColor(Color("TextSecondary"))
+                Text(title).font(.caption).foregroundColor(Color.lookSecondary)
             }
             ForEach(Array(fields), id: \.key) { field in
                 Text("\(field.key): \(field.value)")
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(3)
             }
             if fields.isEmpty && (call.title ?? "").isEmpty {
                 Text(call.toolName)
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color("BgPrimary"))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-
-    // MARK: - Agents row
-
-    private func agentsRow(_ steps: [ToolCallRecord]) -> some View {
-        let running = steps.filter { $0.state == .running }.count
-        let failed = steps.filter { $0.state == .failed }.count
-        var parts = ["\(steps.count) agents"]
-        if running > 0 { parts.append("\(running) running") }
-        if failed > 0 { parts.append("\(failed) failed") }
-        return Button(action: onOpenRunTree) {
-            HStack(spacing: 6) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 20, height: 20)
-                Text("Agents")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(Color("TextPrimary"))
-                Text(parts.joined(separator: " · "))
-                    .font(.caption)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundColor(Color("TextSecondary"))
-            .frame(minHeight: 32)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens the agent run tree")
     }
 }

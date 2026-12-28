@@ -390,7 +390,7 @@ extension TeamMap {
     /// Org owner or admin: may edit rules and anyone's reporting line.
     var viewerIsAdmin: Bool { viewerRole == "owner" || viewerRole == "admin" }
 
-    /// The tree parent: a person's manager, a bot's parent bot or owner.
+    /// Who this one answers to: a person's manager, a bot's parent bot or owner.
     func parent(of id: String) -> String? {
         guard let n = node(id) else { return nil }
         if !n.isBot {
@@ -412,30 +412,6 @@ extension TeamMap {
             let ra = rank(a), rb = rank(b)
             return ra != rb ? ra < rb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
         }
-    }
-
-    /// Roots of the tree (no parent on the map), cycles broken by treating
-    /// a node already seen as a root.
-    var roots: [TeamNode] {
-        ordered(nodes.filter { n in
-            guard let p = parent(of: n.id), node(p) != nil else { return true }
-            return createsCycle(from: n.id)
-        })
-    }
-
-    private func createsCycle(from id: String) -> Bool {
-        var seen: Set<String> = [id]
-        var cursor = parent(of: id)
-        while let c = cursor, node(c) != nil {
-            if seen.contains(c) { return c == id }
-            seen.insert(c)
-            cursor = parent(of: c)
-        }
-        return false
-    }
-
-    func children(of id: String) -> [TeamNode] {
-        ordered(nodes.filter { $0.id != id && parent(of: $0.id) == id && !createsCycle(from: $0.id) })
     }
 
     /// Who a bot waits on (bar job first, else its pending ask's approver).
@@ -467,12 +443,13 @@ extension TeamMap {
         return asks.filter { $0.actor == n.id || (uid != nil && $0.approverUserId == uid) }
     }
 
-    /// Rules about this node: scoped to it, naming it as approver, or behind one of its asks.
+    /// Rules about this node: scoped to it, for everyone when it is a bot, naming it as approver, or behind one of its asks.
     func rules(for n: TeamNode) -> [TeamRule] {
         let uid = n.userId
         let askRules = Set(asks(for: n).compactMap(\.ruleId))
         return rules.filter { r in
             askRules.contains(r.id)
+                || (n.isBot && r.scope.kind == "org")
                 || (r.scope.kind == "bot" && r.scope.ref == n.id)
                 || (r.scope.kind == "person" && uid != nil && r.scope.ref == uid)
                 || (uid != nil && r.approver?.userId == uid)
@@ -517,9 +494,6 @@ extension TeamMap {
         return ""
     }
 
-    var peopleCount: Int { people.count }
-    var botCount: Int { bots.count }
-    var waitingCount: Int { asks.count }
 }
 
 extension TeamGrant {

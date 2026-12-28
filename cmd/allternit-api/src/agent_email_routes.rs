@@ -461,13 +461,15 @@ async fn send_email_inner(
         .chars()
         .take(200)
         .collect();
+    // The whole message, for the owner's review. Cleared once it is sent, rejected or failed.
+    let message = held_message(&channel.address, &req, extra.headers, extra.attachments).to_string();
     {
         let conn = state.db.connect().map_err(internal)?;
         let provenance = extra.bot_thread.and_then(|t| crate::netops::provenance::latest_tainted(&conn, t)).map(|v| v.to_string());
         conn.execute(
             "INSERT INTO agent_email_outbound
-                 (id, agent_id, user_id, thread_id, idempotency_key, to_address, subject, snippet, status, updated_at, reply_inbound_id, provenance_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending_approval', CURRENT_TIMESTAMP, ?9, ?10)",
+                 (id, agent_id, user_id, thread_id, idempotency_key, to_address, subject, snippet, status, updated_at, reply_inbound_id, provenance_json, message_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending_approval', CURRENT_TIMESTAMP, ?9, ?10, ?11)",
             params![
                 outbound_id,
                 req.agent_id,
@@ -478,7 +480,8 @@ async fn send_email_inner(
                 req.subject,
                 snippet,
                 extra.reply_inbound_id,
-                provenance
+                provenance,
+                message
             ],
         )
         .map_err(internal)?;
@@ -580,7 +583,7 @@ async fn send_email_inner(
     // REQUIRE_SEND_APPROVAL disabled on the worker — the send went straight
     // to the provider queue.
     conn.execute(
-        "UPDATE agent_email_outbound SET status = 'sent', job_id = ?1, message_id = ?2, provider_message_id = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
+        "UPDATE agent_email_outbound SET status = 'sent', message_json = NULL, job_id = ?1, message_id = ?2, provider_message_id = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
         params![send_response.job_id, send_response.message_id, outbound_id],
     )
     .map_err(internal)?;
@@ -595,10 +598,29 @@ async fn send_email_inner(
     }))
 }
 
+/// Everything a held email would send, as stored in `agent_email_outbound.message_json`:
+/// `send_review::email` shows it and [`held_content_hash`] covers all of it. Attachments are
+/// named, never copied. The mail worker takes one `to` line and no cc or bcc today; a `cc` or
+/// `bcc` header is listed so it could never go out unseen.
+fn held_message(from: &str, req: &SendAgentEmailRequest, headers: Option<&std::collections::HashMap<String, String>>, files: &[crate::channel_files::ChannelFile]) -> Value {
+    // Sorted, so the same message always has the same hash.
+    let headers: std::collections::BTreeMap<String, &str> = headers.into_iter().flatten().map(|(k, v)| (k.to_ascii_lowercase(), v.as_str())).collect();
+    json!({
+        "from": from, "to": req.to, "cc": headers.get("cc"), "bcc": headers.get("bcc"),
+        "subject": req.subject, "text": req.text, "html": req.html, "headers": headers,
+        "attachments": crate::channel_files::describe(files),
+    })
+}
+
+/// The `contentHash` of a held email: its id and the whole stored message.
+pub(crate) fn held_content_hash(outbound_id: &str, message_json: &str) -> String {
+    crate::inbox_needs::content_hash("email_draft", &[outbound_id, message_json])
+}
+
 fn mark_outbound_failed(state: &AppState, outbound_id: &str, error: &str) {
     if let Ok(conn) = state.db.connect() {
         if let Err(e) = conn.execute(
-            "UPDATE agent_email_outbound SET status = 'failed', error = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+            "UPDATE agent_email_outbound SET status = 'failed', message_json = NULL, error = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
             params![error, outbound_id],
         ) {
             warn!(error = %e, "agent-email: failed to mark outbound failed");
@@ -840,32 +862,107 @@ async fn send_reply_for_turn(
 // Decide wiring (Rails Mail review → mailflare approve/reject)
 // ============================================================================
 
+/// The person's answer to a held email.
+#[derive(Debug, Clone, Copy)]
+pub enum EmailDecision<'a> {
+    /// Always allowed, from anywhere.
+    Deny,
+    /// Allowed only with a full review surface and the `contentHash` it showed.
+    Approve { surface: Option<&'a str>, content_hash: Option<&'a str> },
+}
+
+/// Where a held email is: `pending_approval`, `sending` (an approve claimed it), then `sent`,
+/// `rejected` or `unconfirmed`. A claim whose request died before the provider answered may have
+/// gone out, so after 10 minutes it reads as `unconfirmed`.
+const STATUS_SQL: &str = "CASE WHEN status = 'sending' AND updated_at <= datetime('now', '-10 minutes') THEN 'unconfirmed' ELSE status END";
+
+/// The email a review thread holds, waiting or not: `(outbound id, owner, status)`.
+pub(crate) fn thread_email(conn: &rusqlite::Connection, thread_id: &str) -> rusqlite::Result<Option<(String, String, String)>> {
+    conn.query_row(&format!("SELECT id, user_id, {STATUS_SQL} FROM agent_email_outbound WHERE thread_id = ?1"), params![thread_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()
+}
+
+/// The status of one of `owner`'s outbound emails.
+pub(crate) fn email_status(conn: &rusqlite::Connection, owner: &str, outbound_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(&format!("SELECT {STATUS_SQL} FROM agent_email_outbound WHERE id = ?1 AND user_id = ?2"), params![outbound_id, owner], |r| r.get(0)).optional()
+}
+
+/// Move a held email from `from` to `to`, only while it is still `from`. `false`: another request
+/// got there first.
+fn move_status(conn: &rusqlite::Connection, outbound_id: &str, from: &str, to: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("UPDATE agent_email_outbound SET status = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2 AND status = ?3", params![to, outbound_id, from])? == 1)
+}
+
+/// Check `decision` against what the held email holds now, without changing anything.
+fn check_email_decision(conn: &rusqlite::Connection, outbound_id: &str, decision: EmailDecision<'_>) -> rusqlite::Result<Result<(), crate::send_review::Refusal>> {
+    let EmailDecision::Approve { surface, content_hash } = decision else { return Ok(Ok(())) };
+    let message: Option<String> = conn.query_row("SELECT message_json FROM agent_email_outbound WHERE id = ?1", params![outbound_id], |r| r.get(0))?;
+    Ok(match message {
+        None => Err(crate::send_review::Refusal::FullTextMissing),
+        Some(m) => crate::send_review::gate(surface, content_hash, &held_content_hash(outbound_id, &m)),
+    })
+}
+
 /// Outcome of applying a review decision to a pending outbound email.
 pub enum EmailDecisionOutcome {
     /// The thread has no pending outbound email — ordinary review thread.
     NotEmailThread,
     /// The pending outbound was approved/rejected with mailflare.
     Applied,
-    /// The thread maps to an outbound email but mailflare could not action it.
+    /// An approve without a full review of what is held now. Nothing was sent.
+    Refused(crate::send_review::Refusal),
+    /// Decided before, with the status it has now. Nothing changed.
+    AlreadyDecided(String),
+    /// Nothing was decided and nothing went out: the email is still waiting. Holds why.
     Failed(String),
+    /// Approved, and the provider's answer never came or can't be trusted: it may have gone out.
+    /// The email is closed, so nothing sends it again.
+    Unconfirmed,
+}
+
+impl EmailDecisionOutcome {
+    /// The HTTP answer when the decision was not applied; `None` when it was. `id` is the inbox
+    /// id (`email:<outbound id>`).
+    pub(crate) fn into_refusal(self, id: &str, approve: bool) -> Option<Response> {
+        use crate::send_review as sr;
+        Some(match self {
+            Self::Applied => return None,
+            Self::NotEmailThread => sr::already_decided(id, "gone"),
+            Self::Refused(refusal) => refusal.into_response_for(id),
+            Self::AlreadyDecided(state) => sr::already_decided(id, &state),
+            Self::Unconfirmed => sr::send_unconfirmed(id),
+            Self::Failed(why) => {
+                let what = if approve { "Not sent" } else { "Not denied, and not sent" };
+                let message = format!("{what}: {}. It is still waiting for you.", why.trim().trim_end_matches('.'));
+                sr::send_failed(id, &message, true, json!({ "state": "not_sent", "reason": "error" }))
+            }
+        })
+    }
 }
 
 /// Hook called from the Rails Mail decide path after a `ReviewDecision` was
 /// recorded. When the thread belongs to a pending outbound email, approve or
 /// reject the mailflare job with the agent's key and update the record +
 /// receipt. No-op for ordinary threads.
+///
+/// One decision wins: the row leaves `pending_approval` in one conditional update before the
+/// provider is called, so two approves can't both send. It goes back to waiting only when the
+/// provider clearly refused; an unknown outcome closes it as `unconfirmed`.
+///
+/// An approve is checked here ([`check_email_decision`]), so no caller can send an email
+/// nobody reviewed. Callers check who is asking (the row's owner, a person).
 pub async fn decide_outbound_for_thread(
     state: &AppState,
     thread_id: &str,
-    approved: bool,
+    decision: EmailDecision<'_>,
 ) -> EmailDecisionOutcome {
+    let approved = matches!(decision, EmailDecision::Approve { .. });
     let row = {
         let conn = match state.db.connect() {
             Ok(conn) => conn,
             Err(e) => return EmailDecisionOutcome::Failed(e.to_string()),
         };
         conn.query_row(
-            "SELECT id, agent_id, job_id, status FROM agent_email_outbound WHERE thread_id = ?1",
+            &format!("SELECT id, agent_id, job_id, {STATUS_SQL} FROM agent_email_outbound WHERE thread_id = ?1"),
             params![thread_id],
             |row| {
                 Ok((
@@ -884,12 +981,16 @@ pub async fn decide_outbound_for_thread(
         Err(e) => return EmailDecisionOutcome::Failed(e.to_string()),
     };
     if status != "pending_approval" {
-        // Already actioned — treat as no-op so repeat decisions don't error.
-        return EmailDecisionOutcome::Applied;
+        return EmailDecisionOutcome::AlreadyDecided(status);
+    }
+    match state.db.connect().and_then(|conn| check_email_decision(&conn, &outbound_id, decision)) {
+        Ok(Ok(())) => {}
+        Ok(Err(refusal)) => return EmailDecisionOutcome::Refused(refusal),
+        Err(e) => return EmailDecisionOutcome::Failed(e.to_string()),
     }
     let Some(job_id) = job_id else {
         return EmailDecisionOutcome::Failed(
-            "pending outbound email has no mailflare job id".to_string(),
+            "the mail service has no copy of it".to_string(),
         );
     };
 
@@ -901,7 +1002,7 @@ pub async fn decide_outbound_for_thread(
         Ok(Some(channel)) => channel,
         Ok(None) => {
             return EmailDecisionOutcome::Failed(
-                "agent email channel missing".to_string(),
+                "this bot has no email address any more".to_string(),
             );
         }
         Err(e) => return EmailDecisionOutcome::Failed(e.to_string()),
@@ -910,7 +1011,7 @@ pub async fn decide_outbound_for_thread(
     let client = match channel.client() {
         Some(client) => client,
         None => {
-            return EmailDecisionOutcome::Failed("mailflare is not configured".to_string());
+            return EmailDecisionOutcome::Failed("email is not set up on this computer".to_string());
         }
     };
     let api_key = match open_channel_key(&channel) {
@@ -919,6 +1020,16 @@ pub async fn decide_outbound_for_thread(
             return EmailDecisionOutcome::Failed(message.to_string());
         }
     };
+
+    let claimed = if approved { "sending" } else { "rejected" };
+    match state.db.connect().and_then(|conn| move_status(&conn, &outbound_id, "pending_approval", claimed)) {
+        Ok(true) => {}
+        Ok(false) => {
+            let now = state.db.connect().and_then(|conn| thread_email(&conn, thread_id)).ok().flatten();
+            return EmailDecisionOutcome::AlreadyDecided(now.map(|(_, _, status)| status).unwrap_or_default());
+        }
+        Err(e) => return EmailDecisionOutcome::Failed(e.to_string()),
+    }
 
     let decision = if approved { "accepted" } else { "rejected" };
     let applied = if approved {
@@ -940,7 +1051,7 @@ pub async fn decide_outbound_for_thread(
         Ok((new_status, provider_message_id)) => {
             if let Ok(conn) = state.db.connect() {
                 if let Err(e) = conn.execute(
-                    "UPDATE agent_email_outbound SET status = ?1, provider_message_id = COALESCE(?2, provider_message_id), error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
+                    "UPDATE agent_email_outbound SET status = ?1, message_json = NULL, provider_message_id = COALESCE(?2, provider_message_id), error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
                     params![new_status, provider_message_id, outbound_id],
                 ) {
                     warn!(error = %e, "agent-email: failed to update outbound after decision");
@@ -971,14 +1082,25 @@ pub async fn decide_outbound_for_thread(
             EmailDecisionOutcome::Applied
         }
         Err(e) => {
-            if let Ok(conn) = state.db.connect() {
-                let _ = conn.execute(
-                    "UPDATE agent_email_outbound SET error = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-                    params![e.to_string(), outbound_id],
-                );
-            }
             warn!(error = %e, outbound_id = %outbound_id, "agent-email: mailflare decision call failed");
-            EmailDecisionOutcome::Failed(e.to_string())
+            // Only a clear refusal, or a connection never made, means an approve did not send. A failed
+            // reject never sends.
+            let refused = e.message == crate::mailflare_client::NOT_REACHED
+                || e.status.is_some_and(|s| s.is_client_error() && s != StatusCode::REQUEST_TIMEOUT);
+            let unknown = approved && !refused;
+            if let Ok(conn) = state.db.connect() {
+                if let Err(e) = conn.execute(
+                    "UPDATE agent_email_outbound SET status = ?1, message_json = CASE WHEN ?2 THEN NULL ELSE message_json END, error = ?3, updated_at = CURRENT_TIMESTAMP WHERE id = ?4 AND status = ?5",
+                    params![if unknown { "unconfirmed" } else { "pending_approval" }, unknown, e.to_string(), outbound_id, claimed],
+                ) {
+                    warn!(error = %e, "agent-email: failed to update outbound after a failed decision");
+                }
+            }
+            if unknown {
+                EmailDecisionOutcome::Unconfirmed
+            } else {
+                EmailDecisionOutcome::Failed(format!("the mail service did not accept it ({})", e.message.chars().take(200).collect::<String>()))
+            }
         }
     }
 }
@@ -1930,6 +2052,26 @@ pub async fn revoke_agent_mailbox(agent_id: &str, db: &crate::db::DbHandle) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two approves of one held email: one claims it, the other finds it taken. A claim whose
+    /// request died reads as unconfirmed, never as waiting.
+    #[tokio::test]
+    async fn one_decision_claims_a_held_email() {
+        let dir = std::env::temp_dir().join(format!("allternit-email-claim-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = crate::test_helpers::app_state(&dir).await;
+        let c = st.db.connect().unwrap();
+        c.execute("INSERT INTO agents (id, user_id, name, model, provider, is_bot, config) VALUES ('bot-1', 'user-a', 'Mailer', 'm', 'p', 1, '{}')", []).unwrap();
+        c.execute("INSERT INTO agent_email_outbound (id, agent_id, user_id, thread_id, idempotency_key, to_address, status) VALUES ('o1','bot-1','user-a','t1','k1','a@x.test','pending_approval')", []).unwrap();
+        assert!(move_status(&c, "o1", "pending_approval", "sending").unwrap());
+        assert!(!move_status(&c, "o1", "pending_approval", "sending").unwrap());
+        assert!(!move_status(&c, "o1", "pending_approval", "rejected").unwrap());
+        assert_eq!(email_status(&c, "user-a", "o1").unwrap().as_deref(), Some("sending"));
+        assert_eq!(email_status(&c, "user-b", "o1").unwrap(), None);
+        assert!(matches!(decide_outbound_for_thread(&st, "t1", EmailDecision::Deny).await, EmailDecisionOutcome::AlreadyDecided(s) if s == "sending"));
+        c.execute("UPDATE agent_email_outbound SET updated_at = datetime('now', '-11 minutes')", []).unwrap();
+        assert_eq!(thread_email(&c, "t1").unwrap().unwrap().2, "unconfirmed");
+    }
 
     /// HMAC vector computed with `hmac.new(b"test-webhook-secret", body, sha256)`.
     #[test]

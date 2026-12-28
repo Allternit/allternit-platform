@@ -62,7 +62,7 @@ struct OverviewLayoutSwitch: View {
         } label: {
             Image(systemName: value.icon)
                 .font(.system(size: 15, weight: .regular))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -276,13 +276,13 @@ struct OverviewCards<Leading: View, Art: View>: View {
                     if let meta = item.meta {
                         Text(meta)
                             .font(.system(size: 12).monospacedDigit())
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 if let preview = item.preview, !preview.isEmpty {
                     Text(preview)
                         .font(.system(size: 13))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 pill(item)
@@ -304,14 +304,14 @@ struct OverviewCards<Leading: View, Art: View>: View {
                 if let group = item.group {
                     Text(group)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if let meta = item.meta {
                     Text(meta)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
             Text(item.title)
@@ -324,7 +324,7 @@ struct OverviewCards<Leading: View, Art: View>: View {
             if let preview = item.preview, !preview.isEmpty {
                 Text(preview)
                     .font(.system(size: 13))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(tall ? 12 : 4)
                     .multilineTextAlignment(.leading)
             }
@@ -332,7 +332,7 @@ struct OverviewCards<Leading: View, Art: View>: View {
             if let footer = item.footer {
                 Text(footer)
                     .font(.system(size: 11))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .padding(12)
@@ -359,7 +359,7 @@ struct OverviewCards<Leading: View, Art: View>: View {
         case .working: return accent
         case .waiting: return Theme.statusWarning
         case .suggested: return Theme.statusInfo
-        case .done, .idle: return Color("TextTertiary")
+        case .done, .idle: return Color.lookTertiary
         }
     }
 

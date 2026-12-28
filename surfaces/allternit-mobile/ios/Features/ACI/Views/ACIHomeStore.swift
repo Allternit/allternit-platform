@@ -6,7 +6,8 @@ import SwiftUI
 // allternit-ai src/shell/rail/rail-model.ts (`readAciViews` / `writeAciViews`),
 // device-local like the web's localStorage:
 //
-//   allternit:aci:views    JSON string {"order":[id…],"hidden":[id…],"big":[id…]}
+//   allternit:aci:views    JSON string {"order":[id…],"hidden":[id…],"big":[id…],"bottom":[id…]}
+//                          (`bottom`: which shown tabs sit at the bottom of the drawer; missing = none)
 //   allternit:aci:layout   "list" | "grid" | "deck"            (default grid)
 //   allternit:aci:widgets  JSON string ["computers","needs-you","next-task"]
 //
@@ -19,24 +20,30 @@ final class ACIHomeStore: ObservableObject {
 
     @Published private(set) var order: [String]
     @Published private(set) var hidden: [String]
+    /// Shown tabs at the bottom of the ACI drawer. `order` holds every tab, top ones first.
+    @Published private(set) var bottom: [String]
     @Published private(set) var big: [String]
     /// Per-mode Big previews (Home, Code, Bots, ACI), keyed by ShellMode raw value.
     /// A mode without an entry uses the shared `big`.
     @Published private(set) var bigOverrides: [String: [String]]
-    /// Which scope the Edit rail's Big previews editor is changing (nil = all modes). UI state only.
-    @Published var bigEditScope: ShellMode?
     @Published private(set) var layout: OverviewLayout
     @Published private(set) var widgets: [String]
     /// Pinned views in the glass dock (key allternit:aci:dock, JSON array of view ids).
     @Published private(set) var dock: [String]
 
     static let widgetIds = ["computers", "needs-you", "usage", "next-task"]
+    /// A phone draws two, so Next task starts off here (it stays in the shared default).
+    static let defaultWidgets = ShellIA.aciDefaultWidgets.filter { $0 != "next-task" }
 
     private let defaults: UserDefaults
+    /// `allternit:aci:views` as read, so a save keeps what this build does not know.
+    private var savedViews: [String: Any]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let views = Self.json(defaults.object(forKey: ShellIA.Keys.aciViews)) as? [String: Any]
+        savedViews = views ?? [:]
+        bottom = (views?["bottom"] as? [Any]).map(Self.idList) ?? []
         let savedOrder = (views?["order"] as? [Any]).map(Self.idList)
         order = savedOrder.map(Self.normalizeOrder) ?? ShellIA.aciItemIds
         var hiddenIds = (views?["hidden"] as? [Any]).map(Self.idList) ?? ShellIA.aciDefaultHidden
@@ -59,7 +66,7 @@ final class ACIHomeStore: ObservableObject {
         if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciWidgets)) as? [Any] {
             widgets = saved.compactMap { $0 as? String }.filter(Self.widgetIds.contains)
         } else {
-            widgets = ShellIA.aciDefaultWidgets
+            widgets = Self.defaultWidgets
         }
         if let saved = Self.json(defaults.object(forKey: ShellIA.Keys.aciDock)) as? [Any] {
             dock = Self.idList(saved)
@@ -70,8 +77,10 @@ final class ACIHomeStore: ObservableObject {
 
     // MARK: Reads
 
-    /// Views to show, in the user's order, hidden ones left out.
-    var visible: [String] { order.filter { !hidden.contains($0) } }
+    /// The shown tabs in their two groups.
+    var tabs: SidebarTabs { SidebarTabs(order.filter { !hidden.contains($0) }, bottom: bottom) }
+    /// Views to show, in the user's order (top tabs, then bottom ones), hidden ones left out.
+    var visible: [String] { tabs.all }
     /// Big views that show, in order (the drawer's cards on top; Grid spans both columns).
     var visibleBig: [String] { visible.filter(big.contains) }
     func isHidden(_ id: String) -> Bool { hidden.contains(id) }
@@ -80,8 +89,8 @@ final class ACIHomeStore: ObservableObject {
     func big(for mode: ShellMode) -> [String] { bigOverrides[mode.rawValue] ?? big }
     func isBig(_ id: String, in mode: ShellMode) -> Bool { big(for: mode).contains(id) }
     func hasOverride(_ mode: ShellMode) -> Bool { bigOverrides[mode.rawValue] != nil }
-    /// The list the editor shows for a scope (nil = all modes).
-    func bigList(scope mode: ShellMode?) -> [String] { mode.map(big(for:)) ?? big }
+    /// `mode`'s list, or the shared one for nil.
+    private func bigList(scope mode: ShellMode?) -> [String] { mode.map(big(for:)) ?? big }
     /// Back to the shared previews for `mode`.
     func clearOverride(_ mode: ShellMode) {
         guard bigOverrides[mode.rawValue] != nil else { return }
@@ -91,7 +100,7 @@ final class ACIHomeStore: ObservableObject {
     func showsWidget(_ id: String) -> Bool { widgets.contains(id) }
     /// Dock pins that still show (a hidden view leaves the dock too).
     /// The dock in rail order (Eoj 12-07): the ACI views order, not the order the pins were added.
-    var dockPins: [String] { order.filter { dock.contains($0) && !hidden.contains($0) } }
+    var dockPins: [String] { visible.filter(dock.contains) }
     /// The two widgets drawn as 2x2 tiles: the first two the user keeps on, in console order.
     var homeWidgets: [String] { Array(Self.widgetIds.filter(widgets.contains).prefix(2)) }
 
@@ -109,7 +118,15 @@ final class ACIHomeStore: ObservableObject {
         save()
     }
 
-    func toggleHidden(_ id: String) { hidden = Self.toggled(hidden, id); save() }
+    /// Stores both groups. A tab left out is hidden; hidden tabs keep their places in `order` (web `groupPatch`).
+    func setTabs(_ tabs: SidebarTabs) {
+        let shown = tabs.all.filter(ShellIA.aciItemIds.contains)
+        hidden = hidden.filter { !shown.contains($0) } + order.filter { !shown.contains($0) && !hidden.contains($0) }
+        bottom = tabs.bottom
+        var next = shown.makeIterator()
+        order = order.map { shown.contains($0) ? (next.next() ?? $0) : $0 }
+        save()
+    }
     /// True when another view can still be made Big (Up to 2 big cards).
     var canAddBig: Bool { big.count < ShellIA.aciMaxBig }
     /// Big on/off. Refuses a third Big (the Edit sheet disables the toggle and says why).
@@ -157,34 +174,20 @@ final class ACIHomeStore: ObservableObject {
         save()
     }
 
-    /// List drag (`onMove`).
-    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
-        order.move(fromOffsets: source, toOffset: destination)
-        save()
-    }
-
-    /// Move up / Move down (VoiceOver actions and the edit rows' menu).
-    func move(_ id: String, by delta: Int) {
-        guard let from = order.firstIndex(of: id) else { return }
-        let to = from + delta
-        guard order.indices.contains(to) else { return }
-        order.swapAt(from, to)
-        save()
-    }
-
-    /// Reorder only the visible tabs; hidden tabs retain their relative order.
-    func moveVisible(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var shown = visible
-        shown.move(fromOffsets: source, toOffset: destination)
-        order = shown + order.filter { hidden.contains($0) }
-        save()
-    }
     func resetBig(for mode: ShellMode) { writeBig(ShellIA.aciDefaultBig, mode: mode) }
+
+    /// ACI home's widgets and dock back to the shipped ones (Customize > ACI).
+    func resetHome() {
+        widgets = Self.defaultWidgets
+        dock = ShellIA.aciDockDefaultPins
+        save()
+    }
 
     /// Reset the ACI drawer without erasing other modes' widget choices.
     func resetAciLayout() {
         order = ShellIA.aciItemIds
         hidden = ShellIA.aciDefaultHidden
+        bottom = []
         dock = ShellIA.aciDockDefaultPins
         bigOverrides[ShellMode.aci.rawValue] = ShellIA.aciDefaultBig
         save()
@@ -194,10 +197,11 @@ final class ACIHomeStore: ObservableObject {
     func reset() {
         order = ShellIA.aciItemIds
         hidden = ShellIA.aciDefaultHidden
+        bottom = []
         big = ShellIA.aciDefaultBig
         bigOverrides = [:]
         layout = OverviewLayout(rawValue: ShellIA.aciDefaultLayout.rawValue) ?? .grid
-        widgets = ShellIA.aciDefaultWidgets
+        widgets = Self.defaultWidgets
         dock = ShellIA.aciDockDefaultPins
         save()
     }
@@ -207,7 +211,13 @@ final class ACIHomeStore: ObservableObject {
 
     private func save() {
         defaults.set(true, forKey: Self.modesShownKey)
-        let views: [String: Any] = ["order": order, "hidden": hidden, "big": big, "bigByMode": bigOverrides]
+        var views = savedViews
+        views["order"] = order
+        views["hidden"] = hidden
+        views["big"] = big
+        views["bigByMode"] = bigOverrides
+        views["bottom"] = bottom.isEmpty ? nil : bottom
+        savedViews = views
         if let data = try? JSONSerialization.data(withJSONObject: views), let text = String(data: data, encoding: .utf8) {
             defaults.set(text, forKey: ShellIA.Keys.aciViews)
         }

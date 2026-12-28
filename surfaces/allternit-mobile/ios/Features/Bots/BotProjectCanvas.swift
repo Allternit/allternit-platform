@@ -371,7 +371,7 @@ struct ProjectGraphEdges<Item>: View {
             ForEach(layout.edges) { edge in
                 if let source = layout.node(edge.from), let target = layout.node(edge.to) {
                     let fail = edge.style == .onFail
-                    let tint = fail ? Theme.statusWarning : Color("TextTertiary")
+                    let tint = fail ? Theme.statusWarning : Color.lookTertiary
                     let start = fail
                         ? CGPoint(x: source.origin.x + layout.card.width / 2, y: source.origin.y + layout.card.height)
                         : CGPoint(x: source.origin.x + layout.card.width, y: source.origin.y + layout.card.height / 2)
@@ -420,7 +420,7 @@ struct ProjectGraphLegend: View {
                         path.move(to: CGPoint(x: 0, y: 3))
                         path.addLine(to: CGPoint(x: 22, y: 3))
                     }
-                    .stroke(item.warning ? Theme.statusWarning : Color("TextTertiary"), style: StrokeStyle(lineWidth: 1.5, dash: item.dash))
+                    .stroke(item.warning ? Theme.statusWarning : Color.lookTertiary, style: StrokeStyle(lineWidth: 1.5, dash: item.dash))
                     .frame(width: 22, height: 6)
                     Text(item.label)
                 }
@@ -433,7 +433,7 @@ struct ProjectGraphLegend: View {
             }
         }
         .font(.system(size: 11.5))
-        .foregroundColor(Color("TextTertiary"))
+        .foregroundColor(Color.lookTertiary)
     }
 }
 
@@ -468,7 +468,7 @@ enum ProjectFactoryTone {
         case .run: return Theme.statusInfo
         case .warn: return Theme.statusWarning
         case .err: return Theme.statusError
-        case .idle: return Color("TextTertiary")
+        case .idle: return Color.lookTertiary
         }
     }
 }
@@ -484,7 +484,7 @@ struct ProjectFactoryPill: View {
             Circle().fill(tone.color).frame(width: 6, height: 6)
             Text(label)
                 .font(.system(size: 11))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 6)
@@ -501,10 +501,10 @@ struct ProjectProofCount: View {
         Group {
             if let proof, proof.total > 0 {
                 Text("proof \(proof.proven)/\(proof.total)")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityLabel("\(proof.proven) of \(proof.total) proven")
             } else {
-                Text("proof —").foregroundColor(Color("TextTertiary"))
+                Text("proof —").foregroundColor(Color.lookTertiary)
             }
         }
         .font(.system(size: 11.5).monospacedDigit())
@@ -598,7 +598,7 @@ struct ProjectViewSwitch<Option: Hashable>: View {
                 Button { selection = option } label: {
                     Text(label(option))
                         .font(.system(size: 12))
-                        .foregroundColor(selection == option ? Color("TextPrimary") : Color("TextTertiary"))
+                        .foregroundColor(selection == option ? Color("TextPrimary") : Color.lookTertiary)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 36)
                         .background(RoundedRectangle(cornerRadius: 5).fill(selection == option ? Color("BgPanel") : Color.clear))
@@ -650,7 +650,7 @@ struct ProjectFactoryFailureView: View {
                 .foregroundColor(Color("TextPrimary"))
             Text(failure.action)
                 .font(.system(size: 12.5))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Button("Try again", action: retry)
                 .font(.system(size: 12.5))
                 .foregroundColor(Color("TextPrimary"))
@@ -675,7 +675,7 @@ struct ProjectFactoryEmptyView: View {
             if let detail {
                 Text(detail)
                     .font(.system(size: 12.5))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .padding(14)

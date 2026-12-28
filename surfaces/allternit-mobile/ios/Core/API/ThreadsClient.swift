@@ -55,6 +55,39 @@ struct ThreadPrRef: Decodable, Hashable, Sendable {
     /// "passing" | "failing" | "running" | "none"
     let checks: String?
     let headSha: String?
+
+    /// "open · checks passing"
+    var statusText: String {
+        [state, checks.flatMap { $0 == "none" || $0.isEmpty ? nil : "checks \($0)" }].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// Who gave an order, on threads and Factory jobs. Set by the server; older
+/// servers send none, and `kind: "unknown"` means it was not recorded.
+struct OrderedBy: Decodable, Hashable, Sendable {
+    /// "person" | "bot" | "unknown"
+    let kind: String?
+    let name: String?
+    /// "chat" | "routine" | "mention" | "coordinator" | "phone" | "outside_app" | "terminal"
+    let via: String?
+
+    private static let viaWords = [
+        "chat": "chat", "routine": "a routine", "mention": "a mention", "coordinator": "the project lead",
+        "phone": "phone", "outside_app": "an outside app", "terminal": "the terminal",
+    ]
+
+    /// "Ann · chat", or "Not recorded" (web `orderText`). Never a raw id, and never a guess.
+    var text: String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let named = trimmed.isEmpty ? nil : trimmed
+        let who: String
+        switch kind {
+        case "person": who = named ?? "A person"
+        case "bot": who = named ?? "A bot"
+        default: return "Not recorded"
+        }
+        return [who, via.flatMap { Self.viaWords[$0] }].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// `GET threads/:id/environment`. Rows the server cannot establish are omitted; hide them.
@@ -132,6 +165,7 @@ struct BotThread: Decodable, Identifiable, Hashable {
     var prs: [ThreadPrRef]? = nil
     var artifactCount: Int? = nil
     var createdAt: String? = nil
+    var orderedBy: OrderedBy? = nil
 
     /// Waiting on the owner's approval of this thread's current result.
     var awaitsApproval: Bool { needsApproval == true }

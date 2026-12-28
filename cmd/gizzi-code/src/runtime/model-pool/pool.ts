@@ -200,7 +200,13 @@ export interface DecisionManifestView {
   manifest_id: string
   primitive_id: string
   gate: { passed: boolean }
+  extensions?: Record<string, any>
 }
+
+/** Q26.rules in tools/system-one-local/src/decision/q26.ts: certificates from older rules no longer count. */
+const Q26_RULES = 2
+const manifestPassed = (m: DecisionManifestView) =>
+  m.gate?.passed === true && (m.extensions?.["x-gate"] !== "Q26" || m.extensions?.["x-q26"]?.rules === Q26_RULES)
 
 /**
  * The canonical S1 decision runtime (tools/system-one-local, `POST /v1/decision`)
@@ -215,7 +221,7 @@ export function decisionRuntimeEntry(opts: {
   endpoint?: string
 } = {}): ModelPoolEntryV1 {
   const manifests = opts.manifests ?? []
-  const passed = manifests.filter((m) => m.gate?.passed === true)
+  const passed = manifests.filter(manifestPassed)
   const calibrated = passed.length > 0
   return {
     schema_id: POOL_ENTRY_SCHEMA_ID,
@@ -239,7 +245,7 @@ export function decisionRuntimeEntry(opts: {
         primitive_id: m.primitive_id,
         manifest_id: m.manifest_id,
         level: "L1",
-        gate_passed: m.gate?.passed === true,
+        gate_passed: manifestPassed(m),
       })),
     },
   }

@@ -10,7 +10,7 @@
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>UUID</key>
-				<string>2B791C88-D4FE-4C88-A5EC-C4081769A28B</string>
+				<string>24173AFA-4E5D-52C9-9C53-49E9FAD32CF5</string>
 				<key>WFContentItemLimitEnabled</key>
 				<false/>
 				<key>WFContentItemSortOrder</key>
@@ -36,7 +36,7 @@
 					<string>MQ85968PQP</string>
 				</dict>
 				<key>UUID</key>
-				<string>540E915A-B2A1-47CC-9CBC-1F5A6743DBFB</string>
+				<string>62C1E7BF-9416-55C5-93FF-ED92EE695A16</string>
 				<key>text</key>
 				<dict>
 					<key>Value</key>
@@ -48,7 +48,7 @@
 								<key>OutputName</key>
 								<string>Messages</string>
 								<key>OutputUUID</key>
-								<string>2B791C88-D4FE-4C88-A5EC-C4081769A28B</string>
+								<string>24173AFA-4E5D-52C9-9C53-49E9FAD32CF5</string>
 								<key>Type</key>
 								<string>ActionOutput</string>
 							</dict>

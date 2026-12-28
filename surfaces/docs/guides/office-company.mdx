@@ -1,0 +1,206 @@
+---
+title: "Your company in Office"
+description: "Set up a company of people and bots in Office, give its teams work, and keep what it knows in one place."
+---
+
+Office is your company: who is in it, what it is working on and what it knows.
+On a computer and in the browser it opens on **Today**, with a strip of icons for the other pages.
+Point at an icon to see its name and a small view of the page. On a phone's
+browser, press and hold it. The iPhone and Android apps open on one list of the
+same pages.
+
+Your company is kept in your account, so signed out Office asks you to sign in.
+
+Every page has a **Pages / 3D** switch at the top right. **3D** shows the same
+company as an office you can walk through. See [Office in 3D](/guides/office-view).
+
+## The first time you open it
+
+Before you set up a company, Office says **Your office is empty**. Choose
+**Set up your company** there or on most empty pages. If you leave part way, the
+button says **Finish setting up** and takes you back to where you stopped.
+You set up once. After that, change anything in **Set up**.
+
+## Set up your company
+
+Open **Set up** and go through its eight steps. Pick the kind of business
+closest to yours. It fills in teams, the kinds of things you deal with and the
+documents worth adding. You can change all of it.
+
+- **Ontology:** a type you leave out keeps its relationships, so you can add it back.
+- **How it reads:** **Quick** keeps the main facts of a file, **Normal** what most teams
+  need, and **Careful** small details too.
+- **Where it runs:** your choice is saved with your setup. The work starts on the
+  computer you pick in **Computers**.
+- **What bots decide:** one answer for every bot in a seat with no choice of its own,
+  also for a bot that gets a seat later. It can make a bot on your computer stricter,
+  never looser.
+
+You can also go through it in 3D. See [Set up in 3D](/guides/office-view#set-up-in-3d).
+
+**Create your company** makes real bots in your account, one team at a time.
+You can leave while it works. If a part cannot be made, the page says which one
+and why, and trying again makes only what is missing.
+
+Later the same button says **Update your company**. It keeps the bots you have
+and adds only new ones. It lists your account's bots first, and if it cannot,
+it makes nothing.
+
+## The pages
+
+| Page | What it is for |
+| --- | --- |
+| **Today** | Every question your bots have for you. Answer it there. |
+| **Rooms** | Group chats with two to six bots. The ones whose bots are talking now are at the top, under **In session**. |
+| **Computers** | Each bot's screen. Open one to watch it, take over or write to the bot. |
+| **People and teams** | Who holds which title, which teams they oversee, and what every team is doing now. A person or a bot can hold any title. |
+| **Renewals** | What you pay for, on a calendar. You add each one yourself. |
+| **Company brain** | The things your company knows about and how they connect. |
+| **Documents** | Files the company brain learns from. |
+| **Your business** | The kinds of business Set up can start from. |
+
+## People and teams
+
+This page has a few views of the same company. On a phone, pick one from the list or the view menu.
+
+**Right now** shows every team, its bots and what each bot is doing. Bots without a team are at the end.
+Choose a team to open it. Choose a bot to see what it is doing and to open its computer.
+
+Choose a bot, here or in its seat, then **Access and rules** to set which apps it can use and
+who approves what. This row shows only when the `team.map` flag is on, and it is off for now.
+See [Bot access and approval rules](/guides/team-map).
+
+## While you were away, and Autopilot
+
+After 30 minutes or more away, a card lists what Autopilot answered, what is
+waiting, what finished and new suggestions. It shows once.
+
+Under it is the **Autopilot** switch, with its rules beside or below it. See
+[Bot autonomy](/guides/bot-autonomy). If no main bot is set, pick one first.
+
+Both are at the top of **Today** on a computer and in the browser, and at the
+top of the list in the phone apps. The phone apps also show documents
+**Awaiting your signature** there.
+
+## Give a team a job
+
+Open a team from **People and teams** and choose **Give it a job**. Pick who
+does it and write what needs doing. The job goes on the team's board under
+**To do**, **Working**, **Needs you** or **Done**.
+
+If a job cannot start, your words stay in the box so you can try again. If it
+fails later, a notice says why while Office is open. The bot's chat keeps the
+error too.
+
+Rules you add to a team go into the instructions of every bot in it.
+
+## Company brain and documents
+
+Add a PDF, Word, text, spreadsheet or code file in **Documents**, then choose
+**Find the facts**. You see each fact before it is saved and keep the ones you
+want. Pictures, sound and video are not read.
+
+In [3D](/guides/office-view#walk-through-the-archive) the same things and documents are in the
+archive, by name only.
+
+Ask a question in **Company brain** to get an answer drawn only from what is
+saved, with the things and documents it used. Finding facts and answering use
+your Allternit model use.
+
+<Warning>
+Before a file is saved, Office takes out passwords and keys, and the details you
+chose to leave out: bank and card numbers, ID numbers, salaries and health
+details. It finds them by their usual pattern and can miss one. Check a file with private
+details before you add it, and keep passwords in the Vault.
+</Warning>
+
+## What bots decide
+
+Open a bot's seat in **People and teams** and pick what it may do.
+
+| Rule | What happens |
+| --- | --- |
+| **Ask first** | It asks you before it acts. |
+| **Up to a limit** | It can spend up to your amount in the apps that allow it. Everything else asks you first. |
+| **On its own** | The seat sets no limit. The bot follows its own settings. |
+
+Until you pick a rule, the seat says **No rule yet** and changes nothing: the bot
+follows its own settings.
+
+A limit has an amount for each time and, if you want one, an amount for each
+day. A day runs from midnight to midnight UTC. With no amount for each time, the
+limit is $0 and everything asks. When a bot has to ask, the question comes to you.
+
+<Note>
+No connected app works with an amount yet, so today **Up to a limit** asks you
+every time, the same as **Ask first**.
+</Note>
+
+The computer your bots run on enforces the rule. The seat says **Your computer
+enforces this** only after the computer confirms it. If no computer is connected, your
+choice is saved and you can turn it on later. An older computer has to be
+updated first.
+
+- The stricter of the seat's rule and [the bot's own settings](/guides/bot-autonomy) counts.
+- A bot in two seats follows the stricter one.
+- Making a rule stricter can happen by itself when your company syncs. Only you,
+  signed in, can loosen or remove one.
+- A bot that leaves its seat keeps its rule until you remove it.
+- A bot that works in its own app or a terminal can't be made to ask there. While
+  it has a rule, it does not run.
+
+Asking first covers messages, calls, email, connected apps, and commands and file
+edits in the bot's chats. It does not cover payments made in a browser or
+workflow steps.
+
+## Where it is saved
+
+Your company is saved in your Allternit account and opens on any device you
+sign in on, with no computer connected. A copy stays on the device, so changes
+made offline are kept and saved when you are back.
+
+If the company changed on another device, Office opens the newest version and
+tells you. A change you made at the same moment may need to be made again.
+
+One company holds a limited amount of text. When it is full, Office asks you to
+remove a document. Long documents are shortened, and the full file stays with you.
+
+## Where you can use it
+
+The company pages are in the web app, its phone layout, the phone web app,
+Allternit Desktop, and the iPhone and Android apps. On the phone apps, open
+Office, then **Your company** in the menu at the top right. You need to be
+signed in.
+
+The phone apps show the same company in a simpler form:
+
+- **Company brain** is a list you can search, without the drawing.
+- **Computers** is a list, without live pictures on the page.
+- **Set up** shows the progress of each part as a list.
+
+The bots in a group chat go on answering when you leave its page, as long as the app stays open. Open the room again to
+see the answers. **Stop** in the room ends it.
+
+In a terminal, `gizzi company` reads and changes the company. See [Work commands](/cli/work).
+
+Signing out of a phone app saves your last changes, then removes the company's
+copy from that phone. If some changes can't be saved, for example because you are
+offline, the app asks first. **Log out anyway** deletes them.
+
+## For developers
+
+The pages are in `src/views/office/company/` in allternit-ai, mounted by
+`OfficeView.tsx`.
+
+- `live.tsx` connects the pages to bots, threads, rooms, the inbox and computers.
+- `store.ts` keeps the company in one [account project](/api/account-projects) row. The
+  record is gzipped into `metadata.officeData`, up to 62,000 characters.
+  `metadata.officeCompany` names the workspace and `metadata.officeRev` changes
+  on every save. A save that finds another revision stops and loads that one.
+- Project lists leave the row out by its `officeCompany` key, and no computer adopts
+  it. A computer's copy could otherwise delete the company when it is removed there.
+- A bot made here carries `config.officeTeam` and `config.officeRole`. Set up
+  uses them to find a bot it already made.
+- A seat keeps its rule in `yes` (`person`, `limit` or `same`), with `limit` and `limitDay` in
+  dollars. `holder.botId` names the real bot. The rule is enforced from the computer's own copy, read and
+  changed at `/api/v1/office/seat-caps`, never from this record.

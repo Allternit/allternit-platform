@@ -19,6 +19,7 @@ struct ChatView: View {
     @State private var isShareLinkPresented = false
     /// The chat ⋯ menu (phone calm pass step 22; web PhoneChatMenu).
     @State private var isChatMenuOpen = false
+    @Environment(\.activeLook) private var activeLook
     @State private var isBrainCapturePresented = false
     @State private var isSaveTestCasePresented = false
     @State private var isRunOnPhonePresented = false
@@ -79,7 +80,8 @@ struct ChatView: View {
             )
 
         }
-        .background(Color("BgPrimary"))
+        .background(activeLook == nil ? Color("BgPrimary") : Color.clear)
+        .lookOnGlass()
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(sessionId: viewModel.currentSessionId, title: title.isEmpty ? "Allternit" : title, messages: viewModel.messages)
         }
@@ -373,6 +375,7 @@ struct ChatContentView: View {
     /// composer; non-nil routes the next send through
     /// `ChatViewModel.resendEditedMessage` (truncate + re-send).
     @State private var editingMessageId: String? = nil
+    @State private var verifiedResult: AgentChatEvent.VerifiedResult?
     @State private var isCodePlusSheetPresented = false
     @State private var activeArtifact: ArtifactRecord? = nil
     @State private var isModelPickerPresented = false
@@ -454,6 +457,7 @@ struct ChatContentView: View {
                 sessionLayout
             }
         }
+        .guidance(viewModel, onNewChat: onNewChat)
         .animation(.easeOut(duration: 0.2), value: voiceHost.presentation)
         .sheet(isPresented: $isShareLinkPresented) {
             ThreadShareSheet(
@@ -478,6 +482,15 @@ struct ChatContentView: View {
                 voiceHost.start(chat: viewModel, runtimeModelId: modelStore.selectedModelId,
                                 effort: modelStore.effortForSend, bot: chatBot, presentation: .full)
             }
+        }
+        .onReceive(viewModel.verifiedResults) { result in
+            guard isCodeThread, UIApplication.shared.applicationState == .active,
+                  verifiedResult == nil, startedStudio == nil else { return }
+            verifiedResult = result
+        }
+        .onChange(of: viewModel.currentSessionId) { _ in verifiedResult = nil }
+        .fullScreenCover(item: $verifiedResult) { result in
+            V2ArtifactView(artifactId: result.library.id, verification: result.library)
         }
         .fullScreenCover(item: $startedStudio) { session in
             ArtifactStudioView(studio: session)
@@ -730,7 +743,7 @@ struct ChatContentView: View {
     @ViewBuilder
     private func threadRow(_ message: MessageRecord, hostedRun: PhoneTaskCardModel?) -> some View {
         if let change = message.codeTransition, viewModel.codeSelections.isEmpty {
-            Text(change).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            Text(change).font(.caption).foregroundStyle(Color.lookSystemSecondary).frame(maxWidth: .infinity)
         }
         if isTerminal {
             terminalRow(message)
@@ -742,7 +755,7 @@ struct ChatContentView: View {
                 event.position > 0 && event.position <= viewModel.messages.count &&
                 viewModel.messages[event.position - 1].id == message.id)
         }, id: \.self) { event in
-            Text(event.label).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            Text(event.label).font(.caption).foregroundStyle(Color.lookSystemSecondary).frame(maxWidth: .infinity)
         }
     }
 
@@ -752,10 +765,8 @@ struct ChatContentView: View {
     private var sessionLayout: some View {
         if !isTerminal, let binding = startStore.binding(for: viewModel.currentSessionId),
            binding.kind == .terminal, binding.terminalId != nil {
-            VStack(spacing: 0) {
-                GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
-                BoundTerminalThread(binding: binding)
-            }
+            // A CLI's own terminal: it uses its own instructions, so no Guidance here.
+            BoundTerminalThread(binding: binding)
         } else if let binding = startStore.binding(for: viewModel.currentSessionId),
                   binding.kind == .engine, binding.sessionId != nil {
             // Approvals come from the bound computer, not the app's current one.
@@ -933,8 +944,6 @@ struct ChatContentView: View {
                     ConnectSheetView(sheet: sheet, store: ConnectionsStore.shared)
                 }
 
-            GuidanceControl(viewModel: viewModel, store: viewModel.guidance, onNewChat: onNewChat)
-
             if isTerminal {
                 codeComposer(terminal: true)
             } else if isCodeThread {
@@ -1016,7 +1025,7 @@ struct ChatContentView: View {
             VStack(spacing: 8) {
                 Text("This chat has ended")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Button("Start a new chat") { if let onNewChat { onNewChat() } else { viewModel.startNewSession() } }
                     .buttonStyle(.borderedProminent)
             }
@@ -1241,7 +1250,7 @@ struct ChatContentView: View {
             }
             .accessibilityLabel("Cancel edit")
         }
-        .foregroundColor(Color("TextSecondary"))
+        .foregroundColor(Color.lookSecondary)
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .background(Color("BgPrimary"))
@@ -1285,6 +1294,8 @@ struct ChatLaunchGreeting: View {
     @Environment(\.chatBot) private var bot
     /// The bot stands on its stage above this chat: no second face here.
     @Environment(\.chatBotOnStage) private var botOnStage
+    /// The person's own greeting, while their Look is drawn.
+    @Environment(\.activeLook) private var activeLook
     @State private var revealed = false
     /// First launch only: the A:// mark stands where the title will be, then
     /// blurs into it (the logo-to-greeting hand-off).
@@ -1344,7 +1355,7 @@ struct ChatLaunchGreeting: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Ask anything, or hand it a file.")
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             // No pull-up: the stage ends with its "Hand <bot> a file" chip
             // (or the "Before I start" card), and a -44 pt pull-up drew this
@@ -1353,6 +1364,11 @@ struct ChatLaunchGreeting: View {
         } else {
             greeting
         }
+    }
+
+    private var titleText: String {
+        if bot == nil, let own = activeLook?.look.greeting.trimmingCharacters(in: .whitespaces), !own.isEmpty { return own }
+        return Self.sessionTitle()
     }
 
     private var greeting: some View {
@@ -1368,12 +1384,14 @@ struct ChatLaunchGreeting: View {
             }
             .accessibilityHidden(true)
             ZStack {
-                Text(Self.sessionTitle())
+                Text(titleText)
                     .font(.system(size: 33, design: .serif))
                     .tracking(-0.4)
                     .lineSpacing(2)
                     .foregroundColor(Color("TextPrimary"))
                     .multilineTextAlignment(.center)
+                    // The person's own greeting runs long at large sizes: wrap, never cut.
+                    .fixedSize(horizontal: false, vertical: true)
                     .opacity(revealed ? 1 : 0)
                     .offset(y: revealed ? 0 : 8)
                     .blur(radius: revealed ? 0 : 6)
@@ -1487,7 +1505,7 @@ struct TransientErrorBanner: View {
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
             }
             .accessibilityLabel("Dismiss")
@@ -1793,7 +1811,7 @@ private struct TerminalEmptyState: View {
     @AppStorage("allternit:code:show-usage") private var showUsage = false
     @State private var greeting = CodeModeView.greetings.randomElement() ?? "What's up next?"
 
-    private var dim: Color { terminal ? TerminalInk.dim : Color("TextSecondary") }
+    private var dim: Color { terminal ? TerminalInk.dim : Color.lookSecondary }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

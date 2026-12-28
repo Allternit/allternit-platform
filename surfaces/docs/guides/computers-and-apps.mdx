@@ -26,6 +26,30 @@ Provisioning and available actions depend on the selected computer backend and y
 
 The **Agents** tab in the Computers view lists every agent working on your computers. You can stop one agent or all of them, replay a finished one, and open the computer it runs on. A circuit breaker pauses an agent that keeps failing, and Allternit Desktop has a global Stop all key. See [Agents wall](/guides/agents-wall).
 
+## Set up a bot's computer
+
+Open a bot's computer and choose **Setup** at the top. If the computer is off, **Setup** is beside **Start**.
+
+- **Details**: the computer's name, system, size and status, and whether one bot uses it or your bots share it.
+- **Agents signed in**: the coding agents signed in on this computer, with **Sign in** for the ones that are not. This shows only for the computer Allternit is running on now.
+- **Sleep when idle**: how long the computer waits with nothing to do before it sleeps, from 15 minutes to 24 hours, or **Never**. Files and sign-ins stay.
+- **Last copy**: when the last copy was made. Choose **Make a copy** before a big change.
+- **Go back**: pick a copy, then press and hold **Hold to go back**. Changes made after that copy are lost. On a shared computer, that applies to every bot that uses it.
+
+For your own Mac or PC, Setup shows the details, and the sign-ins when Allternit is running on it. Sleep and copies are for cloud computers.
+
+## Point at a bot's screen and ask
+
+While you watch a bot's computer, choose **Point** beside the message box. The picture freezes so you can mark it. The bot keeps working.
+
+1. Drag a box over the part you mean, with a mouse or a finger. Choose **Whole screen** to use everything.
+2. The marked part appears above the message box. Choose the X to remove it.
+3. Type your question and choose **Send**. The bot gets your question, the picture, and where on the screen it was.
+
+**Keyboard:** the arrow keys move a box, and Shift with the arrow keys changes its size. Enter takes the box, or the whole screen if there is no box. Escape cancels. These keys are not sent to the computer.
+
+If the message can't be sent, your question and the picture stay so you can try again.
+
 ## Ask the bot to point something out
 
 In a computer session with screen access, open the live viewer. Type or dictate “Show me where Export is. Let me do the clicking.” Ask about one visible control at a time.
@@ -122,16 +146,49 @@ For developers: `GET /api/v1/runtime-devices` marks the default with `"preferred
 
 ### Models and providers on a computer
 
-**Settings → Account → Models & providers** stays the same size however many providers you connect:
+**Settings → Account → Models & providers** shows what each model costs you and who pays for it. Pick a provider in the row of tabs, and its models show in a table below.
 
-- **Search** at the top. Type a name to see your matching providers, grouped, and the providers you can still add.
-- **Three tiles**: **Coding tools**, **API providers** and **On this computer**. Each shows how many you have and how many are ready. Click a tile to open its full list in a side panel (a bottom sheet on a phone), with its own search.
-- **Needs you**: at most 3 rows for providers that wait for a sign-in or a key, each with its button. A coding tool that is installed but not signed in shows here.
-- **Add a provider**: opens a panel that searches the runtime's catalog of about 300 providers and shows the first 8 matches, each with **Connect**.
+You get a tab for Allternit Cloud, for each provider you have connected or installed, for each local engine that has a model, and for the provider of the model you are using. The other providers in the catalog (about 300) stay behind **Add a provider**.
 
-**Models & Engines** (from **Apps & Extensions**) shows the same panel. On the iPhone app, **Models & Engines** has the same groups as rows that open their lists, a **Needs you** section and **Other providers** (search only).
+| Tab | What you see |
+|---|---|
+| **Allternit Cloud** | Your credits, your default model, and each model's context, input price and output price in US dollars per 1 million tokens |
+| **Subscription** (Claude Code, Codex, Kimi and others) | **Included**, because your plan covers it, and whether you are signed in. When the provider reports your limits, the line above the table says how much is left and when it resets |
+| **API key** | The provider's list prices when they are known. The provider bills your key, not Allternit |
+| **On your computer** (Ollama and others) | **Free** |
 
-For developers: the rows come from `GET /api/v1/providers/auth/status` on the selected computer. A row is in use when it is `authenticated`, is an installed CLI (`provider_type: "subprocess"`, status not `not_installed`), or is mid-connect; the rest are catalog rows. The groups follow `details.provider_type` (`subprocess`, `local`, anything else = API). In allternit-ai the rules live in `src/lib/provider-list.ts` and the panel in `src/components/settings/BrainsPanel.tsx`; on iOS in `Features/Settings/ModelManagementView.swift`.
+A dash means the provider doesn't report that figure.
+
+The last column says whether you can use the model now:
+
+| Status | Meaning |
+|---|---|
+| **Ready** | You can use it |
+| **In use** | It is your current model |
+| **Needs credits** | Add Allternit credits first |
+| **Not signed in** | Sign in to that provider or to Allternit |
+| **Not checked** | Allternit could not confirm the sign-in or your credits |
+| **Not installed** | The coding tool is not on that computer |
+| **Needs key** | Add an API key |
+| **Stopped** | The local engine is not running |
+
+- **Search** at the top filters your tabs and finds providers you can add.
+- The button under the table connects, reconnects or installs the provider, or opens **Add credits** for Allternit Cloud.
+- **Needs you** lists at most 3 providers that wait for a sign-in or a key.
+- **Add a provider** searches the runtime's catalog and shows the first 8 matches, each with **Connect**.
+
+Allternit Cloud prices show even when you are signed out or have no computer connected. The other tabs need a connected computer. If they show only dashes, update Allternit on that computer.
+
+**Models & Engines** (from **Apps & Extensions**) shows the same panel. The iPhone and Android apps have the same tabs: open **Models & providers** from the filter menu on the Models screen (iPhone) or its sliders button (Android). On the phones you can add credits and sign in to Allternit there. Connect other providers on the computer. On a narrow screen each model is a block instead of a table row.
+
+For developers:
+
+- **Cloud prices:** `GET /v1/models` on `api.allternit.com`, no sign-in needed. Read `pricing.input_per_1m_usd`, `pricing.output_per_1m_usd` and `context_length`.
+- **Other providers:** `GET /api/v1/providers` on the selected computer. Each model can carry `context_window`, `input_per_1m_usd` and `output_per_1m_usd`. A field that isn't known is left out, and Allternit Cloud rows never carry them.
+- **Stand-in context sizes:** the Gizzi engine budgets with a default when a model reports no context. `GET /provider` marks those models `context_assumed: true`, and `GET /api/v1/providers` leaves the figure out.
+- **Local engines:** `GET /api/v1/providers` leaves out their models. Read `GET /api/v1/provider/ollama/models` and `GET /api/v1/local-brain/models`.
+- **Tabs:** a provider is in use when its row in `GET /api/v1/providers/auth/status` is `authenticated`, is an installed CLI (`provider_type: "subprocess"`, status not `not_installed`), or is mid-connect. A local engine also has to list a model, because that route reports Ollama as ready without checking it.
+- **Code:** in allternit-ai, `src/lib/model-cost.ts` (prices, tabs, statuses), `src/lib/provider-list.ts` and `src/components/settings/BrainsPanel.tsx`; on iOS, `Features/Settings/ModelManagementView.swift`; on Android, `ProvidersSheet` in `feature/models`.
 
 ## Coding tools on any computer
 
@@ -149,7 +206,47 @@ Your cloud computer is also backed up off-site every night, encrypted, and kept 
 
 ### Restoring a daily backup from the Computers console
 
-The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first, and `gizzi computers restore <computer> <backup>` asks too unless you pass `--yes`. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
+The console's **Backups** tab (and `gizzi computers backups <computer>` in the terminal) lists the daily backups of a cloud computer. **Restore** puts the computer back to that backup, in place: everything changed since that backup is erased and can't be brought back. The app asks first. Only you can restore, signed in to an Allternit app: agents, tokens and API keys are refused, and `gizzi computers restore <computer> <backup>` only says what would be erased and opens the web page. If Restore is missing, your account can't restore that computer right now. Any error shows the server's own message.
+
+## Start over with a clean cloud computer
+
+Erasing deletes every file and sign-in on an Allternit Cloud computer, then starts a new one with the same size in the same city.
+
+**This can't be undone. Download what you need first.** Backups of the old computer can't be used after an erase.
+
+### Before you erase
+
+1. Open **Computers**, pick the cloud computer, then open **Settings**.
+2. Go to **Start over** at the bottom and select **Open Files**.
+3. Select a file, then **Download**. Files download one at a time, so zip a folder first.
+
+If **Open Files** isn't there, open the computer and save your files somewhere else.
+
+### Erase it
+
+1. In **Start over**, check the time of the last backup.
+2. Type the computer's name exactly as shown. Capitals count.
+3. Hold **Hold to erase** until it fills. With a keyboard, move to the button and hold Space or Enter.
+
+Erasing can take a minute, and it keeps going if you leave the page. The new computer then takes a few minutes to start.
+
+### When you can't erase
+
+| What you see | What to do |
+|---|---|
+| It has no backup from the last 48 hours | Wait for the next backup, then select **Check again**. |
+| The computer is busy or already being erased | Wait a few minutes, then select **Check again**. |
+| Only you can erase a computer | Sign in to Allternit yourself. Agents, tokens and API keys can't erase a computer. |
+| There is no **Start over** card | This computer can't be erased from the app. Only your own Allternit Cloud computers can, and not every plan's computer supports it. |
+
+### If an erase doesn't finish
+
+- **Finish the erase**: the old computer is gone, but the new one didn't start. Type the name and hold **Hold to finish**. This removes the new computer if it is only half made, then starts a clean one.
+- **We couldn't confirm it finished**: your files may already be gone. Select **Check again** in about 20 minutes.
+- **We lost the connection**: the erase may have started. Select **Check again** to see where it is. The app never sends an erase again by itself.
+- **This computer's entry has changed**: go back to the list and open the computer again.
+
+**Rescue** never erases a computer. It only restarts, repairs or restores one.
 
 ## Connected tools
 
@@ -246,3 +343,31 @@ check that `git --version` works inside that computer. Install a missing Git
 package with `apt-get install -y --no-install-recommends git`, then retry the
 memory activity request. This repair does not require deleting memory data or
 restarting Desktop.
+
+## When the screen takes too long to open
+
+In Computers, select the paired machine and open its screen in Allternit. While Watching, clicks and typing are disabled. Choose **Take control** before trying to interact. If control moves to another device, reopen the screen and check who holds control.
+
+On clients with connection diagnostics, note the last step shown. If the relay is waiting, check that the paired computer is awake and online. If Screen Sharing is waiting, check that screen sharing is enabled on the selected computer. Enter credentials only in the sign-in prompt. Use **Reconnect** or **Retry** after resolving the problem. If the picture freezes, stop tapping and check the result of the last action before repeating it.
+
+For support, share the step, client version and approximate time. Keep sign-in details, private addresses and screen contents private.
+
+On iPhone, a computer can appear in the list even when its screen is unavailable. If you see **Reconnecting**, check that Allternit Desktop is online on the Mac and Screen Sharing is enabled. Use **Retry** when prompted. Fullscreen changes how you view the session. You can connect in Watching without taking control.
+
+### Using a computer from iPhone
+
+When one paired computer is online and matches your selection, tap **View** next to its name in **Computers**. Sign in to the Mac if asked. Use **Other screens** for another desktop on that computer. Switching from Watching to control and back reuses the current sign-in while the viewer stays open. Closing or backgrounding the viewer clears that sign-in.
+
+If the screen stays black for eight seconds, the viewer offers **Retry** and keeps listening for a picture. Wake the display first. On a Mac, check **System Settings → General → Sharing → Screen Sharing**. Restarting Screen Sharing disconnects other viewers, so coordinate first. After turning it back on, choose **Retry**. There is no need to pair the Mac again.
+
+Tap the paired Mac in **Computers** to watch that Mac without changing where Code runs. If the Mac offers more than one possible desktop, choose the screen from its list. **Online** means the computer is reachable. Wait for the desktop picture to appear before treating the screen as connected.
+
+In **Watching**, you can inspect the desktop without sending clicks. Choose **Take control** and wait for a live picture. Tap to click, long press or tap with two fingers for a right click, and use the keyboard button to type. Open the swipe menu to choose **Drag** for moving objects or **Scroll** for moving through a page. Choose **Release** to return to watching.
+
+If the connection drops during control, stop tapping. The iPhone pauses input while it checks who has control. If it returns to **Watching**, check what happened on the Mac before you choose **Take control** again. This helps avoid repeating an action that already went through.
+
+Rotate the phone for a wider view. Pinch or use the magnifier to zoom. **Pan** moves the enlarged view. Taps still click while you have control. Choose **Fit** to restore the entire screen without cropping. Empty margins are normal when the displays have different proportions. The folder opens a separate read-only file browser.
+
+In portrait, the iPhone viewer places Back and Files at the ends of the bottom toolbar. The computer name appears beside the viewing mode, leaving the top of the screen clear. In fullscreen landscape, look along the right edge. Choose **Control** there to start driving. Open the magnifier and choose **Fill screen** to enlarge the image until it covers the view. The edges can extend offscreen. Pan to reach them or tap **Fit** to see the whole desktop again. Pinch around the detail you want to enlarge.
+
+Returning from the background opens a fresh view in **Watching**. Take control again when you see a live picture. Closing the viewer requests a release on supporting computers. On older computers, use **Release** before leaving to avoid waiting for control to expire.

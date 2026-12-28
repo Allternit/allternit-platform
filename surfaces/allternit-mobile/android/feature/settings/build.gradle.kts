@@ -48,6 +48,8 @@ dependencies {
     // "Who can use this" on a connected connector (Team map, flag `team.map`).
     implementation(project(":feature:bots"))
     implementation(project(":core:auth"))
+    // Device Access > Messages: the switch for a task's texts from this phone (OwnTexts).
+    implementation(project(":feature:delivery"))
     implementation(libs.activity.compose)
     // Wave H1: Billing (Google Play Billing, the store pieces, the account plan state).
     implementation(project(":feature:billing"))

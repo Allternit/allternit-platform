@@ -21,13 +21,17 @@ import com.allternit.core.design.DockingBlockTitle
 import com.allternit.core.design.FilterPills
 import com.allternit.core.design.GlassPill
 import com.allternit.core.design.PolishGlass
+import com.allternit.core.design.ProviderLogoMark
 import com.allternit.core.design.SectionLabel
 import com.allternit.core.design.SlidingSegmented
 import com.allternit.core.design.TabPage
 import com.allternit.core.design.rememberDockOffset
+import com.allternit.core.design.runtimeLogo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,9 +39,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,10 +67,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +92,8 @@ import com.allternit.feature.artifacts.LibrarySearchField
 import com.allternit.feature.artifacts.LibrarySheet
 import com.allternit.feature.artifacts.LibrarySheetAction
 import com.allternit.feature.artifacts.PillRow
+import com.allternit.feature.billing.CloudCreditsRequest
+import com.allternit.feature.billing.CloudCreditsSheet
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.RelayPick
 import kotlinx.coroutines.delay
@@ -95,6 +112,10 @@ class ModelsHost(
     val menuButton: @Composable () -> Unit,
     /** iOS openChat: select the model and open a new chat. */
     val onRun: (modelId: String) -> Unit,
+    /** Models & providers, signed out: where the person signs in. */
+    val onSignIn: () -> Unit = {},
+    /** The composer's current pick (`<provider>/<model>`), for the starting tab and "In use". */
+    val selectedModelId: String? = null,
 )
 
 private enum class Segment(val label: String) { Catalog("Catalog"), Device("On this phone") }
@@ -231,14 +252,14 @@ fun ModelsRoot(host: ModelsHost) {
         CompositionLocalProvider(LocalDockLeadState provides remember { DockLeadState() }) {
             if (segment == Segment.Catalog) DockingBlockTitle("Freeweights", dockOffset, barCenter = 30.dp, modifier = Modifier.fillMaxSize(), top = 64.dp)
             LibraryHeader(title = if (segment == Segment.Device) "Models" else "", onBack = null, leading = host.menuButton, glass = true, trailing = {
-                LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Providers and default model", "modelsProviders") { providers = true }
+                LibraryIconButton(DesignR.drawable.ph_sliders_horizontal, "Models & providers", "modelsProviders") { providers = true }
                 LibraryIconButton(DesignR.drawable.ph_arrows_down_up, "Refresh models", "modelsRefresh", enabled = !loading) { attempt++ }
             })
         }
         FreeweightsIntroHost(host.signedIn)
     }
     selected?.let { m -> ModelDetailSheet(m, host, onDismiss = { selected = null }) }
-    if (providers) ProvidersSheet(onDismiss = { providers = false }, onBenchmark = { providers = false; benchmark = true })
+    if (providers) ProvidersSheet(host, onDismiss = { providers = false }, onBenchmark = { providers = false; benchmark = true })
 }
 
 private fun FwRow.kindIsModel(): Boolean = true
@@ -366,24 +387,202 @@ private fun ModelDetailSheet(m: FwRow, host: ModelsHost, onDismiss: () -> Unit) 
     }
 }
 
-/** iOS ModelManagementView entry: the runtime's models and the Benchmark row. */
+/**
+ * Models & providers: Benchmark, then a tab per provider in use with three facts and what each of its models costs.
+ * Cloud prices, the credit balance and the computer's providers load apart, so one that fails leaves the others up.
+ */
 @Composable
-private fun ProvidersSheet(onDismiss: () -> Unit, onBenchmark: () -> Unit) {
+private fun ProvidersSheet(host: ModelsHost, onDismiss: () -> Unit, onBenchmark: () -> Unit) {
     val c = AllternitTheme.colors
-    var models by remember { mutableStateOf<List<RuntimeModelRow>?>(null) }
-    LaunchedEffect(Unit) { models = runtimeModels() }
-    LibrarySheet("Providers and default model", "modelsProvidersSheet", onDismiss, leading = LibrarySheetAction("Done", testTag = "modelsProvidersDone", onClick = onDismiss)) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Benchmark", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onBenchmark).testTag("modelsBenchmarkRow").padding(vertical = 12.dp))
-            Text("Models your account can use", color = c.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-            val list = models
-            when {
-                list == null -> Text("Loading…", color = c.textSecondary, fontSize = 14.sp)
-                list.isEmpty() -> InlineEmpty("No models yet. Pick one from the composer once a computer is connected.", art = EmptyArtKind.ConnectScene)
-                else -> list.take(60).forEach { Text(it.name, color = c.textPrimary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp)) }
+    val pick = host.selectedModelId
+    var cloudRows by remember { mutableStateOf<List<CostModelRow>>(emptyList()) }
+    var cloudLoading by remember { mutableStateOf(true) }
+    var cloudAttempt by remember { mutableStateOf(0) }
+    var credits by remember { mutableStateOf<CloudCredits?>(null) }
+    var creditsAttempt by remember { mutableStateOf(0) }
+    var creditsRequest by remember { mutableStateOf<CloudCreditsRequest?>(null) }
+    var computer by remember { mutableStateOf<ComputerCost>(ComputerCost.Loading) }
+    var computerLoading by remember { mutableStateOf(true) }
+    var computerAttempt by remember { mutableStateOf(0) }
+    var planLeft by remember { mutableStateOf<Map<String, PlanLeft?>>(emptyMap()) }
+    var query by remember { mutableStateOf("") }
+    var tapped by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(host.signedIn, cloudAttempt) {
+        cloudLoading = true
+        loadCloudCostRows()?.let { cloudRows = it }
+        cloudLoading = false
+    }
+    LaunchedEffect(host.signedIn, creditsAttempt) { credits = if (host.signedIn) loadCloudCredits() else null }
+    LaunchedEffect(host.signedIn, computerAttempt) {
+        computerLoading = true
+        val next = if (host.signedIn) loadComputerCost() else ComputerCost.Ready(emptyList())
+        // A retry that gets no answer keeps the tabs already on screen.
+        if (next !is ComputerCost.Failed || computer !is ComputerCost.Ready) computer = next
+        computerLoading = false
+    }
+
+    val providers = (computer as? ComputerCost.Ready)?.providers.orEmpty()
+    val tabs = remember(providers, pick) { costTabs(providers, pick) }
+    val shown = filterCostTabs(tabs, query)
+    val tab = selectedCostTab(tabs, shown, tapped, pick)
+    val rows = if (tab?.kind == CostKind.Cloud) cloudRows else tab?.models.orEmpty()
+    val anyPriced = rows.any { it.isPriced }
+
+    val quotaId = tab?.takeIf { it.kind == CostKind.Subscription && it.authenticated == true }?.id
+    LaunchedEffect(quotaId, computerAttempt) {
+        if (quotaId != null) planLeft = planLeft + (quotaId to loadPlanLeft(quotaId))
+    }
+    val tabsState = rememberLazyListState()
+    val tabIndex = shown.indexOfFirst { it.id == tab?.id }
+    LaunchedEffect(tabIndex, shown.size) { if (tapped == null && tabIndex >= 0) tabsState.animateScrollToItem(tabIndex) }
+
+    LibrarySheet("Models & providers", "modelsProvidersSheet", onDismiss, leading = LibrarySheetAction("Done", testTag = "modelsProvidersDone", onClick = onDismiss)) {
+        LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 20.dp)) {
+            item {
+                Text("Benchmark", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onBenchmark).testTag("modelsBenchmarkRow").padding(vertical = 12.dp))
+                Text("What each model costs you, and who pays for it.", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+            }
+            if (tabs.size > 1) item { LibrarySearchField(query, "Search your providers", "modelsProviderSearch") { query = it } }
+            item {
+                LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp).bottomLine(c.borderSubtle, 1).selectableGroup().testTag("providerTabs"), state = tabsState) {
+                    items(shown) { p -> ProviderTab(p, selected = p.id == tab?.id) { tapped = p.id } }
+                }
+            }
+            if (tab == null) {
+                item { Text("No providers match “${query.trim()}”", color = c.textSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp)) }
+            } else {
+                item {
+                    CostFacts(costFacts(tab, cloudRows, host.signedIn, credits, pick))
+                    Text(costCaption(tab, planLeft[tab.id]), color = c.textSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp).testTag("modelCostCaption"))
+                }
+                items(rows) { row ->
+                    CostRow(
+                        row, logoKey = if (tab.kind == CostKind.Cloud) cloudLogoKey(row) else tab.id,
+                        status = if (tab.kind == CostKind.Cloud) cloudRowStatus(row, host.signedIn, credits, pick) else providerRowStatus(tab, row, pick),
+                        cells = costCells(tab, row, anyPriced),
+                    )
+                }
+                if (rows.isEmpty()) item {
+                    when {
+                        tab.kind == CostKind.Cloud && cloudLoading -> CostNote("Loading models…")
+                        tab.kind == CostKind.Cloud -> CostNote("Couldn't load Cloud prices.", "Try again", "modelCostRetry") { cloudAttempt++ }
+                        tab.models == null && computerLoading -> CostNote("Loading models…")
+                        tab.models == null -> CostNote("Couldn't load these models.", "Try again", "modelCostRetry") { computerAttempt++ }
+                        else -> CostNote("No models here yet.")
+                    }
+                }
+                item {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+                    Box(Modifier.padding(top = 14.dp)) {
+                        when {
+                            tab.kind == CostKind.Cloud && !host.signedIn -> CostButton("Sign in", "modelCostSignIn") { onDismiss(); host.onSignIn() }
+                            tab.kind == CostKind.Cloud -> CostButton("Add credits", "modelCostAddCredits") { creditsRequest = CloudCreditsRequest(credits?.cloudModels?.reason) }
+                            tab.kind == CostKind.Local && (tab.authenticated != true || rows.isEmpty()) ->
+                                CostButton(if (computerLoading) "Checking…" else "Check again", "modelCostCheckAgain", enabled = !computerLoading) { computerAttempt++ }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            when (computer) {
+                ComputerCost.NoComputer -> item { InlineEmpty("Connect a computer to see your subscriptions, API keys and local engines.", Modifier.padding(top = 10.dp), art = EmptyArtKind.ConnectScene) }
+                ComputerCost.Failed -> item {
+                    if (computerLoading) CostNote("Loading your computer's providers…")
+                    else CostNote("Couldn't load your computer's providers.", "Try again", "modelCostComputerRetry") { computerAttempt++ }
+                }
+                else -> Unit
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+    // The app's own credits sheet; the balance is read again when it closes.
+    creditsRequest?.let { request -> CloudCreditsSheet(request) { creditsRequest = null; creditsAttempt++ } }
+}
+
+/** The maker's logo ("Anthropic", "Z.ai") when the catalog names one we have, else the model's own prefix. */
+private fun cloudLogoKey(row: CostModelRow): String = row.vendor?.takeIf { runtimeLogo(it) != null } ?: row.id.substringAfter('/')
+
+private fun Modifier.bottomLine(color: Color, thickness: Int): Modifier = drawBehind {
+    val h = thickness.dp.toPx()
+    drawRect(color, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
+}
+
+@Composable
+private fun ProviderTab(p: CostProvider, selected: Boolean, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    Row(
+        Modifier.testTag("providerTab${p.id}").bottomLine(if (selected) c.textPrimary else Color.Transparent, 2)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = "${p.name}, ${p.kind.subLabel}" }
+            .padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ProviderLogoMark(p.id, 24.dp)
+        Column {
+            Text(p.name, color = if (selected) c.textPrimary else c.textSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(p.kind.subLabel, color = c.textTertiary, fontSize = 12.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun CostFacts(facts: List<Pair<String, String>>) {
+    val c = AllternitTheme.colors
+    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(IntrinsicSize.Min).testTag("modelCostFacts")) {
+        facts.forEachIndexed { i, (label, value) ->
+            if (i > 0) Box(Modifier.padding(end = 12.dp).width(1.dp).fillMaxHeight().background(c.borderSubtle))
+            Column(Modifier.weight(1f).padding(end = 8.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(label, color = c.textTertiary, fontSize = 12.sp)
+                Text(value, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
+}
+
+/** One model: logo, name, id and status, then its labelled values. */
+@Composable
+private fun CostRow(row: CostModelRow, logoKey: String, status: String, cells: List<Pair<String, String>>) {
+    val c = AllternitTheme.colors
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.testTag("modelCostRow${row.id}")) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.borderSubtle))
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ProviderLogoMark(logoKey, 28.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.name, color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(row.id, color = c.textTertiary, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(status, color = c.textSecondary, fontSize = 13.sp, maxLines = 1)
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 40.dp, top = 10.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Two values keep the three-column grid, so Context lines up from tab to tab.
+            cells.forEachIndexed { i, (label, value) ->
+                Column(Modifier.weight(if (cells.size == 2 && i == 1) 2f else 1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(label, color = c.textTertiary, fontSize = 12.sp)
+                    Text(value, color = c.textPrimary, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CostNote(text: String, action: String? = null, tag: String = "", onClick: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(text, color = AllternitTheme.colors.textSecondary, fontSize = 14.sp)
+        if (action != null) CostButton(action, tag, onClick = onClick)
+    }
+}
+
+@Composable
+private fun CostButton(label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = AllternitTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(shape).border(BorderStroke(1.dp, c.borderSubtle), shape)
+            .testTag(tag).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        Alignment.Center,
+    ) { Text(label, color = if (enabled) c.textPrimary else c.textTertiary, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
 }
 
 private data class BenchResult(val modelLabel: String, val ttft: Double, val gen: Double, val tokens: Int) {

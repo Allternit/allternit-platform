@@ -566,6 +566,43 @@ pub async fn messages_phone_ids(account: &str) -> Vec<String> {
     ids
 }
 
+/// Test edge: `account`'s open iPhone with Shortcuts on. Its app answers each
+/// request with `answer(method, params)`.
+#[cfg(test)]
+pub(crate) async fn test_iphone(account: &str, phone_id: &str, answer: impl Fn(&str, &Value) -> Value + Send + 'static) -> TestControl {
+    test_app(AppPlatform::Ios, account, phone_id, move |method, params| json!({ "result": answer(method, params) })).await
+}
+
+/// Test edge: the open app of `account`'s phone. `answer` gives the whole answer, `{result}` or
+/// `{error}`.
+#[cfg(test)]
+pub(crate) async fn test_app(
+    platform: AppPlatform,
+    account: &str,
+    phone_id: &str,
+    answer: impl Fn(&str, &Value) -> Value + Send + 'static,
+) -> TestControl {
+    let (to_app, mut requests) = mpsc::channel::<String>(8);
+    let conn = Arc::new(ControlConn {
+        id: u64::MAX - 2,
+        platform,
+        to_app,
+        state: RwLock::new(control_state(&json!({ "foreground": true, "deviceAccess": { "shortcuts": true, "messages": true } }))),
+    });
+    let key = (account.to_string(), phone_id.to_string());
+    hub().controls.write().await.insert(key.clone(), conn);
+    let phone = key.clone();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let request: Value = serde_json::from_str(&request).unwrap();
+            let mut reply = answer(request["method"].as_str().unwrap_or_default(), &request["params"]);
+            reply["id"] = request["id"].clone();
+            deliver(&phone, reply).await;
+        }
+    });
+    TestControl(key)
+}
+
 /// Test edge: hold a control socket for `account`'s phone whose `state` frame
 /// says `messages` is `on`. The returned guard drops it again.
 #[cfg(test)]
@@ -844,6 +881,37 @@ async fn forward_viewer_input(key: &PhoneKey, request: String) -> bool {
 }
 
 // ── Stored session key (runtime vault) ──────────────────────────────────────
+
+/// A phone the account has paired, connected or not.
+pub(crate) struct PairedPhone {
+    pub id: String,
+    pub name: Option<String>,
+    pub platform: AppPlatform,
+}
+
+/// `account`'s paired phones, the newest pairing first. Which of them is connected now changes
+/// nothing here.
+pub(crate) fn paired_phones(db: &crate::db::DbHandle, account: &str) -> rusqlite::Result<Vec<PairedPhone>> {
+    let conn = db.connect()?;
+    let mut query = conn.prepare(
+        "SELECT provider, encrypted_value FROM allternit_vault_credentials
+          WHERE user_id = ?1 AND substr(provider, 1, length(?2)) = ?2 AND agent_id IS NULL AND session_id = ?3
+            AND vault_id IS NULL AND revoked_at IS NULL
+          ORDER BY created_at DESC, provider",
+    )?;
+    let rows = query
+        .query_map(rusqlite::params![account, VAULT_PROVIDER_PREFIX, VAULT_SESSION], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let phone = |(provider, sealed): (String, String)| {
+        let stored: Value = serde_json::from_str(&crate::token_crypto::open(&sealed)).ok()?;
+        Some(PairedPhone {
+            id: provider.strip_prefix(VAULT_PROVIDER_PREFIX)?.to_string(),
+            name: stored["name"].as_str().map(str::to_string),
+            platform: if stored["platform"] == "android" { AppPlatform::Android } else { AppPlatform::Ios },
+        })
+    };
+    Ok(rows.into_iter().filter_map(phone).collect())
+}
 
 struct StoredPhone {
     key: EnvelopeKey,
@@ -1613,6 +1681,10 @@ async fn rpc(
     if let Err(message) = validate_rpc(&body.method, &params) {
         return err(StatusCode::BAD_REQUEST, "bad_request", message);
     }
+    // Only an automation's own approved text names a number (`phone_messages::dispatch_flow`).
+    if body.method == "device.messages.send.execute" && params.get("to").is_some() {
+        return err(StatusCode::BAD_REQUEST, "bad_request", "Texts from here go to a shared chat");
+    }
     if body.method == SCREEN_READ {
         let key = (user.user_id.clone(), phone_id);
         let timeout = rpc_timeout(&body.method, &params);
@@ -1659,7 +1731,7 @@ impl AppCallError {
 /// Device Access switch from the last `state` frame, and the per-phone wait
 /// cap. `Ok` is the app's answer, `{"id","result"}` or `{"id","error"}`.
 /// `device.screen.read` and `input.events` are not callable here.
-pub(crate) async fn call_app(account: &str, phone_id: &str, method: &str, params: Value) -> Result<Value, AppCallError> {
+pub(crate) async fn call_app(account: &str, phone_id: &str, method: &str, mut params: Value) -> Result<Value, AppCallError> {
     if method == SCREEN_READ || VIEWER_ONLY_METHODS.contains(&method) {
         return Err(AppCallError::BadRequest("not callable from the runtime"));
     }
@@ -1673,6 +1745,12 @@ pub(crate) async fn call_app(account: &str, phone_id: &str, method: &str, params
     let Some(conn) = conn else { return Err(AppCallError::NotOpen) };
     if device_gate(&*conn.state.read().await, method).is_err() {
         return Err(AppCallError::AccessOff);
+    }
+    // On Android one app holds this socket and another one texts, each with its own sign-in. The
+    // one that texts refuses a call for an account that isn't its own. Always the account of this
+    // very socket, never one that a caller put in.
+    if conn.platform == AppPlatform::Android && MESSAGES_METHODS.contains(&method) {
+        params["account_id"] = json!(account);
     }
 
     let id = uuid::Uuid::new_v4().to_string();

@@ -197,7 +197,7 @@ struct AgentDetailView: View {
                 .buttonStyle(.plain)
                 Text(heroSubtitle)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
@@ -251,10 +251,10 @@ struct AgentDetailView: View {
                         Spacer()
                         Text(agent.systemPrompt?.isEmpty == false ? "Edit" : "Add")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -269,10 +269,10 @@ struct AgentDetailView: View {
                     Spacer()
                     Text(agent.greeting?.isEmpty == false ? "Edit" : "Add")
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         } header: {
@@ -344,7 +344,7 @@ struct AgentDetailView: View {
                     } else {
                         Text("Add AGENTS.md")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -365,10 +365,10 @@ struct AgentDetailView: View {
                 Spacer()
                 Text(file.path)
                     .font(.system(.subheadline, design: .monospaced))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -385,7 +385,7 @@ struct AgentDetailView: View {
                 Spacer()
                 Text(agent.model.isEmpty ? "Default" : agent.model)
                     .font(.subheadline)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         } else {
             Menu {
@@ -408,7 +408,7 @@ struct AgentDetailView: View {
                     } else {
                         Text(agent.model.isEmpty ? "Default" : agent.model)
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -505,10 +505,10 @@ struct AgentDetailView: View {
                         Text(group.category.label.uppercased())
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.8)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         Text(group.category.guidance)
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary").opacity(0.8))
+                            .foregroundColor(Color.lookSecondary.opacity(0.8))
                     }
                     .padding(.top, index == 0 ? 0 : 10)
                     .padding(.bottom, 2)
@@ -531,10 +531,10 @@ struct AgentDetailView: View {
                                 Spacer()
                                 Text(file.sizeLabel)
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .contentShape(Rectangle())
                         }
@@ -552,14 +552,14 @@ struct AgentDetailView: View {
                                     .foregroundColor(Color("AccentPrimary"))
                                 Text(doc)
                                     .font(.system(.subheadline, design: .monospaced))
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                                 Spacer()
                                 if isCreatingFile {
                                     ProgressView()
                                 } else {
                                     Text("Create")
                                         .font(.caption)
-                                        .foregroundColor(Color("TextSecondary"))
+                                        .foregroundColor(Color.lookSecondary)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -634,7 +634,7 @@ struct AgentDetailView: View {
             Spacer()
             Text(value)
                 .font(.subheadline)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         }
     }
 
@@ -657,12 +657,12 @@ struct AgentDetailView: View {
                     Spacer()
                     Text(webhooksSummary)
                         .font(.subheadline)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.trailing)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         } header: {
@@ -712,7 +712,7 @@ struct AgentDetailView: View {
                         Spacer()
                         Text(truncatedSandboxId(status.sandboxId))
                             .font(.system(.subheadline, design: .monospaced))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
                 desktopControlButtons(status: status)
@@ -732,7 +732,7 @@ struct AgentDetailView: View {
                 } else if status.wsURL != nil {
                     Text("Live desktop viewing isn't available for this stream — use the web app to watch or drive it.")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             } else {
                 // Off (or never provisioned): the only move is to provision.
@@ -896,7 +896,7 @@ struct AgentDetailView: View {
             if let timestamp = item.timestamp {
                 Text(timestamp, style: .relative)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
     }
@@ -1191,7 +1191,7 @@ struct AgentAvatarEditorSheet: View {
                             Text("GENERATED MARKS")
                                 .font(.system(size: 11, weight: .bold))
                                 .tracking(1)
-                                .foregroundColor(Color("TextSecondary"))
+                                .foregroundColor(Color.lookSecondary)
                             Spacer()
                             Button(action: shuffle) {
                                 Label("Shuffle", systemImage: "arrow.triangle.2.circlepath")
@@ -1237,7 +1237,7 @@ struct AgentAvatarEditorSheet: View {
                     Button(action: { draft = ""; edited = true }) {
                         Text("Reset to default mark")
                             .font(.subheadline)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
 
                     if let saveError {
@@ -1387,7 +1387,7 @@ private struct NewWorkspaceFileSheet: View {
                     }
                     Text(category.guidance)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 } header: {
                     Text("Category")
                 }

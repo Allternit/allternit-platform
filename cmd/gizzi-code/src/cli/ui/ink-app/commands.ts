@@ -60,7 +60,7 @@ import status from './commands/status/index.js'
 import tasks from './commands/tasks/index.js'
 import goal from './commands/goal.js'
 import loops from './commands/loops.js'
-import { computers, connections, decisions, pods, pr, projects, routines, sleep, spaces, subs } from './commands/work/index.js'
+import { accounts, computers, connections, decisions, pods, pr, projects, routines, sleep, spaces } from './commands/work/index.js'
 import live from './commands/live/index.js'
 import find from './commands/find/index.js'
 import grep from './commands/grep/index.js'
@@ -70,6 +70,7 @@ import swarm from './commands/swarm/index.js'
 import mission from './commands/mission/index.js'
 import delivery from './commands/delivery/index.js'
 import inbox from './commands/inbox/index.js'
+import automations from './commands/automations/index.js'
 
 function safeRequire(path: string) {
   try {
@@ -240,6 +241,7 @@ const COMMANDS = memoize((): Command[] => [
   mission,
   delivery,
   inbox,
+  automations,
   diff,
   doctor,
   editPrompt,
@@ -264,7 +266,7 @@ const COMMANDS = memoize((): Command[] => [
   connections,
   computers,
   decisions,
-  subs,
+  accounts,
   pr,
   projects,
   spaces,

@@ -77,6 +77,7 @@ fn error(e: ServiceError) -> Response {
     match &e {
         ServiceError::NotFound | ServiceError::Drive(DriveError::NotFound(_)) => err(StatusCode::NOT_FOUND, e.to_string()),
         ServiceError::Forbidden => err(StatusCode::FORBIDDEN, e.to_string()),
+        ServiceError::PersonRequired => crate::autonomy::person_required("ledger edit of a bot"),
         ServiceError::Drive(DriveError::Conflict { expected, actual }) => (
             StatusCode::CONFLICT,
             Json(json!({
@@ -1328,10 +1329,17 @@ struct LedgerRestoreBody {
 }
 
 /// Preview or restore a ledger into this account on this computer.
-async fn ledger_restore(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<LedgerRestoreBody>) -> Response {
+async fn ledger_restore(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Json(b): Json<LedgerRestoreBody>,
+) -> Response {
+    let by_person = b.apply && crate::autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await;
     run(state, user, move |ctx| {
         open(ctx, None, b.apply)?;
-        let plan = crate::ledger_restore::restore_for(&ctx.0.db, &ctx.1.user_id, &b.files, b.apply)?;
+        let plan = crate::ledger_restore::restore_for(&ctx.0.db, &ctx.1.user_id, &b.files, b.apply, by_person)?;
         if b.apply {
             // The ledger shows what's here now.
             let _ = crate::ledger::snapshot(&ctx.0.db, &ctx.1.user_id, "Restore from a ledger");
@@ -1349,12 +1357,20 @@ struct LedgerEditBody {
 
 /// Edit a ledger file: the bot, routine, workflow or file it describes
 /// changes, then the ledger records the change.
-async fn ledger_edit(State(state): State<Arc<AppState>>, Extension(user): Extension<AuthUser>, Json(b): Json<LedgerEditBody>) -> Response {
+async fn ledger_edit(
+    State(state): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    credential: Option<Extension<crate::enterprise_auth::CredentialContext>>,
+    headers: HeaderMap,
+    Json(b): Json<LedgerEditBody>,
+) -> Response {
+    let by_person = crate::ledger_edit::edits_a_bot(&b.path)
+        && crate::autonomy::by_person(&state, &headers, credential.is_some(), &user.user_id).await;
     run(state, user, move |ctx| {
         open(ctx, None, true)?;
         let repo = crate::ledger::repo_for(&ctx.0.db, &ctx.1.user_id)?;
         let skills = crate::ledger::skill_dirs().into_iter().next();
-        let summary = crate::ledger_edit::edit(
+        let summary = crate::ledger_edit::edit_as(
             &ctx.0.db.connect()?,
             &ctx.1.user_id,
             &repo,
@@ -1362,6 +1378,7 @@ async fn ledger_edit(State(state): State<Arc<AppState>>, Extension(user): Extens
             &b.content,
             skills.as_deref(),
             crate::agent_workspace_paths::workspace_dir_for,
+            by_person,
         )?;
         let revision = crate::ledger::snapshot(&ctx.0.db, &ctx.1.user_id, &format!("Edit {}", b.path))?;
         Ok(json!({ "summary": summary, "revision": revision }))

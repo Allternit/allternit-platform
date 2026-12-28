@@ -36,7 +36,7 @@ struct SettingsChangeCardView: View {
                     .foregroundColor(Color("AccentPrimary"))
                     .accessibilityHidden(true)
                 Text(result.changes.count == 1 ? "Settings change" : "Settings changes")
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .font(.caption.weight(.semibold))
 
@@ -73,7 +73,7 @@ struct SettingsChangeCardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(statusLabel(change))
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(change.status == .invalid ? Theme.statusError : Color("TextSecondary"))
+                    .foregroundColor(change.status == .invalid ? Theme.statusError : Color.lookSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color("FillNeutral")))
@@ -82,13 +82,13 @@ struct SettingsChangeCardView: View {
             if let line = valueLine(change) {
                 Text(line)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = note(change) {
                 Text(note)
                     .font(.caption)
-                    .foregroundColor(change.status == .invalid ? Theme.statusError : Color("TextSecondary"))
+                    .foregroundColor(change.status == .invalid ? Theme.statusError : Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let message = problem[change.key] {

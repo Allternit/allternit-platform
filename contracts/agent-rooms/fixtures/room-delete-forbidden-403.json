@@ -1,0 +1,14 @@
+{
+  "name": "room-delete-forbidden-403",
+  "endpoint": "DELETE /api/v1/agent-rooms/:id",
+  "caller": "user",
+  "response": {
+    "status": 403,
+    "schema": "ApiError",
+    "body": {
+      "error": "FORBIDDEN",
+      "message": "Only the room owner can delete it.",
+      "code": "FORBIDDEN"
+    }
+  }
+}

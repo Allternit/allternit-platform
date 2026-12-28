@@ -166,7 +166,11 @@ is needed for v1.
    one-time `provisionedBootstrapToken` (the pairing code), then exchanges the
    pairing (signing `allternit-runtime-pairing:<pairingId>:<challenge>`). The
    exchange returns the long-lived device credential and the node id
-   (`rt_…`); both land in `/etc/allternit-node/env` (mode 0600). Server-side,
+   (`rt_…`); both land in `/etc/allternit-node/env` (mode 0600), with
+   `ALLTERNIT_PLATFORM_KEY_FILE=/etc/allternit-node/platform.key`. allternit-api
+   creates that key on the first saved secret. The daily backup does not include
+   it, so keep a copy: a restored backup can't open its secrets without it.
+   Server-side,
    the exchange binds the new `runtime_devices` row (`kind='provisioned'`) to
    the `provisioned_instances` row and flips it to `running`. This is the only
    registration path — **no inbound ports** (ADR A1, DevPod agent-phones-home).

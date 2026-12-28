@@ -118,7 +118,7 @@ final class StageBackdropStore: ObservableObject {
     static let shared = StageBackdropStore()
 
     private let defaults = UserDefaults.standard
-    private static let prefix = "allternit.settings.v1."
+    static let prefix = "allternit.settings.v1."
     static let variantKey = "appearance.stageBackground"
     static func surfaceKey(_ s: BackdropSurface) -> String { "appearance.background.on.\(s.rawValue)" }
     static func scopeKey(_ scope: BackdropScope) -> String { "appearance.stageBackground.for.\(scope.raw)" }
@@ -164,7 +164,23 @@ final class StageBackdropStore: ObservableObject {
         if let value { defaults.set(value, forKey: Self.prefix + key) } else { defaults.removeObject(forKey: Self.prefix + key) }
     }
 
-    func isOn(_ surface: BackdropSurface) -> Bool { surfaces[surface] ?? surface.defaultOn }
+    /// LookStore changed: screens that draw their own background follow it.
+    ///
+    /// While Look is on for a screen, what that screen shows comes from the Look
+    /// document. While it is off, only the old keys here are read (Look never
+    /// writes them), so the person gets exactly what they had before.
+    func lookChanged() { objectWillChange.send() }
+
+    /// How the drawn looks outside Look are drawn. The Look wallpaper and the
+    /// sheet's tiles pass their own.
+    var art: Look.Art {
+        Look.Art(motion: motion, colour: colour, chars: chars, charSize: charSize, density: density, veil: veil)
+    }
+
+    func isOn(_ surface: BackdropSurface, scope: BackdropScope? = nil, shared: LookScope? = nil) -> Bool {
+        guard let doc = LookStore.shared.docOn(oldRaw: shared?.raw ?? scope?.raw) else { return surfaces[surface] ?? surface.defaultOn }
+        return LookSurface(rawValue: surface.rawValue).flatMap { Look(json: doc.all).surfaces[$0] } ?? true
+    }
 
     func setOn(_ surface: BackdropSurface, _ on: Bool) {
         surfaces[surface] = on
@@ -172,8 +188,13 @@ final class StageBackdropStore: ObservableObject {
     }
 
     /// This screen's own look, or nil while it follows Settings.
-    func own(_ scope: BackdropScope?) -> String? {
+    func own(_ scope: BackdropScope?, shared: LookScope? = nil) -> String? {
         guard let scope else { return nil }
+        // Saved in the document, even as "follow All screens": the old key no longer counts while Look is on.
+        if let wallpaper = LookStore.shared.wallpaperOn(oldRaw: shared?.raw ?? scope.raw) {
+            let variant = wallpaper["variant"]?.jString
+            return wallpaper["kind"]?.jString == "look" && StageBackdrops.isVariant(variant) ? variant : nil
+        }
         if let cached = scoped[scope.raw] { return cached.isEmpty ? nil : cached }
         let stored = defaults.string(forKey: Self.prefix + Self.scopeKey(scope))
         return StageBackdrops.isVariant(stored) ? stored : nil
@@ -187,11 +208,15 @@ final class StageBackdropStore: ObservableObject {
 
     /// The background a surface shows: the screen's own look when it has one,
     /// else the Settings default, or Plain when that surface is off.
-    func variant(for surface: BackdropSurface, scope: BackdropScope?) -> String {
-        if let own = own(scope) { return own }
-        return isOn(surface) ? variant : "plain"
+    /// `shared` is the screen's Look id, needed where the old key names it differently.
+    func variant(for surface: BackdropSurface, scope: BackdropScope?, shared: LookScope? = nil) -> String {
+        if let own = own(scope, shared: shared) { return own }
+        guard isOn(surface, scope: scope, shared: shared) else { return "plain" }
+        return LookStore.shared.docOn(oldRaw: shared?.raw ?? scope?.raw).map { Look(json: $0.all).wallpaper.variant } ?? variant
     }
+}
 
+extension Look.Art {
     var fontScale: Double {
         switch charSize {
         case .small: return 0.85

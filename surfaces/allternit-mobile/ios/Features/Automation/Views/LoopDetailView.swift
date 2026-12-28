@@ -57,7 +57,7 @@ struct LoopDetailView: View {
                 Button(role: .destructive, action: { isDeleteConfirmPresented = true }) {
                     Image(systemName: "trash")
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
         }
@@ -107,7 +107,7 @@ struct LoopDetailView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("Exit condition never fired within \(liveLoop.maxIterations) tries. Restart to try again.")
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 8)
         }
@@ -124,7 +124,7 @@ struct LoopDetailView: View {
         HStack {
             Text(label)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
             Spacer()
             Text(value)
                 .font(.caption)
@@ -179,14 +179,14 @@ struct LoopDetailView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Loop Card")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(metric.direction.capitalized) is better, keep at \(Int((metric.keepBar * 100).rounded()))%, \(metric.minPairs) pairs")
                         .font(.subheadline)
                         .foregroundColor(Color("TextPrimary"))
                     Text(metric.command)
                         .font(.caption.monospaced())
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -203,12 +203,12 @@ struct LoopDetailView: View {
                             if let delta = row.delta {
                                 Text(String(format: "%+.1f%% over %d pairs", delta * 100, row.n))
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                         }
                         Text(row.why)
                             .font(.caption)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -223,7 +223,7 @@ struct LoopDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Iterations")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if liveLoop.iterationLog.isEmpty {
                 FriendlyInlineStateView(
@@ -264,13 +264,13 @@ struct LoopDetailView: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text("Exit \(entry.exitCode) · \(Self.timingText(entry))")
                             .font(.caption2)
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     Spacer()
                     if hasOutput {
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                 }
             }
@@ -279,7 +279,7 @@ struct LoopDetailView: View {
             if isExpanded, hasOutput {
                 Text(entry.output)
                     .font(.caption.monospaced())
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color("BgSecondary"))

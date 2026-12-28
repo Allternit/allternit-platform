@@ -43,6 +43,13 @@ describe("session tasks", () => {
     expect(SessionTasks.parseChildTitle("Plain title")).toEqual({ description: "Plain title", agent: null })
   })
 
+  test("a message is one clean line of at most 200 characters", () => {
+    const reply = 'Done.\n```json\n{"result": {"summary": "3 files\\n changed"}}\n```'
+    expect(SessionTasks.messageLine(reply)).toBe("3 files changed")
+    expect(SessionTasks.messageLine("A follow-up from your parent agent:\n\nTry again")).toBe("Try again")
+    expect(SessionTasks.messageLine("x".repeat(500))).toHaveLength(SessionTasks.MESSAGE_MAX)
+  })
+
   test("merges background tasks with foreground subagent children", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({

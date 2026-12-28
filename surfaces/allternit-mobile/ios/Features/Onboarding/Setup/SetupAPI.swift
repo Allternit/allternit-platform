@@ -115,6 +115,8 @@ struct SetupModelRow: Sendable, Equatable, Identifiable {
     var outputPer1mUsd: Double? = nil
     /// Open Research rows (`research_only`); listed only with the research flag.
     var researchOnly: Bool = false
+    /// The model's context window in tokens (`context_length`), when sent.
+    var contextLength: Int? = nil
 }
 
 struct SetupProviderAuth: Sendable, Equatable {
@@ -361,7 +363,8 @@ enum SetupAPI {
                 lane: item.at("lane")?.jString,
                 inputPer1mUsd: item.at("pricing")?.at("input_per_1m_usd")?.setupNumber,
                 outputPer1mUsd: item.at("pricing")?.at("output_per_1m_usd")?.setupNumber,
-                researchOnly: item.at("research_only")?.jBool == true
+                researchOnly: item.at("research_only")?.jBool == true,
+                contextLength: item.at("context_length")?.setupNumber.flatMap { Int(exactly: $0) }
             )
         }
     }

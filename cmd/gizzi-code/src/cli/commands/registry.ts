@@ -12,6 +12,7 @@ import { HardwareCommand } from "@/cli/commands/hardware"
 import { ServeCommand } from "@/cli/commands/serve"
 import { PairCommand, LoginCommand } from "@/cli/commands/pair"
 import { ComputersCommand, LiveCommand } from "@/cli/commands/computers"
+import { CompanyCommand } from "@/cli/commands/company"
 import { ControlCommand } from "@/cli/commands/control"
 import { KernelCommand } from "@/cli/commands/kernel"
 import { StartCommand } from "@/cli/commands/start"
@@ -69,7 +70,7 @@ import { VaultCommand } from "@/cli/commands/vault"
 import { CodemapCommand } from "@/cli/commands/codemap"
 import { StatusCommand } from "@/cli/commands/status"
 import { AuthCommand } from "@/cli/commands/auth"
-import { SubsCommand } from "@/cli/commands/subs"
+import { AccountsCommand } from "@/cli/commands/accounts"
 import { ConfigCommand } from "@/cli/commands/config"
 import { ProfileCommand } from "@/cli/commands/profile"
 import { PermissionProfileCommand } from "@/cli/commands/permission-profile"
@@ -78,12 +79,15 @@ import { CronLegacyStartCommand } from "@/cli/commands/cron"
 import { BotPauseAliasCommand } from "@/cli/commands/bot"
 import { AgentsCommand } from "@/cli/commands/factory/agents"
 import { TeamCommand } from "@/cli/commands/team"
+import { RoomCommand } from "@/cli/commands/room"
 import { OrchestrationCommand } from "@/cli/commands/factory/orchestration"
 import { WorkflowsCommand } from "@/cli/commands/factory/workflows"
 import { WorkspaceCommand } from "@/cli/commands/factory/workspace"
 import { BoardCommand, SwarmCommand } from "@/cli/commands/factory/swarm"
 import { MissionCommand } from "@/cli/commands/mission"
 import { InboxCommand } from "@/cli/commands/inbox"
+import { MailCommand } from "@/cli/commands/mail-access"
+import { AutomationsCommand } from "@/cli/commands/automations"
 import { ChannelCardCommand } from "@/cli/commands/channel-card"
 import { AppCommand } from "@/cli/commands/app"
 import { SaveCommand } from "@/cli/commands/save"
@@ -113,9 +117,11 @@ export interface RegisteredCommand {
 export const COMMANDS: RegisteredCommand[] = [
   // The four Allternit Factory parts (SPEC §7). Gizzi's older agent-control
   // commands (agent, agent-hub, runtime, bot, thread, mail, ac, cron,
-  // cowork, cowork-team) are folded in under these.
+  // cowork, cowork-team) are folded in under these. `gizzi mail` is now only
+  // the account access command below.
   AgentsCommand,
   TeamCommand,
+  RoomCommand,
   OrchestrationCommand,
   WorkflowsCommand,
   WorkspaceCommand,
@@ -126,6 +132,10 @@ export const COMMANDS: RegisteredCommand[] = [
   MissionCommand,
   // Inbox: what needs you; a person approves or denies here, never the model.
   InboxCommand,
+  // Mail and calendar accounts: what agents may do with each; a terminal only lowers it.
+  MailCommand,
+  // Automation Tasks. Not `workspace tasks` (the Factory queue), not `workflows` (Factory plans).
+  AutomationsCommand,
   ChannelCardCommand,
   // Apps from artifacts and share links (Apps + MCP 2026).
   AppCommand,
@@ -149,6 +159,8 @@ export const COMMANDS: RegisteredCommand[] = [
   ServeCommand,
   PairCommand,
   ComputersCommand,
+  // The company set up in Office on the web or phone.
+  CompanyCommand,
   // Allternit Live (live_run.v1): status, stop, approve, here.
   LiveCommand,
   ControlCommand,
@@ -206,7 +218,7 @@ export const COMMANDS: RegisteredCommand[] = [
   VaultCommand,
   CodemapCommand,
   AuthCommand,
-  SubsCommand,
+  AccountsCommand,
   ConfigCommand,
   ProfileCommand,
   PermissionProfileCommand,

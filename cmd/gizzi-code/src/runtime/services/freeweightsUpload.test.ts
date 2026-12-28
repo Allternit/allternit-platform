@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { chunk, commitBody, freeweightsKey, parseRepoId, storageLine } from "./freeweightsUpload"
+import { chunk, commitBody, freeweightsKey, parseRepoId, storageLine, uploadCheckpoint, FREEWEIGHTS_ORIGIN } from "./freeweightsUpload"
 
 describe("freeweightsKey", () => {
   test("takes only alt_ keys", () => {
@@ -36,5 +36,18 @@ describe("storageLine", () => {
     expect(storageLine({ user_cap_bytes: 5e8, used_bytes: 1e8 })).toBe("Freeweights storage: 100 MB of 500 MB")
     expect(storageLine({ user_cap_bytes: 5e8, open: false })).toContain("paused")
     expect(storageLine(undefined)).toBeUndefined()
+  })
+})
+
+describe("uploadCheckpoint", () => {
+  test("refreshing a signed URL keeps the checkpoint, changing content or reservation resets it", () => {
+    const base = FREEWEIGHTS_ORIGIN + "/api/fw/v1/lfs/up_ABC123/complete"
+    const id = "a".repeat(64)
+    const name = uploadCheckpoint(base + "?sig=first", id, 123, 10)
+    expect(uploadCheckpoint(base + "?sig=second", id, 123, 10)).toBe(name)
+    expect(uploadCheckpoint(base, "b".repeat(64), 123, 10)).not.toBe(name)
+    expect(uploadCheckpoint(base, id, 123, 20)).not.toBe(name)
+    expect(uploadCheckpoint(base.replace("up_ABC123", "up_ABC124"), id, 123, 10)).not.toBe(name)
+    expect(() => uploadCheckpoint("https://example.invalid/api/fw/v1/lfs/up_ABC123/complete", id, 123, 10)).toThrow()
   })
 })

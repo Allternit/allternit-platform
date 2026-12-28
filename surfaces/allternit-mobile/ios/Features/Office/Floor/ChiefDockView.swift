@@ -81,7 +81,7 @@ struct ChiefDockView: View {
         HStack(spacing: 10) {
             Image(systemName: "person.crop.circle")
                 .font(.title2)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityHidden(true)
             Text("Sign in to talk to your main bot")
                 .font(.subheadline)
@@ -98,7 +98,7 @@ struct ChiefDockView: View {
             HStack(spacing: 10) {
                 Image(systemName: "crown")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Color("FillNeutral")))
                     .accessibilityHidden(true)
@@ -108,13 +108,13 @@ struct ChiefDockView: View {
                         .foregroundColor(Color("TextPrimary"))
                     Text("It runs your floor: talk to it, and let it handle what you allow.")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .accessibilityHidden(true)
             }
             .frame(minHeight: 44)
@@ -157,7 +157,7 @@ struct ChiefDockView: View {
                         .lineLimit(1)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .lineLimit(1)
                 }
             }
@@ -200,7 +200,7 @@ struct ChiefDockView: View {
             Button(action: onOpenAutopilot) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 17))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 36, height: 44)
                     .contentShape(Rectangle())
             }
@@ -269,7 +269,7 @@ struct ChiefDockView: View {
                      : mic == .holding ? "Listening… release to send, drag away to cancel"
                      : "Listening… tap the mic to send")
                     .font(.caption)
-                    .foregroundColor(cancelArmed ? Theme.statusError : Color("TextSecondary"))
+                    .foregroundColor(cancelArmed ? Theme.statusError : Color.lookSecondary)
             } else if let error = dictation.errorMessage {
                 Text(plainErrorText(message: error))
                     .font(.caption)
@@ -277,7 +277,7 @@ struct ChiefDockView: View {
             } else if let sendState {
                 Text(sendState)
                     .font(.caption)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -357,7 +357,7 @@ struct ChiefDockView: View {
                 Text("\(bot.botDisplayName) suggests")
                     .font(.caption.weight(.semibold))
             }
-            .foregroundColor(Color("TextSecondary"))
+            .foregroundColor(Color.lookSecondary)
             Text(thread.displayTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(Color("TextPrimary"))
@@ -365,7 +365,7 @@ struct ChiefDockView: View {
             if let line = thread.statusLine, !line.isEmpty {
                 Text(line)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .lineLimit(2)
             }
             HStack(spacing: 6) {

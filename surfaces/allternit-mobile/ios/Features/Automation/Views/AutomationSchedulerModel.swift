@@ -430,37 +430,3 @@ enum AutomationScheduleLogic {
         return f[4].count == 1 && "01234567".contains(f[4]) ? "weekly" : "manual"
     }
 }
-
-// MARK: - Colours
-
-extension AutomationTaskItem.Kind {
-    /// TYPE_COLOR (AutomationSchedule.tsx): goal blue, routine emerald, loop purple, heartbeat amber.
-    var scheduleColor: Color {
-        switch self {
-        case .goal: return Color(hex: "#3B82F6")
-        case .routine: return Color(hex: "#10B981")
-        case .loop: return Color(hex: "#A855F7")
-        case .heartbeat: return Color(hex: "#F59E0B")
-        }
-    }
-}
-
-enum SchedulerTint {
-    /// FALLBACK_COLOR: a bot with no colour of its own.
-    static let fallback = Color(hex: "#5E5E66")
-
-    /// `tintText`: the colour pulled toward the primary text colour (62%), per
-    /// light or dark, so a tinted chip stays readable in both.
-    static func text(_ color: Color) -> Color {
-        let tint = UIColor(color)
-        return Color(uiColor: UIColor { traits in
-            let ink = (UIColor(named: "TextPrimary") ?? .label).resolvedColor(with: traits)
-            let resolved = tint.resolvedColor(with: traits)
-            var (r1, g1, b1, a1): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-            var (r2, g2, b2, a2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-            resolved.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-            ink.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-            return UIColor(red: r1 * 0.62 + r2 * 0.38, green: g1 * 0.62 + g2 * 0.38, blue: b1 * 0.62 + b2 * 0.38, alpha: 1)
-        })
-    }
-}

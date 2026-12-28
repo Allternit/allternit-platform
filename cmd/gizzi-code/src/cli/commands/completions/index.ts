@@ -62,6 +62,7 @@ export function commandEntries(modules: RegisteredCommand[] = COMMANDS): Complet
  */
 const SUBCOMMAND_HINTS: Record<string, string[]> = {
   auth: ["login", "status", "logout", "diagnose", "profile"],
+  accounts: ["add", "use", "check"],
   session: ["list", "delete", "export"],
   config: ["list", "add", "remove", "set-active", "import", "export", "profile", "telemetry"],
   db: ["path", "migrate"],

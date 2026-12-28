@@ -70,6 +70,10 @@ class RunWorkflowBody(BaseModel):
     # (session-preservation contract §7). None = the runner observes the
     # adapter's current URL, else the batch binds origin+session only.
     batch_page_url: Optional[str] = None
+    # The automation run (``run_…``) this is a step of. Its person was asked
+    # before it started, so a step that still needs a yes ends the run, and
+    # /approve doesn't take one.
+    task_run_id: Optional[str] = None
 
     @model_validator(mode="after")
     def _require_workflow_or_skill_id(self) -> "RunWorkflowBody":
@@ -134,6 +138,7 @@ async def run_workflow(
         mode="workflow",
         target_scope=body.target_scope,
     )
+    run_state.for_task = body.task_run_id is not None
     _run_store.update_status(body.run_id, "running")
 
     adapter = _get_adapter_for_planning(body.target_scope, None)
@@ -141,6 +146,9 @@ async def run_workflow(
     # Pause (missing input / safety approval) → approval_future, same pattern
     # as the replay deviation pause in computer_use_router.
     async def workflow_approval_callback(pause: Any) -> bool:
+        if run_state.for_task:
+            logger.info("Workflow run %s of a task stopped: a step was not approved", body.run_id)
+            return False
         loop = asyncio.get_event_loop()
         future: asyncio.Future = loop.create_future()
         run_state.approval_future = future

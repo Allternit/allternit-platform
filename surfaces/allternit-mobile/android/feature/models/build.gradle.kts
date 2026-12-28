@@ -38,6 +38,8 @@ dependencies {
     // LibraryNet (the /api/v1 routes), the JSON helpers and the library chrome.
     implementation(project(":feature:artifacts"))
     implementation(project(":core:auth"))
+    // Models & providers: the app's credits sheet ("Add credits") and the Cloud lock rule.
+    implementation(project(":feature:billing"))
     implementation(libs.activity.compose)
     // ChatStreamEvent (the benchmark times a streamed reply).
     implementation(project(":core:stream"))

@@ -1,0 +1,84 @@
+{
+ "name": "Corner Bakery",
+ "kind": "restaurant",
+ "made": true,
+ "seats": [
+  {
+   "id": "s1",
+   "title": "Owner",
+   "boss": null,
+   "holder": {
+    "kind": "person",
+    "name": "Sam Rivera",
+    "you": true
+   }
+  },
+  {
+   "id": "s2",
+   "title": "Finance lead",
+   "boss": "s1",
+   "holder": {
+    "kind": "person",
+    "name": "Zoë"
+   }
+  }
+ ],
+ "names": {
+  "team:engineering": "Kitchen"
+ },
+ "joined": [
+  "engineering"
+ ],
+ "over": {
+  "engineering": "s1"
+ },
+ "rules": {
+  "engineering": [
+   "A test first, then the fix"
+  ]
+ },
+ "renewals": [
+  {
+   "id": "r1",
+   "n": "Oven service",
+   "d": 5,
+   "a": 120
+  }
+ ],
+ "brains": {},
+ "docs": [
+  {
+   "id": "d1",
+   "n": "Prices.txt",
+   "s": "text",
+   "from": "You",
+   "b": [
+    [
+     "p",
+     "Prices",
+     "Bread is $4.",
+     []
+    ]
+   ]
+  }
+ ],
+ "crew": {
+  "engineering": {
+   "lead": "agent_1"
+  }
+ },
+ "leaveOut": {
+  "bank": true
+ },
+ "setup": {
+  "step": 3
+ },
+ "futureField": {
+  "keep": [
+   "me",
+   1,
+   null,
+   true
+  ]
+ }
+}

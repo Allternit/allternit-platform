@@ -261,7 +261,15 @@ struct AgentPermissionAsk: Decodable, Sendable, Equatable, Identifiable, Hashabl
         let reason: String?
     }
     private struct ToolRef: Decodable { let callID: String? }
+    struct ProjectSend: Decodable, Hashable, Sendable {
+        let projectId: String
+        let projectTitle: String
+        let message: String
+    }
+    let projectSend: ProjectSend?
+    var isProjectSend: Bool { permission.lowercased() == "project_send" }
     private struct Meta: Decodable {
+        let projectSend: ProjectSend?
         let code: String?
         let language: String?
         let files: [String]?
@@ -281,6 +289,11 @@ struct AgentPermissionAsk: Decodable, Sendable, Equatable, Identifiable, Hashabl
         patterns = ((try? c.decodeIfPresent([String].self, forKey: .patterns)) ?? nil) ?? []
         toolCallId = ((try? c.decodeIfPresent(ToolRef.self, forKey: .tool)) ?? nil)?.callID
         let meta = (try? c.decodeIfPresent(Meta.self, forKey: .metadata)) ?? nil
+        if let send = meta?.projectSend, !send.projectId.isEmpty, patterns.contains(send.projectId),
+           !send.projectTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !send.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            projectSend = send
+        } else { projectSend = nil }
         code = meta?.code
         language = meta?.language
         files = meta?.files ?? []
@@ -303,6 +316,7 @@ struct AgentPermissionAsk: Decodable, Sendable, Equatable, Identifiable, Hashabl
         case "edit", "write", "patch", "multiedit": return "Edit files"
         case "read": return "Read files"
         case "webfetch", "fetch": return "Open a web page"
+        case "project_send": return projectSend.map { "Send to " + $0.projectTitle + "?" } ?? "Incomplete project message"
         case "run_code": return "Run Python code"
         case "external_directory": return "Work outside the project folder"
         case "computer.access": return "Use apps on your computer"
@@ -319,7 +333,7 @@ struct AgentPermissionAsk: Decodable, Sendable, Equatable, Identifiable, Hashabl
     var isComputerAccess: Bool { permission.lowercased() == "computer.access" }
     var isFolderAccess: Bool { permission.lowercased() == "folder_access" }
     /// confirm_now asks never offer "Always".
-    var allowsAlways: Bool { reviewClass != "confirm_now" }
+    var allowsAlways: Bool { !isProjectSend && reviewClass != "confirm_now" }
 
     /// One line on why this ask is shown, from metadata.review.
     var reviewLine: String? {

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
 import com.allternit.core.design.AllternitTheme
 import com.allternit.core.design.R as DesignR
 import com.allternit.feature.chat.ChatAttachmentInput
@@ -118,6 +119,28 @@ internal fun ChatPage(
     var phoneArmed by remember { mutableStateOf(false) }
     val pageContext = androidx.compose.ui.platform.LocalContext.current
     val pageScope = androidx.compose.runtime.rememberCoroutineScope()
+    val activeView = androidx.compose.ui.platform.LocalView.current
+    if (codeSessionBar != null) {
+        var verified by remember(chat, chat.currentSessionId) { mutableStateOf<ChatViewModel.VerifiedResult?>(null) }
+        LaunchedEffect(chat, chat.currentSessionId) {
+            chat.verifiedResults.collect { result ->
+                if (activeView.hasWindowFocus() && chat.currentSessionId == result.activeSession && verified == null) {
+                    verified = result
+                }
+            }
+        }
+        verified?.let { result ->
+            androidx.compose.ui.window.Dialog(onDismissRequest = { verified = null },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                com.allternit.feature.artifacts.V2ArtifactScreen(
+                    artifactId = result.id, verifiedOrigin = result.originSession, verifiedVersion = result.version,
+                    onClose = { verified = null },
+                    onOpenChat = { session -> verified = null; onOpenSession?.invoke(session) },
+                    onSignIn = { verified = null; onOpenSettings() },
+                )
+            }
+        }
+    }
     var pins by remember { mutableStateOf(RailPinPrefs.pinned(pageContext)) }
 
     // A send that never reached the computer hands its text back (iOS draftToRestore).
@@ -260,8 +283,8 @@ internal fun ChatPage(
                 color = c.textSecondary, fontSize = 12.sp, maxLines = 1,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("boundThreadLine"),
             )
-            com.allternit.feature.chat.GuidanceControl(chat)
-            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f))
+            // A terminal stays solid over the wallpaper.
+            com.allternit.feature.code.BoundTerminalThread(backend, bound.runtimeId, boundTerminal, Modifier.weight(1f).background(c.bgPrimary))
         } else ChatScreen(
             subscriptionInComposer = true,
             viewModel = chat,

@@ -25,11 +25,17 @@
  *   assistant message; the chat bridges turn them into artifact cards.
  * - Abort → `POST /v1/tasks/:id/cancel`. A dropped event stream reconnects
  *   (the gateway replays missed events) until the task is terminal.
- * - Account: the one named in the request (`x-gizzi-subs-account`), else the
- *   bot's own (`BotTurn` `subsAccountId`), goes in `routing.account_id`;
+ * - Account: the thread's pick (a side thread uses its main thread's), else the one named in the request
+ *   (`x-gizzi-subs-account`), else the bot's own (`BotTurn` `subsAccountId`), goes in `routing.account_id`;
  *   absent = the gateway picks the user's default. An account the gateway
  *   cannot use now (409 `account_not_eligible`) fails the turn with a clear
  *   message — never a silent fallback to another account.
+ * - Switching a thread's account: the gateway keeps a thread on one account
+ *   and `chat.continue` always follows its mapping, whatever account is
+ *   named. `chat.create` on the same thread_id with another account_id starts
+ *   a conversation there, and its finished turn moves the mapping. So a turn
+ *   on a new pick is sent as `chat.create` with the recent text until one has
+ *   finished on that account (`saveWebAccount`).
  */
 
 import { createHash } from "crypto"
@@ -37,12 +43,13 @@ import type { LanguageModelV2, LanguageModelV2StreamPart } from "@ai-sdk/provide
 import { Log } from "@/shared/util/log"
 import { Token } from "@/shared/util/token"
 import { resolveTaskSessionID } from "@/runtime/session/stream-context"
-import * as BotTurn from "@/runtime/bots/bot-turn"
 import { FabricError, HUMAN_ACTION_HEADER, fabricFetch, fabricJson, providerDisplayName } from "./client"
 import { askProviderQuestion, confirmSend } from "./human-gate"
 import { cancelFabricTask, followFabricTask, submitFabricTask, type FabricTask, type FabricTaskBody, type FollowHandlers } from "./tasks"
 import { createThoughtStream } from "./thoughts"
 import { FabricContext } from "@/runtime/session/fabric-context"
+import { recentText, saveWebAccount, webAccount, type Selection } from "@/runtime/drivers/subscriptions"
+import { threadBot, threadPick } from "@/runtime/drivers/thread-root"
 
 const log = Log.create({ service: "fabric-lm" })
 
@@ -102,17 +109,28 @@ export class SubscriptionFabricLanguageModel implements LanguageModelV2 {
     rawCall: { rawPrompt: unknown; rawSettings: Record<string, unknown> }
   }> {
     const headers: Record<string, string | undefined> = options?.headers ?? {}
-    const prompt = lastUserText(options.prompt ?? [])
+    let prompt = lastUserText(options.prompt ?? [])
     const sessionID = resolveTaskSessionID(headers)
     const humanAction = headers[HUMAN_ACTION_HEADER]
     const requestID = headers["x-gizzi-request"] ?? `${Date.now().toString(36)}`
     const abortSignal: AbortSignal | undefined = options.abortSignal
-    const continuing = hasAssistantTurn(options.prompt ?? [])
+    let continuing = hasAssistantTurn(options.prompt ?? [])
     const fabricProvider = this.fabricProvider
     const modelClass = this.modelId
     const named = headers[SUBS_ACCOUNT_HEADER]?.trim() || undefined
-    const accountID = named ?? (BotTurn.get(sessionID)?.subsAccountId || undefined)
-    const accountSource: "request" | "bot" = named ? "request" : "bot"
+    const pick = sessionID ? await threadPick(sessionID, this.providerID) : undefined
+    const accountID = pick?.id ?? named ?? ((sessionID ? await threadBot(sessionID) : undefined)?.subsAccountId || undefined)
+    const accountSource: AccountSource = pick ? "thread" : named ? "request" : "bot"
+    if (pick && sessionID && prompt) {
+      const last = await webAccount(sessionID)
+      const settled = last?.provider === this.providerID && last.account === pick.id && last.generation === pick.generation
+      if (!settled) {
+        // First turns on this account: a new provider conversation. The person
+        // agreed to share the recent text when they switched.
+        continuing = false
+        prompt = recentText(options.prompt ?? []) + prompt
+      }
+    }
 
     const stream = new ReadableStream<LanguageModelV2StreamPart>({
       start: async (controller) => {
@@ -196,6 +214,7 @@ export class SubscriptionFabricLanguageModel implements LanguageModelV2 {
           if (abortSignal?.aborted) onAbort()
 
           let outcome = await followFabricTask(task.task_id, abortSignal, handlers)
+          await rememberAccount(sessionID, this.providerID, outcome, pick)
           // A provider question pauses the task: a person answers it on the
           // card, the answer goes to the provider as the next turn.
           for (let round = 1; outcome.status === "needs_user" && round <= MAX_QUESTION_ROUNDS; round++) {
@@ -232,11 +251,12 @@ export class SubscriptionFabricLanguageModel implements LanguageModelV2 {
             if (streamed && !streamed.endsWith("\n")) text("\n\n")
             streamed = ""
             outcome = await followFabricTask(next.task_id, abortSignal, handlers)
+            await rememberAccount(sessionID, this.providerID, outcome, pick)
           }
           if (outcome.status === "completed" || outcome.status === "partial") {
             // What fills the vendor conversation's context, read in the signed-in page.
             if (outcome.result?.context && sessionID) {
-              void FabricContext.record({ sessionID, providerID: this.providerID, modelID: this.modelId, report: outcome.result.context }).catch(() => {})
+              void FabricContext.record({ sessionID, providerID: this.providerID, modelID: this.modelId, report: outcome.result.context, accountID: taskAccount(outcome) }).catch(() => {})
             }
             const full = outcome.result?.text ?? ""
             if (full.startsWith(streamed)) text(full.slice(streamed.length))
@@ -315,8 +335,8 @@ async function submit(input: {
   modelClass: string
   /** Gateway account to run on; absent = the user's default. */
   accountID?: string
-  /** Who chose `accountID`: named in the request, or the bot's own. */
-  accountSource?: "request" | "bot"
+  /** Who chose `accountID`: the thread's pick, the request, or the bot's own. */
+  accountSource?: AccountSource
   signal?: AbortSignal
 }): Promise<FabricTask> {
   // One idempotency key per send: the continue→create fallback reuses the
@@ -341,7 +361,15 @@ async function submit(input: {
     })
   if (!input.continuing) return send("chat.create")
   try {
-    return await send("chat.continue")
+    const task = await send("chat.continue")
+    // The gateway's own mapping decides where a continued thread runs. If it is
+    // not the account the person picked, stop rather than answer from another login.
+    const runsOn = task.routing?.account_id
+    if (input.accountSource === "thread" && runsOn && runsOn !== input.accountID) {
+      await cancelFabricTask(task.task_id)
+      throw new FabricError(accountUnavailableMessage(input.fabricProvider, "thread"), 409, "account_not_eligible")
+    }
+    return task
   } catch (error) {
     // The session has turns but none on this provider yet (model switched
     // mid-conversation): start the provider thread now.
@@ -350,9 +378,32 @@ async function submit(input: {
   }
 }
 
+type AccountSource = "thread" | "request" | "bot"
+
+function taskAccount(task: FabricTask): string | undefined {
+  return task.attempts?.at(-1)?.account_id ?? task.routing?.account_id ?? undefined
+}
+
+/**
+ * After a finished turn, note the account the thread's provider conversation
+ * is on. Only when the gateway moved its mapping there: it does so for a
+ * finished turn with a reply text and a provider conversation id.
+ */
+async function rememberAccount(sessionID: string, providerID: string, task: FabricTask, pick: Selection | undefined) {
+  const account = taskAccount(task)
+  const mapped = (task.status === "completed" || task.status === "partial") &&
+    typeof task.result?.text === "string" && Boolean(task.attempts?.at(-1)?.provider_thread_id)
+  if (!account || !mapped) return
+  await saveWebAccount(sessionID, { provider: providerID, account, ...(pick?.id === account ? { generation: pick.generation } : {}) })
+    .catch((error) => log.warn("could not note the thread's account", { error: error instanceof Error ? error.message : String(error) }))
+}
+
 /** The reply's error when the chosen subscription account can't be used (Register 1). */
-export function accountUnavailableMessage(provider: string, source: "request" | "bot" = "bot"): string {
+export function accountUnavailableMessage(provider: string, source: AccountSource = "bot"): string {
   const name = providerDisplayName(provider)
+  if (source === "thread") {
+    return `The ${name} account chosen for this conversation can't be used right now (signed out, or out of its plan's limit). Pick another account and send again.`
+  }
   if (source === "request") {
     return `The ${name} account chosen for this message can't be used right now (signed out, or out of its plan's limit). Pick another account and send again.`
   }

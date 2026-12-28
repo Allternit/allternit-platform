@@ -37,7 +37,7 @@ struct IntelliSchedulePanel: View {
             Button(action: { dismiss() }) {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(width: 32, height: 32)
                     .background(Color("BgPanel"))
                     .clipShape(Circle())
@@ -125,13 +125,13 @@ struct IntelliSchedulePanel: View {
                 HStack(spacing: 6) {
                     Text(formatDate(entry.startTime))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text("→")
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                     Text(formatDate(entry.endTime))
                         .font(.caption)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
             }
 

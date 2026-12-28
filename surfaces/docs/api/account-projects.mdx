@@ -14,6 +14,8 @@ A person with no computer can still make projects (`chat`, `code`, `design`) and
 3. After that the computer's copy wins. A rename or a new description or instructions on the computer is copied back here, and a project deleted on the computer is deleted here.
 4. A delete made here while the computer is offline is a tombstone (`deleted_at`). The computer deletes its copy on its next pull.
 
+One row is not a project: Office keeps your company in a row whose metadata has `officeCompany`. No computer adopts it (the cloud answers `409`), and project lists leave it out. See [Your company in Office](/guides/office-company).
+
 Clients merge lists by id: the computer's `cowork/projects` list and this list hold the same id for an adopted project. Treat a 404 from these routes as an empty list (a cloud-api that does not have them yet).
 
 The computer pulls on boot, every 5 minutes, and within a minute of pairing.

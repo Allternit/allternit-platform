@@ -133,7 +133,7 @@ struct PhonesSheet: View {
         } else if (phones.isLoading || hub.isLoading) && !phones.hasLoaded {
             HStack(spacing: 10) {
                 ProgressView()
-                Text("Checking your bots…").foregroundColor(Color("TextSecondary"))
+                Text("Checking your bots…").foregroundColor(Color.lookSecondary)
             }
         } else if let error = phones.loadError, phones.withPhone.isEmpty {
             FriendlyStateView(style: .offline, icon: "wifi.slash", title: "Couldn't load your bots' phones",
@@ -142,7 +142,7 @@ struct PhonesSheet: View {
         } else if phones.withPhone.isEmpty {
             Text("No bot has a phone yet. Give one a number, an email address or a messaging channel.")
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
         } else {
             Section {
                 ForEach(phones.withPhone) { entry in
@@ -168,7 +168,7 @@ struct PhonesSheet: View {
                                 }
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
-                                    .foregroundColor(Color("TextSecondary"))
+                                    .foregroundColor(Color.lookSecondary)
                             }
                             .contentShape(Rectangle())
                         }

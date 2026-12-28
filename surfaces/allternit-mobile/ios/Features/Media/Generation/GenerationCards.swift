@@ -68,7 +68,7 @@ struct GenerationSheet: View {
             GenerationProgressView(callId: callId, lane: lane, mode: .full, aspect: aspect)
                 .padding(.horizontal, 16)
             if let detail = store.entry(callId)?.detail, detail.stage == .downloading, let line = Self.bytesLine(detail) {
-                Text(line).font(.footnote.monospacedDigit()).foregroundColor(Color("TextSecondary"))
+                Text(line).font(.footnote.monospacedDigit()).foregroundColor(Color.lookSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -280,7 +280,7 @@ struct GenerationFailureView: View {
                 .multilineTextAlignment(.center)
             Text(info.reason)
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let label = info.actionLabel {
@@ -382,7 +382,7 @@ struct RunningGenerationsStrip: View {
             if let f = GenerationProgressDetail.barFraction(entry.detail) {
                 Text("\(Int((f * 100).rounded()))%")
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .foregroundColor(Color("TextPrimary"))

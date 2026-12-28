@@ -55,6 +55,12 @@ data class BotRecord(val raw: JsonObject) {
     val systemPrompt: String? get() = raw.str("system_prompt")
     val status: String get() = raw.str("status") ?: "idle"
     val avatar: String? get() = raw.str("avatar")
+    /** This record with these profile fields; a null takes a field off. */
+    internal fun withProfile(fields: Map<String, JsonElement>): BotRecord {
+        val base = profile ?: JsonObject(mapOf("displayName" to JsonPrimitive(displayName)))
+        val next = JsonObject(base + fields)
+        return BotRecord(JsonObject(raw + mapOf("bot_profile" to next, "config" to JsonObject(config + ("botProfile" to next)))))
+    }
     val trustTier: String get() = raw.str("trust_tier") ?: "standard"
     val isPrimary: Boolean get() = raw.bool("is_primary") == true
     val parentAgentId: String? get() = raw.str("parent_agent_id")
@@ -125,6 +131,7 @@ data class BotThread(
     val branch: String? = null,
     val prs: List<com.allternit.feature.projects.ThreadPrRef>? = null,
     val artifactCount: Int? = null,
+    val orderedBy: com.allternit.feature.projects.OrderedBy? = null,
 ) {
     /** The list group: threads in review (not resolved) get their own "Ready for review" group. */
     val listGroup: String get() = if (status == "review" && group != "resolved") "review" else group
@@ -165,7 +172,7 @@ data class BotThread(
                 dependencyConditions = (o["dependencyConditions"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
                 workerKind = o.str("workerKind"),
                 resultKind = o.str("resultKind"),
-                branch = adds.branch, prs = adds.prs, artifactCount = adds.artifactCount,
+                branch = adds.branch, prs = adds.prs, artifactCount = adds.artifactCount, orderedBy = adds.orderedBy,
             )
         }
 
@@ -292,7 +299,8 @@ internal fun <T> BotsResult<T>.orNull(): T? = (this as? BotsResult.Ok)?.value
 data class AccountBot(val id: String, val title: String, val brief: String) {
     companion object {
         fun from(o: JsonObject): AccountBot? {
-            if (o.str("deleted_at") != null) return null
+            // `officeCompany` is the company Office keeps in the account, not a bot.
+            if (o.str("deleted_at") != null || o.child("metadata")?.str("officeCompany") != null) return null
             val id = o.str("id") ?: return null
             return AccountBot(id, o.str("title") ?: "Bot", (o.str("instructions") ?: o.str("description")).orEmpty())
         }
@@ -309,15 +317,19 @@ object BotsApi {
             else -> BotsResult.Failed(r.friendly(doing), (r as? ApiResult.HttpError)?.status)
         }
 
-    private suspend fun send(method: String, path: String, body: JsonElement?, doing: String): BotsResult<JsonElement> =
-        when (val r = LibraryNet.send(method, path, body)) {
+    private suspend fun send(method: String, path: String, body: JsonElement?, doing: String, byPerson: Boolean = false): BotsResult<JsonElement> =
+        when (val r = if (byPerson) LibraryNet.sendAsPerson(method, path, body) else LibraryNet.send(method, path, body)) {
             is ApiResult.Ok -> BotsResult.Ok(r.value)
             else -> BotsResult.Failed(r.friendly(doing), (r as? ApiResult.HttpError)?.status)
         }
 
     // Agents (AgentClient)
     suspend fun listAgents(): BotsResult<List<BotRecord>> =
-        get("agents", "load your bots") { j -> j.listUnder("agents").map { BotRecord(it) }.filter { it.id.isNotEmpty() } }
+        get("agents", "load your bots") { j -> j.listUnder("agents").map { BotRecord(it) }.filter { it.id.isNotEmpty() }.also { lastAgents = it } }
+
+    /** The last roster any screen loaded; empty until one has. */
+    var lastAgents: List<BotRecord> = emptyList()
+        private set
 
     suspend fun getAgent(id: String): BotsResult<BotRecord> =
         get("agents/${esc(id)}", "load this bot") { j -> BotRecord(j.obj?.child("agent") ?: j.obj ?: JsonObject(emptyMap())) }
@@ -327,24 +339,25 @@ object BotsApi {
         createAgentRaw(body).also { if (it is BotsResult.Ok) com.allternit.core.api.ActivityClient.track("bot.created", "template_id" to (com.allternit.core.api.ActivityClient.id(templateId) ?: "custom")) }
 
     private suspend fun createAgentRaw(body: JsonObject): BotsResult<String> {
-        when (val r = send("POST", "agents", body, "create the bot")) {
+        when (val r = send("POST", "agents", body, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { return BotsResult.Ok(it) }
             is BotsResult.Failed -> if (r.status != 400 && r.status != 422) return r
         }
         val keys = listOf("name", "description", "type", "model", "provider", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile", "config", "system_prompt")
         val minimal = JsonObject(body.filterKeys { it in keys })
-        return when (val r = send("POST", "agents", minimal, "create the bot")) {
+        return when (val r = send("POST", "agents", minimal, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { BotsResult.Ok(it) } ?: BotsResult.Failed("The bot wasn't created.")
             is BotsResult.Failed -> r
         }
     }
 
     /** `PATCH agents/:id`, falling back to PUT on runtimes without PATCH (iOS MeetAgentsAPI.update). */
-    suspend fun updateAgent(id: String, body: JsonObject): BotsResult<Unit> =
-        when (val r = send("PATCH", "agents/${esc(id)}", body, "save the bot")) {
+    /** [byPerson] false is for a save the app makes on its own: it then can't raise the bot's limits. */
+    suspend fun updateAgent(id: String, body: JsonObject, byPerson: Boolean = true): BotsResult<Unit> =
+        when (val r = send("PATCH", "agents/${esc(id)}", body, "save the bot", byPerson)) {
             is BotsResult.Ok -> BotsResult.Ok(Unit)
             is BotsResult.Failed -> if (r.status == 404 || r.status == 405) {
-                when (val p = send("PUT", "agents/${esc(id)}", body, "save the bot")) {
+                when (val p = send("PUT", "agents/${esc(id)}", body, "save the bot", byPerson)) {
                     is BotsResult.Ok -> BotsResult.Ok(Unit)
                     is BotsResult.Failed -> p
                 }
@@ -370,11 +383,19 @@ object BotsApi {
 
     private suspend fun createFromTemplateRaw(templateId: String): BotsResult<String> =
         if (templateId.startsWith(BundledTemplates.ID_PREFIX)) {
-            BundledTemplates.createBody(templateId)?.let { createAgent(it, templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
-        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot")) {
+            BundledTemplates.createBody(templateId)?.let { createAgent(withFreeCharacter(it), templateId.removePrefix(BundledTemplates.ID_PREFIX)) } ?: BotsResult.Failed("This template can't be created on this device.")
+        } else when (val r = send("POST", "agents/from-template", buildJsonObject { put("template_id", templateId) }, "create the bot", byPerson = true)) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.child("agent")?.str("id") ?: r.value.obj?.str("agent_id") ?: r.value.obj?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
+
+    /** The template's own look unless another bot wears it, read fresh so bots made in a row see each other. */
+    private suspend fun withFreeCharacter(body: JsonObject): JsonObject {
+        val own = NewBotCharacter.wornSheet(body["config"] as? JsonObject) ?: return body
+        val worn = (listAgents() as? BotsResult.Ok)?.value
+            ?.filter { it.isBot && it.status != "archived" }?.mapNotNull { NewBotCharacter.wornSheet(it.config) }
+        return NewBotCharacter.wearing(body, NewBotCharacter.pickForRoster(worn, own))
+    }
 
     // Workspace files (AgentClient / HermesClient)
     suspend fun listWorkspaceFiles(agentId: String): BotsResult<List<WorkspaceFileInfo>> =
@@ -570,9 +591,11 @@ object BotsApi {
         }, "store the greeting")
     }
 
-    suspend fun sendUserMessage(sessionId: String, text: String, attachments: List<AttachmentRef> = emptyList()): BotsResult<JsonElement> =
+    /** [source] says where it was typed when that isn't the chat ("steer": while watching the bot's computer). */
+    suspend fun sendUserMessage(sessionId: String, text: String, attachments: List<AttachmentRef> = emptyList(), source: String? = null): BotsResult<JsonElement> =
         send("POST", "agent-sessions/${esc(sessionId)}/messages", buildJsonObject {
             put("text", text)
+            if (source != null) put("source", source)
             BotAttachments.addTo(this, attachments)
             putJsonObject("metadata") { put("time_zone", java.util.TimeZone.getDefault().id) }
         }, "send it")
@@ -681,7 +704,7 @@ object BotsApi {
         }
 
     suspend fun install(id: String): BotsResult<String> =
-        when (val r = send("POST", "agent-marketplace/listings/${esc(id)}/install", null, "install the agent")) {
+        when (val r = send("POST", "agent-marketplace/listings/${esc(id)}/install", null, "install the agent", byPerson = true)) {
             is BotsResult.Ok -> BotsResult.Ok(r.value.obj?.str("agent_id") ?: r.value.obj?.child("agent")?.str("id").orEmpty())
             is BotsResult.Failed -> r
         }
@@ -723,7 +746,7 @@ internal suspend fun ChatBackend.runtimeResult(method: String, path: String, bod
  * Bots mode's shared state (iOS BotModeStore + AgentHubStore.agents): the account's bots, every
  * thread, group chats and bot projects; pins and the canonical main-chat ids live on the device.
  */
-class BotModeStore(private val context: Context) {
+class BotModeStore(internal val context: Context) {
     private val prefs = context.getSharedPreferences("allternit_bots", Context.MODE_PRIVATE)
 
     var agents by mutableStateOf<List<BotRecord>>(emptyList()); private set
@@ -760,6 +783,11 @@ class BotModeStore(private val context: Context) {
         }
 
     fun bot(id: String): BotRecord? = agents.firstOrNull { it.id == id }
+
+    /** Shows a bot with these profile fields until it is read again (a null takes a field off). */
+    fun showProfile(id: String, fields: Map<String, JsonElement>) {
+        agents = agents.map { b -> if (b.id == id) b.withProfile(fields) else b }
+    }
     fun isPinned(id: String) = id in pinnedBotIds
     /** Promote or unpromote (Desktop BotModeStore.pinnedBotIds). Per device, at most [MAX_PROMOTED]; returns the cap message when a 4th is refused. */
     fun togglePin(id: String): String? {
@@ -824,12 +852,14 @@ class BotModeStore(private val context: Context) {
         }
     }
 
-    suspend fun refreshGroups() { BotsApi.listGroups().orNull()?.let { groups = it.sortedByDescending { g -> g.updatedAt } } }
+    /** A room whose bots are talking keeps what was said here, which the account may not have yet. */
+    suspend fun refreshGroups() { BotsApi.listGroups().orNull()?.let { all -> groups = all.map { GroupChatRounds.room(it.id)?.summary() ?: it }.sortedByDescending { g -> g.updatedAt } } }
 
     // Groups (iOS BotModeStore createGroup / saveGroup / deleteGroup)
     fun group(id: String): GroupRoom? = groups.firstOrNull { it.id == id }?.room
 
-    private fun putGroup(room: GroupRoom) {
+    /** Puts the room as it is now on screen, without saving it. */
+    internal fun putGroup(room: GroupRoom) {
         val row = room.summary()
         groups = if (groups.any { it.id == room.id }) groups.map { if (it.id == room.id) row else it } else listOf(row) + groups
     }
@@ -885,7 +915,7 @@ class BotModeStore(private val context: Context) {
         if (result is BotsResult.Ok) {
             remember(result.value, bot.id)
             // The server pin, so every device opens the same main chat (iOS writeServerPin).
-            BotsApi.updateAgent(bot.id, buildJsonObject { put("config", JsonObject(bot.config + ("canonicalThreadId" to JsonPrimitive(result.value)))) })
+            BotsApi.updateAgent(bot.id, buildJsonObject { put("config", JsonObject(bot.config + ("canonicalThreadId" to JsonPrimitive(result.value)))) }, byPerson = false)
         }
         result
     }

@@ -36,7 +36,7 @@ struct RunOnPhoneRow: View {
                             .foregroundColor(Color("TextPrimary"))
                         Text(subtitle)
                             .font(.system(size: 11))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                     }
                     Spacer(minLength: 8)
                     if current == .checking {
@@ -44,7 +44,7 @@ struct RunOnPhoneRow: View {
                     } else {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                             .opacity(0.6)
                     }
                 }
@@ -110,7 +110,7 @@ struct RunOnPhoneRow: View {
     private func message(_ title: String, _ body: String, action: String?, _ run: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(Color("TextPrimary"))
-            Text(body).font(.system(size: 12)).foregroundColor(Color("TextSecondary"))
+            Text(body).font(.system(size: 12)).foregroundColor(Color.lookSecondary)
             if let action {
                 Button(action, action: run)
                     .font(.system(size: 12, weight: .semibold))

@@ -16,6 +16,7 @@ enum SettingsPageID: String, CaseIterable, Hashable, Identifiable {
     case deviceAccess = "device-access"
     case selfHosted = "self-hosted"
     case testCases = "test-cases"
+    case vault
 
     var id: String { rawValue }
 
@@ -66,6 +67,7 @@ enum SettingsPageID: String, CaseIterable, Hashable, Identifiable {
         case .deviceAccess: return "Device Access"
         case .selfHosted: return "Self-hosted server"
         case .testCases: return "Test cases"
+        case .vault: return "Vault"
         }
     }
 
@@ -105,6 +107,7 @@ enum SettingsPageID: String, CaseIterable, Hashable, Identifiable {
         case .videoProviders: return "film"
         case .mcp: return "cable.connector"
         case .apiKeys: return "key"
+        case .vault: return "lock.rectangle"
         case .remoteControl: return "iphone"
         case .infrastructure: return "cloud"
         case .security: return "shield"
@@ -146,6 +149,7 @@ enum SettingsPageID: String, CaseIterable, Hashable, Identifiable {
         case .twin: return (.bots, 8)
         case .lens: return (.bots, 9)
         case .deviceAccess: return (.bots, 10)
+        case .vault: return (.bots, 11)
         case .computers: return (.computers, 1)
         case .devices: return (.computers, 2)
         case .cowork: return (.computers, 3)

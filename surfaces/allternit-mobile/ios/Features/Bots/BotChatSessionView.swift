@@ -41,8 +41,9 @@ struct BotChatSessionView: View {
     @State private var lookChoice: String? = nil
     @State private var viewSaveError: String? = nil
     @EnvironmentObject private var navigator: BotNavigator
-    @State private var isBackgroundPresented = false
+    @State private var isCustomizePresented = false
     @State private var isEditFormPresented = false
+    @State private var isAccountPresented = false
     @State private var isDetailsPresented = false
     @State private var threadEnvironment: ThreadEnvironment? = nil
     @State private var threadEnvironmentState: BotThreadDetailsSheet.LoadState = .loading
@@ -93,7 +94,7 @@ struct BotChatSessionView: View {
                     Image(systemName: "folder").font(.system(size: 10.5))
                     Text(folder.name).font(.system(size: 11.5)).lineLimit(1)
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
                 .background(Capsule().fill(Color("BgPanel")))
@@ -123,17 +124,25 @@ struct BotChatSessionView: View {
         return BotAccentPalette.prefersLightText(on: own) ? .dark : .light
     }
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.activeLook) private var activeLook
+
+    private var lookPage: LookScreen {
+        LookScreen(surface: .bot, scope: .bot(bot.id), botStage: looks.stage(for: bot),
+                   colors: [colors.hex(for: bot)].compactMap { $0 })
+    }
 
     var body: some View {
         content
             // A Look background colour decides the text: light text on a dark colour, dark text
             // on a light one, whatever the app theme (a light Mist page in dark mode stays readable).
-            .environment(\.colorScheme, lookScheme)
+            .environment(\.colorScheme, activeLook == nil ? lookScheme : systemScheme)
             // The bot's colour: a wash at the top of its chat (and its bar), your
             // bubbles, and the drawer while this chat is open. With a stage
             // background the screens above draw only the wash over it.
             .background {
-                if let own = look.color {
+                if activeLook != nil {
+                    LookPageBackground(today: .clear)
+                } else if let own = look.color {
                     // The Look's background colour is the page; the look draws over it.
                     ZStack {
                         Color(hex: own)
@@ -155,8 +164,10 @@ struct BotChatSessionView: View {
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { threadTop }
             .backdropTouches(backdropVariant != "plain")
-            .environment(\.backdropUnderneath, backdropVariant != "plain")
-            .publishesRailBackdrop(backdropVariant == "plain" ? nil : RailBackdropStore.Look(
+            .environment(\.backdropUnderneath, activeLook != nil || backdropVariant != "plain")
+            .lookOnGlass()
+            .lookScreen(lookPage)
+            .publishesRailBackdrop(activeLook != nil || backdropVariant == "plain" ? nil : RailBackdropStore.Look(
                 colors: [colors.hex(for: bot)].compactMap { $0 }, variant: backdropVariant, mode: .bots))
             .sheet(isPresented: $isDetailsPresented) {
                 if let thread {
@@ -165,6 +176,7 @@ struct BotChatSessionView: View {
                         status: thread.status,
                         kind: thread.kind,
                         botName: bot.botDisplayName,
+                        orderedBy: thread.kind == "task" ? thread.orderedBy : nil,
                         environmentState: threadEnvironmentState,
                         environment: threadEnvironment,
                         resolvable: thread.kind == "task" && thread.group != "resolved" && thread.status != "proposed",
@@ -186,6 +198,9 @@ struct BotChatSessionView: View {
                         environmentState: .loaded, environment: nil, resolvable: false, acting: false, onResolve: {})
                 }
             }
+            .sheet(isPresented: $isAccountPresented) {
+                BotAccountSheet(bot: currentBot, sessionId: sessionId, isStreaming: viewModel.isStreaming)
+            }
             .sheet(isPresented: $isEditFormPresented) {
                 EditBotSheet(botId: bot.id) { Task { await store.refreshAll() } }
             }
@@ -199,8 +214,8 @@ struct BotChatSessionView: View {
             } message: {
                 Text(deleteError ?? "")
             }
-            .sheet(isPresented: $isBackgroundPresented) {
-                BotLookSheet(bot: bot, accent: colors.hex(for: bot))
+            .sheet(isPresented: $isCustomizePresented) {
+                CustomizePanel(target: .bot(id: bot.id, screen: lookPage), tab: .this)
             }
             .background(KeepsSwipeBack())
             #if DEBUG
@@ -208,11 +223,12 @@ struct BotChatSessionView: View {
                 ScrollView { BotAccentPicker(accent: debugAccent) { debugAccent = $0 }.padding(16) }
                     .presentationDetents([.medium])
             }
-            // `-open-bot-look 1` / `-open-bot-edit 1`: open the Look sheet or the edit form (screenshots).
+            // `-open-bot-look 1` / `-open-bot-edit 1`: open Customize or the edit form (screenshots).
             .task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if UserDefaults.standard.string(forKey: "open-bot-look") != nil { isBackgroundPresented = true }
+                if UserDefaults.standard.string(forKey: "open-bot-look") != nil { isCustomizePresented = true }
                 if UserDefaults.standard.string(forKey: "open-bot-edit") != nil { isEditFormPresented = true }
+                if UserDefaults.standard.string(forKey: "open-bot-account") != nil { isAccountPresented = true }
                 if UserDefaults.standard.string(forKey: "open-bot-accent") != nil { isAccentDebugPresented = true }
             }
             #endif
@@ -253,6 +269,11 @@ struct BotChatSessionView: View {
     /// The flight between the stage and the thread top (FLIGHT: 0.44s).
     private var flight: Animation? {
         reduceMotion ? nil : .timingCurve(0.65, 0, 0.35, 1, duration: 0.44)
+    }
+
+    private func showAccount() {
+        Haptics.light()
+        isAccountPresented = true
     }
 
     private func dock() {
@@ -376,7 +397,7 @@ struct BotChatSessionView: View {
                 ProgressView()
                 BotNameText("Opening \(bot.botDisplayName)…", size: 13, ink: "TextSecondary")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -403,7 +424,8 @@ struct BotChatSessionView: View {
             onStop: viewModel.isStreaming ? { viewModel.stopStreaming() } : nil,
             // Take over: the bot's computer, as the web opens its computer pane.
             onTakeOver: { navigator.open(.botComputer(bot.id)) },
-            greeting: stageGreeting(sessionId: sessionId)
+            greeting: stageGreeting(sessionId: sessionId),
+            onAvatar: showAccount
         )
     }
 
@@ -470,7 +492,7 @@ struct BotChatSessionView: View {
         HStack(spacing: 8) {
             Text(threadRuntime?.name ?? "")
                 .font(.footnote)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
                 .lineLimit(1)
             Spacer(minLength: 4)
             if viewMode == "runtime", threadLooks.count > 1 {
@@ -573,14 +595,14 @@ struct BotChatSessionView: View {
                 if let meta {
                     Text(meta)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
                 if let dot {
                     Circle().fill(Theme.statusWarning).frame(width: 6, height: 6)
                         .accessibilityLabel("\(dot) waiting on you")
                 }
             }
-            .foregroundColor(on ? Color("TextPrimary") : Color("TextSecondary"))
+            .foregroundColor(on ? Color("TextPrimary") : Color.lookSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             // 26 pt drawn, so the row clears the chip on the card's top
@@ -759,13 +781,14 @@ struct BotChatSessionView: View {
         let compact = listDocked
         return HStack(spacing: compact ? 0 : 8) {
             // The bot's spot in the thread top: empty while it stands on its
-            // stage; once docked, a tap brings it back out.
-            Button { undock() } label: {
+            // stage; once docked, a tap opens its card (plan usage, account).
+            // ⋯ › Show brings it back out.
+            Button(action: showAccount) {
                 BotAvatarView(bot: bot, size: compact ? Self.dockAvatar : 28)
                     .overlay(alignment: .bottomTrailing) {
                         if !compact {
                             Circle()
-                                .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color("TextTertiary"))
+                                .fill(live.waiting ? Theme.statusWarning : live.live ? Theme.statusInfo : Color.lookTertiary)
                                 .frame(width: 8, height: 8)
                                 .overlay(Circle().stroke(Color("BgPanel"), lineWidth: 2))
                                 .offset(x: 2, y: 2)
@@ -776,7 +799,7 @@ struct BotChatSessionView: View {
             }
             .buttonStyle(.plain)
             .disabled(onStage)
-            .accessibilityLabel("Show \(bot.botDisplayName)")
+            .accessibilityLabel("\(bot.botDisplayName), usage and account")
             .accessibilityHidden(onStage)
             if !compact {
                 Button { deckTab = .bot } label: {
@@ -815,6 +838,13 @@ struct BotChatSessionView: View {
                 Label(desktop.entry(for: bot.id)?.status?.status == .running ? "Computer · running" : "Computer",
                       systemImage: "desktopcomputer")
             }
+            if store.bots.contains(where: { $0.id != bot.id }) {
+                Menu("Switch bot") {
+                    ForEach(store.bots.filter { $0.id != bot.id }, id: \.id) { other in
+                        Button(other.botDisplayName) { navigator.open(.chat(botId: other.id, sessionId: nil)) }
+                    }
+                }
+            }
             Button { deckTab = .threads } label: {
                 Label("Switch thread", systemImage: "list.bullet")
             }
@@ -829,8 +859,8 @@ struct BotChatSessionView: View {
                 // Runs on, Tools and Resolve live in Details, not the header (Shell IA D3).
                 Button { isDetailsPresented = true } label: { Label("Details", systemImage: "info.circle") }
             }
-            Button { isBackgroundPresented = true } label: {
-                Label("Look", systemImage: "paintbrush")
+            Button { isCustomizePresented = true } label: {
+                Label("Customize", systemImage: "paintbrush")
             }
             Button { isEditFormPresented = true } label: {
                 Label("Edit bot", systemImage: "pencil")

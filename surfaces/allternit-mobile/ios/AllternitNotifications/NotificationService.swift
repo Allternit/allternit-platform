@@ -20,18 +20,19 @@ final class NotificationService: UNNotificationServiceExtension {
         _ request: UNNotificationRequest,
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
-        delivery.begin(original: request.content, handler: contentHandler)
+        let content = Self.askCategorized(request.content)
+        delivery.begin(original: content, handler: contentHandler)
 
         let info = request.content.userInfo
         let data = info["data"] as? [String: Any]
         guard data?["private"] as? Bool == true,
               let eventId = data?["eventId"] as? String, !eventId.isEmpty else {
-            delivery.finish(request.content)
+            delivery.finish(content)
             return
         }
 
         let delivery = self.delivery
-        let original = UnsafeContent(request.content)
+        let original = UnsafeContent(content)
         let work = Task {
             let result = await Self.enrich(original.value, eventId: eventId)
             delivery.finish(result)
@@ -46,6 +47,17 @@ final class NotificationService: UNNotificationServiceExtension {
     /// iOS is about to kill the extension: deliver what we have.
     override func serviceExtensionTimeWillExpire() {
         delivery.finish(nil)
+    }
+
+    /// An ACI_HUMAN push that names one ask gets the category whose button
+    /// reads "Click when done" (registered by the app).
+    private static func askCategorized(_ content: UNNotificationContent) -> UNNotificationContent {
+        let data = content.userInfo["data"] as? [String: Any]
+        guard content.categoryIdentifier == "ACI_HUMAN",
+              let askId = data?["ask_id"] as? String, !askId.isEmpty,
+              let mutable = content.mutableCopy() as? UNMutableNotificationContent else { return content }
+        mutable.categoryIdentifier = "ACI_HUMAN_ASK"
+        return mutable
     }
 
     // MARK: Fetch + build

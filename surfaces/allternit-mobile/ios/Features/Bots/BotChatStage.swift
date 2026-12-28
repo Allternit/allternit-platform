@@ -34,6 +34,8 @@ struct BotChatStage: View {
     /// Empty main chat: the bot's hello as a speech bubble under the avatar
     /// (web BotLiveStage `greeting`); the transcript stays away until someone speaks.
     var greeting: String? = nil
+    /// A tap on the bot opens its card (plan usage, account).
+    var onAvatar: (() -> Void)? = nil
 
     @ObservedObject private var colors = BotColorStore.shared
     @ObservedObject private var store = BotModeStore.shared
@@ -59,7 +61,7 @@ struct BotChatStage: View {
             face
             Text(statusLine ?? " ")
                 .font(.system(size: 13))
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.updatesFrequently)
             if let greeting {
@@ -154,13 +156,17 @@ struct BotChatStage: View {
                 .opacity(floating ? 0.32 : 0.5)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, faceSize * 0.02)
-            BotAvatarView(bot: bot, size: faceSize, live: true)
+            BotAvatarView(bot: bot, size: faceSize, live: true, working: working)
                 .offset(y: floating ? -9 : 0)
                 .scaleEffect(working && !reduceMotion ? 1.03 : 1)
         }
         .frame(width: faceSize, height: faceSize)
+        .contentShape(Circle())
+        .onTapGesture { onAvatar?() }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bot.botDisplayName)
+        .accessibilityLabel(onAvatar == nil ? bot.botDisplayName : "\(bot.botDisplayName), usage and account")
+        .accessibilityAddTraits(onAvatar == nil ? [] : .isButton)
+        .accessibilityAction { onAvatar?() }
     }
 
     // MARK: Cards
@@ -217,12 +223,12 @@ struct BotChatStage: View {
             StageCard(label: "Before I start", accent: accent) {
                 ForEach(files) { file in
                     HStack(spacing: 8) {
-                        Image(systemName: file.fileIcon).foregroundColor(Color("TextSecondary"))
+                        Image(systemName: file.fileIcon).foregroundColor(Color.lookSecondary)
                         Text(file.filename).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                         Button { files.removeAll { $0.id == file.id } } label: {
                             Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Color("TextTertiary"))
+                                .foregroundColor(Color.lookTertiary)
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
@@ -281,7 +287,7 @@ struct BotChatStage: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundColor(Color("TextPrimary")).lineLimit(1)
                 if let detail {
-                    Text(detail).font(.system(size: 12)).foregroundColor(Color("TextSecondary")).lineLimit(1)
+                    Text(detail).font(.system(size: 12)).foregroundColor(Color.lookSecondary).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -359,7 +365,7 @@ struct StageCard<Content: View>: View {
             Text(label.uppercased())
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.7)
-                .foregroundColor(accent ?? Color("TextTertiary"))
+                .foregroundColor(accent ?? Color.lookTertiary)
             content()
         }
         .padding(.horizontal, 14)

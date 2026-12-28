@@ -196,7 +196,7 @@ struct DecisionsDeckView: View {
                             .font(.footnote)
                             .multilineTextAlignment(.center)
                     }
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
                 } else {
@@ -225,13 +225,13 @@ struct DecisionsDeckView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("\(items.count) waiting for you")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                 Spacer(minLength: 0)
                 if items.count > 1, !collapsed {
                     HStack(spacing: 0) {
                         Text("\(at + 1) of \(items.count)")
                             .font(.footnote.monospacedDigit())
-                            .foregroundColor(Color("TextSecondary"))
+                            .foregroundColor(Color.lookSecondary)
                         pagerButton("chevron.left", label: "Previous decision", disabled: at == 0) { index = at - 1 }
                         pagerButton("chevron.right", label: "Next decision", disabled: at >= items.count - 1) { index = at + 1 }
                     }
@@ -246,7 +246,7 @@ struct DecisionsDeckView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .accessibilityLabel(collapsed ? "Expand decisions" : "Collapse decisions")
             }
             if !collapsed {
@@ -282,7 +282,7 @@ struct DecisionsDeckView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundColor(disabled ? Color("TextTertiary") : Color("TextSecondary"))
+        .foregroundColor(disabled ? Color.lookTertiary : Color.lookSecondary)
         .disabled(disabled)
         .accessibilityLabel(label)
     }
@@ -300,7 +300,7 @@ struct DecisionsDeckView: View {
                     .foregroundColor(Color("TextPrimary"))
                 Text("\(approvals.count) waiting")
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
             }
             ForEach(approvals) { approval in
                 FactoryApprovalCard(approval: approval)
@@ -312,7 +312,7 @@ struct DecisionsDeckView: View {
         HStack(spacing: 12) {
             Text(message)
                 .font(.footnote)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button("Retry") { store.retry() }
@@ -348,7 +348,7 @@ struct FactoryApprovalCard: View {
             if !approval.summary.isEmpty {
                 Text(approval.summary)
                     .font(.footnote)
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if approval.isHighRisk, let reason = approval.riskReason, !reason.isEmpty {
@@ -358,7 +358,7 @@ struct FactoryApprovalCard: View {
             }
             Text("Node \(approval.nodeId)")
                 .font(.caption2)
-                .foregroundColor(Color("TextTertiary"))
+                .foregroundColor(Color.lookTertiary)
             HStack(spacing: 8) {
                 Button("Later") { showsLater.toggle() }
                     .buttonStyle(QuestionCardButtonStyle(kind: .quiet))

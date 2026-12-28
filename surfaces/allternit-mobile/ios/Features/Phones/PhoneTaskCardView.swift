@@ -72,7 +72,7 @@ extension PhoneTaskCardModel.Status {
         case .waitingApproval: return .orange
         case .done: return .green
         case .denied, .failed: return .red
-        case .approvalTimeout, .phoneLocked, .offline: return Color("TextSecondary")
+        case .approvalTimeout, .phoneLocked, .offline: return Color.lookSecondary
         }
     }
 }
@@ -417,7 +417,7 @@ struct PhoneTaskCardView: View {
                     .foregroundColor(Color("TextPrimary"))
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if card.endedAt != nil { RunElapsedText(card: card).font(.system(size: 12)).foregroundColor(Color("TextSecondary")) }
+                if card.endedAt != nil { RunElapsedText(card: card).font(.system(size: 12)).foregroundColor(Color.lookSecondary) }
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
@@ -444,7 +444,7 @@ struct PhoneTaskCardView: View {
                     if card.status.isActive || card.endedAt != nil { RunElapsedText(card: card).font(.system(size: 11)) }
                     if !hosted { RunStatusPill(card: card) }
                 }
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
                 Text(card.goal)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(Color("TextPrimary"))
@@ -455,12 +455,12 @@ struct PhoneTaskCardView: View {
                 }
                 Text(stepLine)
                     .font(.system(size: 12))
-                    .foregroundColor(Color("TextSecondary"))
+                    .foregroundColor(Color.lookSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = AppMapCopy.cardLine(mapSteps: card.mapSteps, modelCalls: card.modelCalls, app: card.mapApp) {
                     Label { Text(line) } icon: { Image(systemName: "map") }
                         .font(.system(size: 12))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityElement(children: .combine)
                 }
@@ -495,7 +495,7 @@ struct PhoneTaskCardView: View {
                 // No kept frame (404) or not the owner: a quiet placeholder, never an error.
                 Image(systemName: "iphone.gen3")
                     .font(.system(size: 22))
-                    .foregroundColor(Color("TextTertiary"))
+                    .foregroundColor(Color.lookTertiary)
             }
         }
         .frame(width: 64, height: 116)

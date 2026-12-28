@@ -27,7 +27,7 @@ struct LiveModeLookSection: View {
                 .foregroundColor(Color("TextPrimary"))
             Text("What moves around the A:// mark or a bot's avatar while you talk by voice.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             Picker("Style set", selection: $showMotion) {
                 Text("Motion").tag(true)
@@ -41,7 +41,7 @@ struct LiveModeLookSection: View {
             colourChips
             Text("Bot's colour follows whichever bot you talk with. Muted and stopped calls turn grey.")
                 .font(.caption)
-                .foregroundColor(Color("TextSecondary"))
+                .foregroundColor(Color.lookSecondary)
 
             if bot == nil {
                 Text("Caption size").font(.footnote.weight(.semibold)).foregroundColor(Color("TextPrimary"))
@@ -62,7 +62,7 @@ struct LiveModeLookSection: View {
                     tile(title: "Same as Settings", subtitle: store.style.name, selected: ownStyle == nil) {
                         store.setOwnStyle(nil, for: bot.id)
                     } preview: {
-                        Text("Settings").font(.caption2).foregroundColor(Color("TextSecondary"))
+                        Text("Settings").font(.caption2).foregroundColor(Color.lookSecondary)
                     }
                 }
                 ForEach(SpeakerStyle.allCases.filter { $0.isMotion == showMotion }) { style in
@@ -102,7 +102,7 @@ struct LiveModeLookSection: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Color("TextPrimary") : Color("BorderSubtle"), lineWidth: selected ? 2 : 1))
                 Text(title).font(.caption.weight(selected ? .semibold : .regular)).foregroundColor(Color("TextPrimary")).lineLimit(1)
-                if let subtitle { Text(subtitle).font(.caption2).foregroundColor(Color("TextSecondary")).lineLimit(1) }
+                if let subtitle { Text(subtitle).font(.caption2).foregroundColor(Color.lookSecondary).lineLimit(1) }
             }
             .frame(width: 96, alignment: .leading)
         }

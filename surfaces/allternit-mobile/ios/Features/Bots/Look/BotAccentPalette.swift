@@ -144,7 +144,7 @@ struct BotAccentPicker: View {
                          ? "That colour is too light to read on white (\(String(format: "%.1f", warning.onWhite)) to 1; it needs 3 to 1)."
                          : "That colour is too dark to read on graphite (\(String(format: "%.1f", warning.onGraphite)) to 1; it needs 3 to 1).")
                         .font(.system(size: 12.5))
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let fix = warning.fix {
                         Button { self.warning = nil; custom = Color(hex: fix); onPick(fix) } label: {

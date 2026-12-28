@@ -264,6 +264,10 @@ pub fn collect(conn: &Connection, owner: &str, skill_roots: &[PathBuf], bot_work
             if let Some(Value::String(url)) = row.get_mut("git_remote") {
                 *url = strip_userinfo(url);
             }
+            // `redact` goes by field name, and an environment value can have any name.
+            if let Some(harness) = row.get_mut("harness_config") {
+                *harness = crate::agent_routes::harness_without_credentials(harness.take());
+            }
             let mut value = Value::Object(row);
             redact(&mut value);
             let stem = file_name(&name, &id);

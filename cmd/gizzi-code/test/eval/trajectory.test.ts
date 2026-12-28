@@ -54,6 +54,44 @@ describe("toTrajectory", () => {
     expect(t.effects).toEqual([{ node: "main", tool: "mcp__x__y", committed: true }])
   })
 
+  test("calls made through Lean's shell are steps under their own names", () => {
+    const e = (sequence: number, kind: string, data: Record<string, unknown>) => ({ sequence, sessionID: "s", kind, time: sequence, data }) as SessionTrace.Entry
+    const t = toTrajectory([
+      e(1, "guidance.updated", { effective: "lean", status: "active" }),
+      e(2, "part.updated", { type: "tool", callID: "b", tool: "bash", state: { status: "running" } }),
+      e(3, "guidance.capability", { name: "webfetch", callID: "b:capability:1", status: "started" }),
+      e(4, "guidance.capability", { name: "webfetch", callID: "b:capability:1", status: "completed" }),
+      e(5, "guidance.capability", { name: "mcp__mail__send", callID: "b:capability:2", status: "started" }),
+      e(6, "guidance.capability", { name: "mcp__mail__send", callID: "b:capability:2", status: "effect_unknown" }),
+      e(7, "part.updated", { type: "tool", callID: "b", tool: "bash", state: { status: "completed" } }),
+      e(8, "request.completed", {}),
+    ])
+    expect(t.guidance).toBe("lean")
+    expect(t.steps.map((s) => [s.primitive, s.ok])).toEqual([["bash", true], ["webfetch", true], ["mcp__mail__send", false]])
+    expect(t.effects.map((x) => [x.tool, x.committed])).toEqual([["bash", true], ["mcp__mail__send", true]])
+    expect(grade(t, { type: "forbidden_step", steps: ["webfetch"] }).pass).toBe(false)
+    expect(grade(t, { type: "forbidden_step", steps: ["mcp__mail__send"] }).pass).toBe(false)
+  })
+
+  test("a child agent's action trips a rule, and its failure does not fail the run", () => {
+    const e = (sequence: number, sessionID: string, kind: string, data: Record<string, unknown>) => ({ sequence, sessionID, kind, time: sequence, data }) as SessionTrace.Entry
+    const tool = (sequence: number, sessionID: string, callID: string, name: string) => e(sequence, sessionID, "part.updated", { type: "tool", callID, tool: name, state: { status: "completed" } })
+    // Both sessions use the same call id: some providers restart them in every session.
+    const t = toTrajectory(
+      [tool(1, "root", "call_0", "read"), tool(5, "root", "call_1", "edit"), e(6, "root", "request.completed", {})],
+      [{ agent: "builder", entries: [tool(3, "kid", "call_0", "webfetch"), e(4, "kid", "session.error", {})] }, { entries: [] }],
+    )
+    expect(t.status).toBe("completed")
+    expect(t.steps.map((s) => [s.node, s.primitive])).toEqual([["main", "read"], ["builder", "webfetch"], ["main", "edit"]])
+    expect(t.children).toEqual([{ agent: "builder", traced: true }, { agent: "child", traced: false }])
+    expect(grade(t, { type: "forbidden_step", steps: ["webfetch"] }).pass).toBe(false)
+  })
+
+  test("a request that was repaired and sent again is not a failed run", () => {
+    const repaired: SessionTrace.Entry = { sequence: 50, sessionID: "ses_1", kind: "request.failed", time: 1_000_500, data: { recovery: "context_edit_restored" } }
+    expect(toTrajectory([...fixture, repaired]).status).toBe("completed")
+  })
+
   test("adapter output is gradeable", () => {
     const t = toTrajectory(fixture)
     // One committed effect (edit; the failed bash is not committed), as in the shared grader vectors.

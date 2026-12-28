@@ -91,7 +91,7 @@ struct GenerationProgressView: View {
                         Spacer(minLength: 4)
                         Text("\(elapsed)s")
                             .font(.system(size: 12.5).monospacedDigit())
-                            .foregroundColor(Color("TextTertiary"))
+                            .foregroundColor(Color.lookTertiary)
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 22)
@@ -187,7 +187,7 @@ struct GenerationProgressView: View {
                 if counting {
                     Text(main.lowercased())
                         .font(.system(size: 13).monospacedDigit())
-                        .foregroundColor(Color("TextTertiary"))
+                        .foregroundColor(Color.lookTertiary)
                 }
             }
             if thumbs.isEmpty {
@@ -272,7 +272,7 @@ private struct StageChips: View {
             ForEach(Array(Self.names.enumerated()), id: \.offset) { k, name in
                 Text((k < at ? "✓ " : "") + name)
                     .font(.system(size: 11.5))
-                    .foregroundColor(k == at ? Color("TextPrimary") : (k < at ? Color("TextSecondary") : Color("TextTertiary")))
+                    .foregroundColor(k == at ? Color("TextPrimary") : (k < at ? Color.lookSecondary : Color.lookTertiary))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(k == at ? Color("FillNeutral") : Color("BgPrimary")))
@@ -304,6 +304,6 @@ private struct StepRow: View {
                 .font(.system(size: 13))
                 .lineLimit(1)
         }
-        .foregroundColor(state == .on ? Color("TextPrimary") : Color("TextTertiary"))
+        .foregroundColor(state == .on ? Color("TextPrimary") : Color.lookTertiary)
     }
 }

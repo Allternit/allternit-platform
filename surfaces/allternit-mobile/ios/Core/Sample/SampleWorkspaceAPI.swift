@@ -52,14 +52,31 @@ enum SampleWorkspaceAPI {
             return meetings
         }
 
+        #if DEBUG
+        // Automation Tasks, contract format 1.
+        if namespace == .v1, let automation = SampleAutomation.shared.answer(method: method, parts: parts, body: body) {
+            return automation
+        }
+        #endif
+
         // Bot settings hub (triggers, abilities, Behavior), quiet hours, a Catalog page.
         if namespace == .v1, let settings = SampleBotSettings.shared.answer(method: method, parts: parts, body: body) {
             return settings
         }
 
+        // Office's company record (Features/Office/Company).
+        if namespace == .v1, let company = SampleCompany.shared.answer(method: method, parts: parts, query: query, body: body) {
+            return company
+        }
+
         // Connect kit: account rows (cloud) and the computer's rows (relay).
         if namespace == .v1, let connections = SampleConnections.shared.answer(method: method, url: url, parts: parts, body: body) {
             return connections
+        }
+
+        // Bot account sheet (`-sample-accounts <state>`).
+        if namespace == .v1, let accounts = SampleAccounts.answer(method: method, parts: parts, body: body) {
+            return accounts
         }
 
         // Settings → Usage (`-calm-usage`, phone calm I15): plan, hours,

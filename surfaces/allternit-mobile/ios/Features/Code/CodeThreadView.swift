@@ -182,7 +182,7 @@ struct CodeThreadChatView: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption2)
-                        .foregroundColor(Color("TextSecondary"))
+                        .foregroundColor(Color.lookSecondary)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

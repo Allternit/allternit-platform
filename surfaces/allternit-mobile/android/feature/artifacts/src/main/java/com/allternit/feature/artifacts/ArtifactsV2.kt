@@ -50,6 +50,9 @@ data class ArtifactSummary(
     val isMine: Boolean get() = myAccess == "owner"
 }
 
+/** One row of `GET api/v2/artifacts/{id}/versions` (no body). [botName] is `meta.author_bot.name`. */
+data class ArtifactVersionInfo(val version: Int, val authorId: String?, val createdAt: String?, val botName: String?, val note: String?)
+
 /** `GET api/v2/artifacts/{id}` (iOS ArtifactV2 with its current version). */
 data class ArtifactV2(
     val summary: ArtifactSummary,
@@ -180,6 +183,33 @@ object ArtifactsV2Client {
 
     suspend fun get(id: String): ApiResult<ArtifactV2?> = call("GET", "artifacts/${LibraryNet.escape(id)}").map(::full)
 
+    /** Every version, latest first (owner and editors; others get the shared one). */
+    suspend fun versions(id: String): ApiResult<List<ArtifactVersionInfo>> =
+        call("GET", "artifacts/${LibraryNet.escape(id)}/versions").map { el ->
+            el.obj.list("items").mapNotNull { v ->
+                val meta = v.child("meta")
+                ArtifactVersionInfo(
+                    v.num("version")?.toInt() ?: return@mapNotNull null, v.str("author_id"), v.str("created_at"),
+                    meta.child("author_bot").str("name")?.trim()?.ifEmpty { null }, meta.str("note")?.trim()?.ifEmpty { null },
+                )
+            }
+        }
+
+    /** The same record showing version [number], to look at only (its access reads "view"). */
+    suspend fun showing(latest: ArtifactV2, number: Int): ApiResult<ArtifactV2?> =
+        call("GET", "artifacts/${LibraryNet.escape(latest.id)}/versions/$number").map { el ->
+            val v = el.obj
+            v.str("body")?.let { body ->
+                latest.copy(summary = latest.summary.copy(myAccess = "view"), version = number, body = body, bodyFormat = v.str("body_format") ?: "text/plain", meta = v.child("meta"))
+            }
+        }
+    suspend fun imageRevision(id: String, version: Int): String? {
+        val result = call("GET", "artifacts/${LibraryNet.escape(id)}/versions/$version") as? ApiResult.Ok ?: return null
+        val record = result.value.obj ?: return null
+        if (record.num("version")?.toInt() != version || record.child("meta").str("media") == "video") return null
+        return record.str("body")?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("data:image/") }
+    }
+
     /** POST versions: `{base_version, body, body_format, meta, author:"user"}`; 409 = someone saved first. */
     suspend fun saveVersion(a: ArtifactV2, body: String, bodyFormat: String): ApiResult<ArtifactV2?> =
         call(
@@ -206,6 +236,20 @@ object ArtifactsV2Client {
         call("PUT", "artifacts/${LibraryNet.escape(id)}/app", buildJsonObject {
             put("name", name); put("icon", kotlinx.serialization.json.JsonNull); put("tier", tier); put("install_scope", installScope)
         })
+
+    /** `GET api/v2/artifacts/:id/data-access`, owner only: what the app keeps and who can reach it. Counts and names, never a value. */
+    internal suspend fun dataAccess(id: String): ApiResult<DataAccess> = dataAccessFrom(call("GET", "artifacts/${LibraryNet.escape(id)}/data-access"))
+
+    /** Changes one rule of the shared data and returns the new state. The owner's own sign-in only (403 `person_required`). */
+    internal suspend fun setDataAccess(id: String, action: String, audience: String): ApiResult<DataAccess> =
+        dataAccessFrom(call("PUT", "artifacts/${LibraryNet.escape(id)}/data-access/shared_data", buildJsonObject { put("action", action); put("audience", audience) }))
+
+    private fun dataAccessFrom(r: ApiResult<JsonElement>): ApiResult<DataAccess> = when (r) {
+        is ApiResult.Ok -> DataAccess.parse(r.value)?.let { ApiResult.Ok(it) } ?: ApiResult.HttpError(200, "unreadable", null)
+        is ApiResult.HttpError -> r
+        is ApiResult.Network -> r
+        is ApiResult.Decode -> r
+    }
 
     /** `GET api/v2/org/artifact-settings` → which creation tiles the org allows (iOS allows(kind:)). */
     suspend fun allowedKinds(): (String) -> Boolean {

@@ -1,0 +1,10366 @@
+{
+"titles": [
+{
+"n": "Founder",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Started it"
+},
+{
+"n": "Co-founder",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Started it with someone"
+},
+{
+"n": "CEO",
+"l": "Chief Executive Officer",
+"lv": "owner",
+"ar": "all",
+"d": "The whole company"
+},
+{
+"n": "Owner",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Owns the business"
+},
+{
+"n": "Co-owner",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Owns part of the business"
+},
+{
+"n": "Managing partner",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs a firm of partners"
+},
+{
+"n": "Partner",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Owns a share and serves clients"
+},
+{
+"n": "Executive director",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs a nonprofit"
+},
+{
+"n": "Managing director",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs the company day to day"
+},
+{
+"n": "Principal",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs a school or a practice"
+},
+{
+"n": "Franchise owner",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Owns one or more locations"
+},
+{
+"n": "Producer",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs a film or show"
+},
+{
+"n": "Project owner",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Decides where a project goes"
+},
+{
+"n": "Maintainer",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs an open source project"
+},
+{
+"n": "Lead researcher",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs a lab or study"
+},
+{
+"n": "Parent",
+"l": "",
+"lv": "owner",
+"ar": "all",
+"d": "Runs the house"
+},
+{
+"n": "Board chair",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Leads the board"
+},
+{
+"n": "Vice chair",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Stands in for the chair"
+},
+{
+"n": "Board member",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Votes on big decisions"
+},
+{
+"n": "Independent director",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Board member from outside"
+},
+{
+"n": "Board observer",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Sits in, does not vote"
+},
+{
+"n": "Board secretary",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Keeps the minutes"
+},
+{
+"n": "Treasurer",
+"l": "",
+"lv": "board",
+"ar": "money",
+"d": "Watches the money for the board"
+},
+{
+"n": "Trustee",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Looks after a charity or trust"
+},
+{
+"n": "Investor",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Put money in"
+},
+{
+"n": "Advisor",
+"l": "",
+"lv": "board",
+"ar": "all",
+"d": "Gives advice, does not vote"
+},
+{
+"n": "President",
+"l": "",
+"lv": "exec",
+"ar": "all",
+"d": "Runs the company with the CEO"
+},
+{
+"n": "COO",
+"l": "Chief Operating Officer",
+"lv": "exec",
+"ar": "ops",
+"d": "How the work gets done"
+},
+{
+"n": "CFO",
+"l": "Chief Financial Officer",
+"lv": "exec",
+"ar": "money",
+"d": "Money in and out"
+},
+{
+"n": "CTO",
+"l": "Chief Technology Officer",
+"lv": "exec",
+"ar": "tech",
+"d": "Product building and releases"
+},
+{
+"n": "CIO",
+"l": "Chief Information Officer",
+"lv": "exec",
+"ar": "tech",
+"d": "Company systems, computers and data"
+},
+{
+"n": "CISO",
+"l": "Chief Information Security Officer",
+"lv": "exec",
+"ar": "tech",
+"d": "Keeping everything safe"
+},
+{
+"n": "CPO",
+"l": "Chief Product Officer",
+"lv": "exec",
+"ar": "tech",
+"d": "What gets built"
+},
+{
+"n": "CMO",
+"l": "Chief Marketing Officer",
+"lv": "exec",
+"ar": "mkt",
+"d": "Brand and what goes public"
+},
+{
+"n": "CRO",
+"l": "Chief Revenue Officer",
+"lv": "exec",
+"ar": "sales",
+"d": "All sales"
+},
+{
+"n": "CCO",
+"l": "Chief Customer Officer",
+"lv": "exec",
+"ar": "support",
+"d": "Keeping customers happy"
+},
+{
+"n": "CHRO",
+"l": "Chief People Officer",
+"lv": "exec",
+"ar": "people",
+"d": "Hiring, pay and people"
+},
+{
+"n": "CLO",
+"l": "General Counsel",
+"lv": "exec",
+"ar": "legal",
+"d": "Contracts and legal"
+},
+{
+"n": "CDO",
+"l": "Chief Data Officer",
+"lv": "exec",
+"ar": "tech",
+"d": "Data and reports"
+},
+{
+"n": "CAIO",
+"l": "Chief AI Officer",
+"lv": "exec",
+"ar": "tech",
+"d": "Which AI is used, and how"
+},
+{
+"n": "CSO",
+"l": "Chief Strategy Officer",
+"lv": "exec",
+"ar": "all",
+"d": "Where the company goes next"
+},
+{
+"n": "Chief of staff",
+"l": "",
+"lv": "exec",
+"ar": "all",
+"d": "Keeps the CEO’s work moving"
+},
+{
+"n": "Chief medical officer",
+"l": "",
+"lv": "exec",
+"ar": "ops",
+"d": "Quality of care"
+},
+{
+"n": "Chief compliance officer",
+"l": "",
+"lv": "exec",
+"ar": "legal",
+"d": "Following the rules"
+},
+{
+"n": "VP of Engineering",
+"l": "",
+"lv": "exec",
+"ar": "tech",
+"d": "All engineers"
+},
+{
+"n": "VP of Sales",
+"l": "",
+"lv": "exec",
+"ar": "sales",
+"d": "All sellers"
+},
+{
+"n": "VP of Marketing",
+"l": "",
+"lv": "exec",
+"ar": "mkt",
+"d": "All marketing"
+},
+{
+"n": "VP of Operations",
+"l": "",
+"lv": "exec",
+"ar": "ops",
+"d": "All operations"
+},
+{
+"n": "VP of Finance",
+"l": "",
+"lv": "exec",
+"ar": "money",
+"d": "All finance"
+},
+{
+"n": "VP of People",
+"l": "",
+"lv": "exec",
+"ar": "people",
+"d": "All hiring and HR"
+},
+{
+"n": "Director",
+"l": "",
+"lv": "mgr",
+"ar": "all",
+"d": "Runs a department"
+},
+{
+"n": "Head of department",
+"l": "",
+"lv": "mgr",
+"ar": "all",
+"d": "Runs a department"
+},
+{
+"n": "General manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Runs a location or business"
+},
+{
+"n": "Operations manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Keeps the days running"
+},
+{
+"n": "Office manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Runs the office"
+},
+{
+"n": "Store manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Runs a shop"
+},
+{
+"n": "Shift manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Runs one shift"
+},
+{
+"n": "Project manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Keeps a project on time"
+},
+{
+"n": "Product manager",
+"l": "",
+"lv": "mgr",
+"ar": "tech",
+"d": "Decides what gets built next"
+},
+{
+"n": "Engineering manager",
+"l": "",
+"lv": "mgr",
+"ar": "tech",
+"d": "Runs a team of engineers"
+},
+{
+"n": "IT manager",
+"l": "",
+"lv": "mgr",
+"ar": "tech",
+"d": "Accounts, computers and access"
+},
+{
+"n": "Sales manager",
+"l": "",
+"lv": "mgr",
+"ar": "sales",
+"d": "Prices and deals"
+},
+{
+"n": "Account director",
+"l": "",
+"lv": "mgr",
+"ar": "sales",
+"d": "Looks after big clients"
+},
+{
+"n": "Marketing manager",
+"l": "",
+"lv": "mgr",
+"ar": "mkt",
+"d": "Campaigns and posts"
+},
+{
+"n": "Creative director",
+"l": "",
+"lv": "mgr",
+"ar": "mkt",
+"d": "How everything looks"
+},
+{
+"n": "Editor in chief",
+"l": "",
+"lv": "mgr",
+"ar": "mkt",
+"d": "What gets published"
+},
+{
+"n": "Support manager",
+"l": "",
+"lv": "mgr",
+"ar": "support",
+"d": "Customers and refunds"
+},
+{
+"n": "Finance manager",
+"l": "",
+"lv": "mgr",
+"ar": "money",
+"d": "Bills and budgets"
+},
+{
+"n": "Controller",
+"l": "",
+"lv": "mgr",
+"ar": "money",
+"d": "The books"
+},
+{
+"n": "HR manager",
+"l": "",
+"lv": "mgr",
+"ar": "people",
+"d": "Hiring and people"
+},
+{
+"n": "Legal manager",
+"l": "",
+"lv": "mgr",
+"ar": "legal",
+"d": "Contracts"
+},
+{
+"n": "Warehouse manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Stock and shipping"
+},
+{
+"n": "Head chef",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "The kitchen"
+},
+{
+"n": "Front of house manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Guests and tables"
+},
+{
+"n": "Practice manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Runs a clinic or office"
+},
+{
+"n": "Property manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Buildings and tenants"
+},
+{
+"n": "Program manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "A charity program"
+},
+{
+"n": "Volunteer coordinator",
+"l": "",
+"lv": "mgr",
+"ar": "people",
+"d": "Volunteers"
+},
+{
+"n": "Site manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "A building site"
+},
+{
+"n": "Foreman",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "A crew on site"
+},
+{
+"n": "Supervisor",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "A small team"
+},
+{
+"n": "Team lead",
+"l": "",
+"lv": "mgr",
+"ar": "all",
+"d": "A small team"
+},
+{
+"n": "Department head",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Teachers in one subject"
+},
+{
+"n": "Stage manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "A show or event"
+},
+{
+"n": "Director of photography",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Camera and light"
+},
+{
+"n": "Lab manager",
+"l": "",
+"lv": "mgr",
+"ar": "ops",
+"d": "Runs the lab"
+},
+{
+"n": "Engineer",
+"l": "",
+"lv": "staff",
+"ar": "tech",
+"d": "Builds the product"
+},
+{
+"n": "Senior engineer",
+"l": "",
+"lv": "staff",
+"ar": "tech",
+"d": "Builds and reviews"
+},
+{
+"n": "Designer",
+"l": "",
+"lv": "staff",
+"ar": "mkt",
+"d": "Draws and designs"
+},
+{
+"n": "Data analyst",
+"l": "",
+"lv": "staff",
+"ar": "tech",
+"d": "Reads the numbers"
+},
+{
+"n": "IT support",
+"l": "",
+"lv": "staff",
+"ar": "tech",
+"d": "Fixes computers"
+},
+{
+"n": "Salesperson",
+"l": "",
+"lv": "staff",
+"ar": "sales",
+"d": "Sells"
+},
+{
+"n": "Account manager",
+"l": "",
+"lv": "staff",
+"ar": "sales",
+"d": "Looks after clients"
+},
+{
+"n": "Support agent",
+"l": "",
+"lv": "staff",
+"ar": "support",
+"d": "Answers customers"
+},
+{
+"n": "Writer",
+"l": "",
+"lv": "staff",
+"ar": "mkt",
+"d": "Writes"
+},
+{
+"n": "Social media manager",
+"l": "",
+"lv": "staff",
+"ar": "mkt",
+"d": "Posts online"
+},
+{
+"n": "Bookkeeper",
+"l": "",
+"lv": "staff",
+"ar": "money",
+"d": "Keeps the books"
+},
+{
+"n": "Recruiter",
+"l": "",
+"lv": "staff",
+"ar": "people",
+"d": "Finds people"
+},
+{
+"n": "Paralegal",
+"l": "",
+"lv": "staff",
+"ar": "legal",
+"d": "Prepares legal work"
+},
+{
+"n": "Associate",
+"l": "",
+"lv": "staff",
+"ar": "legal",
+"d": "Lawyer or junior partner"
+},
+{
+"n": "Executive assistant",
+"l": "",
+"lv": "staff",
+"ar": "all",
+"d": "Runs someone’s calendar"
+},
+{
+"n": "Receptionist",
+"l": "",
+"lv": "staff",
+"ar": "support",
+"d": "Front desk"
+},
+{
+"n": "Office assistant",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Helps in the office"
+},
+{
+"n": "Cook",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Cooks"
+},
+{
+"n": "Server",
+"l": "",
+"lv": "staff",
+"ar": "support",
+"d": "Serves guests"
+},
+{
+"n": "Barista",
+"l": "",
+"lv": "staff",
+"ar": "support",
+"d": "Makes coffee"
+},
+{
+"n": "Cashier",
+"l": "",
+"lv": "staff",
+"ar": "sales",
+"d": "Takes payment"
+},
+{
+"n": "Driver",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Drives and delivers"
+},
+{
+"n": "Cleaner",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Cleans"
+},
+{
+"n": "Technician",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Fixes and installs"
+},
+{
+"n": "Electrician",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Electrical work"
+},
+{
+"n": "Plumber",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Pipes and water"
+},
+{
+"n": "Apprentice",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Learning a trade"
+},
+{
+"n": "Warehouse worker",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Packs and ships"
+},
+{
+"n": "Machine operator",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Runs machines"
+},
+{
+"n": "Inspector",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Checks quality"
+},
+{
+"n": "Nurse",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Cares for patients"
+},
+{
+"n": "Doctor",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Treats patients"
+},
+{
+"n": "Teacher",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Teaches"
+},
+{
+"n": "Teaching assistant",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Helps a teacher"
+},
+{
+"n": "Agent",
+"l": "",
+"lv": "staff",
+"ar": "sales",
+"d": "Sells or lets homes"
+},
+{
+"n": "Researcher",
+"l": "",
+"lv": "staff",
+"ar": "tech",
+"d": "Finds things out"
+},
+{
+"n": "Reporter",
+"l": "",
+"lv": "staff",
+"ar": "mkt",
+"d": "Writes news"
+},
+{
+"n": "Editor",
+"l": "",
+"lv": "staff",
+"ar": "mkt",
+"d": "Edits"
+},
+{
+"n": "Actor",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Plays a part"
+},
+{
+"n": "Contributor",
+"l": "",
+"lv": "staff",
+"ar": "tech",
+"d": "Helps a project"
+},
+{
+"n": "Volunteer",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Gives time"
+},
+{
+"n": "Student",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Learns"
+},
+{
+"n": "Teen",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Older child"
+},
+{
+"n": "Child",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Younger child"
+},
+{
+"n": "Assistant",
+"l": "",
+"lv": "staff",
+"ar": "all",
+"d": "Helps someone"
+},
+{
+"n": "Part-time worker",
+"l": "",
+"lv": "staff",
+"ar": "ops",
+"d": "Works some days"
+},
+{
+"n": "Intern",
+"l": "",
+"lv": "staff",
+"ar": "all",
+"d": "Here to learn"
+},
+{
+"n": "Contractor",
+"l": "",
+"lv": "out",
+"ar": "ops",
+"d": "Hired for a job"
+},
+{
+"n": "Freelancer",
+"l": "",
+"lv": "out",
+"ar": "all",
+"d": "Hired by the project"
+},
+{
+"n": "Consultant",
+"l": "",
+"lv": "out",
+"ar": "all",
+"d": "Gives expert help"
+},
+{
+"n": "Agency",
+"l": "",
+"lv": "out",
+"ar": "mkt",
+"d": "Outside team"
+},
+{
+"n": "Accountant",
+"l": "",
+"lv": "out",
+"ar": "money",
+"d": "Does the taxes"
+},
+{
+"n": "Auditor",
+"l": "",
+"lv": "out",
+"ar": "money",
+"d": "Checks the books"
+},
+{
+"n": "Lawyer",
+"l": "",
+"lv": "out",
+"ar": "legal",
+"d": "Legal help"
+},
+{
+"n": "Subcontractor",
+"l": "",
+"lv": "out",
+"ar": "ops",
+"d": "Works under your contract"
+},
+{
+"n": "Supplier",
+"l": "",
+"lv": "out",
+"ar": "ops",
+"d": "Sells to you"
+},
+{
+"n": "Client",
+"l": "",
+"lv": "out",
+"ar": "all",
+"d": "You work for them"
+},
+{
+"n": "Donor",
+"l": "",
+"lv": "out",
+"ar": "money",
+"d": "Gives money"
+},
+{
+"n": "Franchisor",
+"l": "",
+"lv": "out",
+"ar": "all",
+"d": "Owns the brand"
+},
+{
+"n": "Landlord",
+"l": "",
+"lv": "out",
+"ar": "all",
+"d": "Owns the building"
+},
+{
+"n": "Tutor",
+"l": "",
+"lv": "out",
+"ar": "ops",
+"d": "Helps a student"
+},
+{
+"n": "Babysitter",
+"l": "",
+"lv": "out",
+"ar": "ops",
+"d": "Looks after children"
+},
+{
+"n": "Temp",
+"l": "",
+"lv": "out",
+"ar": "ops",
+"d": "Here for a short time"
+}
+],
+"ind": [
+{
+"g": "biz",
+"n": "Food and drink",
+"i": "ForkKnife"
+},
+{
+"g": "biz",
+"n": "Shops",
+"i": "Storefront"
+},
+{
+"g": "biz",
+"n": "Home services",
+"i": "House"
+},
+{
+"g": "biz",
+"n": "Building and trades",
+"i": "HardHat"
+},
+{
+"g": "biz",
+"n": "Health and care",
+"i": "Heartbeat"
+},
+{
+"g": "biz",
+"n": "Beauty and fitness",
+"i": "Scissors"
+},
+{
+"g": "biz",
+"n": "Property",
+"i": "Buildings"
+},
+{
+"g": "biz",
+"n": "Travel and stays",
+"i": "AirplaneTilt"
+},
+{
+"g": "biz",
+"n": "Money and law",
+"i": "Scales"
+},
+{
+"g": "biz",
+"n": "Expert services",
+"i": "Briefcase"
+},
+{
+"g": "biz",
+"n": "Software and tech",
+"i": "Browsers"
+},
+{
+"g": "biz",
+"n": "Making things",
+"i": "Factory"
+},
+{
+"g": "biz",
+"n": "Cars and transport",
+"i": "Truck"
+},
+{
+"g": "biz",
+"n": "Teaching and childcare",
+"i": "GraduationCap"
+},
+{
+"g": "biz",
+"n": "Media and creative",
+"i": "Camera"
+},
+{
+"g": "biz",
+"n": "Community and public",
+"i": "HandHeart"
+},
+{
+"g": "make",
+"n": "Build something",
+"i": "Code"
+},
+{
+"g": "make",
+"n": "Make something",
+"i": "FilmSlate"
+},
+{
+"g": "make",
+"n": "Run something",
+"i": "Confetti"
+},
+{
+"g": "make",
+"n": "Crews",
+"i": "UsersThree"
+},
+{
+"g": "make",
+"n": "Find something out",
+"i": "Flask"
+},
+{
+"g": "life",
+"n": "Home and family",
+"i": "House"
+},
+{
+"g": "life",
+"n": "You",
+"i": "User"
+}
+],
+"biz": [
+{
+"id": "restaurant",
+"n": "Restaurant",
+"i": "ForkKnife",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "diner bistro",
+"o": []
+},
+{
+"id": "cafe-",
+"n": "Café",
+"i": "Coffee",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "coffee cafe tea",
+"o": [
+[
+"Dish",
+"Drink",
+[
+"Flat white",
+"Iced tea"
+]
+],
+[
+"Booking",
+"Regular",
+[
+"Nora",
+"The Tuesday group"
+]
+]
+]
+},
+{
+"id": "bakery",
+"n": "Bakery",
+"i": "Bread",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "bread cake pastry baker",
+"o": [
+[
+"Dish",
+"Bake",
+[
+"Sourdough",
+"Almond croissant"
+]
+],
+[
+"Booking",
+"Customer",
+[
+"Mill School",
+"Ruth Bell"
+]
+]
+]
+},
+{
+"id": "food-truck",
+"n": "Food truck",
+"i": "Truck",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "street food",
+"o": [
+[
+"Booking",
+"Stop",
+[
+"Friday market",
+"Harbor lot"
+]
+]
+]
+},
+{
+"id": "catering",
+"n": "Catering",
+"i": "CookingPot",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "caterer",
+"o": [
+[
+"Booking",
+"Event",
+[
+"Vale wedding",
+"Office lunch"
+]
+]
+]
+},
+{
+"id": "bar-or-brewery",
+"n": "Bar or brewery",
+"i": "BeerStein",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "pub beer wine cocktail",
+"o": [
+[
+"Dish",
+"Drink",
+[
+"House lager",
+"Ginger sour"
+]
+],
+[
+"Booking",
+"Table",
+[
+"Bar six",
+"Window table"
+]
+]
+]
+},
+{
+"id": "pizza-shop",
+"n": "Pizza shop",
+"i": "Pizza",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "pizzeria takeaway",
+"o": [
+[
+"Dish",
+"Pizza",
+[
+"Margherita",
+"Four cheese"
+]
+],
+[
+"Booking",
+"Order",
+[
+"Order 212",
+"Order 213"
+]
+]
+]
+},
+{
+"id": "ice-cream-shop",
+"n": "Ice cream shop",
+"i": "IceCream",
+"k": "food",
+"gi": 0,
+"g": "biz",
+"w": "gelato dessert",
+"o": [
+[
+"Dish",
+"Flavor",
+[
+"Pistachio",
+"Lemon"
+]
+],
+[
+"Booking",
+"Party",
+[
+"Leo turns 6",
+"School fair"
+]
+]
+]
+},
+{
+"id": "grocery",
+"n": "Grocery",
+"i": "ShoppingCart",
+"k": "shop",
+"gi": 0,
+"g": "biz",
+"w": "supermarket market deli butcher",
+"o": [
+[
+"Product",
+"Item",
+[
+"Oat milk",
+"Eggs"
+]
+],
+[
+"Order",
+"Delivery",
+[
+"Tuesday van",
+"Friday van"
+]
+]
+]
+},
+{
+"id": "online-store",
+"n": "Online store",
+"i": "Storefront",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "ecommerce shopify sell online",
+"o": []
+},
+{
+"id": "clothing-shop",
+"n": "Clothing shop",
+"i": "TShirt",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "fashion boutique clothes shoes",
+"o": [
+[
+"Product",
+"Garment",
+[
+"Linen shirt",
+"Wool coat"
+]
+]
+]
+},
+{
+"id": "bookshop",
+"n": "Bookshop",
+"i": "Books",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "books",
+"o": [
+[
+"Product",
+"Book",
+[
+"Field Guide",
+"Night Train"
+]
+],
+[
+"Supplier",
+"Publisher",
+[
+"Hill Press",
+"Lake House"
+]
+]
+]
+},
+{
+"id": "gift-and-craft-shop",
+"n": "Gift and craft shop",
+"i": "Gift",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "handmade etsy candles",
+"o": []
+},
+{
+"id": "furniture-shop",
+"n": "Furniture shop",
+"i": "Couch",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "sofa home decor",
+"o": [
+[
+"Product",
+"Piece",
+[
+"Oak table",
+"Reading chair"
+]
+],
+[
+"Supplier",
+"Maker",
+[
+"Steel Co",
+"Pine Works"
+]
+]
+]
+},
+{
+"id": "electronics-shop",
+"n": "Electronics shop",
+"i": "DeviceMobile",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "phones computers",
+"o": [
+[
+"Product",
+"Device",
+[
+"Phone 12",
+"Speaker"
+]
+]
+]
+},
+{
+"id": "flower-shop",
+"n": "Flower shop",
+"i": "FlowerTulip",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "florist flowers",
+"o": [
+[
+"Product",
+"Bouquet",
+[
+"Spring mix",
+"White roses"
+]
+],
+[
+"Supplier",
+"Grower",
+[
+"Fern Farm",
+"Vale Gardens"
+]
+]
+]
+},
+{
+"id": "jewelry-shop",
+"n": "Jewelry shop",
+"i": "Diamond",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "jeweler jewellery watches",
+"o": [
+[
+"Product",
+"Piece",
+[
+"Gold band",
+"Pearl studs"
+]
+]
+]
+},
+{
+"id": "pet-shop",
+"n": "Pet shop",
+"i": "PawPrint",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "pets dog cat",
+"o": []
+},
+{
+"id": "hardware-shop",
+"n": "Hardware shop",
+"i": "Hammer",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "tools diy",
+"o": [
+[
+"Product",
+"Item",
+[
+"Wood screws",
+"Paint tray"
+]
+]
+]
+},
+{
+"id": "wholesale",
+"n": "Wholesale",
+"i": "Package",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "distributor import export",
+"o": [
+[
+"Customer",
+"Retailer",
+[
+"Corner Goods",
+"Mill Store"
+]
+]
+]
+},
+{
+"id": "second-hand-shop",
+"n": "Second-hand shop",
+"i": "Recycle",
+"k": "shop",
+"gi": 1,
+"g": "biz",
+"w": "vintage thrift resale",
+"o": [
+[
+"Product",
+"Item",
+[
+"Denim jacket",
+"Desk lamp"
+]
+],
+[
+"Supplier",
+"Seller",
+[
+"Ana R.",
+"Omar D."
+]
+]
+]
+},
+{
+"id": "cleaning",
+"n": "Cleaning",
+"i": "Broom",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "cleaner maid janitor",
+"o": []
+},
+{
+"id": "gardening",
+"n": "Gardening",
+"i": "Plant",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "lawn garden mowing",
+"o": [
+[
+"Worker",
+"Gardener",
+[
+"Maria Lopez",
+"Tom Reyes"
+]
+],
+[
+"Service",
+"Visit",
+[
+"Weekly mow",
+"Hedge trim"
+]
+],
+[
+"Place",
+"Garden",
+[
+"Hill Road 12",
+"Mill School"
+]
+]
+]
+},
+{
+"id": "moving-company",
+"n": "Moving company",
+"i": "Truck",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "movers removals",
+"o": [
+[
+"Service",
+"Move",
+[
+"Two-bed flat",
+"Office move"
+]
+],
+[
+"Worker",
+"Mover",
+[
+"Tom",
+"Dee"
+]
+],
+[
+"Place",
+"Address",
+[
+"12 Hill Road",
+"Flat 3B"
+]
+]
+]
+},
+{
+"id": "laundry",
+"n": "Laundry",
+"i": "WashingMachine",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "dry cleaning",
+"o": [
+[
+"Service",
+"Wash",
+[
+"Shirts",
+"Bed linen"
+]
+],
+[
+"Place",
+"Pickup spot",
+[
+"Oakview HQ",
+"Harbor Hotel"
+]
+]
+]
+},
+{
+"id": "pest-control",
+"n": "Pest control",
+"i": "Bug",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "exterminator",
+"o": [
+[
+"Service",
+"Treatment",
+[
+"Ant treatment",
+"Yearly check"
+]
+]
+]
+},
+{
+"id": "pool-care",
+"n": "Pool care",
+"i": "SwimmingPool",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "swimming",
+"o": [
+[
+"Service",
+"Visit",
+[
+"Weekly check",
+"Filter change"
+]
+],
+[
+"Place",
+"Pool",
+[
+"Harbor Club",
+"The Parkers"
+]
+]
+]
+},
+{
+"id": "handyman",
+"n": "Handyman",
+"i": "Toolbox",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "repairs odd jobs",
+"o": [
+[
+"Service",
+"Job",
+[
+"Hang shelves",
+"Fix a gate"
+]
+]
+]
+},
+{
+"id": "appliance-repair",
+"n": "Appliance repair",
+"i": "Wrench",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "fridge washer",
+"o": [
+[
+"Worker",
+"Technician",
+[
+"Tom Reyes",
+"Dee Park"
+]
+],
+[
+"Service",
+"Repair",
+[
+"Oven",
+"Washer"
+]
+]
+]
+},
+{
+"id": "locksmith",
+"n": "Locksmith",
+"i": "Key",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "locks",
+"o": [
+[
+"Service",
+"Call-out",
+[
+"Lost key",
+"New lock"
+]
+]
+]
+},
+{
+"id": "security-company",
+"n": "Security company",
+"i": "ShieldCheck",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "guards alarm",
+"o": [
+[
+"Worker",
+"Guard",
+[
+"Sam",
+"Tess"
+]
+],
+[
+"Service",
+"Shift",
+[
+"Night shift",
+"Event cover"
+]
+],
+[
+"Place",
+"Site",
+[
+"Harbor Hall",
+"Mill Yard"
+]
+]
+]
+},
+{
+"id": "junk-removal",
+"n": "Junk removal",
+"i": "Trash",
+"k": "clean",
+"gi": 2,
+"g": "biz",
+"w": "waste rubbish skip",
+"o": [
+[
+"Service",
+"Pickup",
+[
+"Garage clear-out",
+"Old sofa"
+]
+]
+]
+},
+{
+"id": "builder",
+"n": "Builder",
+"i": "HardHat",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "construction contractor renovation",
+"o": []
+},
+{
+"id": "electrician",
+"n": "Electrician",
+"i": "Lightning",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "electrical wiring",
+"o": [
+[
+"Part",
+"Part",
+[
+"Breaker",
+"Cable"
+]
+]
+]
+},
+{
+"id": "plumber",
+"n": "Plumber",
+"i": "Pipe",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "plumbing",
+"o": [
+[
+"Job",
+"Job",
+[
+"Boiler swap",
+"Leak at Mill School"
+]
+]
+]
+},
+{
+"id": "roofing",
+"n": "Roofing",
+"i": "HouseLine",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "roofer",
+"o": [
+[
+"Job",
+"Roof",
+[
+"The Parkers",
+"Mill School"
+]
+]
+]
+},
+{
+"id": "painter",
+"n": "Painter",
+"i": "PaintRoller",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "painting decorating",
+"o": [
+[
+"Part",
+"Paint",
+[
+"Chalk white",
+"Harbor blue"
+]
+]
+]
+},
+{
+"id": "heating-and-cooling",
+"n": "Heating and cooling",
+"i": "Thermometer",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "hvac air conditioning",
+"o": [
+[
+"Part",
+"Unit",
+[
+"Heat pump",
+"Fan coil"
+]
+]
+]
+},
+{
+"id": "carpenter",
+"n": "Carpenter",
+"i": "Hammer",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "carpentry wood joiner",
+"o": [
+[
+"Job",
+"Build",
+[
+"Oak stairs",
+"Bookcase"
+]
+],
+[
+"Part",
+"Timber",
+[
+"Oak board",
+"Pine rail"
+]
+]
+]
+},
+{
+"id": "flooring",
+"n": "Flooring",
+"i": "GridFour",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "tiles carpet",
+"o": [
+[
+"Part",
+"Material",
+[
+"Oak plank",
+"Slate tile"
+]
+]
+]
+},
+{
+"id": "solar-installer",
+"n": "Solar installer",
+"i": "SolarPanel",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "energy panels",
+"o": [
+[
+"Job",
+"Install",
+[
+"Parker roof",
+"School hall"
+]
+],
+[
+"Part",
+"Panel",
+[
+"400 W panel",
+"Inverter"
+]
+]
+]
+},
+{
+"id": "landscaping",
+"n": "Landscaping",
+"i": "Tree",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "garden design",
+"o": [
+[
+"Job",
+"Garden",
+[
+"Hill Road",
+"Harbor Club"
+]
+],
+[
+"Part",
+"Plant",
+[
+"Box hedge",
+"Birch"
+]
+]
+]
+},
+{
+"id": "welding-and-metal",
+"n": "Welding and metal",
+"i": "Fire",
+"k": "trades",
+"gi": 3,
+"g": "biz",
+"w": "fabrication",
+"o": [
+[
+"Job",
+"Piece",
+[
+"Yard gate",
+"Stair rail"
+]
+],
+[
+"Part",
+"Metal",
+[
+"Steel bar",
+"Plate"
+]
+]
+]
+},
+{
+"id": "clinic",
+"n": "Clinic",
+"i": "FirstAid",
+"k": "clinic",
+"gi": 4,
+"g": "biz",
+"w": "doctor medical practice",
+"o": []
+},
+{
+"id": "dentist",
+"n": "Dentist",
+"i": "Tooth",
+"k": "clinic",
+"gi": 4,
+"g": "biz",
+"w": "dental orthodontist",
+"o": [
+[
+"Service",
+"Treatment",
+[
+"Check-up",
+"Cleaning"
+]
+]
+]
+},
+{
+"id": "vet",
+"n": "Vet",
+"i": "Dog",
+"k": "clinic",
+"gi": 4,
+"g": "biz",
+"w": "animal veterinary",
+"o": [
+[
+"Service",
+"Treatment",
+[
+"Yearly shots",
+"Check-up"
+]
+],
+[
+"Insurer",
+"Pet insurer",
+[
+"PawCover",
+"Blue Hill"
+]
+]
+]
+},
+{
+"id": "therapy-practice",
+"n": "Therapy practice",
+"i": "ChatsCircle",
+"k": "clinic",
+"gi": 4,
+"g": "biz",
+"w": "counseling psychology",
+"o": [
+[
+"Appointment",
+"Session",
+[
+"Tuesday 9"
+]
+],
+[
+"Staff",
+"Therapist",
+[
+"Dr. Rao",
+"L. Hart"
+]
+]
+]
+},
+{
+"id": "physiotherapy",
+"n": "Physiotherapy",
+"i": "PersonSimpleRun",
+"k": "clinic",
+"gi": 4,
+"g": "biz",
+"w": "physio rehab chiropractor",
+"o": [
+[
+"Service",
+"Treatment",
+[
+"Knee plan",
+"Back plan"
+]
+],
+[
+"Staff",
+"Therapist",
+[
+"Dr. Rao",
+"Ben"
+]
+]
+]
+},
+{
+"id": "pharmacy",
+"n": "Pharmacy",
+"i": "Pill",
+"k": "shop",
+"gi": 4,
+"g": "biz",
+"w": "drugstore chemist",
+"o": [
+[
+"Order",
+"Pickup",
+[
+"Pickup 81",
+"Pickup 82"
+]
+]
+]
+},
+{
+"id": "optician",
+"n": "Optician",
+"i": "Eyeglasses",
+"k": "clinic",
+"gi": 4,
+"g": "biz",
+"w": "glasses eye",
+"o": [
+[
+"Service",
+"Eye test",
+[
+"Full test",
+"Lens fitting"
+]
+]
+]
+},
+{
+"id": "home-care",
+"n": "Home care",
+"i": "HandHeart",
+"k": "clean",
+"gi": 4,
+"g": "biz",
+"w": "elderly nursing carers",
+"o": [
+[
+"Worker",
+"Carer",
+[
+"Maria",
+"Joel"
+]
+],
+[
+"Service",
+"Visit",
+[
+"Morning visit",
+"Evening visit"
+]
+],
+[
+"Customer",
+"Family",
+[
+"The Parkers",
+"The Chens"
+]
+],
+[
+"Place",
+"Home",
+[
+"12 Hill Road",
+"Flat 3B"
+]
+]
+]
+},
+{
+"id": "hair-salon",
+"n": "Hair salon",
+"i": "Scissors",
+"k": "clinic",
+"gi": 5,
+"g": "biz",
+"w": "hairdresser barber",
+"o": [
+[
+"Staff",
+"Stylist",
+[
+"Ana",
+"Leo"
+]
+],
+[
+"Service",
+"Cut",
+[
+"Cut and color",
+"Fringe trim"
+]
+],
+[
+"Insurer",
+"Membership",
+[
+"Monthly",
+"Ten visits"
+]
+]
+]
+},
+{
+"id": "nail-studio",
+"n": "Nail studio",
+"i": "PaintBrush",
+"k": "clinic",
+"gi": 5,
+"g": "biz",
+"w": "nails manicure",
+"o": [
+[
+"Staff",
+"Artist",
+[
+"Ana",
+"Kim"
+]
+],
+[
+"Insurer",
+"Membership",
+[
+"Monthly",
+"Ten visits"
+]
+],
+[
+"Service",
+"Set",
+[
+"Gel",
+"Classic"
+]
+]
+]
+},
+{
+"id": "spa",
+"n": "Spa",
+"i": "FlowerLotus",
+"k": "clinic",
+"gi": 5,
+"g": "biz",
+"w": "massage wellness",
+"o": [
+[
+"Staff",
+"Therapist",
+[
+"Ana",
+"Leo"
+]
+],
+[
+"Service",
+"Treatment",
+[
+"Hot stone",
+"Facial"
+]
+],
+[
+"Insurer",
+"Gift card",
+[
+"Card 118",
+"Card 119"
+]
+]
+]
+},
+{
+"id": "gym",
+"n": "Gym",
+"i": "Barbell",
+"k": "school",
+"gi": 5,
+"g": "biz",
+"w": "fitness crossfit",
+"o": [
+[
+"Student",
+"Member",
+[
+"Ada",
+"Ben"
+]
+],
+[
+"Teacher",
+"Coach",
+[
+"Ms. Vale",
+"Mr. Diaz"
+]
+],
+[
+"Class",
+"Class",
+[
+"Lift 101",
+"Spin"
+]
+]
+]
+},
+{
+"id": "yoga-studio",
+"n": "Yoga studio",
+"i": "PersonSimpleTaiChi",
+"k": "school",
+"gi": 5,
+"g": "biz",
+"w": "pilates dance",
+"o": [
+[
+"Student",
+"Member",
+[
+"Ada",
+"Ben"
+]
+],
+[
+"Class",
+"Class",
+[
+"Slow flow",
+"Early mat"
+]
+]
+]
+},
+{
+"id": "personal-trainer",
+"n": "Personal trainer",
+"i": "Timer",
+"k": "school",
+"gi": 5,
+"g": "biz",
+"w": "coach",
+"o": [
+[
+"Student",
+"Client",
+[
+"Ada",
+"Ben"
+]
+],
+[
+"Class",
+"Plan",
+[
+"12-week plan",
+"Knee-safe plan"
+]
+],
+[
+"Teacher",
+"Coach",
+[
+"You",
+"Dee"
+]
+]
+]
+},
+{
+"id": "tattoo-studio",
+"n": "Tattoo studio",
+"i": "PenNib",
+"k": "clinic",
+"gi": 5,
+"g": "biz",
+"w": "piercing",
+"o": [
+[
+"Staff",
+"Artist",
+[
+"Kim",
+"Ro"
+]
+],
+[
+"Service",
+"Piece",
+[
+"Small line",
+"Half sleeve"
+]
+],
+[
+"Insurer",
+"Deposit",
+[
+"Ana R.",
+"Omar D."
+]
+]
+]
+},
+{
+"id": "estate-agent",
+"n": "Estate agent",
+"i": "HouseLine",
+"k": "property",
+"gi": 6,
+"g": "biz",
+"w": "realtor real estate",
+"o": []
+},
+{
+"id": "property-manager",
+"n": "Property manager",
+"i": "Buildings",
+"k": "property",
+"gi": 6,
+"g": "biz",
+"w": "letting",
+"o": []
+},
+{
+"id": "landlord",
+"n": "Landlord",
+"i": "Key",
+"k": "property",
+"gi": 6,
+"g": "biz",
+"w": "rent rental",
+"o": [
+[
+"Owner",
+"Lender",
+[
+"Harbor Bank",
+"Hill Credit"
+]
+]
+]
+},
+{
+"id": "short-stays",
+"n": "Short stays",
+"i": "Bed",
+"k": "property",
+"gi": 6,
+"g": "biz",
+"w": "airbnb holiday let",
+"o": [
+[
+"Tenant",
+"Guest",
+[
+"Mia Chen",
+"Jon Park"
+]
+],
+[
+"Viewing",
+"Turnover",
+[
+"Saturday 10"
+]
+]
+]
+},
+{
+"id": "coworking-space",
+"n": "Coworking space",
+"i": "Desk",
+"k": "property",
+"gi": 6,
+"g": "biz",
+"w": "office shared",
+"o": [
+[
+"Property",
+"Desk",
+[
+"Desk 4",
+"Corner room"
+]
+],
+[
+"Tenant",
+"Member",
+[
+"Mia Chen",
+"Vale Studio"
+]
+],
+[
+"Viewing",
+"Tour",
+[
+"Saturday 10"
+]
+]
+]
+},
+{
+"id": "self-storage",
+"n": "Self storage",
+"i": "Warehouse",
+"k": "property",
+"gi": 6,
+"g": "biz",
+"w": "units lockers",
+"o": [
+[
+"Property",
+"Unit",
+[
+"Unit 12",
+"Unit 40"
+]
+],
+[
+"Tenant",
+"Renter",
+[
+"Mia Chen",
+"Jon Park"
+]
+],
+[
+"Viewing",
+"Move-in",
+[
+"Saturday 10"
+]
+]
+]
+},
+{
+"id": "hotel-or-guesthouse",
+"n": "Hotel or guesthouse",
+"i": "Bed",
+"k": "property",
+"gi": 7,
+"g": "biz",
+"w": "bnb hostel inn",
+"o": [
+[
+"Property",
+"Room",
+[
+"Room 4",
+"Garden suite"
+]
+],
+[
+"Tenant",
+"Guest",
+[
+"Mia Chen",
+"Jon Park"
+]
+],
+[
+"Viewing",
+"Stay",
+[
+"Fri to Sun",
+"One week"
+]
+]
+]
+},
+{
+"id": "tour-company",
+"n": "Tour company",
+"i": "MapTrifold",
+"k": "event",
+"gi": 7,
+"g": "biz",
+"w": "guide sightseeing",
+"o": [
+[
+"Session",
+"Tour",
+[
+"Old town walk",
+"Harbor boat"
+]
+],
+[
+"Venue",
+"Stop",
+[
+"The mill",
+"Harbor wall"
+]
+]
+]
+},
+{
+"id": "travel-agent",
+"n": "Travel agent",
+"i": "AirplaneTilt",
+"k": "agency",
+"gi": 7,
+"g": "biz",
+"w": "holidays",
+"o": [
+[
+"Client",
+"Traveler",
+[
+"The Parkers",
+"N. Hart"
+]
+],
+[
+"Project",
+"Trip",
+[
+"Lisbon week",
+"Ski break"
+]
+],
+[
+"Deliverable",
+"Booking",
+[
+"Flight 118",
+"Hotel Sol"
+]
+]
+]
+},
+{
+"id": "event-venue",
+"n": "Event venue",
+"i": "Confetti",
+"k": "event",
+"gi": 7,
+"g": "biz",
+"w": "hall wedding venue",
+"o": []
+},
+{
+"id": "campsite",
+"n": "Campsite",
+"i": "Tent",
+"k": "property",
+"gi": 7,
+"g": "biz",
+"w": "camping rv",
+"o": [
+[
+"Property",
+"Pitch",
+[
+"Pitch 9",
+"Lake cabin"
+]
+],
+[
+"Tenant",
+"Guest",
+[
+"Mia Chen",
+"Jon Park"
+]
+],
+[
+"Viewing",
+"Stay",
+[
+"Fri to Sun",
+"One week"
+]
+]
+]
+},
+{
+"id": "boat-rental",
+"n": "Boat rental",
+"i": "Boat",
+"k": "property",
+"gi": 7,
+"g": "biz",
+"w": "charter yacht",
+"o": [
+[
+"Property",
+"Boat",
+[
+"Sea Fern",
+"Little Owl"
+]
+],
+[
+"Tenant",
+"Renter",
+[
+"Mia Chen",
+"Jon Park"
+]
+],
+[
+"Viewing",
+"Trip",
+[
+"Saturday 10"
+]
+]
+]
+},
+{
+"id": "accounting-firm",
+"n": "Accounting firm",
+"i": "Calculator",
+"k": "books",
+"gi": 8,
+"g": "biz",
+"w": "accountant cpa tax",
+"o": []
+},
+{
+"id": "bookkeeper",
+"n": "Bookkeeper",
+"i": "Receipt",
+"k": "books",
+"gi": 8,
+"g": "biz",
+"w": "bookkeeping payroll",
+"o": [
+[
+"Filing",
+"Month close",
+[
+"November",
+"December"
+]
+]
+]
+},
+{
+"id": "law-office",
+"n": "Law office",
+"i": "Scales",
+"k": "law",
+"gi": 8,
+"g": "biz",
+"w": "lawyer attorney legal",
+"o": []
+},
+{
+"id": "insurance-broker",
+"n": "Insurance broker",
+"i": "Umbrella",
+"k": "law",
+"gi": 8,
+"g": "biz",
+"w": "insurance",
+"o": [
+[
+"Matter",
+"Policy",
+[
+"Shop cover",
+"Van cover"
+]
+],
+[
+"Deadline",
+"Renewal",
+[
+"Mar 1",
+"Apr 12"
+]
+],
+[
+"Person",
+"Insurer",
+[
+"Blue Hill",
+"CityCare"
+]
+]
+]
+},
+{
+"id": "financial-adviser",
+"n": "Financial adviser",
+"i": "ChartLineUp",
+"k": "books",
+"gi": 8,
+"g": "biz",
+"w": "wealth investment advisor",
+"o": [
+[
+"Filing",
+"Review",
+[
+"Yearly review",
+"Pension check"
+]
+]
+]
+},
+{
+"id": "mortgage-broker",
+"n": "Mortgage broker",
+"i": "Bank",
+"k": "law",
+"gi": 8,
+"g": "biz",
+"w": "loans",
+"o": [
+[
+"Matter",
+"Application",
+[
+"12 Hill Road",
+"Flat 3B"
+]
+],
+[
+"Person",
+"Lender",
+[
+"Harbor Bank",
+"Hill Credit"
+]
+]
+]
+},
+{
+"id": "notary",
+"n": "Notary",
+"i": "Stamp",
+"k": "law",
+"gi": 8,
+"g": "biz",
+"w": "documents",
+"o": [
+[
+"Matter",
+"Signing",
+[
+"Deed",
+"Will"
+]
+]
+]
+},
+{
+"id": "marketing-agency",
+"n": "Marketing agency",
+"i": "Megaphone",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "advertising social media seo",
+"o": []
+},
+{
+"id": "design-studio",
+"n": "Design studio",
+"i": "PaintBrush",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "branding graphic",
+"o": []
+},
+{
+"id": "consulting",
+"n": "Consulting",
+"i": "Strategy",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "consultant advisor",
+"o": [
+[
+"Deliverable",
+"Report",
+[
+"Cost review",
+"Plan 2027"
+]
+]
+]
+},
+{
+"id": "recruiting",
+"n": "Recruiting",
+"i": "UserPlus",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "staffing hr headhunter",
+"o": [
+[
+"Project",
+"Role",
+[
+"Shop manager",
+"Lead chef"
+]
+],
+[
+"Deliverable",
+"Candidate",
+[
+"Ada B.",
+"Ben F."
+]
+]
+]
+},
+{
+"id": "it-support",
+"n": "IT support",
+"i": "Headset",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "msp helpdesk",
+"o": [
+[
+"Project",
+"Ticket",
+[
+"New laptop",
+"Email down"
+]
+],
+[
+"Deliverable",
+"Device",
+[
+"Laptop 14",
+"Printer 2"
+]
+]
+]
+},
+{
+"id": "architect",
+"n": "Architect",
+"i": "Ruler",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "architecture",
+"o": [
+[
+"Project",
+"Building",
+[
+"Mill School hall",
+"Hill Road 12"
+]
+],
+[
+"Deliverable",
+"Drawing",
+[
+"Floor plan",
+"Roof detail"
+]
+]
+]
+},
+{
+"id": "engineering-firm",
+"n": "Engineering firm",
+"i": "Compass",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "civil structural",
+"o": [
+[
+"Deliverable",
+"Drawing",
+[
+"Bridge detail",
+"Load check"
+]
+]
+]
+},
+{
+"id": "translation",
+"n": "Translation",
+"i": "Translate",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "language interpreter",
+"o": [
+[
+"Deliverable",
+"Text",
+[
+"User guide",
+"Contract"
+]
+]
+]
+},
+{
+"id": "virtual-assistant",
+"n": "Virtual assistant",
+"i": "Headset",
+"k": "agency",
+"gi": 9,
+"g": "biz",
+"w": "admin freelance",
+"o": [
+[
+"Project",
+"Task list",
+[
+"Weekly inbox",
+"Travel"
+]
+]
+]
+},
+{
+"id": "software-company",
+"n": "Software company",
+"i": "Browsers",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "saas startup",
+"o": []
+},
+{
+"id": "app-studio",
+"n": "App studio",
+"i": "DeviceMobile",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "mobile ios android",
+"o": [
+[
+"Product",
+"App",
+[
+"Trail Notes",
+"Shop Till"
+]
+]
+]
+},
+{
+"id": "ai-company",
+"n": "AI company",
+"i": "Robot",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "agents machine learning",
+"o": [
+[
+"Product",
+"Agent",
+[
+"Support agent",
+"Research agent"
+]
+]
+]
+},
+{
+"id": "game-studio",
+"n": "Game studio",
+"i": "GameController",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "games gaming",
+"o": [
+[
+"Customer",
+"Player",
+[
+"Nova77",
+"Lil Fern"
+]
+],
+[
+"Product",
+"Game",
+[
+"Moss",
+"Night Train"
+]
+]
+]
+},
+{
+"id": "cybersecurity",
+"n": "Cybersecurity",
+"i": "ShieldCheck",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "security pentest",
+"o": [
+[
+"Problem",
+"Finding",
+[
+"Open port",
+"Old library"
+]
+]
+]
+},
+{
+"id": "data-company",
+"n": "Data company",
+"i": "Database",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "analytics",
+"o": [
+[
+"Product",
+"Dataset",
+[
+"City prices",
+"Store traffic"
+]
+]
+]
+},
+{
+"id": "hosting-and-cloud",
+"n": "Hosting and cloud",
+"i": "HardDrives",
+"k": "software",
+"gi": 10,
+"g": "biz",
+"w": "servers infrastructure",
+"o": [
+[
+"Product",
+"Server plan",
+[
+"Small",
+"Large"
+]
+],
+[
+"Problem",
+"Outage",
+[
+"Nov 4",
+"Nov 19"
+]
+]
+]
+},
+{
+"id": "hardware-startup",
+"n": "Hardware startup",
+"i": "Cpu",
+"k": "maker",
+"gi": 10,
+"g": "biz",
+"w": "electronics robotics",
+"o": [
+[
+"Product",
+"Device",
+[
+"Desk hub",
+"Door sensor"
+]
+],
+[
+"Part",
+"Chip",
+[
+"Radio",
+"Main board"
+]
+]
+]
+},
+{
+"id": "manufacturer",
+"n": "Manufacturer",
+"i": "Factory",
+"k": "maker",
+"gi": 11,
+"g": "biz",
+"w": "factory production",
+"o": []
+},
+{
+"id": "workshop",
+"n": "Workshop",
+"i": "Toolbox",
+"k": "maker",
+"gi": 11,
+"g": "biz",
+"w": "maker craft",
+"o": []
+},
+{
+"id": "food-producer",
+"n": "Food producer",
+"i": "Jar",
+"k": "maker",
+"gi": 11,
+"g": "biz",
+"w": "packaged food drinks",
+"o": [
+[
+"Product",
+"Product",
+[
+"Plum jam",
+"Hot sauce"
+]
+],
+[
+"Part",
+"Ingredient",
+[
+"Plums",
+"Sugar"
+]
+]
+]
+},
+{
+"id": "3d-printing",
+"n": "3D printing",
+"i": "Cube",
+"k": "maker",
+"gi": 11,
+"g": "biz",
+"w": "prototype",
+"o": [
+[
+"Product",
+"Print",
+[
+"Lamp arm",
+"Gear"
+]
+],
+[
+"Part",
+"Material",
+[
+"PLA",
+"Resin"
+]
+]
+]
+},
+{
+"id": "print-shop",
+"n": "Print shop",
+"i": "Printer",
+"k": "agency",
+"gi": 11,
+"g": "biz",
+"w": "printing signs",
+"o": [
+[
+"Project",
+"Print job",
+[
+"Menus",
+"Posters"
+]
+],
+[
+"Deliverable",
+"Proof",
+[
+"Menu v2",
+"Poster v1"
+]
+]
+]
+},
+{
+"id": "clothing-maker",
+"n": "Clothing maker",
+"i": "Needle",
+"k": "maker",
+"gi": 11,
+"g": "biz",
+"w": "tailor textile sewing",
+"o": [
+[
+"Product",
+"Garment",
+[
+"Linen shirt",
+"Apron"
+]
+],
+[
+"Part",
+"Fabric",
+[
+"Linen",
+"Cotton"
+]
+]
+]
+},
+{
+"id": "farm",
+"n": "Farm",
+"i": "Tractor",
+"k": "maker",
+"gi": 11,
+"g": "biz",
+"w": "agriculture farming",
+"o": [
+[
+"Product",
+"Crop",
+[
+"Tomatoes",
+"Barley"
+]
+],
+[
+"Part",
+"Seed",
+[
+"Roma",
+"Spring barley"
+]
+],
+[
+"Batch",
+"Harvest",
+[
+"Field 2",
+"Field 5"
+]
+]
+]
+},
+{
+"id": "garage",
+"n": "Garage",
+"i": "Wrench",
+"k": "trades",
+"gi": 12,
+"g": "biz",
+"w": "car repair auto mechanic",
+"o": [
+[
+"Customer",
+"Driver",
+[
+"The Parkers",
+"N. Hart"
+]
+],
+[
+"Job",
+"Repair",
+[
+"Brakes",
+"Yearly service"
+]
+],
+[
+"Crew",
+"Mechanic",
+[
+"Dee",
+"Tom"
+]
+]
+]
+},
+{
+"id": "car-dealer",
+"n": "Car dealer",
+"i": "CarProfile",
+"k": "property",
+"gi": 12,
+"g": "biz",
+"w": "cars vehicles",
+"o": [
+[
+"Property",
+"Car",
+[
+"Blue hatchback",
+"Work van"
+]
+],
+[
+"Tenant",
+"Buyer",
+[
+"Mia Chen",
+"Jon Park"
+]
+],
+[
+"Viewing",
+"Test drive",
+[
+"Saturday 10"
+]
+]
+]
+},
+{
+"id": "trucking",
+"n": "Trucking",
+"i": "Truck",
+"k": "trades",
+"gi": 12,
+"g": "biz",
+"w": "freight haulage logistics",
+"o": [
+[
+"Job",
+"Load",
+[
+"Steel to Hull",
+"Paper to Leeds"
+]
+],
+[
+"Crew",
+"Driver",
+[
+"Dee",
+"Tom"
+]
+],
+[
+"Part",
+"Truck",
+[
+"Truck 7",
+"Truck 9"
+]
+]
+]
+},
+{
+"id": "courier",
+"n": "Courier",
+"i": "Package",
+"k": "shop",
+"gi": 12,
+"g": "biz",
+"w": "delivery",
+"o": [
+[
+"Product",
+"Parcel",
+[
+"Box 81",
+"Envelope 14"
+]
+],
+[
+"Order",
+"Route",
+[
+"North loop",
+"City loop"
+]
+],
+[
+"Supplier",
+"Sender",
+[
+"Corner Goods",
+"Mill Store"
+]
+]
+]
+},
+{
+"id": "taxi-or-car-service",
+"n": "Taxi or car service",
+"i": "Taxi",
+"k": "clean",
+"gi": 12,
+"g": "biz",
+"w": "limo chauffeur",
+"o": [
+[
+"Worker",
+"Driver",
+[
+"Tom",
+"Dee"
+]
+],
+[
+"Service",
+"Ride",
+[
+"Airport run",
+"School run"
+]
+]
+]
+},
+{
+"id": "bike-shop",
+"n": "Bike shop",
+"i": "Bicycle",
+"k": "shop",
+"gi": 12,
+"g": "biz",
+"w": "bicycle cycling",
+"o": [
+[
+"Product",
+"Bike",
+[
+"City bike",
+"Kids bike"
+]
+]
+]
+},
+{
+"id": "school",
+"n": "School",
+"i": "GraduationCap",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "academy college",
+"o": []
+},
+{
+"id": "tutoring",
+"n": "Tutoring",
+"i": "ChalkboardTeacher",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "tutor lessons",
+"o": [
+[
+"Teacher",
+"Tutor",
+[
+"Ms. Vale",
+"Mr. Diaz"
+]
+],
+[
+"Class",
+"Lesson",
+[
+"Algebra",
+"Essay help"
+]
+]
+]
+},
+{
+"id": "daycare",
+"n": "Daycare",
+"i": "Baby",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "nursery childcare preschool",
+"o": [
+[
+"Student",
+"Child",
+[
+"Ada",
+"Ben"
+]
+],
+[
+"Class",
+"Group",
+[
+"Owls",
+"Foxes"
+]
+],
+[
+"Teacher",
+"Carer",
+[
+"Ms. Vale",
+"Mr. Diaz"
+]
+]
+]
+},
+{
+"id": "driving-school",
+"n": "Driving school",
+"i": "SteeringWheel",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "driving",
+"o": [
+[
+"Teacher",
+"Instructor",
+[
+"Ms. Vale",
+"Mr. Diaz"
+]
+],
+[
+"Class",
+"Lesson",
+[
+"Parking",
+"Night drive"
+]
+]
+]
+},
+{
+"id": "music-school",
+"n": "Music school",
+"i": "MusicNotes",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "music piano",
+"o": [
+[
+"Class",
+"Lesson",
+[
+"Guitar 1",
+"Piano duo"
+]
+]
+]
+},
+{
+"id": "language-school",
+"n": "Language school",
+"i": "Translate",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "languages",
+"o": [
+[
+"Class",
+"Course",
+[
+"Spanish A1",
+"French B2"
+]
+]
+]
+},
+{
+"id": "online-course",
+"n": "Online course",
+"i": "Monitor",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "elearning",
+"o": [
+[
+"Class",
+"Course",
+[
+"Baking 101",
+"Better photos"
+]
+],
+[
+"Event",
+"Live call",
+[
+"Monday Q&A",
+"Launch"
+]
+]
+]
+},
+{
+"id": "sports-club",
+"n": "Sports club",
+"i": "SoccerBall",
+"k": "school",
+"gi": 13,
+"g": "biz",
+"w": "football soccer",
+"o": [
+[
+"Student",
+"Player",
+[
+"Ada",
+"Ben"
+]
+],
+[
+"Class",
+"Team",
+[
+"Under 10",
+"First team"
+]
+],
+[
+"Teacher",
+"Coach",
+[
+"Ms. Vale",
+"Mr. Diaz"
+]
+],
+[
+"Event",
+"Match",
+[
+"Saturday away",
+"Cup"
+]
+]
+]
+},
+{
+"id": "photographer",
+"n": "Photographer",
+"i": "Camera",
+"k": "agency",
+"gi": 14,
+"g": "biz",
+"w": "photography",
+"o": [
+[
+"Project",
+"Shoot",
+[
+"Vale wedding",
+"Menu photos"
+]
+],
+[
+"Deliverable",
+"Album",
+[
+"Vale album",
+"Menu set"
+]
+]
+]
+},
+{
+"id": "video-studio",
+"n": "Video studio",
+"i": "FilmSlate",
+"k": "agency",
+"gi": 14,
+"g": "biz",
+"w": "production filming",
+"o": [
+[
+"Project",
+"Video",
+[
+"Brand film",
+"Launch clip"
+]
+],
+[
+"Deliverable",
+"Cut",
+[
+"Rough cut",
+"Final"
+]
+]
+]
+},
+{
+"id": "publisher",
+"n": "Publisher",
+"i": "BookOpen",
+"k": "agency",
+"gi": 14,
+"g": "biz",
+"w": "publishing magazine",
+"o": [
+[
+"Client",
+"Author",
+[
+"N. Hart",
+"Ruth Bell"
+]
+],
+[
+"Project",
+"Book",
+[
+"Field Guide",
+"Night Train"
+]
+],
+[
+"Deliverable",
+"Chapter",
+[
+"Chapter 1",
+"Chapter 2"
+]
+]
+]
+},
+{
+"id": "podcast-company",
+"n": "Podcast company",
+"i": "Microphone",
+"k": "news",
+"gi": 14,
+"g": "biz",
+"w": "audio",
+"o": [
+[
+"Story",
+"Episode",
+[
+"Episode 41",
+"Episode 42"
+]
+]
+]
+},
+{
+"id": "music-label",
+"n": "Music label",
+"i": "VinylRecord",
+"k": "agency",
+"gi": 14,
+"g": "biz",
+"w": "records band",
+"o": [
+[
+"Client",
+"Artist",
+[
+"June",
+"The Rails"
+]
+],
+[
+"Project",
+"Release",
+[
+"Night Train EP",
+"Moss"
+]
+]
+]
+},
+{
+"id": "newsroom",
+"n": "Newsroom",
+"i": "Newspaper",
+"k": "news",
+"gi": 14,
+"g": "biz",
+"w": "journalism newspaper",
+"o": []
+},
+{
+"id": "charity",
+"n": "Charity",
+"i": "HandHeart",
+"k": "charity",
+"gi": 15,
+"g": "biz",
+"w": "nonprofit ngo",
+"o": []
+},
+{
+"id": "foundation",
+"n": "Foundation",
+"i": "Bank",
+"k": "charity",
+"gi": 15,
+"g": "biz",
+"w": "grants giving",
+"o": [
+[
+"Program",
+"Grantee",
+[
+"Food boxes",
+"After school"
+]
+]
+]
+},
+{
+"id": "faith-group",
+"n": "Faith group",
+"i": "Church",
+"k": "charity",
+"gi": 15,
+"g": "biz",
+"w": "church mosque temple",
+"o": [
+[
+"Donor",
+"Member",
+[
+"Ruth Bell",
+"The Parkers"
+]
+],
+[
+"Program",
+"Gathering",
+[
+"Sunday",
+"Food table"
+]
+]
+]
+},
+{
+"id": "community-group",
+"n": "Community group",
+"i": "UsersThree",
+"k": "charity",
+"gi": 15,
+"g": "biz",
+"w": "neighborhood association",
+"o": [
+[
+"Donor",
+"Member",
+[
+"Ruth Bell",
+"Eli Ford"
+]
+]
+]
+},
+{
+"id": "animal-rescue",
+"n": "Animal rescue",
+"i": "PawPrint",
+"k": "charity",
+"gi": 15,
+"g": "biz",
+"w": "shelter",
+"o": [
+[
+"Program",
+"Animal",
+[
+"Biscuit",
+"Pepper"
+]
+]
+]
+},
+{
+"id": "public-office",
+"n": "Public office",
+"i": "Bank",
+"k": "law",
+"gi": 15,
+"g": "biz",
+"w": "government city council",
+"o": [
+[
+"Client",
+"Resident",
+[
+"N. Hart",
+"Mia Chen"
+]
+],
+[
+"Matter",
+"Request",
+[
+"Parking permit",
+"Street light"
+]
+]
+]
+},
+{
+"id": "software-project",
+"n": "Software project",
+"i": "Code",
+"k": "app",
+"gi": 16,
+"g": "make",
+"w": "code",
+"o": []
+},
+{
+"id": "mobile-app",
+"n": "Mobile app",
+"i": "DeviceMobile",
+"k": "app",
+"gi": 16,
+"g": "make",
+"w": "ios android",
+"o": [
+[
+"Part",
+"Screen",
+[
+"Sign-in",
+"Totals"
+]
+]
+]
+},
+{
+"id": "website",
+"n": "Website",
+"i": "Browsers",
+"k": "app",
+"gi": 16,
+"g": "make",
+"w": "web site",
+"o": [
+[
+"Part",
+"Page",
+[
+"Home",
+"Pricing"
+]
+]
+]
+},
+{
+"id": "ai-agent",
+"n": "AI agent",
+"i": "Robot",
+"k": "app",
+"gi": 16,
+"g": "make",
+"w": "bot",
+"o": [
+[
+"Part",
+"Skill",
+[
+"Read email",
+"Book a table"
+]
+]
+]
+},
+{
+"id": "game",
+"n": "Game",
+"i": "GameController",
+"k": "app",
+"gi": 16,
+"g": "make",
+"w": "gaming",
+"o": [
+[
+"Part",
+"Level",
+[
+"Moss cave",
+"Night train"
+]
+],
+[
+"Bug",
+"Bug",
+[
+"Falls through floor",
+"Slow load"
+]
+]
+]
+},
+{
+"id": "open-source-project",
+"n": "Open source project",
+"i": "GitBranch",
+"k": "oss",
+"gi": 16,
+"g": "make",
+"w": "library github",
+"o": []
+},
+{
+"id": "hardware-prototype",
+"n": "Hardware prototype",
+"i": "Cpu",
+"k": "maker",
+"gi": 16,
+"g": "make",
+"w": "device robot",
+"o": [
+[
+"Product",
+"Prototype",
+[
+"Rev A",
+"Rev B"
+]
+],
+[
+"Batch",
+"Test",
+[
+"Drop test",
+"Heat test"
+]
+]
+]
+},
+{
+"id": "film-or-video",
+"n": "Film or video",
+"i": "FilmSlate",
+"k": "film",
+"gi": 17,
+"g": "make",
+"w": "movie short",
+"o": []
+},
+{
+"id": "video-channel",
+"n": "Video channel",
+"i": "VideoCamera",
+"k": "film",
+"gi": 17,
+"g": "make",
+"w": "youtube tiktok",
+"o": [
+[
+"Character",
+"Host",
+[
+"June",
+"Ro"
+]
+],
+[
+"Scene",
+"Episode",
+[
+"Episode 7",
+"Episode 8"
+]
+]
+]
+},
+{
+"id": "podcast",
+"n": "Podcast",
+"i": "Microphone",
+"k": "news",
+"gi": 17,
+"g": "make",
+"w": "audio show",
+"o": [
+[
+"Story",
+"Episode",
+[
+"Episode 41",
+"Episode 42"
+]
+],
+[
+"Person",
+"Guest",
+[
+"The mayor",
+"A teacher"
+]
+]
+]
+},
+{
+"id": "newsletter",
+"n": "Newsletter",
+"i": "Newspaper",
+"k": "news",
+"gi": 17,
+"g": "make",
+"w": "blog email",
+"o": [
+[
+"Story",
+"Issue",
+[
+"Issue 18",
+"Issue 19"
+]
+]
+]
+},
+{
+"id": "album",
+"n": "Album",
+"i": "MusicNotes",
+"k": "film",
+"gi": 17,
+"g": "make",
+"w": "music record song",
+"o": [
+[
+"Character",
+"Player",
+[
+"June",
+"Ro"
+]
+],
+[
+"Scene",
+"Song",
+[
+"Night Train",
+"Moss"
+]
+],
+[
+"Shot",
+"Take",
+[
+"Take 3",
+"Take 4"
+]
+],
+[
+"Sound",
+"Sample",
+[
+"Rain",
+"Engine"
+]
+]
+]
+},
+{
+"id": "book",
+"n": "Book",
+"i": "BookOpen",
+"k": "film",
+"gi": 17,
+"g": "make",
+"w": "novel writing",
+"o": [
+[
+"Scene",
+"Chapter",
+[
+"The last stop",
+"Opening"
+]
+],
+[
+"Shot",
+"Draft",
+[
+"Draft 1",
+"Draft 2"
+]
+],
+[
+"Sound",
+"Source",
+[
+"Town archive",
+"Interview 4"
+]
+]
+]
+},
+{
+"id": "comic",
+"n": "Comic",
+"i": "PencilSimple",
+"k": "film",
+"gi": 17,
+"g": "make",
+"w": "graphic novel",
+"o": [
+[
+"Scene",
+"Page",
+[
+"Page 1",
+"Page 2"
+]
+],
+[
+"Shot",
+"Panel",
+[
+"Slow push in",
+"Wide rain"
+]
+],
+[
+"Sound",
+"Reference",
+[
+"Harbor photo",
+"Red coat"
+]
+]
+]
+},
+{
+"id": "art-show",
+"n": "Art show",
+"i": "PaintBrush",
+"k": "event",
+"gi": 17,
+"g": "make",
+"w": "exhibition gallery",
+"o": [
+[
+"Guest",
+"Artist",
+[
+"Ana Ruiz",
+"Omar Diaz"
+]
+],
+[
+"Session",
+"Piece",
+[
+"Blue room",
+"Tide"
+]
+]
+]
+},
+{
+"id": "event",
+"n": "Event",
+"i": "Confetti",
+"k": "event",
+"gi": 18,
+"g": "make",
+"w": "party meetup",
+"o": []
+},
+{
+"id": "conference",
+"n": "Conference",
+"i": "Presentation",
+"k": "event",
+"gi": 18,
+"g": "make",
+"w": "summit",
+"o": [
+[
+"Guest",
+"Speaker",
+[
+"Ana Ruiz",
+"Omar Diaz"
+]
+],
+[
+"Session",
+"Talk",
+[
+"Opening",
+"Workshop"
+]
+]
+]
+},
+{
+"id": "wedding",
+"n": "Wedding",
+"i": "Heart",
+"k": "event",
+"gi": 18,
+"g": "make",
+"w": "marriage",
+"o": [
+[
+"Session",
+"Moment",
+[
+"Ceremony",
+"First dance"
+]
+]
+]
+},
+{
+"id": "fundraiser",
+"n": "Fundraiser",
+"i": "HandHeart",
+"k": "charity",
+"gi": 18,
+"g": "make",
+"w": "donations",
+"o": [
+[
+"Program",
+"Goal",
+[
+"New roof",
+"Food boxes"
+]
+]
+]
+},
+{
+"id": "hackathon",
+"n": "Hackathon",
+"i": "Lightning",
+"k": "event",
+"gi": 18,
+"g": "make",
+"w": "contest",
+"o": [
+[
+"Guest",
+"Team",
+[
+"Team Fern",
+"Team Owl"
+]
+],
+[
+"Session",
+"Challenge",
+[
+"Best use of maps",
+"Fastest demo"
+]
+]
+]
+},
+{
+"id": "product-launch",
+"n": "Product launch",
+"i": "Rocket",
+"k": "event",
+"gi": 18,
+"g": "make",
+"w": "release",
+"o": [
+[
+"Guest",
+"Press contact",
+[
+"Ana Ruiz",
+"Omar Diaz"
+]
+],
+[
+"Session",
+"Announcement",
+[
+"Launch post",
+"Demo video"
+]
+],
+[
+"Venue",
+"Channel",
+[
+"Email",
+"Home page"
+]
+]
+]
+},
+{
+"id": "pop-up",
+"n": "Pop-up",
+"i": "Storefront",
+"k": "event",
+"gi": 18,
+"g": "make",
+"w": "market stall",
+"o": [
+[
+"Session",
+"Day",
+[
+"Friday",
+"Saturday"
+]
+]
+]
+},
+{
+"id": "local-campaign",
+"n": "Local campaign",
+"i": "Megaphone",
+"k": "charity",
+"gi": 18,
+"g": "make",
+"w": "election petition",
+"o": [
+[
+"Donor",
+"Supporter",
+[
+"Ruth Bell",
+"Eli Ford"
+]
+],
+[
+"Program",
+"Action",
+[
+"Door knocking",
+"Town hall"
+]
+]
+]
+},
+{
+"id": "film-crew",
+"n": "Film crew",
+"i": "VideoCamera",
+"k": "film",
+"gi": 19,
+"g": "make",
+"w": "set shoot",
+"o": [
+[
+"Character",
+"Crew member",
+[
+"June",
+"Ro"
+]
+],
+[
+"Sound",
+"Gear",
+[
+"Boom mic",
+"Lens kit"
+]
+]
+]
+},
+{
+"id": "building-crew",
+"n": "Building crew",
+"i": "HardHat",
+"k": "trades",
+"gi": 19,
+"g": "make",
+"w": "site construction",
+"o": [
+[
+"Customer",
+"Site owner",
+[
+"The Parkers",
+"Mill School"
+]
+]
+]
+},
+{
+"id": "stage-crew",
+"n": "Stage crew",
+"i": "Flashlight",
+"k": "event",
+"gi": 19,
+"g": "make",
+"w": "theater concert",
+"o": [
+[
+"Guest",
+"Crew member",
+[
+"Ana Ruiz",
+"Omar Diaz"
+]
+],
+[
+"Session",
+"Cue",
+[
+"House lights",
+"Curtain"
+]
+]
+]
+},
+{
+"id": "tour-crew",
+"n": "Tour crew",
+"i": "Bus",
+"k": "event",
+"gi": 19,
+"g": "make",
+"w": "band roadies",
+"o": [
+[
+"Guest",
+"Crew member",
+[
+"Ana Ruiz",
+"Omar Diaz"
+]
+],
+[
+"Session",
+"Show",
+[
+"Leeds",
+"Hull"
+]
+]
+]
+},
+{
+"id": "field-crew",
+"n": "Field crew",
+"i": "MapPin",
+"k": "trades",
+"gi": 19,
+"g": "make",
+"w": "survey inspection",
+"o": [
+[
+"Customer",
+"Landowner",
+[
+"The Parkers",
+"Mill School"
+]
+],
+[
+"Job",
+"Survey",
+[
+"North field",
+"River bend"
+]
+],
+[
+"Part",
+"Kit",
+[
+"Drone",
+"GPS rod"
+]
+]
+]
+},
+{
+"id": "on-call-crew",
+"n": "On-call crew",
+"i": "Siren",
+"k": "oss",
+"gi": 19,
+"g": "make",
+"w": "incident ops support",
+"o": [
+[
+"Issue",
+"Alert",
+[
+"Site is slow",
+"Disk full"
+]
+],
+[
+"Helper",
+"Responder",
+[
+"priya",
+"niko"
+]
+],
+[
+"Release",
+"Fix",
+[
+"1.4",
+"1.5"
+]
+]
+]
+},
+{
+"id": "volunteer-crew",
+"n": "Volunteer crew",
+"i": "HandHeart",
+"k": "charity",
+"gi": 19,
+"g": "make",
+"w": "helpers",
+"o": []
+},
+{
+"id": "sports-team",
+"n": "Sports team",
+"i": "SoccerBall",
+"k": "school",
+"gi": 19,
+"g": "make",
+"w": "club",
+"o": [
+[
+"Student",
+"Player",
+[
+"Ada",
+"Ben"
+]
+],
+[
+"Class",
+"Squad",
+[
+"First team",
+"Under 18"
+]
+],
+[
+"Teacher",
+"Coach",
+[
+"Ms. Vale",
+"Mr. Diaz"
+]
+],
+[
+"Event",
+"Match",
+[
+"Saturday away",
+"Cup"
+]
+]
+]
+},
+{
+"id": "research-project",
+"n": "Research project",
+"i": "Flask",
+"k": "lab",
+"gi": 20,
+"g": "make",
+"w": "study science",
+"o": []
+},
+{
+"id": "thesis",
+"n": "Thesis",
+"i": "GraduationCap",
+"k": "lab",
+"gi": 20,
+"g": "make",
+"w": "dissertation paper phd",
+"o": []
+},
+{
+"id": "market-study",
+"n": "Market study",
+"i": "ChartBar",
+"k": "lab",
+"gi": 20,
+"g": "make",
+"w": "competitor",
+"o": [
+[
+"Paper",
+"Report",
+[
+"City prices",
+"Store count"
+]
+],
+[
+"Dataset",
+"Survey",
+[
+"Survey A",
+"Survey B"
+]
+]
+]
+},
+{
+"id": "investigation",
+"n": "Investigation",
+"i": "MagnifyingGlass",
+"k": "news",
+"gi": 20,
+"g": "make",
+"w": "journalism",
+"o": [
+[
+"Story",
+"Lead",
+[
+"Bridge cost",
+"Missing files"
+]
+]
+]
+},
+{
+"id": "grant-application",
+"n": "Grant application",
+"i": "FileText",
+"k": "charity",
+"gi": 20,
+"g": "make",
+"w": "funding proposal",
+"o": [
+[
+"Donor",
+"Funder",
+[
+"Oak Trust",
+"City fund"
+]
+]
+]
+},
+{
+"id": "household",
+"n": "Household",
+"i": "House",
+"k": "house",
+"gi": 21,
+"g": "life",
+"w": "home family",
+"o": []
+},
+{
+"id": "moving-house",
+"n": "Moving house",
+"i": "Package",
+"k": "house",
+"gi": 21,
+"g": "life",
+"w": "new home",
+"o": [
+[
+"Trip",
+"Move",
+[
+"Van day",
+"Key day"
+]
+],
+[
+"Repair",
+"Box",
+[
+"Kitchen 3",
+"Books 1"
+]
+]
+]
+},
+{
+"id": "renovation",
+"n": "Renovation",
+"i": "PaintRoller",
+"k": "trades",
+"gi": 21,
+"g": "life",
+"w": "remodel",
+"o": [
+[
+"Customer",
+"Room",
+[
+"Kitchen",
+"Bath"
+]
+],
+[
+"Crew",
+"Trade",
+[
+"Tiler",
+"Plumber"
+]
+]
+]
+},
+{
+"id": "caring-for-someone",
+"n": "Caring for someone",
+"i": "HandHeart",
+"k": "house",
+"gi": 21,
+"g": "life",
+"w": "parent elderly",
+"o": [
+[
+"Trip",
+"Visit",
+[
+"Dr. Rao",
+"Eye test"
+]
+],
+[
+"Repair",
+"Task",
+[
+"Refill pills",
+"Call Ana"
+]
+]
+]
+},
+{
+"id": "pets",
+"n": "Pets",
+"i": "PawPrint",
+"k": "house",
+"gi": 21,
+"g": "life",
+"w": "dog cat",
+"o": [
+[
+"Trip",
+"Vet visit",
+[
+"Yearly shots",
+"Check-up"
+]
+],
+[
+"Repair",
+"Routine",
+[
+"Morning walk",
+"Flea drops"
+]
+]
+]
+},
+{
+"id": "travel",
+"n": "Travel",
+"i": "AirplaneTilt",
+"k": "house",
+"gi": 21,
+"g": "life",
+"w": "holiday vacation",
+"o": [
+[
+"Trip",
+"Trip",
+[
+"Lisbon week",
+"Lake house"
+]
+],
+[
+"Repair",
+"Booking",
+[
+"Flight 118",
+"Hotel Sol"
+]
+]
+]
+},
+{
+"id": "studying",
+"n": "Studying",
+"i": "Student",
+"k": "study",
+"gi": 22,
+"g": "life",
+"w": "exam course university",
+"o": []
+},
+{
+"id": "job-search",
+"n": "Job search",
+"i": "Briefcase",
+"k": "law",
+"gi": 22,
+"g": "life",
+"w": "career resume",
+"o": [
+[
+"Client",
+"Company",
+[
+"Vale Studio",
+"Harbor Co"
+]
+],
+[
+"Matter",
+"Application",
+[
+"Lead designer",
+"Art director"
+]
+],
+[
+"Person",
+"Contact",
+[
+"Ines",
+"Omar"
+]
+]
+]
+},
+{
+"id": "my-money",
+"n": "My money",
+"i": "PiggyBank",
+"k": "books",
+"gi": 22,
+"g": "life",
+"w": "budget savings",
+"o": [
+[
+"Client",
+"Goal",
+[
+"New car",
+"Rainy days"
+]
+],
+[
+"Filing",
+"Payment",
+[
+"Rent",
+"Power"
+]
+]
+]
+},
+{
+"id": "health-goals",
+"n": "Health goals",
+"i": "Heartbeat",
+"k": "study",
+"gi": 22,
+"g": "life",
+"w": "fitness diet",
+"o": [
+[
+"Subject",
+"Goal",
+[
+"Run 5 km",
+"Sleep by 11"
+]
+],
+[
+"Topic",
+"Habit",
+[
+"Morning run",
+"No phone in bed"
+]
+],
+[
+"Test",
+"Check-in",
+[
+"Week 1",
+"Week 2"
+]
+]
+]
+},
+{
+"id": "learning-a-language",
+"n": "Learning a language",
+"i": "Translate",
+"k": "study",
+"gi": 22,
+"g": "life",
+"w": "spanish french",
+"o": [
+[
+"Subject",
+"Language",
+[
+"Spanish",
+"French"
+]
+],
+[
+"Topic",
+"Word group",
+[
+"Food",
+"Travel"
+]
+]
+]
+},
+{
+"id": "a-hobby",
+"n": "A hobby",
+"i": "Palette",
+"k": "study",
+"gi": 22,
+"g": "life",
+"w": "collection club",
+"o": [
+[
+"Subject",
+"Hobby",
+[
+"Pottery",
+"Chess"
+]
+],
+[
+"Topic",
+"Skill",
+[
+"Pulling a bowl",
+"Openings"
+]
+],
+[
+"Test",
+"Practice",
+[
+"Sunday",
+"Wednesday"
+]
+]
+]
+}
+],
+"words": {
+"food": {
+"ks": [
+{
+"n": "Dish",
+"p": [
+"Price",
+"Allergens"
+],
+"e": [
+"Mushroom pie",
+"Lemon tart"
+],
+"on": 1
+},
+{
+"n": "Ingredient",
+"p": [
+"In stock",
+"Best before"
+],
+"e": [
+"Flour",
+"Butter"
+],
+"on": 1
+},
+{
+"n": "Supplier",
+"p": [
+"Delivers on"
+],
+"e": [
+"Fern Farm",
+"City Dairy"
+],
+"on": 1
+},
+{
+"n": "Booking",
+"p": [
+"Time",
+"Guests"
+],
+"e": [
+"Table of 8",
+"Friday tasting"
+],
+"on": 1
+},
+{
+"n": "Staff",
+"p": [
+"Role",
+"Shift"
+],
+"e": [
+"Ana",
+"Leo"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Dish",
+"uses",
+"Ingredient"
+],
+[
+"Supplier",
+"brings",
+"Ingredient"
+],
+[
+"Staff",
+"serves",
+"Booking"
+],
+[
+"Booking",
+"ordered",
+"Dish"
+]
+]
+},
+"shop": {
+"ks": [
+{
+"n": "Product",
+"p": [
+"Price",
+"In stock"
+],
+"e": [
+"Canvas bag",
+"Enamel mug"
+],
+"on": 1
+},
+{
+"n": "Order",
+"p": [
+"Status",
+"Total"
+],
+"e": [
+"#1042",
+"#1043"
+],
+"on": 1
+},
+{
+"n": "Customer",
+"p": [
+"Email",
+"Orders"
+],
+"e": [
+"Ruth Bell",
+"Eli Ford"
+],
+"on": 1
+},
+{
+"n": "Supplier",
+"p": [
+"Lead time"
+],
+"e": [
+"Lakeview Print",
+"Clay House"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Returns in 30 days",
+"Free shipping rule"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Customer",
+"placed",
+"Order"
+],
+[
+"Order",
+"contains",
+"Product"
+],
+[
+"Supplier",
+"makes",
+"Product"
+],
+[
+"Rule",
+"applies to",
+"Order"
+]
+]
+},
+"clean": {
+"ks": [
+{
+"n": "Customer",
+"p": [
+"Contact",
+"Address",
+"How often"
+],
+"e": [
+"Oakview Offices",
+"Hill Street Dental"
+],
+"on": 1
+},
+{
+"n": "Worker",
+"p": [
+"Role",
+"Certified for"
+],
+"e": [
+"Maria Lopez",
+"Tom Reyes"
+],
+"on": 1
+},
+{
+"n": "Service",
+"p": [
+"Price",
+"Hours"
+],
+"e": [
+"Deep clean",
+"Weekly clean"
+],
+"on": 1
+},
+{
+"n": "Place",
+"p": [
+"Size",
+"Door code rule"
+],
+"e": [
+"Oakview HQ",
+"Dental suite"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Refund rule",
+"Key rule"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Customer",
+"buys",
+"Service"
+],
+[
+"Worker",
+"does",
+"Service"
+],
+[
+"Customer",
+"is at",
+"Place"
+],
+[
+"Rule",
+"guides",
+"Worker"
+]
+]
+},
+"trades": {
+"ks": [
+{
+"n": "Customer",
+"p": [
+"Contact",
+"Address"
+],
+"e": [
+"The Parkers",
+"Mill School"
+],
+"on": 1
+},
+{
+"n": "Job",
+"p": [
+"Stage",
+"Due"
+],
+"e": [
+"Kitchen refit",
+"Roof repair"
+],
+"on": 1
+},
+{
+"n": "Quote",
+"p": [
+"Amount",
+"Accepted"
+],
+"e": [
+"Q-88",
+"Q-91"
+],
+"on": 1
+},
+{
+"n": "Crew",
+"p": [
+"Lead",
+"Trade"
+],
+"e": [
+"Crew A",
+"Crew B"
+],
+"on": 1
+},
+{
+"n": "Part",
+"p": [
+"Cost",
+"Ordered"
+],
+"e": [
+"Roof tiles",
+"Copper pipe"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Customer",
+"accepted",
+"Quote"
+],
+[
+"Quote",
+"covers",
+"Job"
+],
+[
+"Crew",
+"works on",
+"Job"
+],
+[
+"Job",
+"needs",
+"Part"
+]
+]
+},
+"clinic": {
+"ks": [
+{
+"n": "Appointment",
+"p": [
+"Time",
+"Room"
+],
+"e": [
+"Tuesday 9"
+],
+"on": 1
+},
+{
+"n": "Service",
+"p": [
+"Length",
+"Price"
+],
+"e": [
+"Check-up",
+"Cleaning"
+],
+"on": 1
+},
+{
+"n": "Staff",
+"p": [
+"Role",
+"Hours"
+],
+"e": [
+"Front desk",
+"Dr. Rao"
+],
+"on": 1
+},
+{
+"n": "Insurer",
+"p": [
+"Phone",
+"Pays in"
+],
+"e": [
+"Blue Hill",
+"CityCare"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Late cancel rule",
+"Reminder rule"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Appointment",
+"is for",
+"Service"
+],
+[
+"Staff",
+"gives",
+"Service"
+],
+[
+"Insurer",
+"covers",
+"Service"
+],
+[
+"Rule",
+"guides",
+"Appointment"
+]
+]
+},
+"school": {
+"ks": [
+{
+"n": "Student",
+"p": [
+"Family contact",
+"Class"
+],
+"e": [
+"Ada",
+"Ben"
+],
+"on": 1
+},
+{
+"n": "Class",
+"p": [
+"Teacher",
+"Room"
+],
+"e": [
+"Year 4",
+"Guitar 1"
+],
+"on": 1
+},
+{
+"n": "Teacher",
+"p": [
+"Subject",
+"Hours"
+],
+"e": [
+"Ms. Vale",
+"Mr. Diaz"
+],
+"on": 1
+},
+{
+"n": "Event",
+"p": [
+"Date"
+],
+"e": [
+"Open day",
+"Concert"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Pick-up rule",
+"Photo rule"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Student",
+"is in",
+"Class"
+],
+[
+"Teacher",
+"teaches",
+"Class"
+],
+[
+"Class",
+"goes to",
+"Event"
+],
+[
+"Rule",
+"guides",
+"Event"
+]
+]
+},
+"property": {
+"ks": [
+{
+"n": "Property",
+"p": [
+"Address",
+"Rent"
+],
+"e": [
+"12 Hill Road",
+"Flat 3B"
+],
+"on": 1
+},
+{
+"n": "Tenant",
+"p": [
+"Contact",
+"Lease ends"
+],
+"e": [
+"Mia Chen",
+"Jon Park"
+],
+"on": 1
+},
+{
+"n": "Owner",
+"p": [
+"Contact"
+],
+"e": [
+"Mrs. Vale",
+"Harbor Property"
+],
+"on": 1
+},
+{
+"n": "Viewing",
+"p": [
+"Time"
+],
+"e": [
+"Saturday 10"
+],
+"on": 1
+},
+{
+"n": "Repair",
+"p": [
+"Status",
+"Cost"
+],
+"e": [
+"Boiler",
+"Front door"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Tenant",
+"lives in",
+"Property"
+],
+[
+"Owner",
+"owns",
+"Property"
+],
+[
+"Viewing",
+"is for",
+"Property"
+],
+[
+"Repair",
+"is at",
+"Property"
+]
+]
+},
+"event": {
+"ks": [
+{
+"n": "Guest",
+"p": [
+"Reply",
+"Food"
+],
+"e": [
+"Ana Ruiz",
+"Omar Diaz"
+],
+"on": 1
+},
+{
+"n": "Venue",
+"p": [
+"Holds",
+"Cost"
+],
+"e": [
+"Harbor Hall",
+"The Barn"
+],
+"on": 1
+},
+{
+"n": "Session",
+"p": [
+"Starts",
+"Room"
+],
+"e": [
+"Welcome",
+"Workshop"
+],
+"on": 1
+},
+{
+"n": "Supplier",
+"p": [
+"Arrives",
+"Cost"
+],
+"e": [
+"Caterer",
+"Sound crew"
+],
+"on": 1
+},
+{
+"n": "Task",
+"p": [
+"Due",
+"Owner"
+],
+"e": [
+"Print badges",
+"Book bus"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Guest",
+"attends",
+"Session"
+],
+[
+"Session",
+"is at",
+"Venue"
+],
+[
+"Supplier",
+"serves",
+"Venue"
+],
+[
+"Task",
+"prepares",
+"Session"
+]
+]
+},
+"agency": {
+"ks": [
+{
+"n": "Client",
+"p": [
+"Contact",
+"Contract ends"
+],
+"e": [
+"North Bakery",
+"Vale Studio"
+],
+"on": 1
+},
+{
+"n": "Project",
+"p": [
+"Due",
+"Budget"
+],
+"e": [
+"Spring campaign",
+"New website"
+],
+"on": 1
+},
+{
+"n": "Deliverable",
+"p": [
+"Version",
+"Approved by"
+],
+"e": [
+"Logo set",
+"Home page"
+],
+"on": 1
+},
+{
+"n": "Person",
+"p": [
+"Role"
+],
+"e": [
+"Ines",
+"Omar"
+],
+"on": 1
+},
+{
+"n": "Invoice",
+"p": [
+"Amount",
+"Paid"
+],
+"e": [
+"INV-204",
+"INV-205"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Client",
+"ordered",
+"Project"
+],
+[
+"Project",
+"includes",
+"Deliverable"
+],
+[
+"Person",
+"works on",
+"Project"
+],
+[
+"Client",
+"owes",
+"Invoice"
+]
+]
+},
+"books": {
+"ks": [
+{
+"n": "Client",
+"p": [
+"Contact",
+"Year end"
+],
+"e": [
+"North Bakery",
+"Mill School"
+],
+"on": 1
+},
+{
+"n": "Filing",
+"p": [
+"Due",
+"Status"
+],
+"e": [
+"Sales tax Q4",
+"Payroll Dec"
+],
+"on": 1
+},
+{
+"n": "Account",
+"p": [
+"Balance"
+],
+"e": [
+"Main account",
+"Card"
+],
+"on": 1
+},
+{
+"n": "Document",
+"p": [
+"Year"
+],
+"e": [
+"Receipts 2026",
+"Bank statement"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Two people check",
+"Keep 7 years"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Client",
+"owes",
+"Filing"
+],
+[
+"Document",
+"proves",
+"Filing"
+],
+[
+"Client",
+"has",
+"Account"
+],
+[
+"Rule",
+"guides",
+"Filing"
+]
+]
+},
+"law": {
+"ks": [
+{
+"n": "Client",
+"p": [
+"Contact",
+"Conflict check"
+],
+"e": [
+"Vale Studio",
+"N. Hart"
+],
+"on": 1
+},
+{
+"n": "Matter",
+"p": [
+"Stage",
+"Lawyer"
+],
+"e": [
+"Lease dispute",
+"New company"
+],
+"on": 1
+},
+{
+"n": "Document",
+"p": [
+"Version",
+"Signed"
+],
+"e": [
+"Draft lease",
+"Filing 7"
+],
+"on": 1
+},
+{
+"n": "Deadline",
+"p": [
+"Date",
+"Set by"
+],
+"e": [
+"Reply due",
+"Hearing"
+],
+"on": 1
+},
+{
+"n": "Person",
+"p": [
+"Role"
+],
+"e": [
+"Court clerk",
+"Expert"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Client",
+"has",
+"Matter"
+],
+[
+"Document",
+"belongs to",
+"Matter"
+],
+[
+"Deadline",
+"is in",
+"Matter"
+],
+[
+"Person",
+"appears in",
+"Matter"
+]
+]
+},
+"software": {
+"ks": [
+{
+"n": "Customer",
+"p": [
+"Contact",
+"Plan"
+],
+"e": [
+"Pine & Co",
+"Lakeview Print"
+],
+"on": 1
+},
+{
+"n": "Product",
+"p": [
+"Price"
+],
+"e": [
+"Yearly plan",
+"Monthly plan"
+],
+"on": 1
+},
+{
+"n": "Release",
+"p": [
+"Date",
+"Undo plan"
+],
+"e": [
+"Version 2.42",
+"Version 2.41"
+],
+"on": 1
+},
+{
+"n": "Problem",
+"p": [
+"Seen on"
+],
+"e": [
+"Wrong yearly total",
+"Slow export"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"No Friday releases",
+"Refund rule"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Customer",
+"bought",
+"Product"
+],
+[
+"Release",
+"fixes",
+"Problem"
+],
+[
+"Problem",
+"was in",
+"Product"
+],
+[
+"Rule",
+"guides",
+"Release"
+]
+]
+},
+"maker": {
+"ks": [
+{
+"n": "Product",
+"p": [
+"Version",
+"Cost"
+],
+"e": [
+"Desk lamp",
+"Wall lamp"
+],
+"on": 1
+},
+{
+"n": "Part",
+"p": [
+"In stock",
+"Min. stock"
+],
+"e": [
+"LED strip",
+"Steel arm"
+],
+"on": 1
+},
+{
+"n": "Supplier",
+"p": [
+"Lead time"
+],
+"e": [
+"Bright Parts",
+"Steel Co"
+],
+"on": 1
+},
+{
+"n": "Batch",
+"p": [
+"Made on",
+"Passed"
+],
+"e": [
+"Batch 41",
+"Batch 42"
+],
+"on": 1
+},
+{
+"n": "Order",
+"p": [
+"Ship by"
+],
+"e": [
+"PO-310",
+"PO-311"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Product",
+"uses",
+"Part"
+],
+[
+"Supplier",
+"sells",
+"Part"
+],
+[
+"Batch",
+"makes",
+"Product"
+],
+[
+"Order",
+"asks for",
+"Product"
+]
+]
+},
+"news": {
+"ks": [
+{
+"n": "Story",
+"p": [
+"Status",
+"Runs on"
+],
+"e": [
+"Bridge reopens",
+"School vote"
+],
+"on": 1
+},
+{
+"n": "Source",
+"p": [
+"Checked",
+"Link"
+],
+"e": [
+"City minutes",
+"Press office"
+],
+"on": 1
+},
+{
+"n": "Claim",
+"p": [
+"Proof"
+],
+"e": [
+"Opens Monday",
+"Cost $4m"
+],
+"on": 1
+},
+{
+"n": "Person",
+"p": [
+"Public"
+],
+"e": [
+"The mayor",
+"A teacher"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Two sources",
+"Name no child"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Source",
+"backs",
+"Claim"
+],
+[
+"Claim",
+"is in",
+"Story"
+],
+[
+"Person",
+"appears in",
+"Story"
+],
+[
+"Rule",
+"guides",
+"Story"
+]
+]
+},
+"charity": {
+"ks": [
+{
+"n": "Donor",
+"p": [
+"Contact",
+"Gave"
+],
+"e": [
+"Oak Trust",
+"Ruth Bell"
+],
+"on": 1
+},
+{
+"n": "Program",
+"p": [
+"Goal",
+"Budget"
+],
+"e": [
+"Food boxes",
+"After school"
+],
+"on": 1
+},
+{
+"n": "Grant",
+"p": [
+"Amount",
+"Report due"
+],
+"e": [
+"City grant",
+"Oak grant"
+],
+"on": 1
+},
+{
+"n": "Volunteer",
+"p": [
+"Hours",
+"Checked"
+],
+"e": [
+"Sam",
+"Tess"
+],
+"on": 1
+},
+{
+"n": "Report",
+"p": [
+"Due"
+],
+"e": [
+"Spring report",
+"Year report"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Donor",
+"funds",
+"Program"
+],
+[
+"Grant",
+"pays for",
+"Program"
+],
+[
+"Volunteer",
+"helps",
+"Program"
+],
+[
+"Report",
+"explains",
+"Grant"
+]
+]
+},
+"app": {
+"ks": [
+{
+"n": "Part",
+"p": [
+"Lives in",
+"Owner"
+],
+"e": [
+"Totals",
+"Sign-in"
+],
+"on": 1
+},
+{
+"n": "Decision",
+"p": [
+"Why",
+"Date"
+],
+"e": [
+"Round once",
+"Use Postgres"
+],
+"on": 1
+},
+{
+"n": "Bug",
+"p": [
+"Seen on",
+"Fixed in"
+],
+"e": [
+"Wrong total",
+"Slow export"
+],
+"on": 1
+},
+{
+"n": "Release",
+"p": [
+"Date"
+],
+"e": [
+"2.42",
+"2.41"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"No Friday releases",
+"Test first"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Decision",
+"shapes",
+"Part"
+],
+[
+"Bug",
+"is in",
+"Part"
+],
+[
+"Release",
+"fixes",
+"Bug"
+],
+[
+"Rule",
+"guides",
+"Release"
+]
+]
+},
+"oss": {
+"ks": [
+{
+"n": "Issue",
+"p": [
+"Label",
+"Reported by"
+],
+"e": [
+"Crash on start",
+"Add dark mode"
+],
+"on": 1
+},
+{
+"n": "Helper",
+"p": [
+"Role"
+],
+"e": [
+"priya",
+"niko"
+],
+"on": 1
+},
+{
+"n": "Release",
+"p": [
+"Date"
+],
+"e": [
+"1.4",
+"1.5"
+],
+"on": 1
+},
+{
+"n": "Part",
+"p": [
+"Owner"
+],
+"e": [
+"Parser",
+"Docs"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Two reviews",
+"Be kind"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Issue",
+"is about",
+"Part"
+],
+[
+"Helper",
+"fixed",
+"Issue"
+],
+[
+"Release",
+"closes",
+"Issue"
+],
+[
+"Rule",
+"guides",
+"Helper"
+]
+]
+},
+"film": {
+"ks": [
+{
+"n": "Character",
+"p": [
+"Look",
+"Voice"
+],
+"e": [
+"June",
+"The driver"
+],
+"on": 1
+},
+{
+"n": "Scene",
+"p": [
+"Length",
+"Place"
+],
+"e": [
+"The last stop",
+"Opening"
+],
+"on": 1
+},
+{
+"n": "Shot",
+"p": [
+"Seconds",
+"Move"
+],
+"e": [
+"Slow push in",
+"Wide rain"
+],
+"on": 1
+},
+{
+"n": "Sound",
+"p": [
+"License"
+],
+"e": [
+"Rain",
+"Engine"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"No real voices",
+"Red coat always"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Character",
+"is in",
+"Scene"
+],
+[
+"Shot",
+"belongs to",
+"Scene"
+],
+[
+"Sound",
+"plays in",
+"Scene"
+],
+[
+"Rule",
+"guides",
+"Character"
+]
+]
+},
+"lab": {
+"ks": [
+{
+"n": "Question",
+"p": [
+"Status"
+],
+"e": [
+"Does it scale?",
+"Who uses it?"
+],
+"on": 1
+},
+{
+"n": "Paper",
+"p": [
+"Year",
+"Link"
+],
+"e": [
+"Smith 2025",
+"Rao 2026"
+],
+"on": 1
+},
+{
+"n": "Finding",
+"p": [
+"Strength"
+],
+"e": [
+"Yes to 10k",
+"Mostly teams"
+],
+"on": 1
+},
+{
+"n": "Dataset",
+"p": [
+"Rows",
+"License"
+],
+"e": [
+"Survey A",
+"Logs B"
+],
+"on": 1
+},
+{
+"n": "Person",
+"p": [
+"Role"
+],
+"e": [
+"Rao",
+"Hart"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Paper",
+"answers",
+"Question"
+],
+[
+"Finding",
+"comes from",
+"Paper"
+],
+[
+"Dataset",
+"supports",
+"Finding"
+],
+[
+"Person",
+"wrote",
+"Paper"
+]
+]
+},
+"house": {
+"ks": [
+{
+"n": "Person",
+"p": [
+"Birthday"
+],
+"e": [
+"Mum",
+"Leo"
+],
+"on": 1
+},
+{
+"n": "Bill",
+"p": [
+"Due",
+"Amount"
+],
+"e": [
+"Power",
+"Internet"
+],
+"on": 1
+},
+{
+"n": "Trip",
+"p": [
+"Dates",
+"Booked"
+],
+"e": [
+"Lake week",
+"Grandma visit"
+],
+"on": 1
+},
+{
+"n": "Repair",
+"p": [
+"Who",
+"Cost"
+],
+"e": [
+"Tap",
+"Gate"
+],
+"on": 1
+},
+{
+"n": "Rule",
+"p": [
+"Says"
+],
+"e": [
+"Quiet after 9",
+"Ask over $50"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Person",
+"goes on",
+"Trip"
+],
+[
+"Person",
+"fixes",
+"Repair"
+],
+[
+"Rule",
+"applies to",
+"Bill"
+],
+[
+"Trip",
+"needs",
+"Bill"
+]
+]
+},
+"study": {
+"ks": [
+{
+"n": "Subject",
+"p": [
+"Exam"
+],
+"e": [
+"Biology",
+"History"
+],
+"on": 1
+},
+{
+"n": "Topic",
+"p": [
+"Known"
+],
+"e": [
+"Cells",
+"The 1920s"
+],
+"on": 1
+},
+{
+"n": "Source",
+"p": [
+"Pages"
+],
+"e": [
+"Chapter 4",
+"Lecture 7"
+],
+"on": 1
+},
+{
+"n": "Note",
+"p": [
+"From"
+],
+"e": [
+"Cell notes",
+"Timeline"
+],
+"on": 1
+},
+{
+"n": "Test",
+"p": [
+"Date",
+"Score"
+],
+"e": [
+"Practice 1",
+"Midterm"
+],
+"on": 1
+}
+],
+"ls": [
+[
+"Topic",
+"is in",
+"Subject"
+],
+[
+"Source",
+"explains",
+"Topic"
+],
+[
+"Note",
+"sums up",
+"Source"
+],
+[
+"Test",
+"checks",
+"Topic"
+]
+]
+}
+},
+"kinds": [
+{
+"id": "clean",
+"name": "Cleaning and home services",
+"line": "Bookings, crews, places and bills",
+"teams": [
+"support",
+"field",
+"sales",
+"finance",
+"hiring"
+],
+"note": null
+},
+{
+"id": "software",
+"name": "Software company",
+"line": "Build it, sell it, keep it running",
+"teams": [
+"product",
+"design",
+"engineering",
+"support",
+"marketing",
+"success",
+"finance"
+],
+"note": null
+},
+{
+"id": "agency",
+"name": "Agency",
+"line": "Win work, deliver it, report on it",
+"teams": [
+"sales",
+"delivery",
+"projects",
+"design",
+"marketing",
+"finance"
+],
+"note": null
+},
+{
+"id": "shop",
+"name": "Online store",
+"line": "Sell, pack, send, answer",
+"teams": [
+"marketing",
+"stock",
+"support",
+"buying",
+"finance"
+],
+"note": null
+},
+{
+"id": "food",
+"name": "Restaurant or café",
+"line": "Bookings, stock and staff",
+"teams": [
+"field",
+"buying",
+"hiring",
+"marketing",
+"finance"
+],
+"note": null
+},
+{
+"id": "trades",
+"name": "Trades and construction",
+"line": "Quotes, crews, sites and bills",
+"teams": [
+"sales",
+"field",
+"projects",
+"buying",
+"finance"
+],
+"note": null
+},
+{
+"id": "property",
+"name": "Property",
+"line": "Listings, viewings, leases",
+"teams": [
+"sales",
+"marketing",
+"field",
+"legal",
+"finance"
+],
+"note": null
+},
+{
+"id": "law",
+"name": "Law office",
+"line": "Clients, documents, dates",
+"teams": [
+"support",
+"legal",
+"research",
+"operations",
+"finance"
+],
+"note": "A lawyer checks everything that leaves."
+},
+{
+"id": "clinic",
+"name": "Clinic or dental office",
+"line": "Front desk, bookings, bills",
+"teams": [
+"support",
+"field",
+"people",
+"compliance",
+"finance"
+],
+"note": "Front desk only. No medical decisions, and patient records need extra protection first."
+},
+{
+"id": "books",
+"name": "Accounting firm",
+"line": "Many clients, many deadlines",
+"teams": [
+"success",
+"finance",
+"compliance",
+"operations",
+"data"
+],
+"note": "An accountant signs off every filing."
+},
+{
+"id": "maker",
+"name": "Manufacturer",
+"line": "Parts in, products out",
+"teams": [
+"buying",
+"stock",
+"projects",
+"compliance",
+"sales",
+"finance"
+],
+"note": null
+},
+{
+"id": "charity",
+"name": "Nonprofit",
+"line": "Donors, programs, reports",
+"teams": [
+"marketing",
+"projects",
+"people",
+"finance",
+"compliance"
+],
+"note": null
+},
+{
+"id": "school",
+"name": "School or training",
+"line": "Sign-ups, courses, families",
+"teams": [
+"support",
+"training",
+"people",
+"operations",
+"finance"
+],
+"note": null
+},
+{
+"id": "app",
+"name": "Software project",
+"line": "Plan, build, check, release",
+"teams": [
+"product",
+"design",
+"engineering",
+"security"
+],
+"note": null
+},
+{
+"id": "oss",
+"name": "Open source project",
+"line": "Issues, reviews, releases",
+"teams": [
+"community",
+"engineering",
+"security",
+"training"
+],
+"note": null
+},
+{
+"id": "film",
+"name": "Film or video",
+"line": "Script, shots, sound, release",
+"teams": [
+"production",
+"design",
+"projects",
+"marketing"
+],
+"note": null
+},
+{
+"id": "news",
+"name": "News or newsletter",
+"line": "Find, check, write, publish",
+"teams": [
+"newsroom",
+"research",
+"production",
+"marketing"
+],
+"note": null
+},
+{
+"id": "lab",
+"name": "Research project",
+"line": "Questions, sources, one answer",
+"teams": [
+"research",
+"data",
+"projects",
+"newsroom"
+],
+"note": null
+},
+{
+"id": "event",
+"name": "Event",
+"line": "Plan it, fill it, run it",
+"teams": [
+"events",
+"marketing",
+"projects",
+"finance"
+],
+"note": null
+},
+{
+"id": "house",
+"name": "Household",
+"line": "Dates, bills, repairs, trips",
+"teams": [
+"home",
+"finance"
+],
+"note": null
+},
+{
+"id": "study",
+"name": "Studying",
+"line": "Reading, notes, practice",
+"teams": [
+"research",
+"training"
+],
+"note": null
+},
+{
+"id": "blank",
+"name": "Start blank",
+"line": "No template. You add everything.",
+"teams": [
+"operations"
+],
+"note": null
+}
+],
+"teams": [
+{
+"id": "engineering",
+"name": "Engineering",
+"line": "Builds, checks and gets releases ready",
+"goal": "Every release just works",
+"ln": "Kai",
+"lead": "kai",
+"grp": "build",
+"rules": [
+"A test first, then the fix",
+"Two checkers on two models",
+"Nothing ships on a Friday night"
+],
+"jobs": [
+[
+"Bug triage to PR",
+1
+],
+[
+"Research, spec, build",
+1
+],
+[
+"Software Factory",
+1
+],
+[
+"Migration Engineer",
+1
+]
+],
+"alone": [
+"Pick the next task",
+"Split work between builders",
+"Send work back"
+],
+"you": [
+"Every release",
+"Deleting anything"
+],
+"cols": [
+"Next",
+"Building",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "soft-vinyl/kai",
+"bots": [
+[
+"Engineer",
+"originals/tri"
+],
+[
+"Code Reviewer",
+"originals/hex"
+],
+[
+"QA Reviewer",
+"originals/clove"
+],
+[
+"Code Health Engineer",
+"originals/dia"
+],
+[
+"Technical Writer",
+"originals/lovo"
+],
+[
+"Planner",
+"originals/penta"
+],
+[
+"Release",
+"originals/drip"
+]
+]
+},
+{
+"id": "support",
+"name": "Support",
+"line": "Sorts tickets, drafts answers, fixes help pages",
+"goal": "Every customer hears back the same day",
+"ln": "Nova",
+"lead": "nova",
+"grp": "sell",
+"rules": [
+"Never promise a date",
+"Say what happens next"
+],
+"jobs": [
+[
+"Clear the inbox",
+0
+],
+[
+"Fix a question people keep asking",
+0
+]
+],
+"alone": [
+"Sort and tag",
+"Draft an answer",
+"Update a help page draft"
+],
+"you": [
+"Sending to a customer",
+"Every refund"
+],
+"cols": [
+"New",
+"Answering",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "soft-vinyl/nova",
+"bots": [
+[
+"Inbox Triage",
+"originals/penta"
+],
+[
+"Answer Writer",
+"originals/lovo"
+],
+[
+"Chat Helper",
+"originals/nimbo"
+],
+[
+"Help Center Writer",
+"originals/ova"
+],
+[
+"Refunds",
+"originals/bloom"
+]
+]
+},
+{
+"id": "marketing",
+"name": "Marketing",
+"line": "Writes, designs and cuts, ready to publish",
+"goal": "One good story a day",
+"ln": "Lumi",
+"lead": "lumi",
+"grp": "sell",
+"rules": [
+"No claim we can’t prove",
+"Captions on every video"
+],
+"jobs": [
+[
+"Content Engine",
+1
+],
+[
+"Product launch page",
+1
+]
+],
+"alone": [
+"Pick an idea",
+"Draft and design",
+"Cut a video"
+],
+"you": [
+"Anything public",
+"Paid ads"
+],
+"cols": [
+"Ideas",
+"Making",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "soft-vinyl/lumi",
+"bots": [
+[
+"Content Writer",
+"originals/twinkle"
+],
+[
+"Designer",
+"originals/clove"
+],
+[
+"Stills Maker",
+"originals/beano"
+],
+[
+"Clip Bot",
+"originals/hex"
+],
+[
+"Social Publisher",
+"originals/cubo"
+]
+]
+},
+{
+"id": "sales",
+"name": "Sales",
+"line": "Finds, checks and drafts first notes",
+"goal": "Ten good demos a week",
+"ln": "Theo",
+"lead": "theo",
+"grp": "sell",
+"rules": [
+"Never write twice in a week",
+"Say where we found them"
+],
+"jobs": [
+[
+"Sales Pipeline",
+1
+]
+],
+"alone": [
+"Find and score leads",
+"Draft a note"
+],
+"you": [
+"Every price",
+"Sending to a customer"
+],
+"cols": [
+"Found",
+"Writing",
+"Checking",
+"Needs you",
+"Booked"
+],
+"art": "soft-vinyl/theo",
+"bots": [
+[
+"Lead Qualifier",
+"originals/tri"
+],
+[
+"Research Analyst",
+"originals/dia"
+],
+[
+"Outreach Writer",
+"originals/lovo"
+],
+[
+"Quote Drafter",
+"originals/trapp"
+]
+]
+},
+{
+"id": "delivery",
+"name": "Client delivery",
+"line": "Plans client work, checks it, drafts the report",
+"goal": "Every milestone on the day we said",
+"ln": "Rosa",
+"lead": "rosa",
+"grp": "deliver",
+"rules": [
+"New scope needs a change order",
+"Audit first, quote after"
+],
+"jobs": [
+[
+"New Client Kickoff",
+1
+],
+[
+"Client Delivery Pod",
+1
+],
+[
+"Local Business Launch",
+1
+]
+],
+"alone": [
+"Plan a milestone",
+"Draft a report"
+],
+"you": [
+"Contracts",
+"Sending to a client"
+],
+"cols": [
+"Planned",
+"Building",
+"Checking",
+"Needs you",
+"Delivered"
+],
+"art": "soft-vinyl/rosa",
+"bots": [
+[
+"Client Delivery PM",
+"originals/cubo"
+],
+[
+"QA Reviewer",
+"originals/clove"
+],
+[
+"Client Reporter",
+"originals/pip"
+]
+]
+},
+{
+"id": "finance",
+"name": "Finance",
+"line": "Matches, drafts bills, explains the month",
+"goal": "Books closed by the 5th",
+"ln": "Ama",
+"lead": "ama",
+"grp": "money",
+"rules": [
+"Keep every receipt",
+"Flag anything over $500"
+],
+"jobs": [
+[
+"Month-End Close",
+1
+]
+],
+"alone": [
+"Match receipts",
+"Draft a bill"
+],
+"you": [
+"Every payment",
+"Sending a bill"
+],
+"cols": [
+"Inbox",
+"Sorting",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "soft-vinyl/ama",
+"bots": [
+[
+"Bookkeeper",
+"originals/ova"
+],
+[
+"Billing Drafter",
+"originals/trapp"
+],
+[
+"Finance Analyst",
+"originals/bloom"
+]
+]
+},
+{
+"id": "operations",
+"name": "Operations",
+"line": "Watches sites and inboxes, keeps notes current",
+"goal": "Nothing falls through",
+"ln": "Dev",
+"lead": "dev",
+"grp": "run",
+"rules": [
+"Quiet when nothing changed"
+],
+"jobs": [
+[
+"Morning check",
+0
+]
+],
+"alone": [
+"Check and report",
+"File a note"
+],
+"you": [
+"Changing a live site",
+"Signing anything"
+],
+"cols": [
+"Inbox",
+"Doing",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "soft-vinyl/dev",
+"bots": [
+[
+"Site Monitor",
+"originals/lozen"
+],
+[
+"Inbox Triage",
+"originals/penta"
+],
+[
+"Knowledge Base Keeper",
+"originals/beano"
+]
+]
+},
+{
+"id": "research",
+"name": "Research",
+"line": "Reads, compares and writes one brief",
+"goal": "A clear answer with sources",
+"ln": "Jun",
+"lead": "jun",
+"grp": "run",
+"rules": [
+"Date and link every source"
+],
+"jobs": [
+[
+"Market Research Desk",
+1
+]
+],
+"alone": [
+"Pick sources",
+"Write the brief"
+],
+"you": [
+"Publishing a finding"
+],
+"cols": [
+"Asked",
+"Reading",
+"Checking",
+"Needs you",
+"Answered"
+],
+"art": "soft-vinyl/jun",
+"bots": [
+[
+"Research Analyst",
+"originals/dia"
+],
+[
+"Research Inbox",
+"originals/nimbo"
+],
+[
+"Content Writer",
+"originals/twinkle"
+]
+]
+},
+{
+"id": "product",
+"name": "Product",
+"line": "Collects requests, writes specs, keeps the plan",
+"goal": "Build the next right thing",
+"ln": "Rafi",
+"lead": "strategist",
+"grp": "build",
+"rules": [
+"Every spec says who asked"
+],
+"jobs": [
+[
+"Idea to spec",
+0
+],
+[
+"Weekly plan",
+0
+]
+],
+"alone": [
+"Group requests",
+"Draft a spec"
+],
+"you": [
+"What we build",
+"What we drop"
+],
+"cols": [
+"Ideas",
+"Shaping",
+"Checking",
+"Needs you",
+"Planned"
+],
+"art": "office-professionals/strategist",
+"bots": [
+[
+"Feedback Sorter",
+"originals/penta"
+],
+[
+"Spec Writer",
+"originals/lovo"
+],
+[
+"Planner",
+"originals/tri"
+],
+[
+"Research Analyst",
+"originals/dia"
+]
+]
+},
+{
+"id": "design",
+"name": "Design",
+"line": "Screens, brand and checks for ease of use",
+"goal": "Easy to use the first time",
+"ln": "Imani",
+"lead": "designer",
+"grp": "build",
+"rules": [
+"Use the brand kit",
+"Check light and dark"
+],
+"jobs": [
+[
+"New screen",
+0
+],
+[
+"Usability check",
+0
+]
+],
+"alone": [
+"Draft versions",
+"Run a check"
+],
+"you": [
+"The final version",
+"Brand changes"
+],
+"cols": [
+"Asked",
+"Drawing",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "office-professionals/designer",
+"bots": [
+[
+"Designer",
+"originals/clove"
+],
+[
+"UX Auditor",
+"originals/hex"
+],
+[
+"Stills Maker",
+"originals/beano"
+]
+]
+},
+{
+"id": "data",
+"name": "Data",
+"line": "Reports, dashboards and clean numbers",
+"goal": "One number everyone trusts",
+"ln": "Min",
+"lead": "analyst",
+"grp": "build",
+"rules": [
+"Say where each number came from"
+],
+"jobs": [
+[
+"Weekly numbers",
+0
+],
+[
+"Answer a data question",
+0
+]
+],
+"alone": [
+"Read data",
+"Build a report"
+],
+"you": [
+"Changing live data",
+"Sharing outside"
+],
+"cols": [
+"Asked",
+"Pulling",
+"Checking",
+"Needs you",
+"Shared"
+],
+"art": "office-professionals/analyst",
+"bots": [
+[
+"Data Analyst",
+"originals/pip"
+],
+[
+"Report Builder",
+"originals/bloom"
+],
+[
+"Data Checker",
+"originals/dia"
+]
+]
+},
+{
+"id": "it",
+"name": "IT help desk",
+"line": "Accounts, devices and “it’s not working”",
+"goal": "Everyone can work",
+"ln": "Omar",
+"lead": "engineer",
+"grp": "build",
+"rules": [
+"Give the least access that works"
+],
+"jobs": [
+[
+"Set up a new person",
+0
+],
+[
+"Close an old account",
+0
+]
+],
+"alone": [
+"Answer common questions",
+"Walk through a fix"
+],
+"you": [
+"Admin access",
+"Wiping a device"
+],
+"cols": [
+"New",
+"Fixing",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "office-professionals/engineer",
+"bots": [
+[
+"Help Desk",
+"originals/nimbo"
+],
+[
+"Account Setup",
+"originals/cubo"
+],
+[
+"Device Keeper",
+"originals/trapp"
+],
+[
+"Knowledge Base Keeper",
+"originals/beano"
+]
+]
+},
+{
+"id": "security",
+"name": "Security",
+"line": "Watches access, alerts and weak spots",
+"goal": "No surprises",
+"ln": "Otis",
+"lead": "otis",
+"grp": "build",
+"rules": [
+"Write down every step"
+],
+"jobs": [
+[
+"Access review",
+0
+],
+[
+"Handle an incident",
+0
+]
+],
+"alone": [
+"Sort alerts",
+"Collect evidence"
+],
+"you": [
+"Locking someone out",
+"Telling customers"
+],
+"cols": [
+"Alert",
+"Looking",
+"Checking",
+"Needs you",
+"Closed"
+],
+"art": "creatures/otis",
+"bots": [
+[
+"Alert Reader",
+"originals/lozen"
+],
+[
+"Access Checker",
+"originals/hex"
+],
+[
+"Vendor Checker",
+"originals/dia"
+]
+]
+},
+{
+"id": "success",
+"name": "Customer success",
+"line": "Helps new customers start and stay",
+"goal": "Customers get what they paid for",
+"ln": "Leila",
+"lead": "liaison",
+"grp": "sell",
+"rules": [
+"Know their goal first"
+],
+"jobs": [
+[
+"First 30 days",
+0
+],
+[
+"Renewal check",
+0
+]
+],
+"alone": [
+"Draft check-ins",
+"Spot quiet accounts"
+],
+"you": [
+"Discounts",
+"Sending to a customer"
+],
+"cols": [
+"New",
+"Starting",
+"Checking",
+"Needs you",
+"Settled"
+],
+"art": "office-professionals/liaison",
+"bots": [
+[
+"Welcome Guide",
+"originals/ova"
+],
+[
+"Health Watcher",
+"originals/lozen"
+],
+[
+"Renewal Drafter",
+"originals/trapp"
+],
+[
+"Client Reporter",
+"originals/pip"
+]
+]
+},
+{
+"id": "projects",
+"name": "Projects",
+"line": "Plans, dates, owners and risks across teams",
+"goal": "Every project has an owner and a date",
+"ln": "Axi",
+"lead": "axi",
+"grp": "deliver",
+"rules": [
+"One owner for each task"
+],
+"jobs": [
+[
+"Start a project",
+0
+],
+[
+"Weekly status",
+0
+]
+],
+"alone": [
+"Update the plan",
+"Chase late work"
+],
+"you": [
+"New scope",
+"New budget"
+],
+"cols": [
+"Planned",
+"Moving",
+"Checking",
+"Needs you",
+"Finished"
+],
+"art": "creatures/axi",
+"bots": [
+[
+"Project Planner",
+"originals/tri"
+],
+[
+"Status Writer",
+"originals/lovo"
+],
+[
+"Risk Watcher",
+"originals/drip"
+],
+[
+"Meeting Notes",
+"originals/twinkle"
+]
+]
+},
+{
+"id": "stock",
+"name": "Orders and stock",
+"line": "Orders in, stock counted, parcels out",
+"goal": "Right item, right day",
+"ln": "Bramble",
+"lead": "bramble",
+"grp": "deliver",
+"rules": [
+"Tell the customer before they ask"
+],
+"jobs": [
+[
+"Order to doorstep",
+0
+],
+[
+"Weekly stock count",
+0
+]
+],
+"alone": [
+"Track parcels",
+"Flag low stock"
+],
+"you": [
+"Buying stock",
+"Refunds"
+],
+"cols": [
+"Ordered",
+"Packing",
+"Checking",
+"Needs you",
+"Sent"
+],
+"art": "creatures/bramble",
+"bots": [
+[
+"Order Checker",
+"originals/cubo"
+],
+[
+"Stock Counter",
+"originals/pip"
+],
+[
+"Shipping Tracker",
+"originals/lozen"
+],
+[
+"Returns Helper",
+"originals/bloom"
+]
+]
+},
+{
+"id": "field",
+"name": "Field and bookings",
+"line": "Bookings, routes and jobs on site",
+"goal": "On time, every visit",
+"ln": "Milo",
+"lead": "milo",
+"grp": "deliver",
+"rules": [
+"Confirm the day before"
+],
+"jobs": [
+[
+"Book a visit",
+0
+],
+[
+"Close a job",
+0
+]
+],
+"alone": [
+"Fill open slots",
+"Send reminders you approved"
+],
+"you": [
+"Extra charges",
+"Cancelling a customer"
+],
+"cols": [
+"Booked",
+"On the way",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "creatures/milo",
+"bots": [
+[
+"Booking Desk",
+"originals/nimbo"
+],
+[
+"Route Planner",
+"originals/tri"
+],
+[
+"Job Reporter",
+"originals/lovo"
+]
+]
+},
+{
+"id": "legal",
+"name": "Legal",
+"line": "Reads contracts, marks risks, tracks dates",
+"goal": "No clause we didn’t see",
+"ln": "Grant",
+"lead": "counsel",
+"grp": "money",
+"rules": [
+"A person checks every legal point",
+"Quote the exact clause"
+],
+"jobs": [
+[
+"Review a contract",
+0
+],
+[
+"Renewal dates",
+0
+]
+],
+"alone": [
+"Compare versions",
+"List what changed"
+],
+"you": [
+"Signing",
+"Sending to the other side",
+"Legal advice"
+],
+"cols": [
+"In",
+"Reading",
+"Checking",
+"Needs you",
+"Signed"
+],
+"art": "office-professionals/counsel",
+"bots": [
+[
+"Contract Reader",
+"originals/trapp"
+],
+[
+"Clause Checker",
+"originals/hex"
+],
+[
+"Deadline Keeper",
+"originals/twinkle"
+]
+]
+},
+{
+"id": "buying",
+"name": "Purchasing",
+"line": "Compares sellers, orders, checks what came",
+"goal": "Fair price, no surprises",
+"ln": "Wren",
+"lead": "bookkeeper",
+"grp": "money",
+"rules": [
+"Three quotes over $500"
+],
+"jobs": [
+[
+"Buy something new",
+0
+],
+[
+"Match order, delivery and bill",
+0
+]
+],
+"alone": [
+"Ask for prices you approved",
+"Match a delivery"
+],
+"you": [
+"Every order",
+"New sellers"
+],
+"cols": [
+"Asked",
+"Comparing",
+"Checking",
+"Needs you",
+"Ordered"
+],
+"art": "office-professionals/bookkeeper",
+"bots": [
+[
+"Quote Collector",
+"originals/lozen"
+],
+[
+"Seller Checker",
+"originals/dia"
+],
+[
+"Order Matcher",
+"originals/cubo"
+]
+]
+},
+{
+"id": "compliance",
+"name": "Risk and compliance",
+"line": "Rules, proof and audit files",
+"goal": "Ready for an audit any day",
+"ln": "Dusty",
+"lead": "dusty",
+"grp": "money",
+"rules": [
+"A person signs off every claim"
+],
+"jobs": [
+[
+"Audit file",
+0
+],
+[
+"Yearly policy review",
+0
+]
+],
+"alone": [
+"Collect proof",
+"Flag a gap"
+],
+"you": [
+"Filing anything",
+"Changing a policy"
+],
+"cols": [
+"Due",
+"Collecting",
+"Checking",
+"Needs you",
+"Filed"
+],
+"art": "creatures/dusty",
+"bots": [
+[
+"Proof Collector",
+"originals/beano"
+],
+[
+"Policy Checker",
+"originals/hex"
+],
+[
+"Date Watcher",
+"originals/lozen"
+]
+]
+},
+{
+"id": "people",
+"name": "People",
+"line": "Leave, questions, reviews and paperwork",
+"goal": "People feel looked after",
+"ln": "Clara",
+"lead": "assistant",
+"grp": "people",
+"rules": [
+"Personal details stay in this team"
+],
+"jobs": [
+[
+"Leave request",
+0
+],
+[
+"Yearly reviews",
+0
+]
+],
+"alone": [
+"Answer policy questions",
+"Prepare forms"
+],
+"you": [
+"Pay",
+"Warnings",
+"Leaving"
+],
+"cols": [
+"Asked",
+"Doing",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "office-professionals/assistant",
+"bots": [
+[
+"People Desk",
+"originals/nimbo"
+],
+[
+"Paperwork Keeper",
+"originals/trapp"
+],
+[
+"Review Helper",
+"originals/lovo"
+]
+]
+},
+{
+"id": "hiring",
+"name": "Hiring",
+"line": "Job posts, replies and interview days",
+"goal": "Every applicant hears back",
+"ln": "Fern",
+"lead": "fern",
+"grp": "people",
+"rules": [
+"Bots never reject anyone",
+"Same questions for everyone"
+],
+"jobs": [
+[
+"Open a role",
+0
+],
+[
+"Plan interviews",
+0
+]
+],
+"alone": [
+"Draft a job post",
+"Book a time"
+],
+"you": [
+"Who moves on",
+"Every offer"
+],
+"cols": [
+"Applied",
+"Reading",
+"Interview",
+"Needs you",
+"Hired"
+],
+"art": "creatures/fern",
+"bots": [
+[
+"Job Post Writer",
+"originals/twinkle"
+],
+[
+"Applicant Helper",
+"originals/nimbo"
+],
+[
+"Interview Planner",
+"originals/cubo"
+]
+]
+},
+{
+"id": "training",
+"name": "Training",
+"line": "Courses, guides and practice",
+"goal": "Everyone knows how",
+"ln": "Cleo",
+"lead": "cleo",
+"grp": "people",
+"rules": [
+"Test it with one person first"
+],
+"jobs": [
+[
+"First-week course",
+0
+],
+[
+"Turn a process into a guide",
+0
+]
+],
+"alone": [
+"Draft a lesson",
+"Update a guide"
+],
+"you": [
+"Certificates",
+"Required courses"
+],
+"cols": [
+"Needed",
+"Writing",
+"Checking",
+"Needs you",
+"Live"
+],
+"art": "creatures/cleo",
+"bots": [
+[
+"Course Writer",
+"originals/lovo"
+],
+[
+"Guide Maker",
+"originals/ova"
+],
+[
+"Quiz Maker",
+"originals/penta"
+],
+[
+"Knowledge Base Keeper",
+"originals/beano"
+]
+]
+},
+{
+"id": "leadership",
+"name": "Leadership office",
+"line": "Goals, meetings and the weekly picture",
+"goal": "Decisions made, then followed up",
+"ln": "Reeds",
+"lead": "reeds",
+"grp": "run",
+"rules": [
+"Bad news first"
+],
+"jobs": [
+[
+"Weekly update",
+0
+],
+[
+"Board pack",
+0
+]
+],
+"alone": [
+"Prepare a meeting",
+"Chase an action"
+],
+"you": [
+"Goals",
+"Budget",
+"Anything to the board"
+],
+"cols": [
+"In",
+"Preparing",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "creatures/reeds",
+"bots": [
+[
+"Chief of Staff",
+"originals/tri"
+],
+[
+"Meeting Notes",
+"originals/twinkle"
+],
+[
+"Goal Tracker",
+"originals/pip"
+],
+[
+"Update Writer",
+"originals/lovo"
+]
+]
+},
+{
+"id": "production",
+"name": "Production",
+"line": "Scripts, shots, sound and edits",
+"goal": "Every film finished, on the day",
+"ln": "Bright",
+"lead": "gizzi-bright",
+"grp": "make",
+"rules": [
+"Ask before using a real face or voice"
+],
+"jobs": [
+[
+"Script to screen",
+0
+],
+[
+"Cut a short",
+0
+]
+],
+"alone": [
+"Draft a script",
+"Cut a version"
+],
+"you": [
+"Publishing",
+"Using a voice or likeness"
+],
+"cols": [
+"Idea",
+"Making",
+"Checking",
+"Needs you",
+"Out"
+],
+"art": "gizzi-family/gizzi-bright",
+"bots": [
+[
+"Script Writer",
+"originals/lovo"
+],
+[
+"Clip Bot",
+"originals/hex"
+],
+[
+"Stills Maker",
+"originals/beano"
+],
+[
+"Sound Maker",
+"originals/drip"
+]
+]
+},
+{
+"id": "newsroom",
+"name": "Newsroom",
+"line": "Finds stories, checks facts, writes",
+"goal": "True first, then fast",
+"ln": "Jolt",
+"lead": "gizzi-jolt",
+"grp": "make",
+"rules": [
+"Two sources for every claim"
+],
+"jobs": [
+[
+"Morning edition",
+0
+],
+[
+"Check a claim",
+0
+]
+],
+"alone": [
+"Find stories",
+"Draft a piece"
+],
+"you": [
+"Publishing",
+"Naming a private person"
+],
+"cols": [
+"Found",
+"Writing",
+"Checking",
+"Needs you",
+"Out"
+],
+"art": "gizzi-family/gizzi-jolt",
+"bots": [
+[
+"Story Finder",
+"originals/lozen"
+],
+[
+"Fact Checker",
+"originals/dia"
+],
+[
+"Content Writer",
+"originals/twinkle"
+],
+[
+"Social Publisher",
+"originals/cubo"
+]
+]
+},
+{
+"id": "events",
+"name": "Events",
+"line": "Venue, guests, schedule and the day itself",
+"goal": "Nobody waits, nothing missing",
+"ln": "Dreamy",
+"lead": "gizzi-dreamy",
+"grp": "make",
+"rules": [
+"Confirm everything twice"
+],
+"jobs": [
+[
+"Plan an event",
+0
+],
+[
+"Day-of checklist",
+0
+]
+],
+"alone": [
+"Compare venues",
+"Draft invitations"
+],
+"you": [
+"Booking",
+"Sending invitations"
+],
+"cols": [
+"Idea",
+"Booking",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "gizzi-family/gizzi-dreamy",
+"bots": [
+[
+"Guest List",
+"originals/nimbo"
+],
+[
+"Schedule Keeper",
+"originals/cubo"
+],
+[
+"Venue Finder",
+"originals/lozen"
+]
+]
+},
+{
+"id": "community",
+"name": "Community",
+"line": "Questions, issues and new helpers",
+"goal": "Every question gets an answer",
+"ln": "Grit",
+"lead": "gizzi-grit",
+"grp": "make",
+"rules": [
+"Be kind, link the docs"
+],
+"jobs": [
+[
+"Sort new issues",
+0
+],
+[
+"Release notes",
+0
+]
+],
+"alone": [
+"Label issues",
+"Draft answers"
+],
+"you": [
+"Merging",
+"Removing someone"
+],
+"cols": [
+"New",
+"Looking",
+"Checking",
+"Needs you",
+"Closed"
+],
+"art": "gizzi-family/gizzi-grit",
+"bots": [
+[
+"Issue Sorter",
+"originals/penta"
+],
+[
+"Welcome Bot",
+"originals/nimbo"
+],
+[
+"Technical Writer",
+"originals/lovo"
+],
+[
+"Code Reviewer",
+"originals/hex"
+]
+]
+},
+{
+"id": "home",
+"name": "Home",
+"line": "Bills, trips, repairs and family dates",
+"goal": "Less to remember",
+"ln": "Sage",
+"lead": "gizzi-sage",
+"grp": "life",
+"rules": [
+"Family details stay in this team"
+],
+"jobs": [
+[
+"Plan a trip",
+0
+],
+[
+"Weekly list",
+0
+]
+],
+"alone": [
+"Remind",
+"Compare prices"
+],
+"you": [
+"Paying",
+"Booking"
+],
+"cols": [
+"To do",
+"Doing",
+"Checking",
+"Needs you",
+"Done"
+],
+"art": "gizzi-family/gizzi-sage",
+"bots": [
+[
+"Date Keeper",
+"originals/twinkle"
+],
+[
+"Bill Watcher",
+"originals/trapp"
+],
+[
+"Trip Planner",
+"originals/tri"
+],
+[
+"List Maker",
+"originals/ova"
+]
+]
+}
+],
+"flows": [
+[
+"lead",
+"Lead to customer",
+"Someone asks, and it ends with a signed start",
+[
+[
+"sales",
+"Finds the need and drafts a price",
+1
+],
+[
+"legal",
+"Checks the contract",
+1
+],
+[
+"delivery",
+"Plans the first milestone"
+],
+[
+"finance",
+"Drafts the first bill",
+1
+]
+]
+],
+[
+"order",
+"Order to payment",
+"An order comes in, goes out and gets paid",
+[
+[
+"stock",
+"Checks and packs it"
+],
+[
+"support",
+"Answers “where is it?”"
+],
+[
+"finance",
+"Matches the payment"
+]
+]
+],
+[
+"fix",
+"Problem to fix",
+"A customer reports it, and hears when it’s fixed",
+[
+[
+"support",
+"Confirms the problem"
+],
+[
+"engineering",
+"Fixes it and tests it",
+1
+],
+[
+"support",
+"Drafts the good news",
+1
+]
+]
+],
+[
+"idea",
+"Idea to release",
+"From a request to something people use",
+[
+[
+"product",
+"Writes the spec",
+1
+],
+[
+"design",
+"Draws it"
+],
+[
+"engineering",
+"Builds and checks it",
+1
+],
+[
+"marketing",
+"Prepares the news",
+1
+]
+]
+],
+[
+"buy",
+"Purchase to payment",
+"Someone needs something, and the bill is right",
+[
+[
+"buying",
+"Compares three quotes",
+1
+],
+[
+"legal",
+"Reads the terms"
+],
+[
+"finance",
+"Matches order, delivery and bill",
+1
+]
+]
+],
+[
+"hire",
+"Job post to first day",
+"A role opens, and someone starts ready",
+[
+[
+"hiring",
+"Posts it and plans interviews",
+1
+],
+[
+"people",
+"Prepares the paperwork",
+1
+],
+[
+"it",
+"Sets up accounts and a laptop"
+],
+[
+"training",
+"Runs the first week"
+]
+]
+],
+[
+"leave",
+"Last day",
+"Someone leaves, and nothing is left open",
+[
+[
+"people",
+"Plans the handover",
+1
+],
+[
+"it",
+"Closes accounts",
+1
+],
+[
+"finance",
+"Prepares the last pay",
+1
+]
+]
+],
+[
+"close",
+"Month-end",
+"The month closes, and you get one page",
+[
+[
+"finance",
+"Matches and closes the books"
+],
+[
+"data",
+"Builds the numbers"
+],
+[
+"leadership",
+"Writes your page",
+1
+]
+]
+],
+[
+"renew",
+"Contract to renewal",
+"No date gets missed",
+[
+[
+"legal",
+"Watches the date"
+],
+[
+"success",
+"Checks if they’re happy"
+],
+[
+"sales",
+"Drafts the new offer",
+1
+]
+]
+],
+[
+"incident",
+"Something broke",
+"Found, fixed and explained",
+[
+[
+"security",
+"Says how serious it is"
+],
+[
+"engineering",
+"Fixes it",
+1
+],
+[
+"support",
+"Drafts the message",
+1
+],
+[
+"leadership",
+"Writes what we learned"
+]
+]
+],
+[
+"launch",
+"Launch day",
+"Everything lands on the same morning",
+[
+[
+"product",
+"Sets what’s in",
+1
+],
+[
+"marketing",
+"Prepares posts and pages",
+1
+],
+[
+"sales",
+"Tells the people who asked",
+1
+],
+[
+"support",
+"Gets answers ready"
+]
+]
+],
+[
+"audit",
+"Audit",
+"Proof for every question, before they ask",
+[
+[
+"compliance",
+"Lists what’s needed"
+],
+[
+"finance",
+"Adds the records"
+],
+[
+"it",
+"Adds who had access"
+],
+[
+"compliance",
+"Builds the file",
+1
+]
+]
+]
+],
+"grp": [
+[
+"build",
+"Build"
+],
+[
+"sell",
+"Sell and look after customers"
+],
+[
+"deliver",
+"Deliver"
+],
+[
+"make",
+"Make and publish"
+],
+[
+"money",
+"Money, legal and risk"
+],
+[
+"people",
+"People"
+],
+[
+"run",
+"Run the company"
+],
+[
+"life",
+"Home life"
+]
+],
+"know": {
+"clean": [
+{
+"n": "Customer list",
+"a": [
+"hubspot",
+"sheets",
+"outlook"
+],
+"m": "support"
+},
+{
+"n": "Prices for each service",
+"a": [
+"sheets",
+"drive"
+],
+"m": "sales"
+},
+{
+"n": "Places, and how to get in",
+"a": [
+"notion",
+"drive"
+],
+"m": "field"
+},
+{
+"n": "Your workers and what they can do",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "field"
+},
+{
+"n": "Booking calendar",
+"a": [
+"cal",
+"calendly"
+],
+"m": "field"
+},
+{
+"n": "Refund and key rules",
+"a": [
+"docs",
+"notion"
+],
+"m": "support"
+},
+{
+"n": "Bills and payments",
+"a": [
+"square",
+"stripe",
+"qb"
+],
+"m": "finance"
+}
+],
+"software": [
+{
+"n": "Customer list",
+"a": [
+"stripe",
+"hubspot"
+],
+"m": "sales"
+},
+{
+"n": "Plans and prices",
+"a": [
+"stripe",
+"docs"
+],
+"m": "sales"
+},
+{
+"n": "Help pages",
+"a": [
+"notion",
+"zendesk"
+],
+"m": "support"
+},
+{
+"n": "Open bugs",
+"a": [
+"github",
+"linear",
+"jira"
+],
+"m": "engineering"
+},
+{
+"n": "Release notes",
+"a": [
+"github",
+"notion"
+],
+"m": "engineering"
+},
+{
+"n": "Refund and support rules",
+"a": [
+"docs",
+"notion"
+],
+"m": "support"
+},
+{
+"n": "Brand and screens",
+"a": [
+"figma",
+"drive"
+],
+"m": "marketing"
+}
+],
+"agency": [
+{
+"n": "Client list",
+"a": [
+"hubspot",
+"sheets"
+],
+"m": "sales"
+},
+{
+"n": "Signed contracts",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "delivery"
+},
+{
+"n": "Projects and due dates",
+"a": [
+"asana",
+"trello",
+"notion"
+],
+"m": "projects"
+},
+{
+"n": "Rate card",
+"a": [
+"sheets",
+"docs"
+],
+"m": "sales"
+},
+{
+"n": "Brand files per client",
+"a": [
+"drive",
+"figma"
+],
+"m": "design"
+},
+{
+"n": "Who works here",
+"a": [
+"sheets",
+"slack"
+],
+"m": "projects"
+},
+{
+"n": "Invoices",
+"a": [
+"stripe",
+"qb",
+"xero"
+],
+"m": "finance"
+}
+],
+"shop": [
+{
+"n": "Product list",
+"a": [
+"shopify",
+"square",
+"sheets"
+],
+"m": "marketing"
+},
+{
+"n": "Orders",
+"a": [
+"shopify",
+"square"
+],
+"m": "stock"
+},
+{
+"n": "Customers",
+"a": [
+"shopify",
+"hubspot"
+],
+"m": "support"
+},
+{
+"n": "Suppliers and lead times",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "buying"
+},
+{
+"n": "Returns and shipping rules",
+"a": [
+"docs",
+"notion"
+],
+"m": "support"
+},
+{
+"n": "Stock count",
+"a": [
+"shopify",
+"sheets"
+],
+"m": "stock"
+},
+{
+"n": "Payouts and costs",
+"a": [
+"stripe",
+"qb"
+],
+"m": "finance"
+}
+],
+"food": [
+{
+"n": "Menu, with allergens",
+"a": [
+"docs",
+"square"
+],
+"m": "marketing"
+},
+{
+"n": "Recipes",
+"a": [
+"drive",
+"notion"
+],
+"m": "buying"
+},
+{
+"n": "Bookings",
+"a": [
+"cal",
+"square"
+],
+"m": "field"
+},
+{
+"n": "Supplier price lists",
+"a": [
+"gmail",
+"sheets"
+],
+"m": "buying"
+},
+{
+"n": "Staff and shifts",
+"a": [
+"sheets",
+"cal"
+],
+"m": "hiring"
+},
+{
+"n": "Stock and best-before dates",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "buying"
+},
+{
+"n": "Takings",
+"a": [
+"square",
+"qb"
+],
+"m": "finance"
+}
+],
+"trades": [
+{
+"n": "Customers and addresses",
+"a": [
+"hubspot",
+"sheets",
+"outlook"
+],
+"m": "sales"
+},
+{
+"n": "Open jobs",
+"a": [
+"trello",
+"airtable"
+],
+"m": "projects"
+},
+{
+"n": "Old quotes",
+"a": [
+"drive",
+"gmail"
+],
+"m": "sales"
+},
+{
+"n": "Crews and trades",
+"a": [
+"sheets"
+],
+"m": "field"
+},
+{
+"n": "Parts and prices",
+"a": [
+"sheets",
+"drive"
+],
+"m": "buying"
+},
+{
+"n": "Plans and site photos",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "projects"
+},
+{
+"n": "Bills",
+"a": [
+"qb",
+"stripe"
+],
+"m": "finance"
+}
+],
+"property": [
+{
+"n": "Property list",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "sales"
+},
+{
+"n": "Leases",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "legal"
+},
+{
+"n": "Tenant contacts",
+"a": [
+"outlook",
+"sheets"
+],
+"m": "field"
+},
+{
+"n": "Owners",
+"a": [
+"hubspot",
+"sheets"
+],
+"m": "sales"
+},
+{
+"n": "Viewing calendar",
+"a": [
+"cal",
+"calendly"
+],
+"m": "field"
+},
+{
+"n": "Repairs",
+"a": [
+"trello",
+"gmail"
+],
+"m": "field"
+},
+{
+"n": "Rent received",
+"a": [
+"qb",
+"stripe"
+],
+"m": "finance"
+}
+],
+"law": [
+{
+"n": "Client and matter list",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "operations"
+},
+{
+"n": "Court and filing dates",
+"a": [
+"cal",
+"outlook"
+],
+"m": "operations"
+},
+{
+"n": "Templates you use",
+"a": [
+"drive",
+"onedrive"
+],
+"m": "legal"
+},
+{
+"n": "Signed documents",
+"a": [
+"onedrive",
+"dropbox"
+],
+"m": "legal"
+},
+{
+"n": "People in each matter",
+"a": [
+"outlook",
+"sheets"
+],
+"m": "support"
+},
+{
+"n": "Fee agreements",
+"a": [
+"drive"
+],
+"m": "finance"
+}
+],
+"clinic": [
+{
+"n": "Services and prices",
+"a": [
+"docs",
+"sheets"
+],
+"m": "support"
+},
+{
+"n": "Opening hours and staff",
+"a": [
+"cal",
+"sheets"
+],
+"m": "field"
+},
+{
+"n": "Insurers you accept",
+"a": [
+"sheets",
+"docs"
+],
+"m": "finance"
+},
+{
+"n": "Cancel and reminder rules",
+"a": [
+"docs",
+"notion"
+],
+"m": "support"
+},
+{
+"n": "Appointment slots",
+"a": [
+"cal",
+"calendly"
+],
+"m": "field"
+},
+{
+"n": "Questions people ask",
+"a": [
+"gmail",
+"docs"
+],
+"m": "support"
+}
+],
+"books": [
+{
+"n": "Client list and year ends",
+"a": [
+"sheets",
+"hubspot"
+],
+"m": "success"
+},
+{
+"n": "Filing calendar",
+"a": [
+"cal",
+"sheets"
+],
+"m": "compliance"
+},
+{
+"n": "Receipts and statements",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "finance"
+},
+{
+"n": "Client accounts",
+"a": [
+"qb",
+"xero"
+],
+"m": "finance"
+},
+{
+"n": "Checklists you follow",
+"a": [
+"docs",
+"notion"
+],
+"m": "operations"
+},
+{
+"n": "Messages from clients",
+"a": [
+"gmail",
+"outlook"
+],
+"m": "success"
+}
+],
+"maker": [
+{
+"n": "Product list and versions",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "projects"
+},
+{
+"n": "Parts list for each product",
+"a": [
+"sheets",
+"drive"
+],
+"m": "buying"
+},
+{
+"n": "Suppliers and lead times",
+"a": [
+"sheets",
+"outlook"
+],
+"m": "buying"
+},
+{
+"n": "Open orders",
+"a": [
+"shopify",
+"sheets"
+],
+"m": "sales"
+},
+{
+"n": "Quality checks",
+"a": [
+"drive",
+"forms"
+],
+"m": "compliance"
+},
+{
+"n": "Stock count",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "stock"
+},
+{
+"n": "Costs",
+"a": [
+"qb",
+"sheets"
+],
+"m": "finance"
+}
+],
+"charity": [
+{
+"n": "Donor list",
+"a": [
+"hubspot",
+"sheets",
+"airtable"
+],
+"m": "marketing"
+},
+{
+"n": "Programs and goals",
+"a": [
+"docs",
+"notion"
+],
+"m": "projects"
+},
+{
+"n": "Grant agreements",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "compliance"
+},
+{
+"n": "Report dates",
+"a": [
+"cal",
+"sheets"
+],
+"m": "compliance"
+},
+{
+"n": "Volunteers",
+"a": [
+"forms",
+"sheets"
+],
+"m": "people"
+},
+{
+"n": "Gifts received",
+"a": [
+"stripe",
+"qb"
+],
+"m": "finance"
+}
+],
+"school": [
+{
+"n": "Class list",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "operations"
+},
+{
+"n": "Teachers and hours",
+"a": [
+"cal",
+"sheets"
+],
+"m": "people"
+},
+{
+"n": "Family contacts",
+"a": [
+"sheets",
+"outlook"
+],
+"m": "support"
+},
+{
+"n": "School calendar",
+"a": [
+"cal"
+],
+"m": "operations"
+},
+{
+"n": "Rules for families",
+"a": [
+"docs",
+"notion"
+],
+"m": "support"
+},
+{
+"n": "Course material",
+"a": [
+"drive"
+],
+"m": "training"
+}
+],
+"app": [
+{
+"n": "The code",
+"a": [
+"github"
+],
+"m": "engineering"
+},
+{
+"n": "Open bugs",
+"a": [
+"github",
+"linear",
+"jira"
+],
+"m": "engineering"
+},
+{
+"n": "Designs",
+"a": [
+"figma"
+],
+"m": "design"
+},
+{
+"n": "Decisions so far",
+"a": [
+"notion",
+"docs",
+"slack"
+],
+"m": "product"
+},
+{
+"n": "Release notes",
+"a": [
+"github"
+],
+"m": "engineering"
+}
+],
+"oss": [
+{
+"n": "The code",
+"a": [
+"github"
+],
+"m": "engineering"
+},
+{
+"n": "Open issues",
+"a": [
+"github"
+],
+"m": "community"
+},
+{
+"n": "Who helps",
+"a": [
+"github",
+"slack"
+],
+"m": "community"
+},
+{
+"n": "Docs",
+"a": [
+"github",
+"notion"
+],
+"m": "training"
+},
+{
+"n": "Rules for contributors",
+"a": [
+"github",
+"docs"
+],
+"m": "community"
+}
+],
+"film": [
+{
+"n": "Script",
+"a": [
+"docs",
+"drive"
+],
+"m": "production"
+},
+{
+"n": "Character sheets",
+"a": [
+"drive",
+"figma"
+],
+"m": "design"
+},
+{
+"n": "Shot list",
+"a": [
+"sheets",
+"airtable"
+],
+"m": "production"
+},
+{
+"n": "Sound and music licenses",
+"a": [
+"drive"
+],
+"m": "production"
+},
+{
+"n": "Release plan",
+"a": [
+"cal",
+"notion"
+],
+"m": "marketing"
+}
+],
+"news": [
+{
+"n": "Story list",
+"a": [
+"sheets",
+"notion"
+],
+"m": "newsroom"
+},
+{
+"n": "Trusted sources",
+"a": [
+"sheets",
+"docs"
+],
+"m": "research"
+},
+{
+"n": "Style and fact rules",
+"a": [
+"docs"
+],
+"m": "newsroom"
+},
+{
+"n": "Publishing calendar",
+"a": [
+"cal"
+],
+"m": "production"
+},
+{
+"n": "Past stories",
+"a": [
+"drive"
+],
+"m": "marketing"
+}
+],
+"lab": [
+{
+"n": "Papers",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "research"
+},
+{
+"n": "Research questions",
+"a": [
+"notion",
+"docs"
+],
+"m": "research"
+},
+{
+"n": "Data",
+"a": [
+"drive",
+"sheets"
+],
+"m": "data"
+},
+{
+"n": "Notes",
+"a": [
+"notion",
+"docs"
+],
+"m": "research"
+},
+{
+"n": "Who works on what",
+"a": [
+"sheets"
+],
+"m": "projects"
+}
+],
+"event": [
+{
+"n": "Guest list",
+"a": [
+"sheets",
+"forms",
+"airtable"
+],
+"m": "events"
+},
+{
+"n": "Venue contract",
+"a": [
+"drive",
+"gmail"
+],
+"m": "events"
+},
+{
+"n": "Program",
+"a": [
+"docs",
+"sheets"
+],
+"m": "events"
+},
+{
+"n": "Suppliers and times",
+"a": [
+"sheets",
+"gmail"
+],
+"m": "projects"
+},
+{
+"n": "Budget",
+"a": [
+"sheets"
+],
+"m": "finance"
+},
+{
+"n": "To-do list",
+"a": [
+"trello",
+"asana"
+],
+"m": "projects"
+}
+],
+"house": [
+{
+"n": "Bills and due dates",
+"a": [
+"gmail",
+"sheets"
+],
+"m": "finance"
+},
+{
+"n": "Birthdays and family dates",
+"a": [
+"cal"
+],
+"m": "home"
+},
+{
+"n": "Trips",
+"a": [
+"gmail",
+"cal"
+],
+"m": "home"
+},
+{
+"n": "Warranties and manuals",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "home"
+},
+{
+"n": "House rules",
+"a": [
+"docs"
+],
+"m": "home"
+}
+],
+"study": [
+{
+"n": "Course list and exam dates",
+"a": [
+"cal",
+"docs"
+],
+"m": "training"
+},
+{
+"n": "Readings",
+"a": [
+"drive",
+"dropbox"
+],
+"m": "research"
+},
+{
+"n": "Lecture notes",
+"a": [
+"notion",
+"docs"
+],
+"m": "training"
+},
+{
+"n": "Past tests",
+"a": [
+"drive"
+],
+"m": "training"
+}
+],
+"blank": [
+{
+"n": "Who you work with",
+"a": [
+"sheets",
+"hubspot"
+],
+"m": "operations"
+},
+{
+"n": "What you make or do",
+"a": [
+"docs",
+"drive"
+],
+"m": "operations"
+},
+{
+"n": "Rules you follow",
+"a": [
+"docs",
+"notion"
+],
+"m": "operations"
+}
+]
+},
+"apps": {
+"drive": "Google Drive",
+"sheets": "Google Sheets",
+"docs": "Google Docs",
+"gmail": "Gmail",
+"cal": "Google Calendar",
+"slack": "Slack",
+"stripe": "Stripe",
+"github": "GitHub",
+"figma": "Figma",
+"notion": "Notion",
+"hubspot": "HubSpot",
+"shopify": "Shopify",
+"square": "Square",
+"dropbox": "Dropbox",
+"outlook": "Outlook",
+"onedrive": "OneDrive",
+"airtable": "Airtable",
+"calendly": "Calendly",
+"forms": "Google Forms",
+"trello": "Trello",
+"asana": "Asana",
+"linear": "Linear",
+"jira": "Jira",
+"zendesk": "Zendesk",
+"qb": "QuickBooks",
+"xero": "Xero"
+}
+}
