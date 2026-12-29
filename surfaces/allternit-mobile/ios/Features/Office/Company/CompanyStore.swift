@@ -16,11 +16,14 @@ final class CompanyStore: ObservableObject {
     enum Trouble: Equatable {
         /// It could not be opened, and there is no copy here.
         case load
+        /// The sign-in ended before it could be opened, and there is no copy here.
+        case signIn
         case account(CompanyAccount.Trouble)
 
         var text: String {
             switch self {
             case .load: return "Your company could not be opened."
+            case .signIn: return "Sign in again to open your company."
             case .account(.offline): return "You’re offline. Your changes are kept on this phone and save when you’re back."
             case .account(.signin): return "Sign in again to save your company to your account. Your changes are kept on this phone."
             case .account(.big): return "Your company has more text than your account can keep. Remove a document you don’t need."
@@ -147,7 +150,7 @@ final class CompanyStore: ObservableObject {
         } catch {
             guard started == epoch else { return }
             let why = error as? CompanyAccount.Trouble
-            trouble = kept == nil ? .load : .account(why ?? .failed)
+            trouble = kept == nil ? (why == .signin ? .signIn : .load) : .account(why ?? .failed)
         }
     }
 

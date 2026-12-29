@@ -110,6 +110,18 @@ final class OfficeCompanyRecordTests: XCTestCase {
         XCTAssertEqual(store.trouble, .load)
     }
 
+    /// An ended sign-in asks for a new one. It is not a connection problem.
+    @MainActor
+    func testEndedSignInAsksToSignIn() async throws {
+        AccountProjectsStubProtocol.handler = { _ in (401, "{}") }
+        let cache = CompanyCache(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { cache.clear() }
+        let store = CompanyStore(account: account(), cache: cache)
+        await store.open(scope, you: "Sam Rivera")
+        XCTAssertNil(store.kept)
+        XCTAssertEqual(store.trouble, .signIn)
+    }
+
     func testCleanTakesOutWhatIsLeftOut() {
         let text = "Prices: bread $4\r\npassword: hunter2 now\r\nSalary: $70,000\r\nAccount: 12345678\r\nSSN: 123-45-6789\r\nOpen at 7"
         let all = CompanyClean.clean(text, leaveOut: ["bank", "id", "pay", "health"])
