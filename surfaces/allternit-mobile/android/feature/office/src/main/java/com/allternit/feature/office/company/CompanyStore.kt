@@ -83,6 +83,8 @@ internal enum class CompanyTrouble(val text: String) {
     Failed("Your changes did not save to your account. They are kept on this device."),
     Changed("Your company changed on another device, so the newest version was opened."),
     Load("Your company could not be opened."),
+    /** The sign-in ended before it could be opened, and there is no copy here. */
+    Account("Sign in again to open your company"),
 }
 
 /**
@@ -173,7 +175,7 @@ internal class CompanyStore private constructor(private val app: Context, val us
             val r = account.load()
             val here = kept
             when (r) {
-                is CompanyLoad.Failed -> trouble = when { here == null -> CompanyTrouble.Load; r.status == 401 -> CompanyTrouble.SignIn; r.status == 0 -> CompanyTrouble.Offline; here.dirty -> CompanyTrouble.Failed; else -> null }
+                is CompanyLoad.Failed -> trouble = when { here == null -> if (r.status == 401) CompanyTrouble.Account else CompanyTrouble.Load; r.status == 401 -> CompanyTrouble.SignIn; r.status == 0 -> CompanyTrouble.Offline; here.dirty -> CompanyTrouble.Failed; else -> null }
                 is CompanyLoad.Ok -> {
                     val theirs = r.kept
                     trouble = null

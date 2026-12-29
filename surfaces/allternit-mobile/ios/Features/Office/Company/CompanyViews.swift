@@ -77,7 +77,12 @@ struct CompanyPageView: View {
     @ViewBuilder private var content: some View {
         if store.kept == nil {
             Group {
-                if store.trouble != nil {
+                if store.trouble == .signIn {
+                    FriendlyStateView(title: "Sign in again to open your company", message: "Your sign-in ended. Your company is safe in your account.",
+                                      actionTitle: "Sign in", action: { auth.isPresentingAuth = true }, art: .gizzi)
+                        // The same person signing in again changes no id, so nothing else would open it.
+                        .onChange(of: auth.isPresentingAuth) { _, showing in if !showing { store.retry() } }
+                } else if store.trouble != nil {
                     FriendlyStateView(style: .error, icon: "building.2", title: "Your company could not be opened",
                                       message: "Check your connection and try again.", actionTitle: "Try again", action: { store.retry() })
                 } else {
@@ -140,7 +145,7 @@ struct CompanyNotices: View {
             if let problem = store.problem {
                 notice(problem, "OK") { store.problem = nil }
             }
-            if let trouble = store.trouble, trouble != .load {
+            if let trouble = store.trouble, trouble != .load, trouble != .signIn {
                 if trouble.canRetry { notice(trouble.text, "Try again") { store.retry() } } else { notice(trouble.text, "OK") { store.dismissTrouble() } }
             }
         }
