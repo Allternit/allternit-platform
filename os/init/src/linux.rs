@@ -1,4 +1,6 @@
 use allternit_init::config::{self, Action, Config, Exit, Service};
+use allternit_init::control::{self, Request};
+use allternit_init::power;
 use allternit_init::luks;
 use allternit_init::manifest;
 use allternit_init::secureboot;
@@ -11,7 +13,7 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 const CONFIG_PATH: &str = "/etc/allternit/init.toml";
@@ -33,6 +35,16 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_signal(_: c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
+
+/// A requested power action from the power key or the control socket (0 = none).
+static ACTION: AtomicU8 = AtomicU8::new(0);
+const ACT_POWEROFF: u8 = 1;
+const ACT_REBOOT: u8 = 2;
+const ACT_SUSPEND: u8 = 3;
+
+const CONTROL_SOCK: &str = "/run/allternit/init.sock";
+/// Group video: owns brightness and rfkill files after coldplug.
+const VIDEO_GID: u32 = 44;
 
 const BOOT_LOG: &str = "/run/allternit/boot.log";
 
@@ -363,7 +375,7 @@ fn reap() -> Vec<(i32, Exit)> {
     }
 }
 
-fn shutdown(running: &[Running], state_mounted: bool, cfg: &Config) -> ! {
+fn shutdown(running: &[Running], state_mounted: bool, cfg: &Config, how: c_int) -> ! {
     log("shutting down");
     for r in running {
         unsafe { libc::kill(r.pid, libc::SIGTERM) };
@@ -388,11 +400,191 @@ fn shutdown(running: &[Running], state_mounted: bool, cfg: &Config) -> ! {
         libc::umount2(cstr(slot::ESP_MOUNT).as_ptr(), 0);
         libc::umount2(cstr("/run").as_ptr(), 0);
         libc::sync();
-        libc::reboot(libc::RB_POWER_OFF);
+        libc::reboot(how);
     }
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
+}
+
+// --- power key, suspend, control socket (plan step 138) --------------------------------
+
+fn set_action(r: Request) {
+    let a = match r {
+        Request::Poweroff => ACT_POWEROFF,
+        Request::Reboot => ACT_REBOOT,
+        Request::Suspend => ACT_SUSPEND,
+    };
+    ACTION.store(a, Ordering::SeqCst);
+}
+
+/// Let the desktop user set brightness and toggle radios: group video, mode 0664 on the
+/// backlight `brightness` and rfkill `soft`/`state` files. Returns how many files changed.
+fn grant_device_files() -> usize {
+    let mut n = 0;
+    for (dir, files) in [
+        ("/sys/class/backlight", &["brightness"][..]),
+        ("/sys/class/rfkill", &["soft", "state"][..]),
+    ] {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        for e in rd.flatten() {
+            for f in files {
+                let path = e.path().join(f);
+                if !path.exists() {
+                    continue;
+                }
+                let c = cstr(&path.to_string_lossy());
+                let ok = unsafe {
+                    libc::chown(c.as_ptr(), u32::MAX, VIDEO_GID) == 0 && libc::chmod(c.as_ptr(), 0o664) == 0
+                };
+                if ok {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+/// EVIOCGBIT(EV_KEY, len): the key capability bitmap of an input device.
+fn key_bitmap(fd: c_int) -> Option<Vec<u8>> {
+    let mut buf = vec![0u8; 96];
+    let req: u64 = (2u64 << 30) | ((buf.len() as u64) << 16) | ((b'E' as u64) << 8) | (0x20 + power::EV_KEY as u64);
+    let r = unsafe { libc::ioctl(fd, req as _, buf.as_mut_ptr()) };
+    if r < 0 { None } else { Some(buf) }
+}
+
+/// Watch every /dev/input/event* device that has KEY_POWER; on a press, request poweroff.
+fn watch_power_key() {
+    let ev_size = power::input_event_size(std::mem::size_of::<libc::timeval>());
+    let mut open: Vec<(i32, String)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    loop {
+        if let Ok(rd) = std::fs::read_dir("/dev/input") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.starts_with("event") || seen.contains(&name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                let path = format!("/dev/input/{name}");
+                let fd = unsafe {
+                    libc::open(cstr(&path).as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC)
+                };
+                if fd < 0 {
+                    continue;
+                }
+                match key_bitmap(fd) {
+                    Some(bm) if power::key_bit_set(&bm, power::KEY_POWER) => open.push((fd, path)),
+                    _ => unsafe {
+                        libc::close(fd);
+                    },
+                }
+            }
+        }
+        if open.is_empty() {
+            std::thread::sleep(Duration::from_secs(2));
+            continue;
+        }
+        let mut fds: Vec<libc::pollfd> =
+            open.iter().map(|(fd, _)| libc::pollfd { fd: *fd, events: libc::POLLIN, revents: 0 }).collect();
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 2000) };
+        if n <= 0 {
+            continue;
+        }
+        let mut gone: Vec<i32> = Vec::new();
+        for p in &fds {
+            if p.revents & libc::POLLIN != 0 {
+                let mut buf = vec![0u8; ev_size * 16];
+                let got = unsafe { libc::read(p.fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
+                if got > 0 && power::power_key_pressed(&buf[..got as usize], ev_size) {
+                    log("power key");
+                    ACTION.store(ACT_POWEROFF, Ordering::SeqCst);
+                    return;
+                }
+            } else if p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                gone.push(p.fd);
+            }
+        }
+        for fd in gone {
+            unsafe { libc::close(fd) };
+            open.retain(|(f, _)| *f != fd);
+        }
+    }
+}
+
+/// The uid of the process on the other end of a unix socket (SO_PEERCRED).
+fn peer_uid(s: &UnixStream) -> Option<u32> {
+    let mut cred = libc::ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let r = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut libc::ucred as *mut c_void,
+            &mut len,
+        )
+    };
+    if r == 0 { Some(cred.uid) } else { None }
+}
+
+fn handle_control(mut s: UnixStream) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let (reply, act) = match peer_uid(&s) {
+        Some(uid) => {
+            let mut line = String::new();
+            let _ = BufReader::new((&s).take(256)).read_line(&mut line);
+            control::answer(uid, &line)
+        }
+        None => ("denied", None),
+    };
+    let _ = writeln!(s, "{reply}");
+    let _ = s.flush();
+    if let Some(r) = act {
+        log(&format!("control request {r:?}"));
+        set_action(r);
+    }
+}
+
+/// Bind /run/allternit/init.sock (0660, group desktop) and serve it from a thread.
+fn start_control_socket() {
+    let _ = std::fs::remove_file(CONTROL_SOCK);
+    let l = match std::os::unix::net::UnixListener::bind(CONTROL_SOCK) {
+        Ok(l) => l,
+        Err(e) => {
+            log(&format!("control socket {CONTROL_SOCK}: {e}"));
+            return;
+        }
+    };
+    unsafe {
+        libc::chown(cstr(CONTROL_SOCK).as_ptr(), 0, control::DESKTOP_GID);
+        libc::chmod(cstr(CONTROL_SOCK).as_ptr(), 0o660);
+    }
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            handle_control(c);
+        }
+    });
+}
+
+/// s2idle (`freeze`), or `mem` if the kernel does not offer it. Prints before and after.
+fn suspend() {
+    let avail = std::fs::read_to_string("/sys/power/state").unwrap_or_default();
+    let Some(state) = power::suspend_state(&avail) else {
+        log("suspend: /sys/power/state offers neither freeze nor mem");
+        return;
+    };
+    say!("power: suspending");
+    let _ = std::io::stdout().flush();
+    let r = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/sys/power/state")
+        .and_then(|mut f| f.write_all(state.as_bytes()));
+    if let Err(e) = r {
+        log(&format!("suspend ({state}) failed: {e}"));
+    }
+    say!("power: resumed");
 }
 
 // --- system slot: dm-verity + switch root (plan step 30a), A/B state (30b) ---------------
@@ -870,6 +1062,8 @@ pub fn run() {
     console_setup();
     let (cold_ok, cold_bad) = coldplug();
     log(&format!("coldplug: wrote add to {cold_ok} uevent files ({cold_bad} failed)"));
+    let granted = grant_device_files();
+    log(&format!("coldplug: gave group video {granted} backlight/rfkill files"));
     report_secure_boot();
     link_partition_aliases();
     // Read the TEST ONLY state key and the update public key while the initramfs is the root.
@@ -930,10 +1124,19 @@ pub fn run() {
         log("kernel-check FAILED, not printing READY");
     }
 
+    start_control_socket();
+    std::thread::spawn(watch_power_key);
+
     let mut respawn_at: Vec<(usize, Instant)> = Vec::new();
     loop {
+        match ACTION.swap(0, Ordering::SeqCst) {
+            ACT_POWEROFF => shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF),
+            ACT_REBOOT => shutdown(&running, state_mounted, &cfg, libc::RB_AUTOBOOT),
+            ACT_SUSPEND => suspend(),
+            _ => {}
+        }
         if STOP.load(Ordering::SeqCst) {
-            shutdown(&running, state_mounted, &cfg);
+            shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF);
         }
         for (pid, exit) in reap() {
             let Some(pos) = running.iter().position(|r| r.pid == pid) else { continue };
@@ -945,7 +1148,7 @@ pub fn run() {
             }
             match config::on_exit(svc, exit) {
                 Action::PowerOff => {
-                    shutdown(&running, state_mounted, &cfg);
+                    shutdown(&running, state_mounted, &cfg, libc::RB_POWER_OFF);
                 }
                 Action::Restart => {
                     // Back off one second after a quick death to avoid a crash loop.
