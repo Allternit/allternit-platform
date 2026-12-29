@@ -14,10 +14,21 @@
 //! signed message = "allternit.os.person.v1\n<account_id>\n<issued_at>\n<expires_at>\n<nonce>"
 //! ```
 //!
+//! A proof for one system action (D10, `os.install:<disk>`) is *bound*: `account.verify` with a
+//! `bound` value signs one more line, so it never verifies as a plain proof or for another value:
+//!
+//! ```text
+//! signed message = "allternit.os.person.v1\n<account_id>\n<issued_at>\n<expires_at>\n<nonce>\nbound:<bound>"
+//! ```
+//!
+//! The proof string has the same six fields; the verifier supplies the bound value it expects.
+//!
 //! It lives [`PROOF_TTL_SECS`]. Wrong passcodes back off per account ([`backoff_secs`]), kept in
 //! memory, so the proof can't be reached by guessing. Everything here takes `now` as an argument
 //! so it tests without a clock or a socket.
 
+use crate::peercred;
+use crate::receipts::Ledger;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -38,6 +49,8 @@ pub const PASSCODE_MIN: usize = 4;
 pub const PASSCODE_MAX: usize = 256;
 /// Display name length in characters.
 pub const NAME_MAX: usize = 64;
+/// Longest bound value (`os.install:<disk>`).
+pub const BOUND_MAX: usize = 96;
 /// Longest wait between two guesses for one account.
 pub const BACKOFF_CAP_SECS: u64 = 900;
 
@@ -85,8 +98,16 @@ pub struct Claims {
     pub nonce: String,
 }
 
-fn proof_message(account_id: &str, issued_at: u64, expires_at: u64, nonce: &str) -> String {
-    format!("{PROOF_DOMAIN}\n{account_id}\n{issued_at}\n{expires_at}\n{nonce}")
+fn proof_message(account_id: &str, issued_at: u64, expires_at: u64, nonce: &str, bound: Option<&str>) -> String {
+    match bound {
+        None => format!("{PROOF_DOMAIN}\n{account_id}\n{issued_at}\n{expires_at}\n{nonce}"),
+        Some(b) => format!("{PROOF_DOMAIN}\n{account_id}\n{issued_at}\n{expires_at}\n{nonce}\nbound:{b}"),
+    }
+}
+
+/// A bound value: 1-[`BOUND_MAX`] bytes of `[A-Za-z0-9_.:-]` (no newline, so it cannot forge lines).
+pub fn valid_bound(b: &str) -> bool {
+    !b.is_empty() && b.len() <= BOUND_MAX && b.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'-'))
 }
 
 fn valid_account_id(id: &str) -> bool {
@@ -95,13 +116,18 @@ fn valid_account_id(id: &str) -> bool {
 
 /// Sign a proof for `account_id`, issued `now`, expiring [`PROOF_TTL_SECS`] later.
 pub fn mint_proof(key: &SigningKey, account_id: &str, now: u64, nonce: [u8; 16]) -> (String, Claims) {
+    mint_bound_proof(key, account_id, now, nonce, None)
+}
+
+/// [`mint_proof`], bound to `bound` when given (the caller checked [`valid_bound`]).
+pub fn mint_bound_proof(key: &SigningKey, account_id: &str, now: u64, nonce: [u8; 16], bound: Option<&str>) -> (String, Claims) {
     let claims = Claims {
         account_id: account_id.to_string(),
         issued_at: now,
         expires_at: now + PROOF_TTL_SECS,
         nonce: hex(&nonce),
     };
-    let msg = proof_message(&claims.account_id, claims.issued_at, claims.expires_at, &claims.nonce);
+    let msg = proof_message(&claims.account_id, claims.issued_at, claims.expires_at, &claims.nonce, bound);
     let sig = key.sign(msg.as_bytes());
     let proof = format!(
         "{PROOF_VERSION}.{}.{}.{}.{}.{}",
@@ -117,6 +143,15 @@ pub fn mint_proof(key: &SigningKey, account_id: &str, now: u64, nonce: [u8; 16])
 /// The claims of `proof` when it is well formed, signed by `vk`, issued at or before `now`, not
 /// past its expiry and not claiming a life longer than [`PROOF_TTL_SECS`]. Anything else is `None`.
 pub fn verify_proof(vk: &VerifyingKey, proof: &str, now: u64) -> Option<Claims> {
+    verify_bound_proof(vk, proof, now, None)
+}
+
+/// [`verify_proof`] for a proof bound to `bound` (`None` = a plain proof). A bound proof never
+/// verifies as plain, nor for any other bound value, and the other way round.
+pub fn verify_bound_proof(vk: &VerifyingKey, proof: &str, now: u64, bound: Option<&str>) -> Option<Claims> {
+    if bound.is_some_and(|b| !valid_bound(b)) {
+        return None;
+    }
     let parts: Vec<&str> = proof.trim().split('.').collect();
     let [ver, account_id, issued, expires, nonce, sig] = parts.as_slice() else {
         return None;
@@ -130,7 +165,7 @@ pub fn verify_proof(vk: &VerifyingKey, proof: &str, now: u64) -> Option<Claims> 
         return None;
     }
     let sig: [u8; 64] = unhex(sig)?.try_into().ok()?;
-    let msg = proof_message(account_id, issued_at, expires_at, nonce);
+    let msg = proof_message(account_id, issued_at, expires_at, nonce, bound);
     vk.verify_strict(msg.as_bytes(), &Signature::from_bytes(&sig)).ok()?;
     Some(Claims { account_id: account_id.to_string(), issued_at, expires_at, nonce: nonce.to_string() })
 }
@@ -196,6 +231,32 @@ pub struct Accounts {
     key: SigningKey,
     accounts: Vec<Account>,
     fails: HashMap<String, Fails>,
+    /// Receipts of `admit` decisions and the used-nonce set (D10).
+    ledger: Ledger,
+}
+
+/// The system actions `admit` serves: installing onto a whole disk (`os.install:<disk>`),
+/// writing a software update into the inactive slot (`os.update:<version>`) and installing a
+/// signed model pack into the inactive model slot (`os.pack.install:<manifest sha256>`, step 154).
+pub const INSTALL_ACTION_PREFIX: &str = "os.install:";
+pub const UPDATE_ACTION_PREFIX: &str = "os.update:";
+pub const PACK_ACTION_PREFIX: &str = "os.pack.install:";
+
+/// `os.install:<disk>` with a bare kernel disk name (`nvme0n1`, never `/dev/...`) or
+/// `os.update:<version>` with the release's integer version (decimal digits, at most 18, no
+/// sign and no `v`) or `os.pack.install:<digest>` with the pack manifest's SHA-256 (64 lowercase
+/// hex): the same forms allternit-api binds and allternit-install / allternit-update /
+/// allternit-pack send.
+pub fn admissible_action(action: &str) -> bool {
+    if let Some(d) = action.strip_prefix(PACK_ACTION_PREFIX) {
+        return d.len() == 64 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    }
+    if let Some(v) = action.strip_prefix(UPDATE_ACTION_PREFIX) {
+        return !v.is_empty() && v.len() <= 18 && v.bytes().all(|b| b.is_ascii_digit());
+    }
+    action.strip_prefix(INSTALL_ACTION_PREFIX).is_some_and(|d| {
+        !d.is_empty() && d.len() <= 64 && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
 }
 
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -254,17 +315,25 @@ impl Accounts {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         let key = load_key(&dir.join(KEY_FILE))?;
         let accounts = load_accounts(&dir.join(ACCOUNTS_FILE))?;
-        Ok(Self { dir: Some(dir.to_path_buf()), params, key, accounts, fails: HashMap::new() })
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let ledger = Ledger::open(dir, now, &key.verifying_key())?;
+        Ok(Self { dir: Some(dir.to_path_buf()), params, key, accounts, fails: HashMap::new(), ledger })
     }
 
     /// A store with no files (tests).
     #[cfg(test)]
     pub fn in_memory(key: SigningKey, params: Params) -> Self {
-        Self { dir: None, params, key, accounts: Vec::new(), fails: HashMap::new() }
+        Self { dir: None, params, key, accounts: Vec::new(), fails: HashMap::new(), ledger: Ledger::memory() }
     }
 
     pub fn verifying_key(&self) -> VerifyingKey {
         self.key.verifying_key()
+    }
+
+    /// The signing key, the receipt ledger and the accounts, for the token and receipt calls
+    /// (tokens.rs). Same key, same ledger and same used-nonce set as `admit`.
+    pub(crate) fn parts(&mut self) -> (&SigningKey, &mut Ledger, &[Account]) {
+        (&self.key, &mut self.ledger, &self.accounts)
     }
 
     fn save(&self) -> Result<(), OpError> {
@@ -343,6 +412,15 @@ impl Accounts {
     /// `account.verify`: a correct passcode returns a person proof; a wrong one counts toward the
     /// account's backoff. While locked, the passcode is not even checked.
     pub fn verify(&mut self, account_id: &str, passcode: &str, now: u64) -> Result<Outcome, OpError> {
+        self.verify_for(account_id, passcode, None, now)
+    }
+
+    /// `account.verify` with an optional `bound` value: the proof is then bound to it (D10:
+    /// `os.install:<disk>`), good only for that one action.
+    pub fn verify_for(&mut self, account_id: &str, passcode: &str, bound: Option<&str>, now: u64) -> Result<Outcome, OpError> {
+        if bound.is_some_and(|b| !valid_bound(b)) {
+            return Err(OpError::BadRequest(format!("bound must be 1-{BOUND_MAX} characters of A-Z a-z 0-9 _ . : -")));
+        }
         let Some(account) = self.accounts.iter().find(|a| a.id == account_id) else {
             return Ok(Outcome::deny("unknown_account"));
         };
@@ -362,16 +440,71 @@ impl Accounts {
         }
         self.fails.remove(account_id);
         let nonce = random::<16>().map_err(|e| OpError::Storage(e.to_string()))?;
-        let (proof, claims) = mint_proof(&self.key, account_id, now, nonce);
+        let (proof, claims) = mint_bound_proof(&self.key, account_id, now, nonce, bound);
         let mut m = Map::new();
         m.insert("account_id".into(), claims.account_id.clone().into());
-        m.insert(
-            "person_proof".into(),
-            json!({"proof": proof, "account_id": claims.account_id, "issued_at": claims.issued_at,
-                   "expires_at": claims.expires_at, "nonce": claims.nonce,
-                   "key_id": key_id(&self.verifying_key())}),
-        );
+        let mut pp = json!({"proof": proof, "account_id": claims.account_id, "issued_at": claims.issued_at,
+                            "expires_at": claims.expires_at, "nonce": claims.nonce,
+                            "key_id": key_id(&self.verifying_key())});
+        if let Some(b) = bound {
+            pp["bound"] = b.into();
+        }
+        m.insert("person_proof".into(), pp);
         Ok(Outcome::Allow(m))
+    }
+
+    /// The decision on one `admit`, before any receipt: (decision, reason, verified claims).
+    fn judge_admit(&mut self, action: &str, proof: Option<&str>, peer: Option<u32>, now: u64) -> (&'static str, &'static str, Option<Claims>) {
+        if !peercred::may_admit(peer) {
+            return ("DENY", peercred::PEER_NOT_ALLOWED, None);
+        }
+        if !admissible_action(action) {
+            return ("DENY", "action_not_admissible", None);
+        }
+        let Some(proof) = proof.map(str::trim).filter(|p| !p.is_empty()) else {
+            return ("DENY", "person_proof_required", None);
+        };
+        // Fresh (at most PROOF_TTL_SECS old, not expired), signed by this authority, bound to
+        // exactly this action.
+        let Some(c) = verify_bound_proof(&self.verifying_key(), proof, now, Some(action)) else {
+            return ("DENY", "person_proof_invalid", None);
+        };
+        if !self.accounts.iter().any(|a| a.id == c.account_id) {
+            return ("DENY", "unknown_account", Some(c));
+        }
+        if self.ledger.is_used(&c.nonce, now) {
+            return ("DENY", "person_proof_used", Some(c));
+        }
+        ("ALLOW", "admitted", Some(c))
+    }
+
+    /// `admit` (D10): an irreversible system action (`os.install:<disk>`) is admitted only for a
+    /// fresh, single-use person proof bound to exactly that action, asked by root (allternit-install
+    /// run by PID 1). Every ALLOW and DENY is a signed receipt first; when the receipt cannot be
+    /// written nothing is admitted (`Storage`, kernel_unavailable).
+    pub fn admit(&mut self, action: &str, proof: Option<&str>, peer: Option<u32>, now: u64) -> Result<Map<String, Value>, OpError> {
+        let (decision, reason, claims) = self.judge_admit(action, proof, peer, now);
+        let mut rec = Map::new();
+        rec.insert("call".into(), "admit".into());
+        rec.insert("action".into(), action.chars().take(128).collect::<String>().into());
+        rec.insert("decision".into(), decision.into());
+        rec.insert("reason".into(), reason.into());
+        rec.insert("peer".into(), peer.map_or(Value::Null, Value::from));
+        if let Some(c) = &claims {
+            rec.insert("account_id".into(), c.account_id.clone().into());
+            rec.insert("nonce".into(), c.nonce.clone().into());
+            rec.insert("expires_at".into(), c.expires_at.into());
+        }
+        let receipt_id = self.ledger.append(&self.key, rec, now)?;
+        let mut m = Map::new();
+        m.insert("decision".into(), decision.into());
+        m.insert("reason".into(), reason.into());
+        m.insert("receipt_id".into(), receipt_id.into());
+        if let (true, Some(c)) = (decision == "ALLOW", &claims) {
+            self.ledger.mark_used(&c.nonce, c.expires_at);
+            m.insert("account_id".into(), c.account_id.clone().into());
+        }
+        Ok(m)
     }
 }
 
@@ -431,7 +564,7 @@ pub(crate) mod tests {
         assert!(verify_proof(&vk, &proof, NOW + 61).is_none(), "expired");
         assert!(verify_proof(&vk, &proof, NOW - 1).is_none(), "issued in the future");
         // Re-signing a longer life with the real key is still refused by the TTL check.
-        let msg = proof_message("acct_0123456789abcdef", NOW, NOW + 3600, &hex(&[1u8; 16]));
+        let msg = proof_message("acct_0123456789abcdef", NOW, NOW + 3600, &hex(&[1u8; 16]), None);
         let long = format!(
             "osp1.acct_0123456789abcdef.{NOW}.{}.{}.{}",
             NOW + 3600,
@@ -441,6 +574,93 @@ pub(crate) mod tests {
         assert!(verify_proof(&vk, &long, NOW + 10).is_none(), "longer than 60 s");
         assert!(verify_proof(&vk, "", NOW).is_none());
         assert!(verify_proof(&vk, "osp1.acct_0123456789abcdef.x.y.z.w", NOW).is_none());
+    }
+
+    #[test]
+    fn a_bound_proof_verifies_only_for_its_value() {
+        let mut s = store();
+        let id = first(&mut s);
+        let vk = s.verifying_key();
+        let bound = proof_of(s.verify_for(&id, "2468", Some("os.install:nvme0n1"), NOW).unwrap());
+        assert!(verify_bound_proof(&vk, &bound, NOW, Some("os.install:nvme0n1")).is_some());
+        assert!(verify_bound_proof(&vk, &bound, NOW, Some("os.install:sdb")).is_none(), "other disk");
+        assert!(verify_proof(&vk, &bound, NOW).is_none(), "a bound proof is not a plain proof");
+        let plain = proof_of(s.verify(&id, "2468", NOW).unwrap());
+        assert!(verify_bound_proof(&vk, &plain, NOW, Some("os.install:nvme0n1")).is_none(), "a plain proof is not bound");
+        assert!(matches!(s.verify_for(&id, "2468", Some("os.install:a\nb"), NOW), Err(OpError::BadRequest(_))));
+    }
+
+    #[test]
+    fn admit_needs_root_a_fresh_bound_proof_and_uses_it_once() {
+        let mut s = store();
+        let id = first(&mut s);
+        let act = "os.install:nvme0n1";
+        let p = proof_of(s.verify_for(&id, "2468", Some(act), NOW).unwrap());
+        let d = |m: Map<String, Value>| (m["decision"].as_str().unwrap().to_string(), m["reason"].as_str().unwrap().to_string());
+        assert_eq!(d(s.admit(act, Some(&p), Some(903), NOW + 1).unwrap()), ("DENY".into(), "peer_not_allowed".into()));
+        assert_eq!(d(s.admit(act, None, Some(0), NOW + 1).unwrap()), ("DENY".into(), "person_proof_required".into()));
+        assert_eq!(d(s.admit("os.install:/dev/nvme0n1", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
+        assert_eq!(d(s.admit("os.update:a", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
+        assert_eq!(d(s.admit("os.update:v7", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
+        assert_eq!(d(s.admit("os.update:", Some(&p), Some(0), NOW + 1).unwrap()).1, "action_not_admissible");
+        assert_eq!(d(s.admit("os.install:sdb", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "other disk");
+        assert_eq!(d(s.admit(act, Some(&p), Some(0), NOW + 61).unwrap()).1, "person_proof_invalid", "older than 60 s");
+        let plain = proof_of(s.verify(&id, "2468", NOW).unwrap());
+        assert_eq!(d(s.admit(act, Some(&plain), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "unbound proof");
+        let ok = s.admit(act, Some(&p), Some(0), NOW + 2).unwrap();
+        assert_eq!(d(ok.clone()), ("ALLOW".into(), "admitted".into()));
+        assert_eq!(ok["account_id"], id.as_str());
+        assert_eq!(d(s.admit(act, Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used", "single use");
+        // Every decision above left a receipt, refusals included.
+        assert_eq!(s.ledger.lines.len(), 11);
+        assert!(s.ledger.lines.iter().all(|l| l["receipt_id"].as_str().is_some_and(|r| r.starts_with("osr_"))));
+        assert_eq!(s.ledger.lines.iter().filter(|l| l["decision"] == "ALLOW").count(), 1);
+    }
+
+    #[test]
+    fn admit_serves_os_update_for_its_version_only() {
+        assert!(admissible_action("os.update:7"));
+        assert!(admissible_action("os.update:1800000000"));
+        for bad in ["os.update:", "os.update:v7", "os.update:7.1", "os.update:-1", "os.update:1234567890123456789", "os.update:7\n"] {
+            assert!(!admissible_action(bad), "{bad:?}");
+        }
+        let mut s = store();
+        let id = first(&mut s);
+        let p = proof_of(s.verify_for(&id, "2468", Some("os.update:7"), NOW).unwrap());
+        let d = |m: Map<String, Value>| (m["decision"].as_str().unwrap().to_string(), m["reason"].as_str().unwrap().to_string());
+        assert_eq!(d(s.admit("os.update:8", Some(&p), Some(903), NOW + 1).unwrap()).1, "peer_not_allowed");
+        assert_eq!(d(s.admit("os.update:8", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "another version");
+        assert_eq!(d(s.admit("os.install:nvme0n1", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "an update proof never installs");
+        assert_eq!(d(s.admit("os.update:7", Some(&p), Some(0), NOW + 2).unwrap()), ("ALLOW".into(), "admitted".into()));
+        assert_eq!(d(s.admit("os.update:7", Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used");
+    }
+
+    #[test]
+    fn admit_serves_os_pack_install_for_its_manifest_only() {
+        let d = "ab".repeat(32);
+        let act = format!("os.pack.install:{d}");
+        assert!(act.len() <= BOUND_MAX && valid_bound(&act));
+        assert!(admissible_action(&act));
+        for bad in [
+            "os.pack.install:".to_string(),
+            format!("os.pack.install:{}", "AB".repeat(32)),
+            format!("os.pack.install:{}", "ab".repeat(31)),
+            format!("os.pack.install:{d}0"),
+            format!("os.pack.install:{d}\n"),
+            format!("os.pack.install:{}", "zz".repeat(32)),
+        ] {
+            assert!(!admissible_action(&bad), "{bad:?}");
+        }
+        let mut s = store();
+        let id = first(&mut s);
+        let p = proof_of(s.verify_for(&id, "2468", Some(act.as_str()), NOW).unwrap());
+        let d2 = |m: Map<String, Value>| (m["decision"].as_str().unwrap().to_string(), m["reason"].as_str().unwrap().to_string());
+        let other = format!("os.pack.install:{}", "cd".repeat(32));
+        assert_eq!(d2(s.admit(&act, Some(&p), Some(903), NOW + 1).unwrap()).1, "peer_not_allowed");
+        assert_eq!(d2(s.admit(&other, Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "another manifest");
+        assert_eq!(d2(s.admit("os.update:7", Some(&p), Some(0), NOW + 1).unwrap()).1, "person_proof_invalid", "a pack proof never updates");
+        assert_eq!(d2(s.admit(&act, Some(&p), Some(0), NOW + 2).unwrap()), ("ALLOW".into(), "admitted".into()));
+        assert_eq!(d2(s.admit(&act, Some(&p), Some(0), NOW + 3).unwrap()).1, "person_proof_used");
     }
 
     #[test]

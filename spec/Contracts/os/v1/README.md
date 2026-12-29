@@ -134,3 +134,13 @@ it with cargo-typify output, commits `generated/rust/Cargo.lock`, and re-hashes 
 The codegen bundle (`scripts/bundle_for_codegen.py`) adds the ABI defs the os schemas
 reach, inlines deep pointers such as `LeaseV1/properties/reclaim_policy`, and strips
 conditional keywords, the same way as the ABI bundler.
+
+## Change log: `bound` (step 151a)
+
+`account.verify` takes an optional `body.bound` and `PersonProof` carries it back: the one system
+action a proof is good for (`os.install:<disk>` or `os.update:<version>`, `[A-Za-z0-9_.:-]{1,96}`).
+The schema, `generated/ts/os-contracts.d.ts` and the conformance examples
+(`DeviceAccountRequestV1.verify_bound.json`, invalid `...verify_bound_newline.json`) were edited by
+hand and `MANIFEST.json` rehashed with `scripts/hash_manifest.py`, because `cargo-typify` and the
+`npx` generator were not run in the coding session. The generated Rust has no struct for these two
+types, so it is unchanged. `scripts/regenerate.sh` on the train will confirm the TS.

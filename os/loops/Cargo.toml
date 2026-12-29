@@ -1,0 +1,21 @@
+[package]
+name = "allternit-loops"
+description = "AllternitOS self-maintenance loops (step 158: heal). Reads PID 1's event socket and asks PID 1 to act through init.sock; never acts as root itself."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "allternit-loops"
+path = "src/main.rs"
+
+[dependencies]
+# Event envelope parser (events.rs) and the init.sock verb names/uids (control.rs).
+allternit-init = { path = "../init" }
+# registry.json, receipts and inbox items (already in the lock).
+serde_json = "1"
+# Hash chain of the heal receipts (already in the lock through init).
+sha2 = "0.10"
+# getuid/setuid for the clear-cache privilege drop (already in the lock).
+libc = "0.2"

@@ -13,6 +13,13 @@
  * A Keychain that is still unlocking, denied or failing is never mistaken for
  * a missing or damaged secret: KeychainUnavailableError propagates, and a
  * Keychain-sealed file is never overwritten with a local envelope.
+ *
+ * AllternitOS host (ALLTERNIT_OS_HOST=1, PLAN-2026-12-19 D8): there is no
+ * Keychain, Secret Service or gnome-keyring in the image, and Electron's
+ * Linux safeStorage would fall back to a hardcoded key. Secrets are plain
+ * 0600 files under /state/desktop/secure (0700), which lives on the LUKS
+ * state partition (TPM-sealed after step 146); that partition is the
+ * protection. Nothing in OS host ever waits on a Keychain.
  */
 
 import { app } from 'electron';
@@ -27,9 +34,13 @@ import {
   osCryptReady,
   osCryptState,
 } from './os-crypt.js';
+import { isOsHost, OS_STATE_DESKTOP_DIR } from './os-host.js';
 
 export const SAFE_STORAGE_HEADER = 'allternit-safe-storage-v1\n';
 const LOCAL_STORAGE_HEADER = 'allternit-local-secret-v1\n';
+/** OS host file store: the value follows the header as is (LUKS protects the partition). */
+export const OS_FILE_HEADER = 'allternit-os-file-v1\n';
+export const OS_SECURE_DIR = path.join(OS_STATE_DESKTOP_DIR, 'secure');
 
 /**
  * Why OS encryption can't be used right now because of the macOS Keychain, or
@@ -55,6 +66,7 @@ function raise(error: KeychainUnavailableError): never {
  * startup dialog's "Try again" is the retry.
  */
 export async function keychainSettled(): Promise<void> {
+  if (isOsHost()) return;
   const state = osCryptState();
   if (state === 'denied' || state === 'error') return;
   await osCryptReady();
@@ -66,6 +78,7 @@ export async function keychainSettled(): Promise<void> {
  * when one of `files` is Keychain-sealed (lazy unlock, no new dev prompts).
  */
 export async function secretsReady(...files: string[]): Promise<void> {
+  if (isOsHost()) return;
   if (app.isPackaged || files.some(isSafeStorageFile)) await keychainSettled();
 }
 
@@ -146,9 +159,40 @@ export function hasKeychainSealedSecrets(userData = app.getPath('userData')): bo
   );
 }
 
+function safeKey(key: string): string {
+  return key.replace(/[^a-z0-9_-]/gi, '_');
+}
+
 function storePath(key: string): string {
-  const safe = key.replace(/[^a-z0-9_-]/gi, '_');
-  return path.join(app.getPath('userData'), 'secrets', `${safe}.bin`);
+  return path.join(app.getPath('userData'), 'secrets', `${safeKey(key)}.bin`);
+}
+
+// ─── OS host file store (plan D8) ────────────────────────────────────────────
+
+/** Read an OS host secret from `dir`; null when missing or not an OS file entry. */
+export function readOsSecret(key: string, dir: string = OS_SECURE_DIR): string | null {
+  try {
+    const value = fs.readFileSync(path.join(dir, `${safeKey(key)}.bin`), 'utf8');
+    return value.startsWith(OS_FILE_HEADER) ? value.slice(OS_FILE_HEADER.length) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Write an OS host secret into `dir` (0700) as a 0600 file, atomically. */
+export function writeOsSecret(key: string, value: string, dir: string = OS_SECURE_DIR): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  const file = path.join(dir, `${safeKey(key)}.bin`);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${OS_FILE_HEADER}${value}`, { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, file);
+}
+
+/** Delete an OS host secret from `dir` if present. */
+export function deleteOsSecret(key: string, dir: string = OS_SECURE_DIR): void {
+  fs.rmSync(path.join(dir, `${safeKey(key)}.bin`), { force: true });
 }
 
 function localHardwareKey(): Buffer {
@@ -194,6 +238,7 @@ function decodeSecret(raw: Buffer): string {
  * must not read that as "no secret" (and re-provision or re-pair).
  */
 export function readSecret(key: string): string | null {
+  if (isOsHost()) return readOsSecret(key);
   const file = storePath(key);
   if (!fs.existsSync(file)) return null;
   try {
@@ -206,6 +251,7 @@ export function readSecret(key: string): string | null {
 
 /** Write (or overwrite) a secret, encrypted at rest. */
 export function writeSecret(key: string, value: string): void {
+  if (isOsHost()) return writeOsSecret(key, value);
   const file = storePath(key);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, encodeSecret(value, file), { mode: 0o600 });
@@ -213,6 +259,7 @@ export function writeSecret(key: string, value: string): void {
 
 /** Delete a secret if present. */
 export function deleteSecret(key: string): void {
+  if (isOsHost()) return deleteOsSecret(key);
   const file = storePath(key);
   if (fs.existsSync(file)) fs.rmSync(file);
 }

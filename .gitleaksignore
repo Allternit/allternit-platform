@@ -23,3 +23,6 @@ acfbb0728dc25fdfa933440e59c206c377fe6158:cmd/allternit-cloud-api/src/routes/comp
 
 # 2026-12-08: unusable PEM-shaped stub in ssh_secret_seal_round_trips_and_never_stores_plaintext (cfg(test)); ssh-keygen rejects it.
 1d321664482f481d7f32380c8b3e4cd77eee1876:cmd/allternit-api/src/ssh_key_routes.rs:private-key:668
+
+# 2026-12-26: 0123456789abcdef repeated, the fixed fake HMAC secret in the OS host presence test (PR 4070)
+6f30aec88ea2183002ad5645710dbba59474ac9c:surfaces/allternit-desktop/src/main/os-host-presence.test.ts:generic-api-key:22

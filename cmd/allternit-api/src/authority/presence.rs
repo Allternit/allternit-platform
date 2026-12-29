@@ -28,7 +28,16 @@
 //! The proof is bound to the method, the route path and the level asked for, so a proof for
 //! `ask_risky` cannot set `full`. See [`verify_autonomy`] and `autonomy.rs` (verified / absent /
 //! refused).
+//!
+//! **AllternitOS host (PLAN-2026-12-19 D8, step 126).** With `ALLTERNIT_OS_HOST=1` there is no
+//! Touch ID / Hello: Electron main asks for the device passcode instead and appends the in-image
+//! authority's Ed25519 person proof, `<v1 proof>~<osp1 proof>` (see [`super::os_person`]). In OS
+//! host both halves must verify (the osp1 half against `/run/allternit/authority.pub`; a missing
+//! or malformed key file fails closed), so a proof without the passcode half is refused. Off OS
+//! host a proof carrying an osp1 half is refused.
 
+use super::os_person::{self, SEPARATOR};
+use ed25519_dalek::VerifyingKey;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
@@ -67,13 +76,54 @@ fn live_parts(proof: &str, now: i64) -> Option<(i64, &str)> {
     Some((expires, mac))
 }
 
+/// Whether the osp1 half of a presence proof is required, and the key that checks it.
+pub enum OsMode {
+    /// Not the AllternitOS image: a plain `v1.<expires>.<mac>` proof only.
+    Off,
+    /// AllternitOS image: `<v1 proof>~<osp1 proof>` with both halves valid. `None` = the
+    /// authority's public key could not be read (every proof is refused).
+    On(Option<VerifyingKey>),
+}
+
+/// The mode of this process: [`os_person::os_host`] decides, the key is read per check.
+pub fn os_mode() -> OsMode {
+    if os_person::os_host() {
+        OsMode::On(os_person::read_public_key(os_person::AUTHORITY_PUB_PATH))
+    } else {
+        OsMode::Off
+    }
+}
+
+/// The HMAC half of `proof` when the OS host rules allow checking it, else `None`.
+fn os_gate<'a>(mode: &OsMode, proof: &'a str, now: i64) -> Option<&'a str> {
+    let proof = proof.trim();
+    let (hmac, person) = match proof.split_once(SEPARATOR) {
+        Some((h, p)) => (h, Some(p)),
+        None => (proof, None),
+    };
+    match (mode, person) {
+        (OsMode::Off, None) => Some(hmac),
+        (OsMode::On(Some(key)), Some(p)) => os_person::verify(p, key, now).map(|_| hmac),
+        _ => None,
+    }
+}
+
 /// The header value for `request_id` (Electron main computes the same thing; used by tests).
 pub fn mint(secret: &str, request_id: &str, expires: i64) -> String {
     format!("v1.{expires}.{}", mac_hex(secret, request_id, expires))
 }
 
-/// True when `proof` is a live presence proof for approving `request_id` under `secret`.
+/// True when `proof` is a live presence proof for approving `request_id` under `secret` (and, in
+/// the AllternitOS image, carries a valid osp1 person proof).
 pub fn verify(secret: &str, proof: &str, request_id: &str, now: i64) -> bool {
+    verify_in(&os_mode(), secret, proof, request_id, now)
+}
+
+/// [`verify`] under an explicit [`OsMode`].
+pub fn verify_in(mode: &OsMode, secret: &str, proof: &str, request_id: &str, now: i64) -> bool {
+    let Some(proof) = os_gate(mode, proof, now) else {
+        return false;
+    };
     let Some((expires, mac)) = live_parts(proof, now) else {
         return false;
     };
@@ -86,12 +136,35 @@ pub fn mint_autonomy(secret: &str, method: &str, path: &str, level: &str, expire
 }
 
 /// True when `proof` is a live presence proof for `method` on `path` setting `level` under
-/// `secret`. An approval proof (other domain) never passes.
+/// `secret`. An approval proof (other domain) never passes. In the AllternitOS image the proof
+/// must also carry a valid osp1 person proof.
 pub fn verify_autonomy(secret: &str, proof: &str, method: &str, path: &str, level: &str, now: i64) -> bool {
+    verify_autonomy_in(&os_mode(), secret, proof, method, path, level, now)
+}
+
+/// [`verify_autonomy`] under an explicit [`OsMode`].
+pub fn verify_autonomy_in(mode: &OsMode, secret: &str, proof: &str, method: &str, path: &str, level: &str, now: i64) -> bool {
+    let Some(proof) = os_gate(mode, proof, now) else {
+        return false;
+    };
     let Some((expires, mac)) = live_parts(proof, now) else {
         return false;
     };
     crate::auth::constant_time_eq(mac, &autonomy_mac_hex(secret, method, path, level, expires))
+}
+
+/// D10 install gate: in the AllternitOS image only, `<v1 HMAC>~<osp1>` where the HMAC half is
+/// bound to `method` + `path` + `bound` (same MAC as [`verify_autonomy_in`]) and the osp1 half is
+/// a person proof bound to the same `bound` value ([`os_person::verify_bound`]). Returns the osp1
+/// half, which the caller hands on to os/authority (through PID 1) to be redeemed once.
+pub fn verify_bound_person_in(mode: &OsMode, secret: &str, proof: &str, method: &str, path: &str, bound: &str, now: i64) -> Option<String> {
+    let OsMode::On(Some(key)) = mode else {
+        return None;
+    };
+    let (hmac, person) = proof.trim().split_once(SEPARATOR)?;
+    os_person::verify_bound(person, key, now, bound)?;
+    let (expires, mac) = live_parts(hmac, now)?;
+    crate::auth::constant_time_eq(mac, &autonomy_mac_hex(secret, method, path, bound, expires)).then(|| person.to_string())
 }
 
 #[cfg(test)]
@@ -160,5 +233,39 @@ mod tests {
         let autonomy = mint_autonomy(SECRET, "PUT", AUTONOMY_PATH, "full", now + 60);
         assert!(!verify(SECRET, &autonomy, "full", now));
         assert!(!verify(SECRET, &autonomy, "apr_1", now));
+    }
+
+    // ---- step 126: osp1 person proof in the AllternitOS host ----
+
+    use crate::authority::os_person::tests::{key, mint as mint_osp1, NOW};
+
+    #[test]
+    fn os_host_needs_both_halves_and_off_host_refuses_an_osp1_half() {
+        let sk = key(9);
+        let on = OsMode::On(Some(sk.verifying_key()));
+        let hmac = mint(SECRET, "apr_1", NOW + 60);
+        let osp1 = mint_osp1(&sk, NOW, NOW + 60);
+        let both = format!("{hmac}~{osp1}");
+        assert!(verify_in(&on, SECRET, &both, "apr_1", NOW + 1), "good proof");
+        assert!(!verify_in(&on, SECRET, &both, "apr_2", NOW + 1), "HMAC half still bound to the request");
+        assert!(!verify_in(&on, SECRET, &hmac, "apr_1", NOW + 1), "no passcode half in OS host");
+        assert!(!verify_in(&on, SECRET, &format!("{hmac}~{}", mint_osp1(&sk, NOW - 100, NOW - 40)), "apr_1", NOW), "expired osp1");
+        assert!(!verify_in(&OsMode::On(Some(key(10).verifying_key())), SECRET, &both, "apr_1", NOW + 1), "wrong key");
+        assert!(!verify_in(&OsMode::On(None), SECRET, &both, "apr_1", NOW + 1), "no authority.pub");
+        assert!(!verify_in(&on, SECRET, &format!("{hmac}~osp1.garbage"), "apr_1", NOW + 1), "malformed");
+        assert!(!verify_in(&OsMode::Off, SECRET, &both, "apr_1", NOW + 1), "osp1 half off OS host");
+        assert!(verify_in(&OsMode::Off, SECRET, &hmac, "apr_1", NOW + 1), "today's Desktop proof");
+    }
+
+    #[test]
+    fn os_host_machine_consent_proof_binds_the_value() {
+        let sk = key(9);
+        let on = OsMode::On(Some(sk.verifying_key()));
+        let bound = "machine_control:consent:mach_1";
+        let hmac = mint_autonomy(SECRET, "PUT", AUTONOMY_PATH, bound, NOW + 60);
+        let both = format!("{hmac}~{}", mint_osp1(&sk, NOW, NOW + 60));
+        assert!(verify_autonomy_in(&on, SECRET, &both, "PUT", AUTONOMY_PATH, bound, NOW));
+        assert!(!verify_autonomy_in(&on, SECRET, &both, "PUT", AUTONOMY_PATH, "machine_control:revoke:mach_1", NOW));
+        assert!(!verify_autonomy_in(&on, SECRET, &hmac, "PUT", AUTONOMY_PATH, bound, NOW));
     }
 }
