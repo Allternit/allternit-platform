@@ -36,6 +36,19 @@ enum CompanyPage: Hashable {
     #endif
 }
 
+/// `-office-open-sheet <confirm, edit, make, job>`: that sheet is open with its page (screenshots). `-office-open-bot <id>`: that bot in the editor, and `-office-open-picture YES` its pictures.
+enum CompanyDebug {
+    static func opens(_ sheet: String) -> Bool { value("office-open-sheet") == sheet }
+    static var bot: String? { value("office-open-bot") }
+    static func value(_ key: String) -> String? {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: key)
+        #else
+        return nil
+        #endif
+    }
+}
+
 /// Office: the company home, or a way to sign in.
 struct CompanyOfficeView: View {
     @ObservedObject private var auth = AuthManager.shared
@@ -242,12 +255,23 @@ struct CompanyFace: View {
     let holder: CompanySeat.Holder?
     var size: CGFloat = 32
     @ObservedObject private var bots = BotModeStore.shared
+    @ObservedObject private var store = CompanyStore.shared
+
+    /// Its own id says which bot it is. A name only does for a seat from before seats kept that, or for a bot that is still to be made.
+    private var bot: AgentRecord? {
+        guard let holder, holder.isBot else { return nil }
+        return holder.botId.map(bots.bot) ?? store.bot(named: holder)
+    }
+    private var art: String? {
+        guard let holder, holder.isBot else { return nil }
+        return store.own.lazy.flatMap(\.bots).first { CompanyWords.same($0.name, holder.name) }?.art ?? holder.art
+    }
 
     var body: some View {
         Group {
-            if let holder, holder.isBot, let bot = bots.bots.first(where: { $0.botDisplayName == holder.name }) {
+            if let bot {
                 BotAvatarView(bot: bot, size: size)
-            } else if let art = holder?.art, holder?.isBot == true {
+            } else if let art {
                 CompanyArt(art: art, size: size)
             } else {
                 Circle()
@@ -353,7 +377,10 @@ struct CompanyAddLine: View {
     }
 }
 
-func companyLeads(_ name: String, _ bots: Int) -> String { bots == 0 ? "\(name) leads it" : "\(name) leads \(companyCount(bots, "bot"))" }
+/// `bots`: the ones besides the lead. Without a lead (an empty name) it says how many there are.
+func companyLeads(_ name: String, _ bots: Int) -> String {
+    name.isEmpty ? companyCount(bots, "bot") : bots == 0 ? "\(name) leads it" : "\(name) leads \(companyCount(bots, "bot"))"
+}
 func companyCount(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
 
 // MARK: - Home
@@ -600,14 +627,15 @@ struct CompanyTodayView: View {
     @State private var skipped: Set<String> = []
     @State private var isInboxPresented = false
 
-    private var waiting: [(bot: AgentRecord, need: OfficeNeed)] {
-        bots.bots.flatMap { bot in OfficeNeeds.all(for: bot.id, skipping: skipped).map { (bot, $0) } }
-    }
-
     var body: some View {
-        let waiting = waiting
+        let all = bots.bots.flatMap { bot in OfficeNeeds.all(for: bot.id).map { (bot: bot, need: $0) } }
+        let waiting = all.filter { !skipped.contains($0.need.id) }
+        // One question is shown once: what a bot asks is above, so the inbox has the rest.
+        let threads = Set(all.compactMap { item -> String? in if case .waiting(let thread) = item.need { return thread.id } else { return nil } })
+        let mail = OfficeNeeds.rest(of: inbox.items, after: Set(all.map(\.need.id)))
+            .filter { item in CompanyFeedMaker.isMail(item) || !(item.threadId.map(threads.contains) ?? false) }
         List {
-            if waiting.isEmpty, inbox.items.isEmpty {
+            if waiting.isEmpty, mail.isEmpty {
                 CompanyEmpty(art: .bell, title: "Nothing needs you right now", message: "When a bot has a question, it shows here.")
             }
             ForEach(waiting, id: \.need.id) { item in
@@ -626,9 +654,9 @@ struct CompanyTodayView: View {
                     .textCase(nil)
                 }
             }
-            if !inbox.items.isEmpty {
+            if !mail.isEmpty {
                 Section("Inbox") {
-                    ForEach(inbox.items) { item in
+                    ForEach(mail) { item in
                         Button {
                             inbox.focusedId = item.id
                             isInboxPresented = true

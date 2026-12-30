@@ -67,8 +67,9 @@ enum CompanyFeed {
     static func make(_ src: CompanyFeedSource, scrub: CompanyScrubber) -> CompanyJSON {
         let c = src.company
         // Without a company there are no floors; the bots still go, for the lobby.
-        let joined = src.status == .ready ? Set(c["joined"]?.texts ?? []) : []
-        let known = src.catalog.teams.filter { joined.contains($0.id) }
+        let mine = CompanyOwnTeam.read(c["own"]), all = src.catalog.teams(with: mine)
+        let joined = src.status == .ready ? Set(CompanyCatalog.joined(c, own: mine)) : []
+        let known = all.filter { joined.contains($0.id) }
         func crew(_ team: String) -> [String: String] {
             Dictionary((c["crew"]?[team]?.fields.pairs ?? []).compactMap { pair in pair.value.text.map { (pair.key, $0) } }, uniquingKeysWith: { a, _ in a })
         }
@@ -80,17 +81,19 @@ enum CompanyFeed {
         let loose = src.bots.filter { teamOf[$0.id] == others }
 
         var teams: [CompanyJSON] = known.map { t in
-            let lead = crew(t.id)["lead"].flatMap { byId[$0] }
-            let own = c["rules"]?[t.id]?.texts, rules = own ?? t.rules
+            let lead = t.leadKey.flatMap { crew(t.id)[$0] }.flatMap { byId[$0] }
+            let own = c["rules"]?[t.id]?.texts, rules = own ?? t.rules, isOwn = t.own != nil
+            // Every word of a team of your own is yours, so all of it is checked. The catalog's words are its own.
             var out: [(String, CompanyJSON)] = [
-                ("id", .string(t.id)), ("name", .string(scrub(nameOf("team:\(t.id)", t.name), 40, or: t.name))),
-                ("line", .string(t.line)), ("goal", .string(t.goal)),
-                ("lead", .string(scrub(lead?.name ?? nameOf("bot:\(t.ln)", t.ln), 40, or: t.ln))),
+                ("id", .string(t.id)), ("name", .string(scrub(t.name(nameOf), 40, or: isOwn ? "A team of yours" : t.name))),
+                ("line", .string(isOwn ? scrub(t.line, 90) : t.line)), ("goal", .string(isOwn ? scrub(t.goal, 90) : t.goal)),
+                ("lead", .string(t.leadKey == nil ? "" : scrub(lead?.name ?? t.leadName(nameOf), 40, or: isOwn ? "The lead" : t.ln))),
                 ("cols", .strings(cols)), ("rules", .strings(rules.prefix(8).map { scrub($0, 90) })),
             ]
             if let lead { out.append(("leadId", .string(lead.id))) }
-            out.append(("leadArt", .string(lead?.art ?? t.art)))
-            out.append(("jobs", .strings(t.jobs.prefix(12).map { String($0.name.prefix(60)) })))
+            if t.leadKey != nil { out.append(("leadArt", .string(lead?.art ?? t.art))) }
+            // The first jobs of a team of your own stay in the app.
+            out.append(("jobs", .strings(isOwn ? [] : t.jobs.prefix(12).map { String($0.name.prefix(60)) })))
             // The one the person added last. The rules a team starts with were not learned.
             if let learned = own?.last(where: { !t.rules.contains($0) }) { out.append(("newRule", .string(scrub.strictly(learned, 90)))) }
             return .make(out)
@@ -128,8 +131,10 @@ enum CompanyFeed {
         var carried = Set<String>()
         var cards: [CompanyJSON] = src.cards.compactMap { card in
             guard let team = teamOf[card.bot], floors.contains(team) else { return nil }
+            // Work that waits for an answer is under Needs you, as on the team page.
+            let isAsked = card.need.map(asked.contains) == true
             var out: [(String, CompanyJSON)] = [
-                ("id", .string(card.id)), ("team", .string(team)), ("col", .int(card.col)), ("title", .string(scrub(card.title, 80, or: "A job"))),
+                ("id", .string(card.id)), ("team", .string(team)), ("col", .int(isAsked ? 2 : card.col)), ("title", .string(scrub(card.title, 80, or: "A job"))),
                 ("bot", .string(card.bot)), ("note", .string(scrub(card.status, 80))), ("p", .int(min(100, max(0, card.percent)))),
             ]
             if let need = card.need, asked.contains(need) {
@@ -167,7 +172,7 @@ enum CompanyFeed {
         }
         let seats: [CompanyJSON] = floors.isEmpty ? [] : teams.compactMap { $0["id"]?.text }.map { id in
             let here = src.bots.filter { teamOf[$0.id] == id }.count
-            return .make([("team", .string(id)), ("count", .int(max(src.catalog.team(id).map { $0.bots.count + 1 } ?? 0, here)))])
+            return .make([("team", .string(id)), ("count", .int(max(all.first { $0.id == id }.map { $0.bots.count + ($0.leadKey == nil ? 0 : 1) } ?? 0, here)))])
         }
 
         var out: [(String, CompanyJSON)] = [
@@ -311,9 +316,9 @@ enum CompanyFeed {
                 ("business", .array(d.businesses.map { .make([("id", .string($0.id)), ("name", .string($0.n))]) })),
                 ("types", .array(types.map { .make([("id", .string($0.id)), ("name", .string(scrub.strictly($0.kind.name, 40, or: "A type of yours")))]) })),
                 ("read", options(CompanyDraft.depths)),
-                ("teams", .array(d.teams.map { team in
-                    .make([("id", .string(team.id)), ("name", .string(scrub.strictly(nameOf("team:\(team.id)", team.name), 40, or: team.name))),
-                           ("note", .string(team.goal)), ("art", .string(team.art))])
+                ("teams", .array(d.teams.map(\.team).map { team in
+                    .make([("id", .string(team.id)), ("name", .string(scrub.strictly(team.name(nameOf), 40, or: team.own == nil ? team.name : "A team of yours"))),
+                           ("note", .string(team.own == nil ? team.goal : scrub(team.goal, 90))), ("art", .string(team.art))])
                 })),
                 ("size", options(CompanyDraft.sizes)),
                 // A server is set up on a computer, so it is there only when it was chosen there.

@@ -26,7 +26,7 @@ final class CompanyStore: ObservableObject {
             case .signIn: return "Sign in again to open your company."
             case .account(.offline): return "You’re offline. Your changes are kept on this phone and save when you’re back."
             case .account(.signin): return "Sign in again to save your company to your account. Your changes are kept on this phone."
-            case .account(.big): return "Your company has more text than your account can keep. Remove a document you don’t need."
+            case .account(.big): return "Your company has more text than your account can keep. Remove a document you don’t need, or make a team’s text shorter."
             case .account(.changed): return "Your company changed on another device, so the newest version was opened."
             case .account(.failed): return "Your changes did not save to your account. They are kept on this phone."
             }
@@ -75,7 +75,10 @@ final class CompanyStore: ObservableObject {
     private var capEdits: [String: (edits: CompanyCap.Edits, seat: String?)] = [:]
     private var capTasks: [String: Task<Void, Never>] = [:]
     private let jobs = CompanyJobs()
-    private let crewMaker = CompanyCrewMaker()
+    private let crewMaker: CompanyCrewMaker
+    /// The teams and bots as the person confirmed them, so a second try makes the same ones.
+    private var buildPlan: [CompanyPlan] = []
+    private var ownRead: (raw: CompanyJSON?, own: [CompanyOwnTeam], teams: [CompanyCatalog.Team])?
     private var scope: CompanyScope?
     private var you = "You"
     private var timer: Task<Void, Never>?
@@ -87,12 +90,17 @@ final class CompanyStore: ObservableObject {
     private var opened = false
 
     init(account: CompanyAccount = CompanyAccount(), cache: CompanyCache = CompanyCache(), model: CompanyModel = CompanyModel(),
-         capsAPI: CompanyCapsAPI = CompanyCapsAPI()) {
+         capsAPI: CompanyCapsAPI = CompanyCapsAPI(), crewMaker: CompanyCrewMaker = CompanyCrewMaker()) {
         self.account = account
         self.cache = cache
         self.model = model
         self.capsAPI = capsAPI
+        self.crewMaker = crewMaker
+        // The pages show names, faces and jobs from the account's bots, so they redraw when a bot does.
+        botsWatch = AgentHubStore.shared.$agents.dropFirst().removeDuplicates().sink { [weak self] _ in self?.objectWillChange.send() }
     }
+
+    private var botsWatch: AnyCancellable?
 
     // MARK: Open
 
@@ -187,7 +195,7 @@ final class CompanyStore: ObservableObject {
         pushing?.cancel()
         (timer, pushing, again) = (nil, nil, false)
         (scope, kept, trouble, problem) = (nil, nil, nil, nil)
-        (building, making, reading, isWorking) = ([], [], false, false)
+        (building, buildPlan, making, reading, isWorking) = ([], [], [], false, false)
         jobs.stopWatching()
         for task in capTasks.values { task.cancel() }
         (caps, capsTrouble, capsPlace) = (nil, nil, nil)
@@ -301,7 +309,23 @@ final class CompanyStore: ObservableObject {
         return name.isEmpty ? "Your company" : name
     }
     var seats: [CompanySeat] { (company["seats"]?.items ?? []).compactMap(CompanySeat.init) }
-    var joined: [String] { company["joined"]?.texts ?? [] }
+    private func readOwn() -> (own: [CompanyOwnTeam], teams: [CompanyCatalog.Team]) {
+        let raw = company["own"]
+        if let ownRead, ownRead.raw == raw { return (ownRead.own, ownRead.teams) }
+        let own = CompanyOwnTeam.read(raw), teams = catalog.teams(with: own)
+        ownRead = (raw, own, teams)
+        return (own, teams)
+    }
+    /// The teams the owner made.
+    var own: [CompanyOwnTeam] { readOwn().own }
+    /// Every team there is: the owner's own first, then the built-in ones.
+    var teams: [CompanyCatalog.Team] { readOwn().teams }
+    func team(_ id: String) -> CompanyCatalog.Team? { teams.first { $0.id == id } }
+    /// The teams in the company, the owner's own first.
+    var joined: [String] { CompanyCatalog.joined(company, own: own) }
+    /// Whether there is a company to show: it was made, a built-in team was turned on, or a team has its bots.
+    /// Own teams that are only planned don't make one.
+    var hasCompany: Bool { isMade || joined.contains { !$0.hasPrefix("own-") } || !(company["crew"]?.fields.pairs ?? []).isEmpty }
     var renewals: [CompanyRenewal] { (company["renewals"]?.items ?? []).compactMap(CompanyRenewal.init) }
     var docs: [CompanyDoc] { (company["docs"]?.items ?? []).compactMap(CompanyDoc.init) }
     /// The first one is the company's own.
@@ -321,19 +345,23 @@ final class CompanyStore: ObservableObject {
     var leaveOut: Set<String> { Set((company["leaveOut"]?.fields.pairs ?? []).filter { $0.value.flag == true }.map(\.key)) }
 
     func nameOf(_ key: String, _ was: String) -> String { company["names"]?[key]?.text ?? was }
-    func teamName(_ team: CompanyCatalog.Team) -> String { nameOf("team:\(team.id)", team.name) }
+    func teamName(_ team: CompanyCatalog.Team) -> String { team.name(nameOf) }
+    /// Empty when nobody leads the team.
     func leadName(_ team: CompanyCatalog.Team) -> String {
-        if let bot = crew(team.id)["lead"].flatMap(BotModeStore.shared.bot) { return bot.botDisplayName }
-        return nameOf("bot:\(team.ln)", team.ln)
+        if let bot = lead(team) { return bot.botDisplayName }
+        return team.leadName(nameOf)
     }
-    /// The bots made for a team: the catalog's name for each (the lead is `lead`), then the real bot.
+    /// The team's lead, once it is in the account.
+    func lead(_ team: CompanyCatalog.Team) -> AgentRecord? { team.leadKey.flatMap { crew(team.id)[$0] }.flatMap(BotModeStore.shared.bot) }
+    /// The bots of a team by place (`CompanyPlace.key`), then the real bot.
     func crew(_ team: String) -> [String: String] {
         Dictionary((company["crew"]?[team]?.fields.pairs ?? []).compactMap { pair in pair.value.text.map { (pair.key, $0) } }, uniquingKeysWith: { a, _ in a })
     }
     /// The team's bots that are in the account now, its lead first.
     func bots(of team: String) -> [AgentRecord] {
-        let crew = crew(team), ids = Set(crew.values)
-        return BotModeStore.shared.bots.filter { ids.contains($0.id) }.sorted { a, _ in a.id == crew["lead"] }
+        let crew = crew(team), ids = Set(crew.values), lead = self.team(team)?.leadKey.flatMap { crew[$0] }
+        let all = BotModeStore.shared.bots.filter { ids.contains($0.id) }
+        return all.filter { $0.id == lead } + all.filter { $0.id != lead }
     }
     /// A bot belongs to the team it was made for; the rest are yours without a team.
     func team(ofBot id: String) -> String? { joined.first { crew($0).values.contains(id) } }
@@ -343,7 +371,7 @@ final class CompanyStore: ObservableObject {
     func overseer(_ team: CompanyCatalog.Team) -> CompanySeat? {
         let seats = seats
         if let chosen = company["over"]?[team.id]?.text, let seat = seats.first(where: { $0.id == chosen }) { return seat }
-        let id = CompanyChart.overseer(seats, team: team.id, lead: nameOf("bot:\(team.ln)", team.ln))
+        let id = CompanyChart.overseer(seats, team: team.id, lead: team.leadName(nameOf))
         return seats.first { $0.id == id }
     }
 
@@ -584,6 +612,13 @@ final class CompanyStore: ObservableObject {
         if to == holder.name { return true }
         let taken = seats.contains { $0.holder?.isBot == holder.isBot && $0.holder?.name != holder.name && $0.holder?.name.lowercased() == to.lowercased() }
         guard !taken else { return false }
+        // A bot of your own has its name in its team.
+        if holder.isBot, var team = own.first(where: { $0.bots.contains { CompanyWords.same($0.name, holder.name) } }) {
+            for i in team.bots.indices where CompanyWords.same(team.bots[i].name, holder.name) { team.bots[i].name = to }
+            guard team.wrong(among: own).isEmpty else { return false }
+            Task { [team] in do { try await saveTeam(team) } catch { problem = CompanyProblem.text(error) } }
+            return true
+        }
         edit { c in
             c["seats"] = .array((c["seats"]?.items ?? []).map { seat in
                 guard seat["holder"]?["name"]?.text == holder.name, (seat["holder"]?["kind"]?.text == "bot") == holder.isBot, var next = seat["holder"] else { return seat }
@@ -610,42 +645,194 @@ final class CompanyStore: ObservableObject {
 
     func setName(_ key: String, _ to: String) { edit { Self.set(&$0, "names", key, .string(to)) } }
     func setOverseer(_ team: String, seat: String) { edit { Self.set(&$0, "over", team, .string(seat)) } }
+    /// Set up shows the same teams, so updating the company from there keeps this choice.
     func toggleTeam(_ id: String) {
-        let now = joined
-        edit { $0["joined"] = .strings(now.contains(id) ? now.filter { $0 != id } : now + [id]) }
+        let on = !joined.contains(id)
+        if catalog.team(id) != nil {
+            edit { c in
+                let rest = (c["joined"]?.texts ?? []).filter { $0 != id }
+                c["joined"] = .strings(on ? rest + [id] : rest)
+            }
+        }
+        change { $0.turnTeam(id, on: on) }
     }
 
-    /// Rules go into the record and into the instructions of every bot in the team.
+    /// Rules go into the record and into the instructions of every bot made for the team.
     func setRules(_ team: CompanyCatalog.Team, _ rules: [String]) {
         edit { Self.set(&$0, "rules", team.id, .strings(rules)) }
-        let bots = Array(crew(team.id).values), started = epoch
+        let crew = crew(team.id), started = epoch
         Task {
-            for id in bots where BotModeStore.shared.bot(id) != nil {
-                do {
-                    let bot = try await AgentHubStore.shared.refreshAgent(id: id)
-                    guard started == epoch else { return }
-                    try await AgentHubStore.shared.updateAgent(id: id, systemPrompt: CompanyCrewMaker.teach(bot.systemPrompt ?? "", rules: rules))
-                } catch {
-                    if started == epoch { problem = "The rule is saved, but a bot in \(teamName(team)) did not get it. \(CompanyProblem.text(error))" }
-                    return
-                }
+            do { try await crewMaker.teach(team: team.id, crew: crew, rules: rules) } catch {
+                if started == epoch { problem = CompanyProblem.text(error) }
+            }
+            if started == epoch { AgentHubStore.shared.fetchAgentsIfNeeded(force: true) }
+        }
+    }
+
+    // MARK: Teams of your own
+
+    /// Every team's bots, as `crew(_:)`.
+    var crews: [String: [String: String]] {
+        Dictionary((company["crew"]?.fields.keys ?? []).map { ($0, crew($0)) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Whether the record still fits in the account after a change. One that is too big already may still get smaller.
+    private func hasRoom(_ change: (inout CompanyJSON) -> Void) -> Bool {
+        var next = company
+        change(&next)
+        guard let size = try? CompanyPack.pack(next).utf8.count else { return false }
+        return size <= CompanyPack.maxPacked || size <= (try? CompanyPack.pack(company).utf8.count) ?? 0
+    }
+
+    /// The same, with the bots of these teams in it.
+    func fits(_ plan: [CompanyPlan]) -> Bool {
+        let crews = crews
+        return hasRoom { c in
+            for team in plan {
+                Self.set(&c, "crew", team.id, .make(team.places.map { ($0.key, .string(crews[team.id]?[$0.key] ?? UUID().uuidString.lowercased())) }))
             }
         }
     }
 
-    /// Makes a team's bots, for a team added after Set up. The problem is told here.
-    func makeTeam(_ team: CompanyCatalog.Team) async {
-        do { try await makeCrew(team, off: []) } catch { problem = CompanyProblem.text(error) }
+    private static func put(_ team: CompanyOwnTeam, in all: [CompanyOwnTeam]) -> CompanyJSON {
+        .array((all.contains { $0.id == team.id } ? all.map { $0.id == team.id ? team : $0 } : all + [team]).map(\.json))
     }
 
-    private func makeCrew(_ team: CompanyCatalog.Team, off: Set<String>) async throws {
+    /// Adds or changes a team of your own. No bot is made here; the ones made for it get the change.
+    /// Throws the reason in plain words. After "The team is saved, but" only its bots are behind, and saving again tries them.
+    func saveTeam(_ team: CompanyOwnTeam) async throws {
+        guard kept != nil else { throw CompanyProblem("Your company is not open. Try again.") }
+        guard !isBuilding, !making.contains(team.id) else { throw CompanyProblem("Your company is still being made. Change the team when it is ready.") }
+        let next = team.tidied, all = own, was = all.first { $0.id == next.id }
+        if let wrong = next.wrong(among: all).first { throw CompanyProblem(wrong.why) }
+        guard hasRoom({ $0["own"] = Self.put(next, in: all) }) else {
+            throw CompanyProblem("Your company would be bigger than your account can keep. Make this team’s text shorter, or remove a document you don’t need.")
+        }
+        func before(_ bot: CompanyOwnBot) -> CompanyOwnBot? { was?.bots.first { $0.id == bot.id } }
+        let moved = Set(next.bots.filter { before($0)?.use != $0.use }.map(\.id)), had = crew(next.id)
+        let renamed = Dictionary(next.bots.compactMap { bot in before(bot).flatMap { $0.name == bot.name ? nil : ($0.name.lowercased(), bot.name) } }, uniquingKeysWith: { a, _ in a })
+        let isInUse = isMade || company["crew"]?[next.id] != nil
+        edit { c in
+            c["own"] = Self.put(next, in: all)
+            if isInUse {
+                Self.set(&c, "crew", next.id, .make(next.bots.compactMap { bot in (bot.use ?? (moved.contains(bot.id) ? nil : had[bot.id])).map { (bot.id, .string($0)) } }))
+            }
+            if !renamed.isEmpty {
+                c["seats"] = .array((c["seats"]?.items ?? []).map { seat in
+                    guard var holder = seat["holder"], holder["kind"]?.text == "bot", let to = renamed[holder["name"]?.text?.lowercased() ?? ""] else { return seat }
+                    var seat = seat
+                    holder["name"] = .string(to)
+                    seat["holder"] = holder
+                    return seat
+                })
+            }
+        }
+        // What was said about a name does not count for another bot in the place.
+        if !moved.isEmpty { change { draft in for id in moved { draft.answer(CompanyPlace.key(next.id, id), nil) } } }
+
+        let shown = CompanyCatalog.Team(next), made = crew(next.id), off = Set(off), started = epoch
+        let here = shown.places(nameOf).filter { $0.isLead || made[$0.key] != nil || !off.contains(CompanyPlace.key(next.id, $0.key)) }
+        let used = Set(next.bots.filter { $0.use != nil }.map(\.id))
+        let mine = roles(shown, here).filter { made[$0.place.key] != nil && !used.contains($0.place.key) }
+        guard !mine.isEmpty else { return }
+        defer { if started == epoch { AgentHubStore.shared.fetchAgentsIfNeeded(force: true) } }
+        try await crewMaker.update(team: next.id, roles: mine, crew: made)
+    }
+
+    /// Takes a team of your own out of the company. Its bots stay in the account.
+    func removeTeam(_ id: String) {
+        guard !isBuilding, !making.contains(id) else {
+            problem = "Your company is still being made. Remove the team when it is ready."
+            return
+        }
+        let left = own.filter { $0.id != id }
+        func isIts(_ key: String) -> Bool { key == id || key.hasPrefix("\(id)/") }
+        edit { c in
+            c["own"] = .array(left.map(\.json))
+            for group in ["crew", "rules", "over"] where c[group]?[id] != nil { Self.set(&c, group, id, nil) }
+            if var setup = c["setup"] {
+                if let off = setup["off"]?.texts { setup["off"] = .strings(off.filter { !isIts($0) }) }
+                if var same = setup["same"] {
+                    for key in same.fields.keys where isIts(key) { same[key] = nil }
+                    setup["same"] = same
+                }
+                c["setup"] = setup
+            }
+        }
+    }
+
+    /// The bots of the account, with the place each was made for. Asked now.
+    func accountBots() async throws -> [CompanyAccountBot] { try await crewMaker.accountBots() }
+
+    /// Everything Create makes, under the names the bots get.
+    var plan: [CompanyPlan] { let draft = draft; return draft.plan(draft.teamsOn, nameOf: nameOf, crew: crews) }
+
+    /// One team as it would be made now, next to the other teams of the company.
+    func plan(for id: String) -> CompanyPlan? {
+        guard let team = team(id) else { return nil }
+        let joined = Set(joined)
+        return draft.plan(teams.filter { $0.id != id && joined.contains($0.id) } + [team], nameOf: nameOf, crew: crews).last
+    }
+
+    /// The places of a team without a bot in the account.
+    func missing(_ id: String) -> [CompanyPlace] {
+        let crew = crew(id), here = Set(BotModeStore.shared.bots.map(\.id))
+        return (plan(for: id)?.places ?? []).filter { place in
+            guard let bot = crew[place.key] else { return true }
+            return !here.isEmpty && !here.contains(bot)
+        }
+    }
+
+    /// The place a bot has in the company.
+    func place(ofBot id: String) -> (team: CompanyCatalog.Team, key: String)? {
+        for team in joined.compactMap({ self.team($0) }) {
+            if let key = crew(team.id).first(where: { $0.value == id })?.key { return (team, key) }
+        }
+        return nil
+    }
+    /// What the bot in this place is told, under the name it has.
+    func record(_ team: CompanyCatalog.Team, _ key: String, name: String) -> CompanyBotRecord? {
+        var places = team.places(nameOf)
+        for i in places.indices where places[i].key == key { places[i].name = name }
+        return CompanyBotRecord(team, key: key, nameOf: nameOf, places: places)
+    }
+
+    /// Your own press: puts this job in the instructions of a bot that took a place, and in the work it takes.
+    func addJob(_ record: CompanyBotRecord, to bot: String) async {
+        let started = epoch
+        do {
+            try await crewMaker.addJob(record, to: bot)
+            try await AgentHubStore.shared.refreshAgent(id: bot)
+        } catch { if started == epoch { problem = CompanyProblem.text(error) } }
+    }
+
+    private func roles(_ team: CompanyCatalog.Team, _ places: [CompanyPlace]) -> [CompanyCrewMaker.Role] {
+        places.compactMap { place in CompanyBotRecord(team, key: place.key, nameOf: nameOf, places: places).map { .init(place: place, record: $0) } }
+    }
+
+    /// Makes the bots a team still misses. The problem is told here.
+    func makeTeam(_ plan: CompanyPlan) async {
+        let started = epoch
+        do { try await makeCrew(plan) } catch { if started == epoch { problem = CompanyProblem.text(error) } }
+    }
+
+    private func makeCrew(_ plan: CompanyPlan) async throws {
+        guard let team = team(plan.id) else { return }
         // One at a time per team: two at once would make its bots twice.
         guard making.insert(team.id).inserted else { throw CompanyProblem("Its bots are already being made.") }
         let started = epoch
         defer { if started == epoch { making.remove(team.id) } }
-        let roles = [CompanyCrewMaker.Role(key: "lead", name: nameOf("bot:\(team.ln)", team.ln), art: team.art)]
-            + team.bots.filter { !off.contains($0.name) }.map { .init(key: $0.name, name: nameOf("bot:\(team.id)/\($0.name)", $0.name), art: $0.art) }
-        try await crewMaker.make(team: team, roles: roles, rules: rules(team), known: crew(team.id), model: MeetTemplateCreate.currentModel()) { [weak self] key, id in
+        // A try after a change to a team of your own makes the bots it has now.
+        let now = team.places(nameOf)
+        let places = plan.places.compactMap { place -> CompanyPlace? in
+            guard var known = now.first(where: { $0.key == place.key }) else { return nil }
+            guard team.own != nil else { return place }
+            known.use = place.use
+            return known
+        }
+        // Also after a failure: the bots made before it are there.
+        defer { if started == epoch { AgentHubStore.shared.fetchAgentsIfNeeded(force: true) } }
+        try await crewMaker.make(team: team.id, roles: roles(team, places), rules: rules(team), known: crew(team.id), model: MeetTemplateCreate.currentModel()) { [weak self] key, id in
             guard let self, started == self.epoch else { return }
             self.edit { c in
                 var crew = c["crew"]?[team.id] ?? .empty
@@ -653,13 +840,12 @@ final class CompanyStore: ObservableObject {
                 Self.set(&c, "crew", team.id, crew)
             }
             // A seat already held by this name now has its real bot.
-            let name = roles.first { $0.key == key }?.name
+            let name = places.first { $0.key == key }?.name
             for seat in self.seats where seat.holder?.isBot == true && seat.holder?.botId == nil && seat.holder?.name == name {
                 self.editSeat(seat.id) { $0["holder"]?["botId"] = .string(id) }
                 self.syncCap(id, seat: seat.id, edits: [])
             }
         }
-        AgentHubStore.shared.fetchAgentsIfNeeded(force: true)
     }
 
     /// A new name for a made bot, in its own profile.
@@ -846,7 +1032,7 @@ final class CompanyStore: ObservableObject {
     }
 
     /// Set up's one saved draft, for the pages and for 3D.
-    var draft: CompanyDraft { CompanyDraft(saved: company["setup"] ?? .empty, catalog: catalog) }
+    var draft: CompanyDraft { CompanyDraft(saved: company["setup"] ?? .empty, catalog: catalog, own: own) }
     func change(_ change: (inout CompanyDraft) -> Void) {
         let was = draft
         var next = was
@@ -862,16 +1048,18 @@ final class CompanyStore: ObservableObject {
     var isBuilding: Bool { building.contains { $0.state == .waiting || $0.state == .making } }
 
     /// Create or update: the record first, then each team's bots, one team at a time.
-    /// Goes on when the page is closed. Only a press in the app calls it.
+    /// Goes on when the page is closed. Only the person's yes on the list of bots (`CompanyConfirmView`) calls it.
     func build() {
         guard building.isEmpty, kept != nil, let business else { return }
         let draft = draft, title = draft.name.isEmpty ? "Your company" : draft.name
         let onto = draft.ontology, teams = draft.teamsOn
+        buildPlan = plan
         edit { c in
             c["name"] = .string(title)
             c["kind"] = .string(business.n)
             c["made"] = .bool(true)
-            c["joined"] = .strings(teams.map(\.id))
+            // A team of your own is in the company unless it is off, so it is never in this list.
+            c["joined"] = .strings(teams.filter { $0.own == nil }.map(\.id))
         }
         // What the person already taught it stays; new types and relationships are added.
         editBrain { b in
@@ -932,9 +1120,7 @@ final class CompanyStore: ObservableObject {
             guard let file = draft.files.first(where: { $0.name == part.key }), !file.isFromApp else { return }
             guard docs.contains(where: { $0.name == file.from }) else { throw CompanyProblem("The file could not be read. Add it again.") }
         case .team:
-            guard let team = catalog.team(part.key) else { return }
-            let off = off
-            try await makeCrew(team, off: Set(team.bots.map(\.name).filter { off.contains("\(team.id)/\($0)") }))
+            if let plan = buildPlan.first(where: { $0.id == part.key }) { try await makeCrew(plan) }
         }
     }
 

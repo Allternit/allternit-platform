@@ -46,7 +46,7 @@ struct CompanyNowView: View {
     @State private var query = ""
 
     var body: some View {
-        let teams = store.joined.compactMap(store.catalog.team).filter { !store.bots(of: $0.id).isEmpty }
+        let teams = store.joined.compactMap({ store.team($0) }).filter { !store.bots(of: $0.id).isEmpty }
         let others = shown(bots.bots.filter { store.team(ofBot: $0.id) == nil })
         List {
             if teams.isEmpty {
@@ -56,7 +56,7 @@ struct CompanyNowView: View {
                 let crew = store.bots(of: team.id)
                 Section {
                     CompanyLink(to: .company(.team(team.id)), title: store.teamName(team),
-                                detail: companyLeads(store.leadName(team), max(0, crew.count - 1))) { CompanyArt(art: team.art) }
+                                detail: companyLeads(store.leadName(team), CompanyTeamView.helpers(team, crew))) { CompanyArt(art: team.art) }
                     ForEach(shown(crew)) { CompanyBotRow(bot: $0) }
                 }
             }
@@ -105,6 +105,7 @@ struct CompanyBotRow: View {
 struct CompanyBotView: View {
     let id: String
     @ObservedObject private var bots = BotModeStore.shared
+    @ObservedObject private var store = CompanyStore.shared
 
     var body: some View {
         if let bot = bots.bot(id) {
@@ -120,6 +121,7 @@ struct CompanyBotView: View {
                     CompanyLink(to: .botComputer(id), title: "Open its computer") { CompanyIcon(name: "desktopcomputer") }
                     if TeamMapFlag.isOn { CompanyAccessRow(botId: id) }
                 }
+                if let place = store.place(ofBot: id) { CompanyJobSections(team: place.team, key: place.key, bot: bot) }
             }
             .companyList(bot.botDisplayName)
             .refreshable { await CompanyTodayView.refresh() }
@@ -252,7 +254,7 @@ struct CompanySeatView: View {
         if TeamMapFlag.isOn, let bot = seat.holder?.botId ?? store.bot(named: seat.holder)?.id, bots.bot(bot) != nil {
             Section { CompanyAccessRow(botId: bot) }
         }
-        let teams = store.joined.compactMap(store.catalog.team).filter { store.overseer($0)?.id == seat.id }
+        let teams = store.joined.compactMap({ store.team($0) }).filter { store.overseer($0)?.id == seat.id }
         if !teams.isEmpty {
             Section("Teams it oversees") {
                 ForEach(teams) { team in
@@ -501,26 +503,31 @@ struct CompanyTitlesView: View {
 struct CompanyTeamsView: View {
     @ObservedObject private var store = CompanyStore.shared
     @State private var query = ""
+    @State private var isMaking = false
 
     var body: some View {
         let joined = Set(store.joined)
-        let teams = store.catalog.teams.filter { query.isEmpty || "\(store.teamName($0)) \($0.line)".localizedCaseInsensitiveContains(query) }
+        let teams = store.teams.filter { query.isEmpty || "\(store.teamName($0)) \($0.line)".localizedCaseInsensitiveContains(query) }
         List {
             if query.isEmpty {
                 Section { CompanyLink(to: .company(.handovers), title: "How work moves between teams", detail: "From a lead to a customer, and more") { CompanyIcon(name: "arrow.triangle.swap") } }
+                Section {
+                    Button { isMaking = true } label: { Label("Make your own team", systemImage: "plus") }.companyRow()
+                } footer: { Text("Add a built-in team below, or make one with your own bots.") }
             }
             section("In your company", teams.filter { joined.contains($0.id) })
             section("Not added yet", teams.filter { !joined.contains($0.id) })
         }
         .companyList("Teams")
         .searchable(text: $query, prompt: "Search teams")
+        .sheet(isPresented: $isMaking) { CompanyOwnTeamView() }
     }
 
     @ViewBuilder private func section(_ title: String, _ teams: [CompanyCatalog.Team]) -> some View {
         if !teams.isEmpty {
             Section(title) {
                 ForEach(teams) { team in
-                    CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: team.line) { CompanyArt(art: team.art, size: 36) }
+                    CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: team.line.isEmpty ? team.goal : team.line) { CompanyArt(art: team.art, size: 36) }
                 }
             }
         }
@@ -550,39 +557,55 @@ struct CompanyTeamView: View {
     let id: String
     @ObservedObject private var store = CompanyStore.shared
     @ObservedObject private var bots = BotModeStore.shared
-    @State private var isGivingJob = false
+    @ObservedObject private var asks = AgentAskStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var isGivingJob = CompanyDebug.opens("job")
+    @State private var isEditing = CompanyDebug.opens("edit")
+    @State private var isMaking = CompanyDebug.opens("make")
 
     var body: some View {
-        if let team = store.catalog.team(id) {
+        if let team = store.team(id) {
             page(team)
         } else {
             FriendlyStateView(style: .empty, icon: "person.3", title: "This team is not here any more")
         }
     }
 
+    /// Its bots besides the lead.
+    static func helpers(_ team: CompanyCatalog.Team, _ crew: [AgentRecord]) -> Int {
+        let lead = CompanyStore.shared.lead(team)?.id
+        return crew.filter { $0.id != lead }.count
+    }
+
     private func page(_ team: CompanyCatalog.Team) -> some View {
-        let joined = store.joined.contains(id), crew = joined ? store.bots(of: id) : []
+        let joined = store.joined.contains(id), crew = joined ? store.bots(of: id) : [], left = joined ? store.missing(id) : []
         return List {
             header(team, joined: joined, crew: crew)
             if !crew.isEmpty { board(team, crew) }
             rules(team)
-            Section("Working here") {
-                if crew.isEmpty {
-                    ForEach(team.bots, id: \.self) { bot in
-                        HStack(spacing: 12) {
-                            CompanyArt(art: bot.art)
-                            CompanyText(title: store.nameOf("bot:\(id)/\(bot.name)", bot.name), detail: "Ready to start")
-                        }
-                        .companyRow()
+            if crew.isEmpty {
+                Section("Working here") {
+                    ForEach(team.places(store.nameOf).filter { !$0.isLead || team.own != nil }) { place in
+                        planned(team, place, joined ? "Still to be made" : place.isLead ? "Leads the team" : "Ready to start")
                     }
-                } else {
-                    ForEach(crew) { CompanyBotRow(bot: $0) }
+                }
+            } else {
+                Section("Working here") { ForEach(crew) { CompanyBotRow(bot: $0) } }
+                if !left.isEmpty {
+                    Section("Still to be made") {
+                        ForEach(left) { planned(team, $0, $0.isLead ? "Leads the team" : nil) }
+                        if store.making.contains(id) {
+                            HStack(spacing: 10) { ProgressView(); Text("Making") }.companyRow()
+                        } else {
+                            Button(left.count == 1 ? "Make this bot" : "Make these \(left.count) bots") { isMaking = true }.fontWeight(.semibold).companyRow()
+                        }
+                    }
                 }
             }
             names(team, joined: joined, crew: crew)
-            Section("Jobs it can do") { ForEach(team.jobs, id: \.self) { Text($0.name).companyRow() } }
-            Section("Does without asking") { ForEach(team.alone, id: \.self) { Text($0).companyRow() } }
-            Section("Goes to whoever holds the title") { ForEach(team.you, id: \.self) { Text($0).companyRow() } }
+            texts(team.own == nil ? "Jobs it can do" : "First jobs", team.jobs.map(\.name))
+            texts("Does without asking", team.alone)
+            texts(team.own == nil ? "Goes to whoever holds the title" : "Asks you first", team.you)
             if joined {
                 Section {
                     Button("Remove from company", role: .destructive) { Haptics.light(); store.toggleTeam(id) }.companyRow()
@@ -591,41 +614,63 @@ struct CompanyTeamView: View {
         }
         .companyList(store.teamName(team))
         .sheet(isPresented: $isGivingJob) { CompanyJobSheet(team: team, crew: crew) }
+        .sheet(isPresented: $isEditing) { CompanyOwnTeamView(id: id, onRemove: { dismiss() }, openBot: CompanyDebug.bot) }
+        .sheet(isPresented: $isMaking) { CompanyConfirmView(target: .team(id)) }
         .refreshable { await CompanyTodayView.refresh() }
         .task { await CompanyTodayView.refresh() }
+    }
+
+    private func planned(_ team: CompanyCatalog.Team, _ place: CompanyPlace, _ detail: String?) -> some View {
+        let use = team.own?.bots.first { $0.id == place.key }?.use
+        return HStack(spacing: 12) {
+            CompanyPlaceFace(use: use, art: place.art, size: 32)
+            CompanyText(title: place.name, detail: use == nil ? detail : "Your bot, as it is")
+        }
+        .companyRow()
+    }
+
+    @ViewBuilder private func texts(_ title: String, _ list: [String]) -> some View {
+        if !list.isEmpty { Section(title) { ForEach(list, id: \.self) { Text($0).companyRow() } } }
     }
 
     private func header(_ team: CompanyCatalog.Team, joined: Bool, crew: [AgentRecord]) -> some View {
         Section {
             HStack(spacing: 14) {
                 CompanyArt(art: team.art, size: 56)
-                CompanyText(title: companyLeads(store.leadName(team), crew.isEmpty ? team.bots.count : crew.count - 1), detail: team.goal)
+                CompanyText(title: companyLeads(store.leadName(team), crew.isEmpty ? team.bots.count : Self.helpers(team, crew)), detail: team.goal.isEmpty ? team.line : team.goal)
             }
             .companyRow()
             Group {
-                if store.making.contains(id) {
+                if store.making.contains(id), crew.isEmpty {
                     HStack(spacing: 10) { ProgressView(); Text("Making its bots") }
                 } else if !crew.isEmpty {
                     Button("Give it a job") { isGivingJob = true }.fontWeight(.semibold)
                 } else if joined {
-                    Button("Make its bots") { Haptics.light(); Task { await store.makeTeam(team) } }.fontWeight(.semibold)
+                    Button("Make its bots") { Haptics.light(); isMaking = true }.fontWeight(.semibold)
                 } else {
                     Button("Add to company") { Haptics.light(); store.toggleTeam(id) }.fontWeight(.semibold)
                 }
             }
             .companyRow()
-        }
+            if team.own != nil { Button("Edit team") { isEditing = true }.companyRow() }
+        } footer: { if team.own != nil, team.leadKey == nil { Text("Nobody leads it, so you pick the bot for each job.") } }
     }
 
     @ViewBuilder private func board(_ team: CompanyCatalog.Team, _ crew: [AgentRecord]) -> some View {
         let ids = Set(crew.map(\.id))
         let work = bots.threads.filter { ids.contains($0.botId) && $0.kind == "task" && !$0.incognito && $0.archived != true }
             .sorted { $0.lastActivityAt > $1.lastActivityAt }
+        // Work that waits for your answer is under Needs you, whatever its thread last said.
+        let asked = Set(crew.flatMap { OfficeNeeds.all(for: $0.id) }.compactMap(\.sessionId))
+        let groups = Dictionary(grouping: work) { thread in
+            thread.group == "waiting" || (thread.currentSessionId.map(asked.contains) ?? false) ? "waiting" : thread.group == "idle" ? "queued" : thread.group
+        }
         if work.isEmpty {
-            Section("Work") { CompanyNote("No work yet. Give \(store.leadName(team)) a job and it shows up here.").companyRow() }
+            let lead = store.leadName(team)
+            Section("Work") { CompanyNote("No work yet. Give \(lead.isEmpty ? "one of its bots" : lead) a job and it shows up here.").companyRow() }
         }
         ForEach(["waiting", "working", "queued", "resolved"], id: \.self) { group in
-            let list = work.filter { $0.group == group || (group == "queued" && $0.group == "idle") }
+            let list = groups[group] ?? []
             if !list.isEmpty {
                 Section(["waiting": "Needs you", "working": "Working", "queued": "To do"][group] ?? "Done") {
                     ForEach(list.prefix(group == "resolved" ? 10 : 50)) { thread in
@@ -666,25 +711,30 @@ struct CompanyTeamView: View {
         } header: { Text("What this team remembers") } footer: { Text("Every bot in the team follows these. Swipe one to forget it.") }
     }
 
-    private func names(_ team: CompanyCatalog.Team, joined: Bool, crew: [AgentRecord]) -> some View {
-        Section("Names") {
-            CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(id)", $0); return true }
-            CompanyField(label: "Lead’s name", value: store.leadName(team)) { name in
-                if let lead = crew.first(where: { $0.id == store.crew(id)["lead"] }) {
-                    guard !bots.bots.contains(where: { $0.id != lead.id && $0.botDisplayName.lowercased() == name.lowercased() }) else { return false }
-                    Task { await store.renameBot(lead, to: name) }
-                    return true
-                }
-                return store.rename(.init(isBot: true, name: store.nameOf("bot:\(team.ln)", team.ln), isYou: false, art: nil), to: name)
-            }
-            if joined {
-                let over = store.overseer(team)
-                CompanyMenuRow(label: "Who oversees it", value: over?.title ?? "Nobody") {
-                    Picker("Who oversees it", selection: Binding(get: { over?.id ?? "" }, set: { store.setOverseer(id, seat: $0) })) {
-                        ForEach(store.seats) { Text("\($0.title), \($0.who)").tag($0.id) }
+    /// A team of your own has its names in its editor.
+    @ViewBuilder private func names(_ team: CompanyCatalog.Team, joined: Bool, crew: [AgentRecord]) -> some View {
+        if team.own == nil || joined {
+            Section {
+                if team.own == nil {
+                    CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(id)", $0); return true }
+                    CompanyField(label: "Lead’s name", value: store.leadName(team)) { name in
+                        if let lead = store.lead(team), crew.contains(where: { $0.id == lead.id }) {
+                            guard !bots.bots.contains(where: { $0.id != lead.id && $0.botDisplayName.lowercased() == name.lowercased() }) else { return false }
+                            Task { await store.renameBot(lead, to: name) }
+                            return true
+                        }
+                        return store.rename(.init(isBot: true, name: team.leadName(store.nameOf), isYou: false, art: nil), to: name)
                     }
                 }
-            }
+                if joined {
+                    let over = store.overseer(team)
+                    CompanyMenuRow(label: "Who oversees it", value: over?.title ?? "Nobody") {
+                        Picker("Who oversees it", selection: Binding(get: { over?.id ?? "" }, set: { store.setOverseer(id, seat: $0) })) {
+                            ForEach(store.seats) { Text("\($0.title), \($0.who)").tag($0.id) }
+                        }
+                    }
+                }
+            } header: { if team.own == nil { Text("Names") } }
         }
     }
 }
@@ -708,7 +758,8 @@ private struct CompanyJobSheet: View {
             List {
                 Section {
                     Picker("Who does it", selection: $botId) {
-                        ForEach(crew) { Text($0.id == store.crew(team.id)["lead"] ? "\($0.botDisplayName), leads the team" : $0.botDisplayName).tag($0.id) }
+                        if botId.isEmpty { Text("Pick a bot").tag("") }
+                        ForEach(crew) { Text($0.id == store.lead(team)?.id ? "\($0.botDisplayName), leads the team" : $0.botDisplayName).tag($0.id) }
                     }
                     .companyRow()
                     TextField(team.jobs.first?.name ?? "What needs doing", text: $text, axis: .vertical)
@@ -725,14 +776,16 @@ private struct CompanyJobSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(busy ? "Starting" : "Start", action: start).disabled(busy || typed.isEmpty)
+                    Button(busy ? "Starting" : "Start", action: start).disabled(busy || typed.isEmpty || botId.isEmpty)
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(busy)
         .onAppear {
-            botId = store.crew(team.id)["lead"].flatMap { id in crew.first { $0.id == id }?.id } ?? crew.first?.id ?? ""
+            // Nobody leads it: you say which bot does the job.
+            let lead = store.lead(team)?.id
+            botId = crew.first { $0.id == lead }?.id ?? (team.own == nil ? crew.first?.id : nil) ?? ""
             focused = true
         }
     }

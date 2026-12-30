@@ -141,21 +141,22 @@ final class OfficeCompanyRecordTests: XCTestCase {
     @MainActor
     func testBotsAreNeverMadeTwice() async throws {
         let team = try XCTUnwrap(CompanyCatalog.shared.team("support"))
-        let roles = [CompanyCrewMaker.Role(key: "lead", name: "Nova", art: team.art), .init(key: "Refunds", name: "Refunds", art: "originals/bloom")]
+        let places = [CompanyPlace(key: "lead", name: "Nova", art: team.art, isLead: true), CompanyPlace(key: "Refund Helper", name: "Refunds", art: "originals/bloom")]
+        let roles = places.compactMap { place in CompanyBotRecord(team, key: place.key, nameOf: { $1 }, places: places).map { CompanyCrewMaker.Role(place: place, record: $0) } }
         nonisolated(unsafe) var made: [String] = []
         var maker = CompanyCrewMaker(api: CompanyBotAPI(roster: { throw URLError(.timedOut) }, create: { made.append($0["name"]?.jString ?? ""); return "new" }))
         do {
-            try await maker.make(team: team, roles: roles, rules: [], known: [:], model: nil) { _, _ in }
+            try await maker.make(team: team.id, roles: roles, rules: [], known: [:], model: nil) { _, _ in }
             XCTFail("It must stop")
-        } catch { XCTAssertEqual(CompanyProblem.text(error), "Your bots could not be listed, so none were made. Try again.") }
+        } catch { XCTAssertEqual(CompanyProblem.text(error), "Your bots could not be listed. Try again.") }
         XCTAssertEqual(made, [])
 
         maker.api.roster = {
             [MeetRosterBot(id: "b1", name: "nova", profile: [:], config: ["officeTeam": .string("support"), "officeRole": .string("lead")], enabledModes: [])]
         }
         var crew: [String: String] = [:]
-        try await maker.make(team: team, roles: roles, rules: [], known: [:], model: nil) { crew[$0] = $1 }
-        XCTAssertEqual(crew, ["lead": "b1", "Refunds": "new"])
+        try await maker.make(team: team.id, roles: roles, rules: [], known: [:], model: nil) { crew[$0] = $1 }
+        XCTAssertEqual(crew, ["lead": "b1", "Refund Helper": "new"])
         XCTAssertEqual(made, ["refunds"])
     }
 

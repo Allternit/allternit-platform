@@ -275,7 +275,7 @@ final class OfficeFeedTests: XCTestCase {
 
     func testRefusesAValueThatIsNotOnItsLists() throws {
         let bad: [(CompanyDraft.Key, [String])] = [(.business, ["nope"]), (.read, ["Read it all"]), (.size, ["me", "few"]), (.place, []), (.decide, ["5000"]),
-                                                   (.types, ["dish", "made-up"]), (.teams, ["field", "engineering"])]
+                                                   (.types, ["dish", "made-up"]), (.teams, ["field", "own-nobody"])]
         for (key, value) in bad { XCTAssertEqual(picked(try cafe(), key, value).saved, try cafe().saved, key.rawValue) }
     }
 
