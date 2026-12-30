@@ -83,12 +83,17 @@ async function listBots(): Promise<Bot[]> {
     .filter((a) => [a.is_bot, a.isBot, parseObject(a.config).isBot].some((v) => v === true || v === 1))
     .map((a) => {
       const model = String(a.model ?? "")
+      const config = parseObject(a.config)
+      const profile = parseObject(a.bot_profile ?? a.botProfile ?? config.botProfile)
       return {
         id: String(a.id),
-        name: String(parseObject(a.bot_profile ?? a.botProfile).displayName || a.name || a.id),
+        name: String(profile.displayName || a.name || a.id),
+        aka: [a.name, profile.handle].filter((x): x is string => typeof x === "string" && !!x),
         model: parseModelRef(model) ?? (model && a.provider ? { providerID: String(a.provider), modelID: model } : undefined),
-        config: parseObject(a.config),
+        config,
         systemPrompt: String(a.system_prompt ?? a.systemPrompt ?? ""),
+        description: String(a.description ?? ""),
+        owns: Array.isArray(a.owns) ? a.owns.map(String) : [],
       }
     })
 }
@@ -157,6 +162,14 @@ function files(userId: string, org: string) {
     await fs.rename(temp, target)
   }
   return {
+    /** Never writes over an older copy. */
+    backup: async (copy: unknown) => {
+      const kept = path.join(dir, "backups")
+      await fs.mkdir(kept, { recursive: true, mode: 0o700 })
+      const file = path.join(kept, `${base}.${new Date().toISOString().replace(/[:.]/g, "-")}.json`)
+      await fs.writeFile(file, JSON.stringify(copy), { mode: 0o600, flag: "wx" })
+      return file
+    },
     read: () => read<any>(`${base}.json`),
     write: (kept: unknown) => write(`${base}.json`, kept),
     readTried: () => read<any>(`${base}.job.json`),
@@ -168,21 +181,27 @@ function files(userId: string, org: string) {
 export async function liveDeps(options: { org?: string; say: (line: string) => void }): Promise<Deps> {
   const who = await signedIn()
   const org = options.org?.trim() || who.organizationId || "personal"
+  const { backup, ...cache } = files(who.userId, org)
   return {
     org,
+    who: who.userEmail || who.userId,
+    backup,
     account: {
       list: async () => (await account<{ projects?: Row[] }>(who, "GET", ACCOUNT, "?kind=bot")).projects ?? [],
       patch: async (id, body) => {
         await account(who, "PATCH", `${ACCOUNT}/${encodeURIComponent(id)}`, "", body)
       },
     },
-    cache: files(who.userId, org),
+    cache,
     bots: {
       list: listBots,
-      setPrompt: async (id, systemPrompt) => {
-        await platformRequest("PATCH", `/api/v1/agents/${encodeURIComponent(id)}`, { system_prompt: systemPrompt }, {
-          timeoutMs: 15_000,
-        })
+      create: async (body) => {
+        const made = await platformRequest<{ agent?: { id?: unknown } }>("POST", "/api/v1/agents", body, { timeoutMs: 30_000 })
+        if (typeof made?.agent?.id !== "string") throw new Error("The account did not say which bot it made.")
+        return made.agent.id
+      },
+      update: async (id, body) => {
+        await platformRequest("PATCH", `/api/v1/agents/${encodeURIComponent(id)}`, body, { timeoutMs: 15_000 })
       },
       createThread: (input) => threadApi.create({ ...input, kind: "task", createdBy: "user" }),
       send: async (created, text, bot) => {

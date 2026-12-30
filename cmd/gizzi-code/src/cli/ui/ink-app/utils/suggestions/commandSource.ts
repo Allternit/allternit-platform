@@ -134,6 +134,7 @@ const COMMAND_CATEGORIES: Record<string, SlashCategory> = {
   // Workspace: everything beyond this one chat.
   sessions: 'Workspace',
   pods: 'Workspace',
+  company: 'Workspace',
   connections: 'Workspace',
   sleep: 'Workspace',
   routines: 'Workspace',

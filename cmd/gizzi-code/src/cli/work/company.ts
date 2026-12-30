@@ -8,7 +8,7 @@
  * No app imports here: the account, cache, bots and model are passed in (company-live.ts).
  */
 import { gunzipSync, gzipSync } from "node:zlib"
-import TEAMS from "./company-teams.json"
+import { allTeams, leadName, placesOf, readDraft, readOwn, teamName, type NameOf } from "./own-teams"
 
 /** The account keeps 64 KiB per row, and the packed record needs a little room around it. */
 export const MAX_PACKED = 62_000
@@ -21,7 +21,17 @@ export type Row = { id: string; metadata?: unknown; deleted_at?: string | null }
 /** The device copy. `tried` is a job whose start failed, so a retry reuses its card. */
 export type Kept = { id: string; rev: string | null; dirty?: boolean; company: Json }
 export type Tried = { bot: string; text: string; thread: Thread }
-export type Bot = { id: string; name: string; model?: { providerID: string; modelID: string }; config: Json; systemPrompt: string }
+export type Bot = {
+  id: string
+  name: string
+  /** Its other names: the account's own name for it and its handle. */
+  aka: string[]
+  model?: { providerID: string; modelID: string }
+  config: Json
+  systemPrompt: string
+  description: string
+  owns: string[]
+}
 export type Thread = { id: string; currentSessionId: string | null }
 
 /** Why an account call failed. */
@@ -53,6 +63,8 @@ export class CapError extends Error {
 export interface Deps {
   /** `personal` or an organization id. */
   org: string
+  /** Whose account this is, as the person knows it. */
+  who: string
   account: {
     list(): Promise<Row[]>
     patch(id: string, body: { title: string; metadata: Json }): Promise<void>
@@ -63,9 +75,14 @@ export interface Deps {
     readTried(): Promise<Tried | undefined>
     writeTried(tried: Tried | undefined): Promise<void>
   }
+  /** Keeps a copy of a record in a file on this computer and says where. Rejects when it could not. */
+  backup(copy: Json): Promise<string>
   bots: {
     list(): Promise<Bot[]>
-    setPrompt(id: string, systemPrompt: string): Promise<void>
+    /** The body of `POST /api/v1/agents`. Answers with the new bot's id. */
+    create(body: Json): Promise<string>
+    /** The body of `PATCH /api/v1/agents/:id`. */
+    update(id: string, body: Json): Promise<void>
     createThread(input: { botId: string; title: string; objective: string }): Promise<Thread>
     /** Waits for the bot's reply. `failed` is set when the reply says the turn broke. */
     send(thread: Thread, text: string, bot: Bot): Promise<{ reply: string; failed?: string }>
@@ -105,7 +122,8 @@ const revOf = (row: Row) => {
   return typeof rev === "string" ? rev : null
 }
 
-export type Loaded = { kept?: Kept; note?: string; error?: string; elsewhere?: string[] }
+/** `unreached`: the account did not answer, so `kept` is this computer's copy and may be old. */
+export type Loaded = { kept?: Kept; note?: string; error?: string; elsewhere?: string[]; unreached?: boolean }
 
 /** The account's company for this workspace, or this computer's copy when the account cannot be reached. */
 export async function load(deps: Deps): Promise<Loaded> {
@@ -121,7 +139,7 @@ export async function load(deps: Deps): Promise<Loaded> {
         : why === "signin"
           ? "Sign in again: run `gizzi login`."
           : "Your company could not be opened. Try again."
-    if (mine && why !== "signin") return { kept: mine, note: `${trouble} Showing the copy saved on this computer.` }
+    if (mine && why !== "signin") return { kept: mine, unreached: true, note: `${trouble} Showing the copy saved on this computer.` }
     return { error: trouble }
   }
   const live = rows.filter((r) => !r.deleted_at && typeof metadataOf(r).officeCompany === "string")
@@ -191,25 +209,37 @@ export async function save(deps: Deps, kept: Kept): Promise<{ ok: boolean; kept:
 
 // ── reading the company ───────────────────────────────────────────────────
 
-const list = <T = any>(v: unknown): T[] => (Array.isArray(v) ? v : [])
-const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {})
+export const list = <T = any>(v: unknown): T[] => (Array.isArray(v) ? v : [])
+export const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {})
 
-export type Team = { id: string; name: string; lead: string; rules: string[] }
+/** `lead` is empty when nobody leads: only a team of the owner's own can be without one. */
+export type Team = { id: string; name: string; lead: string; rules: string[]; own: boolean; botCount: number }
 
-/** The teams the company has joined, with the names and rules this company uses. */
+/** A team's or bot's name with the owner's changes. */
+export const nameOfIn = (company: Json): NameOf => (key, was) => String(obj(company.names)[key] ?? was)
+
+/** The teams in the company, the owner's own first, with the names and rules this company uses. */
 export function teamsOf(company: Json): Team[] {
-  const names = obj(company.names)
-  return list<string>(company.joined).map((id) => {
-    const known = TEAMS.find((t) => t.id === id)
-    const lead = known?.lead ?? "Lead"
+  const nameOf = nameOfIn(company)
+  const { off } = readDraft(obj(company.setup))
+  const own = readOwn(company.own)
+  const teams = allTeams(own)
+  return [...own.filter((t) => !off.has(t.id)).map((t) => t.id), ...list<string>(company.joined)].map((id) => {
+    const t = teams.find((x) => x.id === id)
     return {
       id,
-      name: String(names[`team:${id}`] ?? known?.name ?? id),
-      lead: String(names[`bot:${lead}`] ?? lead),
-      rules: list<string>(obj(company.rules)[id] ?? known?.rules ?? []),
+      name: t ? teamName(t, nameOf) : nameOf(`team:${id}`, id),
+      lead: t ? leadName(t, nameOf) : nameOf("bot:Lead", "Lead"),
+      rules: list<string>(obj(company.rules)[id] ?? t?.rules ?? []),
+      own: !!t?.own,
+      botCount: t ? placesOf(t, nameOf).length : 0,
     }
   })
 }
+
+/** `Bakery, led by Mila`, or how many bots it has when nobody leads. */
+export const teamTitle = (name: string, lead: string, bots: number) =>
+  lead ? `${name}, led by ${lead}` : `${name}, ${bots} ${bots === 1 ? "bot" : "bots"}`
 
 export function findTeam(company: Json, key: string): { team?: Team; error?: string } {
   const teams = teamsOf(company)
@@ -219,7 +249,7 @@ export function findTeam(company: Json, key: string): { team?: Team; error?: str
   return {
     error: teams.length
       ? `There is no team "${key}" in your company. Your teams: ${teams.map((t) => t.name).join(", ")}.`
-      : "Your company has no teams yet. Add one on the web or phone.",
+      : "Your company has no teams yet. See what there is: gizzi company teams.",
   }
 }
 
@@ -235,7 +265,7 @@ const mainBrain = (company: Json): Json => obj(Object.values(obj(company.brains)
 // ── terminal text ─────────────────────────────────────────────────────────
 
 /** Saved text never gets to move the cursor or change colours. */
-const safe = (v: unknown) =>
+export const safe = (v: unknown) =>
   String(v ?? "")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
     .replace(/\s+/g, " ")
@@ -273,15 +303,6 @@ function renewalLines(company: Json): string[] {
   return all.flatMap((r) => wrap(`${r.n}: ${money(r.a)}. ${when(r)}.`, "  "))
 }
 
-function teamLines(company: Json): string[] {
-  const teams = teamsOf(company)
-  if (!teams.length) return ["  No teams yet. Add one on the web or phone."]
-  return teams.flatMap((t) => [
-    ...wrap(`${t.name} (${t.id}), led by ${t.lead}`, "  "),
-    ...t.rules.flatMap((r) => wrap(r, "    - ")),
-  ])
-}
-
 function brainLines(company: Json): string[] {
   const things = Object.values(obj(mainBrain(company).n)).filter((n) => list(list(n)[3]).length)
   if (!things.length) return ["  No saved facts yet. Add documents or facts on the web."]
@@ -291,14 +312,14 @@ function brainLines(company: Json): string[] {
   ])
 }
 
-const fail = (error: string, extra: Json = {}): Output => ({
+export const fail = (error: string, extra: Json = {}): Output => ({
   ok: false,
   lines: wrap(error),
   json: { ok: false, error, ...extra },
 })
 
 /** Loads, then runs `then`; answers in plain words when there is no company to run it on. */
-async function withCompany(deps: Deps, then: (kept: Kept) => Promise<Output> | Output): Promise<Output> {
+export async function withCompany(deps: Deps, then: (kept: Kept, unreached: boolean) => Promise<Output> | Output): Promise<Output> {
   const got = await load(deps)
   if (!got.kept) {
     if (got.error) return fail(got.error)
@@ -307,14 +328,14 @@ async function withCompany(deps: Deps, then: (kept: Kept) => Promise<Output> | O
       : ""
     return fail(`There is no company here yet. ${MAKE_ONE}${where}`, { company: null, elsewhere: got.elsewhere ?? [] })
   }
-  const out = await then(got.kept)
+  const out = await then(got.kept, !!got.unreached)
   if (!got.note) return out
   return { ...out, lines: [...wrap(got.note), "", ...out.lines], json: { ...out.json, note: got.note } }
 }
 
 // ── commands ──────────────────────────────────────────────────────────────
 
-export type View = "show" | "teams" | "renewals" | "brain"
+export type View = "show" | "renewals" | "brain"
 
 export function view(deps: Deps, what: View): Promise<Output> {
   return withCompany(deps, ({ company }) => {
@@ -322,8 +343,6 @@ export function view(deps: Deps, what: View): Promise<Output> {
     const teams = teamsOf(company)
     const renewals = renewalsOf(company)
     const brain = mainBrain(company)
-    if (what === "teams")
-      return { ok: true, lines: ["Teams", ...teamLines(company)], json: { ok: true, teams } }
     if (what === "renewals")
       return { ok: true, lines: ["Renewals", ...renewalLines(company)], json: { ok: true, renewals } }
     if (what === "brain")
@@ -336,7 +355,8 @@ export function view(deps: Deps, what: View): Promise<Output> {
         ...wrap(name),
         "",
         "Teams",
-        ...(teams.length ? teams.flatMap((t) => wrap(`${t.name}, led by ${t.lead}`, "  ")) : ["  No teams yet."]),
+        ...(company.made || list(company.joined).length ? [] : ["  Not made yet. See the plan: gizzi company teams"]),
+        ...(teams.length ? teams.flatMap((t) => wrap(teamTitle(t.name, t.lead, t.botCount), "  ")) : ["  No teams yet."]),
         "",
         "Renewals",
         ...renewalLines(company),
@@ -352,7 +372,7 @@ export function view(deps: Deps, what: View): Promise<Output> {
 }
 
 /** Saves an edit and words the outcome. */
-async function commit(deps: Deps, kept: Kept, done: string, extra: Json): Promise<Output> {
+export async function commit(deps: Deps, kept: Kept, done: string, extra: Json): Promise<Output> {
   const saved = await save(deps, kept)
   if (saved.ok) return { ok: true, lines: wrap(done), json: { ok: true, saved: true, ...extra } }
   if (saved.note === CHANGED) return fail(`${CHANGED} Your change was not made. Run the command again.`)
@@ -362,11 +382,12 @@ async function commit(deps: Deps, kept: Kept, done: string, extra: Json): Promis
   return fail(saved.note ?? "That did not work. Try again.")
 }
 
-const RULES = /\n\nTEAM RULES:\n(?:- .*(?:\n|$))*/
-const rulesText = (rules: string[]) =>
+export const RULES = /\n\nTEAM RULES:\n(?:- .*(?:\n|$))*/
+export const rulesText = (rules: string[]) =>
   rules.length ? `\n\nTEAM RULES:\n${rules.map((r) => `- ${r.replace(/\s+/g, " ")}`).join("\n")}\n` : ""
 
-const teamBots = (company: Json, team: Team) => Object.values(obj(obj(company.crew)[team.id])) as string[]
+/** Made by Office for this very place, so Office may change it. A bot of yours that only took the place is never changed. */
+export const madeFor = (bot: Bot, team: string, role: string) => bot.config.officeTeam === team && bot.config.officeRole === role
 
 export function addRule(deps: Deps, teamKey: string, text: string): Promise<Output> {
   return withCompany(deps, async (kept) => {
@@ -380,11 +401,11 @@ export function addRule(deps: Deps, teamKey: string, text: string): Promise<Outp
     const out = await commit(deps, { ...kept, company }, `Added the rule to ${team.name}.`, { team: team.id, rule })
     if (!out.ok || out.json.saved === false) return out
     // The team's bots read the rules from their instructions, as the web does.
-    const ids = teamBots(company, team)
-    if (!ids.length) return out
+    const crew = Object.entries(obj(obj(kept.company.crew)[team.id]))
+    if (!crew.length) return out
     try {
-      for (const bot of (await deps.bots.list()).filter((b) => ids.includes(b.id)))
-        await deps.bots.setPrompt(bot.id, `${bot.systemPrompt.replace(RULES, "")}${rulesText(rules)}`)
+      for (const bot of (await deps.bots.list()).filter((b) => crew.some(([role, id]) => id === b.id && madeFor(b, team.id, role))))
+        await deps.bots.update(bot.id, { system_prompt: `${bot.systemPrompt.replace(RULES, "")}${rulesText(rules)}` })
       return out
     } catch (e) {
       const note = `The rule is saved, but the team's bots were not told. ${plainError(e)}`
@@ -516,15 +537,27 @@ export function plainError(e: unknown, or = "That did not work. Try again."): st
 /** A send that breaks sooner than this never started (the web waits the same 2.5 s). */
 export const STARTED_AFTER_MS = 2_500
 
-/** The bot for a team: its lead, or the role asked for. */
+/** The places of a team in this company, the lead first when it has one. */
+export function teamPlaces(company: Json, team: string) {
+  const t = allTeams(readOwn(company.own)).find((x) => x.id === team)
+  return t ? placesOf(t, nameOfIn(company)) : []
+}
+
+/** The bot for a team: its lead, or the one asked for by its role, name or id in the team. */
 export function pickBot(company: Json, team: Team, bots: Bot[], role = "lead"): Bot | undefined {
   const crew = obj(obj(company.crew)[team.id])
-  const key = role.toLowerCase() === team.lead.toLowerCase() ? "lead" : role.toLowerCase()
-  const id = Object.entries(crew).find(([k]) => k.toLowerCase() === key)?.[1]
+  const places = teamPlaces(company, team.id)
+  const k = role.trim().toLowerCase()
+  const place =
+    places.find((p) => p.key.toLowerCase() === k) ??
+    places.find((p) => p.name.toLowerCase() === k) ??
+    (k === "lead" ? places.find((p) => p.lead) : undefined)
+  const key = (place?.key ?? k).toLowerCase()
+  const id = Object.entries(crew).find(([r]) => r.toLowerCase() === key)?.[1]
   return (
     bots.find((b) => b.id === id) ??
     bots.find((b) => b.config.officeTeam === team.id && String(b.config.officeRole).toLowerCase() === key) ??
-    bots.find((b) => b.config.officeTeam === team.id && b.name.toLowerCase() === role.toLowerCase())
+    bots.find((b) => b.config.officeTeam === team.id && b.name.toLowerCase() === k)
   )
 }
 
@@ -540,6 +573,10 @@ export function giveJob(deps: Deps, teamKey: string, text: string, role?: string
       lines: [...wrap(`The job did not start. ${why}`), again],
       json: { ok: false, started: false, error: why, job, team: team.id },
     })
+    if (!role && !team.lead) {
+      const names = teamPlaces(company, team.id).map((p) => p.name)
+      return fail(`Nobody leads ${team.name}. Pick a bot with --bot: ${names.join(", ")}.`, { pick: names })
+    }
     let bots: Bot[]
     try {
       bots = await deps.bots.list()
@@ -550,8 +587,8 @@ export function giveJob(deps: Deps, teamKey: string, text: string, role?: string
     if (!bot)
       return fail(
         role
-          ? `${team.name} has no bot "${role}".`
-          : `${team.name} has no bot yet. Open the team on the web or phone to make its bots.`,
+          ? `${team.name} has no bot "${role}" in your account. See the team: gizzi company team ${team.id}`
+          : `${team.name}'s lead is still to be made. Make it: gizzi company create ${team.id}`,
       )
     // Trying the same job again uses the card already on the board.
     const tried = await deps.cache.readTried()
