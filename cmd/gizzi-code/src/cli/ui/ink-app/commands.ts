@@ -263,6 +263,7 @@ const COMMANDS = memoize((): Command[] => [
   routines,
   sleep,
   pods,
+  company,
   connections,
   computers,
   decisions,
