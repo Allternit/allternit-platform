@@ -237,7 +237,7 @@ struct CompanySeatView: View {
         }
         Section {
             if let holder = seat.holder {
-                CompanyField(label: holder.isBot ? "Bot’s name here" : "Name", value: holder.name) { store.rename(holder, to: $0) }
+                CompanyField(label: holder.isBot ? "Bot’s name here" : "Name", value: holder.name, isBot: holder.isBot) { store.rename(holder, to: $0) }
             }
             CompanyField(label: "Title", value: seat.title) { store.setTitle(seat.id, $0); return true }
             let boss = store.seats.first { $0.id == seat.boss }
@@ -717,9 +717,9 @@ struct CompanyTeamView: View {
             Section {
                 if team.own == nil {
                     CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(id)", $0); return true }
-                    CompanyField(label: "Lead’s name", value: store.leadName(team)) { name in
+                    CompanyField(label: "Lead’s name", value: store.leadName(team), isBot: true) { name in
                         if let lead = store.lead(team), crew.contains(where: { $0.id == lead.id }) {
-                            guard !bots.bots.contains(where: { $0.id != lead.id && $0.botDisplayName.lowercased() == name.lowercased() }) else { return false }
+                            guard !CompanyWords.cantReach(name), !bots.bots.contains(where: { $0.id != lead.id && $0.botDisplayName.lowercased() == name.lowercased() }) else { return false }
                             Task { await store.renameBot(lead, to: name) }
                             return true
                         }

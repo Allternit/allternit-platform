@@ -317,10 +317,12 @@ struct CompanyField: View {
     let value: String
     var placeholder = ""
     var allowsEmpty = false
+    /// A bot's name can also be refused because other bots can't send work to it.
+    var isBot = false
     let onSave: (String) -> Bool
 
     @State private var text = ""
-    @State private var taken = false
+    @State private var bad: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -331,11 +333,11 @@ struct CompanyField: View {
                 .submitLabel(.done)
                 .accessibilityLabel(label)
                 .frame(minHeight: 28)
-            if taken { Text("Someone here already has that name.").font(.footnote).foregroundStyle(Theme.statusError) }
+            if let bad { Text(bad).font(.footnote).foregroundStyle(Theme.statusError) }
         }
         .onAppear { text = value }
         .onChange(of: value) { _, next in if !focused { text = next } }
-        .onChange(of: text) { _, _ in taken = false }
+        .onChange(of: text) { _, _ in bad = nil }
         .onChange(of: focused) { _, now in if !now { save() } }
         .onDisappear(perform: save)
         .companyRow()
@@ -345,7 +347,8 @@ struct CompanyField: View {
         let next = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard next != value else { return }
         guard !next.isEmpty || allowsEmpty else { text = value; return }
-        taken = !onSave(next)
+        guard !onSave(next) else { return }
+        bad = isBot && CompanyWords.cantReach(next) ? CompanyWords.unreachable : "Someone here already has that name."
     }
 }
 

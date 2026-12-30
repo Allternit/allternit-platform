@@ -248,6 +248,19 @@ final class OfficeOwnTeamsTests: XCTestCase {
         return store
     }
 
+    func testABuiltInBotIsNotRenamedToANameOtherBotsCannotReach() async throws {
+        let api = CompanyBotAPI(roster: { [] }, create: { _ in throw Off() }, update: { _, _ in throw Off() })
+        let store = await store(try CompanyJSON(parsing: #"{"made":true,"joined":["support"],"names":{},"seats":[]}"#), api: api)
+        let team = try XCTUnwrap(store.team("support")), was = store.leadName(team)
+        let lead = CompanySeat.Holder(isBot: true, name: was, isYou: false, art: nil)
+        for name in ["Help/Desk", "list", "ROSTER", " teammates ", "?", "*"] {
+            XCTAssertFalse(store.rename(lead, to: name), name)
+            XCTAssertEqual(store.leadName(team), was, name)
+        }
+        XCTAssertTrue(store.rename(lead, to: "Listings"))
+        XCTAssertEqual(store.leadName(team), "Listings")
+    }
+
     func testATeamCanBeMadeChangedAndRemovedAndNothingElseIsLost() async throws {
         let api = CompanyBotAPI(roster: { [] }, create: { _ in throw Off() }, update: { _, _ in throw Off() })
         let store = await store(try CompanyJSON(parsing: #"{"made":true,"joined":["support"],"crew":{"support":{"lead":"a"}},"futureField":{"keep":1},"setup":{"off":[]}}"#), api: api)

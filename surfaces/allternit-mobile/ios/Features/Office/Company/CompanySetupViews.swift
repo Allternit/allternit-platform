@@ -423,7 +423,7 @@ private struct SetupTeams: View {
                     }
                 } else {
                     CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(team.id)", $0); return true }
-                    CompanyField(label: "Lead’s name", value: lead) { store.rename(.init(isBot: true, name: lead, isYou: false, art: nil), to: $0) }
+                    CompanyField(label: "Lead’s name", value: lead, isBot: true) { store.rename(.init(isBot: true, name: lead, isYou: false, art: nil), to: $0) }
                     ForEach(crew) { bot in
                         Toggle(isOn: flip(CompanyPlace.key(team.id, bot.key), off)) {
                             HStack(spacing: 12) { CompanyArt(art: bot.art, size: 28); Text(bot.name) }

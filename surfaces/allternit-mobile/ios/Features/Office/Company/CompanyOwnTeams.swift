@@ -165,7 +165,7 @@ struct CompanyOwnTeam: Identifiable, Equatable, Sendable {
             if CompanyWords.trim(bot.name).isEmpty {
                 add(bot.id, .name, "Give this bot a name.")
             } else if bot.use == nil, CompanyWords.cantReach(bot.name) {
-                add(bot.id, .name, "Other bots can’t send work to this name. Pick another one.")
+                add(bot.id, .name, CompanyWords.unreachable)
             } else if before.contains(where: { CompanyWords.same($0.name, bot.name) }) {
                 add(bot.id, .name, "Another bot in this team has this name.")
             } else if let twin = elsewhere.first(where: { CompanyWords.same($0.bot.name, bot.name) }) {
@@ -189,6 +189,7 @@ enum CompanyWords {
     }
     static func same(_ a: String, _ b: String) -> Bool { trim(a).lowercased() == trim(b).lowercased() }
 
+    static let unreachable = "Other bots can’t send work to this name. Pick another one."
     /// Names a bot message reads as an address, or as a question about who is there.
     static func cantReach(_ name: String) -> Bool {
         name.contains("/") || ["list", "?", "*", "roster", "teammates"].contains(trim(name).lowercased())

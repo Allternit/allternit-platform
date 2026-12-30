@@ -604,7 +604,7 @@ final class CompanyStore: ObservableObject {
         }
     }
 
-    /// Renames a person or bot on every seat they hold. False when someone else has the name.
+    /// Renames a person or bot on every seat they hold. False when someone else has the name, or other bots can't send work to it.
     @discardableResult
     func rename(_ holder: CompanySeat.Holder, to raw: String) -> Bool {
         let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -619,6 +619,7 @@ final class CompanyStore: ObservableObject {
             Task { [team] in do { try await saveTeam(team) } catch { problem = CompanyProblem.text(error) } }
             return true
         }
+        guard !holder.isBot || !CompanyWords.cantReach(to) else { return false }
         edit { c in
             c["seats"] = .array((c["seats"]?.items ?? []).map { seat in
                 guard seat["holder"]?["name"]?.text == holder.name, (seat["holder"]?["kind"]?.text == "bot") == holder.isBot, var next = seat["holder"] else { return seat }
@@ -851,6 +852,7 @@ final class CompanyStore: ObservableObject {
     /// A new name for a made bot, in its own profile.
     func renameBot(_ bot: AgentRecord, to name: String) async {
         do {
+            guard !CompanyWords.cantReach(name) else { throw CompanyProblem(CompanyWords.unreachable) }
             guard let row = try await MeetAgentsAPI.roster().first(where: { $0.id == bot.id }) else { throw CompanyProblem("That bot is not here any more.") }
             var profile = row.profile, config = row.config
             profile["displayName"] = .string(name)
