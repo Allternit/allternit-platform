@@ -222,7 +222,8 @@ phone. It does not set one up. It needs `gizzi login`.
 
 ```bash
 gizzi company                       # name, teams, renewals, brain
-gizzi company teams                 # leads and rules
+gizzi company teams                 # your own and the built-in teams, their bots and rules
+gizzi company team Engineering      # one team: what each bot does, owns and asks first
 gizzi company renewals
 gizzi company brain                 # saved facts and their sources
 gizzi company ask "how much is bread?"
@@ -237,11 +238,74 @@ gizzi company job Engineering "Triage the new bugs"    # --bot "QA Reviewer" for
 - The workspace is the organization this computer signed in under. Use `--org <id>` or `--org personal`
   for another one. To change the default, sign in again while that organization is active.
 - `ask` sends the question and the saved facts to your Allternit model. It answers only from those.
-- `add-rule` also writes the team's rules into its bots' instructions.
+- `add-rule` also writes the team's rules into the instructions of the bots that were made for it.
 - `set-seat-rule` only makes a rule stricter. Loosen or remove one in Office, signed in.
-- `job` goes to the team's lead as a new task and waits for the reply. If it cannot start, the command to
+- `job` goes to the team's lead as a new task and waits for the reply. When nobody leads the team, pick a bot
+  with `--bot`. If it cannot start, the command to
   try again is printed. If it fails later, the reason is printed with the card to open.
 - Bots, jobs and rules for bots go through the Allternit gateway, so Allternit Desktop (or
   `ALLTERNIT_API_URL`) must be reachable. Reading and editing the company does not.
 - Offline, the copy saved on this computer is shown, and changes are saved the next time you run a command
   online. If the company changed on another device first, the newer version is kept and you are told.
+- `/company` inside Gizzi Code shows the same teams and which bots are still to be made. It only reads.
+
+### Teams of your own
+
+These commands make and change [teams and bots of your own](/guides/office-company#teams-and-bots-of-your-own). They need the
+account, so they do nothing offline.
+
+```bash
+gizzi company add-team "Morning bake" --line "Plans and checks each day's baking" --lead Mila \
+  --bot "Mila: Plans what to bake tomorrow" --bot "Otto: Keeps the ingredient list"
+gizzi company edit-bot "Morning bake" Otto --owns "Ingredient list" --ask "Ordering from a supplier"
+gizzi company add-bot "Morning bake" Pippo --job "Keeps the pick-up calendar" --use "Calendar helper"
+gizzi company edit-team "Morning bake" --goal "Fresh bread by seven"
+gizzi company remove-bot "Morning bake" Pippo        # asks first
+gizzi company remove-team "Morning bake"             # asks first
+gizzi company turn-off "Morning bake" Otto           # leave one bot out; turn-on puts it back
+gizzi company turn-on Sales                          # built-in teams too
+```
+
+- `--use` puts a bot you already have in the place. Nothing about it is changed. `add-job <team> <bot>` puts the job of
+  the place in its instructions, and only that part. A bot that is only on one device can't be used.
+- `--first`, `--ask`, `--owns`, `--splits`, `--lead` and `--art` set the rest of a bot. Repeat `--ask` and `--owns` for
+  more than one. `""` clears a field.
+- These commands save the team and make no bot. Text over a limit is refused, not cut.
+
+**Make the bots.** `create` first shows every team and bot by name, and which are new, which you have and which you
+still have to choose. It makes them only after your yes.
+
+```bash
+gizzi company create                                 # the whole company, as planned in Set up
+gizzi company create "Morning bake"                  # one team
+gizzi company choose "Morning bake" Otto --new       # you already have an Otto: make a new one, or --use <bot>
+```
+
+In a script there is nobody to say yes. The list then ends with a code, and `--confirm <code>` makes exactly that list.
+When the list has changed, the code no longer works and you see the new list. If a bot can't be made, the others are,
+and running `create` again makes only what is missing.
+
+<Note>
+A new bot has no sign-ins, tools or schedules until you add them. A bot made in the terminal starts on **Ask first**,
+because the terminal can't show that you are the one who added it. It waits for your yes before it acts, and before it
+hands work to another bot. Change that in the app, signed in. See
+[Bots added without a person](/api/autonomy#bots-added-without-a-person).
+</Note>
+
+**Files.** `export` writes your own teams to a file, and `import` reads them.
+
+```bash
+gizzi company export teams.json                      # --team "Morning bake" for one
+gizzi company import teams.json                      # shows what would happen, saves nothing
+gizzi company import teams.json --apply              # saves the teams as a draft
+gizzi company restore <backup>                       # puts back the company as it was before an import
+```
+
+- An import first shows the account and workspace it goes to, every team and bot, and which are new, which you have and
+  which clash with a name you already have.
+- With `--apply` it keeps a copy of your whole company on this computer, then saves. It never makes a bot. A team you
+  have that is different in the file is left alone unless you add `--replace`.
+- The smallest file is `{"teams": [{"name": "Oven", "bots": [{"n": "Bea", "job": "Heats the oven"}]}]}`. A team or bot
+  without an id is matched by its name.
+- `restore` undoes every change since the copy was made, also ones from other devices. Bots stay in your account.
+- Signing this computer out removes the copies.
