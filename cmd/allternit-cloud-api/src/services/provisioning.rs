@@ -708,6 +708,11 @@ pub trait ProvisionBackend: Send + Sync + std::fmt::Debug {
     fn provisions_in_background(&self) -> bool {
         false
     }
+    /// Ok when the host answers and accepts our credentials, so it can be
+    /// asked to create, start or stop a computer. Changes nothing.
+    async fn ping(&self) -> Result<(), ProvisionError> {
+        Err(unsupported("pings"))
+    }
     /// After `create`: write `files` (the bootstrap contract) and start the
     /// computer. Orgo also runs its first-boot setup here.
     async fn first_boot(&self, name: &str, files: &[InstanceFile]) -> Result<(), ProvisionError> {
@@ -1443,6 +1448,22 @@ pub fn snapshot_alias_for(incus_name: &str) -> String {
 
 #[async_trait]
 impl ProvisionBackend for IncusHttpBackend {
+    async fn ping(&self) -> Result<(), ProvisionError> {
+        let (status, json) = self.transport.request(reqwest::Method::GET, "/1.0", None).await?;
+        if !is_success(status) {
+            return Err(error_from_status(status, &json));
+        }
+        // Incus answers `/1.0` with 200 to a client it does not trust, and
+        // refuses that client everywhere else.
+        if json.pointer("/metadata/auth").and_then(|value| value.as_str()) != Some("trusted") {
+            return Err(ProvisionError::Api {
+                status: 403,
+                message: "Incus does not trust the client certificate".to_string(),
+            });
+        }
+        Ok(())
+    }
+
     async fn create(&self, spec: &ProvisionSpec) -> Result<(), ProvisionError> {
         let alias = spec.image.strip_prefix("local:").unwrap_or(&spec.image);
         let mut config = serde_json::json!({
@@ -2019,6 +2040,17 @@ pub fn select_host(
         })
         .map(|host| host.id.clone())
 }
+
+/// How many customer hosts [`ProvisioningService::probe_hosts`] called, and
+/// how many of them did not answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostReach {
+    pub checked: usize,
+    pub unreachable: usize,
+}
+
+/// How long one host may take to answer [`ProvisioningService::probe_hosts`].
+const HOST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 // ---------------------------------------------------------------------------
 // State machine
@@ -4355,6 +4387,44 @@ impl ProvisioningService {
         self.registry.backend(host_id, endpoint.trim_end_matches('/')).await
     }
 
+    /// Call every enabled Incus host that takes customer computers, all at
+    /// once. Reserved hosts (see [`ALWAYS_RESERVED_HOSTS`]) are left out: they
+    /// answer while every customer computer is out of reach. Orgo hosts are
+    /// left out too; they are a vendor API, not a server of ours.
+    pub async fn probe_hosts(&self) -> Result<HostReach, ApiError> {
+        let hosts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, incus_endpoint FROM provisioned_hosts WHERE enabled = TRUE ORDER BY id",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        let reserved = reserved_hosts();
+        let probes = hosts
+            .into_iter()
+            .filter(|(id, endpoint)| !is_reserved_host_with(&reserved, id) && !is_orgo_endpoint(endpoint))
+            .map(|(id, endpoint)| async move {
+                let ping = async {
+                    let backend = self
+                        .registry
+                        .backend(&id, endpoint.trim_end_matches('/'))
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    backend.ping().await.map_err(|error| error.to_string())
+                };
+                let result = tokio::time::timeout(HOST_PROBE_TIMEOUT, ping)
+                    .await
+                    .unwrap_or_else(|_| Err("no answer in time".to_string()));
+                if let Err(error) = &result {
+                    tracing::warn!(host_id = %id, %error, "cloud computer host is unreachable");
+                }
+                result.is_ok()
+            });
+        let answers = futures::future::join_all(probes).await;
+        Ok(HostReach {
+            checked: answers.len(),
+            unreachable: answers.iter().filter(|ok| !**ok).count(),
+        })
+    }
+
     /// One reconciliation pass: poll the backend for every live instance and
     /// converge the row status + metering. Started as a background task by
     /// `start_provisioning_reconcile_task`.
@@ -5001,6 +5071,19 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn incus_ping_needs_a_trusted_certificate() {
+        for (auth, ok) in [("trusted", true), ("untrusted", false)] {
+            let mock = Arc::new(MockTransport::default());
+            mock.responses
+                .lock()
+                .unwrap()
+                .push_back((200, serde_json::json!({ "metadata": { "auth": auth } })));
+            let backend = IncusHttpBackend::with_transport(Box::new(SharedTransport(mock)));
+            assert_eq!(backend.ping().await.is_ok(), ok, "{auth}");
+        }
+    }
+
     fn create_operation_response(name: &str) -> (u16, serde_json::Value) {
         (
             200,
@@ -5575,6 +5658,7 @@ pub(crate) mod pg_tests {
         /// First boot runs in the background, as on Orgo.
         background: bool,
         fail_start: bool,
+        fail_ping: bool,
     }
 
     #[async_trait]
@@ -5588,6 +5672,12 @@ pub(crate) mod pg_tests {
         }
         fn provisions_in_background(&self) -> bool {
             self.background
+        }
+        async fn ping(&self) -> Result<(), ProvisionError> {
+            if self.fail_ping {
+                return Err(ProvisionError::Request("no route to host".to_string()));
+            }
+            Ok(())
         }
         async fn create(&self, spec: &ProvisionSpec) -> Result<(), ProvisionError> {
             self.created.lock().unwrap().push(spec.clone());
@@ -6970,6 +7060,22 @@ pub(crate) mod pg_tests {
     }
 
     // ---- Orgo routing, guards, idle and first boot ---------------------------
+
+    /// 2026-12-19 to 12-30: standby was unreachable for 11 days while the
+    /// health check said ok. The mail host and Orgo must not hide that.
+    #[tokio::test]
+    async fn probe_hosts_reports_an_unreachable_customer_host() {
+        let pool = migrated_pool().await;
+        insert_host(&pool, "host_standby", 8, 16384, 200).await;
+        insert_host(&pool, "host_mail", 8, 16384, 200).await;
+        insert_orgo_host(&pool, "host_orgo", 40, 163840, 400).await;
+        for (fail_ping, unreachable) in [(true, 1), (false, 0)] {
+            let backend = Arc::new(MockBackend { fail_ping, ..Default::default() });
+            let service =
+                ProvisioningService::with_registry(pool.clone(), Arc::new(StaticRegistry { backend }));
+            assert_eq!(service.probe_hosts().await.unwrap(), HostReach { checked: 1, unreachable });
+        }
+    }
 
     async fn insert_orgo_host(pool: &PgPool, id: &str, cpu: i64, mem: i64, disk: i64) {
         sqlx::query(

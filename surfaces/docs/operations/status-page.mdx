@@ -52,7 +52,9 @@ Email to the alert address on a change to Down, on recovery, and a reminder ever
 
 ## Incus host check (cloud computer network)
 
-`/api/v1/health/computers` reads the database only. It does not see the Incus host, so when dnsmasq for `incusbr0` stops (2026-11-10, inotify limit), the page shows it only later, as provisioning failures. The host-side check is in `infrastructure/vps-desktop-cloud/apply-nesting.sh`:
+`/api/v1/health/computers` reads the database and makes one authenticated call to every enabled Incus host that takes customer computers. If none of them answers within 3 seconds it returns `down` with `hosts_unreachable` (HTTP 503). If only some answer it returns `degraded` with `some_hosts_unreachable`. The mail server and Orgo hosts are not called. Runbook: [cloud-api can't reach the host](/operations/cloud-computer-network#cloud-api-cant-reach-the-host).
+
+It does not see the network inside a host, so when dnsmasq for `incusbr0` stops (2026-11-10, inotify limit), the page shows it only later, as provisioning failures. The host-side check is in `infrastructure/vps-desktop-cloud/apply-nesting.sh`:
 
 ```bash
 CHECK_ONLY=1 bash apply-nesting.sh

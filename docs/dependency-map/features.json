@@ -1194,6 +1194,7 @@
       "touches": [
         "allternit/cmd/allternit-cloud-api/src/routes/account_cloud_target.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/account_compute.rs",
+        "allternit/cmd/allternit-cloud-api/src/routes/health.rs",
         "allternit/cmd/allternit-cloud-api/src/routes/runtime_presence.rs",
         "allternit/cmd/gizzi-code/src/cli/work/start-session.ts",
         "allternit-ai/src/lib/cloud-default.ts",
@@ -1220,6 +1221,10 @@
         {
           "on": "2026-10-10",
           "note": "D1b (task K5): guest images install the Allternit Driver and its runtime deps (python3, pyatspi/at-spi2-core or comtypes, xdotool/scrot), publish a session bus for AT-SPI (run.sh writes /run/allternit/session-bus.env; the headless image adds allternit-session-bus.service), and validate-image.sh / validate-windows-image.ps1 check the hello capability report and a real read_ui before publish."
+        },
+        {
+          "on": "2026-12-30",
+          "note": "GET /api/v1/health/computers now calls every customer Incus host, so the status page shows Cloud computers as down when cloud-api cannot reach them. The mail server's Tailscale key expired on 2026-12-19 and the database-only check said ok for 11 days."
         }
       ],
       "evidence": [
