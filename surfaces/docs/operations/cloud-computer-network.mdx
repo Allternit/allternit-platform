@@ -5,7 +5,26 @@ description: "Runbook for cloud computers that lose network or can't start, the 
 
 **Status: AVAILABLE.** See [status labels](/architecture#status-labels).
 
-Cloud computers are unprivileged Incus containers (image `allternit-cloud-computer`, profile `default`). Each gets its IPv4 address from the dnsmasq that Incus runs for the `incusbr0` bridge. This page covers two host-level problems: dnsmasq stops (computers lose network or never come up) and the sandbox can't start inside a computer.
+Cloud computers are unprivileged Incus containers (image `allternit-cloud-computer`, profile `default`). Each gets its IPv4 address from the dnsmasq that Incus runs for the `incusbr0` bridge. This page covers three host-level problems: cloud-api can't reach the host, dnsmasq stops (computers lose network or never come up), and the sandbox can't start inside a computer.
+
+## cloud-api can't reach the host
+
+cloud-api runs on the mail server and controls `allternit-standby` over Tailscale. If either server is logged out of Tailscale, computers that are running keep running, but none can be created, started, woken or stopped.
+
+### Symptoms
+
+- `GET https://api.allternit.com/api/v1/health/computers` returns 503 with `hosts_unreachable`, and the status page shows Cloud computers as down.
+- The cloud-api log on the mail server repeats `cloud computer host is unreachable` and `reconcile: status poll failed, skipping`.
+
+### Check and fix
+
+```bash
+tailscale status        # on the mail server; "Logged out." means its login expired
+```
+
+Open the login link it prints and approve the server, then turn off key expiry for it in the Tailscale admin console. If Tailscale is fine, check that Incus is running on the host (`systemctl status incus`). A log line that says Incus does not trust the client certificate means the certificate was removed or replaced on the host.
+
+On 2026-12-19 the mail server's Tailscale key expired. Nobody noticed for 11 days, because the health check then read only the database.
 
 ## Cloud computers lose network or can't start
 
@@ -88,7 +107,7 @@ incus exec <name> -- bwrap --ro-bind / / --unshare-net true && echo ok
 
 ## Monitoring
 
-The status page watches cloud computers through `GET /api/v1/health/computers` ([Status page](/operations/status-page)). That endpoint reads the database only, so a stopped dnsmasq shows up late, as provisioning failures. The host-side check is `CHECK_ONLY=1 apply-nesting.sh`: it exits 1 and sends an ops alert (when `ALLTERNIT_OPS_ALERT_URL` and `_TOKEN` are in `/etc/allternit-backup/backup.env`) if `fs.inotify.max_user_instances` is under 8192 or `incusbr0` is not CREATED. See the status page doc for how to run it every few minutes.
+The status page watches cloud computers through `GET /api/v1/health/computers` ([Status page](/operations/status-page)). That endpoint reads the database and checks that each customer host answers, but it does not see the network inside a host, so a stopped dnsmasq shows up late, as provisioning failures. The host-side check is `CHECK_ONLY=1 apply-nesting.sh`: it exits 1 and sends an ops alert (when `ALLTERNIT_OPS_ALERT_URL` and `_TOKEN` are in `/etc/allternit-backup/backup.env`) if `fs.inotify.max_user_instances` is under 8192 or `incusbr0` is not CREATED. See the status page doc for how to run it every few minutes.
 
 ## Related
 

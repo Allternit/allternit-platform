@@ -12,7 +12,7 @@ use axum::{extract::State, response::IntoResponse, Json};
 use chrono::Utc;
 use std::sync::Arc;
 
-use crate::ApiState;
+use crate::{services::HostReach, ApiState};
 
 /// Basic health check response
 #[derive(Debug, serde::Serialize)]
@@ -239,9 +239,11 @@ pub async fn metrics(State(state): State<Arc<ApiState>>) -> impl IntoResponse {
 // Cloud computer provisioning health (public, for the status page prober)
 // ---------------------------------------------------------------------------
 
-/// Hard budget for the whole probe.
-const COMPUTERS_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
-/// A result is reused this long so a 1-minute prober cannot load the database.
+/// Hard budget for the whole probe: the host calls (3 seconds at most) plus the
+/// database. The status page gives up after 8 seconds.
+const COMPUTERS_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+/// A result is reused this long so a 1-minute prober cannot load the database
+/// or the hosts.
 const COMPUTERS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// Provisioning failures in the last hour that mark the lane degraded.
 const COMPUTERS_ERROR_THRESHOLD: i64 = 3;
@@ -255,6 +257,7 @@ pub(crate) fn computers_status(
     enabled_hosts: i64,
     hosts_with_capacity: i64,
     recent_errors: i64,
+    reach: HostReach,
 ) -> (&'static str, Vec<&'static str>) {
     let mut reasons = Vec::new();
     if !db_ok {
@@ -264,6 +267,13 @@ pub(crate) fn computers_status(
     if enabled_hosts == 0 {
         reasons.push("no_enabled_hosts");
         return ("down", reasons);
+    }
+    if reach.checked > 0 && reach.unreachable == reach.checked {
+        reasons.push("hosts_unreachable");
+        return ("down", reasons);
+    }
+    if reach.unreachable > 0 {
+        reasons.push("some_hosts_unreachable");
     }
     if hosts_with_capacity == 0 {
         reasons.push("no_host_capacity");
@@ -278,9 +288,10 @@ pub(crate) fn computers_status(
     }
 }
 
-async fn probe_computers(db: &sqlx::PgPool) -> (&'static str, Vec<&'static str>) {
+async fn probe_computers(state: &ApiState) -> (&'static str, Vec<&'static str>) {
+    let db = &state.db;
     if sqlx::query("SELECT 1").fetch_one(db).await.is_err() {
-        return computers_status(false, 0, 0, 0);
+        return computers_status(false, 0, 0, 0, HostReach::default());
     }
     let hosts: Option<(i64, i64)> = sqlx::query_as(
         "SELECT COUNT(*)::bigint, \
@@ -299,9 +310,10 @@ async fn probe_computers(db: &sqlx::PgPool) -> (&'static str, Vec<&'static str>)
     .fetch_one(db)
     .await
     .ok();
-    match (hosts, errors) {
-        (Some((enabled, with_capacity)), Some(errs)) => {
-            computers_status(true, enabled, with_capacity, errs)
+    let reach = state.provisioning_service.probe_hosts().await.ok();
+    match (hosts, errors, reach) {
+        (Some((enabled, with_capacity)), Some(errs), Some(reach)) => {
+            computers_status(true, enabled, with_capacity, errs, reach)
         }
         // Tables unreadable while the connection works: the lane is not usable.
         _ => ("down", vec!["provisioning_state_unreadable"]),
@@ -313,8 +325,9 @@ async fn probe_computers(db: &sqlx::PgPool) -> (&'static str, Vec<&'static str>)
 /// GET /api/v1/health/computers
 ///
 /// Public, unauthenticated. Reports whether provisioning can work: database
-/// reachable, at least one enabled host with free capacity, and no burst of
-/// recent provisioning failures. Never returns secrets, host names, or counts.
+/// reachable, at least one enabled host with free capacity, the customer hosts
+/// answering an authenticated call, and no burst of recent provisioning
+/// failures. Never returns secrets, host names, or counts.
 /// 200 for ok/degraded, 503 for down. Cached for 30 seconds.
 pub async fn computers_health(State(state): State<Arc<ApiState>>) -> impl IntoResponse {
     let cached = COMPUTERS_CACHE
@@ -327,7 +340,7 @@ pub async fn computers_health(State(state): State<Arc<ApiState>>) -> impl IntoRe
         Some(body) => body,
         None => {
             let (status, reasons) =
-                match tokio::time::timeout(COMPUTERS_BUDGET, probe_computers(&state.db)).await {
+                match tokio::time::timeout(COMPUTERS_BUDGET, probe_computers(&state)).await {
                     Ok(result) => result,
                     Err(_) => ("degraded", vec!["probe_timeout"]),
                 };
@@ -353,17 +366,33 @@ pub async fn computers_health(State(state): State<Arc<ApiState>>) -> impl IntoRe
 #[cfg(test)]
 mod computers_tests {
     use super::computers_status;
+    use crate::services::HostReach;
+
+    const ALL_UP: HostReach = HostReach { checked: 2, unreachable: 0 };
 
     #[test]
     fn rolls_up_reason_codes() {
-        assert_eq!(computers_status(true, 2, 1, 0), ("ok", vec![]));
-        assert_eq!(computers_status(false, 2, 1, 0).0, "down");
-        assert_eq!(computers_status(true, 0, 0, 0), ("down", vec!["no_enabled_hosts"]));
-        assert_eq!(computers_status(true, 2, 0, 0), ("degraded", vec!["no_host_capacity"]));
+        assert_eq!(computers_status(true, 2, 1, 0, ALL_UP), ("ok", vec![]));
+        assert_eq!(computers_status(false, 2, 1, 0, ALL_UP).0, "down");
+        assert_eq!(computers_status(true, 0, 0, 0, ALL_UP), ("down", vec!["no_enabled_hosts"]));
+        assert_eq!(computers_status(true, 2, 0, 0, ALL_UP), ("degraded", vec!["no_host_capacity"]));
         assert_eq!(
-            computers_status(true, 2, 0, 5),
+            computers_status(true, 2, 0, 5, ALL_UP),
             ("degraded", vec!["no_host_capacity", "recent_provisioning_failures"])
         );
-        assert_eq!(computers_status(true, 1, 1, 2).0, "ok");
+        assert_eq!(computers_status(true, 1, 1, 2, ALL_UP).0, "ok");
+    }
+
+    #[test]
+    fn unreachable_hosts_are_not_ok() {
+        let reach = |checked, unreachable| HostReach { checked, unreachable };
+        assert_eq!(
+            computers_status(true, 3, 3, 0, reach(1, 1)),
+            ("down", vec!["hosts_unreachable"])
+        );
+        assert_eq!(
+            computers_status(true, 3, 3, 0, reach(2, 1)),
+            ("degraded", vec!["some_hosts_unreachable"])
+        );
     }
 }
