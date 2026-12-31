@@ -319,7 +319,8 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
             if (holder != null) CompanyEdit(if (holder.isBot) "Bot’s name" else "Name", holder.name, "companySeatName") { v ->
                 // A bot of a team of your own has its name in the team, so the team, its bot and the seat change together.
                 val place = if (holder.isBot) ctx.company.ownPlaceOf(holder.botId, holder.name) else null
-                if (place != null) ctx.renameOwn(scope, place.first, place.second.id, v)
+                if (holder.isBot && cantReach(v)) CANT_REACH
+                else if (place != null) ctx.renameOwn(scope, place.first, place.second.id, v)
                 else if (ctx.company.renameHolder(holder, v) == null) "Someone here already has that name."
                 else { ctx.edit { it.renameHolder(holder, v) ?: it }; null }
             }
@@ -583,7 +584,7 @@ internal fun TeamPage(ctx: CompanyContext, id: String) {
             CompanyTitle("About this team")
             if (own == null) {
                 CompanyEdit("Team name", ctx.teamName(team), "companyTeamName") { v -> ctx.edit { it.setName("team:$id", v) }; null }
-                if (lead == null) CompanyEdit("Lead’s name", leadName, "companyLeadName") { v -> ctx.edit { it.setName("bot:${team.lead}", v) }; null }
+                if (lead == null) CompanyEdit("Lead’s name", leadName, "companyLeadName") { v -> if (cantReach(v)) CANT_REACH else { ctx.edit { it.setName("bot:${team.lead}", v) }; null } }
             }
             val over = ctx.seats.firstOrNull { it.id == ctx.catalog.overseerOf(company, team) }
             if (joined) CompanyLine("Who oversees it", over?.let { "${it.title}, ${who(it.holder)}" } ?: "Nobody", "companyTeamOver", onClick = { choose = "over" })
@@ -652,7 +653,8 @@ internal fun TeamBotPage(ctx: CompanyContext, item: String) {
         item("name") {
             CompanyEdit("Name", bot.displayName, "companyBotName") { v ->
                 val ours = team?.own
-                if (ctx.bots.bots.any { it.id != bot.id && it.displayName.equals(v, true) }) "Someone here already has that name."
+                if (cantReach(v)) CANT_REACH
+                else if (ctx.bots.bots.any { it.id != bot.id && it.displayName.equals(v, true) }) "Someone here already has that name."
                 else if (ours != null && mine != null && mine.use == null && bot.madeFor(ours.id, mine.id)) ctx.renameOwn(scope, ours, mine.id, v)
                 else { scope.attempt(ctx.store) { ctx.store.renameBot(ctx.bots, bot.id, v) }; null }
             }

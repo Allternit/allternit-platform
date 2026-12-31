@@ -252,7 +252,7 @@ private fun TeamCard(ctx: CompanyContext, d: CompanyDraft, choice: TeamChoice, o
             if (t.own == null) {
                 CompanyEdit("Team name", ctx.teamName(t), "companySetupTeamName") { v -> ctx.edit { it.setName("team:${t.id}", v) }; null }
                 // A lead that exists is renamed on its own page, so the bot and this name never differ.
-                if (ctx.company.crew(t.id)["lead"] == null) CompanyEdit("Lead’s name", ctx.leadName(t), "companySetupLeadName") { v -> ctx.edit { it.setName("bot:${t.lead}", v) }; null }
+                if (ctx.company.crew(t.id)["lead"] == null) CompanyEdit("Lead’s name", ctx.leadName(t), "companySetupLeadName") { v -> if (cantReach(v)) CANT_REACH else { ctx.edit { it.setName("bot:${t.lead}", v) }; null } }
             }
             places.forEach { p ->
                 val mine = t.own?.bots?.firstOrNull { it.id == p.key }

@@ -111,6 +111,10 @@ internal enum class WrongField(val id: String) { Name("name"), Job("job"), Use("
 /** [at]: a bot's id, or `team`. */
 internal data class Wrong(val at: String, val field: WrongField, val why: String)
 
+/** Bots send each other work by name. These names are read as an address in a room, or as asking who is there. */
+internal fun cantReach(name: String): Boolean = '/' in name || lower(name) in setOf("list", "?", "*", "roster", "teammates")
+internal const val CANT_REACH = "Other bots can’t send work to this name. Pick another one."
+
 /** What has to change before this team can be saved, next to the owner's other teams. */
 internal fun wrongIn(t: OwnTeam, all: List<OwnTeam>): List<Wrong> {
     val out = mutableListOf<Wrong>()
@@ -128,6 +132,7 @@ internal fun wrongIn(t: OwnTeam, all: List<OwnTeam>): List<Wrong> {
         val before = bots.take(i)
         val twin = elsewhere.firstOrNull { same(it.first.name, b.name) }
         if (b.name.isBlank()) out += Wrong(b.id, WrongField.Name, "Give this bot a name.")
+        else if (b.use == null && cantReach(b.name)) out += Wrong(b.id, WrongField.Name, CANT_REACH)
         else if (before.any { same(it.name, b.name) }) out += Wrong(b.id, WrongField.Name, "Another bot in this team has this name.")
         else if (twin != null) out += Wrong(b.id, WrongField.Name, "${twin.second} already has a bot with this name.")
         if (b.job.isBlank()) out += Wrong(b.id, WrongField.Job, "Say what this bot does.")

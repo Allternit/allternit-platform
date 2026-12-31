@@ -46,6 +46,17 @@ class CompanyOwnTest {
         )
     }
 
+    @Test fun `refuses a name other bots can't send work to, but never drops a bot that has one`() {
+        fun shop(name: String, use: String = "") = OwnTeam(json("""{"id":"own-dddddd","name":"Shop","bots":[{"id":"b-dddddd","n":"$name","art":"originals/pip","job":"Sells"$use}]}"""))
+        for (name in listOf("Mila/Otto", "list", "LIST", "?", "*", "Roster", " teammates ")) {
+            assertEquals(name, listOf(Wrong("b-dddddd", WrongField.Name, CANT_REACH)), wrongIn(shop(name), own))
+            assertEquals(name, 1, readOwn(JsonArray(listOf(shop(name).raw))).single().bots.size)
+        }
+        // A bot that is yours already keeps its name.
+        assertEquals(emptyList<Wrong>(), wrongIn(shop("list", ""","use":"agent-shop""""), own))
+        for (name in listOf("Lister", "Team mates", "Rosa")) assertEquals(name, emptyList<Wrong>(), wrongIn(shop(name), own))
+    }
+
     @Test fun `knows for each place whether a bot is made, used, new or still a question`() {
         for (c in rows("fill")) {
             val answers = c.section("same").entries.associate { it.key to it.value.textOrNull()!! }
