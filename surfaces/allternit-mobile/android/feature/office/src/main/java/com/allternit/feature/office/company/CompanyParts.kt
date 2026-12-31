@@ -71,19 +71,33 @@ internal class CompanyContext(
 ) {
     val seats: List<Seat> get() = company.seats()
     /** Set up's one saved draft, the same one 3D shows. */
-    val draft: CompanyDraft get() = CompanyDraft(company.section("setup"), catalog)
-    /** The teams in the company, in the catalog's order. */
-    val teams: List<CatalogTeam> get() = company.joined().let { on -> catalog.teams.filter { it.id in on } }
+    val draft: CompanyDraft get() = CompanyDraft(company.section("setup"), catalog, own)
+    val own: List<OwnTeam> by lazy { company.own() }
+    /** Every team there is: the owner's own first, then the built-in ones. */
+    val allTeams: List<CatalogTeam> by lazy { catalog.allTeams(own) }
+    /** The teams in the company, in the same order. */
+    val teams: List<CatalogTeam> by lazy { company.inCompany().let { on -> allTeams.filter { it.id in on } } }
+    fun team(id: String?): CatalogTeam? = allTeams.firstOrNull { it.id == id }
 
     fun go(page: String, item: String? = null) = store.go(page, item)
     fun edit(change: (JsonObject) -> JsonObject) = store.edit(change)
-    fun teamName(t: CatalogTeam) = company.nameOf("team:${t.id}", t.name)
-    fun leadName(t: CatalogTeam) = bots.bot(company.crew(t.id)["lead"].orEmpty())?.displayName ?: company.nameOf("bot:${t.lead}", t.lead)
+    fun teamName(t: CatalogTeam) = nameOfTeam(t, company::nameOf)
+    /** The bot that leads it, once it is made. */
+    fun leadOf(t: CatalogTeam): BotRecord? = t.leadKey?.let { company.crew(t.id)[it] }?.let { bots.bot(it) }
+    /** Empty when nobody leads. */
+    fun leadName(t: CatalogTeam) = leadOf(t)?.displayName ?: nameOfLead(t, company::nameOf)
 
     /** The bots a team really has, its lead first. One that was deleted elsewhere is not listed. */
     fun crewOf(team: String): List<BotRecord> {
         val made = company.crew(team)
-        return (listOfNotNull(made["lead"]) + made.filterKeys { it != "lead" }.values).distinct().mapNotNull { bots.bot(it) }
+        val lead = this.team(team)?.leadKey
+        return (listOfNotNull(lead?.let { made[it] }) + made.filterKeys { it != lead }.values).distinct().mapNotNull { bots.bot(it) }
+    }
+
+    /** The bots a team still misses: never made, or deleted since. */
+    fun missing(team: String): List<Place> {
+        val made = company.crew(team)
+        return company.planTeam(catalog, team)?.places.orEmpty().filter { p -> made[p.key].let { it == null || (bots.bots.isNotEmpty() && bots.bot(it) == null) } }
     }
 
     /** A bot of this account by its holder's name, so a seat shows the bot's own face. */
@@ -237,8 +251,9 @@ internal fun CompanyNotice(text: String, action: String, testTag: String, modifi
 internal fun HolderFace(ctx: CompanyContext, holder: Holder?, size: Dp = 36.dp) {
     val c = AllternitTheme.colors
     if (holder?.isBot == true) {
-        val own = ctx.botNamed(holder.name)
-        if (own != null) BotAvatar(own, size) else ArtFace(holder.name, holder.art ?: ctx.catalog.teams.firstOrNull { ctx.company.nameOf("bot:${it.lead}", it.lead) == holder.name }?.art, size)
+        val real = holder.botId?.let { ctx.bots.bot(it) } ?: ctx.botNamed(holder.name)
+        if (real != null) BotAvatar(real, size)
+        else ArtFace(holder.name, holder.art ?: ctx.company.ownPlaceOf(null, holder.name)?.second?.art ?: ctx.catalog.teams.firstOrNull { nameOfLead(it, ctx.company::nameOf) == holder.name }?.art, size)
         return
     }
     Box(Modifier.size(size).clip(CircleShape).background(c.fillNeutral), contentAlignment = Alignment.Center) {
@@ -246,6 +261,17 @@ internal fun HolderFace(ctx: CompanyContext, holder: Holder?, size: Dp = 36.dp) 
         if (initials.isEmpty()) Icon(painterResource(DesignR.drawable.ph_user), null, tint = c.textSecondary, modifier = Modifier.size(size * 0.5f))
         else Text(initials, color = c.textPrimary, fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.SemiBold)
     }
+}
+
+/** A team's own look: its lead's, or its first bot's when nobody leads. */
+@Composable
+internal fun TeamFace(ctx: CompanyContext, t: CatalogTeam, size: Dp = 36.dp) = ArtFace(t.lead.ifEmpty { t.name }, ctx.catalog.artOf(t.art), size)
+
+/** The bot that has a place, or the place's picture while there is none. */
+@Composable
+internal fun PlaceFace(ctx: CompanyContext, name: String, art: String, bot: String?, size: Dp = 36.dp) {
+    val real = bot?.let { ctx.bots.bot(it) }
+    if (real != null) BotAvatar(real, size) else ArtFace(name, ctx.catalog.artOf(art), size)
 }
 
 /** A bot nobody has made yet, drawn from the catalog's art. */

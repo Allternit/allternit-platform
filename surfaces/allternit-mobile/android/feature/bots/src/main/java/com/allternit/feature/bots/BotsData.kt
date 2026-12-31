@@ -346,7 +346,12 @@ object BotsApi {
         val keys = listOf("name", "description", "type", "model", "provider", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile", "config", "system_prompt")
         val minimal = JsonObject(body.filterKeys { it in keys })
         return when (val r = send("POST", "agents", minimal, "create the bot", byPerson = true)) {
-            is BotsResult.Ok -> r.value.obj?.child("agent")?.str("id")?.let { BotsResult.Ok(it) } ?: BotsResult.Failed("The bot wasn't created.")
+            is BotsResult.Ok -> {
+                val id = r.value.obj?.child("agent")?.str("id") ?: return BotsResult.Failed("The bot wasn't created.")
+                // What other bots may hand to it goes on after, or they would not find it.
+                body["owns"]?.let { updateAgent(id, JsonObject(mapOf("owns" to it))) }
+                BotsResult.Ok(id)
+            }
             is BotsResult.Failed -> r
         }
     }

@@ -37,6 +37,7 @@ import com.allternit.feature.bots.BotAvatar
 import com.allternit.feature.bots.BotRecord
 import com.allternit.feature.bots.BotThread
 import com.allternit.feature.bots.TeamMapSheet
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -53,6 +54,7 @@ private val PEOPLE_VIEWS = listOf(
 
 @Composable
 internal fun PeoplePage(ctx: CompanyContext, item: String?) {
+    var making by rememberSaveable { mutableStateOf(false) }
     val view = PEOPLE_VIEWS.firstOrNull { it.id == item } ?: PEOPLE_VIEWS.first()
     var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
@@ -69,13 +71,14 @@ internal fun PeoplePage(ctx: CompanyContext, item: String?) {
         }
         when (view.id) {
             RIGHT_NOW -> rightNow(ctx, q)
-            "teams" -> teams(ctx, q)
+            "teams" -> teams(ctx, q) { making = true }
             "flows" -> flows(ctx, q)
             "yes" -> saysYes(ctx, q)
             "titles" -> titles(ctx, q)
             else -> chart(ctx, q)
         }
     }
+    if (making) OwnTeamEditor(ctx, null, onClose = { making = false }, onSaved = { ctx.go("team", it) })
 }
 
 /** The seats top down, each with how deep it sits. A loop in the record never hides a seat. */
@@ -99,7 +102,7 @@ private fun LazyListScope.chart(ctx: CompanyContext, q: String) {
             Column(Modifier.padding(start = if (q.isEmpty()) (depth.coerceAtMost(4) * 18).dp else 0.dp)) {
                 CompanyLine(who(s.holder), if (s.holder?.isBot == true) "${s.title}, bot" else s.title, "companySeat", onClick = { ctx.go("seat", s.id) }) { HolderFace(ctx, s.holder) }
                 teams.forEach { t ->
-                    Box(Modifier.padding(start = 18.dp)) { CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companySeatTeam", onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art, 28.dp) } }
+                    Box(Modifier.padding(start = 18.dp)) { CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companySeatTeam", onClick = { ctx.go("team", t.id) }) { TeamFace(ctx, t, 28.dp) } }
                 }
             }
         }
@@ -119,7 +122,7 @@ private fun LazyListScope.rightNow(ctx: CompanyContext, q: String) {
     teams.forEach { (t, shown) ->
         item("now-${t.id}") {
             CompanyCard {
-                CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companyNowTeam", onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) }
+                CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companyNowTeam", onClick = { ctx.go("team", t.id) }) { TeamFace(ctx, t) }
                 shown.forEach { b -> BotLine(ctx, b) { ctx.go("bot", "${t.id}/${b.id}") } }
             }
         }
@@ -135,7 +138,7 @@ internal fun teamLine(ctx: CompanyContext, t: CatalogTeam): String {
     return when {
         waits > 0 -> if (waits == 1) "1 needs you" else "$waits need you"
         crew.isEmpty() -> "Its bots are not made yet"
-        else -> "${ctx.leadName(t)} leads ${many((crew.size - 1).coerceAtLeast(0), "bot")}"
+        else -> ledBy(ctx.leadName(t), crew.count { it.id != ctx.leadOf(t)?.id })
     }
 }
 
@@ -170,18 +173,20 @@ internal fun AddPerson(ctx: CompanyContext, onAdded: (seat: String) -> Unit) {
 
 internal fun newSeatId(seats: List<Seat>) = "seat-${System.currentTimeMillis().toString(36)}-${seats.size}"
 
-private fun LazyListScope.teams(ctx: CompanyContext, q: String) {
-    val on = ctx.company.joined()
-    fun hit(t: CatalogTeam) = q.isEmpty() || "${ctx.teamName(t)} ${t.line} ${ctx.leadName(t)} ${t.jobs.joinToString(" ")}".contains(q, true)
+private fun LazyListScope.teams(ctx: CompanyContext, q: String, onNew: () -> Unit) {
+    val on = ctx.teams.map { it.id }.toSet()
+    fun hit(t: CatalogTeam) = q.isEmpty() || "${ctx.teamName(t)} ${t.line} ${ctx.leadName(t)} ${t.jobs.joinToString(" ")} ${t.own?.bots.orEmpty().joinToString(" ") { it.name }}".contains(q, true)
+    item("new") { CompanyButton("Make your own team", "companyOwnTeamNew", Modifier.padding(top = 8.dp)) { onNew() } }
     val mine = ctx.teams.filter { hit(it) }
     if (mine.isNotEmpty()) item("mine") { CompanyTitle("In your company") }
-    mine.forEach { t -> item("m-${t.id}") { CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companyTeam", onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) } } }
-    val rest = ctx.catalog.teams.filter { it.id !in on && hit(it) }
-    ctx.catalog.groups.forEach { (id, label) ->
+    mine.forEach { t -> item("m-${t.id}") { CompanyLine(ctx.teamName(t), teamLine(ctx, t), "companyTeam", onClick = { ctx.go("team", t.id) }) { TeamFace(ctx, t) } } }
+    val rest = ctx.allTeams.filter { it.id !in on && hit(it) }
+    val groups = listOf("own" to "Your own teams") + ctx.catalog.groups
+    groups.forEach { (id, label) ->
         val list = rest.filter { it.group == id }
         if (list.isEmpty()) return@forEach
         item("grp-$id") { CompanyTitle(label, "Not added yet") }
-        list.forEach { t -> item("t-${t.id}") { CompanyLine(ctx.teamName(t), t.line, "companyTeam", onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) } } }
+        list.forEach { t -> item("t-${t.id}") { CompanyLine(ctx.teamName(t), t.line, "companyTeam", onClick = { ctx.go("team", t.id) }) { TeamFace(ctx, t) } } }
     }
     if (mine.isEmpty() && rest.isEmpty()) item("none") { CompanyText("No teams match.", quiet = true) }
 }
@@ -293,6 +298,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
     val seat = ctx.seats.firstOrNull { it.id == id }
     if (seat == null) { CompanyText("This seat is not here any more.", quiet = true, modifier = Modifier.padding(16.dp)); return }
     val holder = seat.holder
+    val scope = rememberCoroutineScope()
     var picking by remember { mutableStateOf(false) }
     var choose by remember { mutableStateOf<String?>(null) }
     val runs = ctx.teams.filter { ctx.catalog.overseerOf(ctx.company, it) == id }
@@ -311,7 +317,10 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
         }
         item("fields") {
             if (holder != null) CompanyEdit(if (holder.isBot) "Bot’s name" else "Name", holder.name, "companySeatName") { v ->
-                if (ctx.company.renameHolder(holder, v) == null) "Someone here already has that name."
+                // A bot of a team of your own has its name in the team, so the team, its bot and the seat change together.
+                val place = if (holder.isBot) ctx.company.ownPlaceOf(holder.botId, holder.name) else null
+                if (place != null) ctx.renameOwn(scope, place.first, place.second.id, v)
+                else if (ctx.company.renameHolder(holder, v) == null) "Someone here already has that name."
                 else { ctx.edit { it.renameHolder(holder, v) ?: it }; null }
             }
             CompanyEdit("Title", seat.title, "companySeatTitle") { v -> ctx.edit { it.changeSeat(id) { s -> s.with("title", ctx.catalog.findTitle(v)?.name ?: v) } }; null }
@@ -324,7 +333,7 @@ internal fun SeatPage(ctx: CompanyContext, id: String) {
             if (bot != null && ctx.bots.bot(bot) != null) item("access") { AccessLine(bot) }
         }
         item("runs") { CompanyTitle("Teams it oversees") }
-        runs.forEach { t -> item("r-${t.id}") { CompanyLine(ctx.teamName(t), teamLine(ctx, t), onClick = { ctx.go("team", t.id) }) { ArtFace(t.lead, t.art) } } }
+        runs.forEach { t -> item("r-${t.id}") { CompanyLine(ctx.teamName(t), teamLine(ctx, t), onClick = { ctx.go("team", t.id) }) { TeamFace(ctx, t) } } }
         if (ctx.teams.size > runs.size) item("give") { CompanyButton(if (runs.isEmpty()) "Give it a team" else "Give it another team", "companySeatTeamAdd") { choose = "team" } }
         else if (runs.isEmpty()) item("noteams") { CompanyText("No teams yet.", quiet = true) }
         item("under") { CompanyTitle("Who reports here") }
@@ -439,6 +448,15 @@ internal fun CapCovers(ctx: CompanyContext) {
     }
 }
 
+/** Renames a bot in a team of your own. Says why it can't have the name, or null once the change is on its way. */
+internal fun CompanyContext.renameOwn(scope: CoroutineScope, team: OwnTeam, bot: String, to: String): String? {
+    if (to.length > Most.NAME) return "A name can have ${Most.NAME} letters."
+    val next = tidyOwn(team.renamed(bot, to))
+    wrongIn(next, own).firstOrNull()?.let { return it.why }
+    scope.attempt(store) { store.saveOwnTeam(bots, next) }
+    return null
+}
+
 /** A short list to pick one from. It closes on a pick. */
 @Composable
 internal fun ChoiceSheet(title: String, options: List<Pair<String, String>>, chosen: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
@@ -473,62 +491,83 @@ internal fun HolderSheet(ctx: CompanyContext, onDismiss: () -> Unit, onPick: (Ho
 // MARK: - One team
 
 private val JOB_COLUMNS = listOf("Needs you", "Working", "Up next", "Done")
-private fun jobColumn(t: BotThread): String = when { t.waitingOnYou -> "Needs you"; t.group == "working" -> "Working"; t.group == "resolved" -> "Done"; else -> "Up next" }
+/** [asked]: the jobs whose question is still open. They wait for you, whatever they last said. */
+private fun jobColumn(t: BotThread, asked: Set<String>): String = when { t.waitingOnYou || t.id in asked -> "Needs you"; t.group == "working" -> "Working"; t.group == "resolved" -> "Done"; else -> "Up next" }
 
 @Composable
 internal fun TeamPage(ctx: CompanyContext, id: String) {
-    val team = ctx.catalog.team(id)
+    val team = ctx.team(id)
     if (team == null) { CompanyText("This team is not here any more.", quiet = true, modifier = Modifier.padding(16.dp)); return }
     val scope = rememberCoroutineScope()
     val company = ctx.company
-    val joined = id in company.joined()
+    val own = team.own
+    val joined = ctx.teams.any { it.id == id }
     val crew = ctx.crewOf(id)
-    val lead = crew.firstOrNull { it.id == company.crew(id)["lead"] }
+    val lead = ctx.leadOf(team)
+    val leadName = ctx.leadName(team)
+    val missing = if (joined) ctx.missing(id) else emptyList()
     val rules = company.rules(team)
     val jobs = crew.flatMap { ctx.jobsOf(it.id) }.sortedByDescending { it.lastActivityAt }
+    val asked = ctx.askedJobs()
     var making by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
     var job by rememberSaveable { mutableStateOf("") }
     var jobBot by rememberSaveable { mutableStateOf<String?>(null) }
     var choose by remember { mutableStateOf<String?>(null) }
-    val doer = crew.firstOrNull { it.id == jobBot } ?: lead ?: crew.firstOrNull()
+    // Without a lead nobody is picked for you.
+    val doer = crew.firstOrNull { it.id == jobBot } ?: lead
 
     CompanyList("companyTeamPage") {
         item("lead") {
-            CompanyLine("${ctx.leadName(team)} leads it", team.line) { if (lead != null) BotAvatar(lead, 48.dp, working = ctx.stateOf(lead) == BotState.Working) else ArtFace(team.lead, team.art, 48.dp) }
-            CompanyText("Goal: ${team.goal}", quiet = true)
+            CompanyLine(if (leadName.isEmpty()) "Nobody leads it" else "$leadName leads it", team.line) { if (lead != null) BotAvatar(lead, 48.dp, working = ctx.stateOf(lead) == BotState.Working) else TeamFace(ctx, team, 48.dp) }
+            if (team.goal.isNotEmpty()) CompanyText("Goal: ${team.goal}", quiet = true)
+            if (own != null) CompanyButton("Edit team", "companyOwnTeamEdit", Modifier.padding(top = 4.dp)) { editing = true }
         }
-        if (!joined) item("join") { CompanyButton("Add to company", "companyTeamJoin", main = true) { ctx.edit { it.toggleTeam(id) } } }
-        else if (crew.isEmpty()) item("make") {
+        if (!joined) item("join") { CompanyButton("Add to company", "companyTeamJoin", main = true) { ctx.edit { it.toggleTeam(id, ctx.catalog) } } }
+        else if (missing.isNotEmpty()) item("make") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompanyText("This team has no bots yet. Making them adds ${many(team.bots.size + 1, "bot")} to your account.", quiet = true)
-                CompanyButton(if (making) "Making its bots" else "Make its bots", "companyTeamMake", main = true, busy = making) { scope.attempt(ctx.store, { making = it }) { ctx.store.makeTeam(ctx.bots, team) } }
+                if (crew.isEmpty()) CompanyText("This team has no bots yet. You see each one before it is made.", quiet = true)
+                else {
+                    CompanyTitle("Still to be made")
+                    missing.forEach { p -> CompanyLine(p.name, testTag = "companyTeamMissing") { PlaceFace(ctx, p.name, p.art, p.use, 30.dp) } }
+                }
+                CompanyButton(
+                    if (making) "Making" else if (crew.isEmpty()) "Make its bots" else if (missing.size == 1) "Make this bot" else "Make these ${missing.size} bots",
+                    "companyTeamMake", main = crew.isEmpty(), busy = making,
+                ) { asking = true }
             }
         }
-        if (crew.isNotEmpty() && doer != null) item("job") {
+        if (crew.isNotEmpty()) item("job") {
             CompanyTitle("Give it a job")
             LibraryField("", job, team.jobs.firstOrNull() ?: "What needs doing", "companyJobText", singleLine = false) { job = it }
-            CompanyLine("Who does it", if (doer.id == lead?.id) "${doer.displayName}, leads the team" else doer.displayName, "companyJobBot", onClick = { choose = "bot" }) { BotAvatar(doer, 30.dp) }
+            CompanyLine("Who does it", if (doer == null) "Pick a bot" else if (doer.id == lead?.id) "${doer.displayName}, leads the team" else doer.displayName, "companyJobBot", onClick = { choose = "bot" }) {
+                if (doer != null) BotAvatar(doer, 30.dp) else CompanyIcon(DesignR.drawable.ph_user)
+            }
             // The text goes only once the job has started.
-            if (job.isNotBlank()) CompanyButton(if (starting) "Starting" else "Start", "companyJobStart", main = true, busy = starting) {
+            if (job.isNotBlank()) CompanyButton(if (starting) "Starting" else "Start", "companyJobStart", main = true, enabled = doer != null, busy = starting) {
                 val text = job.trim()
-                scope.attempt(ctx.store, { starting = it }, onDone = { job = "" }) { ctx.store.giveJob(ctx.bots, ctx.kit.backend, doer.id, text) }
+                if (doer != null) scope.attempt(ctx.store, { starting = it }, onDone = { job = "" }) { ctx.store.giveJob(ctx.bots, ctx.kit.backend, doer.id, text) }
             }
         }
         if (ctx.needs.items.any { n -> crew.any { it.id == n.botId } }) item("needs") { CompanyTitle("Needs you"); NeedCards(ctx, crew.map { it.id }.toSet()) }
         if (crew.isNotEmpty()) {
             item("work") { CompanyTitle("Its work") }
-            if (jobs.isEmpty()) item("nowork") { CompanyText("Nothing yet. It starts when you give ${ctx.teamName(team)} its first job.", quiet = true) }
+            if (jobs.isEmpty()) item("nowork") { CompanyText("No work yet. Give ${leadName.ifEmpty { "one of its bots" }} a job and it shows up here.", quiet = true) }
             JOB_COLUMNS.forEach { label ->
-                val list = jobs.filter { jobColumn(it) == label }.take(30)
+                val list = jobs.filter { jobColumn(it, asked) == label }.take(30)
                 if (list.isEmpty()) return@forEach
                 item("col-$label") { CompanyText("$label, ${list.size}", quiet = true) }
-                list.forEach { t -> item("j-${t.id}") { JobLine(ctx, t) } }
+                list.forEach { t -> item("j-${t.id}") { JobLine(ctx, t, asked = t.id in asked) } }
             }
         }
         item("crew") { CompanyTitle("Working here") }
-        if (crew.isNotEmpty()) crew.forEach { b -> item("c-${b.id}") { BotLine(ctx, b) { ctx.go("bot", "$id/${b.id}") } } }
-        else (listOf(team.lead to team.art) + team.bots).forEach { (name, art) -> item("c-$name") { CompanyLine(name, if (name == team.lead) "Leads the team" else null) { ArtFace(name, art) } } }
+        if (crew.isNotEmpty()) crew.forEach { b -> item("c-${b.id}") { BotLine(ctx, b, asked = true) { ctx.go("bot", "$id/${b.id}") } } }
+        else company.placesHere(team).forEach { p ->
+            val job = own?.bots?.firstOrNull { it.id == p.key }?.job
+            item("p-${p.key}") { CompanyLine(p.name, listOfNotNull(if (p.lead) "Leads the team" else null, job).joinToString(". ")) { PlaceFace(ctx, p.name, p.art, null) } }
+        }
         item("rules") { CompanyTitle("What this team remembers", "Rules its bots work by.") }
         rules.forEachIndexed { i, r ->
             item("rule-$i") {
@@ -539,23 +578,32 @@ internal fun TeamPage(ctx: CompanyContext, id: String) {
             }
         }
         item("rule-add") { CompanyAdd("Never promise a delivery date", "Add the rule", "companyRuleAdd") { t, clear -> if (t !in rules) ctx.store.setRules(ctx.bots, id, rules + t); clear() } }
-        item("names") {
+        // A team of your own has its names in its editor.
+        if (own == null || joined) item("names") {
             CompanyTitle("About this team")
-            CompanyEdit("Team name", ctx.teamName(team), "companyTeamName") { v -> ctx.edit { it.setName("team:$id", v) }; null }
-            if (crew.isEmpty()) CompanyEdit("Lead’s name", ctx.leadName(team), "companyLeadName") { v -> ctx.edit { it.setName("bot:${team.lead}", v) }; null }
+            if (own == null) {
+                CompanyEdit("Team name", ctx.teamName(team), "companyTeamName") { v -> ctx.edit { it.setName("team:$id", v) }; null }
+                if (lead == null) CompanyEdit("Lead’s name", leadName, "companyLeadName") { v -> ctx.edit { it.setName("bot:${team.lead}", v) }; null }
+            }
             val over = ctx.seats.firstOrNull { it.id == ctx.catalog.overseerOf(company, team) }
             if (joined) CompanyLine("Who oversees it", over?.let { "${it.title}, ${who(it.holder)}" } ?: "Nobody", "companyTeamOver", onClick = { choose = "over" })
         }
-        item("can") { CompanyTitle("Jobs it can do"); team.jobs.forEach { CompanyText(it) } }
-        item("alone") { CompanyTitle("Does without asking"); team.alone.forEach { CompanyText(it) } }
-        item("asks") { CompanyTitle("Asks first"); team.asks.forEach { CompanyText(it) } }
+        listOf(Triple("can", if (own != null) "First jobs" else "Jobs it can do", team.jobs), Triple("alone", "Does without asking", team.alone), Triple("asks", if (own != null) "Asks you first" else "Asks first", team.asks)).forEach { (key, label, list) ->
+            if (list.isNotEmpty()) item(key) { CompanyTitle(label); list.forEach { CompanyText(it) } }
+        }
         item("brain") { CompanyLine("Company brain", "What your teams know", onClick = { ctx.go("brain") }) { CompanyIcon(DesignR.drawable.ph_brain) } }
         if (joined) item("leave") {
             Column(Modifier.padding(top = 24.dp)) {
-                CompanyButton("Remove from company", "companyTeamLeave") { ctx.edit { it.toggleTeam(id) } }
+                CompanyButton("Remove from company", "companyTeamLeave") { ctx.edit { it.toggleTeam(id, ctx.catalog) } }
                 if (crew.isNotEmpty()) CompanyText("Its bots stay in your account.", quiet = true)
             }
         }
+    }
+    if (editing) OwnTeamEditor(ctx, id, onClose = { editing = false }, onRemoved = { ctx.store.back() })
+    val plan = if (asking) company.planTeam(ctx.catalog, id) else null
+    if (plan != null) CreateConfirm(ctx, listOf(plan), "Make ${ctx.teamName(team)}?", if (missing.size == 1) "Make it" else "Make them", onDismiss = { asking = false }) {
+        // The answers given on the sheet are in the record now, so the plan is read again.
+        ctx.store.planOf(id)?.let { now -> scope.attempt(ctx.store, { making = it }) { ctx.store.makeTeam(ctx.bots, now) } }
     }
     if (choose == "bot") ChoiceSheet("Who does it", crew.map { it.id to it.displayName }, doer?.id, { choose = null }) { jobBot = it }
     if (choose == "over") ChoiceSheet("Who oversees it", ctx.seats.map { it.id to "${it.title}, ${who(it.holder)}" }, ctx.catalog.overseerOf(company, team), { choose = null }) { s -> ctx.edit { it.setOverseer(id, s) } }
@@ -583,13 +631,17 @@ private fun AccessLine(bot: String) {
 /** One bot, also one without a team: its name, what it is on, its work, and the ways into the screens it already has. [item] is `team/bot`, or `/bot`. */
 @Composable
 internal fun TeamBotPage(ctx: CompanyContext, item: String) {
-    val team = ctx.catalog.team(item.substringBefore('/'))
+    val team = ctx.team(item.substringBefore('/'))
     val bot = ctx.bots.bot(item.substringAfter('/'))
     if (bot == null) { CompanyText("That bot is not here any more.", quiet = true, modifier = Modifier.padding(16.dp)); return }
     val scope = rememberCoroutineScope()
     val jobs = ctx.jobsOf(bot.id)
+    val asked = ctx.askedJobs()
+    /** Its place in the team, as the company remembers it. */
+    val place = team?.let { t -> ctx.company.crew(t.id).entries.firstOrNull { it.value == bot.id }?.key }
+    val mine = team?.own?.bots?.firstOrNull { it.id == place }
     CompanyList("companyBotPage") {
-        item("top") { CompanyLine(bot.displayName, ctx.taskOf(bot)) { BotAvatar(bot, 48.dp, working = ctx.stateOf(bot) == BotState.Working) } }
+        item("top") { CompanyLine(bot.displayName, ctx.taskOf(bot, asked = true)) { BotAvatar(bot, 48.dp, working = ctx.stateOf(bot) == BotState.Working) } }
         item("needs") { NeedCards(ctx, setOf(bot.id)) }
         item("open") {
             CompanyLine("Open its chat", onClick = { ctx.kit.openFullChat(bot.id) }) { CompanyIcon(DesignR.drawable.ph_chats_circle) }
@@ -599,17 +651,48 @@ internal fun TeamBotPage(ctx: CompanyContext, item: String) {
         }
         item("name") {
             CompanyEdit("Name", bot.displayName, "companyBotName") { v ->
+                val ours = team?.own
                 if (ctx.bots.bots.any { it.id != bot.id && it.displayName.equals(v, true) }) "Someone here already has that name."
+                else if (ours != null && mine != null && mine.use == null && bot.madeFor(ours.id, mine.id)) ctx.renameOwn(scope, ours, mine.id, v)
                 else { scope.attempt(ctx.store) { ctx.store.renameBot(ctx.bots, bot.id, v) }; null }
             }
         }
+        if (team != null && place != null) item("job") { PlaceJob(ctx, team, place, bot) }
         item("model") { CompanyLine("Runs on", bot.model.ifEmpty { "No brain picked yet. Open its chat to pick one." }) }
         item("work") { CompanyTitle("Its work") }
         if (jobs.isEmpty()) item("none") { CompanyText("Nothing yet.", quiet = true) }
-        jobs.take(30).forEach { t -> item("j-${t.id}") { JobLine(ctx, t) } }
+        jobs.take(30).forEach { t -> item("j-${t.id}") { JobLine(ctx, t, asked = t.id in asked) } }
         if (team != null) {
-            item("alone") { CompanyTitle("Does without asking"); team.alone.forEach { CompanyText(it) } }
-            item("asks") { CompanyTitle("Asks first"); team.asks.forEach { CompanyText(it) } }
+            // A bot of your own asks before what its place says, not what the others in the team ask.
+            val asks = if (team.own != null) mine?.ask.orEmpty() else team.asks
+            if (team.alone.isNotEmpty()) item("alone") { CompanyTitle("Does without asking"); team.alone.forEach { CompanyText(it) } }
+            if (asks.isNotEmpty()) item("asks") { CompanyTitle("Asks first"); asks.forEach { CompanyText(it) } }
+        }
+    }
+}
+
+/** What a place asks of its bot. One that was not made for it only gets this when the person says so. */
+@Composable
+private fun PlaceJob(ctx: CompanyContext, team: CatalogTeam, place: String, bot: BotRecord) {
+    val mine = team.own?.bots?.firstOrNull { it.id == place }
+    val made = bot.madeFor(team.id, place)
+    // A built-in bot that Office made has all of this in its tagline and instructions.
+    if (mine == null && made) return
+    val words = ctx.company.wordsHere(ctx.catalog, team.id, place, bot.displayName) ?: return
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CompanyTitle("Its job")
+        CompanyText(mine?.job ?: words.tagline)
+        val owns = mine?.owns ?: words.owns
+        if (owns.isNotEmpty()) CompanyTitle("Takes this work from other bots")
+        owns.forEach { CompanyText(it) }
+        if (!made) {
+            if (jobIn(bot.systemPrompt.orEmpty()) == words.prompt && bot.owns.containsAll(words.owns)) CompanyText("This job is in its instructions.", quiet = true)
+            else {
+                CompanyText("This was your bot before, so nothing about it was changed. It does not know this job yet.", quiet = true)
+                CompanyButton(if (busy) "Adding" else "Add this job to its instructions", "companyBotAddJob", busy = busy) { scope.attempt(ctx.store, { busy = it }) { ctx.store.addJob(ctx.bots, team.id, place) } }
+            }
         }
     }
 }

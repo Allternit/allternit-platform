@@ -186,7 +186,7 @@ internal fun ThingPage(ctx: CompanyContext, at: String) {
         if (mentioned.isNotEmpty()) { item("m") { CompanyTitle("Mentioned, not linked") }; mentioned.forEach { d -> item("d-${d.id}") { CompanyLine(d.name, onClick = { ctx.go("document", d.id) }) { CompanyIcon(DesignR.drawable.ph_file_text) } } } }
         item("read") {
             CompanyTitle("Who can read it")
-            CompanyText(if (thing.readers == "all") "Every team" else thing.readers.split(' ').filter { it.isNotEmpty() }.joinToString(", ") { t -> ctx.catalog.team(t)?.let { ctx.teamName(it) } ?: t })
+            CompanyText(if (thing.readers == "all") "Every team" else thing.readers.split(' ').filter { it.isNotEmpty() }.joinToString(", ") { t -> ctx.team(t)?.let { ctx.teamName(it) } ?: t })
         }
         if (id != brain.home) item("remove") { CompanyButton("Remove ${thing.name}", "companyThingRemove", Modifier.padding(top = 24.dp)) { ctx.store.back(); ctx.edit { it.removeThing(id, brain.key) } } }
     }

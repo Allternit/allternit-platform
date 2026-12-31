@@ -51,7 +51,7 @@ private val STEPS = listOf(
     "Company brain" to "What your teams need to know to do good work. Add the first few now and the rest whenever you like.",
     "Ontology" to "The things your business deals with, and how they connect. Every bot uses these words.",
     "How it reads" to "It reads your files, and you check each fact before it is saved to the company brain.",
-    "Your teams" to "Each team has a lead and a few bots. Leave out any team or bot you don’t need.",
+    "Your teams" to "Turn on the teams you want, whatever your business is. Leave out any bot you don’t need, or make a team of your own.",
     "Your people" to "Titles decide which questions come to whom. A person or a bot can hold any of them.",
     "Where it runs" to "Teams and the company brain are saved in your Allternit account. The work needs a computer.",
     "What bots decide" to "Choose how far each bot can go before it asks someone.",
@@ -70,6 +70,11 @@ internal fun SetupPage(ctx: CompanyContext) {
     var computers by remember { mutableStateOf<List<ComputerRow>?>(null) }
     var wrong by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableIntStateOf(0) }
+    var asking by remember { mutableStateOf(false) }
+    // The team that is open in its editor: an own team's id, or empty for a new one.
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var find by rememberSaveable { mutableStateOf("") }
+    var all by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(step == 6, round) {
         if (step != 6) return@LaunchedEffect
         wrong = null
@@ -92,7 +97,7 @@ internal fun SetupPage(ctx: CompanyContext) {
                     LeaveOutRows(ctx)
                 }
             }
-            4 -> teams(ctx, d)
+            4 -> teams(ctx, d, find, { find = it }, all, { all = !all }) { editing = it }
             5 -> people(ctx, d)
             6 -> runs(ctx, d, computers, wrong) { round++ }
             else -> decides(ctx, d) { ctx.go("seat", it.id) }
@@ -101,18 +106,20 @@ internal fun SetupPage(ctx: CompanyContext) {
             Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (last) CompanyText(buildString {
                     append(if (ctx.company.flag("made")) "This updates your company. " else "This creates your company. ")
-                    append("It has ${many(d.teamsOn.size, "team")} with ${many(d.botCount, "bot")}. Bots you do not have yet are made in your account. Nothing starts until you give it work.")
+                    append("It has ${many(d.teamsOn.size, "team")} with ${many(d.botCount, "bot")}. You see every one of them before any is made. Nothing starts until you give it work.")
                 }, quiet = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (step > 0) CompanyButton("Back", "companySetupBack") { ctx.store.change { it.go(step - 1) } }
                     CompanyButton(if (!last) "Next" else if (ctx.company.flag("made")) "Update your company" else "Create your company", "companySetupNext", Modifier.weight(1f), main = true) {
-                        if (last) ctx.store.create(ctx.bots) else ctx.store.change { it.go(step + 1) }
+                        if (last) asking = true else ctx.store.change { it.go(step + 1) }
                     }
                 }
                 CompanyText("You can change all of this later.", quiet = true)
             }
         }
     }
+    if (asking) CreateCompany(ctx) { asking = false }
+    editing?.let { id -> OwnTeamEditor(ctx, id.ifEmpty { null }, onClose = { editing = null }) }
 }
 
 /** One of a few, each with what it means. The same words and choices as in 3D. */
@@ -200,21 +207,58 @@ private fun LazyListScope.ontology(ctx: CompanyContext, d: CompanyDraft) {
     }
 }
 
-private fun LazyListScope.teams(ctx: CompanyContext, d: CompanyDraft) {
-    d.teams.forEach { t ->
-        item("team-${t.id}") {
-            var open by rememberSaveable { mutableStateOf(false) }
-            val out = t.id in d.off
-            val bots = t.bots.count { "${t.id}/${it.first}" !in d.off }
-            CompanyCard {
-                CompanySwitch(ctx.teamName(t), "${ctx.leadName(t)} leads ${many(bots, "bot")}. ${t.goal}", !out, "companySetupTeam", leading = { ArtFace(t.lead, t.art, 40.dp) }) { ctx.store.change { it.flip(t.id) } }
-                if (!out) CompanyButton(if (open) "Hide its bots" else "See its bots", "companySetupTeamOpen") { open = !open }
-                if (open && !out) {
-                    CompanyEdit("Team name", ctx.teamName(t), "companySetupTeamName") { v -> ctx.edit { it.setName("team:${t.id}", v) }; null }
-                    // A lead that exists is renamed on its own page, so the bot and this name never differ.
-                    if (ctx.company.crew(t.id)["lead"] == null) CompanyEdit("Lead’s name", ctx.leadName(t), "companySetupLeadName") { v -> ctx.edit { it.setName("bot:${t.lead}", v) }; null }
-                    t.bots.forEach { (name, art) -> CompanySwitch(ctx.company.nameOf("bot:${t.id}/$name", name), checked = "${t.id}/$name" !in d.off, testTag = "companySetupBot", leading = { ArtFace(name, art, 30.dp) }) { ctx.store.change { it.flip("${t.id}/$name") } } }
-                }
+/** Your own teams, the ones this kind of business starts with, then every other one. [onEdit] gets an own team's id, or nothing for a new one. */
+private fun LazyListScope.teams(ctx: CompanyContext, d: CompanyDraft, find: String, onFind: (String) -> Unit, all: Boolean, onAll: () -> Unit, onEdit: (String) -> Unit) {
+    val own = d.teams.filter { it.from == TeamFrom.Own }
+    val kind = d.teams.filter { it.from == TeamFrom.Kind }
+    val more = d.teams.filter { it.from == TeamFrom.More }
+    item("own") { CompanyTitle("Your own teams", if (own.isEmpty()) "For work the built-in teams don’t cover." else null) }
+    own.forEach { t -> item("team-${t.team.id}") { TeamCard(ctx, d, t, onEdit) } }
+    item("own-new") { CompanyButton("Make your own team", "companyOwnTeamNew") { onEdit("") } }
+    if (kind.isNotEmpty()) item("kind") { CompanyTitle("For your kind of business") }
+    kind.forEach { t -> item("team-${t.team.id}") { TeamCard(ctx, d, t, onEdit) } }
+    if (more.isEmpty()) return
+    item("more") {
+        CompanyTitle("More teams")
+        LibrarySearchField(find, "Find a team, like sales or stock", "companySetupTeamFind") { onFind(it) }
+    }
+    val f = find.trim()
+    // One that is on is always shown, so it can be turned off.
+    val shown = when {
+        f.isNotEmpty() -> more.filter { (t) -> "${ctx.teamName(t)} ${t.line} ${t.goal} ${t.lead} ${t.bots.joinToString(" ") { it.first }} ${t.jobs.joinToString(" ")}".contains(f, true) }
+        all -> more
+        else -> more.filter { it.on }
+    }
+    shown.forEach { t -> item("team-${t.team.id}") { TeamCard(ctx, d, t, onEdit) } }
+    if (f.isNotEmpty() && shown.isEmpty()) item("more-none") { CompanyText("No team by that name. You can make your own.", quiet = true) }
+    val hidden = more.count { !it.on }
+    if (f.isEmpty() && hidden > 0) item("more-all") { CompanyButton(if (all) "Show fewer teams" else "Show all $hidden more teams", "companySetupTeamAll", Modifier.padding(top = 8.dp)) { onAll() } }
+}
+
+/** One team in Set up: whether it is on, and which of its bots come along. */
+@Composable
+private fun TeamCard(ctx: CompanyContext, d: CompanyDraft, choice: TeamChoice, onEdit: (String) -> Unit) {
+    val t = choice.team
+    var open by rememberSaveable { mutableStateOf(false) }
+    val places = placesOf(t, ctx.company::nameOf)
+    val helpers = places.count { !it.lead && placeKey(t.id, it.key) !in d.off }
+    CompanyCard {
+        CompanySwitch(ctx.teamName(t), listOf(ledBy(ctx.leadName(t), helpers), t.goal).filter { it.isNotEmpty() }.joinToString(". "), choice.on, "companySetupTeam", leading = { TeamFace(ctx, t, 40.dp) }) { on -> ctx.store.change { it.turn(t.id, on) } }
+        if (choice.on || t.own != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (choice.on) CompanyButton(if (open) "Hide its bots" else "See its bots", "companySetupTeamOpen") { open = !open }
+            if (t.own != null) CompanyButton("Edit this team", "companyOwnTeamEdit") { onEdit(t.id) }
+        }
+        if (open && choice.on) {
+            if (t.own == null) {
+                CompanyEdit("Team name", ctx.teamName(t), "companySetupTeamName") { v -> ctx.edit { it.setName("team:${t.id}", v) }; null }
+                // A lead that exists is renamed on its own page, so the bot and this name never differ.
+                if (ctx.company.crew(t.id)["lead"] == null) CompanyEdit("Lead’s name", ctx.leadName(t), "companySetupLeadName") { v -> ctx.edit { it.setName("bot:${t.lead}", v) }; null }
+            }
+            places.forEach { p ->
+                val mine = t.own?.bots?.firstOrNull { it.id == p.key }
+                if (!p.lead) CompanySwitch(p.name, mine?.job, checked = placeKey(t.id, p.key) !in d.off, testTag = "companySetupBot", leading = { PlaceFace(ctx, p.name, p.art, mine?.use, 30.dp) }) { ctx.store.change { it.flip(t.id, p.key) } }
+                // The lead of a built-in team is in the line above and in its name field.
+                else if (mine != null) CompanyLine(p.name, mine.job, "companySetupLead", trailing = "Leads") { PlaceFace(ctx, p.name, p.art, mine.use, 30.dp) }
             }
         }
     }
@@ -270,7 +314,7 @@ private fun MakingPage(ctx: CompanyContext, making: List<MakePart>) {
             )
         }
         making.forEach { part ->
-            val t = if (part.kind == MakeKind.Team) ctx.catalog.team(part.key) else null
+            val t = if (part.kind == MakeKind.Team) ctx.team(part.key) else null
             item("m-${part.id}") {
                 val line = when (val s = part.state) {
                     MakeState.Waiting -> "Waiting its turn"
@@ -279,7 +323,7 @@ private fun MakingPage(ctx: CompanyContext, making: List<MakePart>) {
                     is MakeState.Failed -> s.why
                 }
                 CompanyLine(if (t != null) ctx.teamName(t) else part.name, line, "companyMade", onClick = if (t != null && part.state == MakeState.Ready) { { ctx.go("team", t.id) } } else null) {
-                    if (t != null) ArtFace(t.lead, t.art) else CompanyIcon(if (part.kind == MakeKind.File) DesignR.drawable.ph_file_text else DesignR.drawable.ph_graph)
+                    if (t != null) TeamFace(ctx, t) else CompanyIcon(if (part.kind == MakeKind.File) DesignR.drawable.ph_file_text else DesignR.drawable.ph_graph)
                 }
             }
         }
@@ -295,12 +339,9 @@ private fun MakingPage(ctx: CompanyContext, making: List<MakePart>) {
 
 // MARK: Set up over the 3D office
 
-/**
- * Set up while it is open in 3D: the company's name, the Create question, and how far it is. Create is only ever pressed in
- * the app.
- */
+/** Set up while it is open in 3D: the company's name, and how far it is. Create is only ever pressed in the app ([CreateCompany]). */
 @Composable
-internal fun SetupBar(ctx: CompanyContext, asking: Boolean, onAsking: (Boolean) -> Unit, onName: () -> Unit) {
+internal fun SetupBar(ctx: CompanyContext, onName: () -> Unit) {
     val d = ctx.draft
     val making = ctx.store.making
     Column(Modifier.fillMaxWidth().background(AllternitTheme.colors.bgPrimary).padding(horizontal = 16.dp, vertical = 4.dp).testTag("companySetupBar")) {
@@ -314,15 +355,6 @@ internal fun SetupBar(ctx: CompanyContext, asking: Boolean, onAsking: (Boolean) 
                 },
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
-        } else if (asking) {
-            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                CompanyText("Create ${d.name.ifEmpty { "your company" }}?")
-                CompanyText("${many(d.teamsOn.size, "team")}, ${many(d.botCount, "bot")}", quiet = true)
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CompanyButton("Not yet", "companyCreateNot", Modifier.weight(1f)) { onAsking(false) }
-                CompanyButton("Create", "companyCreate", Modifier.weight(1f), main = true) { ctx.store.create(ctx.bots) }
-            }
         } else CompanyLine(d.name.ifEmpty { "Name your company" }, "Name, files, types and limits", "companySetupDetails", onClick = onName)
     }
 }

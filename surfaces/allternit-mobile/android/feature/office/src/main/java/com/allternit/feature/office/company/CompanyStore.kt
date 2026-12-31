@@ -26,6 +26,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +131,8 @@ internal class CompanyStore private constructor(private val app: Context, val us
     /** The parts of the company and how far each is, from the press on Create until its last screen is left. Null when it is not creating. */
     var making by mutableStateOf<List<MakePart>?>(null); private set
     private var working = false
+    /** The teams of this Create as they were when it was pressed. */
+    private var recipe = emptyList<BuildTeam>()
 
     /** The open company belongs to who is signed in now. */
     val isMine: Boolean get() = !closed && mine()
@@ -260,7 +263,7 @@ internal class CompanyStore private constructor(private val app: Context, val us
         val list = catalog ?: return
         edit { c ->
             val was = c.section("setup")
-            val next = change(CompanyDraft(was, list)).saved
+            val next = change(CompanyDraft(was, list, c.own())).saved
             if (next == was) c else c.with("setup", next)
         }
     }
@@ -407,63 +410,159 @@ internal class CompanyStore private constructor(private val app: Context, val us
         if (failed != null) throw failed
     }
 
-    /** Makes a team's bots, or finds the ones already made. [off] are the ones left out. */
-    suspend fun makeTeam(bots: BotModeStore, team: CatalogTeam, off: Set<String> = emptySet()) = keepGoing("The bots could not be made. Try again.") {
-        if (!creating.add(team.id)) throw CompanyProblem("Its bots are already being made.")
+    /** The bots of the account as they are now. A list that has not loaded yet would make every bot twice. */
+    private suspend fun askForBots(or: String = "Your bots could not be listed. Try again."): List<BotRecord> =
+        (BotsApi.listAgents() as? BotsResult.Ok)?.value?.filter { it.isBot && !it.id.startsWith(DEVICE_BOT) } ?: throw CompanyProblem(or)
+
+    suspend fun accountBots(): List<PlaceBot> = askForBots().map { PlaceBot(it.id, it.displayName, it.config.str("officeTeam"), it.config.str("officeRole")) }
+
+    /** Goes through all of them, then says which did not work. */
+    private suspend fun <T> each(list: List<T>, name: (T) -> String, how: (String) -> String, run: suspend (T) -> Unit) {
+        val bad = mutableListOf<String>()
+        var why: String? = null
+        for (x in list) {
+            try { run(x) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                bad += name(x)
+                if (why == null) why = (e as? CompanyProblem)?.message ?: "Try again."
+            }
+        }
+        if (bad.isNotEmpty()) throw CompanyProblem("${how(bad.joinToString(", "))} $why")
+    }
+
+    /** Makes a team's bots, or finds the ones already made. Each is kept as soon as it is real, so a second try makes only what is missing. */
+    suspend fun makeTeam(bots: BotModeStore, plan: BuildTeam) = keepGoing("The bots could not be made. Try again.") {
+        if (!creating.add(plan.id)) throw CompanyProblem("Its bots are already being made.")
         try {
-            // Asks the account, never only this screen: a list that has not loaded yet would make every bot twice.
-            val here = (BotsApi.listAgents() as? BotsResult.Ok)?.value?.filter { it.isBot } ?: throw CompanyProblem("Your bots could not be listed, so none were made. Try again.")
-            val helpers = team.bots.filter { it.first !in off }
-            val roles = listOf(Triple("lead", team.lead, team.art)) + helpers.map { Triple(it.first, it.first, it.second) }
-            for ((role, was, art) in roles) {
-                val c = company ?: return@keepGoing
-                val lead = role == "lead"
-                val name = c.nameOf(if (lead) "bot:${team.lead}" else "bot:${team.id}/$role", was)
-                val made = c.crew(team.id)[role]
-                val own = here.firstOrNull { it.id == made } ?: here.firstOrNull { it.config.str("officeTeam") == team.id && it.config.str("officeRole") == role }
-                val id = own?.id ?: BotsApi.createAgent(botBody(team, role, name, art, lead, c.rules(team), helpers.map { it.first })).orThrow("$name could not be made. Try again.")
+            val here = askForBots()
+            val taken = here.flatMap { listOfNotNull(it.name, it.profile.str("handle"), it.displayName) }.map { it.lowercase(Locale.ROOT) }.toMutableSet()
+            val list = catalog
+            val c = company
+            val team = c?.let { list?.allTeams(it.own()) }?.firstOrNull { it.id == plan.id }
+            if (c == null || list == null || team == null) return@keepGoing
+            // A try after a change to a team of your own makes the bots it has now.
+            val places = if (team.own == null) plan.places
+                else placesOf(team, c::nameOf).filter { p -> plan.places.any { it.key == p.key } }.map { it.copy(use = c.pickedFor(team.id, it.key)) }
+            each(places, { it.name }, { "Still missing: $it." }) { p ->
+                val made = company?.crew(team.id)?.get(p.key)
+                val id = if (p.use != null) here.firstOrNull { it.id == p.use }?.id ?: throw CompanyProblem("The bot you picked is not in your account any more. Pick another one.")
+                    else (here.firstOrNull { it.id == made } ?: here.firstOrNull { it.madeFor(team.id, p.key) })?.id ?: run {
+                        val words = list.wordsFor(team, p.key, c::nameOf, places) ?: throw CompanyProblem("Try again.")
+                        val handle = freeHandle(BotModeStore.slugify(p.name).take(60).trimEnd('-').ifEmpty { "my-bot" }, taken)
+                        val new = BotsApi.createAgent(botBody(team.id, p, words, list.artOf(p.art), c.rules(team), handle)).orThrow("Try again.")
+                        taken += listOf(handle, agentName(handle), p.name.lowercase(Locale.ROOT))
+                        new
+                    }
                 val seated = company?.capFor(id) != null
-                edit { it.setCrew(team.id, role, id).linkBot(name, id) }
+                edit { it.setCrew(team.id, p.key, id).linkBot(p.name, id) }
                 // The seat's rule goes on as soon as its bot is real.
                 if (!seated && company?.capFor(id) != null) syncCap(id, emptySet())
             }
         } finally {
-            creating.remove(team.id)
+            creating.remove(plan.id)
             bots.refreshAgents()
         }
     }
 
-    /** One bot of a team, made the way Create bot makes one (web live.tsx `makeBot`). */
-    private fun botBody(team: CatalogTeam, role: String, name: String, art: String, lead: Boolean, rules: List<String>, helpers: List<String>): JsonObject {
-        val job = if (lead) "Leads ${team.name}" else "$role in ${team.name}"
-        val prompt = listOf(
-            if (lead) "You are $name. You lead the ${team.name} team: ${helpers.joinToString(", ")}. You take a job, split it into parts, give each part to the right bot, check what comes back and send weak work back."
-            else "You are $name, the $role on the ${team.name} team. You take work from the team's lead, do your part well and hand it back with proof.",
-            "The team: ${team.line}. Its goal: ${team.goal}.",
-            "You may do these without asking:\n${team.alone.joinToString("\n") { "- $it" }}",
-            "ALWAYS ASK FIRST (never do these without the user's explicit yes):\n${team.asks.joinToString("\n") { "- $it" }}",
-        ).joinToString("\n\n") + rulesText(rules)
-        val slug = BotModeStore.slugify(name).take(64).ifEmpty { "my-bot" }
+    /** One bot of a team, made the way Create bot makes one (web live.tsx `makeBot`). Other bots find it by its [handle]. */
+    private fun botBody(team: String, place: Place, words: BotWords, art: String, rules: List<String>, handle: String): JsonObject {
         // The model picked in chat ("provider/model"); without one the bot asks for a brain on its first turn.
         val picked = OfficeFeature.selectedModel().first?.takeIf { '/' in it && !it.startsWith("ondevice/") }
         val profile = buildJsonObject {
-            put("displayName", name); put("tagline", job)
-            put("welcomeMessage", "Hi, I’m $name. ${if (lead) "Give ${team.name} a job and I’ll get it done with the team." else "I work for ${team.name}."}")
-            put("starterPrompts", JsonArray(if (lead) team.jobs.take(3).map { JsonPrimitive(it) } else emptyList()))
-            put("accentColor", "#6B7280"); put("groupChatEnabled", true); put("botCategory", "custom")
+            put("displayName", place.name); put("title", words.title); put("handle", handle); put("tagline", words.tagline); put("welcomeMessage", words.welcome)
+            put("starterPrompts", texts(words.starters)); put("accentColor", "#6B7280"); put("groupChatEnabled", true); put("botCategory", "custom")
         }
         val config = buildJsonObject {
-            put("isBot", true); put("botProfile", profile); put("officeTeam", team.id); put("officeRole", role)
+            put("isBot", true); put("botProfile", profile); put("officeTeam", team); put("officeRole", place.key)
+            // What Office gave it, so a later change to the team leaves a name or picture chosen in the bot's own settings alone.
+            put("officeName", place.name); put("officeArt", place.art)
             avatarOf(art)?.let { put("avatar", it) }
         }
         return buildJsonObject {
-            put("name", if (slug.length >= 3) slug else "$slug-bot"); put("description", "$job. ${team.line}."); put("type", "specialist")
+            put("name", agentName(handle)); put("description", words.description); put("type", "specialist")
             put("model", picked?.substringAfter('/').orEmpty()); put("provider", picked?.substringBefore('/').orEmpty())
             put("capabilities", JsonArray(emptyList())); put("tools", JsonArray(emptyList())); put("max_iterations", 10); put("temperature", 0.7)
-            put("system_prompt", prompt); put("trust_tier", "standard"); put("enabled_modes", JsonArray(listOf(JsonPrimitive("chat"))))
-            put("tags", JsonArray(listOf(JsonPrimitive("office"), JsonPrimitive(team.id))))
+            put("system_prompt", words.prompt + rulesText(rules)); put("trust_tier", "standard"); put("enabled_modes", texts(listOf("chat")))
+            put("tags", texts(listOf("office", team))); put("owns", texts(words.owns))
             put("is_bot", true); put("harness_config", buildJsonObject { put("mode", "cloud") }); put("bot_profile", profile); put("config", config)
         }
+    }
+
+    // MARK: Teams of your own
+
+    /** A record that is too big already may still get smaller. */
+    private suspend fun roomFor(change: (JsonObject) -> JsonObject): Boolean {
+        val was = company ?: return true
+        return withContext(Dispatchers.Default) { CompanyPack.pack(change(was)).length.let { it <= CompanyPack.MAX_PACKED || it <= CompanyPack.pack(was).length } }
+    }
+
+    /** Whether the company still fits in the account once all of these bots are in it. */
+    suspend fun fits(plan: List<BuildTeam>): Boolean = roomFor { c ->
+        c.with("crew", JsonObject(c.section("crew") + plan.associate { t ->
+            val had = c.crew(t.id)
+            t.id to JsonObject(t.places.associate { it.key to JsonPrimitive(had[it.key] ?: UUID.randomUUID().toString()) })
+        }))
+    }
+
+    /** One team as it would be made now, with every answer that was given. */
+    fun planOf(team: String): BuildTeam? = company?.planTeam(catalog ?: return null, team)
+
+    private fun beingMade(team: String) = working || team in creating
+
+    /** Saves a team of your own, new or changed, and tells the bots Office made for it. Throws in plain words when it could not. */
+    suspend fun saveOwnTeam(bots: BotModeStore, team: OwnTeam) = keepGoing("The team could not be saved. Try again.") {
+        if (beingMade(team.id)) throw CompanyProblem("Your company is still being made. Change the team when it is ready.")
+        val next = tidyOwn(team)
+        wrongIn(next, company?.own().orEmpty()).firstOrNull()?.let { throw CompanyProblem(it.why) }
+        if (!roomFor { it.saveOwn(next) }) throw CompanyProblem("Your company would be bigger than your account can keep. Make this team’s text shorter, or remove a document you don’t need.")
+        edit { it.saveOwn(next) }
+        try { updateBots(next.id) } finally { bots.refreshAgents() }
+    }
+
+    /** Puts a changed team into the bots Office made for it. A bot of yours that took a place stays as it is. */
+    private suspend fun updateBots(id: String) {
+        val c = company ?: return
+        val list = catalog ?: return
+        val team = list.allTeams(c.own()).firstOrNull { it.id == id } ?: return
+        val made = c.crew(id)
+        val places = c.placesHere(team)
+        val ours = places.filter { it.key in made && c.pickedFor(id, it.key) == null }
+        if (ours.isEmpty()) return
+        val here = askForBots("The team is saved, but its bots don’t have the change yet. Save again to retry.").associateBy { it.id }
+        // One that was deleted shows on the team's page as still to be made.
+        each(ours, { it.name }, { "The team is saved, but these bots don’t have the change yet: $it. Save again to retry." }) { p ->
+            val bot = made[p.key]?.let { here[it] }?.takeIf { it.madeFor(id, p.key) } ?: return@each
+            val words = list.wordsFor(team, p.key, c::nameOf, places) ?: return@each
+            val was = bot.systemPrompt.orEmpty()
+            val named = bot.config.str("officeName") != p.name
+            val drawn = bot.config.str("officeArt") != p.art
+            val told = jobIn(was) != words.prompt || bot.owns != words.owns || bot.description != words.description
+            if (!named && !drawn && !told && bot.starterPrompts == words.starters) return@each
+            var profile = (bot.profile ?: EMPTY_OBJECT).with("title", words.title).with("tagline", words.tagline).with("starterPrompts", texts(words.starters))
+            if (named) profile = profile.with("displayName", p.name).with("welcomeMessage", words.welcome)
+            var config = bot.config.with("botProfile", profile).with("officeName", p.name).with("officeArt", p.art)
+            if (drawn) avatarOf(list.artOf(p.art))?.let { config = config.with("avatar", it) }
+            BotsApi.updateAgent(bot.id, buildJsonObject {
+                put("bot_profile", profile); put("config", config); put("system_prompt", withJob(was, words.prompt)); put("description", words.description); put("owns", texts(words.owns))
+            }).orThrow("Try again.")
+        }
+    }
+
+    /** Takes a team of your own out of the company. Its bots stay in the account. False when it can't go now. */
+    fun removeOwnTeam(id: String): Boolean {
+        if (beingMade(id)) { problem = "Your company is still being made. Remove the team when it is ready."; return false }
+        edit { it.removeOwn(id) }
+        return true
+    }
+
+    /** Adds the job of this place to the instructions of a bot that was yours before, and to what it owns. The rest of it stays. */
+    suspend fun addJob(bots: BotModeStore, team: String, key: String) = keepGoing("The job could not be added. Try again.") {
+        val id = company?.crew(team)?.get(key)
+        // As it is now: its instructions may have been changed somewhere else.
+        val bot = askForBots().firstOrNull { it.id == id } ?: throw CompanyProblem("That bot is not here any more.")
+        val words = catalog?.let { company?.wordsHere(it, team, key, bot.displayName) } ?: throw CompanyProblem("The job could not be added. Try again.")
+        BotsApi.updateAgent(bot.id, buildJsonObject { put("system_prompt", withJob(bot.systemPrompt.orEmpty(), words.prompt)); put("owns", texts((bot.owns + words.owns).distinct())) })
+            .orThrow("The job could not be added. Try again.")
+        bots.refreshAgents()
     }
 
     suspend fun renameBot(bots: BotModeStore, id: String, name: String) = keepGoing("The bot could not be renamed. Try again.") {
@@ -473,19 +572,21 @@ internal class CompanyStore private constructor(private val app: Context, val us
         bots.refreshAgents()
     }
 
-    /** Saves the team's rules and puts them into its bots' instructions. */
+    /** Saves the team's rules and puts them into the instructions of the bots Office made for it. */
     fun setRules(bots: BotModeStore, team: String, rules: List<String>) {
         edit { it.setRules(team, rules) }
-        val ids = company?.crew(team)?.values?.toList().orEmpty()
-        if (ids.isEmpty()) return
+        val made = company?.crew(team).orEmpty()
+        if (made.isEmpty()) return
         scope.launch {
-            for (id in ids) {
-                val bot = bots.bot(id) ?: continue
-                val prompt = bot.systemPrompt.orEmpty().replaceFirst(RULES, "") + rulesText(rules)
-                val r = BotsApi.updateAgent(id, buildJsonObject { put("system_prompt", prompt) })
-                if (r is BotsResult.Failed) { problem = "The rule is saved, but ${bot.displayName} could not learn it. ${plainProblem(r.message)}"; break }
-            }
-            bots.refreshAgents()
+            try {
+                val here = askForBots("The rules are saved, but its bots did not get them. Save them again to retry.")
+                each(here.filter { bot -> made.any { (key, id) -> id == bot.id && bot.madeFor(team, key) } }, { it.displayName }, { "$it did not get the new rules." }) { bot ->
+                    val prompt = bot.systemPrompt.orEmpty().replaceFirst(RULES, "") + rulesText(rules)
+                    BotsApi.updateAgent(bot.id, buildJsonObject { put("system_prompt", prompt) }).orThrow("Try again.")
+                }
+            } catch (e: CompanyProblem) {
+                problem = e.message
+            } finally { bots.refreshAgents() }
         }
     }
 
@@ -565,14 +666,15 @@ internal class CompanyStore private constructor(private val app: Context, val us
         val c = company ?: return
         val list = catalog ?: return
         if (making != null) return
-        val d = CompanyDraft(c.section("setup"), list)
+        val d = CompanyDraft(c.section("setup"), list, c.own())
         val name = d.name.ifEmpty { c.str("name").orEmpty() }.ifEmpty { "Your company" }
-        val teams = d.teamsOn
+        val teams = c.plan(list)
+        recipe = teams
         val rule = d.decide
         // Bots in a seat with no rule of its own start with the one from Set up.
         val ruled = if (rule == null) emptyList() else c.seats().filter { it.holder?.isBot == true && it.rule.isEmpty() }
         edit { now ->
-            val next = now.makeCompany(name, d.business.name, teams.map { it.id }, d.types, d.links)
+            val next = now.makeCompany(name, d.business.name, teams.map { it.id }.filter { list.team(it) != null }, d.types, d.links)
             if (rule == null) next else ruled.fold(next) { all, seat -> all.changeSeat(seat.id) { it.with("yes", rule) } }
         }
         // Without edits the computer may only become stricter: one answer for all bots never loosens a rule it holds.
@@ -580,7 +682,7 @@ internal class CompanyStore private constructor(private val app: Context, val us
         // The types are in the record now, so they are ready. The rest is checked or made.
         making = d.choices.filter { it.on }.map { MakePart(MakeKind.Type, it.id, it.type.name, MakeState.Ready) } +
             d.files.map { MakePart(MakeKind.File, it.name, it.name, MakeState.Waiting) } +
-            teams.map { MakePart(MakeKind.Team, it.id, c.nameOf("team:${it.id}", it.name), MakeState.Waiting) }
+            teams.map { MakePart(MakeKind.Team, it.id, it.name, MakeState.Waiting) }
         work(bots)
     }
 
@@ -609,18 +711,15 @@ internal class CompanyStore private constructor(private val app: Context, val us
 
     private suspend fun makePart(bots: BotModeStore, part: MakePart) {
         val c = company ?: return
-        val d = CompanyDraft(c.section("setup"), catalog ?: return)
+        val list = catalog ?: return
         when (part.kind) {
             MakeKind.Type -> Unit
             MakeKind.File -> {
                 // The words of a file are kept when it is added. One it could not read never got there.
-                val file = d.files.firstOrNull { it.name == part.key } ?: return
+                val file = CompanyDraft(c.section("setup"), list, c.own()).files.firstOrNull { it.name == part.key } ?: return
                 if (!file.app && c.docs().none { it.name == file.from }) throw CompanyProblem("The file could not be read. Add it again.")
             }
-            MakeKind.Team -> {
-                val team = catalog?.team(part.key) ?: return
-                makeTeam(bots, team, d.off.filter { it.startsWith("${team.id}/") }.map { it.substringAfter('/') }.toSet())
-            }
+            MakeKind.Team -> makeTeam(bots, recipe.firstOrNull { it.id == part.key } ?: return)
         }
     }
 
@@ -675,6 +774,11 @@ internal class CompanyStore private constructor(private val app: Context, val us
         }
     }
 }
+
+/** Made by Office for this very place, so Office may change it. */
+internal fun BotRecord.madeFor(team: String, role: String): Boolean = config.str("officeTeam") == team && config.str("officeRole") == role
+/** The work other bots hand to it. */
+internal val BotRecord.owns: List<String> get() = raw.items("owns").mapNotNull { it.textOrNull() }
 
 /** A catalog picture ("pack/sprite") as the avatar Create bot saves for it. */
 internal fun avatarOf(art: String?): JsonObject? {

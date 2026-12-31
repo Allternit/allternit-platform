@@ -137,7 +137,7 @@ internal fun CompanyNotices(store: CompanyStore, modifier: Modifier = Modifier) 
 }
 
 private fun titleOf(ctx: CompanyContext, place: CompanyPlace): String = when (place.page) {
-    "team" -> ctx.catalog.team(place.item)?.let { ctx.teamName(it) } ?: "Team"
+    "team" -> ctx.team(place.item)?.let { ctx.teamName(it) } ?: "Team"
     "bot" -> ctx.bots.bot(place.item.orEmpty().substringAfter('/'))?.displayName ?: "Bot"
     "seat" -> ctx.seats.firstOrNull { it.id == place.item }?.title ?: "Seat"
     "thing" -> ctx.company.findThing(place.item.orEmpty())?.second?.name ?: "Company brain"

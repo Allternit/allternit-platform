@@ -159,19 +159,21 @@ internal fun JsonObject.capFor(bot: String): Pair<Seat, SeatCap>? {
 internal fun JsonObject.nameOf(key: String, was: String): String = section("names").str(key) ?: was
 internal fun JsonObject.setName(key: String, to: String): JsonObject = with("names", section("names").with(key, to))
 
+/** The built-in teams that were added. [inCompany] has the owner's own too. */
 internal fun JsonObject.joined(): Set<String> = items("joined").mapNotNull { it.textOrNull() }.toSet()
-internal fun JsonObject.toggleTeam(id: String): JsonObject =
-    with("joined", (if (id in joined()) items("joined").filter { it.textOrNull() != id } else items("joined") + JsonPrimitive(id)).toJson())
+
+/** Adds a team to the company, or takes it out. Set up shows the same teams, so updating the company from there keeps this choice. */
+internal fun JsonObject.toggleTeam(id: String, catalog: CompanyCatalog): JsonObject {
+    val own = own()
+    val on = id !in inCompany()
+    val next = if (own.any { it.id == id }) this
+        else with("joined", (if (on) items("joined") + JsonPrimitive(id) else items("joined").filter { it.textOrNull() != id }).toJson())
+    return next.with("setup", CompanyDraft(section("setup"), catalog, own).turn(id, on).saved)
+}
 
 internal fun JsonObject.crew(team: String): Map<String, String> = section("crew").section(team).mapNotNull { (k, v) -> v.textOrNull()?.let { k to it } }.toMap()
 internal fun JsonObject.setCrew(team: String, role: String, bot: String): JsonObject =
     with("crew", section("crew").with(team, section("crew").section(team).with(role, bot)))
-
-/** The team a bot was made for, among the teams in the company. */
-internal fun JsonObject.teamOfBot(bot: String): String? {
-    val on = joined()
-    return section("crew").keys.firstOrNull { it in on && crew(it).containsValue(bot) }
-}
 
 internal fun JsonObject.rules(team: CatalogTeam): List<String> =
     (section("rules")[team.id] as? JsonArray)?.mapNotNull { it.textOrNull() } ?: team.rules

@@ -168,6 +168,34 @@ class CompanyFeedTest {
         }
     }
 
+    @Test fun `sends a team of your own like any other, with private words taken out and no lead when it has none`() {
+        val teams = read("own-teams.cases.json").items("teams").map { it as JsonObject }
+        val own = list(teams[0].with("goal", "Answer rosa@bakery.example the same day"), teams[1])
+        val written = obj("own" to own)
+        val company = written.with("crew", obj("own-k3f9a2" to obj("b-m1l4aa" to "mila")))
+        fun make(status: FeedStatus, c: JsonObject) = companyFeed(FeedSource(status, c, catalog, listOf(FeedBot("mila", "Mila", "originals/pip", "idle", ""))), CompanyScrubber(c, emptyList()))
+        val feed = make(FeedStatus.Ready, company)
+        val (bake, orders) = feed.items("teams").map { it as JsonObject }
+        assertEquals(listOf("own-k3f9a2", "Morning bake", "Mila", "mila"), listOf("id", "name", "lead", "leadId").map { bake.str(it) })
+        assertEquals(JsonArray(emptyList()), bake["jobs"])
+        assertFalse("bakery.example" in feed.toString())
+        assertEquals(listOf("own-c4k3zz", "Cake orders", ""), listOf("id", "name", "lead").map { orders.str(it) })
+        assertFalse("leadArt" in orders || "leadId" in orders)
+        assertEquals("""[{"team":"own-k3f9a2","count":2},{"team":"own-c4k3zz","count":2}]""", feed["seats"].toString())
+    }
+
+    @Test fun `a job whose question is open waits for you, and the question goes out once`() {
+        val company = obj("joined" to texts(listOf("support")), "crew" to obj("support" to obj("lead" to "kai")))
+        val cards = companyFeed(
+            FeedSource(
+                FeedStatus.Ready, company, catalog, listOf(FeedBot("kai", "Kai", "originals/pip", "working", "Fixing")),
+                listOf(FeedCard("t1", "kai", 1, "Sign-in", "", 0, "q1"), FeedCard("t2", "kai", 1, "Export", "", 0, "q1")), listOf(FeedNeed("q1", "kai", "Release it?")),
+            ), CompanyScrubber(company, emptyList()),
+        ).items("cards").map { it as JsonObject }
+        assertEquals(listOf("q1", null), cards.map { it.str("need") })
+        assertEquals(listOf(2, 1), cards.map { it.num("col")?.toInt() })
+    }
+
     @Test fun `does only what was sent`() {
         val asks = cases.section("toApp")
         val sent = cases.items("company").map { it as JsonObject }.first { it.str("name") == asks.str("after") }.section("message")

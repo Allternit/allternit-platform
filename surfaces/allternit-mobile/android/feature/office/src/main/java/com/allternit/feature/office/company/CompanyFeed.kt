@@ -37,13 +37,14 @@ internal class FeedSource(
 )
 
 internal val FEED_COLS = listOf("To do", "Working", "Needs you", "Done")
+private const val NEEDS_YOU = 2
 /** The team of bots that were made for no team. */
 internal const val OTHER_BOTS = "yours"
 
 /** What this app does when 3D asks, each with the cap of a 3D that reads its answer. */
 private val ANSWERS = listOf("say" to "chats", "watch-screen" to "screen", "setup" to "setup")
 
-private fun texts(list: List<String>) = JsonArray(list.map { JsonPrimitive(it) })
+internal fun texts(list: List<String>) = JsonArray(list.map { JsonPrimitive(it) })
 private fun List<JsonElement>.ids(): Set<String> = mapNotNull { (it as? JsonObject)?.get("id").textOrNull() }.toSet()
 
 /** The feed as a 3D page with these [caps] may get it. */
@@ -58,20 +59,26 @@ internal fun JsonObject.fitted(caps: Set<String>): JsonObject {
 internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
     val c = src.company
     // Without a company there are no floors; the bots still go, for the lobby.
-    val joined = if (src.status == FeedStatus.Ready) c.joined() else emptySet()
-    val known = src.catalog.teams.filter { it.id in joined }
+    val joined = if (src.status == FeedStatus.Ready) c.inCompany() else emptySet()
+    val known = src.catalog.allTeams(c.own()).filter { it.id in joined }
     val teamOf = src.bots.associate { b -> b.id to (known.firstOrNull { c.crew(it.id).containsValue(b.id) }?.id ?: OTHER_BOTS) }
     val byId = src.bots.associateBy { it.id }
 
     val teams = known.map { t ->
-        val lead = byId[c.crew(t.id)["lead"]]
+        val own = t.own != null
+        // A team of your own can do without a lead.
+        val led = t.leadKey
+        val lead = led?.let { c.crew(t.id)[it] }?.let { byId[it] }
         val rules = c.rules(t)
         buildJsonObject {
-            put("id", t.id); put("name", scrub(c.nameOf("team:${t.id}", t.name), 40, t.name)); put("line", t.line); put("goal", t.goal)
-            put("lead", scrub(lead?.name ?: c.nameOf("bot:${t.lead}", t.lead), 40, t.lead)); put("cols", texts(FEED_COLS)); put("rules", texts(rules.take(8).map { scrub(it, 90) }))
+            // Every word of a team of your own is yours, so all of it is checked. The catalog's words are its own.
+            put("id", t.id); put("name", scrub(nameOfTeam(t, c::nameOf), 40, if (own) "A team of yours" else t.name))
+            put("line", if (own) scrub(t.line, 90) else t.line); put("goal", if (own) scrub(t.goal, 90) else t.goal)
+            put("lead", if (led == null) "" else scrub(lead?.name ?: nameOfLead(t, c::nameOf), 40, if (own) "The lead" else t.lead))
+            put("cols", texts(FEED_COLS)); put("rules", texts(rules.take(8).map { scrub(it, 90) }))
             if (lead != null) put("leadId", lead.id)
-            put("leadArt", lead?.art ?: t.art)
-            put("jobs", texts(t.jobs.take(12).map { it.take(60) }))
+            if (led != null) put("leadArt", lead?.art ?: t.art)
+            put("jobs", texts(if (own) emptyList() else t.jobs.take(12).map { it.take(60) }))
             // The one the person added last. The rules a team starts with were not learned.
             rules.lastOrNull { it !in t.rules }?.let { put("newRule", scrub.strictly(it, 90)) }
         }
@@ -105,10 +112,12 @@ internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
     val carried = mutableSetOf<String>()
     val cards = src.cards.mapNotNull { card ->
         val team = teamOf[card.bot]?.takeIf { it in floors } ?: return@mapNotNull null
+        // Work that waits for an answer is under Needs you, whatever its thread last said, and it carries that question once.
+        val need = card.need?.takeIf { it in asked && carried.add(it) }
         buildJsonObject {
-            put("id", card.id); put("team", team); put("col", card.col); put("title", scrub(card.title, 80, "A job")); put("bot", card.bot)
+            put("id", card.id); put("team", team); put("col", if (need != null) NEEDS_YOU else card.col); put("title", scrub(card.title, 80, "A job")); put("bot", card.bot)
             put("note", scrub(card.status, 80)); put("p", card.percent.coerceIn(0, 100))
-            if (card.need != null && card.need in asked) { carried += card.need; put("need", card.need) }
+            if (need != null) put("need", need)
         }
     }.toMutableList()
     // A question no job carries still belongs on its team's board.
@@ -116,7 +125,7 @@ internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
         val bot = n.bot ?: continue
         val team = teamOf[bot]?.takeIf { it in floors } ?: continue
         if (n.id in carried) continue
-        cards += buildJsonObject { put("id", "need:${n.id}"); put("team", team); put("col", 2); put("title", title(n)); put("bot", bot); put("note", "Waiting for you"); put("p", 0); put("need", n.id) }
+        cards += buildJsonObject { put("id", "need:${n.id}"); put("team", team); put("col", NEEDS_YOU); put("title", title(n)); put("bot", bot); put("note", "Waiting for you"); put("p", 0); put("need", n.id) }
     }
 
     return buildJsonObject {
@@ -139,7 +148,8 @@ internal fun companyFeed(src: FeedSource, scrub: CompanyScrubber): JsonObject {
             }
         }))
         put("seats", JsonArray(floors.map { id ->
-            buildJsonObject { put("team", id); put("count", maxOf(src.catalog.team(id)?.let { it.bots.size + 1 } ?: 0, src.bots.count { teamOf[it.id] == id })) }
+            val desks = known.firstOrNull { it.id == id }?.let { it.bots.size + if (it.leadKey != null) 1 else 0 } ?: 0
+            buildJsonObject { put("team", id); put("count", maxOf(desks, src.bots.count { teamOf[it.id] == id })) }
         }))
         // Names and days. What they cost stays in the app.
         put("renewals", JsonArray(c.renewals().filter { it.id.isNotEmpty() }.map { r ->

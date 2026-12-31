@@ -38,7 +38,7 @@ class CompanyDraftTest {
     @Test fun `refuses a value that is not on its lists`() {
         for ((key, value) in listOf(
             SetupKey.Business to listOf("nope"), SetupKey.Read to listOf("Read it all"), SetupKey.Size to listOf("me", "few"), SetupKey.Where to emptyList(),
-            SetupKey.Decide to listOf("5000"), SetupKey.Types to listOf("dish", "made-up"), SetupKey.Teams to listOf("field", "engineering"),
+            SetupKey.Decide to listOf("5000"), SetupKey.Types to listOf("dish", "made-up"), SetupKey.Teams to listOf("field", "own-nobody"),
         )) assertEquals(key.id, cafe.saved, cafe.apply(key, value).saved)
     }
 

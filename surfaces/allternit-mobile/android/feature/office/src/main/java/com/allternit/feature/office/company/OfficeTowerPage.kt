@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,11 +184,11 @@ internal fun TowerPage(ctx: CompanyContext) {
     // Made, or another person: there is nothing left to type.
     val canSetUp = ctx.store.canSetUp
     LaunchedEffect(canSetUp) { if (!canSetUp) { asking = false; beside = null } }
-    BackHandler(enabled = asking) { asking = false }
+    if (asking && canSetUp) CreateCompany(ctx) { asking = false }
     beside?.let { step -> SetupSheet(ctx, step, { beside = it }) { beside = null } }
 
     Column(Modifier.fillMaxSize()) {
-        if (OfficeTower.settingUp && OfficeTower.showsSetup && (canSetUp || ctx.store.making != null)) SetupBar(ctx, asking, { asking = it }) { beside = 0 }
+        if (OfficeTower.settingUp && OfficeTower.showsSetup && (canSetUp || ctx.store.making != null)) SetupBar(ctx) { beside = 0 }
         Box(Modifier.weight(1f).fillMaxWidth().background(c.bgPrimary).testTag("officeTower"), contentAlignment = Alignment.Center) {
             val web = OfficeTower.web
             if (web != null) androidx.compose.runtime.key(web) {
@@ -253,10 +252,11 @@ private fun towerSource(ctx: CompanyContext): FeedSource {
     // What Today lists: the bots' questions, then finished work that waits for a yes. Each with the thread it is about.
     val asked = ctx.needs.items.map { need ->
         val name = ctx.bots.bot(need.botId)?.displayName ?: "A bot"
-        val (title, session) = when (need) {
-            is OfficeNeed.Approval -> "$name wants to ${need.ask.permission}" to need.ask.sessionId
-            is OfficeNeed.Question -> need.ask.questions.firstOrNull()?.question.orEmpty() to need.ask.sessionId
-            is OfficeNeed.Suggestion -> "$name suggests: ${need.thread.displayTitle}" to need.thread.currentSessionId
+        val session = need.session
+        val title = when (need) {
+            is OfficeNeed.Approval -> "$name wants to ${need.ask.permission}"
+            is OfficeNeed.Question -> need.ask.questions.firstOrNull()?.question.orEmpty()
+            is OfficeNeed.Suggestion -> "$name suggests: ${need.thread.displayTitle}"
         }
         val thread = (need as? OfficeNeed.Suggestion)?.thread ?: threads.firstOrNull { session != null && it.currentSessionId == session }
         FeedNeed(need.id, need.botId, title, quiet = thread?.incognito == true || quiet.any { session != null && it.currentSessionId == session }) to thread?.id
@@ -282,7 +282,8 @@ private fun towerSource(ctx: CompanyContext): FeedSource {
         val percent = if (t.progress.size > 1 && t.progress[1] > 0) t.progress[0] * 100 / t.progress[1] else 0
         FeedCard(t.id, t.botId, col, t.displayTitle, t.statusLine?.takeIf { it.isNotBlank() } ?: labelOf(t), percent, needs.firstOrNull { it.second == t.id }?.first?.id)
     }
-    val status = if (ctx.company.flag("made") || ctx.company.joined().isNotEmpty()) FeedStatus.Ready else FeedStatus.None
+    // A team of your own that is only written down makes no company yet.
+    val status = if (ctx.company.flag("made") || ctx.company.joined().isNotEmpty() || ctx.company.section("crew").isNotEmpty()) FeedStatus.Ready else FeedStatus.None
     return FeedSource(status, ctx.company, ctx.catalog, bots, cards, needs.map { it.first }, ctx.bots.groups.map { roomOf(it, zone, today, ctx.kit.inSession(it.id)) })
 }
 
