@@ -91,6 +91,41 @@ describe("availability for app bots", () => {
     expect(calls.length).toBe(2)
   })
 
+  test("one failed read keeps a bot a bot, and is asked again after 5 s", async () => {
+    const now = Date.now
+    try {
+      let t = now()
+      Date.now = () => t
+      expect(await isAppBotSession("ses_app_main")).toBe(true)
+      const good = route
+      route = () => new Response("busy", { status: 503 })
+      t += 61_000
+      expect(await isAppBotSession("ses_app_main")).toBe(true)
+      expect(calls.length).toBe(2)
+      route = good
+      t += 5_000
+      expect(await isAppBotSession("ses_app_main")).toBe(true)
+      expect(calls.length).toBe(3)
+    } finally {
+      Date.now = now
+    }
+  })
+
+  test("a hand-off survives a roster read slower than 3 s", async () => {
+    const quick = globalThis.fetch
+    globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+      if (new URL(input).pathname.endsWith("/roster")) {
+        await new Promise((resolve, reject) => {
+          setTimeout(resolve, 3_300)
+          init.signal?.addEventListener("abort", () => reject(init.signal!.reason))
+        })
+      }
+      return quick(input, init)
+    }) as typeof fetch
+    const r = await run({ target: "Scout", message: "Find three bakeries" }, "ses_app_main")
+    expect(r.output).toContain("Three bakeries")
+  })
+
   test("a failed roster read is never thrown and caches as not an app bot", async () => {
     route = () => new Response("boom", { status: 500 })
     expect(await appBotCaller("ses_app_main")).toBeNull()

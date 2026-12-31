@@ -125,8 +125,12 @@ export function botRoutingPost<T>(path: string, body: unknown, timeoutMs: number
   return post<T>(path, body, timeoutMs, extra)
 }
 
-/** The calling app bot and its teammates, or null when the session isn't an app bot's chat. */
-export async function fetchAppRoster(sessionID: string, timeoutMs = 3_000): Promise<AppRoster | null> {
+/**
+ * The calling app bot and its teammates, or null when the session isn't an app bot's chat.
+ * The API checks the account first, which can take over 3 s on a busy machine; a hand-off
+ * reads this before it sends, so a tight limit here lost the job (2026-12-30).
+ */
+export async function fetchAppRoster(sessionID: string, timeoutMs = 15_000): Promise<AppRoster | null> {
   if (!sessionID) return null
   try {
     return await post<AppRoster>("/bot-routing/roster", { sessionId: sessionID }, timeoutMs)
@@ -265,10 +269,13 @@ export async function grantTaskPermission(
 /**
  * Gating cache: tool assembly and the prompt run every turn; the answer
  * rarely changes. One roster read per session per minute answers
- * isAppBotSession, isAppBotMainChat and appBotCaller alike. A failed read
- * (no account, not a bot chat, timeout) caches as "not an app bot".
+ * isAppBotSession, isAppBotMainChat and appBotCaller alike. "Not a bot chat"
+ * and "no account" cache as "not an app bot". A read that failed (timeout, API
+ * down) says nothing about the session: it keeps the last answer and is asked
+ * again soon, so one slow read doesn't take a bot's tools away for a minute.
  */
 const TTL_MS = 60_000
+const RETRY_MS = 5_000
 const cache = new Map<string, { at: number; caller: AppRoster["caller"] | null }>()
 
 /** The calling app bot (with its thread's project and main-chat flag), or null when the session isn't an app bot's chat. Never throws. */
@@ -276,10 +283,11 @@ export async function appBotCaller(sessionID: string): Promise<AppRoster["caller
   if (!sessionID) return null
   const hit = cache.get(sessionID)
   if (hit && Date.now() - hit.at < TTL_MS) return hit.caller
-  const roster = await fetchAppRoster(sessionID, 2_000).catch(() => null)
-  const caller = roster ? (roster.caller ?? { id: "", name: "" }) : null
+  const roster = await fetchAppRoster(sessionID, 6_000).catch(() => undefined)
+  const failed = roster === undefined
+  const caller = failed ? (hit?.caller ?? null) : roster ? (roster.caller ?? { id: "", name: "" }) : null
   cache.delete(sessionID)
-  cache.set(sessionID, { at: Date.now(), caller })
+  cache.set(sessionID, { at: failed ? Date.now() - TTL_MS + RETRY_MS : Date.now(), caller })
   if (cache.size > 500) cache.delete(cache.keys().next().value!)
   return caller
 }

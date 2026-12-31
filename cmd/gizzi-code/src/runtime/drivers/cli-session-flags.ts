@@ -49,13 +49,21 @@ export function claudePermissionFlags(ctx: {
 
 /**
  * Claude Code's `--disallowedTools` for a session turn: AskUserQuestion
- * (it never reaches the user) and the tools the account blocks, from the bot
+ * (it never reaches the user), for a bot Claude's reach into the user's other
+ * sessions (CLAUDE_PEER_TOOLS), and the tools the account blocks, from the bot
  * marker or, for a normal session, the list pushed with the permission mode
  * (BlockedTools). One flag, so the CLI never has to merge two.
  */
 export function claudeDisallowedTools(ctx: { bot?: AgentTask["bot"]; blockedTools?: AgentTask["blockedTools"] }): string[] {
-  return [...new Set(["AskUserQuestion", ...claudeDisallowed(ctx.bot?.blockedTools), ...claudeDisallowed(ctx.blockedTools)])]
+  return [...new Set(["AskUserQuestion", ...(ctx.bot ? CLAUDE_PEER_TOOLS : []), ...claudeDisallowed(ctx.bot?.blockedTools), ...claudeDisallowed(ctx.blockedTools)])]
 }
+
+/**
+ * Claude Code's own list of, and messages to, the other Claude sessions on this
+ * computer. Those are the user's own work, not the bot's teammates, and a bot
+ * that sees the list takes it for its teammates. Bots use message_agent.
+ */
+const CLAUDE_PEER_TOOLS = ["ListAgents", "SendMessage"]
 
 /** What a CLI needs to know in a plan turn: where the plan goes and how to hand it over. */
 export function planInstructions(cli: string, plan: NonNullable<AgentTask["plan"]>): string {

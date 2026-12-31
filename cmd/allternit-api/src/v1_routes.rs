@@ -2681,19 +2681,40 @@ async fn agent_chat_bridge(
         // it runs concurrently: events are relayed live below while the
         // prompt is in flight, and a failed prompt still ends the stream
         // with the runtime's error.
+        // This task outlives the stream, so a job a person gave a bot is settled
+        // here even when they close the app before the turn ends.
+        let job_db = state.db.clone();
+        let job_session = (!resuming && !is_preview).then(|| session_id.clone());
         let mut message_task = tokio::spawn(async move {
             if resuming {
                 // Re-attaching to a running turn: nothing to send.
                 return Ok(());
             }
+            let job = job_session.and_then(|sid| crate::agent_session_routes::job_turn_started(&job_db, &sid));
+            let settle = |finished: bool| {
+                if let Some(job) = &job {
+                    crate::agent_session_routes::job_turn_ended(&job_db, job, finished);
+                }
+            };
             match message_req.send().await {
-                Ok(r) if r.status().is_success() => Ok(()),
+                Ok(r) if r.status().is_success() => {
+                    if job.is_some() {
+                        // A turn that ended in an error answers 200 with the error on its message.
+                        let reply = r.json::<serde_json::Value>().await.unwrap_or_default();
+                        settle(reply.pointer("/info/error").is_none_or(serde_json::Value::is_null));
+                    }
+                    Ok(())
+                }
                 Ok(r) => {
+                    settle(false);
                     let status = r.status();
                     let body = r.text().await.unwrap_or_default();
                     Err((Some(status), body))
                 }
-                Err(e) => Err((None, e.to_string())),
+                Err(e) => {
+                    settle(false);
+                    Err((None, e.to_string()))
+                }
             }
         });
         let mut message_done = resuming;

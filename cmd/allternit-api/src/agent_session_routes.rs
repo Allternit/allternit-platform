@@ -1908,6 +1908,43 @@ fn label_owner_turn(db: &DbHandle, user_id: Option<&str>, has_credential: bool, 
     }
 }
 
+/// A job a person gave a bot (a task thread with an objective, from Office, a phone or
+/// `/company`) says so while its turn runs. Without this nothing moves it off "Not started".
+/// Returns the thread to settle when the turn ends. A closed, paused or proposed job keeps
+/// its status: a question about finished work does not reopen it.
+pub(crate) fn job_turn_started(db: &DbHandle, session_id: &str) -> Option<String> {
+    let conn = db.connect().ok()?;
+    let id: String = conn
+        .query_row(
+            "SELECT id FROM bot_threads WHERE current_session_id = ?1 AND kind = 'task' AND TRIM(COALESCE(objective, '')) <> ''
+               AND archived_at IS NULL AND status IN ('idle', 'queued', 'review', 'needs_you', 'blocked') LIMIT 1",
+            params![session_id],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let ts = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE bot_threads SET status = 'working', status_line = NULL, started_at = COALESCE(started_at, ?2),
+             last_activity_at = ?2, updated_at = ?2 WHERE id = ?1",
+        params![id, ts],
+    )
+    .ok()?;
+    Some(id)
+}
+
+/// The turn ended: the result is the owner's to look at, or it says that it could not finish.
+/// A status the bot set itself during the turn (done, needs you) stays.
+pub(crate) fn job_turn_ended(db: &DbHandle, thread_id: &str, finished: bool) {
+    let Ok(conn) = db.connect() else { return };
+    let ts = chrono::Utc::now().to_rfc3339();
+    let (status, line) = if finished { ("review", None) } else { ("blocked", Some("It could not finish. Try again.")) };
+    let _ = conn.execute(
+        "UPDATE bot_threads SET status = ?2, status_line = COALESCE(?3, status_line), last_activity_at = ?4, updated_at = ?4
+         WHERE id = ?1 AND status = 'working'",
+        params![thread_id, status, line, ts],
+    );
+}
+
 async fn send_message(
     State(state): State<Arc<AppState>>,
     user: Option<axum::extract::Extension<AuthUser>>,
@@ -2024,7 +2061,22 @@ async fn send_message(
     }
 
     apply_membership_context(&state.db, &session_id, &mut payload);
-    match gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await {
+    let job = if body.no_reply == Some(true) { None } else { job_turn_started(&state.db, &session_id) };
+    let sent = match job {
+        // In its own task: the job settles even when the person leaves before the turn ends.
+        Some(job) => {
+            let db = state.db.clone();
+            tokio::spawn(async move {
+                let sent = gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await;
+                job_turn_ended(&db, &job, sent.is_ok());
+                sent
+            })
+            .await
+            .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response()))
+        }
+        None => gizzi_json::<GizziMessage>(&client, reqwest::Method::POST, &path, Some(payload)).await,
+    };
+    match sent {
         Ok(message) => {
             let message = transform_message(message);
             // End of a person's turn: a bot thread's `Opened PR:` receipts

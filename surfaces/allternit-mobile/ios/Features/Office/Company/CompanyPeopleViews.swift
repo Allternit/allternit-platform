@@ -562,6 +562,9 @@ struct CompanyTeamView: View {
     @State private var isGivingJob = CompanyDebug.opens("job")
     @State private var isEditing = CompanyDebug.opens("edit")
     @State private var isMaking = CompanyDebug.opens("make")
+    /// One layout for every team page: the work by stage ("list") or by bot ("bots").
+    @AppStorage("allternit.view-layout.office.team") private var layout = "list"
+    private var byBot: Bool { layout == "bots" }
 
     var body: some View {
         if let team = store.team(id) {
@@ -590,7 +593,7 @@ struct CompanyTeamView: View {
                     }
                 }
             } else {
-                Section("Working here") { ForEach(crew) { CompanyBotRow(bot: $0) } }
+                if !byBot { Section("Working here") { ForEach(crew) { CompanyBotRow(bot: $0) } } }
                 if !left.isEmpty {
                     Section("Still to be made") {
                         ForEach(left) { planned(team, $0, $0.isLead ? "Leads the team" : nil) }
@@ -613,11 +616,24 @@ struct CompanyTeamView: View {
             }
         }
         .companyList(store.teamName(team))
+        .toolbar { if !crew.isEmpty { ToolbarItem(placement: .topBarTrailing) { layoutButton } } }
         .sheet(isPresented: $isGivingJob) { CompanyJobSheet(team: team, crew: crew) }
         .sheet(isPresented: $isEditing) { CompanyOwnTeamView(id: id, onRemove: { dismiss() }, openBot: CompanyDebug.bot) }
         .sheet(isPresented: $isMaking) { CompanyConfirmView(target: .team(id)) }
         .refreshable { await CompanyTodayView.refresh() }
         .task { await CompanyTodayView.refresh() }
+    }
+
+    /// Like every overview's: it shows the layout in use, and a tap goes to the other one.
+    private var layoutButton: some View {
+        Button {
+            Haptics.light()
+            withAnimation(.easeOut(duration: 0.16)) { layout = byBot ? "list" : "bots" }
+        } label: {
+            Image(systemName: byBot ? "person.2" : "list.bullet")
+        }
+        .accessibilityLabel(byBot ? "Show as list" : "Show by bot")
+        .accessibilityValue(byBot ? "By bot" : "List")
     }
 
     private func planned(_ team: CompanyCatalog.Team, _ place: CompanyPlace, _ detail: String?) -> some View {
@@ -662,17 +678,30 @@ struct CompanyTeamView: View {
             .sorted { $0.lastActivityAt > $1.lastActivityAt }
         // Work that waits for your answer is under Needs you, whatever its thread last said.
         let asked = Set(crew.flatMap { OfficeNeeds.all(for: $0.id) }.compactMap(\.sessionId))
-        let groups = Dictionary(grouping: work) { thread in
+        let stage = { (thread: BotThread) -> String in
             thread.group == "waiting" || (thread.currentSessionId.map(asked.contains) ?? false) ? "waiting" : thread.group == "idle" ? "queued" : thread.group
         }
+        let groups = Dictionary(grouping: work, by: stage)
         if work.isEmpty {
             let lead = store.leadName(team)
             Section("Work") { CompanyNote("No work yet. Give \(lead.isEmpty ? "one of its bots" : lead) a job and it shows up here.").companyRow() }
         }
-        ForEach(["waiting", "working", "queued", "resolved"], id: \.self) { group in
+        if byBot {
+            let order = ["waiting", "working", "queued", "resolved"]
+            ForEach(crew) { bot in
+                Section {
+                    CompanyBotRow(bot: bot)
+                    ForEach(order.flatMap { group in (groups[group] ?? []).filter { $0.botId == bot.id }.prefix(group == "resolved" ? 3 : 20) }) { thread in
+                        CompanyLink(to: thread.currentSessionId == nil ? .projectThread(thread) : .chat(botId: thread.botId, sessionId: thread.currentSessionId),
+                                    title: thread.displayTitle, detail: Self.stages[stage(thread)] ?? "Done") { EmptyView() }
+                    }
+                }
+            }
+        }
+        ForEach(byBot ? [] : ["waiting", "working", "queued", "resolved"], id: \.self) { group in
             let list = groups[group] ?? []
             if !list.isEmpty {
-                Section(["waiting": "Needs you", "working": "Working", "queued": "To do"][group] ?? "Done") {
+                Section(Self.stages[group] ?? "Done") {
                     ForEach(list.prefix(group == "resolved" ? 10 : 50)) { thread in
                         CompanyLink(to: thread.currentSessionId == nil ? .projectThread(thread) : .chat(botId: thread.botId, sessionId: thread.currentSessionId),
                                     title: thread.displayTitle, detail: line(thread, group)) {
@@ -683,6 +712,8 @@ struct CompanyTeamView: View {
             }
         }
     }
+
+    private static let stages = ["waiting": "Needs you", "working": "Working", "queued": "To do"]
 
     private func line(_ thread: BotThread, _ group: String) -> String {
         let said = [thread.statusLine, group == "resolved" ? thread.summary : nil].compactMap { $0 }.first { !$0.isEmpty }

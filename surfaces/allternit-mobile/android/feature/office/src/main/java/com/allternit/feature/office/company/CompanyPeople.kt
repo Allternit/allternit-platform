@@ -517,6 +517,10 @@ internal fun TeamPage(ctx: CompanyContext, id: String) {
     var job by rememberSaveable { mutableStateOf("") }
     var jobBot by rememberSaveable { mutableStateOf<String?>(null) }
     var choose by remember { mutableStateOf<String?>(null) }
+    // One layout for every team page: the work by stage, or by bot.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("allternit_office", android.content.Context.MODE_PRIVATE) }
+    var byBot by remember { mutableStateOf(prefs.getString("team_layout", "list") == "bots") }
     // Without a lead nobody is picked for you.
     val doer = crew.firstOrNull { it.id == jobBot } ?: lead
 
@@ -554,17 +558,37 @@ internal fun TeamPage(ctx: CompanyContext, id: String) {
         }
         if (ctx.needs.items.any { n -> crew.any { it.id == n.botId } }) item("needs") { CompanyTitle("Needs you"); NeedCards(ctx, crew.map { it.id }.toSet()) }
         if (crew.isNotEmpty()) {
-            item("work") { CompanyTitle("Its work") }
+            item("work") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { CompanyTitle("Its work") }
+                    // Like every overview's: the icon is the layout a tap gives you.
+                    LibraryIconButton(if (byBot) DesignR.drawable.ph_list_bullets else DesignR.drawable.ph_users_three, if (byBot) "Show as list" else "Show by bot", "companyTeamLayout", iconSize = 20) {
+                        byBot = !byBot
+                        prefs.edit().putString("team_layout", if (byBot) "bots" else "list").apply()
+                    }
+                }
+            }
             if (jobs.isEmpty()) item("nowork") { CompanyText("No work yet. Give ${leadName.ifEmpty { "one of its bots" }} a job and it shows up here.", quiet = true) }
-            JOB_COLUMNS.forEach { label ->
+            if (byBot) crew.forEach { b ->
+                item("b-${b.id}") { BotLine(ctx, b, asked = true) { ctx.go("bot", "$id/${b.id}") } }
+                val its = jobs.filter { it.botId == b.id }
+                JOB_COLUMNS.forEach { label ->
+                    val list = its.filter { jobColumn(it, asked) == label }.take(if (label == "Done") 3 else 20)
+                    if (list.isNotEmpty()) item("b-${b.id}-$label") { CompanyText("$label, ${list.size}", quiet = true) }
+                    list.forEach { t -> item("j-${t.id}") { JobLine(ctx, t, asked = t.id in asked) } }
+                }
+            }
+            else JOB_COLUMNS.forEach { label ->
                 val list = jobs.filter { jobColumn(it, asked) == label }.take(30)
                 if (list.isEmpty()) return@forEach
                 item("col-$label") { CompanyText("$label, ${list.size}", quiet = true) }
                 list.forEach { t -> item("j-${t.id}") { JobLine(ctx, t, asked = t.id in asked) } }
             }
         }
-        item("crew") { CompanyTitle("Working here") }
-        if (crew.isNotEmpty()) crew.forEach { b -> item("c-${b.id}") { BotLine(ctx, b, asked = true) { ctx.go("bot", "$id/${b.id}") } } }
+        val listed = byBot && crew.isNotEmpty()
+        if (!listed) item("crew") { CompanyTitle("Working here") }
+        if (listed) Unit
+        else if (crew.isNotEmpty()) crew.forEach { b -> item("c-${b.id}") { BotLine(ctx, b, asked = true) { ctx.go("bot", "$id/${b.id}") } } }
         else company.placesHere(team).forEach { p ->
             val job = own?.bots?.firstOrNull { it.id == p.key }?.job
             item("p-${p.key}") { CompanyLine(p.name, listOfNotNull(if (p.lead) "Leads the team" else null, job).joinToString(". ")) { PlaceFace(ctx, p.name, p.art, null) } }

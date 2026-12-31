@@ -627,6 +627,8 @@ fn collect_items(conn: &Connection, user_id: &str, unanswered_min: i64, hidden: 
         "SELECT t.id, t.bot_id, t.title, t.status, t.status_line, t.last_activity_at, COALESCE(a.name, '')
          FROM bot_threads t LEFT JOIN agents a ON a.id = t.bot_id
          WHERE t.user_id = ?1 AND t.status IN ('needs_you', 'review') AND t.incognito = 0
+           -- Work a bot gave another bot goes back to that bot (thread_routes::enrich).
+           AND NOT (t.status = 'review' AND t.created_by = 'bot' AND COALESCE(json_extract(t.origin, '$.channel'), '') = 'bot')
            AND NOT EXISTS (SELECT 1 FROM gateway_approvals g WHERE g.thread_id = t.id AND g.state = 'pending' AND (g.expires_at IS NULL OR g.expires_at > ?3))
          ORDER BY t.last_activity_at DESC LIMIT ?2",
     )?;

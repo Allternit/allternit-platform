@@ -250,7 +250,8 @@ describe("the account's blocked tools (Tool permissions)", () => {
     expect(BotTurn.claudePreapproved(bot, "allternit")).toEqual([send, "mcp__allternit"])
     expect(BotTurn.claudeToolDecision(bot, send, "allternit")).toBe("allow")
     expect(BotTurn.claudeToolDecision(bot, "WebSearch", "allternit")).toBe("ask")
-    expect(after(argv({ bot }), "--disallowedTools")).toBe("AskUserQuestion")
+    // A bot never sees or messages the user's other Claude sessions; message_agent is its way to other bots.
+    expect(after(argv({ bot }), "--disallowedTools")).toBe("AskUserQuestion,ListAgents,SendMessage")
     expect(after(argv({}), "--disallowedTools")).toBe("AskUserQuestion")
   })
 })
