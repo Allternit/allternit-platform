@@ -186,7 +186,19 @@ Start downloading `small` or `accurate` in the background (idempotent; does
 nothing if installed). For a settings screen that pre-fetches packs; normal
 requests download on first use.
 
-**Response 202:** the pack's `PackStatus`. **404:** unknown pack.
+**Response 202:** the pack's `PackStatus`, already `downloading` unless it was
+ready. **404:** unknown pack.
+
+### `DELETE /v1/models/:pack`
+
+Delete a downloaded speech language (a `tinyasr-<id>` pack), or what a failed
+download left. Anything listening with it stops with an error first.
+`tinyasr-base` and `tinyasr-lid` stay until the last language is removed. A later
+request for the language downloads it again.
+
+**Response 200:** the pack's `PackStatus`. **400:** not a speech language.
+**404:** unknown pack. **409:** still downloading, or its files could not be
+removed.
 
 ### `GET /v1/voices`
 

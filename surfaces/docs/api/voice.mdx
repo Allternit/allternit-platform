@@ -88,6 +88,7 @@ const endpoint = await window.allternit.voice.getSessionEndpoint();
 | `GET` | `/v1/health` | Versioned service liveness. |
 | `GET` | `/v1/models` | Model pack download states. |
 | `POST` | `/v1/models/:pack` | Start a pack download in the background. |
+| `DELETE` | `/v1/models/:pack` | Remove a downloaded speech language. Files the languages share go with the last one. |
 | `GET` | `/v1/voices` | List installed TTS voices. |
 | `GET` | `/v1/voices/:id` | Get a specific voice. |
 | `GET` | `/v1/stt/models` | List STT models. |

@@ -262,7 +262,7 @@ pub fn create_router(state: VoiceServiceState) -> Router {
         .route("/v1/speech/catalog", get(speech_catalog))
         // Model packs (download state)
         .route("/v1/models", get(list_packs))
-        .route("/v1/models/:pack", post(download_pack))
+        .route("/v1/models/:pack", post(download_pack).delete(remove_pack))
         // TTS endpoints
         .route("/v1/tts", post(text_to_speech))
         .route("/v1/tts/stream", post(text_to_speech_stream))
@@ -357,11 +357,35 @@ async fn download_pack(
     State(state): State<VoiceServiceState>,
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Response {
-    let Some(status) = state.packs.status(&name).await else {
+    let Some(status) = state.packs.begin(&name).await else {
         return error_response(StatusCode::NOT_FOUND, format!("unknown pack: {name}"));
     };
-    state.packs.download_in_background(&name);
     (StatusCode::ACCEPTED, Json(serde_json::json!(status))).into_response()
+}
+
+/// Delete a downloaded speech language. Returns the pack's status after it.
+async fn remove_pack(
+    State(state): State<VoiceServiceState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    if state.packs.pack(&name).is_none() {
+        return error_response(StatusCode::NOT_FOUND, format!("unknown pack: {name}"));
+    }
+    if !state.packs.is_removable(&name) {
+        return error_response(StatusCode::BAD_REQUEST, "only speech languages can be removed");
+    }
+    // Before the files go, and again for a request that loaded them meanwhile.
+    let unload = || {
+        let (stt, name) = (state.stt.clone(), name.clone());
+        tokio::task::spawn_blocking(move || stt.unload(&name))
+    };
+    let _ = unload().await;
+    let removed = state.packs.remove(&name).await;
+    let _ = unload().await;
+    if let Err(e) = removed {
+        return error_response(StatusCode::CONFLICT, e);
+    }
+    Json(serde_json::json!(state.packs.status(&name).await)).into_response()
 }
 
 // ─── TTS ────────────────────────────────────────────────────────────────────

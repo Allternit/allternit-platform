@@ -23,7 +23,8 @@ use sherpa_onnx::{
 };
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use tinyasr::{Event, Word};
 use tracing::{info, warn};
 
@@ -268,6 +269,8 @@ pub struct SttEngine {
     parakeet: Mutex<Option<Arc<OfflineRecognizer>>>,
     /// The last pack used (~100 MB loaded). Sessions keep their own reference.
     tinyasr: Mutex<Option<Arc<TinyAsr>>>,
+    /// Every pack still loaded, including ones only a session holds.
+    tinyasr_loaded: Mutex<Vec<Weak<TinyAsr>>>,
 }
 
 impl SttEngine {
@@ -279,6 +282,7 @@ impl SttEngine {
             moonshine: Mutex::new(None),
             parakeet: Mutex::new(None),
             tinyasr: Mutex::new(None),
+            tinyasr_loaded: Mutex::new(Vec::new()),
         }
     }
 
@@ -377,6 +381,22 @@ impl SttEngine {
         Ok(())
     }
 
+    /// Stop all use of a TinyASR pack that is being deleted. Sessions listening
+    /// with it end their utterance with an error. May wait for a pack to load.
+    pub fn unload(&self, pack: &str) {
+        let mut slot = self.tinyasr.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|m| m.pack == pack) {
+            *slot = None;
+        }
+        let loaded = self.tinyasr_loaded.lock();
+        let loaded = loaded.unwrap_or_else(|e| e.into_inner());
+        for m in loaded.iter().filter_map(Weak::upgrade) {
+            if m.pack == pack {
+                m.removed.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn vad_model_path(&self) -> Result<PathBuf, String> {
         let dir = self.packs.ensure_blocking("small")?;
         let path = dir.join(VAD_FILE);
@@ -442,6 +462,10 @@ impl SttEngine {
                     let vad = self.packs.pack_dir(TINYASR_BASE_PACK).join(VAD_FILE);
                     let m = Arc::new(TinyAsr::load(language.pack, &dir, &vad, self.threads)?);
                     info!("STT ready: {} ({} threads)", language.pack, self.threads);
+                    let all = self.tinyasr_loaded.lock();
+                    let mut all = all.unwrap_or_else(|e| e.into_inner());
+                    all.retain(|m| m.strong_count() > 0);
+                    all.push(Arc::downgrade(&m));
                     slot.insert(m).clone()
                 }
             }
@@ -648,6 +672,8 @@ impl Recognizer {
 struct TinyAsr {
     pack: &'static str,
     models: tinyasr::Models,
+    /// Its pack was deleted: nothing may listen with it any more.
+    removed: AtomicBool,
 }
 
 /// Silence added at each end of a whole-recording decode (0.5 s). Without it
@@ -682,7 +708,18 @@ impl TinyAsr {
         let mut models =
             tinyasr::Models::load_file(&asr, vad).map_err(|e| format!("load {pack}: {e}"))?;
         models.set_threads(threads.max(1) as usize);
-        Ok(Self { pack, models })
+        Ok(Self {
+            pack,
+            models,
+            removed: AtomicBool::new(false),
+        })
+    }
+
+    fn in_use(&self) -> Result<(), String> {
+        if self.removed.load(Ordering::Relaxed) {
+            return Err("This speech language was removed from this device.".into());
+        }
+        Ok(())
     }
 
     /// Words of `samples` through a live session, one entry per sentence.
@@ -695,6 +732,7 @@ impl TinyAsr {
             .map_err(|e| format!("TinyASR session: {e}"))?;
         let mut events = Vec::new();
         for chunk in samples.chunks(TINYASR_CHUNK) {
+            self.in_use()?;
             let _guard = inference_lock(); // per chunk, so TTS can interleave
             events.extend(session.push(chunk));
         }
@@ -710,6 +748,7 @@ impl TinyAsr {
         if samples.len() < TINYASR_MIN {
             return Ok(Vec::new());
         }
+        self.in_use()?;
         let samples = clean(samples);
         let _guard = inference_lock();
         let beam = tinyasr::DEFAULT_BEAM;
@@ -928,6 +967,11 @@ impl LiveStream {
         if self.failed || samples.is_empty() {
             return Ok(Vec::new());
         }
+        if let Err(e) = self.model.in_use() {
+            self.session = None;
+            self.failed = true;
+            return Err(e);
+        }
         let command = LiveCommand::Push(clean(samples).into_owned());
         let result = match &self.session {
             Some(s) => s.run(command),
@@ -943,7 +987,10 @@ impl LiveStream {
 
     fn end(&mut self) -> Result<Vec<Event>, String> {
         match self.session.take() {
-            Some(s) if !self.failed => s.run(LiveCommand::Finish),
+            Some(s) if !self.failed => {
+                self.model.in_use()?;
+                s.run(LiveCommand::Finish)
+            }
             _ => Ok(Vec::new()),
         }
     }

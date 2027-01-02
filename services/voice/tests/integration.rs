@@ -235,6 +235,24 @@ async fn download_unknown_pack_is_404() {
 }
 
 #[tokio::test]
+async fn only_known_speech_languages_can_be_removed() {
+    for (pack, want) in [
+        ("huge", StatusCode::NOT_FOUND),
+        ("small", StatusCode::BAD_REQUEST),
+        ("tinyasr-base", StatusCode::BAD_REQUEST),
+        ("tinyasr-zh", StatusCode::OK), // not installed: nothing to do
+    ] {
+        let request = Request::builder()
+            .method("DELETE")
+            .uri(format!("/v1/models/{pack}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), want, "{pack}");
+    }
+}
+
+#[tokio::test]
 async fn stt_rejects_empty_audio() {
     let response = app()
         .oneshot(
