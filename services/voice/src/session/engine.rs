@@ -17,6 +17,18 @@ pub struct EngineError {
     /// One of `protocol::codes`.
     pub code: &'static str,
     pub message: String,
+    /// Set when the problem is the language asked for.
+    pub language: Option<LanguageProblem>,
+}
+
+/// What a client needs to offer another way to recognise a language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageProblem {
+    /// The language as the client sent it.
+    pub language: String,
+    /// `None`: does not apply to this error. `Some(None)`: no managed provider
+    /// covers the language.
+    pub managed_route: Option<Option<String>>,
 }
 
 impl EngineError {
@@ -24,7 +36,12 @@ impl EngineError {
         Self {
             code,
             message: message.into(),
+            language: None,
         }
+    }
+    pub fn with_language(mut self, problem: LanguageProblem) -> Self {
+        self.language = Some(problem);
+        self
     }
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(crate::session::protocol::codes::ENGINE_UNAVAILABLE, message)

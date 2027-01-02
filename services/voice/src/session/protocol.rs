@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::engine::EngineError;
+
 /// Protocol version carried in `session.ready`.
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -136,7 +138,24 @@ pub enum ServerEvent {
         code: String,
         message: String,
         fatal: bool,
+        /// Language errors only: the language as the client sent it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        /// `language_unavailable` only: the managed provider that covers the
+        /// language. `Some(None)` is sent as `null`: none does.
+        #[serde(
+            rename = "managedRoute",
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "present"
+        )]
+        managed_route: Option<Option<String>>,
     },
+}
+
+/// Keeps an explicit `null` apart from a missing field.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 
 impl ServerEvent {
@@ -145,6 +164,23 @@ impl ServerEvent {
             code: code.to_string(),
             message: message.into(),
             fatal,
+            language: None,
+            managed_route: None,
+        }
+    }
+
+    /// An engine error, with its language details when it has any.
+    pub fn engine_error(error: EngineError, fatal: bool) -> Self {
+        let (language, managed_route) = match error.language {
+            Some(p) => (Some(p.language), p.managed_route),
+            None => (None, None),
+        };
+        ServerEvent::Error {
+            code: error.code.to_string(),
+            message: error.message,
+            fatal,
+            language,
+            managed_route,
         }
     }
 
@@ -183,6 +219,7 @@ pub mod codes {
 
 #[cfg(test)]
 mod tests {
+    use super::super::engine::LanguageProblem;
     use super::*;
     use serde_json::json;
 
@@ -230,5 +267,40 @@ mod tests {
         );
         let v = serde_json::to_value(ServerEvent::SpeechStarted { at_ms: 5 }).unwrap();
         assert_eq!(v, json!({"type": "speech.started", "atMs": 5}));
+    }
+
+    #[test]
+    fn errors_carry_language_fields_only_when_they_apply() {
+        let wire = |e: &ServerEvent| serde_json::to_string(e).unwrap();
+        let problem = |code, language: &str, managed_route| {
+            let problem = LanguageProblem {
+                language: language.into(),
+                managed_route,
+            };
+            ServerEvent::engine_error(EngineError::new(code, "m").with_language(problem), true)
+        };
+        let old = r#"{"type":"error","code":"bad_option","message":"m","fatal":false}"#;
+        assert_eq!(wire(&ServerEvent::error(codes::BAD_OPTION, "m", false)), old);
+        let engine = EngineError::new(codes::BAD_OPTION, "m");
+        assert_eq!(wire(&ServerEvent::engine_error(engine, false)), old);
+
+        for (event, tail) in [
+            (
+                problem("language_unavailable", "so", Some(Some("azure".into()))),
+                r#""language":"so","managedRoute":"azure"}"#,
+            ),
+            (
+                problem("language_unavailable", "xx", Some(None)),
+                r#""language":"xx","managedRoute":null}"#,
+            ),
+            (
+                problem("language_unknown", "auto", None),
+                r#""language":"auto"}"#,
+            ),
+        ] {
+            let json = wire(&event);
+            assert!(json.ends_with(&format!(r#""fatal":true,{tail}"#)), "{json}");
+            assert_eq!(serde_json::from_str::<ServerEvent>(&json).unwrap(), event);
+        }
     }
 }
