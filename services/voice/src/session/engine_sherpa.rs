@@ -4,6 +4,8 @@
 //! - STT: `SttEngine::segment_stream` (VAD-less): the session runs its own
 //!   VAD, so one utterance is fed in, interims are re-decoded every 0.6 s, and
 //!   the final is one decode at segment end.
+//!   TinyASR runs as `SttEngine::live_stream` instead: text while the person
+//!   speaks, nothing re-decoded here.
 //! - TTS: `TtsEngine::synthesize_stream` (the `allternit-tts` child process),
 //!   one callback per rendered chunk. Kokoro renders a sentence in one pass,
 //!   so a chunk is a sentence (the first one cut at its first clause).
@@ -19,14 +21,16 @@ use crate::custom_voice::consent::RECHECK_AFTER;
 use crate::custom_voice::{is_custom, CustomVoices, OpenVoice};
 
 use super::engine::{
-    EngineError, EngineFactory, EngineInfo, StreamingStt, SttOptions, Tts, TurnDetector, Vad,
-    VadEvent, ENGINE_SAMPLE_RATE,
+    EngineError, EngineFactory, EngineInfo, LanguageProblem, StreamingStt, SttOptions, Tts,
+    TurnDetector, Vad, VadEvent, ENGINE_SAMPLE_RATE,
 };
 use super::protocol::EngineKind;
 use super::trim::{trim_silence, word_overlap, PAD_SAMPLES};
 use super::turn::{SmartTurn, SMART_TURN_MODEL_ID};
 use crate::models::{find_file, PackManager, KOKORO_DIR, SMART_TURN_FILE};
-use crate::stt::{SegmentStream, SttEngine, SttModel, VadConfig, VAD_WINDOW_SAMPLES};
+use crate::stt::{
+    LiveStream, SegmentStream, SttEngine, SttError, SttModel, VadConfig, VAD_WINDOW_SAMPLES,
+};
 use crate::tts::{TtsEngine, DEFAULT_VOICE, KOKORO_SAMPLE_RATE, VOICES};
 
 /// Re-decode the growing segment for an interim at most this often.
@@ -72,19 +76,41 @@ impl SherpaEngine {
         self
     }
 
-    fn stt_model(opts: &SttOptions) -> Result<SttModel, EngineError> {
+    fn stt_model(&self, opts: &SttOptions) -> Result<SttModel, EngineError> {
         // Session core validates the profile before constructing an engine.
-        crate::speech::local_stt_model(&opts.model)
-            .and_then(|id| SttModel::parse(Some(id)).ok())
-            .ok_or_else(|| EngineError::unavailable("Unknown Speech recognition profile"))
+        if crate::speech::local_stt_model(&opts.model).is_none() {
+            return Err(EngineError::unavailable(
+                "Unknown Speech recognition profile",
+            ));
+        }
+        self.stt
+            .select(Some(&opts.model), &opts.language)
+            .map_err(|e| stt_error(e, &opts.language))
     }
+}
+
+fn stt_error(e: SttError, language: &str) -> EngineError {
+    let Some(code) = e.language_code() else {
+        return EngineError::unavailable(e.to_string());
+    };
+    let managed_route = match &e {
+        SttError::LanguageUnavailable { managed_route, .. } => {
+            Some(managed_route.map(str::to_string))
+        }
+        _ => None,
+    };
+    EngineError::new(code, e.to_string()).with_language(LanguageProblem {
+        language: language.to_string(),
+        managed_route,
+    })
 }
 
 impl EngineFactory for SherpaEngine {
     fn info(&self, stt: &SttOptions) -> EngineInfo {
         EngineInfo {
             kind: self.kind,
-            stt_model: Self::stt_model(stt)
+            stt_model: self
+                .stt_model(stt)
                 .map(|m| m.id().to_string())
                 .unwrap_or_else(|_| stt.model.clone()),
             tts_model: KOKORO_DIR.into(),
@@ -96,11 +122,13 @@ impl EngineFactory for SherpaEngine {
     }
 
     fn stt(&self, opts: &SttOptions) -> Result<Box<dyn StreamingStt>, EngineError> {
-        let model = Self::stt_model(opts)?;
+        let model = self.stt_model(opts)?;
         self.stt.prepare(model).map_err(EngineError::unavailable)?;
+        let live = self.stt.live_stream(model);
+        if let Some(stream) = live.map_err(EngineError::unavailable)? {
+            return Ok(Box::new(LiveStt(stream)));
+        }
         Ok(Box::new(SherpaStt {
-            engine: self.stt.clone(),
-            model,
             stream: self
                 .stt
                 .segment_stream(model)
@@ -165,9 +193,28 @@ impl EngineFactory for SherpaEngine {
     }
 }
 
+/// TinyASR: the recogniser keeps up with the audio by itself.
+struct LiveStt(LiveStream);
+
+impl StreamingStt for LiveStt {
+    fn begin(&mut self) {
+        self.0.reset();
+    }
+
+    fn accept(&mut self, samples: &[f32]) -> Result<Option<String>, EngineError> {
+        self.0.feed(samples).map_err(EngineError::failed)
+    }
+
+    fn finish(&mut self) -> Result<String, EngineError> {
+        self.0.finish().map_err(EngineError::failed)
+    }
+
+    fn abort(&mut self) {
+        self.0.reset();
+    }
+}
+
 struct SherpaStt {
-    engine: Arc<SttEngine>,
-    model: SttModel,
     stream: SegmentStream,
     /// Samples fed when the last interim was decoded.
     decoded_at: usize,
@@ -219,12 +266,8 @@ impl StreamingStt for SherpaStt {
         }
         let audio = self.stream.samples().to_vec();
         self.stream.reset();
-        let decode = |pad: usize| {
-            self.engine
-                .decode(self.model, trim_silence(&audio, pad))
-                .map_err(EngineError::failed)
-        };
-        let text = decode(PAD_SAMPLES)?;
+        let decode = |pad: usize| self.stream.decode(trim_silence(&audio, pad));
+        let text = decode(PAD_SAMPLES);
         // Guard: a near-complete interim that the final disagrees with means
         // the final decode went wrong. Re-decode tighter; keep the re-decode
         // only if it agrees better with the interim (never swap in the
@@ -232,7 +275,7 @@ impl StreamingStt for SherpaStt {
         if let Some((interim_text, at)) = interim {
             let trusted = at as f32 >= INTERIM_TRUST * total as f32;
             if trusted && word_overlap(&text, &interim_text) < MIN_INTERIM_OVERLAP {
-                let again = decode(TIGHT_PAD)?;
+                let again = decode(TIGHT_PAD);
                 if word_overlap(&again, &interim_text) > word_overlap(&text, &interim_text) {
                     return Ok(again);
                 }
@@ -351,5 +394,34 @@ impl Vad for SherpaVad {
     fn reset(&mut self) {
         self.vad.reset();
         self.speaking = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_errors_say_which_language_and_who_else_covers_it() {
+        let problem = |language: &str| {
+            let e = SttModel::for_language(Some("tinyasr"), language).unwrap_err();
+            let e = stt_error(e, language);
+            (e.code, e.language.unwrap())
+        };
+        for (language, code, managed_route) in [
+            (
+                "so",
+                "language_unavailable",
+                Some(Some("azure".to_string())),
+            ),
+            ("xx", "language_unavailable", Some(None)),
+            ("auto", "language_unknown", None),
+        ] {
+            let want = LanguageProblem {
+                language: language.into(),
+                managed_route,
+            };
+            assert_eq!(problem(language), (code, want));
+        }
     }
 }

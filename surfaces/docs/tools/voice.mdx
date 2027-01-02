@@ -27,6 +27,23 @@ installer. Poll `GET /v1/models` for state (`missing`, `downloading` with
 | `tts` | Kokoro-82M v1.0 fp32 (first text-to-speech use) | ~350 MB |
 | `accurate` | Parakeet TDT 0.6B v3 int8 (CC-BY-4.0) | ~487 MB |
 
+## TinyASR
+
+The service also runs [TinyASR](https://github.com/dkaraush/tinyasr) when a
+request names `model=tinyasr`. It is not the default: `light` is still
+Moonshine. Each request is recognized in one language.
+
+| Pack | Contents | Download |
+|------|----------|----------|
+| `tinyasr-base` | Voice detection every language needs | ~2 MB |
+| `tinyasr-<id>` | One of 38 language packs | ~30-40 MB |
+| `tinyasr-lid` | Language detector for `language=auto` (recordings only) | ~4 MB |
+
+Packs come from `runtime.allternit.com/voice-packs/v1`, then from a pinned
+commit of `huggingface.co/TelegramMessenger/TinyASR`. An installed pack works
+offline. See [Speech-to-text](/api/voice#speech-to-text) for errors and
+[Speech](/guides/speech#recognition-languages) for the language list.
+
 - Packs download from our own mirror, `https://runtime.allternit.com/voice-packs/v1/<file>`, and fall back to the upstream URL (GitHub or Hugging Face) if the mirror fails (logged once). The same pinned sha256 is checked either way. `ALLTERNIT_VOICE_MODEL_BASE` overrides the base and is then used alone, at `<base>/<asset>`. See [Owned downloads](/operations/owned-downloads).
 - `ALLTERNIT_VOICE_THREADS` sets inference threads (default **2**), CPU provider — sized for a ~5-year-old 8 GB laptop.
 - `ALLTERNIT_VOICE_MODEL_DIR` moves the pack directory.
@@ -37,6 +54,7 @@ installer. Poll `GET /v1/models` for state (`missing`, `downloading` with
 | Component | Licence |
 |-----------|---------|
 | sherpa-onnx (engine) | Apache-2.0 |
+| TinyASR (engine and models) | Apache-2.0 |
 | onnxruntime | MIT |
 | Silero VAD | MIT |
 | Moonshine tiny EN | MIT |
@@ -81,7 +99,7 @@ it). No dylib/DLL accompanies them.
 | POST | `/v1/models/:pack` | Start a pack download in the background |
 | GET | `/v1/voices` | List the 28 Kokoro English voices |
 | GET | `/v1/voices/:id` | Get one voice (404 if unknown) |
-| GET | `/v1/stt/models` | List STT models (moonshine, parakeet) |
+| GET | `/v1/stt/models` | List STT models (tinyasr, moonshine, parakeet) |
 | POST | `/v1/tts` | Synthesise → `audio/wav` bytes (or `format: "pcm16"`) |
 | POST | `/v1/tts/stream` | Sentence-streaming TTS (NDJSON per-sentence pcm16) |
 | POST | `/v1/stt` | Transcribe uploaded audio (multipart; WAV any rate, or raw pcm16 + `sample_rate`) |

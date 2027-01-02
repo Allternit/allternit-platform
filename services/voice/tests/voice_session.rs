@@ -3,6 +3,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use voice_service::session::engine::{
+    EngineError, EngineFactory, EngineInfo, LanguageProblem, StreamingStt, SttOptions, Tts,
+    TurnDetector, Vad,
+};
 use voice_service::session::mock::{MockConfig, MockEngine};
 use voice_service::session::protocol::{
     ClientMessage, ServerEvent, SessionOptions, TurnMode, TurnOptions,
@@ -31,7 +35,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new(engine: MockEngine, config: CoreConfig) -> Self {
+    fn new(engine: impl EngineFactory, config: CoreConfig) -> Self {
         Self {
             h: VoiceSession::spawn(Arc::new(engine), config),
             rate: 16_000,
@@ -624,6 +628,77 @@ async fn protocol_errors() {
     );
 }
 
+/// The mock engine, with no recogniser for Somali.
+struct NoSomali(MockEngine);
+
+impl EngineFactory for NoSomali {
+    fn info(&self, stt: &SttOptions) -> EngineInfo {
+        self.0.info(stt)
+    }
+    fn stt(&self, opts: &SttOptions) -> Result<Box<dyn StreamingStt>, EngineError> {
+        if opts.language == "so" {
+            let problem = LanguageProblem {
+                language: "so".into(),
+                managed_route: Some(Some("azure".into())),
+            };
+            return Err(EngineError::new("language_unavailable", "no pack").with_language(problem));
+        }
+        self.0.stt(opts)
+    }
+    fn tts(&self) -> Result<Box<dyn Tts>, EngineError> {
+        self.0.tts()
+    }
+    fn vad(&self) -> Result<Box<dyn Vad>, EngineError> {
+        self.0.vad()
+    }
+    fn turn_detector(&self) -> Result<Option<Box<dyn TurnDetector>>, EngineError> {
+        self.0.turn_detector()
+    }
+}
+
+#[tokio::test]
+async fn a_language_without_a_recogniser_ends_a_start_but_not_a_running_session() {
+    let engine = || {
+        NoSomali(MockEngine::new(MockConfig {
+            transcripts: vec!["still here".into()],
+            ..Default::default()
+        }))
+    };
+    let somali = || SessionOptions {
+        language: Some("so".into()),
+        ..Default::default()
+    };
+    let refused = |event: ServerEvent, want_fatal: bool| {
+        let json = serde_json::to_value(event).unwrap();
+        assert_eq!(json["code"], "language_unavailable");
+        assert_eq!(json["language"], "so");
+        assert_eq!(json["managedRoute"], "azure");
+        assert_eq!(json["fatal"], want_fatal);
+    };
+
+    let mut t = Harness::new(engine(), CoreConfig::default());
+    t.send(ClientMessage::SessionStart(somali())).await;
+    refused(t.expect("error").await, true);
+    let next = t.next(Duration::from_secs(2)).await;
+    assert_eq!(next, Some(SessionOutput::Close));
+
+    let mut t = Harness::new(engine(), CoreConfig::default());
+    t.start(SessionOptions {
+        turn: vad_turn(300),
+        ..Default::default()
+    })
+    .await;
+    t.send(ClientMessage::SessionUpdate(somali())).await;
+    refused(t.expect("error").await, false);
+    // The session goes on in its own language.
+    t.audio(600, true).await;
+    t.audio(800, false).await;
+    let ServerEvent::TurnEnded { text, .. } = t.expect("turn.ended").await else {
+        unreachable!()
+    };
+    assert_eq!(text, "still here");
+}
+
 #[tokio::test]
 async fn unavailable_engine_refuses_clearly() {
     let (tx, mut rx) = {
@@ -642,6 +717,7 @@ async fn unavailable_engine_refuses_clearly() {
         code,
         fatal,
         message,
+        ..
     })) = rx.recv().await
     else {
         panic!("expected error")
