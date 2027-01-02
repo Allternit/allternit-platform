@@ -148,8 +148,8 @@ class VoicePackManager internal constructor(val pack: VoicePack) {
     private fun partialBytes(context: Context): Long =
         pack.files.sumOf { File(root(context), "${it.fileName}.part").length() }
 
-    /** Lets a download that is holding for an unmetered network go on, and later ones start on any network. */
-    fun allowMetered() { meteredAllowed = true }
+    /** With [allowed], a download that is holding for an unmetered network goes on. */
+    fun allowMetered(allowed: Boolean) { meteredAllowed = allowed }
 
     /** Starts (or resumes) the download in the background. `cellular = false` waits for an unmetered network (iOS). */
     fun install(context: Context, cellular: Boolean = true) {

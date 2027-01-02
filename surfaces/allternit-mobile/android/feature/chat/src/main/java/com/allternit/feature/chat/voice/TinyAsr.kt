@@ -22,6 +22,7 @@ import com.allternit.feature.chat.BuildConfig
 import com.allternit.tinyasr.TinyAsrException
 import com.allternit.tinyasr.TinyAsrModels
 import com.allternit.tinyasr.TinyAsrSession
+import com.allternit.tinyasr.TinyAsrVad
 import com.k2fsa.sherpa.onnx.Vad
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -142,7 +143,7 @@ internal object TinyAsrEngine {
     private val refused = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** The recognizer rejected this pack's files since the app started: use something else, and don't download in a loop. */
-    fun refused(pack: TinyAsrPack): Boolean = pack.catalog.id in refused
+    fun refused(pack: TinyAsrPack): Boolean = pack.id in refused
 
     /** A new live session; the caller closes it. Loads the pack first, so never call it on the main thread. */
     @Synchronized
@@ -155,7 +156,10 @@ internal object TinyAsrEngine {
             models = try {
                 TinyAsrModels(path, TinyAsrPack.vadPath(app), 2)
             } catch (e: TinyAsrException) {
-                if (e.status == TinyAsrException.LOAD_FAILED) { refused.add(pack.catalog.id); pack.discard(app) }
+                if (e.status == TinyAsrException.LOAD_FAILED) {
+                    refused.add(pack.id)
+                    pack.discard(app, detector = runCatching { TinyAsrVad(TinyAsrPack.vadPath(app)).close() }.isFailure)
+                }
                 throw e
             }
             loaded = path
@@ -174,6 +178,10 @@ internal object TinyAsrEngine {
         models = null
         loaded = null
     }
+
+    /** The same, if [pack] is the loaded one. */
+    @Synchronized
+    fun release(pack: TinyAsrPack) { if (loaded?.contains("/tinyasr-${pack.id}/") == true) release() }
 
     private fun retireMoonshine(app: Context) {
         val old = VoicePackManager.listening
@@ -294,9 +302,13 @@ class TinyAsrListener(private val context: Context, choice: TinyAsr.Choice, priv
         if (pack.isInstalled(context)) return true
         val name = TinyAsr.currentName()
         val size = VoicePackManager.megabytes(pack.totalBytes)
+        if (VoicePrefs.isSpeechRemoved(pack.id)) {
+            fail(mine, "You removed $name speech. Download it again in Settings › Speech ($size).")
+            return false
+        }
         when (TinyAsrPacks.network(context)) {
             TinyAsrPacks.Network.None -> { fail(mine, "Connect once to get $name. It's a $size download. After that, dictation works offline."); return false }
-            TinyAsrPacks.Network.Metered -> if (VoicePrefs.speechOnMobileData != true) {
+            TinyAsrPacks.Network.Metered -> if (VoicePrefs.speechOnMobileData(pack.id) != true) {
                 fail(mine, "$name speech is waiting for Wi-Fi ($size). You can allow mobile data in Settings › Speech.")
                 return false
             }

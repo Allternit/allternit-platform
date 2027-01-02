@@ -233,18 +233,18 @@ fun DictationOnboardingSheet(onDismiss: () -> Unit, onContinue: () -> Unit) {
 }
 
 /**
- * "Download over mobile data?", asked once ([VoicePrefs.speechOnMobileData]). Dismissing it means "wait". Either answer
- * gets the download going: now, or on the next Wi-Fi.
+ * "Download over mobile data?", asked once for each language pack. Dismissing it means "wait". Either answer gets the
+ * download going: now, or on the next Wi-Fi. Until it is done the recognizer in use stays.
  */
 @Composable
 fun SpeechMobileDataDialog(onDone: () -> Unit) {
     val context = LocalContext.current
     val pack = TinyAsrPacks.current() ?: return
-    val answer = { allow: Boolean -> VoicePrefs.setSpeechOnMobileData(context, allow); TinyAsrPacks.prepare(context); onDone() }
+    val answer = { allow: Boolean -> VoicePrefs.setSpeechOnMobileData(context, pack.id, allow); TinyAsrPacks.prepare(context); onDone() }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { answer(false) },
-        title = { Text("Download ${TinyAsr.currentName()} speech over mobile data?") },
-        text = { Text("It's ${VoicePackManager.megabytes(pack.totalBytes)}, one time. After that it works offline. Your answer also covers other speech languages.") },
+        title = { Text("Download ${TinyAsr.currentName()} speech?") },
+        text = { Text("It's a ${VoicePackManager.megabytes(pack.totalBytes)} download, one time. You're on mobile data or a metered network.") },
         confirmButton = { androidx.compose.material3.TextButton(onClick = { answer(true) }, modifier = Modifier.testTag("speechMobileDataAllow")) { Text("Download now") } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { answer(false) }, modifier = Modifier.testTag("speechMobileDataWait")) { Text("Wait for Wi-Fi") } },
     )

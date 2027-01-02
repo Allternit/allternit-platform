@@ -78,6 +78,30 @@ internal fun SpeechToTextSection(onPickLanguage: () -> Unit) {
             Triple(VoicePrefs.LISTENING_ALLTERNIT, "Allternit on-device", "Always uses Allternit's own recognizer (Moonshine, English)."),
         ).ListeningChoices()
     }
+    if (TinyAsr.enabled) SpeechDownloads()
+}
+
+/** The language packs on this phone, each with its space and Remove (as the Kokoro row). */
+@Composable
+private fun SpeechDownloads() {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { TinyAsrPacks.all().forEach { it.refresh(context) } }
+    val installed = TinyAsrPacks.all().filter { it.state is SpeechPackState.Ready }
+    if (installed.isEmpty()) return
+    val names = remember { SpeechLanguage.available.groupBy({ TinyAsr.resolve(it.tag)?.pack?.id }, { it.shortLabel }) }
+    SLabel("Speech downloads")
+    SCard {
+        installed.forEachIndexed { i, pack ->
+            if (i > 0) SDivider()
+            SRow(
+                names[pack.id].orEmpty().distinct().joinToString(", "), "voice_speechPack_${pack.id}",
+                detail = "On this phone · ${VoicePackManager.megabytes(pack.bytesOnDisk(context))}", chevron = false,
+                trailing = ({
+                    com.allternit.core.design.HoldDeleteButton(localCancellationKey = "speech-pack:${pack.id}", localTitle = "Remove speech download", onClick = { pack.remove(context) }, modifier = Modifier.testTag("voice_speechRemove_${pack.id}")) { Text("Remove", color = AllternitTheme.colors.textSecondary) }
+                }),
+            )
+        }
+    }
 }
 
 @Composable
@@ -114,19 +138,26 @@ private fun downloadLine(pack: TinyAsrPack?): String = when (val s = pack?.state
 private fun SpeechLanguageRow(onPick: () -> Unit) {
     val context = LocalContext.current
     val pack = TinyAsrPacks.current()
+    var asking by remember { mutableStateOf(false) }
+    if (asking) SpeechMobileDataDialog { asking = false }
     LaunchedEffect(pack) { TinyAsrPacks.prepare(context) }
     SCard(Modifier.padding(bottom = 12.dp)) {
         SRow("Speech language", "voice_speechLanguage", detail = downloadLine(pack), value = VoicePrefs.speechLanguage?.label ?: TinyAsr.currentName(), onClick = onPick)
         if (pack != null) when (val s = pack.state) {
             is SpeechPackState.Waiting -> {
                 SDivider()
-                SRow("Use mobile data", "voice_speechMobileData", detail = "${VoicePackManager.megabytes(pack.totalBytes)}, one time. Also covers other speech languages.", chevron = false,
-                    onClick = { VoicePrefs.setSpeechOnMobileData(context, true); TinyAsrPacks.prepare(context) })
+                SRow("Use mobile data", "voice_speechMobileData", detail = "${VoicePackManager.megabytes(pack.totalBytes)}, one time", chevron = false,
+                    onClick = { VoicePrefs.setSpeechOnMobileData(context, pack.id, true); TinyAsrPacks.download(context) })
             }
             is SpeechPackState.Failed -> {
                 SError(s.message)
                 SDivider()
-                SRow("Try again", "voice_speechRetry", chevron = false, onClick = { TinyAsrPacks.prepare(context) })
+                SRow("Try again", "voice_speechRetry", chevron = false, onClick = { TinyAsrPacks.download(context) })
+            }
+            is SpeechPackState.Missing -> if (VoicePrefs.isSpeechRemoved(pack.id)) {
+                SDivider()
+                SRow("Download", "voice_speechDownload", detail = "${VoicePackManager.megabytes(pack.totalBytes)}, one time", chevron = false,
+                    onClick = { TinyAsrPacks.download(context); if (TinyAsrPacks.mustAskAboutMobileData(context, again = true)) asking = true })
             }
             else -> {}
         }
@@ -146,8 +177,8 @@ internal fun SpeechLanguagePage(back: () -> Unit) {
     LaunchedEffect(Unit) { languages.map { it.second }.distinct().forEach { it.refresh(context) } }
     fun pick(language: SpeechLanguage?) {
         VoicePrefs.setLanguage(context, language)
-        TinyAsrPacks.prepare(context)
-        if (TinyAsrPacks.mustAskAboutMobileData(context)) asking = true
+        TinyAsrPacks.download(context)
+        if (TinyAsrPacks.mustAskAboutMobileData(context, again = true)) asking = true
     }
     SPage("Speech language", tag = "settingsSpeechLanguage", onBack = back) {
         SCard {

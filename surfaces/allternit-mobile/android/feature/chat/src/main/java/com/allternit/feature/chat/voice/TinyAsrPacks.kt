@@ -29,7 +29,11 @@ class TinyAsrPack internal constructor(val catalog: SpeechCatalog.TinyAsr.Pack) 
     /** Counts [pause] calls, so a download that was paused and picked again goes on instead of ending. */
     private var pauses = 0
 
+    val id: String get() = catalog.id
     val totalBytes: Long get() = parts.sumOf { it.pack.totalBytes }
+
+    /** What removing this pack frees; the shared detectors are not counted. */
+    fun bytesOnDisk(context: Context): Long = model.bytesOnDisk(context)
 
     fun isInstalled(context: Context): Boolean = parts.all { it.isInstalled(context) }
 
@@ -64,11 +68,12 @@ class TinyAsrPack internal constructor(val catalog: SpeechCatalog.TinyAsr.Pack) 
     /** Re-reads the disk. */
     fun refresh(context: Context) = parts.forEach { it.refresh(context) }
 
-    /** Starts or resumes the download in the background; waits for Wi-Fi unless the person allowed mobile data. */
-    fun install(context: Context) {
+    /** Starts or resumes the download in the background; waits for Wi-Fi unless the person allowed mobile data for this pack. */
+    internal fun install(context: Context) {
         val app = context.applicationContext
-        val metered = VoicePrefs.speechOnMobileData == true
-        if (metered) parts.forEach { it.allowMetered() }
+        val metered = VoicePrefs.speechOnMobileData(id) == true
+        // Also takes back what another pack was allowed: the detectors are shared.
+        parts.forEach { it.allowMetered(metered) }
         synchronized(this) {
             wanted = true
             if (worker != null || isInstalled(app)) return
@@ -96,8 +101,23 @@ class TinyAsrPack internal constructor(val catalog: SpeechCatalog.TinyAsr.Pack) 
     /** A download runs or waits for its network. */
     internal val isWorking: Boolean get() = synchronized(this) { worker != null }
 
-    /** Drops files that the recognizer refused. The shared detector goes too: either may be the damaged one. */
-    internal fun discard(context: Context) { model.remove(context); base.remove(context) }
+    /**
+     * Frees the pack's space. It stays off this phone until the person picks it again ([TinyAsrPacks.download]). The
+     * shared detectors go with the last pack.
+     */
+    fun remove(context: Context) {
+        val app = context.applicationContext
+        VoicePrefs.setSpeechRemoved(app, id, true)
+        pause()
+        thread(name = "speech-pack-remove", isDaemon = true) {
+            TinyAsrEngine.release(this)
+            model.remove(app)
+            if (!TinyAsrPacks.othersNeedShared(app, this)) { base.remove(app); turnVad.remove(app) }
+        }
+    }
+
+    /** Drops the file the recognizer refused: the shared detector when that is the damaged one, else the pack. */
+    internal fun discard(context: Context, detector: Boolean) { (if (detector) base else model).remove(context) }
 
     companion object {
         private val base = VoicePackManager(gzipPack("tinyasr-base", SpeechCatalog.TinyAsr.base.single()))
@@ -117,27 +137,44 @@ class TinyAsrPack internal constructor(val catalog: SpeechCatalog.TinyAsr.Pack) 
 object TinyAsrPacks {
     private val packs = SpeechCatalog.TinyAsr.packs.associate { it.id to lazy { TinyAsrPack(it) } }
 
+    /** Every pack there is, on this phone or not. */
+    fun all(): List<TinyAsrPack> = packs.values.map { it.value }
+
     fun of(choice: TinyAsr.Choice): TinyAsrPack = packs.getValue(choice.pack.id).value
 
     /** The pack of the chosen speech language, or null when none covers it. */
     fun current(): TinyAsrPack? = TinyAsr.current()?.let { of(it) }
 
-    /** Gets the chosen language's pack onto the phone, in the background. Safe to call often. */
+    /** Another pack is on the phone, or on its way. */
+    internal fun othersNeedShared(context: Context, pack: TinyAsrPack): Boolean =
+        all().any { it !== pack && (it.isWorking || it.isInstalled(context)) }
+
+    /** The person asked for the chosen language: get it, also when they removed it before. */
+    fun download(context: Context) {
+        current()?.let { VoicePrefs.setSpeechRemoved(context, it.id, false) }
+        prepare(context)
+    }
+
+    /** Gets the chosen language's pack onto the phone by itself, unless the person removed it. Safe to call often. */
     fun prepare(context: Context) {
         if (!TinyAsr.enabled) return
         VoicePrefs.load(context)
         val pack = current()
         packs.values.forEach { if (it.isInitialized() && it.value !== pack) it.value.pause() }
         if (pack == null || TinyAsrEngine.refused(pack)) return
-        if (pack.isInstalled(context)) pack.refresh(context) else pack.install(context)
+        if (pack.isInstalled(context)) pack.refresh(context) else if (!VoicePrefs.isSpeechRemoved(pack.id)) pack.install(context)
     }
 
-    /** Ask "download over mobile data?" now: it matters for the chosen language, and it was never asked. */
-    fun mustAskAboutMobileData(context: Context): Boolean {
+    /**
+     * Ask "download over mobile data?" now: the chosen language needs it, and this pack was never asked about. [again]
+     * is for a person who picked the language: they are asked even if they chose to wait before.
+     */
+    fun mustAskAboutMobileData(context: Context, again: Boolean = false): Boolean {
         if (!TinyAsr.enabled) return false
         VoicePrefs.load(context)
-        if (VoicePrefs.speechOnMobileData != null) return false
         val pack = current() ?: return false
+        val answer = VoicePrefs.speechOnMobileData(pack.id)
+        if (answer == true || (answer == false && !again) || VoicePrefs.isSpeechRemoved(pack.id)) return false
         return !pack.isInstalled(context) && network(context) == Network.Metered
     }
 

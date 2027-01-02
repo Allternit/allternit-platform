@@ -70,9 +70,10 @@ object VoicePrefs {
     /** iOS KokoroVoices.settingKey: the Kokoro voice for bots without their own. */
     var kokoroVoice by mutableStateOf<String?>(null)
         private set
-    /** The answer to "download speech over mobile data?": null until asked, which happens once. */
-    var speechOnMobileData by mutableStateOf<Boolean?>(null)
-        private set
+    /** The answers to "download over mobile data?" by TinyASR pack id; a pack that isn't here was never asked about. */
+    private var speechOnMobileData by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    /** TinyASR packs the person removed: they come back only when the person asks for them. */
+    private var removedSpeech by mutableStateOf<Set<String>>(emptySet())
     const val LISTENING_AUTOMATIC = "automatic"
     const val LISTENING_ALLTERNIT = "allternit"
     private var loaded = false
@@ -87,7 +88,9 @@ object VoicePrefs {
         interactionMode = VoiceInteractionMode.entries.firstOrNull { it.raw == p.getString("voiceInteractionMode", null) } ?: VoiceInteractionMode.HandsFree
         listening = p.getString("listening", null)?.takeIf { it == LISTENING_ALLTERNIT } ?: LISTENING_AUTOMATIC
         kokoroVoice = p.getString("allternit-settings-voice-kokoro", null)
-        speechOnMobileData = if (p.contains("speechOnMobileData")) p.getBoolean("speechOnMobileData", false) else null
+        speechOnMobileData = p.getStringSet("speechMobileDataYes", null).orEmpty().associateWith { true } +
+            p.getStringSet("speechMobileDataNo", null).orEmpty().associateWith { false }
+        removedSpeech = p.getStringSet("speechRemoved", null).orEmpty().toSet()
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -112,9 +115,21 @@ object VoicePrefs {
         prefs(context).edit().putString("listening", value).apply()
     }
 
-    fun setSpeechOnMobileData(context: Context, value: Boolean) {
-        speechOnMobileData = value
-        prefs(context).edit().putBoolean("speechOnMobileData", value).apply()
+    fun speechOnMobileData(packId: String): Boolean? = speechOnMobileData[packId]
+
+    fun setSpeechOnMobileData(context: Context, packId: String, value: Boolean) {
+        speechOnMobileData = speechOnMobileData + (packId to value)
+        prefs(context).edit()
+            .putStringSet("speechMobileDataYes", speechOnMobileData.filterValues { it }.keys.toSet())
+            .putStringSet("speechMobileDataNo", speechOnMobileData.filterValues { !it }.keys.toSet())
+            .apply()
+    }
+
+    fun isSpeechRemoved(packId: String): Boolean = packId in removedSpeech
+
+    fun setSpeechRemoved(context: Context, packId: String, value: Boolean) {
+        removedSpeech = if (value) removedSpeech + packId else removedSpeech - packId
+        prefs(context).edit().putStringSet("speechRemoved", removedSpeech).apply()
     }
 
     fun setKokoroVoice(context: Context, value: String) {
