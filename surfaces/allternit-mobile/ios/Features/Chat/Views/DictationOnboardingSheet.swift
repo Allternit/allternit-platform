@@ -156,7 +156,7 @@ struct DictationOnboardingSheet: View {
     private func languageOption(label: String, value: SpeechLanguage?) -> some View {
         Button(action: {
             Haptics.light()
-            settings.speechLanguage = value
+            SpeechPacks.shared.pick(value)
             withAnimation { isLanguageListExpanded = false }
         }) {
             HStack {

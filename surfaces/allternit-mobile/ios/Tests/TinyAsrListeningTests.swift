@@ -103,6 +103,36 @@ final class TinyAsrListeningTests: XCTestCase {
         XCTAssertThrowsError(try TinyAsrPack.gunzip(source, to: target))
     }
 
+    /// Removing one pack leaves the others and, until the last one, the shared base files.
+    func testRemovingAPackKeepsWhatOthersNeed() throws {
+        typealias Catalog = SpeechCatalog.TinyAsr
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        func put(_ name: String, _ files: [Catalog.ModelFile], bytes: Int) throws {
+            let folder = root.appendingPathComponent(name)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in files { try Data(count: bytes).write(to: folder.appendingPathComponent(file.file)) }
+            try Data(files.map(\.sha256).joined(separator: "\n").utf8).write(to: folder.appendingPathComponent(".ready"))
+        }
+        try put("tinyasr-base", Catalog.base, bytes: 10)
+        for id in ["en-es-it-pt", "fr-de"] {
+            try put("tinyasr-\(id)", [XCTUnwrap(Catalog.packs.first { $0.id == id }).model], bytes: 1000)
+        }
+        XCTAssertEqual(TinyAsrPack.bytesFreed("en-es-it-pt", root: root), 1000)
+        try TinyAsrPack.unmark("en-es-it-pt", root: root)
+        XCTAssertNil(TinyAsrPack.paths(.init("es", picked: true), root: root))
+        try TinyAsrPack.delete("en-es-it-pt", keepBase: false, root: root)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("tinyasr-en-es-it-pt").path))
+        XCTAssertNotNil(TinyAsrPack.paths(.init("fr", picked: true), root: root))
+
+        XCTAssertEqual(TinyAsrPack.bytesFreed("fr-de", keepBase: true, root: root), 1000)
+        XCTAssertEqual(TinyAsrPack.bytesFreed("fr-de", root: root), 1010)
+        try TinyAsrPack.unmark("fr-de", root: root)
+        try TinyAsrPack.delete("fr-de", keepBase: false, root: root)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), [])
+    }
+
     /// The switch reads the bundled catalog; without it the app would stay on Moonshine for good.
     func testCatalogIsBundled() {
         XCTAssertNotNil(LightListening.selection(catalog: Bundle.main.url(forResource: "catalog", withExtension: "json")))

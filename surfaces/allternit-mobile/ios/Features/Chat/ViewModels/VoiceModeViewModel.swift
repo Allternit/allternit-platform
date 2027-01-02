@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import SwiftUI
 
@@ -81,6 +82,8 @@ final class VoiceModeViewModel: ObservableObject {
     private var spokenLength = 0
     private var currentSpeakId: String?
     private var inSession: Bool { sessionClient != nil }
+    /// Ends a conversation that listens with a pack being removed in Settings.
+    private var packRemoval: AnyCancellable?
     private var startedAt: Date = Date()
     /// False once `endSession()` runs — late dictation/speech callbacks are
     /// dropped after the cover is gone.
@@ -227,6 +230,11 @@ final class VoiceModeViewModel: ObservableObject {
             if LightListening.usesTinyAsr {
                 let language = RecognitionLanguage.current
                 options.language = language.tag
+                packRemoval = SpeechPacks.shared.willRemove.sink { [weak self] packId in
+                    guard let self, self.inSession, self.isActive,
+                          packId == RecognitionLanguage(self.sessionOptions.language, picked: true).packId else { return }
+                    if let onEndCall = self.onEndCall { onEndCall() } else { _ = self.endSession() }
+                }
                 try await ensureListening(in: language, listening: listening)
             }
             if route == .openaiTTS {
@@ -312,6 +320,7 @@ final class VoiceModeViewModel: ObservableObject {
         startTask?.cancel()
         sessionClient?.end()
         sessionClient = nil
+        packRemoval = nil
         suppressNextDictationEnd = true
         dictation?.stop()
         speaker?.stop()

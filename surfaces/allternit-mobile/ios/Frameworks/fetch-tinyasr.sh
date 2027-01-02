@@ -20,7 +20,7 @@ URL="https://runtime.allternit.com/tinyasr-ffi/v${VERSION}/${ASSET}"
 OUT="TinyAsr.xcframework"
 
 if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-  echo "fetch-tinyasr: no sha256 is pinned for tinyasr-ffi-v${VERSION}; nothing was downloaded." >&2
+  echo "fetch-tinyasr: no sha256 is pinned for tinyasr-ffi/v${VERSION}/; nothing was downloaded." >&2
   echo "Once $URL is uploaded, set SHA256 in $0 to its sha256." >&2
   exit 1
 fi

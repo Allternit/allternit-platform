@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import Speech
 
@@ -49,6 +50,9 @@ final class DictationController: ObservableObject {
     nonisolated(unsafe) private var recognitionTask: SFSpeechRecognitionTask?
     /// The TinyASR recognition in progress; nil while Apple's listens.
     private var live: TinyAsrDictation?
+    private var livePackId: String?
+    /// Ends the recognition when its pack is removed in Settings.
+    private var packRemoval: AnyCancellable?
     /// `finish()` is recognizing the last words; the mic is already off.
     @Published private(set) var isFinishing = false
     /// Languages to switch to while talking, the current one first (TinyASR
@@ -212,6 +216,7 @@ final class DictationController: ObservableObject {
               let paths = SpeechPacks.shared.paths(.init(language.rawValue, picked: true)) else { return }
         SettingsStore.shared.speechLanguage = language
         languages = Self.switchable()
+        livePackId = paths.packId
         live.switchLanguage(paths)
         scheduleSilenceStop()
     }
@@ -236,6 +241,7 @@ final class DictationController: ObservableObject {
         silenceTask = nil
         live?.cancel()
         live = nil
+        packRemoval = nil
         isFinishing = false
         languages = []
         recognitionTask?.cancel()
@@ -340,6 +346,11 @@ final class DictationController: ObservableObject {
             return
         }
         self.live = live
+        livePackId = paths.packId
+        packRemoval = SpeechPacks.shared.willRemove.sink { [weak self] packId in
+            guard let self, self.livePackId == packId else { return }
+            Task { await self.finish() }
+        }
         languages = Self.switchable()
         isRecording = true
         scheduleSilenceStop()

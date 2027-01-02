@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 import os
@@ -9,6 +10,7 @@ struct TinyAsrPaths: Equatable, Sendable {
     let model: String
     let vad: String
     let code: String
+    let packId: String
 }
 
 /// TinyASR's packs on disk: `voice/tinyasr-base` and `voice/tinyasr-<id>`, each
@@ -51,7 +53,47 @@ enum TinyAsrPack {
         guard let code = language.code, let packId = language.packId, isInstalled(packId, root: root) else { return nil }
         let folders = folders(packId, root: root)
         return TinyAsrPaths(model: folders[1].url.appendingPathComponent(folders[1].files[0].file).path,
-                            vad: folders[0].url.appendingPathComponent(folders[0].files[0].file).path, code: code)
+                            vad: folders[0].url.appendingPathComponent(folders[0].files[0].file).path,
+                            code: code, packId: packId)
+    }
+
+    /// The folders that go with a pack: its own, and the shared base files
+    /// with the last one.
+    private static func removable(_ packId: String, keepBase: Bool, root: URL) -> [Folder] {
+        let others = Catalog.packs.contains { $0.id != packId && folders($0.id, root: root)[1].isInstalled }
+        return Array(folders(packId, root: root).dropFirst(keepBase || others ? 1 : 0))
+    }
+
+    /// Bytes on disk that removing the pack gives back.
+    static func bytesFreed(_ packId: String, keepBase: Bool = false, root: URL = defaultRoot) -> Int64 {
+        removable(packId, keepBase: keepBase, root: root).reduce(0) { sum, folder in
+            folder.files.reduce(sum) {
+                let size = try? folder.url.appendingPathComponent($1.file).resourceValues(forKeys: [.fileSizeKey]).fileSize
+                return $0 + Int64(size ?? 0)
+            }
+        }
+    }
+
+    /// Step one of removing: nothing can load the pack any more.
+    static func unmark(_ packId: String, root: URL = defaultRoot) throws {
+        guard let folder = folders(packId, root: root).last, FileManager.default.fileExists(atPath: folder.marker.path) else { return }
+        try FileManager.default.removeItem(at: folder.marker)
+    }
+
+    /// Step two, once no model uses it: its files and nothing else.
+    static func delete(_ packId: String, keepBase: Bool, root: URL = defaultRoot) throws {
+        for folder in removable(packId, keepBase: keepBase, root: root)
+        where FileManager.default.fileExists(atPath: folder.url.path) {
+            try FileManager.default.removeItem(at: folder.url)
+        }
+    }
+
+    /// Folders a removal or download left without a marker.
+    static func sweep(except active: String?, root: URL = defaultRoot) {
+        for pack in Catalog.packs where pack.id != active {
+            let folder = folders(pack.id, root: root)[1]
+            if !FileManager.default.fileExists(atPath: folder.marker.path) { try? FileManager.default.removeItem(at: folder.url) }
+        }
     }
 
     /// What is still to download.
@@ -184,8 +226,17 @@ final class SpeechPacks: ObservableObject {
     private var unusable: Set<String> = []
     private var active: (packId: String, run: UUID, task: Task<Void, Never>)?
 
+    /// The pack id, sent before a pack is removed: whoever listens with it stops now.
+    let willRemove = PassthroughSubject<String, Never>()
+    /// Packs the person removed. Only picking a language brings one back.
+    private static let removedKey = "allternit-speech-packs-removed"
     private static let askedKey = "allternit-speech-cellular-asked"
     private static let log = Logger(subsystem: "com.allternit.app", category: "voice-packs")
+
+    private static func list(_ key: String) -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    private static func set(_ packId: String, in key: String, to on: Bool) {
+        UserDefaults.standard.set(list(key).filter { $0 != packId } + (on ? [packId] : []), forKey: key)
+    }
 
     func state(_ language: RecognitionLanguage) -> SpeechPackState {
         guard let packId = language.packId else { return .missing }
@@ -207,8 +258,59 @@ final class SpeechPacks: ObservableObject {
 
     /// App launch: quietly, and never over cellular.
     func start() {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard LightListening.usesTinyAsr,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        TinyAsrPack.sweep(except: nil)
         fetch(.current, asking: false)
+    }
+
+    /// The person chose this language (nil: System default) in a list. That
+    /// downloads its pack, also one they removed; choosing the same one again
+    /// gives a failed or waiting download another go.
+    func pick(_ choice: SpeechLanguage?) {
+        let again = SettingsStore.shared.speechLanguage == choice
+        if !again { SettingsStore.shared.speechLanguage = choice }
+        let language = RecognitionLanguage.current
+        if let packId = language.packId { Self.set(packId, in: Self.removedKey, to: false) }
+        fetch(language, asking: true, again: again)
+    }
+
+    // MARK: - Removing
+
+    /// "English, Spanish, Italian, and Portuguese": everything that goes with a pack.
+    static func languageNames(_ packId: String) -> String {
+        var seen: Set<String> = []
+        return SpeechLanguage.allCases
+            .map { RecognitionLanguage($0.rawValue, picked: true) }
+            .filter { $0.packId == packId && seen.insert($0.name).inserted }
+            .map(\.name)
+            .formatted(.list(type: .and))
+    }
+
+    /// A download in progress needs the shared base files.
+    private func keepsBase(_ packId: String) -> Bool { active.map { $0.packId != packId } ?? false }
+
+    func bytesFreed(_ packId: String) -> Int64 { TinyAsrPack.bytesFreed(packId, keepBase: keepsBase(packId)) }
+
+    /// Stops whoever listens with the pack, waits until its models are out of
+    /// memory, then deletes it. It stays away until a language of it is picked.
+    func remove(_ packId: String) async {
+        Self.set(packId, in: Self.removedKey, to: true)
+        Self.set(packId, in: Self.askedKey, to: false)
+        do {
+            try TinyAsrPack.unmark(packId)
+            states[packId] = .missing
+            unusable.remove(packId)
+            willRemove.send(packId)
+            await TinyAsrModels.unloaded(packId)
+            // Picked again in the meantime: the new download owns the folder.
+            guard Self.list(Self.removedKey).contains(packId) else { return }
+            try TinyAsrPack.delete(packId, keepBase: keepsBase(packId))
+        } catch {
+            Self.log.error("Removing \(packId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            states[packId] = nil
+            NativeDeleteCenter.shared.message = "Couldn't remove the download. \(error.localizedDescription)"
+        }
     }
 
     /// Downloads the language's pack if it isn't here. `asking`: the person is
@@ -220,6 +322,7 @@ final class SpeechPacks: ObservableObject {
             Self.removeMoonshine(ifReplacedBy: packId)
             return
         }
+        guard !Self.list(Self.removedKey).contains(packId) else { return }
         if let active, active.packId == packId, isAsking || !asking || state(language) != .waitingForWifi { return }
         // Only the language in use is worth the data.
         if let active, active.packId != packId { states[active.packId] = nil }
@@ -237,13 +340,13 @@ final class SpeechPacks: ObservableObject {
         guard isCurrent() else { return }
         if network != .free {
             states[packId] = .waitingForWifi
-            let asked = UserDefaults.standard.stringArray(forKey: Self.askedKey) ?? []
+            let asked = Self.list(Self.askedKey)
             if network == .metered, asking, again || !asked.contains(packId) {
                 isAsking = true
                 let answer = await Self.askForCellular(language, bytes: TinyAsrPack.missingBytes(packId))
                 isAsking = false
                 if let answer {
-                    UserDefaults.standard.set(Array(Set(asked + [packId])), forKey: Self.askedKey)
+                    Self.set(packId, in: Self.askedKey, to: true)
                     cellular = answer
                 }
             }

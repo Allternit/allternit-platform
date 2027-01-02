@@ -72,14 +72,23 @@ final class TinyAsrModels: @unchecked Sendable {
     private static let loadLock = NSLock()
     nonisolated(unsafe) private static var loaded: [String: WeakModels] = [:]
 
+    /// Returns once no one holds the pack's models. Whatever takes longer than
+    /// ten seconds keeps its copy in memory, which the files don't matter to.
+    static func unloaded(_ packId: String) async {
+        for _ in 0..<100 {
+            guard loadLock.withLock({ loaded[packId]?.value != nil }) else { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
     /// One copy per pack while anyone uses it (conversation and dictation).
     static func shared(_ paths: TinyAsrPaths) throws -> TinyAsrModels {
         try loadLock.withLock {
-            if let models = loaded[paths.model]?.value { return models }
+            if let models = loaded[paths.packId]?.value { return models }
             let models = try TinyAsrModels(paths: paths)
             let entry = WeakModels()
             entry.value = models
-            loaded[paths.model] = entry
+            loaded[paths.packId] = entry
             return models
         }
     }

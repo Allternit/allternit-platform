@@ -305,7 +305,7 @@ enum ListeningProblem {
     }
 
     static func notReady(_ language: RecognitionLanguage) -> String {
-        "\(language.name) speech isn't on this iPhone yet. Settings › Speech shows the download."
+        "\(language.name) speech isn't on this iPhone yet. Get it in Settings › Speech."
     }
 }
 
