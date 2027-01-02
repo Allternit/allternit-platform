@@ -59,6 +59,13 @@ export const pods = {
   load: () => import('./pods.js'),
 } satisfies Command
 
+export const company = {
+  type: 'local-jsx',
+  name: 'company',
+  description: 'Your company from Office: your own and the built-in teams, their bots, and which are still to be made',
+  load: () => import('./company.js'),
+} satisfies Command
+
 /** Connections as List, Grid or Deck over the live catalog. Hidden like Sleep (D11). */
 export const connections = {
   type: 'local-jsx',

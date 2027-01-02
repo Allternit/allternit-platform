@@ -507,6 +507,16 @@ pub(crate) fn schedule_of_origin(origin: Option<&str>) -> Option<Value> {
     Some(out)
 }
 
+/// Work one bot gave another (`bot_routing`). A bot's own suggestion is also `created_by = "bot"`,
+/// but its result is for the owner, so the origin decides.
+fn handed_over(conn: &rusqlite::Connection, thread_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT created_by = 'bot' AND COALESCE(json_extract(origin, '$.channel'), '') = 'bot' FROM bot_threads WHERE id = ?1",
+        params![thread_id],
+        |r| r.get(0),
+    )
+}
+
 /// Fill generation, context use and dependencies.
 fn enrich(conn: &rusqlite::Connection, v: &mut ThreadView) -> rusqlite::Result<()> {
     v.result_revision = conn.query_row("SELECT result_revision FROM bot_threads WHERE id = ?1", params![v.id], |r| r.get(0))?;
@@ -539,6 +549,10 @@ fn enrich(conn: &rusqlite::Connection, v: &mut ThreadView) -> rusqlite::Result<(
     // Needs you counts), even if the thread was already marked done.
     if v.needs_approval && v.archived_at.is_none() {
         v.group = "waiting";
+    } else if v.status == "review" && handed_over(conn, &v.id)? {
+        // Work one bot gave another and got back: the bot that asked checks it, not
+        // the owner. It stays open for a follow-up, but nothing waits on a person.
+        v.group = "resolved";
     }
     let gen: Option<(i64, i64, Option<i64>)> = conn
         .query_row(
@@ -1581,7 +1595,9 @@ pub(crate) async fn patch_thread(
             "UPDATE bot_threads SET
                  title = COALESCE(?2, title), objective = COALESCE(?3, objective),
                  success_criteria = COALESCE(?4, success_criteria), status = COALESCE(?5, status),
-                 status_line = COALESCE(?6, status_line), todo = COALESCE(?7, todo),
+                 -- A finished job drops its last progress line unless it says a new one.
+                 status_line = CASE WHEN ?6 IS NULL AND ?5 = 'done' AND status <> 'done' THEN NULL ELSE COALESCE(?6, status_line) END,
+                 todo = COALESCE(?7, todo),
                  summary = COALESCE(?8, summary), project_id = COALESCE(?9, project_id),
                  started_at = CASE WHEN ?5 IN ('working', 'planning') AND started_at IS NULL THEN ?10 ELSE started_at END,
                  resolved_at = CASE WHEN ?5 IN ('done', 'failed', 'declined') THEN ?10

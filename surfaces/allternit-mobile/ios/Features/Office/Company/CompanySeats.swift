@@ -30,22 +30,31 @@ struct CompanyCatalog: Decodable, Sendable {
     struct Kind: Decodable, Sendable { let id: String; let teams: [String] }
     struct Bot: Decodable, Sendable, Hashable {
         let name: String, art: String
+        /// How the company remembers it: the name of a built-in one, or the id of one of the owner's own.
+        let key: String
+        init(name: String, art: String, key: String) { (self.name, self.art, self.key) = (name, art, key) }
         init(from decoder: Decoder) throws {
             var c = try decoder.unkeyedContainer()
             name = try c.decode(String.self)
             art = try c.decode(String.self)
+            key = name
         }
     }
     struct Job: Decodable, Sendable, Hashable {
         let name: String
+        init(name: String) { self.name = name }
         init(from decoder: Decoder) throws {
             var c = try decoder.unkeyedContainer()
             name = try c.decode(String.self)
         }
     }
     struct Team: Decodable, Sendable, Identifiable {
+        /// `ln`: the lead's name, empty in a team of the owner's own that nobody leads.
         let id: String, name: String, line: String, goal: String, ln: String, grp: String, art: String
         let rules: [String], jobs: [Job], alone: [String], you: [String], bots: [Bot]
+        /// Set when it is one of the owner's own (`CompanyOwnTeams`), never in the catalog's file.
+        var own: CompanyOwnTeam?
+        private enum CodingKeys: String, CodingKey { case id, name, line, goal, ln, grp, art, rules, jobs, alone, you, bots }
     }
     struct Flow: Decodable, Sendable, Identifiable {
         struct Step: Decodable, Sendable {
@@ -72,6 +81,7 @@ struct CompanyCatalog: Decodable, Sendable {
     }
 
     let titles: [Title], ind: [Industry], biz: [Business], words: [String: Words], kinds: [Kind]
+    /// The built-in teams. Pages read `CompanyStore.teams`, which has the owner's own too.
     let teams: [Team], flows: [Flow], know: [String: [Know]]
 
     static let shared: CompanyCatalog = {
@@ -128,7 +138,14 @@ struct CompanyCatalog: Decodable, Sendable {
     /// `soft-vinyl/kai` → its still picture, and the sheet when it moves.
     static func artPaths(_ art: String) -> (portrait: String, sheet: String?) {
         let name = art.split(separator: "#").first.map(String.init) ?? art
-        return ("/avatar-packs/\(name).webp", stillArt.contains(name) ? nil : "/avatar-packs/\(name)-sheet.webp")
+        return (CompanyCharacterPack.portrait(name) ?? "/avatar-packs/\(name).webp", stillArt.contains(name) ? nil : "/avatar-packs/\(name)-sheet.webp")
+    }
+
+    private static let stockArt = Set(shared.teams.flatMap { [$0.art] + $0.bots.map(\.art) }.map { $0.split(separator: "#").first.map(String.init) ?? $0 })
+    /// A look there is a picture for. A bot is saved with the plain one instead of a look that is in no pack.
+    static func drawable(_ art: String) -> String {
+        let name = art.split(separator: "#").first.map(String.init) ?? art
+        return CompanyCharacterPack.portrait(name) != nil || stockArt.contains(name) ? name : CompanyOwnTeam.plainArt
     }
 }
 

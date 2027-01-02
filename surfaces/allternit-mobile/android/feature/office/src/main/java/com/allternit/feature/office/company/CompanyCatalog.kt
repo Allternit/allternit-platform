@@ -12,12 +12,14 @@ import kotlinx.serialization.json.contentOrNull
 
 /*
  * The businesses, teams and titles a company starts from: `office-company-catalog.json`, a copy of the web's
- * src/views/office/company/catalog.json, and the seat rules of its seats.ts.
+ * src/views/office/company/catalog.json, and the seat rules of its seats.ts. What each kind of bot does and owns is in
+ * `office-company-roles.json`, a copy of its roles.json.
  */
 
+/** One team. [own]: it is one of the owner's own ([OwnTeam]), and then [lead] is empty when nobody leads. */
 internal data class CatalogTeam(
     val id: String, val name: String, val line: String, val goal: String, val lead: String, val group: String, val rules: List<String>,
-    val jobs: List<String>, val alone: List<String>, val asks: List<String>, val art: String, val bots: List<Pair<String, String>>,
+    val jobs: List<String>, val alone: List<String>, val asks: List<String>, val art: String, val bots: List<Pair<String, String>>, val own: OwnTeam? = null,
 )
 
 internal data class Business(val id: String, val name: String, val kind: String, val industry: Int, val group: String, val words: String, val own: List<Triple<String, String, List<String>>>)
@@ -66,7 +68,10 @@ internal val POPULAR_BUSINESSES = listOf("software-company", "restaurant", "onli
 /** A bot's steady look, the same pick as the web's `botHolder`. */
 internal fun lookOf(name: String): String = LOOKS[name.codePoints().sum() % LOOKS.size]
 
-internal class CompanyCatalog(raw: JsonObject) {
+/** One set of characters the picture picker offers: each one's file name and its name. */
+internal data class LookPack(val id: String, val name: String, val looks: List<Pair<String, String>>)
+
+internal class CompanyCatalog(raw: JsonObject, private val roles: JsonObject = EMPTY_OBJECT, pictures: JsonArray = JsonArray(emptyList())) {
     private fun strings(o: JsonObject, key: String) = o.items(key).mapNotNull { it.textOrNull() }
     private fun rows(o: JsonObject, key: String) = o.items(key).mapNotNull { it as? JsonObject }
 
@@ -94,11 +99,23 @@ internal class CompanyCatalog(raw: JsonObject) {
             FlowStep(b.getOrNull(0).textOrNull().orEmpty(), b.getOrNull(1).textOrNull().orEmpty(), (b.getOrNull(2) as? JsonPrimitive)?.contentOrNull == "1")
         })
     }
+    val looks: List<LookPack> = pictures.mapNotNull { p ->
+        val pack = p as? JsonObject ?: return@mapNotNull null
+        LookPack(pack.str("id").orEmpty(), pack.str("name").orEmpty(), pack.items("looks").mapNotNull { e -> (e as? JsonArray)?.let { it.getOrNull(0).textOrNull().orEmpty() to it.getOrNull(1).textOrNull().orEmpty() } })
+    }
+    private val drawn: Set<String> = (looks.flatMap { p -> p.looks.map { "${p.id}/${it.first}" } } + teams.flatMap { t -> t.bots.map { it.second } + t.art }).map { it.substringBefore('#') }.toSet()
+    /** The picture that is saved with a bot. One this app has no file for becomes the plain one. */
+    fun artOf(art: String): String = if (looks.isEmpty() || art.substringBefore('#') in drawn) art else PLAIN_ART
+
     private val words = raw.section("words")
     private val know = raw.section("know")
     private val teamsByKind: Map<String, List<String>> = rows(raw, "kinds").associate { it.str("id").orEmpty() to strings(it, "teams") }
 
+    /** A built-in team. One of the owner's own is in the record: [allTeams]. */
     fun team(id: String?): CatalogTeam? = teams.firstOrNull { it.id == id }
+
+    /** What this built-in bot does: as it is in this team, else in any. */
+    fun roleOf(team: String, bot: String): BotRole? = ((roles[placeKey(team, bot)] ?: roles[bot]) as? JsonObject)?.let { BotRole(it["does"].textOrNull().orEmpty(), strings(it, "owns"), it.flag("splits")) }
     fun business(id: String?): Business? = businesses.firstOrNull { it.id == id }
     fun teamsOf(b: Business): List<CatalogTeam> = teamsByKind[b.kind].orEmpty().mapNotNull { team(it) }
     fun knowledgeOf(b: Business): List<Knowledge> = rows(know, b.kind).map { Knowledge(it.str("n").orEmpty(), it.str("m").orEmpty()) }
@@ -158,8 +175,8 @@ internal class CompanyCatalog(raw: JsonObject) {
     fun overseerOf(company: JsonObject, team: CatalogTeam): String? {
         val seats = company.seats()
         company.section("over").str(team.id)?.let { id -> if (seats.any { it.id == id }) return id }
-        val lead = company.nameOf("bot:${team.lead}", team.lead)
-        seats.firstOrNull { it.holder?.isBot == true && it.holder?.name == lead }?.let { return it.id }
+        val lead = nameOfLead(team, company::nameOf)
+        if (lead.isNotEmpty()) seats.firstOrNull { it.holder?.isBot == true && it.holder?.name == lead }?.let { return it.id }
         for (t in RUNS[team.id].orEmpty()) seats.firstOrNull { it.holder != null && it.title == t }?.let { return it.id }
         return yourSeat(seats)?.id
     }
@@ -169,7 +186,8 @@ internal class CompanyCatalog(raw: JsonObject) {
 
         /** Blocking file work the first time: call off the main thread. */
         fun load(context: Context): CompanyCatalog = cached ?: synchronized(this) {
-            cached ?: CompanyCatalog(Json.parseToJsonElement(context.assets.open("office-company-catalog.json").bufferedReader().use { it.readText() }) as JsonObject).also { cached = it }
+            fun read(name: String) = Json.parseToJsonElement(context.assets.open("office-company-$name.json").bufferedReader().use { it.readText() })
+            cached ?: CompanyCatalog(read("catalog") as JsonObject, read("roles") as JsonObject, read("looks") as JsonArray).also { cached = it }
         }
     }
 }

@@ -126,6 +126,12 @@ struct CompanyRenewal: Identifiable, Hashable, Sendable {
 /// types of your own are typed in the app.
 struct CompanyDraft {
     struct Choice: Identifiable, Sendable { let id: String, name: String, note: String }
+    /// A team that can be in the company, and whether Create makes it.
+    struct TeamChoice: Identifiable {
+        enum From { case own, kind, more }
+        let team: CompanyCatalog.Team, from: From, isOn: Bool
+        var id: String { team.id }
+    }
     /// A type that can be in the ontology, and whether it is.
     struct TypeChoice: Identifiable { let id: String, kind: CompanyOntology.Kind, isOn: Bool }
 
@@ -165,10 +171,13 @@ struct CompanyDraft {
     /// The record's `setup`, with every field this app doesn't know.
     private(set) var saved: CompanyJSON
     let catalog: CompanyCatalog
+    /// The owner's own teams. They are kept beside the draft, not in it.
+    let own: [CompanyOwnTeam]
 
-    init(saved: CompanyJSON, catalog: CompanyCatalog) {
+    init(saved: CompanyJSON, catalog: CompanyCatalog, own: [CompanyOwnTeam] = []) {
         self.saved = saved
         self.catalog = catalog
+        self.own = own
     }
 
     // MARK: Reading
@@ -187,15 +196,52 @@ struct CompanyDraft {
     var have: CompanyJSON { kept("have") ?? .empty }
     /// Teams (`support`) and bots (`support/Refund Helper`) that are left out.
     var off: [String] { kept("off")?.texts ?? [] }
+    /// Built-in teams added to the ones this kind of business starts with.
+    var more: [String] { kept("more")?.texts ?? [] }
+    /// What was said about a name the account already has, by `team/bot`: `new`, or the bot to use.
+    var same: [String: String] {
+        Dictionary((kept("same")?.fields.pairs ?? []).compactMap { pair in pair.value.text.map { (pair.key, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
     var depth: String { kept("depth")?.text ?? "mid" }
     var size: String { kept("size")?.text ?? "few" }
     var place: String { kept("place")?.text ?? "cloud" }
     /// The rule for every bot in a seat with none of its own. Nil until the person picks one.
     var decide: CompanySeat.Rule? { kept("decide")?.text.flatMap(CompanySeat.Rule.init) }
-    var teams: [CompanyCatalog.Team] { business.map(catalog.teams) ?? [] }
-    var teamsOn: [CompanyCatalog.Team] { let off = off; return teams.filter { !off.contains($0.id) } }
-    /// Each team's lead and the bots that are not left out.
-    var botCount: Int { let off = off; return teamsOn.reduce(0) { n, t in n + 1 + t.bots.filter { !off.contains("\(t.id)/\($0.name)") }.count } }
+    /// Every team Set up offers: your own, the ones this kind of business starts with, then all the others.
+    var teams: [TeamChoice] {
+        let off = Set(off), more = Set(more), kind = business.map(catalog.teams) ?? [], known = Set(kind.map(\.id))
+        return own.map { TeamChoice(team: .init($0), from: .own, isOn: !off.contains($0.id)) }
+            + kind.map { TeamChoice(team: $0, from: .kind, isOn: !off.contains($0.id)) }
+            + catalog.teams.filter { !known.contains($0.id) }.map { TeamChoice(team: $0, from: .more, isOn: more.contains($0.id)) }
+    }
+    var teamsOn: [CompanyCatalog.Team] { teams.filter(\.isOn).map(\.team) }
+    /// Each team's bots that are not left out.
+    var botCount: Int { plan(teamsOn).reduce(0) { $0 + $1.places.count } }
+
+    /// These teams, ready to be made, without the bots that are off. Other bots send work by name, so a built-in bot whose name
+    /// is taken gets its team's name too. Bots of your own keep the name you gave them, and so do bots that are already made (`crew`).
+    func plan(_ teams: [CompanyCatalog.Team], nameOf: CompanyNameOf = { $1 }, crew: [String: [String: String]] = [:]) -> [CompanyPlan] {
+        let off = Set(off), same = same
+        var taken = Set<String>(), built: [String: CompanyPlan] = [:]
+        func take(_ name: String) -> Bool { taken.insert(CompanyWords.trim(name).lowercased()).inserted }
+        func rank(_ team: CompanyCatalog.Team) -> Int { team.own != nil ? 0 : crew[team.id] != nil ? 1 : 2 }
+        // In turn, and in their own order within each turn.
+        for team in (0...2).flatMap({ turn in teams.filter { rank($0) == turn } }) {
+            let name = team.name(nameOf)
+            built[team.id] = CompanyPlan(id: team.id, name: name, places: team.places(nameOf).filter { $0.isLead || !off.contains(CompanyPlace.key(team.id, $0.key)) }.map { place in
+                var place = place
+                let was = place.name, said = same[CompanyPlace.key(team.id, place.key)]
+                place.use = said.map { $0 == "new" ? nil : $0 } ?? team.own?.bots.first { $0.id == place.key }?.use
+                if !take(was), team.own == nil {
+                    place.name = "\(was) (\(name))"
+                    var n = 2
+                    while !take(place.name) { (place.name, n) = ("\(was) \(n)", n + 1) }
+                }
+                return place
+            })
+        }
+        return teams.compactMap { built[$0.id] }
+    }
     /// The documents worth having that a file was added for.
     var files: [(name: String, from: String?, isFromApp: Bool)] {
         (business.flatMap { catalog.know[$0.k] } ?? []).compactMap { line in
@@ -242,7 +288,9 @@ struct CompanyDraft {
         saved["biz"] = .string(next.id)
         guard !same else { return }
         (saved["onto"], saved["spare"]) = (catalog.ontology(of: next).json, nil)
-        (saved["off"], saved["have"], saved["apps"]) = (.array([]), .empty, .array([]))
+        // Teams of your own stay as they are.
+        (saved["off"], saved["more"]) = (.strings(off.filter { $0.hasPrefix("own-") }), .array([]))
+        (saved["have"], saved["apps"]) = (.empty, .array([]))
     }
 
     /// Turns types on and off by name. One that is off keeps its relationships for when it comes back.
@@ -273,9 +321,24 @@ struct CompanyDraft {
         setTypes(on.union([name]))
     }
 
+    /// Leaves one bot (`support/Refund Helper`) out of its team, or takes it back.
     mutating func flipOff(_ id: String) {
         let now = off
         saved["off"] = .strings(now.contains(id) ? now.filter { $0 != id } : now + [id])
+    }
+
+    /// Turns one team on or off, whichever list it is in.
+    mutating func turnTeam(_ id: String, on: Bool) {
+        let isMore = catalog.team(id) != nil && !(business.map(catalog.teams) ?? []).contains { $0.id == id }
+        let now = isMore ? more : off, rest = now.filter { $0 != id }
+        saved[isMore ? "more" : "off"] = .strings(on == isMore ? (now.contains(id) ? now : now + [id]) : rest)
+    }
+
+    /// What to do about a name the account already has: `new`, a bot's id, or nothing to be asked again.
+    mutating func answer(_ place: String, _ what: String?) {
+        var next = kept("same") ?? .empty
+        next[place] = what.map(CompanyJSON.string)
+        saved["same"] = next
     }
 
     /// Puts one choice from 3D in the draft and opens its step. Checked against
@@ -291,10 +354,10 @@ struct CompanyDraft {
             guard value.allSatisfy({ id in all.contains { $0.id == id } }) else { return }
             setTypes(Set(all.filter { value.contains($0.id) }.map(\.kind.name)))
         case .teams:
-            let all = teams.map(\.id)
-            guard value.allSatisfy(all.contains) else { return }
+            let all = teams
+            guard value.allSatisfy({ id in all.contains { $0.id == id } }) else { return }
             // A bot left out of its team stays out.
-            saved["off"] = .strings(off.filter { !all.contains($0) } + all.filter { !value.contains($0) })
+            for one in all where one.isOn != value.contains(one.id) { turnTeam(one.id, on: !one.isOn) }
         case .read:
             guard let one = among(Self.depths) else { return }
             saved["depth"] = one

@@ -1339,6 +1339,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_given_job_shows_its_turn_and_keeps_what_the_bot_said_about_it() {
+        use crate::agent_session_routes::{job_turn_ended, job_turn_started};
+        let db = setup().await;
+        let conn = db.connect().unwrap();
+        for (id, objective) in [("t-job", "Write the list"), ("t-chat", "")] {
+            conn.execute(
+                "INSERT INTO bot_threads (id, user_id, bot_id, kind, title, objective, status, created_by, last_activity_at, created_at, updated_at, current_session_id)
+                 VALUES (?1, 'user-a', 'scout', 'task', 'T', ?2, 'idle', 'user', 'x', 'x', 'x', 's-' || ?1)",
+                params![id, objective],
+            )
+            .unwrap();
+        }
+        let status = |id: &str| conn.query_row("SELECT status FROM bot_threads WHERE id = ?1", params![id], |r| r.get::<_, String>(0)).unwrap();
+        let set = |to: &str| conn.execute("UPDATE bot_threads SET status = ?1 WHERE id = 't-job'", params![to]).unwrap();
+
+        // A thread that is only a chat has no job to track.
+        assert!(job_turn_started(&db, "s-t-chat").is_none());
+        assert_eq!(status("t-chat"), "idle");
+
+        let job = job_turn_started(&db, "s-t-job").unwrap();
+        assert_eq!(status("t-job"), "working");
+        job_turn_ended(&db, &job, false);
+        assert_eq!(status("t-job"), "blocked");
+        // Trying again works on the same job.
+        assert!(job_turn_started(&db, "s-t-job").is_some());
+        conn.execute("UPDATE bot_threads SET status_line = 'Working on it' WHERE id = 't-job'", []).unwrap();
+        job_turn_ended(&db, &job, true);
+        assert_eq!(status("t-job"), "review");
+        let line: Option<String> = conn.query_row("SELECT status_line FROM bot_threads WHERE id = 't-job'", [], |r| r.get(0)).unwrap();
+        assert_eq!(line, None);
+
+        // The bot closed it, or asked, during the turn: that stays.
+        for said in ["done", "needs_you"] {
+            job_turn_started(&db, "s-t-job");
+            set(said);
+            job_turn_ended(&db, &job, true);
+            assert_eq!(status("t-job"), said);
+        }
+        // A question about a closed job does not reopen it.
+        set("done");
+        assert!(job_turn_started(&db, "s-t-job").is_none());
+        assert_eq!(status("t-job"), "done");
+    }
+
+    #[tokio::test]
     async fn roster_is_the_same_users_other_bots_with_their_jobs() {
         let db = setup().await;
         let bots = roster(&db, "user-a", "main");
@@ -1400,6 +1445,8 @@ mod tests {
         assert_eq!(t.project_id.as_deref(), Some("proj-1"));
         assert_eq!(t.created_by, "bot");
         assert_eq!(t.status, "review");
+        // The bot that asked checks it; it is not on the owner's list.
+        assert_eq!(t.group, "resolved");
         assert!(t.summary.unwrap().starts_with("Done:"));
 
         // A follow-up to the same bot from the same chat continues that thread.

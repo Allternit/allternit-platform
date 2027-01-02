@@ -88,6 +88,9 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
     // Back online while the page is open: what could not be saved is tried again.
     LaunchedEffect(store, store.trouble) { while (store.trouble == CompanyTrouble.Offline) { delay(20_000); store.retry() } }
 
+    // Signed in again: open what the ended sign-in kept shut.
+    LaunchedEffect(store, auth) { if (store.trouble == CompanyTrouble.Account) store.retry() }
+
     val place = store.path.lastOrNull()
     fun back() { if (!store.back()) onBack() }
     BackHandler(enabled = place != null) { back() }
@@ -110,6 +113,7 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
             when {
                 ctx != null && place == null -> CompanyHome(ctx)
                 ctx != null && place != null -> CompanyPageOf(ctx, place)
+                store.trouble == CompanyTrouble.Account -> FriendlyState(title = CompanyTrouble.Account.text, message = "Your sign-in ended. Your company is safe in your account.", actionTitle = "Sign in", onAction = { kit.openSignIn() }, art = EmptyArtKind.Gizzi)
                 store.trouble == CompanyTrouble.Load -> FriendlyState(
                     FriendlyStyle.Offline, CompanyTrouble.Load.text, "Check your connection and try again.", actionTitle = "Try again", onAction = { store.retry() },
                 ) { Icon(painterResource(DesignR.drawable.ph_warning), null, tint = c.textSecondary) }
@@ -125,7 +129,7 @@ internal fun CompanyScreen(bots: BotModeStore, kit: BotsOfficeKit, onBack: () ->
 internal fun CompanyNotices(store: CompanyStore, modifier: Modifier = Modifier) {
     Column(modifier) {
         store.problem?.let { CompanyNotice(it, "OK", "companyProblem") { store.problem = null } }
-        store.trouble?.takeIf { it != CompanyTrouble.Load }?.let { t ->
+        store.trouble?.takeIf { it != CompanyTrouble.Load && it != CompanyTrouble.Account }?.let { t ->
             if (t == CompanyTrouble.Changed) CompanyNotice(t.text, "OK", "companyTrouble") { store.dismissTrouble() }
             else CompanyNotice(t.text, "Try again", "companyTrouble") { store.retry() }
         }
@@ -133,7 +137,7 @@ internal fun CompanyNotices(store: CompanyStore, modifier: Modifier = Modifier) 
 }
 
 private fun titleOf(ctx: CompanyContext, place: CompanyPlace): String = when (place.page) {
-    "team" -> ctx.catalog.team(place.item)?.let { ctx.teamName(it) } ?: "Team"
+    "team" -> ctx.team(place.item)?.let { ctx.teamName(it) } ?: "Team"
     "bot" -> ctx.bots.bot(place.item.orEmpty().substringAfter('/'))?.displayName ?: "Bot"
     "seat" -> ctx.seats.firstOrNull { it.id == place.item }?.title ?: "Seat"
     "thing" -> ctx.company.findThing(place.item.orEmpty())?.second?.name ?: "Company brain"

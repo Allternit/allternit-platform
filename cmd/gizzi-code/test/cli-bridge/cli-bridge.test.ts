@@ -79,6 +79,29 @@ describe("CliBridge MCP server", () => {
     expect(media.inputSchema.$schema).toBeUndefined()
   })
 
+  test("a bot's chat also gets the hand-off and its own thread's tools; other chats don't", async () => {
+    const saved = { fetch: globalThis.fetch, token: process.env.ALLTERNIT_API_TOKEN }
+    process.env.ALLTERNIT_API_TOKEN = "test"
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) =>
+      String(init?.body).includes("ses_bot_tools")
+        ? Response.json({ caller: { id: "bot-1", name: "Chief of Staff" }, bots: [], text: "" })
+        : new Response("{}", { status: 404 })) as unknown as typeof fetch
+    try {
+      const names = async (id: string) =>
+        ((await CliBridge.handle(id, { jsonrpc: "2.0", id: 1, method: "tools/list" }, signal)) as any).result.tools.map((t: any) => t.name)
+      const about = async (id: string) =>
+        ((await CliBridge.handle(id, { jsonrpc: "2.0", id: 2, method: "initialize" }, signal)) as any).result.instructions as string
+      expect(await names("ses_bot_tools")).toEqual(expect.arrayContaining(["message_agent", "thread_update", "thread_close"]))
+      expect(await about("ses_bot_tools")).toContain("message_agent")
+      expect(await names("ses_plain_chat")).not.toContain("message_agent")
+      expect(await about("ses_plain_chat")).not.toContain("message_agent")
+    } finally {
+      globalThis.fetch = saved.fetch
+      if (saved.token === undefined) delete process.env.ALLTERNIT_API_TOKEN
+      else process.env.ALLTERNIT_API_TOKEN = saved.token
+    }
+  })
+
   test("question shows the card and returns at once; bad input is an error", async () => {
     const call = (args: unknown) =>
       CliBridge.handle("ses_1", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "question", arguments: args } }, signal) as Promise<any>

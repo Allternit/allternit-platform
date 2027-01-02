@@ -267,7 +267,7 @@ final class CompanyFeedMaker {
         if scrub?.company != company || scrub?.mail != mail { scrub = (company, mail, CompanyScrubber(company: company, mail: mail)) }
 
         let needs = Self.needs(bots, inbox)
-        let status: CompanyFeed.Status = store.kept == nil ? .loading : store.isMade || !store.joined.isEmpty ? .ready : .none
+        let status: CompanyFeed.Status = store.kept == nil ? .loading : store.hasCompany ? .ready : .none
         return CompanyFeed.make(CompanyFeedSource(
             status: status, company: company, catalog: store.catalog,
             bots: bots.bots.map { Self.bot($0, bots.threads(for: $0.id)) }, cards: Self.cards(bots.threads, needs),
@@ -299,7 +299,7 @@ final class CompanyFeedMaker {
         }))])
     }
 
-    private static func isMail(_ item: InboxItem) -> Bool {
+    static func isMail(_ item: InboxItem) -> Bool {
         item.kind == "email_draft" || item.kind == "held_send"
             || [item.provenance?.source, item.provenance?.sourceKind].contains { $0?.localizedCaseInsensitiveContains("mail") == true }
     }
@@ -323,7 +323,8 @@ final class CompanyFeedMaker {
             }
         }
         let told = Set(out.compactMap(\.thread))
-        for item in inbox where item.threadId.map({ !told.contains($0) }) ?? true {
+        let rest = OfficeNeeds.rest(of: inbox, after: Set(out.map(\.need.id)))
+        for item in rest where item.threadId.map({ !told.contains($0) }) ?? true {
             out.append((.init(id: "inbox:\(item.id)", bot: bots.bot(item.botId) == nil ? nil : item.botId, title: item.summary,
                               isMail: isMail(item), isQuiet: isQuiet(item.threadId, nil)), item.threadId, nil))
         }

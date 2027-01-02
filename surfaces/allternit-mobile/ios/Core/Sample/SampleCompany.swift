@@ -75,9 +75,26 @@ final class SampleCompany: @unchecked Sendable {
         let noAmount = UserDefaults.standard.string(forKey: "sample-seat-caps") == "zero"
         guard var tree = try? CompanyJSON(parsing: noAmount ? company.replacingOccurrences(of: #","limit":150,"limitDay":600"#, with: "") : company) else { return out }
         tree["setup"]?["step"] = .int(step)
+        // `-sample-company-own YES`: with two teams of the owner's own. `-sample-company-draft YES`: not made yet.
+        if UserDefaults.standard.bool(forKey: "sample-company-own") {
+            tree["own"] = try? CompanyJSON(parsing: ownTeams)
+            tree["crew"]?["own-k3f9a2"] = .make([("b-m1l4aa", .string("agent-mila"))])
+            tree["crew"]?["own-c4k3zz"] = .make([("b-p1p0dd", .string("agent-calendar"))])
+        }
+        if UserDefaults.standard.bool(forKey: "sample-company-draft") { (tree["made"], tree["crew"], tree["joined"]) = (.bool(false), .empty, .array([])) }
         out["officeData"] = try? CompanyPack.pack(tree)
         return out
     }
+
+    /// The teams of the shared cases (own-teams.cases.json).
+    private static let ownTeams = #"""
+    [{"id": "own-k3f9a2", "name": "Morning bake", "line": "Plans and checks each day's baking", "goal": "Fresh bread by seven, little left over", "lead": "b-m1l4aa", "bots": [
+      {"id": "b-m1l4aa", "n": "Mila", "art": "originals/pip", "job": "Plans what to bake tomorrow from orders and what sold last week", "first": "Make a baking plan for this Saturday", "ask": ["Changing an order that is paid"], "owns": ["Baking plan", "Daily order list"]},
+      {"id": "b-0tt0bb", "n": "Otto", "art": "originals/bloom", "job": "Keeps the ingredient list and says what runs low", "ask": ["Ordering from a supplier"], "owns": ["Ingredient list"]}]},
+     {"id": "own-c4k3zz", "name": "Cake orders", "bots": [
+      {"id": "b-r0s4cc", "n": "Rosa", "art": "originals/dia", "job": "Answers questions about custom cakes and writes down what people want", "splits": true},
+      {"id": "b-p1p0dd", "n": "Pippo", "art": "originals/drip", "job": "Keeps the pick-up calendar", "owns": ["Pick-up times"], "use": "agent-calendar"}]}]
+    """#
 
     private static let company = #"""
     {"name":"Harbor Bakery","kind":"Restaurant","made":true,
@@ -103,4 +120,56 @@ final class SampleCompany: @unchecked Sendable {
      "leaveOut":{"bank":true,"id":true,"pay":true,"health":true},
      "setup":{"step":0,"far":7,"name":"Harbor Bakery","biz":"restaurant"}}
     """#
+}
+
+/// The sample account's bots: the seeded ones, plus what Office makes and changes in this launch.
+final class SampleAgents: @unchecked Sendable {
+    static let shared = SampleAgents()
+    private let lock = NSLock()
+    private var made: [[String: Any]] = []
+    private var changed: [String: [String: Any]] = [:]
+
+    func rows(now: Date) -> [[String: Any]] {
+        lock.lock(); defer { lock.unlock() }
+        return all(now).map { row in row.merging(changed[row["id"] as? String ?? ""] ?? [:]) { $1 } }
+    }
+
+    private func all(_ now: Date) -> [[String: Any]] {
+        let seeded = SampleWorkspace.bots(now: now)
+        // The bots that the shared cases have in the account already.
+        guard UserDefaults.standard.bool(forKey: "sample-company-own"), let like = seeded.last else { return seeded + made }
+        let had = [("agent-calendar", "Calendar helper", [:]), ("agent-otto", "otto", [:]), ("agent-mila", "Mila", ["officeTeam": "own-k3f9a2", "officeRole": "b-m1l4aa"])]
+        return seeded + had.map { id, name, place in
+            row(id, ["name": name, "description": "", "bot_profile": ["displayName": name], "config": ["isBot": true].merging(place as [String: Any]) { $1 }], like: like)
+        } + made
+    }
+
+    private func row(_ id: String, _ body: [String: Any], like: [String: Any]) -> [String: Any] {
+        var out = like.merging(body) { $1 }
+        (out["id"], out["is_primary"]) = (id, false)
+        // The bot's own column holds the look as text; `config` has it too.
+        out["avatar"] = nil
+        return out
+    }
+
+    func write(method: String, parts: [String], body: [String: Any]) -> [String: Any]? {
+        guard parts.first == "agents", parts.count < 3 else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        switch (method, parts.count) {
+        case ("POST", 1):
+            guard let like = SampleWorkspace.bots().last else { return nil }
+            let new = row("sample-made-\(made.count + 1)", body, like: like)
+            made.append(new)
+            return ["agent": new]
+        case ("PATCH", 2), ("PUT", 2):
+            guard var row = all(Date()).first(where: { $0["id"] as? String == parts[1] }) else { return nil }
+            var body = body
+            body["avatar"] = nil
+            if let next = body["config"] as? [String: Any] { body["config"] = (row["config"] as? [String: Any] ?? [:]).merging(changed[parts[1]]?["config"] as? [String: Any] ?? [:]) { $1 }.merging(next) { $1 } }
+            changed[parts[1], default: [:]].merge(body) { $1 }
+            row.merge(changed[parts[1]] ?? [:]) { $1 }
+            return ["agent": row]
+        default: return nil
+        }
+    }
 }

@@ -28,6 +28,7 @@ import com.allternit.feature.bots.BotsApi
 import com.allternit.feature.bots.BotsResult
 import com.allternit.feature.bots.ComputerRow
 import com.allternit.feature.office.OfficeApprovalCard
+import com.allternit.feature.office.OfficeNeed
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -45,12 +46,21 @@ internal fun CompanyContext.stateOf(bot: BotRecord): BotState = when {
     else -> BotState.Idle
 }
 
-/** What a bot is on, in one line. */
-internal fun CompanyContext.taskOf(bot: BotRecord): String {
+/** What a bot is on, in one line. [asked]: its question is on a card on the same page, so the line does not say it again. */
+internal fun CompanyContext.taskOf(bot: BotRecord, asked: Boolean = false): String {
     val state = stateOf(bot)
-    if (state == BotState.Idle) return state.text
+    if (state == BotState.Idle || (asked && needs.items.any { it.botId == bot.id })) return state.text
     val t = bots.threads.firstOrNull { it.botId == bot.id && !it.incognito && (if (state == BotState.Waiting) it.waitingOnYou else it.group == "working") }
     return listOfNotNull(state.text, t?.statusLine?.takeIf { it.isNotBlank() } ?: t?.displayTitle).joinToString(". ")
+}
+
+/** The session a question was asked in. */
+internal val OfficeNeed.session: String? get() = when (this) { is OfficeNeed.Approval -> ask.sessionId; is OfficeNeed.Question -> ask.sessionId; is OfficeNeed.Suggestion -> thread.currentSessionId }
+
+/** The jobs whose question is on a card of its own. */
+internal fun CompanyContext.askedJobs(): Set<String> {
+    val sessions = needs.items.mapNotNull { it.session }.toSet()
+    return needs.items.mapNotNull { (it as? OfficeNeed.Suggestion)?.thread?.id }.toSet() + bots.threads.filter { t -> t.currentSessionId?.let { it in sessions } == true }.map { it.id }
 }
 
 /** The question a bot asks, on the card Office already has: approve, deny, answer or accept, each with its own reason when refused. */
@@ -82,18 +92,19 @@ internal fun TodayPage(ctx: CompanyContext) {
     }
 }
 
+/** One job. [asked]: its question is on a card on the same page, so only its title is told here. */
 @Composable
-internal fun JobLine(ctx: CompanyContext, t: BotThread) {
+internal fun JobLine(ctx: CompanyContext, t: BotThread, asked: Boolean = false) {
     val bot = ctx.bots.bot(t.botId)
-    CompanyLine(t.displayTitle, listOfNotNull(bot?.displayName, t.statusLine?.takeIf { it.isNotBlank() } ?: t.summary?.takeIf { it.isNotBlank() }).joinToString(". "), "companyJob", onClick = { ctx.kit.openThread(t) }) {
+    CompanyLine(t.displayTitle, if (asked) bot?.displayName else listOfNotNull(bot?.displayName, t.statusLine?.takeIf { it.isNotBlank() } ?: t.summary?.takeIf { it.isNotBlank() }).joinToString(". "), "companyJob", onClick = { ctx.kit.openThread(t) }) {
         if (bot != null) BotAvatar(bot, 36.dp)
     }
 }
 
 /** A bot and what it is on. */
 @Composable
-internal fun BotLine(ctx: CompanyContext, b: BotRecord, onClick: () -> Unit) =
-    CompanyLine(b.displayName, ctx.taskOf(b), "companyBot", onClick = onClick) { BotAvatar(b, 36.dp, working = ctx.stateOf(b) == BotState.Working) }
+internal fun BotLine(ctx: CompanyContext, b: BotRecord, asked: Boolean = false, onClick: () -> Unit) =
+    CompanyLine(b.displayName, ctx.taskOf(b, asked), "companyBot", onClick = onClick) { BotAvatar(b, 36.dp, working = ctx.stateOf(b) == BotState.Working) }
 
 @Composable
 internal fun RoomsPage(ctx: CompanyContext) {

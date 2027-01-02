@@ -115,6 +115,10 @@ struct MeetRosterBot: Sendable {
     let config: [String: JSONValue]
     let enabledModes: [String]
     var archived = false
+    /// Its own instructions, what it says it does, and the work other bots hand to it. Office changes these.
+    var systemPrompt = ""
+    var description = ""
+    var owns: [String] = []
 
     /// The sprite sheet it wears, when it counts for a new bot's pick.
     var wornSheet: String? { archived ? nil : NewBotCharacter.wornSheet(config) }
@@ -165,7 +169,8 @@ enum MeetAgentsAPI {
             if case .string(let n)? = row["name"] { name = n }
             return MeetRosterBot(id: id, name: name, profile: profile ?? [:], config: config,
                                  enabledModes: strings(row["enabled_modes"]) ?? ["chat"],
-                                 archived: row["status"] == .string("archived"))
+                                 archived: row["status"] == .string("archived"),
+                                 systemPrompt: text(row["system_prompt"]), description: text(row["description"]), owns: strings(row["owns"]) ?? [])
         }
     }
 
@@ -177,17 +182,19 @@ enum MeetAgentsAPI {
             return response.agent.id
         } catch APIError.httpError(statusCode: let status, message: _) where status == 422 {
             var minimal: [String: JSONValue] = [:]
-            for key in ["name", "description", "type", "model", "provider", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile"] {
+            for key in ["name", "description", "type", "model", "provider", "system_prompt", "harness_config", "enabled_modes", "trust_tier", "is_bot", "bot_profile"] {
                 if let value = body[key] { minimal[key] = value }
             }
             var config: [String: JSONValue] = ["isBot": .bool(true)]
             if let profile = body["bot_profile"] { config["botProfile"] = profile }
             if case .object(let full)? = body["config"] {
-                // Office finds the bots it already made by these two marks; without them a retry makes doubles.
-                for key in ["avatar", "officeTeam", "officeRole"] { if let value = full[key] { config[key] = value } }
+                // Office finds the bots it already made by the first two marks; without them a retry makes doubles.
+                for key in ["avatar", "officeTeam", "officeRole", "officeName", "officeArt"] { if let value = full[key] { config[key] = value } }
             }
             minimal["config"] = .object(config)
             let response: CreateResponse = try await APIClient.shared.postAsPerson(path: "agents", body: minimal)
+            // An older server may not keep what a bot owns; the bot itself is made.
+            if let owns = body["owns"] { try? await update(id: response.agent.id, body: ["owns": owns]) }
             return response.agent.id
         }
     }
@@ -211,6 +218,10 @@ enum MeetAgentsAPI {
             return dict
         default: return nil
         }
+    }
+
+    private static func text(_ value: JSONValue?) -> String {
+        if case .string(let text)? = value { return text } else { return "" }
     }
 
     private static func strings(_ value: JSONValue?) -> [String]? {

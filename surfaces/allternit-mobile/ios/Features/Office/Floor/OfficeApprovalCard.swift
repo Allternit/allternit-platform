@@ -56,14 +56,21 @@ enum OfficeNeeds {
         let sessions = sessions(for: botId)
         let threads = store.threads(for: botId).filter { $0.archived != true }
         var out: [OfficeNeed] = []
-        out += sessions.flatMap { asks.permissions(for: $0) }.map(OfficeNeed.permission)
+        let permissions = sessions.flatMap { asks.permissions(for: $0) }
+        out += permissions.map(OfficeNeed.permission)
         let questions = sessions.flatMap { asks.questions(for: $0) }
         out += questions.map(OfficeNeed.question)
         out += threads.filter { $0.status == "proposed" }.map(OfficeNeed.suggestion)
-        // A waiting thread whose question already shows as a card is not listed twice.
-        let asked = Set(questions.map(\.sessionID))
+        // A waiting thread whose question or approval already shows as a card is not listed twice.
+        let asked = Set((questions.map(\.sessionID) + permissions.map(\.sessionID)).filter { !$0.isEmpty })
         out += threads.filter { $0.group == "waiting" && !asked.contains($0.currentSessionId ?? "") }.map(OfficeNeed.waiting)
         return out.filter { !skipping.contains($0.id) }
+    }
+
+    /// The inbox without what `needs` (the ids of `OfficeNeed`) shows already. The inbox lists the same question
+    /// under the same id, with or without its kind before it.
+    static func rest(of inbox: [InboxItem], after needs: Set<String>) -> [InboxItem] {
+        inbox.filter { item in !["", "permission:", "question:"].contains { needs.contains($0 + item.id) } }
     }
 
     static func first(for botId: String, skipping: Set<String> = []) -> OfficeNeed? {

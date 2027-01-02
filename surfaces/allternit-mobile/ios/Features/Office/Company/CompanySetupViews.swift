@@ -49,7 +49,7 @@ struct CompanyBusinessView: View {
                     }
                     .fontWeight(.semibold)
                     .companyRow()
-                } footer: { Text("It fills in Set up. Nothing is made until you press Create.") }
+                } footer: { Text("It fills in Set up. Nothing is made until you say yes to the list of bots.") }
                 Section("Types") { ForEach(onto.types) { CompanyText(title: $0.name, detail: $0.examples.joined(separator: ", ")).companyRow() } }
                 Section("Relationships") { ForEach(Array(onto.links.enumerated()), id: \.offset) { Text("\($1.from) \($1.label) \($1.to)").companyRow() } }
                 Section("Teams to start with") {
@@ -70,13 +70,14 @@ struct CompanySetupView: View {
     @ObservedObject private var store = CompanyStore.shared
     @EnvironmentObject private var navigator: BotNavigator
     @ReducedMotion private var reduceMotion
+    @State private var isConfirming = CompanyDebug.opens("confirm")
 
     static let steps: [(name: String, text: String)] = [
         ("Your business", "Pick the closest one. It sets up your teams, ontology and company brain, and you can change all of it."),
         ("Company brain", "What your teams need to know to do good work. Add the first few now and the rest whenever you like."),
         ("Ontology", "The things your business deals with, and how they connect. Every bot uses these words."),
         ("How it reads", "It reads your files and saves what it learns to the company brain. These choices change how."),
-        ("Your teams", "Each team has a lead and a few bots. Leave out any team or bot you don’t need."),
+        ("Your teams", "Turn on the teams you want, whatever your business is. Leave out any bot you don’t need, or make a team of your own."),
         ("Your people", "Titles decide who sees what, and which questions come to whom. A person or a bot can hold any of them."),
         ("Where it runs", "Teams and the company brain are saved in your Allternit account. The work needs a computer."),
         ("What bots decide", "Choose how far each bot can go before it asks someone."),
@@ -85,6 +86,10 @@ struct CompanySetupView: View {
     private var step: Int { store.draft.step }
 
     var body: some View {
+        page.sheet(isPresented: $isConfirming) { CompanyConfirmView(target: .company) }
+    }
+
+    @ViewBuilder private var page: some View {
         if store.building.isEmpty {
             List {
                 Section {
@@ -162,7 +167,7 @@ struct CompanySetupView: View {
             .accessibilityLabel("Step \(step + 1) of \(Self.steps.count)")
     }
     private var forward: some View {
-        Button { if isLast { Haptics.medium(); store.build() } else { go(step + 1) } } label: {
+        Button { if isLast { Haptics.light(); isConfirming = true } else { go(step + 1) } } label: {
             Text(isLast ? (store.isMade ? "Update your company" : "Create your company") : "Next").foregroundStyle(Color("BgPrimary"))
         }
         .buttonStyle(.borderedProminent)
@@ -353,34 +358,81 @@ private struct SetupOntology: View {
 
 private struct SetupTeams: View {
     @ObservedObject private var store = CompanyStore.shared
+    /// The team open in the editor. An empty id is a new one.
+    @State private var editing: Editing?
+    @State private var showsMore = CompanyDebug.opens("more")
+    @State private var query = ""
+    private struct Editing: Identifiable { let id: String }
+
     var body: some View {
-        let off = Set(store.off)
-        ForEach(store.business.map(store.catalog.teams) ?? []) { team in
-            let isOn = !off.contains(team.id)
-            Section {
-                Toggle(isOn: flip(team.id, off)) {
-                    HStack(spacing: 12) {
-                        CompanyArt(art: team.art, size: 40)
-                        CompanyText(title: store.teamName(team), detail: "\(companyLeads(store.leadName(team), team.bots.filter { !off.contains("\(team.id)/\($0.name)") }.count)). \(team.goal)")
-                    }
+        let draft = store.draft, teams = draft.teams, off = Set(draft.off)
+        Section {
+            Text("\(companyCount(draft.teamsOn.count, "team")), \(companyCount(draft.botCount, "bot"))").fontWeight(.semibold).companyRow()
+            Button { editing = Editing(id: "") } label: { Label("Make your own team", systemImage: "plus") }.companyRow()
+        }
+        .sheet(item: $editing) { CompanyOwnTeamView(id: $0.id.isEmpty ? nil : $0.id) }
+        group("Your own teams", teams.filter { $0.from == .own }, off)
+        group("For your kind of business", teams.filter { $0.from == .kind }, off)
+        more(teams.filter { $0.from == .more }, off)
+    }
+
+    @ViewBuilder private func group(_ title: String, _ list: [CompanyDraft.TeamChoice], _ off: Set<String>) -> some View {
+        if !list.isEmpty { Section(title) { ForEach(list) { row($0, off) } } }
+    }
+
+    /// Folded, so the teams your business starts with stay in view. The ones you turned on always show.
+    @ViewBuilder private func more(_ list: [CompanyDraft.TeamChoice], _ off: Set<String>) -> some View {
+        if !list.isEmpty {
+            let words = CompanyWords.trim(query)
+            let shown = list.filter { one in
+                (showsMore || one.isOn) && (!showsMore || words.isEmpty || "\(store.teamName(one.team)) \(one.team.line) \(one.team.goal)".localizedCaseInsensitiveContains(words))
+            }
+            Section("More teams") {
+                if showsMore {
+                    TextField("Find a team, like sales or stock", text: $query).accessibilityLabel("Find a team").submitLabel(.search).companyRow()
                 }
-                .companyRow()
-                if isOn {
-                    DisclosureGroup("Names and bots") {
-                        CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(team.id)", $0); return true }
-                        CompanyField(label: "Lead’s name", value: store.nameOf("bot:\(team.ln)", team.ln)) {
-                            store.rename(.init(isBot: true, name: store.nameOf("bot:\(team.ln)", team.ln), isYou: false, art: nil), to: $0)
+                ForEach(shown) { row($0, off) }
+                if showsMore, shown.isEmpty { CompanyNote("No team by that name. You can make your own.").companyRow() }
+                if !showsMore { Button("Show all \(list.count) more teams") { showsMore = true }.companyRow() }
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ one: CompanyDraft.TeamChoice, _ off: Set<String>) -> some View {
+        let team = one.team, places = team.places(store.nameOf), crew = places.filter { !$0.isLead }
+        let kept = crew.filter { !off.contains(CompanyPlace.key(team.id, $0.key)) }.count
+        let lead = places.first { $0.isLead }?.name ?? ""
+        Toggle(isOn: Binding(get: { one.isOn }, set: { on in if on != one.isOn { Haptics.selection(); store.change { $0.turnTeam(team.id, on: on) } } })) {
+            HStack(spacing: 12) {
+                CompanyArt(art: team.art, size: 40)
+                CompanyText(title: store.teamName(team), detail: companyLeads(lead, kept) + (team.goal.isEmpty ? "" : ". \(team.goal)"))
+            }
+        }
+        .companyRow()
+        if one.isOn {
+            DisclosureGroup(team.own == nil ? "Names and bots" : "Its bots") {
+                if let own = team.own {
+                    Button("Edit this team") { editing = Editing(id: team.id) }.companyRow()
+                    ForEach(places) { place in
+                        let mine = own.bots.first { $0.id == place.key }
+                        let label = HStack(spacing: 12) {
+                            CompanyPlaceFace(use: mine?.use, art: place.art)
+                            CompanyText(title: place.name, detail: "\(mine?.job ?? "")\(place.isLead ? ". Leads the team" : "")")
                         }
-                        ForEach(team.bots, id: \.self) { bot in
-                            Toggle(isOn: flip("\(team.id)/\(bot.name)", off)) {
-                                HStack(spacing: 12) { CompanyArt(art: bot.art, size: 28); Text(store.nameOf("bot:\(team.id)/\(bot.name)", bot.name)) }
-                            }
-                            .companyRow()
-                        }
+                        if place.isLead { label.companyRow() } else { Toggle(isOn: flip(CompanyPlace.key(team.id, place.key), off)) { label }.companyRow() }
                     }
-                    .companyRow()
+                } else {
+                    CompanyField(label: "Team name", value: store.teamName(team)) { store.setName("team:\(team.id)", $0); return true }
+                    CompanyField(label: "Lead’s name", value: lead, isBot: true) { store.rename(.init(isBot: true, name: lead, isYou: false, art: nil), to: $0) }
+                    ForEach(crew) { bot in
+                        Toggle(isOn: flip(CompanyPlace.key(team.id, bot.key), off)) {
+                            HStack(spacing: 12) { CompanyArt(art: bot.art, size: 28); Text(bot.name) }
+                        }
+                        .companyRow()
+                    }
                 }
             }
+            .companyRow()
         }
     }
 
@@ -462,12 +514,13 @@ private struct SetupDecides: View {
 // MARK: - Set up over the 3D office
 
 /// Set up while it is open in 3D: the company's name, the Create question, and how far it is.
-/// Create is only ever pressed in the app.
+/// Review opens the list of bots, and Create is only ever pressed there, in the app.
 struct CompanySetupBar: View {
     @Binding var isAsking: Bool
     let onName: () -> Void
     @ObservedObject private var store = CompanyStore.shared
     @ReducedMotion private var reduceMotion
+    @State private var isConfirming = false
 
     var body: some View {
         let draft = store.draft, name = draft.name.isEmpty ? "your company" : draft.name
@@ -482,7 +535,7 @@ struct CompanySetupBar: View {
                         .accessibilityElement(children: .combine)
                     HStack(spacing: 12) {
                         Button { isAsking = false } label: { Text("Not yet").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                        Button { Haptics.medium(); store.build() } label: { Text("Create").foregroundStyle(Color("BgPrimary")).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                        Button { Haptics.light(); isConfirming = true } label: { Text("Review").foregroundStyle(Color("BgPrimary")).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
                     }
                     .controlSize(.large)
                 }
@@ -504,9 +557,10 @@ struct CompanySetupBar: View {
         .frame(maxWidth: .infinity)
         .background(Color("BgPrimary"))
         .overlay(alignment: .bottom) { Divider() }
+        .sheet(isPresented: $isConfirming) { CompanyConfirmView(target: .company) }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isAsking)
         .onChange(of: isAsking) { _, asks in
-            if asks { UIAccessibility.post(notification: .announcement, argument: "Create \(name)? Choose Not yet or Create, at the top.") }
+            if asks { UIAccessibility.post(notification: .announcement, argument: "Create \(name)? Choose Not yet or Review, at the top.") }
         }
         .onChange(of: store.isBuilding) { _, now in
             guard !now, !store.building.isEmpty else { return }
@@ -575,7 +629,7 @@ private struct CompanyBuildingView: View {
             }
             Section {
                 ForEach(store.building) { item in
-                    if item.kind == .team, let team = store.catalog.team(item.key) {
+                    if item.kind == .team, let team = store.team(item.key) {
                         CompanyLink(to: .company(.team(team.id)), title: store.teamName(team), detail: line(item)) {
                             CompanyArt(art: team.art, size: 36).overlay(alignment: .bottomTrailing) { badge(item.state) }
                         }

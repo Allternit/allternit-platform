@@ -50,8 +50,13 @@ internal data class TypeChoice(val id: String, val type: OntoType, val on: Boole
 /** A document worth having that a file was added for. [name] is the catalog's, [from] the file's own. */
 internal data class DraftFile(val name: String, val from: String?, val app: Boolean)
 
-/** [saved] is the record's `setup`, with every field this app doesn't know. A change makes a new one. */
-internal class CompanyDraft(val saved: JsonObject, private val catalog: CompanyCatalog) {
+/** Where Set up lists a team: your own, the ones this kind of business starts with, or all the others. */
+internal enum class TeamFrom { Own, Kind, More }
+/** A team Set up offers. [on]: Create makes it. */
+internal data class TeamChoice(val team: CatalogTeam, val from: TeamFrom, val on: Boolean)
+
+/** [saved] is the record's `setup`, with every field this app doesn't know. A change makes a new one. [own]: the owner's own teams, which the record keeps beside it. */
+internal class CompanyDraft(val saved: JsonObject, private val catalog: CompanyCatalog, private val own: List<OwnTeam> = emptyList()) {
     private fun whole(key: String): Int = saved.num(key)?.toInt() ?: 0
     val step: Int get() = whole("step").coerceIn(0, LAST_STEP)
     val far: Int get() = whole("far").coerceIn(0, LAST_STEP)
@@ -66,17 +71,28 @@ internal class CompanyDraft(val saved: JsonObject, private val catalog: CompanyC
     /** Types that are turned off, kept so they can come back with their relationships. */
     private val spare = (saved["spare"] as? JsonObject)?.let { readOntology(it) } ?: (emptyList<OntoType>() to emptyList<TypeLink>())
     val have: JsonObject get() = saved.section("have")
+    private fun ids(key: String): Set<String> = saved.items(key).mapNotNull { it.textOrNull() }.toSet()
     /** Teams (`support`) and bots (`support/Refund Helper`) that are left out. */
-    val off: Set<String> = saved.items("off").mapNotNull { it.textOrNull() }.toSet()
+    val off: Set<String> = ids("off")
+    /** Built-in teams added to the ones this kind of business starts with. */
+    private val more: Set<String> = ids("more")
+    /** What was said about a name the account already has, by place: `new`, or the bot to use. */
+    val answers: Map<String, String> get() = saved.section("same").mapNotNull { (place, v) -> v.textOrNull()?.let { place to it } }.toMap()
     val depth: String get() = saved.str("depth") ?: "mid"
     val size: String get() = saved.str("size") ?: "few"
     val place: String get() = saved.str("place") ?: "cloud"
     /** The rule for every bot in a seat with none of its own. Null until the person picks one. */
     val decide: String? get() = saved.str("decide")?.takeIf { d -> SETUP_RULES.any { it.id == d } }
-    val teams: List<CatalogTeam> = catalog.teamsOf(business)
-    val teamsOn: List<CatalogTeam> get() = teams.filter { it.id !in off }
-    /** Each team's lead and the bots that are not left out. */
-    val botCount: Int get() = teamsOn.sumOf { t -> 1 + t.bots.count { "${t.id}/${it.first}" !in off } }
+    /** Every team there is to pick: your own first, then the ones for this kind of business, then all the others. */
+    val teams: List<TeamChoice> = catalog.teamsOf(business).let { kind ->
+        val (mine, stock) = catalog.allTeams(own).partition { it.own != null }
+        mine.map { TeamChoice(it, TeamFrom.Own, it.id !in off) } + kind.map { TeamChoice(it, TeamFrom.Kind, it.id !in off) } +
+            stock.filter { it !in kind }.map { TeamChoice(it, TeamFrom.More, it.id in more) }
+    }
+    val teamsOn: List<CatalogTeam> get() = teams.filter { it.on }.map { it.team }
+    /** The bots of the teams that are on, without the ones that are left out. */
+    val botCount: Int get() = teamsOn.sumOf { botsOf(it) }
+    fun botsOf(t: CatalogTeam): Int = placesOf(t) { _, was -> was }.count { it.lead || placeKey(t.id, it.key) !in off }
     val knowledge: List<Knowledge> get() = catalog.knowledgeOf(business)
     val files: List<DraftFile> get() = knowledge.mapNotNull { k ->
         (have[k.name] as? JsonObject)?.takeIf { !it.flag("found") }?.let { DraftFile(k.name, it.str("from"), it.str("app") != null) }
@@ -105,20 +121,20 @@ internal class CompanyDraft(val saved: JsonObject, private val catalog: CompanyC
 
     // MARK: Changing
 
-    private fun next(saved: JsonObject) = CompanyDraft(saved, catalog)
+    private fun next(saved: JsonObject) = CompanyDraft(saved, catalog, own)
     fun set(key: String, value: JsonElement?): CompanyDraft = next(saved.with(key, value))
     fun set(key: String, value: String): CompanyDraft = set(key, JsonPrimitive(value))
-    private fun setOff(ids: Collection<String>) = set("off", JsonArray(ids.map { JsonPrimitive(it) }))
+    private fun setIds(key: String, ids: Collection<String>) = set(key, JsonArray(ids.map { JsonPrimitive(it) }))
 
     /** Opens a step, and remembers how far the person came. */
     fun go(step: Int): CompanyDraft = set("far", JsonPrimitive(maxOf(whole("far"), step))).set("step", JsonPrimitive(step))
 
-    /** Another kind of business starts from its own template. The same one again changes nothing. */
+    /** Another kind of business starts from its own template. The same one again changes nothing. Teams of your own stay as they are. */
     fun choose(b: Business): CompanyDraft {
         if (b.id == business.id) return set("biz", b.id)
         val (types, links) = catalog.ontologyOf(b)
         return set("biz", b.id).set("onto", ontologyAnswer(types, links)).set("spare", null as JsonElement?)
-            .setOff(emptyList()).set("have", EMPTY_OBJECT).set("apps", JsonArray(emptyList()))
+            .setIds("off", off.filter { it.startsWith("own-") }).setIds("more", emptyList()).set("have", EMPTY_OBJECT).set("apps", JsonArray(emptyList()))
     }
 
     /** Turns types on and off by name. One that is off keeps its relationships for when it comes back. */
@@ -142,7 +158,19 @@ internal class CompanyDraft(val saved: JsonObject, private val catalog: CompanyC
     /** Other words for one relationship. */
     fun relabel(at: Int, label: String): CompanyDraft = set("onto", ontologyAnswer(types, links.mapIndexed { i, l -> if (i == at) l.copy(label = label) else l }))
 
-    fun flip(id: String): CompanyDraft = setOff(if (id in off) off - id else off + id)
+    /** Turns one team on or off, whichever list it is in. */
+    fun turn(id: String, on: Boolean): CompanyDraft {
+        val extra = teams.any { it.from == TeamFrom.More && it.team.id == id }
+        val key = if (extra) "more" else "off"
+        val was = if (extra) more else off
+        return setIds(key, if (on == extra) was + id else was - id)
+    }
+
+    /** Leaves one bot out of its team, or takes it back. */
+    fun flip(team: String, bot: String): CompanyDraft = placeKey(team, bot).let { setIds("off", if (it in off) off - it else off + it) }
+
+    /** What to do about a name the account already has: `new`, the bot to use, or null to be asked again. */
+    fun answer(place: String, what: String?): CompanyDraft = set("same", saved.section("same").with(place, what?.let { JsonPrimitive(it) }))
 
     /**
      * Puts one choice from 3D in the draft and opens its step. Checked against today's lists again, because the draft may have
@@ -154,7 +182,7 @@ internal class CompanyDraft(val saved: JsonObject, private val catalog: CompanyC
             SetupKey.Business -> value.singleOrNull()?.let { catalog.business(it) }?.let { choose(it) }
             SetupKey.Types -> choices.let { all -> if (all.map { it.id }.containsAll(value)) setTypes(all.filter { it.id in value }.map { it.type.name }.toSet()) else null }
             // A bot left out of its team stays out.
-            SetupKey.Teams -> teams.map { it.id }.let { all -> if (all.containsAll(value)) setOff(off.filter { it !in all } + all.filter { it !in value }) else null }
+            SetupKey.Teams -> if (teams.map { it.team.id }.containsAll(value)) teams.filter { it.on != (it.team.id in value) }.fold(this) { d, t -> d.turn(t.team.id, !t.on) } else null
             SetupKey.Read -> among(SETUP_DEPTHS, "depth")
             SetupKey.Size -> among(SETUP_SIZES, "size")
             SetupKey.Where -> among(SETUP_PLACES, "place")
@@ -224,7 +252,13 @@ internal fun setupFor(d: CompanyDraft, scrub: CompanyScrubber, made: Boolean = f
             put("business", JsonArray(d.businesses.map { buildJsonObject { put("id", it.id); put("name", it.name) } }))
             put("types", JsonArray(types.map { buildJsonObject { put("id", it.id); put("name", scrub.strictly(it.type.name, 40, "A type of yours")) } }))
             put("read", options(SETUP_DEPTHS))
-            put("teams", JsonArray(d.teams.map { t -> buildJsonObject { put("id", t.id); put("name", scrub.strictly(nameOf("team:${t.id}", t.name), 40, t.name)); put("note", t.goal); put("art", t.art) } }))
+            // Every word of a team of your own is yours, so all of it is checked. The catalog's words are its own.
+            put("teams", JsonArray(d.teams.map { (t) ->
+                buildJsonObject {
+                    put("id", t.id); put("name", scrub.strictly(nameOfTeam(t, nameOf), 40, if (t.own != null) "A team of yours" else t.name))
+                    put("note", if (t.own != null) scrub.strictly(t.goal, 90) else t.goal); put("art", t.art)
+                }
+            }))
             put("size", options(SETUP_SIZES)); put("where", options(d.places)); put("decide", options(SETUP_RULES))
         })
         put("build", if (parts == null) JsonNull else JsonArray(parts.map { p ->

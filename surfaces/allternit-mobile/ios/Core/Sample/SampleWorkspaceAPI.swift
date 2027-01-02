@@ -102,10 +102,10 @@ enum SampleWorkspaceAPI {
         case .v1:
             switch parts {
             case ["agents"]:
-                let agents = SampleWorkspace.bots(now: now)
+                let agents = SampleAgents.shared.rows(now: now)
                 return ["agents": agents, "total": agents.count]
             case let p where p.count == 2 && p[0] == "agents":
-                return SampleWorkspace.bots(now: now).first { $0["id"] as? String == p[1] }.map { ["agent": $0] }
+                return SampleAgents.shared.rows(now: now).first { $0["id"] as? String == p[1] }.map { ["agent": $0] }
             case ["agent-templates"]:
                 return ["templates": [Any]()]
             case ["agent-sessions"]:
@@ -320,6 +320,9 @@ enum SampleWorkspaceAPI {
         }
         if namespace == .v2, let answer = SampleArtifactCollab.shared.write(method: method, parts: parts, body: payload) {
             return answer
+        }
+        if namespace == .v1, let answer = SampleAgents.shared.write(method: method, parts: parts, body: payload) {
+            return json(answer)
         }
         // Teach Analyze: an imported .har becomes a contract, and distill
         // answers the model's draft skill for it.

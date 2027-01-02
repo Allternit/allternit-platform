@@ -57,8 +57,11 @@ struct AgentRecord: Decodable, Sendable, Identifiable, Equatable, Hashable {
     /// or "connected". Nil from servers before it; then the Connected check
     /// falls back to `config.botProfile.vendorPackId`.
     let botKind: String?
+    /// The kinds of work other bots hand to this one. Nil from a server that doesn't say.
+    var owns: [String]?
 
     enum CodingKeys: String, CodingKey {
+        case owns
         case id, name, description, type, model, provider, status, avatar, category, mode, config
         case parentAgentId = "parent_agent_id"
         case systemPrompt = "system_prompt"
@@ -243,6 +246,7 @@ struct AgentRecord: Decodable, Sendable, Identifiable, Equatable, Hashable {
         topLevelIdentityChannels = try container.decodeIfPresent(IdentityChannels.self, forKey: .topLevelIdentityChannels)
         topLevelVMOperator = try container.decodeIfPresent(VMOperatorConfig.self, forKey: .topLevelVMOperator)
         botKind = (try? container.decodeIfPresent(String.self, forKey: .botKind)) ?? nil
+        owns = (try? container.decodeIfPresent([String].self, forKey: .owns)) ?? nil
 
         if let modes = try? container.decode([String].self, forKey: .enabledModes) {
             enabledModes = modes

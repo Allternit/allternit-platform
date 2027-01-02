@@ -10,6 +10,8 @@ browser, press and hold it. The iPhone and Android apps open on one list of the
 same pages.
 
 Your company is kept in your account, so signed out Office asks you to sign in.
+If your sign-in ends while you are using the app, Office asks you to sign in or
+reconnect, then opens your company by itself.
 
 Every page has a **Pages / 3D** switch at the top right. **3D** shows the same
 company as an office you can walk through. See [Office in 3D](/guides/office-view).
@@ -38,13 +40,16 @@ documents worth adding. You can change all of it.
 
 You can also go through it in 3D. See [Set up in 3D](/guides/office-view#set-up-in-3d).
 
+The teams step offers [teams of your own](#teams-and-bots-of-your-own) first, then every built-in team. The ones your kind
+of business starts with are on.
+
 **Create your company** makes real bots in your account, one team at a time.
+Before anything is made you see [every team and bot by name](#before-any-bot-is-made).
 You can leave while it works. If a part cannot be made, the page says which one
 and why, and trying again makes only what is missing.
 
-Later the same button says **Update your company**. It keeps the bots you have
-and adds only new ones. It lists your account's bots first, and if it cannot,
-it makes nothing.
+Later the same button says **Update your company**. It shows the same list, keeps the
+bots you have and adds only new ones. If your account's bots can't be listed, it makes nothing.
 
 ## The pages
 
@@ -70,6 +75,52 @@ Choose a bot, here or in its seat, then **Access and rules** to set which apps i
 who approves what. This row shows only when the `team.map` flag is on, and it is off for now.
 See [Bot access and approval rules](/guides/team-map).
 
+## Teams and bots of your own
+
+Next to the built-in teams you can make your own, in **Set up** or in **People and teams**. Give the team a name and
+add its bots. Say for each bot what it does. The rest is up to you:
+
+- **Who leads it.** A lead splits a job, gives the parts to the bots that own them and checks what comes back. A team
+  can also have nobody who leads. A job for it starts by picking a bot.
+- **Work it takes from other bots.** The kinds of work it owns. Your other bots see this and hand it that work. Left
+  empty, it is the bot's job.
+- **Always ask me before.** What it must not do without your yes.
+- **First job.** Offered in its chat. It never starts by itself.
+- **Hands out work.** For a bot that is not the lead but splits and checks work too.
+- **A bot you already have.** It takes the place as it is. Nothing about it is changed. Its page offers to add the job
+  to its instructions, and only that part of them is written.
+
+You can have 12 teams of your own, up to 12 bots in one, and 48 bots in all of them. No two of your teams share a name,
+and no two bots in them do either.
+
+You can change a team at any time. New names, jobs and pictures are written to the bots that were made for the team. A
+new bot says **Still to be made** until you make it. When you remove a team or a bot, it leaves the company and its bot
+stays in your account.
+
+### Before any bot is made
+
+You see every team and every bot by name, with a count, for example
+**7 teams, 30 bots. 28 new, 1 you already have, 1 to choose.** This is the same for **Create your company**, for
+**Update your company** and for one team.
+
+If you already have a bot with a name on the list, choose **Use it** or **Make a new one**. Nothing is made until each
+of these has an answer. A bot that has another place can't be used twice, and a bot that is only on one device can't
+take a place, because your other bots can't reach it.
+
+### What a new bot can and can't do
+
+- **It can hand work to your other bots.** It sees each of your bots and what it owns, sends the work and gets the
+  answer back. See [Bots handing work to other bots](/guides/bot-threads#bots-handing-work-to-other-bots).
+- **It has no sign-ins, tools or schedules.** A team that is about email or a calendar can't reach yours until you
+  connect the app and give the bot access. See [Bot access and approval rules](/guides/team-map).
+- **Nothing starts by itself.** A bot works when you or another bot gives it a job, or on a
+  [routine](/guides/bot-routines) you add.
+
+<Warning>
+**Always ask me before** is an instruction to the bot. It is not a lock. What makes a bot stop and wait for you are its
+[approval settings](/guides/bot-autonomy) and the rule of [its seat](#what-bots-decide).
+</Warning>
+
 ## While you were away, and Autopilot
 
 After 30 minutes or more away, a card lists what Autopilot answered, what is
@@ -88,11 +139,28 @@ Open a team from **People and teams** and choose **Give it a job**. Pick who
 does it and write what needs doing. The job goes on the team's board under
 **To do**, **Working**, **Needs you** or **Done**.
 
+On a computer or in the browser, the layout icon at the top of a team page
+changes how its work is shown. Each click goes to the next layout:
+
+- **Board:** one column for each stage.
+- **List:** one line for each job, with what needs you at the top.
+- **By bot:** one card for each bot, with its jobs.
+
+In the iPhone and Android apps, the same button switches a team's work between
+**List** and **By bot**.
+
+Every team page uses the layout you picked last on that device. Select a job to
+see the whole request and what came of it.
+
+A bot asks before it writes a file or runs a command it was not already allowed
+to use. If you refuse, open the job and tell the bot to try again. It asks
+again.
+
 If a job cannot start, your words stay in the box so you can try again. If it
 fails later, a notice says why while Office is open. The bot's chat keeps the
 error too.
 
-Rules you add to a team go into the instructions of every bot in it.
+Rules you add to a team go into the instructions of every bot that was made for it. A bot you already had is not changed.
 
 ## Company brain and documents
 
@@ -163,7 +231,8 @@ If the company changed on another device, Office opens the newest version and
 tells you. A change you made at the same moment may need to be made again.
 
 One company holds a limited amount of text. When it is full, Office asks you to
-remove a document. Long documents are shortened, and the full file stays with you.
+remove a document, or to make the text of a team of your own shorter. Long documents are shortened, and the full file
+stays with you.
 
 ## Where you can use it
 
@@ -181,7 +250,8 @@ The phone apps show the same company in a simpler form:
 The bots in a group chat go on answering when you leave its page, as long as the app stays open. Open the room again to
 see the answers. **Stop** in the room ends it.
 
-In a terminal, `gizzi company` reads and changes the company. See [Work commands](/cli/work).
+In a terminal, `gizzi company` reads and changes the company, and makes teams and bots of your own. It can also write
+your teams to a file and read them from one. See [Work commands](/cli/work#teams-of-your-own).
 
 Signing out of a phone app saves your last changes, then removes the company's
 copy from that phone. If some changes can't be saved, for example because you are
@@ -200,7 +270,16 @@ The pages are in `src/views/office/company/` in allternit-ai, mounted by
 - Project lists leave the row out by its `officeCompany` key, and no computer adopts
   it. A computer's copy could otherwise delete the company when it is removed there.
 - A bot made here carries `config.officeTeam` and `config.officeRole`. Set up
-  uses them to find a bot it already made.
+  uses them to find a bot it already made. `config.officeName` and `config.officeArt` are the name and picture Office
+  gave it, so a later change to the team leaves alone what you changed in the bot's own settings.
+- `own.ts` has the owner's teams: an optional `own` list in the record, with ids `own-…` for a team and `b-…` for a bot.
+  A client that does not know `own` must keep it when it saves. An own team is never in `joined`. It is in the company
+  unless `setup.off` has its id. `crew[team][bot]` holds the real bot's id.
+- What a bot owns goes in the `owns` field of `POST` and `PATCH /api/v1/agents`. That is what other bots are shown.
+- A bot's instructions have one part between `OFFICE JOB:` and `END OF OFFICE JOB`. Only that part is replaced when
+  its team changes.
+- `own-teams.cases.json` has the cases every client is tested with. The terminal's copy of the rules is
+  `cmd/gizzi-code/src/cli/work/own-teams.ts`.
 - A seat keeps its rule in `yes` (`person`, `limit` or `same`), with `limit` and `limitDay` in
   dollars. `holder.botId` names the real bot. The rule is enforced from the computer's own copy, read and
   changed at `/api/v1/office/seat-caps`, never from this record.

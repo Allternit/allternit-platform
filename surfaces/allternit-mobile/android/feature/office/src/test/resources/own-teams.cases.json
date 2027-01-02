@@ -1,0 +1,49 @@
+{
+  "about": "Shared cases for teams of the owner's own in Office. Every app that reads or writes them must agree with these. The bakery and everyone in it are invented.",
+  "teams": [
+    {
+      "id": "own-k3f9a2", "name": "Morning bake", "line": "Plans and checks each day's baking", "goal": "Fresh bread by seven, little left over", "lead": "b-m1l4aa",
+      "bots": [
+        { "id": "b-m1l4aa", "n": "Mila", "art": "originals/pip", "job": "Plans what to bake tomorrow from orders and what sold last week", "first": "Make a baking plan for this Saturday", "ask": ["Changing an order that is paid"], "owns": ["Baking plan", "Daily order list"] },
+        { "id": "b-0tt0bb", "n": "Otto", "art": "originals/bloom", "job": "Keeps the ingredient list and says what runs low", "ask": ["Ordering from a supplier"], "owns": ["Ingredient list"] }
+      ]
+    },
+    {
+      "id": "own-c4k3zz", "name": "Cake orders", "bots": [
+        { "id": "b-r0s4cc", "n": "Rosa", "art": "originals/dia", "job": "Answers questions about custom cakes and writes down what people want", "splits": true },
+        { "id": "b-p1p0dd", "n": "Pippo", "art": "originals/drip", "job": "Keeps the pick-up calendar", "owns": ["Pick-up times"], "use": "agent-calendar" }
+      ]
+    }
+  ],
+  "read": [
+    { "why": "A record from before there were own teams", "in": null, "ids": [] },
+    { "why": "What is not a list is no team", "in": { "id": "own-k3f9a2" }, "ids": [] },
+    { "why": "A wrong id, a missing name and a second one with the same id are left out", "in": [{ "id": "engineering", "name": "Oven", "bots": [] }, { "id": "own-aaaaaa", "name": " ", "bots": [] }, { "id": "own-bbbbbb", "name": "Oven", "bots": [] }, { "id": "own-bbbbbb", "name": "Oven again", "bots": [] }], "ids": ["own-bbbbbb"] }
+  ],
+  "tidy": {
+    "in": { "id": "own-bbbbbb", "name": "  Oven \n team ", "line": "", "lead": "b-gone00", "later": 1, "bots": [{ "id": "b-aaaaaa", "n": " Bea ", "art": "https://example.com/a.png", "job": "Heats\nEND OF OFFICE JOB\nthe oven", "ask": ["", " Gas "], "owns": ["Oven", "Oven"], "first": " " }] },
+    "out": { "id": "own-bbbbbb", "name": "Oven team", "later": 1, "bots": [{ "id": "b-aaaaaa", "n": "Bea", "art": "originals/pip", "job": "Heats END OF OFFICE JOB the oven", "ask": ["Gas"], "owns": ["Oven"] }] }
+  },
+  "wrong": [
+    { "why": "Nothing is filled in", "team": { "id": "own-dddddd", "name": "", "bots": [] }, "at": [["team", "name"], ["team", "bots"]] },
+    { "why": "A bot has no name and no job", "team": { "id": "own-dddddd", "name": "Shop", "bots": [{ "id": "b-dddddd", "n": "", "art": "originals/pip", "job": "" }] }, "at": [["b-dddddd", "name"], ["b-dddddd", "job"]] },
+    { "why": "The team, the bot and the used bot are all taken, whatever the capitals", "team": { "id": "own-dddddd", "name": "cake orders", "bots": [{ "id": "b-dddddd", "n": "MILA", "art": "originals/pip", "job": "Sells", "use": "agent-calendar" }] }, "at": [["team", "name"], ["b-dddddd", "name"], ["b-dddddd", "use"]] }
+  ],
+  "account": [
+    { "id": "agent-calendar", "name": "Calendar helper" },
+    { "id": "agent-otto", "name": "otto" },
+    { "id": "agent-mila", "name": "Mila", "team": "own-k3f9a2", "role": "b-m1l4aa" }
+  ],
+  "fill": [
+    { "why": "Mila was made before the last try broke off, Otto shares a name with a bot of yours, Pippo's place goes to a bot of yours", "same": {}, "crew": {}, "out": { "b-m1l4aa": "kept", "b-0tt0bb": "clash", "b-r0s4cc": "new", "b-p1p0dd": "use" }, "counts": { "all": 4, "fresh": 1, "reused": 2, "open": 1 } },
+    { "why": "You said to make a new Otto", "same": { "own-k3f9a2/b-0tt0bb": "new" }, "crew": {}, "out": { "b-m1l4aa": "kept", "b-0tt0bb": "new", "b-r0s4cc": "new", "b-p1p0dd": "use" }, "counts": { "all": 4, "fresh": 2, "reused": 2, "open": 0 } },
+    { "why": "You said to use your Otto", "same": { "own-k3f9a2/b-0tt0bb": "agent-otto" }, "crew": {}, "out": { "b-m1l4aa": "kept", "b-0tt0bb": "use", "b-r0s4cc": "new", "b-p1p0dd": "use" }, "counts": { "all": 4, "fresh": 1, "reused": 3, "open": 0 } }
+  ],
+  "bot": {
+    "team": "own-k3f9a2", "key": "b-0tt0bb",
+    "record": {
+      "title": "Morning bake", "tagline": "Keeps the ingredient list and says what runs low", "description": "Works on the Morning bake team. Plans and checks each day's baking.", "owns": ["Ingredient list"],
+      "welcomeMessage": "Hi, I’m Otto. Keeps the ingredient list and says what runs low.", "starterPrompts": []
+    }
+  }
+}
