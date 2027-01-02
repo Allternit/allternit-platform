@@ -10,7 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import kotlin.math.roundToInt
 
 /**
  * Live mode's speaker look (iOS Core/Voice/SpeakerLook.swift, allternit-ai speaker-style.ts): what moves around
@@ -95,6 +97,62 @@ class VoiceBot(
     val face: @Composable (sizeDp: Float) -> Unit,
 ) {
     val color: Color? get() = parseHexColor(colorHex)
+}
+
+/** The dictation panel in light and dark, and how much a colour must stand out on it. The web uses the same numbers. */
+private val LightPanel = Color(0xFFF4F4F4)
+private val DarkPanel = Color(0xFF2B2B2A)
+private const val MIN_LINE_CONTRAST = 1.9
+
+/**
+ * The composer's dictation line in a Live mode palette, left to right; null keeps the line's own colours ("Bot's
+ * colour" without a [bot] that was given one). Same results as the web's dictationStops (allternit-ai speaker-style.ts).
+ */
+fun dictationLineColors(palette: RingPalette, bot: Color?, dark: Boolean): List<Color>? {
+    val colors = when (palette) {
+        // Exactly its swatch.
+        RingPalette.Spectrum -> return RingPalette.spectrumColors
+        RingPalette.Bot -> {
+            if (bot == null) return null
+            listOf(bot, bot.mapChannels { it * 1.35 }, bot.mapChannels { it * 0.7 }, bot)
+        }
+        else -> palette.colors(null)?.let { it + it.first() } ?: return null
+    }
+    return colors.map { visibleOnPanel(it, dark) }
+}
+
+/** The same, for the chat with the bot [botId], from what Live mode uses there. */
+@Composable
+fun rememberDictationLineColors(botId: String?, botColorHex: String?, dark: Boolean): List<Color>? {
+    SpeakerLookStore.load(LocalContext.current)
+    val palette = SpeakerLookStore.look(botId).second
+    return remember(palette, botColorHex, dark) { dictationLineColors(palette, parseHexColor(botColorHex), dark) }
+}
+
+/** [color], darker on the light panel or lighter on the dark one, only as far as the line needs to show. */
+private fun visibleOnPanel(color: Color, dark: Boolean): Color {
+    val panel = if (dark) DarkPanel else LightPanel
+    val toward = if (dark) 255 else 0
+    var c = color
+    var k = 0.04
+    while (contrast(c, panel) < MIN_LINE_CONTRAST && k <= 1) {
+        val t = k
+        c = color.mapChannels { it + (toward - it) * t }
+        k += 0.04
+    }
+    return c
+}
+
+private fun contrast(a: Color, b: Color): Double {
+    val x = a.luminance() + 0.05
+    val y = b.luminance() + 0.05
+    return maxOf(x, y) / minOf(x, y)
+}
+
+/** Each of red, green and blue (0 to 255) through [f]. */
+private fun Color.mapChannels(f: (Int) -> Double): Color {
+    fun channel(v: Float) = f((v * 255).roundToInt()).roundToInt().coerceIn(0, 255)
+    return Color(channel(red), channel(green), channel(blue))
 }
 
 internal fun parseHexColor(hex: String?): Color? {

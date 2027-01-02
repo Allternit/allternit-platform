@@ -19,6 +19,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 /*
  * iOS Core/Voice/VoicePackManager on Android: the on-phone voice packs, downloaded on first use into the app's files
@@ -29,19 +30,36 @@ import java.util.concurrent.TimeUnit
  *  - Replies: Kokoro-82M v1.0 (~350 MB). iOS runs Kokoro on MLX from its own fp16 safetensors pack
  *    (voice-models/ios/v1); MLX is Apple-only, so Android runs the ONNX pack the native engine runs
  *    (services/voice `tts`, kokoro-multi-lang-v1_0, same sha256) on sherpa-onnx.
+ *  - TinyASR: gzip files pinned in the Speech catalog (TinyAsrPacks.kt). The gzip bytes are checked, then unpacked.
  *
  * Files come from our mirror (runtime.allternit.com/voice-packs/v1/<file>, flat, scripts/mirror-voice-packs.sh), then
  * the upstream k2-fsa release, the same order as the native engine.
  */
 
-/** iOS VoicePackFile. [asset] is the upstream release path; the mirror serves it by file name. */
-class VoicePackFile(val asset: String, val sha256: String, val size: Long) {
+/**
+ * iOS VoicePackFile. [asset] is the upstream release path; the mirror serves it at [mirrorPath], by default its file
+ * name. [unpacked] is the name a gzip file is unpacked to; [sha256] and [size] are then of the gzip bytes.
+ */
+class VoicePackFile(
+    val asset: String,
+    val sha256: String,
+    val size: Long,
+    val mirrorPath: String = asset.substringAfterLast('/'),
+    val upstream: String = "${VoicePack.UPSTREAM_BASE}/$asset",
+    val unpacked: String? = null,
+) {
     val fileName: String get() = asset.substringAfterLast('/')
     val isArchive: Boolean get() = asset.endsWith(".tar.bz2")
 }
 
 /** iOS VoicePack: its folder under files/voice, its files and the paths that must exist once installed. */
-class VoicePack(val dir: String, val files: List<VoicePackFile>, val required: List<String>) {
+class VoicePack(
+    val dir: String,
+    val files: List<VoicePackFile>,
+    val required: List<String>,
+    /** Stay off metered networks for the whole download, not only its start, until the person allows them. */
+    val meteredNeedsConsent: Boolean = false,
+) {
     val totalBytes: Long get() = files.sumOf { it.size }
 
     companion object {
@@ -92,14 +110,18 @@ private class PackCancelled(val keepPartial: Boolean) : Exception()
 private class PackError(message: String) : Exception(message)
 
 /** iOS VoicePackManager. [state] is Compose state, so Settings and voice mode follow it. */
-class VoicePackManager private constructor(val pack: VoicePack) {
+class VoicePackManager internal constructor(val pack: VoicePack) {
     var state by mutableStateOf<VoicePackState>(VoicePackState.Missing)
+        private set
+    /** True while a download holds for an unmetered network ([state] says Downloading meanwhile). */
+    var waitingForNetwork by mutableStateOf(false)
         private set
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private var running: CountDownLatch? = null
     @Volatile private var stopRequest: Boolean? = null
+    @Volatile private var meteredAllowed = false
     private val progressListeners = mutableListOf<(Double) -> Unit>()
 
     fun root(context: Context): File = File(context.applicationContext.filesDir, "voice/${pack.dir}")
@@ -124,7 +146,10 @@ class VoicePackManager private constructor(val pack: VoicePack) {
     fun bytesOnDisk(context: Context): Long = root(context).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
     private fun partialBytes(context: Context): Long =
-        root(context).listFiles()?.filter { it.name.endsWith(".part") }?.sumOf { it.length() } ?: 0L
+        pack.files.sumOf { File(root(context), "${it.fileName}.part").length() }
+
+    /** With [allowed], a download that is holding for an unmetered network goes on. */
+    fun allowMetered(allowed: Boolean) { meteredAllowed = allowed }
 
     /** Starts (or resumes) the download in the background. `cellular = false` waits for an unmetered network (iOS). */
     fun install(context: Context, cellular: Boolean = true) {
@@ -244,6 +269,7 @@ class VoicePackManager private constructor(val pack: VoicePack) {
         if (!root.exists() && !root.mkdirs()) throw PackError("There isn't room on this phone for the voice model.")
         File(root, ".ready").delete()
         if (!cellular) awaitUnmetered(context)
+        val hold = pack.meteredNeedsConsent && !cellular
         val total = pack.totalBytes.toDouble()
         var finished = 0L
         var lastTick = 0L
@@ -258,7 +284,7 @@ class VoicePackManager private constructor(val pack: VoicePack) {
             }
             val part = File(root, "${file.fileName}.part")
             val base = finished
-            fetch(file, part) { written ->
+            fetch(context, file, part, hold) { written ->
                 val now = System.currentTimeMillis()
                 if (now - lastTick > 250) { lastTick = now; progress(((base + written) / total).coerceAtMost(1.0)) }
             }
@@ -268,6 +294,8 @@ class VoicePackManager private constructor(val pack: VoicePack) {
             }
             if (file.isArchive) {
                 try { extract(part, root) } finally { part.delete() }
+            } else if (file.unpacked != null) {
+                try { gunzip(part, File(root, file.unpacked)) } finally { part.delete() }
             } else {
                 target.delete()
                 if (!part.renameTo(target)) throw PackError("The voice model could not be saved.")
@@ -280,10 +308,12 @@ class VoicePackManager private constructor(val pack: VoicePack) {
     }
 
     /** Mirror first, then upstream. Resumes [part] with a Range request when it already holds bytes. */
-    private fun fetch(file: VoicePackFile, part: File, onWritten: (Long) -> Unit) {
+    private fun fetch(context: Context, file: VoicePackFile, part: File, hold: Boolean, onWritten: (Long) -> Unit) {
         var lastError: Exception? = null
-        for (url in listOf("${VoicePack.MIRROR_BASE}/${file.fileName}", "${VoicePack.UPSTREAM_BASE}/${file.asset}")) {
+        for (url in listOf("${VoicePack.MIRROR_BASE}/${file.mirrorPath}", file.upstream)) {
             checkStop()
+            // Wi-Fi may have dropped since the last source: that one failing must not move the download to mobile data.
+            if (hold) awaitUnmetered(context)
             try {
                 fetchOne(url, file, part, onWritten)
                 if (part.length() == file.size && sha256(part) == file.sha256) return
@@ -355,11 +385,21 @@ class VoicePackManager private constructor(val pack: VoicePack) {
     /** iOS `allowsExpensiveNetworkAccess = false` + `waitsForConnectivity`: hold until the network isn't metered. */
     private fun awaitUnmetered(context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-        while (cm.activeNetwork == null || cm.isActiveNetworkMetered) {
-            checkStop()
-            Thread.sleep(5_000)
+        try {
+            while (cm.activeNetwork == null || cm.isActiveNetworkMetered) {
+                postWaiting(true)
+                repeat(10) {
+                    checkStop()
+                    if (meteredAllowed) return
+                    Thread.sleep(500)
+                }
+            }
+        } finally {
+            postWaiting(false)
         }
     }
+
+    private fun postWaiting(next: Boolean) { main.post { waitingForNetwork = next } }
 
     companion object {
         /** Listening: Silero VAD + Moonshine (iOS VoicePackManager.shared). */
@@ -382,5 +422,20 @@ class VoicePackManager private constructor(val pack: VoicePack) {
 
         /** "350 MB" for a settings row. */
         fun megabytes(bytes: Long): String = "${(bytes + 999_999) / 1_000_000} MB"
+    }
+}
+
+/**
+ * Unpacks [gz] through "<name>.part" and a rename, so [target] is never half a file. A cut or damaged gzip
+ * throws (GZIPInputStream checks its length and CRC).
+ */
+internal fun gunzip(gz: File, target: File) {
+    val part = File(target.path + ".part")
+    try {
+        GZIPInputStream(FileInputStream(gz), 1 shl 16).use { input -> FileOutputStream(part).use { input.copyTo(it, 1 shl 16) } }
+        target.delete()
+        if (!part.renameTo(target)) throw IOException("The voice model could not be saved.")
+    } finally {
+        part.delete()
     }
 }
