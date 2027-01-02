@@ -571,8 +571,8 @@ impl SttEngine {
     pub fn transcribe(&self, samples: &[f32], model: SttModel) -> Result<Vec<Segment>, String> {
         let rec = self.recognizer(model)?;
         match &rec {
-            Recognizer::Live(m, lang) => return Ok(segments(m.live(lang, samples))),
-            Recognizer::Padded(m, lang) => return Ok(segments(m.padded(lang, samples))),
+            Recognizer::Live(m, lang) => return Ok(segments(m.live(lang, samples)?)),
+            Recognizer::Padded(m, lang) => return Ok(segments(m.padded(lang, samples)?)),
             Recognizer::Sherpa(..) => {}
         }
         let vad = self.new_vad()?;
@@ -636,6 +636,10 @@ impl Recognizer {
             Recognizer::Live(m, lang) => m.live(lang, samples),
             Recognizer::Padded(m, lang) => m.padded(lang, samples),
         };
+        let words = words.unwrap_or_else(|e| {
+            warn!("{e}");
+            Vec::new()
+        });
         join_words(words.iter().flatten())
     }
 }
@@ -682,18 +686,13 @@ impl TinyAsr {
     }
 
     /// Words of `samples` through a live session, one entry per sentence.
-    fn live(&self, lang: &str, samples: &[f32]) -> Vec<Vec<Word>> {
+    fn live(&self, lang: &str, samples: &[f32]) -> Result<Vec<Vec<Word>>, String> {
         if samples.len() < TINYASR_MIN {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let samples = clean(samples);
-        let mut session = match tinyasr::Session::new(&self.models, lang, Default::default()) {
-            Ok(s) => s,
-            Err(e) => {
-                warn!("TinyASR session: {e}");
-                return Vec::new();
-            }
-        };
+        let mut session = tinyasr::Session::new(&self.models, lang, Default::default())
+            .map_err(|e| format!("TinyASR session: {e}"))?;
         let mut events = Vec::new();
         for chunk in samples.chunks(TINYASR_CHUNK) {
             let _guard = inference_lock(); // per chunk, so TTS can interleave
@@ -703,24 +702,19 @@ impl TinyAsr {
         events.extend(session.finish());
         let mut text = LiveText::default();
         text.apply(events);
-        text.committed
+        Ok(text.committed)
     }
 
     /// Words of `samples` through the padded whole-recording pass.
-    fn padded(&self, lang: &str, samples: &[f32]) -> Vec<Vec<Word>> {
+    fn padded(&self, lang: &str, samples: &[f32]) -> Result<Vec<Vec<Word>>, String> {
         if samples.len() < TINYASR_MIN {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let samples = clean(samples);
         let _guard = inference_lock();
         let beam = tinyasr::DEFAULT_BEAM;
-        let mut pass = match tinyasr::Transcription::new(&self.models, lang, beam) {
-            Ok(t) => t,
-            Err(e) => {
-                warn!("TinyASR transcription: {e}");
-                return Vec::new();
-            }
-        };
+        let mut pass = tinyasr::Transcription::new(&self.models, lang, beam)
+            .map_err(|e| format!("TinyASR transcription: {e}"))?;
         let silence = [0.0; TINYASR_PAD];
         for part in [&silence[..], &samples[..], &silence[..]] {
             pass.push(part);
@@ -728,14 +722,14 @@ impl TinyAsr {
         pass.finish();
         let pad = TINYASR_PAD as f32 / SAMPLE_RATE as f32;
         let end = samples.len() as f32 / SAMPLE_RATE as f32;
-        pass.map(|mut words| {
+        let shifted = pass.map(|mut words| {
             for w in &mut words {
                 w.start = (w.start - pad).clamp(0.0, end);
                 w.end = (w.end - pad).clamp(0.0, end);
             }
             words
-        })
-        .collect()
+        });
+        Ok(shifted.collect())
     }
 }
 
