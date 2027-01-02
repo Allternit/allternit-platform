@@ -60,7 +60,9 @@ Models are pinned to commit `0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239` of
 
 `tinyasr-ffi/` wraps the same library for iOS (xcframework), Android (AAR) and
 the browser (wasm); `scripts/build-tinyasr-artifacts.sh` builds them. The apps
-do not use these files yet.
+include these files, but do not listen with them while `light` is Moonshine. How
+each app gets them, and which file a pinned sha256 belongs to, is in
+`surfaces/docs/operations/owned-downloads.mdx`, "TinyASR libraries".
 
 ## Running
 
