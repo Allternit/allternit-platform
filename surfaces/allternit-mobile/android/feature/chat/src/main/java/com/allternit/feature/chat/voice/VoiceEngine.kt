@@ -21,15 +21,25 @@ import java.util.Locale
 import java.util.UUID
 
 /** iOS SpeechLanguage (SettingsStore): the languages dictation and voice mode can use. */
-enum class SpeechLanguage(val tag: String, val label: String) {
-    EnglishUS("en-US", "English (US)"),
-    EnglishUK("en-GB", "English (UK)"),
-    Spanish("es-ES", "Español"),
-    French("fr-FR", "Français"),
-    German("de-DE", "Deutsch"),
-    Italian("it-IT", "Italiano"),
-    Portuguese("pt-BR", "Português (BR)"),
-    Japanese("ja-JP", "日本語"),
+data class SpeechLanguage(val tag: String, val label: String) {
+    /** "English" for "English (US)": the recognizer has one English. */
+    val shortLabel: String get() = label.substringBefore(" (")
+
+    companion object {
+        private val system = listOf(
+            SpeechLanguage("en-US", "English (US)"),
+            SpeechLanguage("en-GB", "English (UK)"),
+            SpeechLanguage("es-ES", "Español"),
+            SpeechLanguage("fr-FR", "Français"),
+            SpeechLanguage("de-DE", "Deutsch"),
+            SpeechLanguage("it-IT", "Italiano"),
+            SpeechLanguage("pt-BR", "Português (BR)"),
+            SpeechLanguage("ja-JP", "日本語"),
+        )
+
+        /** The eight above, plus every other language TinyASR has once it is this app's recognizer. */
+        val available: List<SpeechLanguage> by lazy { if (TinyAsr.enabled) system + TinyAsr.moreLanguages() else system }
+    }
 }
 
 /** iOS VoiceInteractionMode. */
@@ -60,6 +70,9 @@ object VoicePrefs {
     /** iOS KokoroVoices.settingKey: the Kokoro voice for bots without their own. */
     var kokoroVoice by mutableStateOf<String?>(null)
         private set
+    /** The answer to "download speech over mobile data?": null until asked, which happens once. */
+    var speechOnMobileData by mutableStateOf<Boolean?>(null)
+        private set
     const val LISTENING_AUTOMATIC = "automatic"
     const val LISTENING_ALLTERNIT = "allternit"
     private var loaded = false
@@ -68,12 +81,13 @@ object VoicePrefs {
         if (loaded) return
         loaded = true
         val p = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        speechLanguage = p.getString("speechLanguage", null)?.let { t -> SpeechLanguage.entries.firstOrNull { it.tag == t } }
+        speechLanguage = p.getString("speechLanguage", null)?.let { t -> SpeechLanguage.available.firstOrNull { it.tag == t } }
         speechSpeed = p.getFloat("speechSpeed", 1.0f)
         voiceIdentifier = p.getString("voiceIdentifier", null)
         interactionMode = VoiceInteractionMode.entries.firstOrNull { it.raw == p.getString("voiceInteractionMode", null) } ?: VoiceInteractionMode.HandsFree
         listening = p.getString("listening", null)?.takeIf { it == LISTENING_ALLTERNIT } ?: LISTENING_AUTOMATIC
         kokoroVoice = p.getString("allternit-settings-voice-kokoro", null)
+        speechOnMobileData = if (p.contains("speechOnMobileData")) p.getBoolean("speechOnMobileData", false) else null
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -96,6 +110,11 @@ object VoicePrefs {
     fun setListening(context: Context, value: String) {
         listening = value
         prefs(context).edit().putString("listening", value).apply()
+    }
+
+    fun setSpeechOnMobileData(context: Context, value: Boolean) {
+        speechOnMobileData = value
+        prefs(context).edit().putBoolean("speechOnMobileData", value).apply()
     }
 
     fun setKokoroVoice(context: Context, value: String) {

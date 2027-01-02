@@ -176,6 +176,7 @@ class VoiceModeViewModel(
         private set
     var statusLine by mutableStateOf<String?>(null)
         private set
+    private var packLine: String? = null
     val isConnecting: Boolean = false
 
     private var replyMessageId: String? = null
@@ -204,8 +205,8 @@ class VoiceModeViewModel(
 
     /** The on-phone engine's pack download line ("Downloading the voice model… 42%"), iOS statusLine + modelProgress. */
     fun packStatus(line: String?) {
-        if (line != null) statusLine = line
-        else if (statusLine?.startsWith("Downloading the voice model") == true) statusLine = notice
+        if (line != null) { statusLine = line; packLine = line }
+        else if (statusLine != null && statusLine == packLine) statusLine = notice
     }
 
     fun begin() {
@@ -269,6 +270,8 @@ class VoiceModeViewModel(
     fun dictationEnded() {
         if (!isActive) return
         if (suppressNextDictationEnd) { suppressNextDictationEnd = false; return }
+        // Listening again at once would wipe the reason off the screen and fail the same way.
+        (dictation as? SpeechListener)?.errorMessage?.let { dictationFailed(it); return }
         val transcript = dictation.transcript.trim()
         if (transcript.isEmpty()) {
             if (!isPushToTalk && !isMuted && state == TurnState.Listening) startListening()

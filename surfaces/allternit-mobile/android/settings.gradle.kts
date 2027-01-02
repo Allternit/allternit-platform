@@ -19,6 +19,15 @@ dependencyResolutionManagement {
             metadataSources { artifact() }
             content { includeModule("com.k2fsa.sherpa.onnx", "sherpa-onnx") }
         }
+        // TinyASR's Android AAR, on our own download host: tinyasr-ffi/v<version>/tinyasr-ffi-<version>.aar. Only that
+        // one module resolves here; :feature:chat verifies its sha256.
+        ivy {
+            name = "tinyAsrDownloads"
+            url = uri("https://runtime.allternit.com/tinyasr-ffi")
+            patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+            metadataSources { artifact() }
+            content { includeModule("com.allternit.tinyasr", "tinyasr-ffi") }
+        }
     }
 }
 rootProject.name = "allternit-phone-link"

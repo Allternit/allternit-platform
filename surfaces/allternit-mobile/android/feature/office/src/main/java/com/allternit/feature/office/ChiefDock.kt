@@ -73,6 +73,9 @@ import com.allternit.feature.bots.BotStatusAvatar
 import com.allternit.feature.chat.ChatBackend
 import com.allternit.feature.chat.voice.Dictation
 import com.allternit.feature.chat.voice.DictationOnboardingSheet
+import com.allternit.feature.chat.voice.SpeechListener
+import com.allternit.feature.chat.voice.TinyAsr
+import com.allternit.feature.chat.voice.VoiceListener
 import com.allternit.feature.chat.voice.VoicePrefs
 import com.allternit.feature.chat.voice.dictationOnboardingShown
 import com.allternit.feature.chat.voice.hasMicPermission
@@ -92,11 +95,13 @@ internal fun officeMainBot(store: BotModeStore, floor: FloorState?): BotRecord? 
 /** Hold-to-talk: idle, held down (release sends), or toggled on by a tap (tap again sends). */
 internal enum class MicMode { Idle, Holding, Toggled }
 
-/** The dock mic's state over the app's dictation ([Dictation], the composer's own recognizer). */
-internal class HoldToTalk(val dictation: Dictation) {
+/** The dock mic's state over the app's dictation (the composer's own recognizer). */
+internal class HoldToTalk(val dictation: VoiceListener) {
     var mode by mutableStateOf(MicMode.Idle)
     /** The finger moved off the mic while holding: release cancels. */
     var cancelling by mutableStateOf(false)
+    /** Let go to send: the recognizer is still working out the last words. */
+    var sending = false
 }
 
 /**
@@ -128,10 +133,10 @@ fun ChiefDock(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val context = LocalContext.current
-    val talk = remember { HoldToTalk(Dictation(context.applicationContext)) }
+    val talk = remember { HoldToTalk(context.applicationContext.let { if (TinyAsr.enabled) SpeechListener(it, conversation = false) else Dictation(it) }) }
     var micNote by remember { mutableStateOf<String?>(null) }
     var switchNote by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(talk) { onDispose { talk.dictation.onStopped = null; talk.dictation.stop() } }
+    DisposableEffect(talk) { onDispose { talk.dictation.onStopped = null; talk.dictation.cancel() } }
     LaunchedEffect(talk) { snapshotFlow { talk.dictation.errorMessage }.collect { m -> if (m != null) micNote = m } }
     LaunchedEffect(sendStatus) { if (sendStatus != null) micNote = null }
 
@@ -303,19 +308,24 @@ private fun ChiefMic(talk: HoldToTalk, botName: String, onSend: (String) -> Unit
     }
     val d = talk.dictation
 
+    fun deliver() {
+        val text = d.transcript.trim()
+        if (text.isEmpty()) note("Didn't catch that. Hold the mic and speak.") else { Haptics.perform(view, Haptics.Kind.Success); send(text) }
+    }
+
     fun finish(sendIt: Boolean) {
         val was = talk.mode
         talk.mode = MicMode.Idle
         talk.cancelling = false
-        d.stop()
-        if (!sendIt || was == MicMode.Idle) return
-        val text = d.transcript.trim()
-        if (text.isEmpty()) note("Didn't catch that. Hold the mic and speak.") else { Haptics.perform(view, Haptics.Kind.Success); send(text) }
+        if (!sendIt || was == MicMode.Idle) { d.cancel(); return }
+        // onStopped sends, once the last words are in; the phone's recognizer calls it from inside stop().
+        if (d.isRecording) { talk.sending = true; d.stop() } else deliver()
     }
 
     fun begin(next: MicMode): Boolean {
         if (!dictationOnboardingShown(context)) { onboarding = true; return false }
         if (!hasMicPermission(context)) { permission.launch(Manifest.permission.RECORD_AUDIO); return false }
+        if (d.isFinishing) return false
         VoicePrefs.load(context)
         note(null)
         d.start()
@@ -326,7 +336,7 @@ private fun ChiefMic(talk: HoldToTalk, botName: String, onSend: (String) -> Unit
     }
 
     // A silence or final result while toggled on sends what was heard; while held, release sends.
-    LaunchedEffect(d) { d.onStopped = { if (talk.mode == MicMode.Toggled) finish(true) } }
+    LaunchedEffect(d) { d.onStopped = { if (talk.sending) { talk.sending = false; deliver() } else if (talk.mode == MicMode.Toggled) finish(true) } }
 
     val on = talk.mode != MicMode.Idle
     val level by animateFloatAsState(if (on && !reduceMotion) 1f + d.micLevel * 0.18f else 1f, tween(if (reduceMotion) 0 else 90), label = "mic")

@@ -217,7 +217,7 @@ fun DictationOnboardingSheet(onDismiss: () -> Unit, onContinue: () -> Unit) {
                     }
                     if (expanded) {
                         LanguageOption("System default", VoicePrefs.speechLanguage == null) { VoicePrefs.setLanguage(context, null); expanded = false }
-                        SpeechLanguage.entries.forEach { l ->
+                        SpeechLanguage.available.forEach { l ->
                             LanguageOption(l.label, VoicePrefs.speechLanguage == l) { VoicePrefs.setLanguage(context, l); expanded = false }
                         }
                     }
@@ -230,6 +230,24 @@ fun DictationOnboardingSheet(onDismiss: () -> Unit, onContinue: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * "Download over mobile data?", asked once ([VoicePrefs.speechOnMobileData]). Dismissing it means "wait". Either answer
+ * gets the download going: now, or on the next Wi-Fi.
+ */
+@Composable
+fun SpeechMobileDataDialog(onDone: () -> Unit) {
+    val context = LocalContext.current
+    val pack = TinyAsrPacks.current() ?: return
+    val answer = { allow: Boolean -> VoicePrefs.setSpeechOnMobileData(context, allow); TinyAsrPacks.prepare(context); onDone() }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { answer(false) },
+        title = { Text("Download ${TinyAsr.currentName()} speech over mobile data?") },
+        text = { Text("It's ${VoicePackManager.megabytes(pack.totalBytes)}, one time. After that it works offline. Your answer also covers other speech languages.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { answer(true) }, modifier = Modifier.testTag("speechMobileDataAllow")) { Text("Download now") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { answer(false) }, modifier = Modifier.testTag("speechMobileDataWait")) { Text("Wait for Wi-Fi") } },
+    )
 }
 
 fun dictationOnboardingShown(context: Context): Boolean =
@@ -333,7 +351,7 @@ fun VoiceSettingsSheet(speaker: Speaker, bot: VoiceBot? = null, kokoro: Boolean 
                 }
             }
             ChoiceRow("Language", "Speech recognition and playback language",
-                listOf<Pair<String, () -> Unit>>("System default" to { VoicePrefs.setLanguage(context, null) }) + SpeechLanguage.entries.map { l -> l.label to { VoicePrefs.setLanguage(context, l) } },
+                listOf<Pair<String, () -> Unit>>("System default" to { VoicePrefs.setLanguage(context, null) }) + SpeechLanguage.available.map { l -> l.label to { VoicePrefs.setLanguage(context, l) } },
                 VoicePrefs.speechLanguage?.label ?: "System default")
             ChoiceRow("Speed", "Voice playback speed",
                 VoicePrefs.speechSpeeds.map { s -> speedLabel(s) to { VoicePrefs.setSpeed(context, s) } }, speedLabel(VoicePrefs.speechSpeed))
