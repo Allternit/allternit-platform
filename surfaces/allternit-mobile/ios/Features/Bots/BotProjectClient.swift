@@ -14,6 +14,22 @@ import Foundation
 struct ProjectReceiptThread: Decodable, Hashable, Sendable {
     let id: String
     let title: String
+    /// One of several thread receipts: the message went to a thread that already existed / was finished and reopened.
+    let existing: Bool
+    let reopened: Bool
+
+    private enum CodingKeys: String, CodingKey { case id, title, existing, reopened }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        existing = (try? c.decodeIfPresent(Bool.self, forKey: .existing)) ?? false
+        reopened = (try? c.decodeIfPresent(Bool.self, forKey: .reopened)) ?? false
+    }
+
+    /// The chip's muted label; nil for a new thread.
+    var label: String? { reopened ? "Reopened" : (existing ? "Follow-up" : nil) }
 }
 
 /// `payload` of a coordinator reply (CoordinatorPayload). `threads` is a list
@@ -24,6 +40,8 @@ struct ProjectMessagePayload: Decodable, Hashable, Sendable {
     let threadCount: Int?
     let threadId: String?
     let threadTitle: String?
+    /// kind "routed": the thread was finished and this message reopened it.
+    let reopened: Bool
     /// Projects gaps (all optional; older servers omit them): fanout/synthesis additions.
     let tasks: [ProjectPlanTask]?
     let kept: [String]?
@@ -33,7 +51,7 @@ struct ProjectMessagePayload: Decodable, Hashable, Sendable {
     let batch: String?
 
     private enum CodingKeys: String, CodingKey {
-        case kind, threads, threadId, threadTitle, tasks, kept, threadRefs, readyForReview, batch
+        case kind, threads, threadId, threadTitle, reopened, tasks, kept, threadRefs, readyForReview, batch
     }
 
     init(from decoder: Decoder) throws {
@@ -43,6 +61,7 @@ struct ProjectMessagePayload: Decodable, Hashable, Sendable {
         threadCount = try? c.decodeIfPresent(Int.self, forKey: .threads)
         threadId = try? c.decodeIfPresent(String.self, forKey: .threadId)
         threadTitle = try? c.decodeIfPresent(String.self, forKey: .threadTitle)
+        reopened = (try? c.decodeIfPresent(Bool.self, forKey: .reopened)) ?? false
         tasks = try? c.decodeIfPresent([ProjectPlanTask].self, forKey: .tasks)
         kept = try? c.decodeIfPresent([String].self, forKey: .kept)
         threadRefs = try? c.decodeIfPresent([ProjectThreadRef].self, forKey: .threadRefs)
@@ -113,8 +132,10 @@ struct ProjectPlanTask: Decodable, Hashable, Sendable {
     let fromMessages: [Int]
     let worker: String?
     let kept: Bool
+    let existing: Bool
+    let reopened: Bool
 
-    private enum CodingKeys: String, CodingKey { case title, fromMessages, worker, kept }
+    private enum CodingKeys: String, CodingKey { case title, fromMessages, worker, kept, existing, reopened }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -122,6 +143,8 @@ struct ProjectPlanTask: Decodable, Hashable, Sendable {
         fromMessages = (try? c.decodeIfPresent([Int].self, forKey: .fromMessages)) ?? []
         worker = try? c.decodeIfPresent(String.self, forKey: .worker)
         kept = (try? c.decodeIfPresent(Bool.self, forKey: .kept)) ?? false
+        existing = (try? c.decodeIfPresent(Bool.self, forKey: .existing)) ?? false
+        reopened = (try? c.decodeIfPresent(Bool.self, forKey: .reopened)) ?? false
     }
 }
 

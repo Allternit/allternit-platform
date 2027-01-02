@@ -24,6 +24,22 @@ Each message has a `kind`:
 
 Other kinds you may see are `answer`, `task`, `completed`, `error`, `routed`, `plan_only`, `no_team`, `heartbeat`, `restart_note` and `text`.
 
+## Follow-ups to existing threads
+
+<Warning>
+This part of Projects is under implementation review. It is not yet available in a released app.
+</Warning>
+
+One message can go to existing threads and start new ones. The kind stays `fanout`. Follow-ups come first in both lists.
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `existing` | `payload.threads[]` and `payload.tasks[]` | The message went to a thread that already existed. |
+| `reopened` | `payload.threads[]` and `payload.tasks[]` | That thread was finished and has been reopened. |
+| `reopened` | `payload` of a `routed` message | The one thread it went to was reopened. |
+
+All are optional booleans. Treat a missing field as false, since older servers leave them out.
+
 ## Actions
 
 | Route | Use |

@@ -115,9 +115,11 @@ data class ThreadGapAdds(val branch: String? = null, val prs: List<ThreadPrRef>?
 }
 
 /** One planned task of a batch (`working.tasks`, `fanout.tasks`); `fromMessages` are 1-based positions in the batch. */
-data class ProjectPlanTask(val title: String, val fromMessages: List<Int>, val worker: String?, val kept: Boolean) {
+data class ProjectPlanTask(val title: String, val fromMessages: List<Int>, val worker: String?, val kept: Boolean,
+    val existing: Boolean = false, val reopened: Boolean = false) {
     companion object {
-        fun from(o: JsonObject) = ProjectPlanTask(o.str("title") ?: "", o.intList("fromMessages"), o.str("worker"), o.bool("kept") ?: false)
+        fun from(o: JsonObject) = ProjectPlanTask(o.str("title") ?: "", o.intList("fromMessages"), o.str("worker"), o.bool("kept") ?: false,
+            o.bool("existing") ?: false, o.bool("reopened") ?: false)
     }
 }
 

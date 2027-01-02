@@ -1706,6 +1706,38 @@ pub(crate) async fn resolve_thread(
     .await
 }
 
+/// What reopening does, for a follow-up sent from the project chat to a
+/// finished or paused thread: `working` again, tied routines back on, and
+/// `thread.resumed` in the bot's ledger.
+pub(crate) async fn reopen_for_follow_up(db: &DbHandle, thread_id: &str, actor: (&str, &str)) -> Result<(), String> {
+    let before = load_view(db, thread_id).map_err(|e| e.to_string())?.ok_or("thread not found")?;
+    {
+        let conn = db.connect().map_err(|e| e.to_string())?;
+        let ts = now();
+        conn.execute(
+            "UPDATE bot_threads SET status = 'working', resolved_at = NULL, started_at = COALESCE(started_at, ?2),
+                 last_activity_at = ?2, updated_at = ?2
+             WHERE id = ?1",
+            params![thread_id, ts],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let (d, tid) = (db.clone(), thread_id.to_string());
+    tokio::spawn(async move { crate::thread_closeout::thread_reopened(&d, &tid).await });
+    if !before.incognito {
+        ledger(
+            db,
+            &before.bot_id,
+            &before.id,
+            "thread.resumed",
+            actor,
+            json!({ "from": before.status, "to": "working", "statusLine": before.status_line }),
+            before.current_session_id.as_deref(),
+        );
+    }
+    Ok(())
+}
+
 /// Archive or unarchive a thread (V277). Archiving closes it (close-out
 /// hook: grants revoked, tied reminders/routines stopped); its transcript stays
 /// readable. Unarchiving reopens it unless its status is already resolved.

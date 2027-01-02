@@ -41,7 +41,7 @@ When a result needs your approval, its thread shows **Approve** and the line **W
 
 An approval covers one result. If the bot changes the result after you approve it, the approval is cleared and the thread asks again. Only you can approve, signed in to your account: a bot, an agent or an API key cannot. Signed out, the thread shows **Sign in to approve**.
 
-If planning is unavailable or returns an invalid plan, the coordinator falls back to one thread for the best-matching bot. A project with no available team can return a no-team response. Follow-up routing is restricted to open threads in that project.
+If planning is unavailable or returns an invalid plan, the coordinator falls back to one thread for the best-matching bot. A project with no available team can return a no-team response. A follow-up can go to an open thread in that project, or to one finished in the last 30 days, which is reopened.
 
 <Warning>
 This part of Projects is under implementation review. It is not yet available in a released app.
@@ -66,6 +66,22 @@ Al also keeps follow-ups you mention. If you write "draft the changelog once mer
 
 - **Where:** the project chat on every app.
 - **Gizzi Code:** `/projects chat PROJECT MESSAGE` sends your message as part of a batch and prints the checklist text.
+
+## One message for existing and new threads
+
+<Warning>
+This part of Projects is under implementation review. It is not yet available in a released app.
+</Warning>
+
+One message can do both: update threads you already have and start new ones. For example: "make the pricing draft shorter, and research two more competitors." Al sends the first part to the pricing thread and starts a new thread for the second.
+
+- A thread finished in the last 30 days is reopened when your message is about it.
+- To match a message to a thread, Al looks at the thread's title, status and saved summary.
+- The line under your message counts both, for example **Sent to 1 thread · started 2**.
+- Follow-ups are listed first. Their chips say **Follow-up**, or **Reopened** for a thread that was finished. New threads have no label.
+
+- **Where:** the project chat on Desktop, web, the phone layout, the PWA, iOS and Android.
+- **Gizzi Code:** `/projects chat PROJECT MESSAGE` marks each task **(follow-up)** or **(reopened)**.
 
 ## Merge approval cards
 

@@ -138,7 +138,13 @@ export function messageLines(m: CoordinatorMessage): string[] {
     case 'watch':
       return [`Watch run ${p.runId ?? ''} (routine ${p.routineId ?? ''})`]
     case 'fanout':
-      return [`${who}: ${m.text ?? 'Started threads'}`, ...(p.tasks ?? []).map((t: any) => `  - ${t.title}${t.worker ? ` → ${t.worker}` : ''}${t.kept ? ' (kept)' : ''}`)]
+      return [`${who}: ${m.text ?? 'Started threads'}`, ...(p.tasks ?? []).map((t: any) => `  - ${t.title}${t.worker ? ` → ${t.worker}` : ''}${t.kept ? ' (kept)' : ''}${t.reopened ? ' (reopened)' : t.existing ? ' (follow-up)' : ''}`)]
+    case 'routed': {
+      const text = m.text ?? ''
+      if (!p.reopened) return [`${who}: ${text}`]
+      const title = p.threadTitle && !text.includes(p.threadTitle) ? ` · ${p.threadTitle}` : ''
+      return [`${who}: ${text}${title} (reopened)`]
+    }
     case 'synthesis':
       return [`${who}: ${m.text ?? ''}`, ...(p.threadRefs ?? []).map((t: any) => `  thread ${t.title} (${t.id}) · ${t.status}${prText(t.prs)}`)]
     default:
