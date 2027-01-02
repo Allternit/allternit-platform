@@ -224,12 +224,17 @@ final class VoiceModeViewModel: ObservableObject {
             }
             options.voice = SettingsStore.shared.voiceIdentifier
             let listening = SettingsStore.shared.listening
+            if LightListening.usesTinyAsr {
+                let language = RecognitionLanguage.current
+                options.language = language.tag
+                try await ensureListening(in: language, listening: listening)
+            }
             if route == .openaiTTS {
-                factory = { try ByokVoiceTransport.localListening(paths: paths, listening: listening, vendor: .openai) }
+                factory = { try await ByokVoiceTransport.localListening(paths: paths, listening: listening, vendor: .openai) }
                 engineLabel = "This phone listens · OpenAI reads replies"
             } else if route == .elevenlabs {
                 // Your ElevenLabs account speaks; the device still listens.
-                factory = { try ByokVoiceTransport.elevenLabs(paths: paths, listening: listening) }
+                factory = { try await ByokVoiceTransport.elevenLabs(paths: paths, listening: listening) }
                 engineLabel = "Voice by your ElevenLabs account"
             } else {
                 if KokoroVoices.deviceSupported, !VoicePackManager.kokoro.isReady {
@@ -261,6 +266,33 @@ final class VoiceModeViewModel: ObservableObject {
         guard isActive else { client.end(); return }
         statusLine = nil
         state = .listening
+    }
+
+    /// Starts the language's pack download, and waits for it only when nothing
+    /// else on this phone can listen in that language. Throws instead of
+    /// listening in another one.
+    private func ensureListening(in language: RecognitionLanguage, listening: ListeningPreference) async throws {
+        let packs = SpeechPacks.shared
+        packs.fetch(language, asking: true)
+        if packs.paths(language) != nil { return }
+        if listening == .automatic, await AppleSpeech.supports(language.locale) { return }
+        if language.baseCode == "en", VoicePackManager.moonshine() != nil { return }
+        guard language.packId != nil else {
+            throw VoiceClientError.server(code: "language_unavailable", message: ListeningProblem.unavailable(language))
+        }
+        statusLine = "Downloading \(language.name) speech…"
+        defer { statusLine = nil }
+        while isActive, !Task.isCancelled {
+            if case .downloading(let progress) = packs.state(language) {
+                modelProgress = progress
+            } else if !packs.isAsking {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard packs.paths(language) != nil else {
+            throw VoiceClientError.server(code: "pack", message: ListeningProblem.notReady(language))
+        }
     }
 
     private static func ensureMicPermission() async -> Bool {
@@ -517,7 +549,7 @@ final class VoiceModeViewModel: ObservableObject {
     func applyControl(_ control: AgentChatEvent.VoiceControl) {
         guard isActive else { return }
         if let language = control.language?.trimmingCharacters(in: .whitespacesAndNewlines), !language.isEmpty {
-            if let known = SpeechLanguage(rawValue: language) { SettingsStore.shared.speechLanguage = known }
+            if let known = SpeechLanguage.matching(language) { SettingsStore.shared.speechLanguage = known }
             sessionOptions.language = language
             sessionClient?.updateOptions(sessionOptions)
         }

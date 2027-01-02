@@ -13,6 +13,18 @@ protocol LocalSpeechDetector: AnyObject {
 
 protocol LocalRecognizer: AnyObject {
     func transcribe(_ samples: [Float]) -> String
+    /// Loads what the first segment needs. Engine queue.
+    func prepare()
+    /// The conversation moved to another language (BCP-47).
+    func setLanguage(_ tag: String)
+    /// Why the last segment couldn't be recognized, once.
+    func takeProblem() -> String?
+}
+
+extension LocalRecognizer {
+    func prepare() {}
+    func setLanguage(_ tag: String) {}
+    func takeProblem() -> String? { nil }
 }
 
 /// Speech synthesis for replies. Produces PCM16 mono chunks at
@@ -109,7 +121,9 @@ final class LocalVoiceEngine: VoiceTransport, @unchecked Sendable {
             emit(.event(.ready(.init(
                 sessionId: UUID().uuidString, engine: .device,
                 outputSampleRate: synthesizer.outputSampleRate, voices: [], protocolVersion: 1))))
+            recognizer.prepare()
         case .update(let opts):
+            if opts.language != options.language { recognizer.setLanguage(opts.language) }
             options = opts
             applyTurn(opts)
         case .micMute:
@@ -170,6 +184,9 @@ final class LocalVoiceEngine: VoiceTransport, @unchecked Sendable {
         for segment in detector.takeSegments() {
             let text = recognizer.transcribe(segment).trimmingCharacters(in: .whitespacesAndNewlines)
             lastSegmentEndSample = micSamples
+            if let problem = recognizer.takeProblem() {
+                emit(.event(.error(code: "listening", message: problem, fatal: false)))
+            }
             guard !text.isEmpty else { continue }
             segmentCounter += 1
             turnTexts.append(text)

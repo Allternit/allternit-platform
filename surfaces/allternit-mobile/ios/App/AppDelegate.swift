@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         // Buttons on Allternit notifications (identifiers fixed by the contract).
         NotificationCategories.register()
+        SpeechPacks.shared.start()
         // App Intents call into the app through this (SystemSurfaces/Intents).
         IntentServiceRegistry.register(IntentServices())
         // Widget buttons route through the same deep-link router as taps.
