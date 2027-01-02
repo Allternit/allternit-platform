@@ -1,34 +1,35 @@
 package com.allternit.feature.chat.voice
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The expected colours are what the web's dictationStops returns (allternit-ai src/lib/voice/speaker-style.ts). */
 class DictationLineColorsTest {
-    private val light = Color(0xFFF4F4F4)
-    private val dark = Color(0xFF292928)
     private val blue = Color(0xFF3B82F6)
-    private val yellow = Color(0xFFEAB308)
 
-    @Test fun aBotWithoutItsOwnColourKeepsTheLineAsItWas() {
-        assertNull(dictationLineColors(RingPalette.Bot, null, light))
-        assertNull(dictationLineColors(RingPalette.Bot, Color(0xFF6B6B68), light))
-        assertEquals(blue, dictationLineColors(RingPalette.Bot, blue, light)!!.first())
+    private fun line(palette: RingPalette, bot: Color?, dark: Boolean) =
+        dictationLineColors(palette, bot, dark)?.joinToString(" ") { "%06X".format(it.toArgb() and 0xFFFFFF) }
+
+    @Test fun noBotColourKeepsTheLineAsItWas() {
+        for (dark in listOf(false, true)) assertNull(line(RingPalette.Bot, null, dark))
     }
 
-    @Test fun aPickedPaletteIsTheSameInEveryChat() {
-        RingPalette.entries.filter { it != RingPalette.Bot }.forEach {
-            assertEquals(it.raw, dictationLineColors(it, null, dark), dictationLineColors(it, blue, dark))
-        }
+    @Test fun aColouredBotGivesItsShadesAndStaysVisible() {
+        assertEquals("3B82F6 50B0FF 295BAC 3B82F6", line(RingPalette.Bot, blue, false))
+        assertEquals("D7A507 B8AE08 A47D06 D7A507", line(RingPalette.Bot, Color(0xFFEAB308), false))
+        assertEquals("395298 294EBA 445481 395298", line(RingPalette.Bot, Color(0xFF1E3A8A), true))
     }
 
-    @Test fun everyColourShowsInLightAndDark() {
-        for (background in listOf(light, dark)) for (palette in RingPalette.entries) for (c in dictationLineColors(palette, yellow, background)!!) {
-            val (a, b) = listOf(c.luminance(), background.luminance()).sorted()
-            assertTrue("${palette.raw} $c on $background", (b + 0.05f) / (a + 0.05f) >= 1.99f)
-        }
+    @Test fun aPickedPaletteIgnoresTheBotAndStaysVisible() {
+        assertEquals("D4A93C C4B280 9C7A22 D4A93C", line(RingPalette.Gold, blue, false))
+        assertEquals("5A5A5E 8C8E94 5D5E60 5A5A5E", line(RingPalette.Graphite, blue, true))
+        assertEquals("2F80ED 56CCF2 2454B4 2F80ED", line(RingPalette.Ocean, null, true))
+    }
+
+    @Test fun spectrumIsExactlyItsSwatch() {
+        for (dark in listOf(false, true)) assertEquals(RingPalette.spectrumColors, dictationLineColors(RingPalette.Spectrum, blue, dark))
     }
 }
