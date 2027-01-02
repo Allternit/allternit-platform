@@ -416,11 +416,13 @@ The window is app white and follows the system's dark mode (graphite).
 
 **Connection Settings (tray).** Once the workspace is open, the tray's **Connection Settings** opens **Settings › Computers** in the main window, the same connect kit every Allternit surface uses. The separate **Where Allternit runs** page shows only when the app can't load the workspace (Desktop opens it by itself when the workspace fails to load). It offers **On this computer** (the engine built into Desktop) or **On my Allternit server or cloud computer** (an address you enter). **Check** tests the choice without saving it and says **Works** with the response time or **Can't reach**. **Save and restart** saves it and restarts the app.
 
+**When Allternit can't open.** If the app can't load, for example with no internet connection, the window says **Allternit can't open right now**. It tries again every few seconds and opens by itself as soon as it can. Press **Try again** to try at once. **Change where it runs** shows the **Where Allternit runs** page; **Open Allternit** there takes you back.
+
 For developers:
 - The pairing window is `src/main/startup-window.ts`; its page is built by `src/main/startup-page.ts` (`buildStartupHtml`, `renderPairingCard`). The primary button keeps the id `btn-get-started`, which the Linux lab driver clicks.
 - `src/main/auth-manager.ts` sends the re-rendered card on `pairing:render` at each change. Phases, steps and the error cards are in `src/main/pairing-state.ts` (`pairingStepAt`, `pairingErrorView`; failures are `PairingFailure` with a kind and status). The startup preload adds `cancelLogin` (`auth:cancel-login`), `openApp` (`startup:open-app`) and `onPairing`.
 - The tray decision is `connectionSettingsTarget` in `src/main/window-chrome.ts`. It opens Settings › Computers by dispatching the workspace's `allternit:open-settings` event with `{ section: 'computers' }`.
-- `static/connect.html` uses `window.allternit.connection`: `test({ remoteUrl })` checks a typed address before saving (trusted senders only), and `setBackend({ ..., restart: true })` saves and relaunches.
+- `static/connect.html` uses `window.allternit.connection`: `test({ remoteUrl })` checks a typed address before saving (trusted senders only), and `setBackend({ ..., restart: true })` saves and relaunches. `openWorkspace()` loads the workspace again once its address answers (`workspaceAnswers` in `src/main/window-chrome.ts`).
 
 ## Cloud sign-in
 

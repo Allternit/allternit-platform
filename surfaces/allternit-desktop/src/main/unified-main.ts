@@ -106,7 +106,7 @@ import { tunnelManager } from './tunnel-manager.js';
 import { ShareManager, DEFAULT_RELAY_API, type ShareStartRequest } from './share-manager.js';
 import { authManager, FULL_CLERK_REFRESH_WAIT_MS } from './auth-manager.js';
 import { APP_WINDOW_TITLE, hidesMenuBarBeforePairing, isPrePairingPage, mayOpenHud } from './window-chrome.js';
-import { connectionSettingsTarget, isWorkspaceLoadFailure, OPEN_COMPUTERS_SETTINGS_SCRIPT } from './window-chrome.js';
+import { connectionSettingsTarget, isWorkspaceLoadFailure, workspaceAnswers, OPEN_COMPUTERS_SETTINGS_SCRIPT } from './window-chrome.js';
 // Side-effect import: constructing the manager registers the device-pairing:*
 // IPC handlers. A named import that is never read gets elided by tsc, which
 // left Settings → Devices failing with "No handler registered".
@@ -6321,6 +6321,17 @@ ipcMain.handle('connection:test', async (event, target?: { remoteUrl?: string })
 ipcMain.handle('connection:get-backend', () => {
   const backend = store.get('backend');
   return { mode: backend.mode, url: activeBackendUrl };
+});
+
+// Connect page: open the workspace again once its address answers. The page asks
+// by itself every few seconds, so a lost connection never needs a restart.
+handleGuarded('connection:open-workspace', async (): Promise<'opening' | 'unreachable'> => {
+  if (!platformUiResolved || !(await workspaceAnswers(activePlatformUrl))) return 'unreachable';
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return 'unreachable';
+  // Already on its way, for example after a click and a timed try together.
+  if (isPrePairingPage(win.webContents.getURL())) void win.loadURL(activePlatformUrl).catch(() => { /* did-fail-load shows the page again */ });
+  return 'opening';
 });
 
 handleGuarded('connection:set-backend', async (_event, input: { mode: 'bundled' | 'remote' | 'development'; remoteUrl?: string; restart?: boolean }) => {

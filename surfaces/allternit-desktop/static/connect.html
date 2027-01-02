@@ -109,14 +109,16 @@
     .btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
     .footer { text-align: center; font-size: 11px; color: var(--text-3); }
     .footer a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+    #choices { display: flex; flex-direction: column; gap: 12px; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main class="panel">
     <div class="brand"><svg class="wordmark" width="120" height="12" role="img" aria-label="Allternit" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 510 50" shape-rendering="geometricPrecision"><rect x="20.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#D97757"/><rect x="20.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="10.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="30.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="0.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="10.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="30.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="40.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="0.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="40.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="0.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="40.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="60.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="60.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="80.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="80.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="90.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="100.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="100.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="120.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="120.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="130.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="140.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="140.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="160.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="170.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="180.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="190.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="200.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="180.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="180.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="180.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="180.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="220.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="230.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="240.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="250.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="260.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="220.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="220.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="230.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="240.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="250.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="220.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="220.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="230.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="240.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="250.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="260.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="280.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="290.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="300.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="310.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="280.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="320.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="280.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="290.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="300.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="310.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="280.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="300.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="280.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="310.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="320.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="340.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="380.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="340.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="350.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="380.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="340.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="360.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="380.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="340.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="370.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="380.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="340.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="380.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="410.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="420.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="430.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="420.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="420.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="420.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="410.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="420.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="430.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="460.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="470.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="480.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="490.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="500.75" y="0.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="480.75" y="10.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="480.75" y="20.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="480.75" y="30.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/><rect x="480.75" y="40.75" width="8.5" height="8.5" rx="1.5" fill="#141413"/></svg></div>
-    <p class="title">Where Allternit runs</p>
-    <p class="hint">Pick where this app gets its engine. Most people keep "On this computer".</p>
-    <div role="radiogroup" aria-label="Where Allternit runs" style="display:flex;flex-direction:column;gap:12px">
+    <p class="title" id="title">Where Allternit runs</p>
+    <p class="hint" id="hint">Pick where this app gets its engine. Most people keep "On this computer".</p>
+    <div role="radiogroup" id="choices" aria-label="Where Allternit runs">
       <label class="choice on" id="choice-here">
         <input class="sr-only" type="radio" name="mode" value="here" checked>
         <span class="choice-head"><span class="radio"></span>On this computer</span>
@@ -130,11 +132,15 @@
       </label>
     </div>
     <p class="result" id="result" hidden></p>
-    <div class="actions">
+    <div class="actions" id="open-actions" hidden>
+      <button type="button" class="btn quiet" id="change-btn">Change where it runs</button>
+      <button type="button" class="btn primary" id="open-btn">Try again</button>
+    </div>
+    <div class="actions" id="choice-actions">
       <button type="button" class="btn quiet" id="check-btn">Check</button>
       <button type="button" class="btn primary" id="save-btn">Save and restart</button>
     </div>
-    <p class="footer"><a href="#" id="docs-link">How to run your own server</a></p>
+    <p class="footer" id="choice-footer"><a href="#" id="back-link">Open Allternit</a> · <a href="#" id="docs-link">How to run your own server</a></p>
   </main>
 
   <script>
@@ -170,12 +176,13 @@
         result.textContent = '';
         build(result);
       }
-      function showChecking() {
+      function showChecking() { showWait('Checking the engine…'); }
+      function showWait(label) {
         show('checking', function (node) {
           var spin = document.createElement('span');
           spin.className = 'spinner';
           node.appendChild(spin);
-          node.appendChild(document.createTextNode('Checking the engine…'));
+          node.appendChild(document.createTextNode(label));
         });
       }
       function showOk(label, ms) {
@@ -263,6 +270,42 @@
         }
       }
 
+      // The app could not load. Most often that is the internet connection, so this
+      // view offers to try again and keeps trying. Where it runs is one click away.
+      var RETRY_MS = 4000;
+      var opening = false;
+      var openBtn = document.getElementById('open-btn');
+      function byId(id) { return document.getElementById(id); }
+      function showView(failed) {
+        byId('title').textContent = failed ? "Allternit can't open right now" : 'Where Allternit runs';
+        byId('hint').textContent = failed
+          ? 'Check your internet connection. Allternit opens by itself as soon as it can.'
+          : 'Pick where this app gets its engine. Most people keep "On this computer".';
+        byId('choices').hidden = byId('choice-actions').hidden = byId('choice-footer').hidden = failed;
+        byId('open-actions').hidden = !failed;
+        result.hidden = true;
+      }
+      async function openWorkspace(asked) {
+        if (opening || busy || !connection) return;
+        opening = true;
+        if (asked) {
+          openBtn.disabled = true;
+          showWait('Opening Allternit…');
+        }
+        var state = 'unreachable';
+        try { state = await connection.openWorkspace(); } catch (err) { console.error('[Connect] open failed', err); }
+        opening = false;
+        openBtn.disabled = false;
+        if (state === 'opening') showWait('Opening Allternit…');
+        else if (asked) showFail("Still can't open.", 'Trying again every few seconds.');
+      }
+      // Only while the "can't open" view is up: nobody is moved while choosing a server.
+      setInterval(function () { if (!byId('open-actions').hidden) openWorkspace(false); }, RETRY_MS);
+      window.addEventListener('online', function () { if (!byId('open-actions').hidden) openWorkspace(false); });
+      openBtn.addEventListener('click', function () { openWorkspace(true); });
+      byId('change-btn').addEventListener('click', function () { showView(false); });
+      byId('back-link').addEventListener('click', function (e) { e.preventDefault(); if (busy) return; showView(true); openWorkspace(true); });
+
       checkBtn.addEventListener('click', check);
       saveBtn.addEventListener('click', save);
       urlInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') check(); });
@@ -277,7 +320,7 @@
         return;
       }
       if (new URLSearchParams(location.search).get('reason') === 'load-failed') {
-        showFail("Allternit couldn't open your workspace.", 'Check where it runs, then save and restart.');
+        showView(true);
       }
       connection.getBackend().then(function (backend) {
         if (backend && backend.mode === 'remote' && backend.url) {

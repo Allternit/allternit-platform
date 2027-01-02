@@ -58,3 +58,17 @@ export const OPEN_COMPUTERS_SETTINGS_SCRIPT =
 export function isWorkspaceLoadFailure(errorCode: number, isMainFrame: boolean, url: string): boolean {
   return isMainFrame && errorCode !== -3 && !isPrePairingPage(url);
 }
+
+/**
+ * True when the workspace's address answers, so the Connect page can open it
+ * again. Pages on disk always can. A server that answers with its own error
+ * page (5xx) is not ready: loading it would replace the Connect page with it.
+ */
+export async function workspaceAnswers(url: string, get: (url: string, init: { signal: AbortSignal }) => Promise<{ status: number }> = fetch): Promise<boolean> {
+  if (!/^https?:/i.test(url)) return true;
+  try {
+    return (await get(url, { signal: AbortSignal.timeout(5000) })).status < 500;
+  } catch {
+    return false;
+  }
+}
