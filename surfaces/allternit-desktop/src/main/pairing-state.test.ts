@@ -7,7 +7,7 @@ import {
   pairingStepAt,
 } from './pairing-state.js';
 import { renderPairingCard } from './startup-page.js';
-import { connectionSettingsTarget, isWorkspaceLoadFailure } from './window-chrome.js';
+import { connectionSettingsTarget, isWorkspaceLoadFailure, workspaceAnswers } from './window-chrome.js';
 
 const info = { computerName: 'debra', platformLabel: 'Linux' };
 
@@ -138,5 +138,13 @@ describe('tray Connection Settings', () => {
     expect(isWorkspaceLoadFailure(-3, true, 'http://127.0.0.1:3013/')).toBe(false);
     expect(isWorkspaceLoadFailure(-102, false, 'http://127.0.0.1:3013/frame')).toBe(false);
     expect(isWorkspaceLoadFailure(-6, true, 'file:///x/static/connect.html')).toBe(false);
+  });
+
+  it('opens the workspace again only when its address answers', async () => {
+    const answers = (status: number) => async () => ({ status });
+    expect(await workspaceAnswers('https://ai.allternit.com', answers(200))).toBe(true);
+    expect(await workspaceAnswers('https://ai.allternit.com', answers(502))).toBe(false);
+    expect(await workspaceAnswers('https://ai.allternit.com', async () => { throw new TypeError('fetch failed'); })).toBe(false);
+    expect(await workspaceAnswers('file:///app/platform/index.html', async () => { throw new Error('not asked'); })).toBe(true);
   });
 });

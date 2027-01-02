@@ -40,6 +40,8 @@ const connectionAPI = {
     ipcRenderer.invoke('connection:test', target),
   getBackend: (): Promise<{ mode: 'bundled' | 'remote' | 'development'; url: string }> =>
     ipcRenderer.invoke('connection:get-backend'),
+  /** Opens the workspace again if its address answers (Connect page "Try again"). */
+  openWorkspace: (): Promise<'opening' | 'unreachable'> => ipcRenderer.invoke('connection:open-workspace'),
   /** `restart: true` relaunches the app after saving (Connect page "Save and restart"). */
   setBackend: (config: { mode: 'bundled' | 'remote'; remoteUrl?: string; restart?: boolean }): Promise<void> =>
     ipcRenderer.invoke('connection:set-backend', config),
