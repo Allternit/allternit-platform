@@ -938,11 +938,14 @@ private struct ProjectAlWorking: View {
     var body: some View {
         let at = max(0, Self.order.firstIndex(of: payload.phase ?? "reading") ?? 0)
         let tasks = payload.tasks ?? []
-        let threadCount = tasks.filter { !$0.kept }.count
+        let followUps = tasks.filter { !$0.kept && ($0.existing || $0.reopened) }.count
+        let threadCount = tasks.filter { !$0.kept }.count - followUps
+        let starting = "Starting \(plural(threadCount, "thread", "threads"))"
+        let sending = plural(followUps, "follow-up", "follow-ups")
         let steps = [
             "Reading \(plural(payload.messageCount ?? 0, "message", "messages"))",
             "Planned \(plural(tasks.count, "task", "tasks"))",
-            "Starting \(plural(threadCount, "thread", "threads"))",
+            followUps == 0 ? starting : (threadCount > 0 ? "\(starting) · sending \(sending)" : "Sending \(sending)"),
         ]
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {

@@ -89,10 +89,14 @@ fun AlWorkingCard(payload: ProjectWorkingPayload) {
     val order = listOf("reading", "planned", "starting")
     val at = order.indexOf(payload.phase ?: "reading").coerceAtLeast(0)
     val tasks = payload.tasks.orEmpty()
+    val followUps = tasks.count { !it.kept && (it.existing || it.reopened) }
+    val threadCount = tasks.count { !it.kept } - followUps
+    val starting = "Starting ${plural(threadCount, "thread", "threads")}"
+    val sending = plural(followUps, "follow-up", "follow-ups")
     val steps = listOf(
         "Reading ${plural(payload.messageCount ?: 0, "message", "messages")}",
         "Planned ${plural(tasks.size, "task", "tasks")}",
-        "Starting ${plural(tasks.count { !it.kept }, "thread", "threads")}",
+        if (followUps == 0) starting else if (threadCount > 0) "$starting · sending $sending" else "Sending $sending",
     )
     Column(
         cardModifier(c).widthIn(max = 360.dp).padding(horizontal = 12.dp, vertical = 10.dp)

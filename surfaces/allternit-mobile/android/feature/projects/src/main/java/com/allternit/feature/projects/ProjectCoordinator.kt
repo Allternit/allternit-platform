@@ -110,9 +110,22 @@ import kotlinx.serialization.json.putJsonObject
 /** A GET on the user's computer through the runtime relay (the shell's ChatBackend.runtimeJson). */
 typealias RuntimeGet = suspend (path: String) -> Result<JsonElement>
 
-data class ProjectMessage(val id: String, val role: String, val text: String, val kind: String?, val threadCount: Int, val threadTitles: List<String>, val at: Long,
+data class ProjectMessage(val id: String, val role: String, val text: String, val kind: String?, val threadCount: Int, val threadRows: List<ReceiptThread>, val at: Long,
     /** The same message decoded with the Al kinds (greeting, working, action, watch, synthesis refs); null when it did not decode. */
     val gap: ProjectGapMessage? = null)
+/** A thread chip under Al's reply. [existing] / [reopened] mark a follow-up; older servers send neither. */
+data class ReceiptThread(val id: String?, val title: String, val existing: Boolean = false, val reopened: Boolean = false) {
+    val label: String? get() = if (reopened) "Reopened" else if (existing) "Follow-up" else null
+}
+
+/** The line under the user's message for a fanout of [total] threads, [existing] of which already existed. */
+internal fun fanoutReceipt(total: Int, existing: Int): String {
+    val started = total - existing
+    val sent = if (existing == 0) started else existing
+    val line = if (sent == 1) "Sent to 1 thread" else "Sent to $sent threads"
+    return if (existing > 0 && started > 0) "$line · started $started" else line
+}
+
 data class ProjectThread(val id: String, val title: String, val group: String, val statusLine: String?, val sessionId: String?, val at: Long,
     val resultRevision: Int = 0, val approvedRevision: Int? = null, val needsApproval: Boolean = false,
     val dependsOn: List<String> = emptyList(), val dependencyConditions: Map<String, String> = emptyMap(),
@@ -169,7 +182,8 @@ object CoordinatorClient {
             ProjectMessage(
                 mid, o.str("role") ?: "coordinator", o.str("text") ?: "", payload.str("kind"),
                 threads.size.takeIf { it > 0 } ?: payload.num("threads")?.toInt() ?: 0,
-                threads.mapNotNull { it.str("title") } + listOfNotNull(payload.str("threadTitle")),
+                threads.mapNotNull { t -> t.str("title")?.let { ReceiptThread(t.str("id"), it, t.bool("existing") == true, t.bool("reopened") == true) } } +
+                    listOfNotNull(payload.str("threadTitle")?.let { ReceiptThread(payload.str("threadId"), it, reopened = payload.str("kind") == "routed" && payload.bool("reopened") == true) }),
                 parseTime(o.str("createdAt") ?: o.str("created_at")),
                 gap = ProjectGapMessage.from(o),
             )
@@ -289,7 +303,7 @@ fun ProjectConversation(
                     )
                     val next = messages.getOrNull(i + 1)
                     if (next != null && next.role != "user" && (next.kind == "fanout" || next.kind == "routed")) {
-                        val sent = if (next.kind == "routed") "Sent to one thread" else if (next.threadCount == 1) "Sent to 1 thread" else "Sent to ${next.threadCount} threads"
+                        val sent = if (next.kind == "routed") "Sent to one thread" else fanoutReceipt(next.threadCount, next.threadRows.count { it.existing || it.reopened })
                         Text("↩ $sent ${timeFmt.format(m.at)}", color = c.textTertiary, fontSize = 11.5.sp)
                     }
                 }
@@ -306,7 +320,9 @@ fun ProjectConversation(
                     } else {
                         Text(m.text, color = if (m.kind == "blocked") AllternitStatic.StatusWarning else c.textPrimary, fontSize = 13.5.sp)
                     }
-                    m.threadTitles.forEach { t -> ThreadChip(t, threads.firstOrNull { it.title == t }, onOpenThread) }
+                    m.threadRows.forEach { r ->
+                        ThreadChip(r.title, threads.firstOrNull { it.id == r.id } ?: threads.firstOrNull { it.title == r.title }, r.label, onOpenThread)
+                    }
                 }
             }
         }
@@ -354,7 +370,7 @@ private fun alCard(
 }
 
 @Composable
-private fun ThreadChip(title: String, thread: ProjectThread?, onOpen: (ProjectThread) -> Unit) {
+private fun ThreadChip(title: String, thread: ProjectThread?, label: String?, onOpen: (ProjectThread) -> Unit) {
     val c = AllternitTheme.colors
     val dot = when (thread?.group) { "waiting" -> AllternitStatic.StatusWarning; "working" -> AllternitStatic.AccentChat; "resolved" -> AllternitStatic.StatusSuccess; else -> c.textTertiary }
     Row(
@@ -363,10 +379,11 @@ private fun ThreadChip(title: String, thread: ProjectThread?, onOpen: (ProjectTh
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(title, color = c.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             thread?.statusLine?.let { Text(it, color = c.textSecondary, fontSize = 12.sp, maxLines = 1) }
         }
+        label?.let { Text(it, color = c.textTertiary, fontSize = 11.5.sp, maxLines = 1) }
     }
 }
 

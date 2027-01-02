@@ -657,7 +657,11 @@ struct ProjectConversationView: View {
         let next = messages[index + 1]
         guard next.role == "coordinator", let payload = next.payload else { return nil }
         if payload.kind == "fanout" {
-            return payload.threads.count == 1 ? "Sent to 1 thread" : "Sent to \(payload.threads.count) threads"
+            let existing = payload.threads.filter { $0.existing || $0.reopened }.count
+            let started = payload.threads.count - existing
+            let sent = existing == 0 ? started : existing
+            let line = sent == 1 ? "Sent to 1 thread" : "Sent to \(sent) threads"
+            return existing > 0 && started > 0 ? "\(line) · started \(started)" : line
         }
         if payload.kind == "routed" { return "Sent to one thread" }
         return nil
@@ -766,7 +770,8 @@ struct ProjectConversationView: View {
             if kind == "routed" || kind == "completed" || kind == "blocked",
                let threadId = payload?.threadId,
                kind == "routed" || byId[threadId] != nil {
-                threadPill(title: payload?.threadTitle ?? byId[threadId]?.displayTitle ?? "Thread", threadId: threadId)
+                threadPill(title: payload?.threadTitle ?? byId[threadId]?.displayTitle ?? "Thread", threadId: threadId,
+                           label: kind == "routed" && payload?.reopened == true ? "Reopened" : nil)
             }
         }
     }
@@ -796,6 +801,7 @@ struct ProjectConversationView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if let label = receipt.label { threadLabel(label) }
                 }
                 .padding(.horizontal, 10)
                 .frame(minHeight: 44)
@@ -821,22 +827,34 @@ struct ProjectConversationView: View {
         }
     }
 
-    private func threadPill(title: String, threadId: String) -> some View {
+    private func threadLabel(_ label: String) -> some View {
+        Text(label)
+            .font(.system(size: 11.5))
+            .foregroundColor(Color.lookTertiary)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private func threadPill(title: String, threadId: String, label: String? = nil) -> some View {
         let thread = byId[threadId]
-        return Button { if let thread { onOpenThread(thread) } } label: {
-            HStack(spacing: 6) {
-                Circle().fill(dotColor(thread?.group ?? "working")).frame(width: 6, height: 6)
-                Text(title).lineLimit(1)
+        return HStack(spacing: 6) {
+            Button { if let thread { onOpenThread(thread) } } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(dotColor(thread?.group ?? "working")).frame(width: 6, height: 6)
+                    Text(title).lineLimit(1)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color("AccentPrimary"))
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color("AccentPrimary").opacity(0.14)).padding(.vertical, 8))
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(Color("AccentPrimary"))
-            .padding(.horizontal, 8)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color("AccentPrimary").opacity(0.14)).padding(.vertical, 8))
+            .buttonStyle(.plain)
+            .disabled(thread == nil)
+            .accessibilityLabel(label.map { "\(title), \($0)" } ?? title)
+            if let label { threadLabel(label).accessibilityHidden(true) }
         }
-        .buttonStyle(.plain)
-        .disabled(thread == nil)
     }
 
     private func wrapUp(_ text: String, count: Int) -> some View {
