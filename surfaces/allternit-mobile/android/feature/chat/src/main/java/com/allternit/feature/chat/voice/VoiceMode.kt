@@ -112,6 +112,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -196,6 +197,8 @@ class VoiceModeViewModel(
     /** True while the agent has the floor: the deck turns warm. */
     val agentTalking: Boolean get() = state == TurnState.Speaking || state == TurnState.Thinking
     private var suppressNextDictationEnd = false
+    private val failures = ListenFailures()
+    private var retry: Job? = null
     private var startedAt = System.currentTimeMillis()
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var focusRequest: AudioFocusRequest? = null
@@ -235,9 +238,12 @@ class VoiceModeViewModel(
 
     fun toggleMute() {
         isMuted = !isMuted
+        retry?.cancel()
+        failures.reset()
         if (isMuted) guideNext = false
         if (isMuted) {
-            suppressNextDictationEnd = true
+            // Only a running listen reports its end; a flag left over would swallow the next turn.
+            suppressNextDictationEnd = dictation.isRecording
             liveTranscript = ""
             dictation.stop()
             speaker.stop()
@@ -270,9 +276,10 @@ class VoiceModeViewModel(
     fun dictationEnded() {
         if (!isActive) return
         if (suppressNextDictationEnd) { suppressNextDictationEnd = false; return }
-        // Listening again at once would wipe the reason off the screen and fail the same way.
-        (dictation as? SpeechListener)?.errorMessage?.let { dictationFailed(it); return }
         val transcript = dictation.transcript.trim()
+        val error = dictation.errorMessage
+        if (transcript.isEmpty() && error != null) { listenFailed(error); return }
+        failures.reset()
         if (transcript.isEmpty()) {
             if (!isPushToTalk && !isMuted && state == TurnState.Listening) startListening()
             else if (state == TurnState.Listening) state = TurnState.Idle
@@ -282,9 +289,23 @@ class VoiceModeViewModel(
     }
 
     fun dictationFailed(message: String) {
-        if (!isActive) return
+        // The words before the error were sent: the reply goes on.
+        if (!isActive || (state != TurnState.Listening && state != TurnState.Idle)) return
         statusLine = message
         state = TurnState.Idle
+    }
+
+    /** The recognizer broke before any words: say why, and when hands free try again a few times, never at once. */
+    private fun listenFailed(message: String) {
+        val listening = state == TurnState.Listening
+        dictationFailed(message)
+        if (!listening || isPushToTalk || isMuted) return
+        val wait = failures.next() ?: return
+        retry?.cancel()
+        retry = liveScope.launch {
+            delay(wait)
+            if (isActive && state == TurnState.Idle && !isMuted && !isPushToTalk) startListening(keepMessage = true)
+        }
     }
 
     fun replyUpdated(messages: List<MessageRecord>) {
@@ -313,12 +334,16 @@ class VoiceModeViewModel(
         advanceAfterSpeech()
     }
 
-    private fun startListening() {
+    /** [keepMessage]: a retry leaves the last error on screen until something is heard. */
+    private fun startListening(keepMessage: Boolean = false) {
         if (isMuted) return
-        statusLine = null
+        retry?.cancel()
+        if (!keepMessage) statusLine = null
         liveTranscript = ""
         state = TurnState.Listening
         dictation.start()
+        // It could not start at all. The same message as last time would not reach dictationFailed by itself.
+        if (!dictation.isRecording) dictation.errorMessage?.let { dictationFailed(it) }
     }
 
     private fun sendTurn(transcript: String) {
@@ -415,7 +440,8 @@ class VoiceModeViewModel(
         if (!isActive) return@OnAudioFocusChangeListener
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                suppressNextDictationEnd = true
+                retry?.cancel()
+                suppressNextDictationEnd = dictation.isRecording
                 dictation.stop()
                 speaker.stop()
                 statusLine = "Paused — audio interrupted"
@@ -459,6 +485,18 @@ class VoiceModeViewModel(
             return out
         }
     }
+}
+
+/** How long to wait before listening again after each recognizer error in a row; null once it has failed enough. */
+internal class ListenFailures {
+    private var count = 0
+
+    fun next(): Long? = WAITS_MS.getOrNull(count++)
+
+    /** Something was heard, a listen ended without an error, or the person acted. */
+    fun reset() { count = 0 }
+
+    private companion object { val WAITS_MS = listOf(2_000L, 5_000L) }
 }
 
 /** iOS VoiceHost: one voice session per chat, shown full screen or as the bar over the composer. */
