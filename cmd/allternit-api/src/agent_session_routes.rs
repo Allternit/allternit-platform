@@ -1933,13 +1933,14 @@ pub(crate) fn job_turn_started(db: &DbHandle, session_id: &str) -> Option<String
 }
 
 /// The turn ended: the result is the owner's to look at, or it says that it could not finish.
-/// A status the bot set itself during the turn (done, needs you) stays.
+/// A status the bot set itself during the turn (done, needs you) stays. Its progress line
+/// ("Working on it") does not: that was about the turn that just ended.
 pub(crate) fn job_turn_ended(db: &DbHandle, thread_id: &str, finished: bool) {
     let Ok(conn) = db.connect() else { return };
     let ts = chrono::Utc::now().to_rfc3339();
     let (status, line) = if finished { ("review", None) } else { ("blocked", Some("It could not finish. Try again.")) };
     let _ = conn.execute(
-        "UPDATE bot_threads SET status = ?2, status_line = COALESCE(?3, status_line), last_activity_at = ?4, updated_at = ?4
+        "UPDATE bot_threads SET status = ?2, status_line = ?3, last_activity_at = ?4, updated_at = ?4
          WHERE id = ?1 AND status = 'working'",
         params![thread_id, status, line, ts],
     );

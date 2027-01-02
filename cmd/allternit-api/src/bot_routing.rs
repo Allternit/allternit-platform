@@ -1364,8 +1364,11 @@ mod tests {
         assert_eq!(status("t-job"), "blocked");
         // Trying again works on the same job.
         assert!(job_turn_started(&db, "s-t-job").is_some());
+        conn.execute("UPDATE bot_threads SET status_line = 'Working on it' WHERE id = 't-job'", []).unwrap();
         job_turn_ended(&db, &job, true);
         assert_eq!(status("t-job"), "review");
+        let line: Option<String> = conn.query_row("SELECT status_line FROM bot_threads WHERE id = 't-job'", [], |r| r.get(0)).unwrap();
+        assert_eq!(line, None);
 
         // The bot closed it, or asked, during the turn: that stays.
         for said in ["done", "needs_you"] {

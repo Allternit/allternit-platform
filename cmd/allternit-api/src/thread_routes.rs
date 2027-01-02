@@ -1595,7 +1595,9 @@ pub(crate) async fn patch_thread(
             "UPDATE bot_threads SET
                  title = COALESCE(?2, title), objective = COALESCE(?3, objective),
                  success_criteria = COALESCE(?4, success_criteria), status = COALESCE(?5, status),
-                 status_line = COALESCE(?6, status_line), todo = COALESCE(?7, todo),
+                 -- A finished job drops its last progress line unless it says a new one.
+                 status_line = CASE WHEN ?6 IS NULL AND ?5 = 'done' AND status <> 'done' THEN NULL ELSE COALESCE(?6, status_line) END,
+                 todo = COALESCE(?7, todo),
                  summary = COALESCE(?8, summary), project_id = COALESCE(?9, project_id),
                  started_at = CASE WHEN ?5 IN ('working', 'planning') AND started_at IS NULL THEN ?10 ELSE started_at END,
                  resolved_at = CASE WHEN ?5 IN ('done', 'failed', 'declined') THEN ?10
