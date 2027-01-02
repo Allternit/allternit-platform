@@ -4,6 +4,17 @@ This file contains notices for open-source software incorporated into this produ
 
 ---
 
+## TinyASR
+**License:** Apache-2.0
+
+**Source:** https://github.com/dkaraush/tinyasr (commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`)
+
+**Used in:** `services/voice/vendor/tinyasr/` (Rust speech recognition library; no model weights)
+
+**On-device speech recognizer. The vendored copy keeps TinyASR's `LICENSE`; local changes are listed in its `PROVENANCE.md`.**
+
+---
+
 ## GenOffice
 **License:** Apache-2.0
 
