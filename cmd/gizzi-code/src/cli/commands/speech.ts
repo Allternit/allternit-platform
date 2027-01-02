@@ -2,7 +2,8 @@ import { cmd } from './cmd'
 import { InterpretCommand } from './interpret'
 import { SPEECH } from '@/runtime/speech/catalog'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { sidecarBaseUrl, transcribePcm } from '@/cli/ui/ink-app/services/localVoiceSTT'
+import { sidecarBaseUrl, speechLanguage, transcribePcm } from '@/cli/ui/ink-app/services/localVoiceSTT'
+import { getInitialSettings } from '@/cli/ui/ink-app/utils/settings/settings'
 
 /** One Speech command group. Existing `interpret` remains a compatibility entry. */
 export const SpeechCommand = cmd({
@@ -45,7 +46,10 @@ export const SpeechCommand = cmd({
         if (audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
           throw new Error('Supply a WAV recording. Compressed audio must be decoded first.')
         }
-        process.stdout.write(await transcribePcm(audio) + '\n')
+        const text = await transcribePcm(audio, speechLanguage(getInitialSettings().language), {
+          onStatus: (message) => { process.stderr.write(message + '\n') },
+        })
+        process.stdout.write(text + '\n')
       },
     })
     .command({
