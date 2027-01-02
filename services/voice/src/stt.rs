@@ -410,6 +410,18 @@ impl SttEngine {
         Ok(())
     }
 
+    /// Let go of a pack that is about to be deleted. Sessions in progress keep
+    /// their own reference.
+    pub fn unload(&self, pack: &str) {
+        if pack == omnilingual_pack_name() {
+            self.omnilingual.clear();
+        } else if let Ok(mut slot) = self.tinyasr.try_lock() {
+            if slot.as_ref().is_some_and(|m| m.pack == pack) {
+                *slot = None;
+            }
+        }
+    }
+
     fn vad_model_path(&self) -> Result<PathBuf, String> {
         let dir = self.packs.ensure_blocking("small")?;
         let path = dir.join(VAD_FILE);
@@ -1674,7 +1686,7 @@ mod tests {
             assert_eq!(e.select(model, "so-SO"), Ok(SttModel::Omnilingual("so")));
         }
         assert_eq!(e.pack(SttModel::Omnilingual("so")), name);
-        // Untested languages, a named model, and the old `light` stay as they were.
+        // Languages not listed, a named model, and the old `light` stay as they were.
         assert!(e.select(None, "om").is_err());
         assert!(unavailable(e.select(Some("tinyasr"), "so")));
         assert!(e.select(Some("omnilingual"), "so").is_err());

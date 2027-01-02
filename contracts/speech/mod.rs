@@ -56,7 +56,7 @@ pub struct TinyAsr {
 }
 
 /// Meta's Omnilingual ASR, for languages TinyASR has no pack for. Only the
-/// `languages` listed are tested and offered; the model itself has far more.
+/// `languages` listed are offered; the model itself has far more.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Omnilingual {
     /// Pack name in the voice service.
@@ -67,8 +67,6 @@ pub struct Omnilingual {
     /// Pinned upstream URL, used when the mirror does not answer.
     pub upstream: String,
     pub languages: Vec<String>,
-    /// Shown to people with an "Early" label.
-    pub early: bool,
     /// Where it runs. Every other surface answers `languageUnavailable`.
     pub surfaces: Vec<String>,
 }
@@ -313,12 +311,11 @@ mod tests {
         for tag in ["so", "so-SO", "SO_et"] {
             assert_eq!(omni.resolve(tag), Some("so"), "{tag}");
         }
-        // In the model, but untested; or not Somali at all.
+        // In the model, but not offered; or not Somali at all.
         for tag in ["om", "am", "en", "auto", "som", ""] {
             assert_eq!(omni.resolve(tag), None, "{tag}");
         }
         assert!(local.tinyasr.resolve("so").is_none());
-        assert!(omni.early);
         assert_eq!(omni.surfaces, ["desktop"]);
     }
 

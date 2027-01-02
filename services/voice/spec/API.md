@@ -112,7 +112,7 @@ only when the person picked it. The service resolves the value it receives:
 Kurmanji and Sorani are different languages: ask which. If nothing matches, the
 answer is `language_unavailable`, never another language.
 
-**Somali (early).** TinyASR has no pack for `so`. Once someone has asked this
+**Somali.** TinyASR has no pack for `so`. Once someone has asked this
 service for the `omnilingual-300m-v2` pack (see `GET /v1/models`), a default
 (`light`) request with `language: so` uses it; until then, and on phones,
 browsers and voice hosts, the answer stays `language_unavailable`. It gives no
@@ -120,8 +120,7 @@ partials: text comes after each pause, or for a whole recording in pieces of at
 most 10 s cut at the quietest moment. While the pack downloads, or if that
 failed, requests answer 503 at once with a message to show, and the download is
 started again. The model is freed 2 minutes after its last use and TinyASR is
-unloaded while it is in use. Other languages in the model are untested and not
-offered.
+unloaded while it is in use. The model's other languages are not offered.
 
 **Automatic (`language=auto`).** Only for a whole recording (`POST /v1/stt`).
 `tinylid` chooses among the languages of installed packs. If `other` wins, or the
@@ -204,7 +203,7 @@ group; a language pack also installs `tinyasr-base`. These, and a replaced
 Moonshine, appear in `GET /v1/models` only once installed, downloading or failed.
 After `light` is TinyASR, `small` holds Silero VAD and Smart Turn only, and
 Moonshine is its own `moonshine` pack.
-`omnilingual-300m-v2` (292 MB: Meta's Omnilingual ASR, Somali only, early) is
+`omnilingual-300m-v2` (292 MB: Meta's Omnilingual ASR, for Somali) is
 listed, `missing` included, exactly when this service offers it: `light` is
 TinyASR and the service runs on a person's computer
 (`ALLTERNIT_VOICE_ENGINE_KIND` is not `cloud`). Clients must decide from that
@@ -225,7 +224,16 @@ nothing if installed). For a settings screen that pre-fetches packs; normal
 requests download on first use, except for `omnilingual-300m-v2`: only this
 route starts its first download, so it must follow a person's choice.
 
-**Response 202:** the pack's `PackStatus`. **404:** unknown pack.
+**Response 202:** the pack's `PackStatus`, already `downloading` unless it was
+ready. **404:** unknown pack.
+
+### `DELETE /v1/models/:pack`
+
+Delete a downloaded speech language (a `tinyasr-<id>` pack or
+`omnilingual-300m-v2`), or what a failed download left. Shared packs stay.
+
+**Response 200:** the pack's `PackStatus`. **400:** not a speech language.
+**404:** unknown pack. **409:** still downloading, or its files are in use.
 
 ### `GET /v1/voices`
 

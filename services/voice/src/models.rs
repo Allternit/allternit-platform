@@ -264,7 +264,7 @@ fn omnilingual_pack() -> Pack {
         Pack {
             name: omni.pack.as_str(),
             dir: omni.pack.as_str(),
-            description: "Omnilingual ASR CTC 300M v2 int8 (Meta, Apache-2.0), early: Somali",
+            description: "Omnilingual ASR CTC 300M v2 int8 (Meta, Apache-2.0): Somali",
             files: Box::leak(Box::new([file])),
             requires: None,
         }
@@ -612,6 +612,71 @@ impl PackManager {
                 warn!("pack {name} download failed: {e}");
             }
         });
+    }
+
+    /// Start (or retry) installing a pack for someone who asked for it. Its
+    /// status is `Downloading` from here on, so a client that reads it right
+    /// away sees the download. `None`: unknown pack.
+    pub async fn begin(&self, name: &str) -> Option<PackStatus> {
+        let p = self.pack(name)?;
+        let status = self.status_of(p).await;
+        if matches!(
+            status.state,
+            PackStateKind::Ready | PackStateKind::Downloading
+        ) {
+            return Some(status);
+        }
+        let started = PackStatus {
+            pct: Some(0.0),
+            ..self.new_status(p, PackStateKind::Downloading)
+        };
+        self.set_status(started.clone()).await;
+        let packs = self.clone();
+        tokio::spawn(async move {
+            let result = packs.ensure(p.name).await.map(|_| ());
+            if let Err(e) = &result {
+                warn!("pack {} download failed: {e}", p.name);
+                packs.set_error(p, &result).await;
+            }
+        });
+        Some(started)
+    }
+
+    /// Whether people can delete this pack: a speech language, not something
+    /// other features share.
+    pub fn is_removable(&self, name: &str) -> bool {
+        let language = name.starts_with(TINYASR_PREFIX)
+            && name != TINYASR_BASE_PACK
+            && name != TINYASR_LID_PACK;
+        self.pack(name).is_some() && (language || name == omnilingual_pack_name())
+    }
+
+    /// Delete a downloaded language pack, or what is left of a failed download.
+    pub async fn remove(&self, name: &str) -> Result<(), String> {
+        if !self.is_removable(name) {
+            return Err(format!("pack {name} cannot be removed"));
+        }
+        let lock = self.lock_for(name).await;
+        let Ok(_guard) = lock.try_lock() else {
+            return Err("This language is still downloading.".into());
+        };
+        let dir = self.pack_dir(name);
+        // Renamed first, so a half-deleted pack is never taken for a usable one.
+        let doomed = self.root.join(format!(".removed-{name}"));
+        let _ = tokio::fs::remove_dir_all(&doomed).await;
+        if dir.exists() {
+            tokio::fs::rename(&dir, &doomed)
+                .await
+                .map_err(|e| format!("This language could not be removed: {e}"))?;
+        }
+        self.statuses.write().await.remove(name);
+        if let Err(e) = tokio::fs::remove_dir_all(&doomed).await {
+            if doomed.exists() {
+                warn!("removed pack {name} not fully deleted: {e}");
+            }
+        }
+        info!("removed voice pack {name}");
+        Ok(())
     }
 
     /// The directory of an installed pack. Unlike `ensure_blocking` this never
@@ -1474,6 +1539,51 @@ mod tests {
         let file = format!("{}.tar.bz2", omnilingual_dir());
         assert_eq!(urls[0], format!("{MIRROR_BASE_URL}/{file}"));
         assert_eq!(urls[1], format!("{DEFAULT_BASE_URL}/asr-models/{file}"));
+    }
+
+    #[tokio::test]
+    async fn a_started_download_shows_at_once_and_ends_in_an_error_offline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), true);
+        assert!(m.begin("nope").await.is_none());
+        for name in [omnilingual_pack_name(), "tinyasr-zh"] {
+            let started = m.begin(name).await.unwrap();
+            assert_eq!(started.state, PackStateKind::Downloading);
+            let state = loop {
+                let status = m.status(name).await.unwrap();
+                if status.state != PackStateKind::Downloading {
+                    break status.state;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            };
+            assert_eq!(state, PackStateKind::Error);
+        }
+    }
+
+    #[tokio::test]
+    async fn languages_can_be_removed_and_shared_packs_cannot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), true);
+        fake_install(&m, TINYASR_BASE_PACK);
+        for name in [omnilingual_pack_name(), "tinyasr-zh"] {
+            fake_install(&m, name);
+            assert!(m.is_installed(name));
+            m.remove(name).await.unwrap();
+            assert!(!m.pack_dir(name).exists());
+            let status = m.status(name).await.unwrap();
+            assert_eq!(status.state, PackStateKind::Missing);
+        }
+        assert!(!m.omnilingual_chosen());
+        for name in [
+            "small",
+            "tts",
+            "accurate",
+            TINYASR_BASE_PACK,
+            TINYASR_LID_PACK,
+        ] {
+            assert!(m.remove(name).await.is_err(), "{name}");
+        }
+        assert!(m.is_installed(TINYASR_BASE_PACK));
     }
 
     #[tokio::test]

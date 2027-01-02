@@ -49,7 +49,7 @@ def check_omnilingual(omni, asr):
     assert omni['file'].endswith('.tar.bz2') and omni['upstream'].endswith('/' + omni['file'])
     assert SHA256.fullmatch(omni['sha256']) and omni['bytes'] > 0
     assert omni['languages'] and not set(omni['languages']) & set(asr['languagePack'])
-    assert omni['early'] is True and omni['surfaces'] == ['desktop']
+    assert omni['surfaces'] == ['desktop']
 
 
 def literal(value):
