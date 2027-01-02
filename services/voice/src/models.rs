@@ -553,6 +553,114 @@ impl PackManager {
         });
     }
 
+    /// Start (or retry) installing a pack for someone who asked for it. Its
+    /// status is `Downloading` from here on, so a client that reads it right
+    /// away sees the download. `None`: unknown pack.
+    pub async fn begin(&self, name: &str) -> Option<PackStatus> {
+        let p = self.pack(name)?;
+        let status = self.status_of(p).await;
+        if matches!(
+            status.state,
+            PackStateKind::Ready | PackStateKind::Downloading
+        ) {
+            return Some(status);
+        }
+        let started = PackStatus {
+            pct: Some(0.0),
+            ..self.new_status(p, PackStateKind::Downloading)
+        };
+        self.set_status(started.clone()).await;
+        let packs = self.clone();
+        tokio::spawn(async move {
+            let result = packs.ensure(p.name).await.map(|_| ());
+            if let Err(e) = &result {
+                warn!("pack {} download failed: {e}", p.name);
+                packs.set_error(p, &result).await;
+            }
+        });
+        Some(started)
+    }
+
+    /// Whether people can delete this pack: a TinyASR language, not something
+    /// other features share.
+    pub fn is_removable(&self, name: &str) -> bool {
+        name.starts_with(TINYASR_PREFIX)
+            && name != TINYASR_BASE_PACK
+            && name != TINYASR_LID_PACK
+            && self.pack(name).is_some()
+    }
+
+    /// Delete a downloaded language, or what is left of a failed download. What
+    /// all languages share goes with the last one. The caller stops its use
+    /// first (`SttEngine::unload`).
+    pub async fn remove(&self, name: &str) -> Result<(), String> {
+        if !self.is_removable(name) {
+            return Err(format!("pack {name} cannot be removed"));
+        }
+        let busy = || "This language is still downloading.".to_string();
+        let status = self.status(name).await;
+        if status.is_some_and(|s| s.state == PackStateKind::Downloading) {
+            return Err(busy());
+        }
+        let lock = self.lock_for(name).await;
+        let _guard = lock.try_lock().map_err(|_| busy())?;
+        self.delete_files(name).await?;
+        info!("removed voice pack {name}");
+
+        // An install of another language takes its own lock, then this one.
+        let base = self.lock_for(TINYASR_BASE_PACK).await;
+        let Ok(_base) = base.try_lock() else {
+            return Ok(());
+        };
+        if self.other_language_needs_base(name).await {
+            return Ok(());
+        }
+        let detector = self.lock_for(TINYASR_LID_PACK).await;
+        let Ok(_detector) = detector.try_lock() else {
+            return Ok(());
+        };
+        for shared in [TINYASR_LID_PACK, TINYASR_BASE_PACK] {
+            if let Err(e) = self.delete_files(shared).await {
+                warn!("{shared} left in place: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Another language is installed or on its way.
+    async fn other_language_needs_base(&self, name: &str) -> bool {
+        for p in tinyasr_packs() {
+            if p.name == name || !self.is_removable(p.name) {
+                continue;
+            }
+            let lock = self.lock_for(p.name).await;
+            let installing = lock.try_lock().is_err();
+            let state = self.status_of(p).await.state;
+            if installing || matches!(state, PackStateKind::Ready | PackStateKind::Downloading) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The caller holds the pack's lock.
+    async fn delete_files(&self, name: &str) -> Result<(), String> {
+        let dir = self.pack_dir(name);
+        // Renamed first, so a half-deleted pack is never taken for a usable one.
+        let doomed = self.root.join(format!(".removed-{name}"));
+        let _ = tokio::fs::remove_dir_all(&doomed).await;
+        if dir.exists() {
+            tokio::fs::rename(&dir, &doomed)
+                .await
+                .map_err(|e| format!("This language could not be removed: {e}"))?;
+            if let Err(e) = tokio::fs::remove_dir_all(&doomed).await {
+                warn!("removed pack {name} not fully deleted: {e}");
+            }
+        }
+        self.statuses.write().await.remove(name);
+        Ok(())
+    }
+
     async fn set_status(&self, status: PackStatus) {
         self.statuses
             .write()
@@ -1370,6 +1478,66 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["notes.txt", VAD_FILE]);
+    }
+
+    #[tokio::test]
+    async fn a_started_download_shows_at_once_and_ends_in_an_error_offline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), true);
+        assert!(m.begin("nope").await.is_none());
+        let started = m.begin("tinyasr-zh").await.unwrap();
+        assert_eq!(started.state, PackStateKind::Downloading);
+        assert!(m.remove("tinyasr-zh").await.is_err(), "still downloading");
+        let state = loop {
+            let status = m.status("tinyasr-zh").await.unwrap();
+            if status.state != PackStateKind::Downloading {
+                break status.state;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        };
+        assert_eq!(state, PackStateKind::Error);
+    }
+
+    #[tokio::test]
+    async fn shared_files_stay_until_the_last_language_is_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), true);
+        for name in [
+            TINYASR_BASE_PACK,
+            TINYASR_LID_PACK,
+            "tinyasr-zh",
+            "tinyasr-fa",
+        ] {
+            fake_install(&m, name);
+        }
+        for name in [
+            "small",
+            "tts",
+            "accurate",
+            TINYASR_BASE_PACK,
+            TINYASR_LID_PACK,
+        ] {
+            assert!(m.remove(name).await.is_err(), "{name}");
+        }
+
+        m.remove("tinyasr-zh").await.unwrap();
+        assert!(!m.pack_dir("tinyasr-zh").exists());
+        let status = m.status("tinyasr-zh").await.unwrap();
+        assert_eq!(status.state, PackStateKind::Missing);
+        assert!(m.is_installed("tinyasr-fa"));
+        assert!(m.is_installed(TINYASR_LID_PACK));
+
+        // A language on its way needs them too.
+        {
+            let installing = m.lock_for("tinyasr-ar").await;
+            let _guard = installing.lock().await;
+            m.remove("tinyasr-fa").await.unwrap();
+            assert!(m.is_installed(TINYASR_BASE_PACK));
+        }
+        fake_install(&m, "tinyasr-fa");
+        m.remove("tinyasr-fa").await.unwrap();
+        assert!(!m.pack_dir(TINYASR_BASE_PACK).exists());
+        assert!(!m.pack_dir(TINYASR_LID_PACK).exists());
     }
 
     #[test]
