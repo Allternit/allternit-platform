@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 
 /**
@@ -95,6 +97,49 @@ class VoiceBot(
     val face: @Composable (sizeDp: Float) -> Unit,
 ) {
     val color: Color? get() = parseHexColor(colorHex)
+}
+
+/** The accent every bot starts with (feature:bots BotAccentPalette.GRAPHITE): it counts as no colour. */
+private val UncolouredBot = Color(0xFF6B6B68)
+
+/**
+ * The composer's dictation line in a Live mode palette, left to right, on [background]; null keeps the line's own
+ * colours ("Bot's colour" without a coloured [bot]).
+ */
+fun dictationLineColors(palette: RingPalette, bot: Color?, background: Color): List<Color>? {
+    val colors = when (palette) {
+        RingPalette.Spectrum -> RingPalette.spectrumColors
+        RingPalette.Bot -> palette.colors(bot?.takeIf { it != UncolouredBot })
+        else -> palette.colors(null)
+    }
+    return colors?.map { readableOn(it.compositeOver(background), background) }
+}
+
+/** The same, for the chat with the bot [botId], from what Live mode uses there. */
+@Composable
+fun rememberDictationLineColors(botId: String?, botColorHex: String?, background: Color): List<Color>? {
+    SpeakerLookStore.load(LocalContext.current)
+    val palette = SpeakerLookStore.look(botId).second
+    return remember(palette, botColorHex, background) { dictationLineColors(palette, parseHexColor(botColorHex), background) }
+}
+
+/**
+ * [color], darkened on a light background or lightened on a dark one just until it stands out 2:1, which is what the
+ * palest of the line's own colours has on white.
+ */
+private fun readableOn(color: Color, background: Color): Color {
+    val toward = if (background.luminance() > 0.5f) Color.Black else Color.White
+    fun contrast(c: Color): Float {
+        val a = c.luminance() + 0.05f
+        val b = background.luminance() + 0.05f
+        return maxOf(a, b) / minOf(a, b)
+    }
+    for (step in 0..20) {
+        val t = step / 20f
+        val c = Color(color.red + (toward.red - color.red) * t, color.green + (toward.green - color.green) * t, color.blue + (toward.blue - color.blue) * t)
+        if (contrast(c) >= 2f) return c
+    }
+    return toward
 }
 
 internal fun parseHexColor(hex: String?): Color? {

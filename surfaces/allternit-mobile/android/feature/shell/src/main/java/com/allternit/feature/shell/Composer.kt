@@ -80,6 +80,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
@@ -328,6 +329,8 @@ internal fun Composer(
     onOpenArtifactId: ((String) -> Unit)? = null,
     /** The open chat's session id: shows its MCP watch rows above the composer and the "Watch an app event" entry. */
     watchSessionId: String? = null,
+    /** The bot this chat is with (id, accent colour), for the dictation line's Live mode colour. */
+    dictationBot: Pair<String, String?>? = null,
     /** A Code thread running a terminal: the runtime chip's brain pick switches the terminal's model. */
     terminalSwitch: com.allternit.feature.chat.TerminalBrainSwitch? = null,
     /** The bot-session top deck row (Main chat, Threads, Tasks, Bot): the top half of the tray, tucked behind the card. Null = no top half. */
@@ -937,6 +940,7 @@ internal fun Composer(
                 level = dictation.micLevel,
                 label = if (dictation.isFinishing) "Transcribing…" else dictation.status ?: "Listening",
                 languages = if (speech?.canSwitchLanguage == true) speech else null,
+                colors = com.allternit.feature.chat.voice.rememberDictationLineColors(dictationBot?.first, dictationBot?.second, c.fillNeutral.compositeOver(c.bgPrimary)),
                 onCancel = { dictationDiscarded = true; dictation.cancel(); text = dictationBase },
                 onStop = { dictation.stop() },
                 onKeepMine = { dictationKept = true; dictation.stop() },

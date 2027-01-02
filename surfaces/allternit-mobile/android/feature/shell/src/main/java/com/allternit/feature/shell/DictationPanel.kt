@@ -62,10 +62,11 @@ private val WaveColors = listOf(Color(0xFF6F7FF0), Color(0xFFC96442), Color(0xFF
  * mine). No rewrite model: [level] is the live mic level (Dictation.micLevel, 0..1). The waveform is
  * a thin multi-colour line of the last ~48 samples; the border glows while speech is heard.
  * Cancel discards what this dictation added, Stop keeps it and offers Undo, Keep mine keeps it.
- * [label] says what the recognizer is doing; [languages], when set, adds the language switch.
+ * [label] says what the recognizer is doing; [languages], when set, adds the language switch. [colors] is the chat's
+ * Live mode colour for the line and the glow; null keeps [WaveColors].
  */
 @Composable
-internal fun DictationPanel(level: Float, label: String, languages: SpeechListener?, onCancel: () -> Unit, onStop: () -> Unit, onKeepMine: () -> Unit) {
+internal fun DictationPanel(level: Float, label: String, languages: SpeechListener?, colors: List<Color>?, onCancel: () -> Unit, onStop: () -> Unit, onKeepMine: () -> Unit) {
     val c = AllternitTheme.colors
     val context = LocalContext.current
     val reduced = remember(context) {
@@ -83,13 +84,14 @@ internal fun DictationPanel(level: Float, label: String, languages: SpeechListen
     val heard = level > 0.12f
     val glow by animateFloatAsState(if (heard) 1f else 0f, if (reduced) tween(0) else tween(180), label = "dictationGlow")
     val shape = RoundedCornerShape(14.dp)
+    val line = colors ?: WaveColors
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 8.dp)
             .clip(shape)
             .background(c.fillNeutral)
-            .border(1.dp, if (glow > 0f) Brush.horizontalGradient(WaveColors.map { it.copy(alpha = 0.25f + 0.65f * glow) }) else Brush.horizontalGradient(listOf(c.borderSubtle, c.borderSubtle)), shape)
+            .border(1.dp, if (glow > 0f) Brush.horizontalGradient(line.map { it.copy(alpha = 0.25f + 0.65f * glow) }) else Brush.horizontalGradient(listOf(c.borderSubtle, c.borderSubtle)), shape)
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("dictationPanel")
             .semantics(mergeDescendants = false) { contentDescription = label },
@@ -102,7 +104,7 @@ internal fun DictationPanel(level: Float, label: String, languages: SpeechListen
         Canvas(Modifier.fillMaxWidth().height(28.dp).testTag("dictationWave")) {
             val mid = size.height / 2f
             val step = size.width / (SAMPLES - 1)
-            val brush = Brush.horizontalGradient(WaveColors)
+            val brush = Brush.horizontalGradient(line)
             // Thin line: each sample is a short vertical stroke, so silence reads as a flat hairline.
             for (i in 0 until SAMPLES) {
                 val h = (1.5.dp.toPx() + samples[i] * (size.height - 2.dp.toPx()))

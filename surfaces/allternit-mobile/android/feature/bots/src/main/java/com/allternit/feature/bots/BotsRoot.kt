@@ -169,6 +169,8 @@ data class BotComposerSpec(
     val onRuntimeTarget: ((Pair<String, String>?) -> Unit)? = null,
     /** Bots home: the + menu's Create a bot (null elsewhere hides the Bots group). */
     val onCreateBot: (() -> Unit)? = null,
+    /** The bot this composer talks to, for the dictation line's Live mode colour; null in groups and rooms. */
+    val bot: BotRecord? = null,
 )
 
 /**
@@ -331,7 +333,7 @@ class BotsOfficeKit internal constructor(private val host: BotsHost, private val
                     greeting = {},
                     composer = {
                         host.composer(BotComposerSpec(
-                            sessionOpen = true, onNewThread = { nav.open(BotRoute.Chat(bot.id, null, newThread = true)) },
+                            bot = bot, sessionOpen = true, onNewThread = { nav.open(BotRoute.Chat(bot.id, null, newThread = true)) },
                             placeholder = "Message ${bot.displayName}…", isStreaming = vm.isStreaming, sendDisabled = vm.isCreatingSession,
                             prefill = prefill, onPrefillConsumed = { prefill = null }, pickerRequest = pickerRequest, onStop = vm::stopStreaming,
                             onSend = { req -> val e = editingId; if (e != null) { editingId = null; vm.resendEdited(e, req) } else vm.send(req) },
@@ -883,6 +885,7 @@ private fun BotLaunchpad(host: BotsHost, store: BotModeStore, nav: BotNavigator,
             }
             host.composer(
                 BotComposerSpec(
+                    bot = selected,
                     placeholder = selected?.let { "Ask ${it.displayName} to…" } ?: "e.g. Get the pricing page ready for Monday and check we still beat Lambda on H100s…",
                     sendDisabled = busy, prefill = prefill, onPrefillConsumed = { prefill = null }, onSend = ::send,
                     onTemplates = { if (galleryOpen) { galleryPinned = false; galleryHidden = true } else { galleryHidden = false; galleryPinned = true } },

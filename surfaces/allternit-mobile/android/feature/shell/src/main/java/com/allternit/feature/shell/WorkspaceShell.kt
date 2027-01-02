@@ -978,6 +978,7 @@ private fun WorkspaceShellContent(account: Account?, openSettingsOnStart: Boolea
                 playGamesAnytime = true,
                 sessionOpen = spec.sessionOpen,
                 onNewItem = spec.onNewThread,
+                dictationBot = spec.bot?.let { it.id to it.accentHex },
                 agentChips = spec.agent?.let { agent ->
                     @Composable { iconOnly: Boolean -> BotAgentChips(models, agent, iconOnly = iconOnly, onOpenConnections = { page = ShellPage.Section(RailRow("models", "Models", DesignR.drawable.ph_brain)) }) }
                 },
