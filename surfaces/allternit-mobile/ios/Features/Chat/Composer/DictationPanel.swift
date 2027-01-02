@@ -4,6 +4,8 @@ import SwiftUI
 /// mic, and Cancel / Stop / Keep mine. No rewrite step, the words in the
 /// field are the user's own. White + neutral fill, graphite in dark.
 struct DictationPanel: View {
+    /// The chat's bot; its Live mode colour is the line's.
+    var bot: AgentRecord? = nil
     /// The mic is off and the last words are being recognized.
     var isFinishing = false
     /// Languages that can be switched to while talking, the current one first. Empty: no switch.
@@ -16,10 +18,16 @@ struct DictationPanel: View {
     @State private var levels: [Double] = Array(repeating: 0, count: DictationPanel.barCount)
     @State private var heard: Double = 0
     @ReducedMotion private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var looks = SpeakerLookStore.shared
 
     private static let barCount = 36
 
     var body: some View {
+        let _ = looks.botRevision
+        let line = DictationLine.stops(palette: looks.look(for: bot?.id).palette,
+                                       botHex: bot?.botAccentColor, dark: colorScheme == .dark)?
+            .map { Color(hex: $0) }
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Circle().fill(Theme.statusError).frame(width: 6, height: 6)
@@ -29,7 +37,7 @@ struct DictationPanel: View {
                 Spacer()
                 if languages.count > 1, !isFinishing { languageMenu }
             }
-            waveform
+            waveform(line)
                 .frame(height: 28)
                 .accessibilityHidden(true)
             HStack(spacing: 10) {
@@ -63,9 +71,9 @@ struct DictationPanel: View {
         .padding(.bottom, 4)
         .background(Color("BgPanel"), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            // The border warms toward the accent while speech is heard.
+            // The border warms toward the line's middle colour while speech is heard.
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color("AccentPrimary").opacity(0.15 + 0.6 * heard), lineWidth: 1)
+                .stroke((line.map { $0[$0.count / 2] } ?? Color("AccentPrimary")).opacity(0.15 + 0.6 * heard), lineWidth: 1)
         )
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -119,14 +127,23 @@ struct DictationPanel: View {
         .accessibilityValue(languages[0].label)
     }
 
-    private var waveform: some View {
+    @ViewBuilder private func waveform(_ line: [Color]?) -> some View {
+        if let line {
+            LinearGradient(colors: line, startPoint: .leading, endPoint: .trailing)
+                .mask { bars(.black) }
+        } else {
+            bars(Color("AccentPrimary"))
+        }
+    }
+
+    private func bars(_ color: Color) -> some View {
         GeometryReader { proxy in
             let gap: CGFloat = 3
             let w = max(2, (proxy.size.width - gap * CGFloat(Self.barCount - 1)) / CGFloat(Self.barCount))
             HStack(alignment: .center, spacing: gap) {
                 ForEach(0..<Self.barCount, id: \.self) { i in
                     Capsule()
-                        .fill(Color("AccentPrimary").opacity(0.35 + 0.65 * levels[i]))
+                        .fill(color.opacity(0.35 + 0.65 * levels[i]))
                         .frame(width: w, height: max(3, proxy.size.height * (0.1 + 0.9 * levels[i])))
                 }
             }

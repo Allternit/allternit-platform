@@ -378,6 +378,7 @@ struct ComposerView: View {
             }
             if dictation.isRecording, !isTerminal {
                 DictationPanel(
+                    bot: chatBot,
                     isFinishing: dictation.isFinishing,
                     languages: dictation.languages,
                     onLanguage: { Haptics.light(); dictation.switchLanguage($0) },

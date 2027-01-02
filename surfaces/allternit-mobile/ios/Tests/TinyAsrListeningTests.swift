@@ -137,4 +137,17 @@ final class TinyAsrListeningTests: XCTestCase {
     func testCatalogIsBundled() {
         XCTAssertNotNil(LightListening.selection(catalog: Bundle.main.url(forResource: "catalog", withExtension: "json")))
     }
+
+    /// The dictation line draws what the web draws (speaker-style.ts, dictationStops).
+    func testDictationLineMatchesTheWeb() {
+        func stops(_ palette: RingPalette, _ bot: String?, dark: Bool) -> [String]? {
+            DictationLine.stops(palette: palette, botHex: bot, dark: dark)?.map { $0.lowercased() }
+        }
+        for bot in [nil, "#6B6B68", "#B08D6E"] { XCTAssertNil(stops(.bot, bot, dark: true)) }
+        XCTAssertEqual(stops(.spectrum, "#3b82f6", dark: false), RingPalette.spectrum.hexes)
+        // Printed by the web function.
+        XCTAssertEqual(stops(.graphite, nil, dark: true), ["#5a5a5e", "#8c8e94", "#5d5e60", "#5a5a5e"])
+        XCTAssertEqual(stops(.bot, "#ffcc11", dark: false), ["#d6ab0e", "#b8b811", "#b38f0c", "#d6ab0e"])
+        XCTAssertEqual(stops(.bot, "#ffcc11", dark: true), ["#ffcc11", "#ffff17", "#b38f0c", "#ffcc11"])
+    }
 }
