@@ -9,7 +9,7 @@ In every library:
 
 - tinyasr 0.1.0: Apache-2.0. https://github.com/dkaraush/tinyasr (unmodified source)
 - The Rust standard library: Apache-2.0. Copyright The Rust Project Developers.
-  Notices of its parts: https://doc.rust-lang.org/1.94.1/COPYRIGHT-library.html
+  Notices of its parts: https://github.com/rust-lang/rust/blob/1.94.1/COPYRIGHT
 
 Also in the Android library:
 
