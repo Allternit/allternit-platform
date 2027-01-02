@@ -184,7 +184,7 @@ targets:
       - framework: Frameworks/SherpaOnnxC.xcframework
         embed: true
       # Voice: TinyASR (services/voice/tinyasr-ffi), the on-device recognizer.
-      # Static, linked in, no embed phase; fetch via Frameworks/fetch-tinyasr.sh.
+      # Static, linked in, no embed phase; Frameworks/fetch-tinyasr.sh puts it there.
       # Swift imports it as `TinyAsr`, so no Swift type may have that name.
       - framework: Frameworks/TinyAsr.xcframework
         embed: false
