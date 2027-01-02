@@ -51,9 +51,9 @@ mlkitDocScanner = "16.0.0-beta1"
 # Android AAR only as a GitHub release asset, so settings.gradle.kts declares that release as an ivy repository and
 # :feature:chat checks the AAR's sha256 before every build. Gradle caches it; nothing is committed.
 sherpaOnnx = "1.13.8"
-# TinyASR (Apache-2.0), on-device speech recognition built from services/voice/tinyasr-ffi by .github/workflows/
-# tinyasr-artifacts.yml and served from runtime.allternit.com/tinyasr-ffi/v<version>/. Same scheme as sherpa-onnx: an ivy
-# repository in settings.gradle.kts, and the sha256 pin in feature/chat/build.gradle.kts. Change version and pin together.
+# TinyASR (Apache-2.0), on-device speech recognition: the version of services/voice/tinyasr-ffi/Cargo.toml. The AAR is
+# built from that source by scripts/build-tinyasr-artifacts.sh, or is the published one when feature/chat/build.gradle.kts
+# pins its sha256. Change version and pin together.
 tinyAsr = "0.1.0"
 # Apache Commons Compress (Apache-2.0): unpacks the .tar.bz2 voice packs (iOS Core/Voice/Bz2Tar).
 commonsCompress = "1.27.1"

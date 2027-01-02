@@ -16,13 +16,19 @@ plugins {
 // sherpa-onnx's Android AAR (version in gradle/libs.versions.toml, repository in settings.gradle.kts).
 val sherpaOnnxAar = "com.k2fsa.sherpa.onnx:sherpa-onnx:${libs.versions.sherpaOnnx.get()}@aar"
 
-// TinyASR's Android AAR (version in gradle/libs.versions.toml, repository in settings.gradle.kts).
-val tinyAsrAar = "com.allternit.tinyasr:tinyasr-ffi:${libs.versions.tinyAsr.get()}@aar"
-
-// THE TINYASR PIN. The sha256 of the file served at
-// https://runtime.allternit.com/tinyasr-ffi/v<version>/tinyasr-ffi-<version>.aar, as listed in SHA256SUMS of the
-// tinyasr-artifacts.yml run it was uploaded from. Empty until the upload: the build then stops and says so.
+// THE TINYASR PIN. The sha256 of the PUBLISHED AAR, from
+// https://runtime.allternit.com/tinyasr-ffi/v<version>/SHA256SUMS (uploaded by .github/workflows/tinyasr-artifacts.yml;
+// version in gradle/libs.versions.toml). A build on your own machine can have other bytes: never pin its sha256.
+// Empty: use the AAR built from this checkout by scripts/build-tinyasr-artifacts.sh. Gradle never builds it, and
+// scripts/android-check.sh does; run that script again after a change in services/voice/tinyasr-ffi.
 val tinyAsrSha256 = ""
+
+// Two module groups, one repository each (settings.gradle.kts), so neither kind of AAR can stand in for the other.
+val tinyAsrGroup = if (tinyAsrSha256.isEmpty()) "com.allternit.tinyasr.local" else "com.allternit.tinyasr"
+val tinyAsrAar = "$tinyAsrGroup:tinyasr-ffi:${libs.versions.tinyAsr.get()}@aar"
+val platformRepo: File = rootDir.resolve("../../..").normalize()
+val tinyAsrBuilt: File = platformRepo.resolve("target/tinyasr-artifacts/tinyasr-ffi-${libs.versions.tinyAsr.get()}.aar")
+val tinyAsrAvailable = tinyAsrSha256.isNotEmpty() || tinyAsrBuilt.isFile
 
 // What the catalog's `light` listening selection is. TinyASR runs only when it says "tinyasr", so changing
 // contracts/speech/catalog.json switches this app too.
@@ -86,7 +92,8 @@ dependencies {
     // Kokoro; Commons Compress unpacks the .tar.bz2 packs. The packs download at run time, never into the APK.
     implementation(sherpaOnnxAar)
     // TinyASR listening (voice/TinyAsr.kt). arm64-v8a and x86_64 only; other phones keep the recognizers above.
-    implementation(tinyAsrAar)
+    // Left out when there is none: an unresolved module would stop Gradle before verifyTinyAsr can say what to run.
+    if (tinyAsrAvailable) implementation(tinyAsrAar)
     implementation(libs.commons.compress)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
@@ -112,17 +119,23 @@ val verifySherpaOnnx by tasks.registering {
     }
 }
 
-val tinyAsrFiles: FileCollection = files(configurations.detachedConfiguration(dependencies.create(tinyAsrAar)))
+val tinyAsrFiles: FileCollection =
+    if (tinyAsrAvailable) files(configurations.detachedConfiguration(dependencies.create(tinyAsrAar))) else files()
 val verifyTinyAsr by tasks.registering {
-    val expected = tinyAsrSha256
-    val module = tinyAsrAar
+    inputs.files(tinyAsrFiles)
+    val pin = tinyAsrSha256
+    val available = tinyAsrAvailable
     val aar = tinyAsrFiles
-    // Without a pin there may be no upload either, so don't resolve the file before saying what is missing.
-    if (expected.isNotEmpty()) inputs.files(aar)
+    val built = tinyAsrBuilt
+    val command = "$platformRepo/scripts/build-tinyasr-artifacts.sh android"
     doLast {
+        check(available) { "No sha256 is pinned for the TinyASR AAR, and $built does not exist. Build it, then run Gradle again:\n  $command" }
+        // The build script writes <file>.sha256 last, so a half-written AAR does not pass.
+        val sums = File("$built.sha256")
+        val expected = pin.ifEmpty { if (sums.isFile) sums.readText().substringBefore(' ') else "" }
         check(Regex("[0-9a-f]{64}").matches(expected)) {
-            "$module has no sha256 pin. Upload the AAR built by tinyasr-artifacts.yml to runtime.allternit.com/tinyasr-ffi/, " +
-                "then copy its sha256 from that run's SHA256SUMS into tinyAsrSha256 in feature/chat/build.gradle.kts."
+            if (pin.isEmpty()) "$sums is missing or damaged. Build the TinyASR AAR again:\n  $command"
+            else "tinyAsrSha256 in feature/chat/build.gradle.kts is not a sha256."
         }
         val file = aar.singleFile
         val digest = MessageDigest.getInstance("SHA-256")
@@ -131,7 +144,8 @@ val verifyTinyAsr by tasks.registering {
             while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
         }
         val actual = digest.digest().joinToString("") { b -> "%02x".format(b) }
-        check(actual == expected) { "TinyASR AAR ${file.name}: sha256 $actual, expected $expected" }
+        check(actual == expected) { "TinyASR AAR $file: sha256 $actual, expected $expected" }
+        logger.lifecycle("TinyASR AAR: ${if (pin.isEmpty()) "built from source" else "published file"}, $file, sha256 $actual")
     }
 }
 tasks.named("preBuild") { dependsOn(verifySherpaOnnx, verifyTinyAsr) }
