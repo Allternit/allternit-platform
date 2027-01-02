@@ -7,7 +7,7 @@ description: "Voice packs and Desktop installers served from runtime.allternit.c
 
 ## Voice packs
 
-The voice service (`services/voice/src/models.rs`) downloads packs from `https://runtime.allternit.com/voice-packs/v1/<file name>`. Files are flat, with the same names and the same pinned sha256 as the upstream files. If the mirror returns 404, fails, or serves a file that fails the hash check, the service falls back to the upstream URL and logs the fallback once. Setting `ALLTERNIT_VOICE_MODEL_BASE` skips both and uses `<base>/<asset path>` alone.
+The voice service (`services/voice/src/models.rs`) downloads packs from `https://runtime.allternit.com/voice-packs/v1/<file name>`. Files are flat, with the same names and the same pinned sha256 as the upstream files (TinyASR's are nested, see below). If the mirror returns 404, fails, or serves a file that fails the hash check, the service falls back to the upstream URL and logs the fallback once. Setting `ALLTERNIT_VOICE_MODEL_BASE` skips both and uses `<base>/<asset path>` alone.
 
 To (re)populate the mirror after adding or changing a pinned file, keep the manifest in `scripts/mirror-voice-packs.sh` in sync with `PACKS`, then run:
 
@@ -16,7 +16,15 @@ R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com R2_ACCESS_KEY=... R2_SECR
   scripts/mirror-voice-packs.sh
 ```
 
-Without those variables the script downloads and verifies every file, then prints the upload commands (curl SigV4) without running them.
+Without those variables the script downloads and verifies every file, then prints the upload commands (curl SigV4) without running them. With them it skips objects that are already in the bucket with the right size.
+
+`--list` prints every key, its size and the total without downloading anything, and `--tinyasr` limits a run to the TinyASR files. Those are not listed in the script: it reads the base file, the language detector and the 38 packs from `contracts/speech/catalog.json` (`localStt.tinyasr`, needs `jq`) and uploads them to `voice-packs/v1/tinyasr/<revision>/<file>.gz` with a one-year immutable `Cache-Control`. The nested path keeps TinyASR's `silero_vad.onnx` apart from the one in the `small` pack.
+
+The TinyASR files are uploaded by the **Mirror voice packs** workflow (`.github/workflows/mirror-voice-packs.yml`), which holds the R2 secrets. It is started by hand from `main`. By default it only lists the keys; `upload=true` uploads them, then checks all 40 sizes and two full hashes through `runtime.allternit.com`:
+
+```bash
+gh workflow run mirror-voice-packs.yml --ref main -f upload=true
+```
 
 ## Desktop installers
 
