@@ -15,6 +15,10 @@ pub(super) fn routes() -> Router<Arc<ApiState>> {
             "/api/v2/artifacts/:id/site/domains/:key",
             axum::routing::delete(domains::disconnect),
         )
+        .route(
+            "/api/v2/artifacts/:id/site/domains/:key/check",
+            axum::routing::post(domains::check),
+        )
         .route("/api/v2/artifacts/:id/site", get(settings).put(configure))
         .route("/api/v2/public/sites/:host", get(public))
         .route("/api/v2/public/sites/:host/managed", get(managed))
@@ -179,7 +183,7 @@ async fn release(db: &mut PgConnection, id: &str) -> Result<Release> {
         "SELECT a.id,a.owner_id,coalesce(app_slug,'') AS slug,app_pinned_version AS version,
           coalesce(visibility='link' AND app_permission_tier='browser' AND app_install_scope='link'
             AND app_slug ~ '^[a-z0-9]{16}$' AND app_pinned_version BETWEEN 1 AND current_version
-            AND (app_capability_snapshot - 'export_mcp')=capabilities
+            AND app_capability_snapshot IS NOT NULL
             AND NOT EXISTS (SELECT FROM hosted_forms f WHERE f.artifact_id=a.id AND f.managed)
             AND EXISTS (SELECT FROM artifact_versions v WHERE v.artifact_id=a.id
               AND v.version=a.app_pinned_version AND a.visibility='link'
@@ -190,16 +194,20 @@ async fn release(db: &mut PgConnection, id: &str) -> Result<Release> {
 
 // Same link policy as hosted_forms::allowed, within the resolver's snapshot.
 async fn allowed(db: &mut PgConnection, id: &str) -> Result<bool> {
-    let row = sqlx::query_as::<_, (String, String, Option<String>, Value)>(
-        "SELECT kind,owner_id,org_id,capabilities FROM artifacts WHERE id=$1 AND NOT EXISTS
+    // Judged on what the owner approved for the live version, so a waiting
+    // draft can't take the site or its form offline.
+    let row = sqlx::query_as::<_, (String, String, Option<String>, Value, Option<Value>, bool, bool)>(
+        "SELECT kind,owner_id,org_id,capabilities,app_capability_snapshot,app_permission_tier IS NOT NULL,
+          coalesce(app_pinned_version<>current_version,false) FROM artifacts WHERE id=$1 AND NOT EXISTS
          (SELECT FROM share_links WHERE artifact_id=$1 AND status='killed')",
     )
     .bind(id)
     .fetch_optional(&mut *db)
     .await?;
-    let Some((kind, owner_id, org_id, capabilities)) = row else {
+    let Some((kind, owner_id, org_id, declared, approved, is_app, waiting)) = row else {
         return Ok(false);
     };
+    let capabilities = live_capabilities(&declared, approved.as_ref(), is_app, waiting);
     let org = if let Some(org_id) = &org_id {
         let settings=sqlx::query_as::<_,(bool,bool,Value)>(
             "SELECT enabled,external_sharing,allowed_external FROM org_artifact_settings WHERE org_id=$1")
@@ -403,6 +411,10 @@ async fn configure(
     body: Bytes,
 ) -> Result<Json<Value>> {
     let who = caller(&state, &headers).await?;
+    // Enabling, disabling and capabilities decide what the public can reach.
+    if !who.is_person() {
+        return Err(session_required());
+    }
     let change: Change = parse_json(&body)?;
     let mut tx = state.db.begin().await?;
     let (app, mut site) = owned(&mut tx, &id, &who, true).await?;
@@ -540,7 +552,7 @@ async fn public(
     }
     tx.commit().await?;
     if query.metadata != Some(1) {
-        domains::record_read(&state.db,site.artifact_id);
+        domains::record_read(&state.db, site.artifact_id);
     }
     Ok(Json(out))
 }
@@ -609,6 +621,7 @@ mod tests {
             include_str!("../../migrations_pg/195_service_requests.sql"),
             include_str!("../../migrations_pg/200_hosted_sites.sql"),
             include_str!("../../migrations_pg/207_hosted_site_domains.sql"),
+            include_str!("../../migrations_pg/212_app_update_mode.sql"),
             r#"INSERT INTO artifacts(id,owner_id,kind,title,visibility,app_slug,app_pinned_version,
                  app_permission_tier,app_install_scope,app_capability_snapshot)
                VALUES('web','alice','page','Site','link','abcdefghijklmnop',1,'browser','link','{"export_mcp":false}'),
@@ -760,6 +773,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn domain_check_is_owner_only_rate_limited_and_advisory() {
+        let (r, db) = setup().await;
+        assert_eq!(put(&r, change(0)).await.0, StatusCode::OK);
+        run(&db, "INSERT INTO hosted_site_domains(id,artifact_id,hostname,proof,claimed,provider_id,phase,valid_until)
+             VALUES ('00000000-0000-4000-8000-000000000001','web','store.brand.org',
+             '00000000-0000-4000-8000-000000000002',true,'certificate','active',now()+interval '5 minutes')").await;
+        let row = "SELECT jsonb_build_array(phase,claimed,valid_until,checked_at) FROM hosted_site_domains";
+        let before: Value = sqlx::query_scalar(row).fetch_one(&db).await.unwrap();
+        let domains = format!("{OWNER}/domains");
+        let path = format!("{domains}/00000000-0000-4000-8000-000000000001/check");
+        assert_eq!(
+            call(&r, "POST", &path, Some("bob"), Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let unknown = format!("{domains}/00000000-0000-4000-8000-000000000009/check");
+        assert_eq!(
+            call(&r, "POST", &unknown, Some("alice"), Value::Null)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let (status, body) = call(&r, "POST", &path, Some("alice"), Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        // No network in tests, so both lookups are unknown.
+        assert_eq!(body["txt"], "unknown");
+        assert_eq!(body["cname"], "unknown");
+        assert_eq!(body["status"], "active");
+        assert!(body["checked_at"].is_string());
+        let (status, body) = call(&r, "POST", &path, Some("alice"), Value::Null).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(body.to_string().contains("check_too_soon"));
+        let after: Value = sqlx::query_scalar(row).fetch_one(&db).await.unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[tokio::test]
+    async fn token_callers_cannot_change_the_site_or_its_domains() {
+        let (r, db) = setup().await;
+        assert_eq!(put(&r, change(0)).await.0, StatusCode::OK);
+        run(
+            &db,
+            "INSERT INTO hosted_site_domains(id,artifact_id,hostname,proof)
+             VALUES ('00000000-0000-4000-8000-000000000001','web','store.brand.org',
+             '00000000-0000-4000-8000-000000000002')",
+        )
+        .await;
+        let domains = format!("{OWNER}/domains");
+        for via in ["token", "device"] {
+            for (method, path) in [
+                ("PUT", OWNER.to_string()),
+                ("POST", domains.clone()),
+                (
+                    "DELETE",
+                    format!("{domains}/00000000-0000-4000-8000-000000000001"),
+                ),
+            ] {
+                let req = Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .header("x-test-caller", json!({"id":"alice","via":via}).to_string())
+                    .body(Body::from(json!({"hostname":"www.brand.org"}).to_string()))
+                    .unwrap();
+                let res = r.clone().oneshot(req).await.unwrap();
+                assert_eq!(res.status(), StatusCode::FORBIDDEN);
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                assert!(String::from_utf8_lossy(&body).contains("session_required"));
+            }
+        }
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM hosted_site_domains")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
     async fn concurrent_owner_changes_follow_pin_and_restore_without_publishing_drafts() {
         let (r, db) = setup().await;
         assert_eq!(read(&r, SITE).await.0, StatusCode::NOT_FOUND);
@@ -785,8 +875,8 @@ mod tests {
             json!({"html":"<p>one</p>","version":1,"form_handle":null,"capabilities":[]})
         );
         run(&db,"UPDATE artifacts SET app_auto_publish=true WHERE id='web';
-            INSERT INTO artifact_versions(artifact_id,version,body,body_format,size_bytes,sha256,author_id)
-            VALUES('web',2,'two','text/html',3,'b','alice'),('web',3,'draft','text/html',5,'c','bob');
+            INSERT INTO artifact_versions(artifact_id,version,body,body_format,size_bytes,sha256,author_id,author_kind)
+            VALUES('web',2,'two','text/html',3,'b','alice','owner'),('web',3,'draft','text/html',5,'c','bob','member');
             UPDATE artifacts SET current_version=2 WHERE id='web';
             UPDATE artifacts SET current_version=3 WHERE id='web'").await;
         assert_eq!(read(&r, SITE).await.1["html"], "two");
@@ -812,6 +902,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_waiting_draft_with_a_new_connector_leaves_the_public_site_up() {
+        let (r, db) = setup().await;
+        assert_eq!(put(&r, change(0)).await.0, StatusCode::OK);
+        let before = read(&r, SITE).await;
+        run(&db, r#"INSERT INTO artifact_versions(artifact_id,version,body,body_format,size_bytes,sha256,author_id,author_kind)
+            VALUES('web',2,'draft','text/html',5,'b','assistant','bot');
+            UPDATE artifacts SET current_version=2,capabilities='{"ai":true,"connectors":[{"connector":"gmail","tools":["send"]}]}' WHERE id='web'"#).await;
+        assert_eq!(before.0, StatusCode::OK);
+        assert_eq!(read(&r, SITE).await, before);
+        for path in ["", "/content"] {
+            let (status, app) = read(&r, &format!("/api/v2/public/apps/abcdefghijklmnop{path}")).await;
+            assert_eq!(status, StatusCode::OK, "{app}");
+            assert!(!app.to_string().contains("gmail"), "{app}");
+        }
+    }
+
+    #[tokio::test]
     async fn publication_rechecks_scope_format_snapshot_org_kill_and_disable() {
         let (r, db) = setup().await;
         assert_eq!(put(&r, change(0)).await.0, StatusCode::OK);
@@ -820,7 +927,7 @@ mod tests {
             ("UPDATE artifacts SET app_permission_tier='app'","UPDATE artifacts SET app_permission_tier='browser'"),
             ("UPDATE artifacts SET visibility='private'","UPDATE artifacts SET visibility='link' WHERE id='web'"),
             ("UPDATE artifact_versions SET body_format='text/markdown'","UPDATE artifact_versions SET body_format='text/html'"),
-            (r#"UPDATE artifacts SET capabilities='{"storage":true}'"#,"UPDATE artifacts SET capabilities='{}'"),
+            ("UPDATE artifacts SET app_capability_snapshot=NULL","UPDATE artifacts SET app_capability_snapshot='{}'"),
             ("INSERT INTO org_artifact_settings(org_id) VALUES('team'); UPDATE artifacts SET org_id='team'",
              "UPDATE org_artifact_settings SET external_sharing=true"),
             ("UPDATE org_artifact_settings SET enabled=false","UPDATE org_artifact_settings SET enabled=true"),

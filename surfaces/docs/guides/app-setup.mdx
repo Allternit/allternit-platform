@@ -7,6 +7,42 @@ Open a page you own and choose **Make it an app**. Check the audience, choose a 
 
 On desktop and web, choose the app icon with the sliders in **Your apps** to return to setup even when the app cannot load. From inside the app, open **Settings → Sharing & releases**. Other viewers use **My preferences**. The controls you see depend on your account, device and release.
 
+## App settings
+
+Owners have one app settings screen. It shows the app link, **Who can open it**, **When there is an update** and **Custom domain**, with rows for **Name and icon**, **Versions** and **Website form**. On a phone it is a short list with one page for each setting. There the update row is named **Updates**.
+
+**Who can open it** offers **Only me**, **My organization** and **Anyone with the link**. This choice also decides who can open the app by its link. An app with full access cannot be opened by link. Choosing **Only me** removes invited people. If there are any, you confirm with **Remove access** first.
+
+**Custom domain** shows "Custom domains are not available yet." See [public sites](/guides/public-sites#connect-a-domain-you-own).
+
+## When there is an update
+
+| Choice | What happens |
+| --- | --- |
+| **Ask me first** | "Every update waits for your OK." This is the default. |
+| **Publish my edits** | "Your saves go live. Bot edits wait for your OK." |
+| **Publish my edits and my bots' edits** | "Bots publish without asking. You can undo each update. New permissions, access and domains still need your OK." |
+
+A waiting update shows **Version N is ready** with **Preview** and **Publish**. A published one shows **Version N is live** with **Settings** and **Undo**.
+
+Edits by other people who can edit the app always wait for you. An update also waits when it changes permissions or the content format, is blank, or follows a version you have not published. Your update choice stays the same. A waiting version never changes what the live app or its website can do, and never takes either offline.
+
+### New permissions
+
+When a waiting version asks for new permissions, you see "Needs new permissions:" and the list. Choose **Review** instead of **Publish**. You then see "Publish version N with these new permissions?" Choose **Approve and publish**, or **Cancel** to keep the current version live. A version that only removes permissions publishes with **Publish** as usual.
+
+**Undo** puts the previous version back and shows **Back on version N**. Your update choice stays the same. The undone version stays as a waiting draft. Nothing publishes on its own until you publish again. Saved records are not changed.
+
+### What counts as a bot edit
+
+Edits by the assistant are bot edits. Any save made with a device or API token is also a bot edit. This includes your own saves typed through Gizzi Code.
+
+A bot can never do these on its own:
+
+- change who can open the app
+- give the app new permissions
+- connect or disconnect a domain
+
 ## Change the name or icon
 
 Open **Name and icon**. Upload a picture or choose the available preview. Check the square crop in **Launcher preview**. Choose **Save name and icon**. Your app keeps its address, release and saved data. Refresh each installed launcher to pick up changes. If another editor has changed the release, reopen setup before saving again.
@@ -41,8 +77,8 @@ Keep the original available until you have checked sign-in, records, integration
 
 ## Review a release
 
-Compare the published and draft versions, review the audience and permissions, then preview the selected version. Save or discard identity edits first. Publishing updates the existing app. An enabled website can follow the same release. Restore an older version to roll back content. Review saved data separately.
+Compare the published and draft versions, review the audience and permissions, then preview the selected version. Save or discard identity edits first. Publishing updates the existing app. An enabled website can follow the same release. Use **Undo** or restore an older version to roll back content. Review saved data separately.
 
 Open the installed app after publishing. If the version lock points to an older release, choose **Unlock and follow published releases** only if you want that installation to follow updates. A navigation pin only controls the shortcut.
 
-From Gizzi Code use `gizzi app setup <slug>` or `/app setup <slug>` to inspect account installation and open settings. The command leaves account and device settings unchanged.
+From Gizzi Code you can also [check, publish and undo updates](/cli/apps#updates). Use `gizzi app setup <slug>` or `/app setup <slug>` to inspect account installation and open settings. The command leaves account and device settings unchanged.

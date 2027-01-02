@@ -34,6 +34,11 @@ link installation and browser-tier access under current organization policy.
 The committed folder must use `index.html` and the browser tier. Static hosting
 does not run jobs, provide a save bridge or open remote connections.
 
+Publishing and removing need the owner's own signed-in Allternit session. API
+keys, paired devices and bots get 403 `session_required`, whatever the app's
+update mode. Installing a private bundle with
+`POST /api/v2/artifacts/:id/bundle-private` has the same rule.
+
 After explicit public-file confirmation, send
 `POST /api/v2/artifacts/:id/bundle` with the following fields.
 

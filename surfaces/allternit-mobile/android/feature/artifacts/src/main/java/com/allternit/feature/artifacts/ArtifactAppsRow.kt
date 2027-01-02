@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +104,8 @@ fun ArtifactAppsRow(
     var workspace by remember(reloadKey) { mutableStateOf<AppShelfRow?>(null) }
     var reach by remember(reloadKey) { mutableStateOf<AppShelfRow?>(null) }
     workspace?.let { selected -> WorkspaceSettings(selected, onWhoCanReach = { workspace = null; reach = selected }) { workspace = null } }
+    // Saved as plain strings (id, slug, name, link) so the screen comes back after a rotation, before the apps reload.
+    var settings by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     reach?.let { app -> WhoCanReachSheet(app.ref, app.name) { reach = null } }
     var rows by remember { mutableStateOf<List<AppShelfRow>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -110,6 +113,9 @@ fun ArtifactAppsRow(
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    settings?.takeIf { it.size == 4 }?.let { (id, slug, name, link) ->
+        AppSettingsScreen(id, slug, name, link.ifEmpty { null }) { settings = null; attempt++ }
+    }
     LaunchedEffect(attempt, reloadKey) {
         loadAppShelf().onSuccess { rows = it; failed = false; onRows(it) }.onFailure { failed = true }
     }
@@ -170,17 +176,15 @@ fun ArtifactAppsRow(
                         }
                     }
                     app.domainRef?.let { id ->
-                        val browser = androidx.compose.ui.platform.LocalUriHandler.current
-                        var unavailable by remember { mutableStateOf(false) }
-                        Text("Domains & publishing", color = c.textPrimary, fontSize = 14.sp,
-                            modifier = Modifier.clickable(onClickLabel = "Manage domains for ${app.name}") {
-                                unavailable = runCatching { browser.openUri("https://ai.allternit.com/publish/$id/domains") }.isFailure
-                            }.padding(14.dp))
-                        if (unavailable) Text("Could not open browser. Try again.", color = c.textSecondary, fontSize = 12.sp)
+                        Text("App settings", color = c.textPrimary, fontSize = 14.sp,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("artifactAppSettings${app.slug}")
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open settings for ${app.name}") {
+                                    settings = arrayListOf(id, app.slug, app.name, app.link.orEmpty())
+                                }.padding(14.dp))
                     }
                     if (app.artifactId != null) {
                         Text("⚙", color = c.textPrimary, fontSize = 18.sp, modifier = Modifier
-                            .clickable(onClickLabel = "App settings for ${app.name}") { workspace = app }
+                            .clickable(onClickLabel = "Workspace and widgets for ${app.name}") { workspace = app }
                             .padding(10.dp))
                     }
                     if (app.installed || app.owned) {

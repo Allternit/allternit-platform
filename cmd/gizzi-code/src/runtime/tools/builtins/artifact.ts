@@ -551,6 +551,14 @@ export const ArtifactCreateTool = Tool.define("artifact_create", {
   },
 })
 
+function releaseLine(release: Artifacts.AppRelease | undefined): string[] {
+  if (release?.published && release.live_version)
+    return [`Version ${release.live_version} is live.${release.slug ? ` Undo: gizzi app undo ${release.slug}` : ""}`]
+  if (release && !release.published && release.pending_version)
+    return [`Version ${release.pending_version} is ready. The owner must publish it.`]
+  return []
+}
+
 export const ArtifactUpdateTool = Tool.define("artifact_update", {
   description: UPDATE_DESCRIPTION,
   parameters: z.object({
@@ -591,6 +599,7 @@ export const ArtifactUpdateTool = Tool.define("artifact_update", {
         summary(artifact),
         `Saved version ${artifact.version} of ${artifact.title ? `"${artifact.title}"` : params.id}. ` +
           `Use base_version ${artifact.version} for the next update.`,
+        ...releaseLine(artifact.app_release),
       ].join("\n"),
       metadata: { ok: true, artifact, truncated: false },
     }

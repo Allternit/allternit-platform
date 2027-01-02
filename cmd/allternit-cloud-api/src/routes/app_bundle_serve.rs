@@ -64,6 +64,10 @@ async fn publish(
     if row.owner_id != who.id {
         return Ok(absent());
     }
+    // This moves the live version, so a key or device can't do it in any mode.
+    if !who.is_person() {
+        return Ok(artifacts::session_required().into_response());
+    }
     if secret().is_none() {
         return Ok(fail(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -141,7 +145,7 @@ async fn publish(
         return Ok(StatusCode::BAD_GATEWAY.into_response());
     }
     let meta = json!({"bundle_id":input.bundle_id,"host_id":host});
-    sqlx::query("INSERT INTO artifact_versions(artifact_id,version,body,body_format,meta,size_bytes,sha256,author_id) VALUES($1,$2,$3,'app_bundle',$4,$5,$6,$7)")
+    sqlx::query("INSERT INTO artifact_versions(artifact_id,version,body,body_format,meta,size_bytes,sha256,author_id,author_kind) VALUES($1,$2,$3,'app_bundle',$4,$5,$6,$7,'owner')")
         .bind(&id).bind(next).bind(&body).bind(meta).bind(body.len() as i32).bind(hex::encode(Sha256::digest(body.as_bytes()))).bind(&who.id).execute(&mut *tx).await?;
     sqlx::query("UPDATE artifacts SET current_version=$2,app_pinned_version=$2,updated_at=now() WHERE id=$1").bind(&id).bind(next).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -157,6 +161,10 @@ async fn revoke(
         Ok(c) => c,
         Err(e) => return Ok(e.into_response()),
     };
+    // Takes the app's files offline.
+    if !who.is_person() {
+        return Ok(artifacts::session_required().into_response());
+    }
     let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM private_app_releases WHERE artifact_id=$1 AND owner_id=$2")
         .bind(&id)

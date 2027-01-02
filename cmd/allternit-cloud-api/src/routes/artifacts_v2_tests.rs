@@ -1,6 +1,6 @@
 //! Route tests for the artifacts v2 API (contract §3). Each test gets its
 //! own Postgres schema (routes::test_support) with migrations 085, 109, 161,
-//! 163 and 166 applied.
+//! 163, 166, 192 and 212 applied.
 //! Clerk-session callers (org, role, email) are stood in for by the
 //! test-only `x-test-caller` header; API-token and device-token callers go
 //! through the real resolvers.
@@ -24,6 +24,7 @@ async fn setup() -> (Router, PgPool) {
     sqlx::raw_sql(include_str!("../../migrations_pg/161_apps_mcp_2026.sql"))
         .execute(&state.db).await.expect("161 applies");
     sqlx::raw_sql(include_str!("../../migrations_pg/192_hosted_app_updates.sql")).execute(&state.db).await.unwrap();
+    sqlx::raw_sql(include_str!("../../migrations_pg/212_app_update_mode.sql")).execute(&state.db).await.expect("212 applies");
     sqlx::raw_sql(include_str!("../../migrations_pg/166_plan_artifacts.sql"))
         .execute(&state.db).await.expect("166 applies");
     // cloud_skills: an app's skill_ref must name one of the publisher's skills.
@@ -614,7 +615,7 @@ async fn make_an_app_mints_the_slug_once_and_the_public_record_reads_it() {
     // Re-publishing keeps the slug and re-takes the capability snapshot.
     sqlx::query("UPDATE artifacts SET capabilities = '{\"storage\": true}' WHERE id = $1")
         .bind(&id).execute(&db).await.unwrap();
-    let (status, again) = call(&router, "PUT", &app_path, &owner, Some(json!({"name": "Tips", "tier": "app"}))).await;
+    let (status, again) = call(&router, "PUT", &app_path, &owner, Some(json!({"name": "Tips", "tier": "app", "pinned_version": 1}))).await;
     assert_eq!(status, StatusCode::OK, "{again}");
     assert_eq!(again["app"]["slug"], json!(slug), "the slug is minted once");
     assert_eq!(again["app"]["tier"], "app");
@@ -1214,4 +1215,387 @@ async fn app_identity_edits_keep_the_installed_release_and_reject_stale_clients(
         assert_eq!(updated["app"][key], made["app"][key]);
     }
     assert_eq!(call(&router,"PUT",&edit,&owner,Some(change)).await.0, StatusCode::CONFLICT);
+}
+
+// ---------------------------------------------------------------------------
+// App update mode (migration 212)
+// ---------------------------------------------------------------------------
+
+/// The same account, signed in with a key or device instead of a session.
+fn via(caller: &Value, via: &str) -> Value {
+    let mut out = caller.clone();
+    out["via"] = json!(via);
+    out
+}
+
+async fn app_of(router: &Router, id: &str, caller: &Value) -> Value {
+    let (status, body) = call(router, "GET", &format!("/api/v2/artifacts/{id}/app"), caller, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["app"].clone()
+}
+
+async fn patch_app(router: &Router, id: &str, caller: &Value, body: Value) -> (StatusCode, Value) {
+    call(router, "PATCH", &format!("/api/v2/artifacts/{id}/app"), caller, Some(body)).await
+}
+
+/// Saves the next version; returns the response's `app_release`.
+async fn save(router: &Router, id: &str, caller: &Value, base: i64, author: Option<&str>) -> Value {
+    let mut body = json!({"base_version": base, "body": format!("body {}", base + 1)});
+    if let Some(author) = author {
+        body["author"] = json!(author);
+    }
+    let (status, got) = call(router, "POST", &format!("/api/v2/artifacts/{id}/versions"), caller, Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{got}");
+    got["app_release"].clone()
+}
+
+fn refused(got: &(StatusCode, Value)) -> bool {
+    got.0 == StatusCode::FORBIDDEN && got.1["code"] == "session_required"
+}
+
+#[tokio::test]
+async fn update_mode_decides_which_saves_go_live() {
+    let (router, _) = setup().await;
+    let owner = who("um_owner", None, None);
+    let editor = who("um_editor", None, None);
+    let device = via(&owner, "device");
+    let key = via(&owner, "api_token");
+    let editor_key = via(&editor, "api_token");
+    // (caller, author field, kind of save)
+    let savers = [
+        (&owner, None, "owner"),
+        (&owner, Some("user"), "owner"),
+        (&owner, Some("assistant"), "bot"),
+        (&device, None, "bot"),
+        (&device, Some("user"), "bot"),
+        (&key, None, "bot"),
+        (&editor, None, "member"),
+        (&editor, Some("assistant"), "bot"),
+        (&editor_key, None, "bot"),
+    ];
+    for mode in ["ask", "mine", "bots"] {
+        for (saver, author, kind) in savers {
+            for pending in [false, true] {
+                let case = format!("{mode} {kind} {author:?} pending={pending} {saver}");
+                let (id, _) = browser_app(&router, &owner, "Modes").await;
+                let (status, _) = share(&router, &owner, &id, "people",
+                    json!([{"principal_type": "user", "principal_id": "um_editor", "level": "edit"}])).await;
+                assert_eq!(status, StatusCode::OK);
+                let mut base = 1;
+                if pending {
+                    save(&router, &id, &owner, 1, None).await; // mode is still ask: waits
+                    base = 2;
+                }
+                let (status, set) = patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": mode})).await;
+                assert_eq!(status, StatusCode::OK, "{case}: {set}");
+                assert_eq!(set["app"]["pinned_version"], 1, "{case}: a mode change publishes nothing");
+
+                let release = save(&router, &id, saver, base, author).await;
+                let goes_live = !pending && matches!((mode, kind), ("mine", "owner") | ("bots", "owner" | "bot"));
+                assert_eq!(release["published"], json!(goes_live), "{case}: {release}");
+                let app = app_of(&router, &id, &owner).await;
+                assert_eq!(app["update_mode"], mode, "{case}: a waiting draft keeps the mode");
+                assert_eq!(app["auto_publish"], json!(mode != "ask"), "{case}");
+                if goes_live {
+                    assert_eq!(app["pinned_version"], 2, "{case}");
+                    assert_eq!(app["pending_version"], Value::Null, "{case}");
+                    assert_eq!((app["last_update"]["by"].clone(), app["last_update"]["automatic"].clone()),
+                        (json!(kind), json!(true)), "{case}");
+                    assert_eq!((app["last_update"]["previous_version"].clone(), app["can_undo"].clone()), (json!(1), json!(true)), "{case}");
+                } else {
+                    assert_eq!(app["pinned_version"], 1, "{case}");
+                    assert_eq!(app["pending_version"], json!(base + 1), "{case}");
+                    assert_eq!((app["last_update"].clone(), app["can_undo"].clone()), (Value::Null, json!(false)), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// Through the real resolvers: a paired device and an API key save without
+/// `author`, as the owner's account, and neither counts as the owner.
+#[tokio::test]
+async fn real_device_and_api_tokens_never_publish_in_mine() {
+    let (router, db) = setup().await;
+    let owner = who("tk_owner", None, None);
+    sqlx::query("INSERT INTO api_tokens (id, token_hash, name, user_id, permissions) VALUES ('tk', $1, 'test', 'tk_owner', '[\"*\"]')")
+        .bind(crate::auth::middleware::hash_api_token("allternit_test_mode"))
+        .execute(&db).await.unwrap();
+    sqlx::query("ALTER TABLE runtime_devices ADD COLUMN previous_credential_hash TEXT, ADD COLUMN previous_credential_expires_at TIMESTAMPTZ")
+        .execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO runtime_devices (id, user_id, name, status, credential_expires_at, credential_hash) \
+         VALUES ('rt_mode', 'tk_owner', 'laptop', 'online', '2999-01-01', $1)",
+    )
+    .bind(crate::routes::runtime_pairing::sha256_hex(b"allternit_runtime_mode_test"))
+    .execute(&db).await.unwrap();
+
+    for token in ["allternit_test_mode", "allternit_runtime_mode_test"] {
+        let bearer = |method: &str, path: &str, body: Value| {
+            let mut req = request(method, path, None, Some(body));
+            req.headers_mut().insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+            req
+        };
+        let (id, _) = browser_app(&router, &owner, "Tokens").await;
+        let (status, _) = patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": "mine"})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, saved) = send(&router, bearer("POST", &format!("/api/v2/artifacts/{id}/versions"),
+            json!({"base_version": 1, "body": "two"}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{saved}");
+        assert_eq!((saved["app_release"]["published"].clone(), saved["app_release"]["pending_version"].clone()), (json!(false), json!(2)), "{token}");
+        let got = send(&router, bearer("PATCH", &format!("/api/v2/artifacts/{id}/app"), json!({"expected_version": 1, "version": 2}))).await;
+        assert!(refused(&got), "{token}: {got:?}");
+    }
+}
+
+#[tokio::test]
+async fn legacy_auto_publish_bodies_and_older_servers_never_reach_bots() {
+    let (router, db) = setup().await;
+    let owner = who("lg_owner", None, None);
+    let (id, _) = browser_app(&router, &owner, "Legacy").await;
+    let legacy = |on: bool| json!({"version": 1, "expected_version": 1, "auto_publish": on});
+    let set = |mode: &'static str| json!({"expected_version": 1, "update_mode": mode});
+    let mode_after = |body: Value| {
+        let (router, id, owner) = (&router, &id, &owner);
+        async move {
+            let (status, got) = patch_app(router, id, owner, body).await;
+            assert_eq!(status, StatusCode::OK, "{got}");
+            got["app"]["update_mode"].as_str().unwrap().to_string()
+        }
+    };
+    assert_eq!(mode_after(legacy(true)).await, "mine");
+    assert_eq!(mode_after(legacy(false)).await, "ask");
+    assert_eq!(mode_after(set("bots")).await, "bots");
+    assert_eq!(mode_after(legacy(true)).await, "bots", "true keeps a mode that already publishes");
+    assert_eq!(mode_after(legacy(false)).await, "ask");
+    let both = json!({"expected_version": 1, "update_mode": "ask", "auto_publish": true});
+    assert_eq!(mode_after(both).await, "ask", "update_mode wins");
+
+    // An older server writes only the flag.
+    for (start, flag, end) in [("ask", true, "mine"), ("bots", true, "bots"), ("bots", false, "ask"), ("mine", false, "ask")] {
+        mode_after(set(start)).await;
+        sqlx::query("UPDATE artifacts SET app_auto_publish = $2 WHERE id = $1").bind(&id).bind(flag).execute(&db).await.unwrap();
+        let app = app_of(&router, &id, &owner).await;
+        assert_eq!((app["update_mode"].clone(), app["auto_publish"].clone()), (json!(end), json!(end != "ask")), "{start} {flag}");
+    }
+
+    // Following the latest still needs the latest to be the one going live.
+    save(&router, &id, &owner, 1, None).await;
+    let (status, got) = patch_app(&router, &id, &owner, legacy(true)).await;
+    assert_eq!((status, got["code"].clone()), (StatusCode::CONFLICT, json!("release_conflict")));
+    for bad in [json!({"expected_version": 1}), json!({"expected_version": 1, "update_mode": "all"})] {
+        assert!(patch_app(&router, &id, &owner, bad).await.0.is_client_error());
+    }
+}
+
+#[tokio::test]
+async fn tokens_cannot_change_an_apps_mode_access_or_waiting_release() {
+    let (router, _) = setup().await;
+    let owner = who("tl_owner", None, None);
+    for kind in ["api_token", "device"] {
+        let token = via(&owner, kind);
+        // Until it is an app, a token may share it and make it one.
+        let id = create(&router, &token, "page", "Limits").await;
+        assert_eq!(share(&router, &token, &id, "people", json!([])).await.0, StatusCode::OK);
+        let path = format!("/api/v2/artifacts/{id}/app");
+        let put = json!({"name": "Limits", "tier": "browser"});
+        assert_eq!(call(&router, "PUT", &path, &token, Some(put.clone())).await.0, StatusCode::OK, "first time");
+
+        assert!(refused(&call(&router, "PUT", &path, &token, Some(put.clone())).await), "{kind} PUT");
+        assert!(refused(&share(&router, &token, &id, "private", json!([])).await), "{kind} sharing");
+        save(&router, &id, &owner, 1, None).await;
+        for mode in ["ask", "mine"] {
+            let (status, _) = patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": mode})).await;
+            assert_eq!(status, StatusCode::OK);
+            for body in [
+                json!({"expected_version": 1, "version": 2}),
+                json!({"expected_version": 1, "update_mode": "bots"}),
+                json!({"expected_version": 1, "version": 2, "update_mode": "bots"}),
+                json!({"expected_version": 1, "version": 1, "auto_publish": mode == "ask"}),
+            ] {
+                let got = patch_app(&router, &id, &token, body.clone()).await;
+                assert!(refused(&got), "{kind} {mode} {body}: {got:?}");
+            }
+        }
+        let app = app_of(&router, &id, &owner).await;
+        assert_eq!((app["pinned_version"].clone(), app["update_mode"].clone()), (json!(1), json!("mine")), "nothing moved");
+
+        // The owner's access change keeps the live version and the mode.
+        assert_eq!(call(&router, "PUT", &path, &owner, Some(put)).await.0, StatusCode::OK);
+        assert_eq!(share(&router, &owner, &id, "private", json!([])).await.0, StatusCode::OK);
+        let app = app_of(&router, &id, &owner).await;
+        assert_eq!((app["pinned_version"].clone(), app["update_mode"].clone()), (json!(1), json!("mine")));
+    }
+}
+
+#[tokio::test]
+async fn bots_mode_lets_a_token_publish_only_with_unchanged_permissions_and_format() {
+    let (router, _) = setup().await;
+    let owner = who("bt_owner", None, None);
+    let token = via(&owner, "api_token");
+    let (id, _) = browser_app(&router, &owner, "Bots").await;
+    save(&router, &id, &owner, 1, None).await; // waits: mode is ask
+    patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": "bots"})).await;
+    let publish = |from: i32, to: i32| json!({"expected_version": from, "version": to});
+
+    assert_eq!(patch_app(&router, &id, &token, publish(2, 1)).await.0, StatusCode::CONFLICT, "stale live version");
+    let (status, got) = patch_app(&router, &id, &token, publish(1, 2)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!((got["app"]["pinned_version"].clone(), got["app"]["last_update"]["by"].clone()), (json!(2), json!("bot")));
+
+    // New permissions: the save waits and the token can't release it.
+    let path = format!("/api/v2/artifacts/{id}");
+    let (status, _) = call(&router, "PATCH", &path, &token, Some(json!({"capabilities": {"storage": true}}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(save(&router, &id, &token, 2, None).await["published"], false);
+    assert!(refused(&patch_app(&router, &id, &token, publish(2, 3)).await));
+    // With the permissions back, a new format still needs the owner.
+    call(&router, "PATCH", &path, &token, Some(json!({"capabilities": {}}))).await;
+    let (status, got) = call(&router, "POST", &format!("{path}/versions"), &token,
+        Some(json!({"base_version": 3, "body": "# four", "body_format": "text/markdown"}))).await;
+    assert_eq!((status, got["app_release"]["published"].clone()), (StatusCode::CREATED, json!(false)), "{got}");
+    assert!(refused(&patch_app(&router, &id, &token, publish(2, 4)).await));
+    assert_eq!(app_of(&router, &id, &owner).await["pinned_version"], 2);
+    assert_eq!(patch_app(&router, &id, &token, publish(2, 3)).await.0, StatusCode::OK, "same permissions and format");
+}
+
+#[tokio::test]
+async fn undo_keeps_the_mode_and_holds_the_next_bot_save() {
+    let (router, _) = setup().await;
+    let owner = who("ud_owner", None, None);
+    let viewer = who("ud_viewer", None, None);
+    let (id, _) = browser_app(&router, &owner, "Undo").await;
+    share(&router, &owner, &id, "people", json!([{"principal_type": "user", "principal_id": "ud_viewer", "level": "view"}])).await;
+    patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": "bots"})).await;
+    let release = save(&router, &id, &owner, 1, Some("assistant")).await;
+    assert_eq!(release, json!({"live_version": 2, "pending_version": null, "pending_permissions": null, "published": true,
+        "update_mode": "bots", "can_undo": true, "previous_version": 1}));
+
+    let (status, back) = patch_app(&router, &id, &owner, json!({"expected_version": 2, "version": 1})).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    let app = &back["app"];
+    assert_eq!((app["pinned_version"].clone(), app["pending_version"].clone()), (json!(1), json!(2)), "the undone version waits");
+    assert_eq!((app["update_mode"].clone(), app["can_undo"].clone()), (json!("bots"), json!(false)));
+    assert_eq!((app["last_update"]["by"].clone(), app["last_update"]["automatic"].clone()), (json!("owner"), json!(false)));
+
+    let held = save(&router, &id, &owner, 2, Some("assistant")).await;
+    assert_eq!((held["published"].clone(), held["live_version"].clone(), held["pending_version"].clone()), (json!(false), json!(1), json!(3)));
+    let seen = app_of(&router, &id, &viewer).await;
+    assert_eq!((seen["current_version"].clone(), seen["pending_version"].clone(), seen["last_update"].clone()),
+        (json!(1), Value::Null, Value::Null), "a viewer is not told about drafts");
+
+    // Even in bots mode a key or device can't put it back.
+    let got = patch_app(&router, &id, &via(&owner, "device"), json!({"expected_version": 1, "version": 3})).await;
+    assert!(refused(&got), "{got:?}");
+
+    // The owner publishes, and bot saves go live again.
+    assert_eq!(patch_app(&router, &id, &owner, json!({"expected_version": 1, "version": 3})).await.0, StatusCode::OK);
+    assert_eq!(save(&router, &id, &owner, 3, Some("assistant")).await["published"], true);
+}
+
+#[tokio::test]
+async fn only_putting_a_version_live_approves_a_waiting_drafts_permissions() {
+    let (router, _) = setup().await;
+    let owner = who("sn_owner", None, None);
+    let (id, _) = browser_app(&router, &owner, "Snapshot").await;
+    let path = format!("/api/v2/artifacts/{id}");
+    call(&router, "PATCH", &path, &owner, Some(json!({"capabilities": {"storage": true}}))).await;
+    save(&router, &id, &owner, 1, Some("assistant")).await;
+    for (body, live, snapshot) in [
+        (json!({"name": "New name", "tier": "browser"}), 1, json!({})),
+        (json!({"name": "New name", "tier": "browser", "pinned_version": 1}), 1, json!({})),
+        (json!({"name": "New name", "tier": "browser", "export_mcp": true}), 1, json!({"export_mcp": true})),
+        (json!({"name": "New name", "tier": "browser", "pinned_version": 2}), 2, json!({"storage": true, "export_mcp": true})),
+    ] {
+        let (status, got) = call(&router, "PUT", &format!("{path}/app"), &owner, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::OK, "{got}");
+        assert_eq!((got["app"]["pinned_version"].clone(), got["app"]["capability_snapshot"].clone()), (json!(live), snapshot), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn changing_who_can_open_an_app_takes_effect_on_its_public_route() {
+    let (router, _) = setup().await;
+    let owner = who("ac_owner", None, None);
+    let (id, slug) = browser_app(&router, &owner, "Access").await;
+    assert_eq!(app_reads(&router, &slug, None).await, HIDDEN);
+    assert_eq!(share(&router, &owner, &id, "link", json!([])).await.0, StatusCode::OK);
+    assert_eq!(app_reads(&router, &slug, None).await, OPEN, "anyone with the link");
+    assert_eq!(share(&router, &owner, &id, "private", json!([])).await.0, StatusCode::OK);
+    assert_eq!(app_reads(&router, &slug, None).await, HIDDEN, "only me again");
+    assert_eq!(app_of(&router, &id, &owner).await["install_scope"], "private");
+
+    // A full app says it can't be opened by link, and refuses the change.
+    let (status, _) = call(&router, "PUT", &format!("/api/v2/artifacts/{id}/app"), &owner,
+        Some(json!({"name": "Access", "tier": "full"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, sharing) = call(&router, "GET", &format!("/api/v2/artifacts/{id}/sharing"), &owner, None).await;
+    assert_eq!(sharing["policy"]["link_allowed"], false, "{sharing}");
+    let (status, got) = share(&router, &owner, &id, "link", json!([])).await;
+    assert_eq!((status, got["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("link_not_allowed")), "{got}");
+}
+
+#[tokio::test]
+async fn new_permissions_go_live_only_when_a_person_approves_exactly_them() {
+    let (router, _) = setup().await;
+    let owner = who("ap_owner", None, None);
+    let (id, _) = browser_app(&router, &owner, "Approve").await;
+    let path = format!("/api/v2/artifacts/{id}");
+    call(&router, "PUT", &format!("{path}/app"), &owner, Some(json!({"name": "Approve", "tier": "full", "export_mcp": true}))).await;
+    patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": "bots"})).await;
+    let caps = json!({"connectors": [{"connector": "gmail", "tools": ["send"]}]});
+    call(&router, "PATCH", &path, &owner, Some(json!({"capabilities": caps}))).await;
+    let waiting = save(&router, &id, &owner, 1, Some("assistant")).await;
+    assert_eq!(waiting["pending_permissions"], json!({"added": ["Use Gmail"], "removed": [], "capabilities": caps}), "{waiting}");
+
+    let publish = |approve: Option<Value>| {
+        let mut body = json!({"expected_version": 1, "version": 2});
+        if let Some(approve) = approve {
+            body["approve_capabilities"] = approve;
+        }
+        body
+    };
+    // Nothing approved, an older review, and more than the version asks for.
+    let wider = json!({"ai": true, "connectors": caps["connectors"]});
+    for approve in [None, Some(json!({})), Some(wider)] {
+        let (status, got) = patch_app(&router, &id, &owner, publish(approve.clone())).await;
+        assert_eq!((status, got["code"].as_str()), (StatusCode::CONFLICT, Some("permissions_changed")), "{approve:?}: {got}");
+    }
+    assert!(refused(&patch_app(&router, &id, &via(&owner, "device"), publish(Some(caps.clone()))).await), "a device can't approve");
+    let app = app_of(&router, &id, &owner).await;
+    assert_eq!((app["pinned_version"].clone(), app["capability_snapshot"].clone()), (json!(1), json!({"export_mcp": true})));
+
+    let (status, got) = patch_app(&router, &id, &owner, publish(Some(caps.clone()))).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!((got["app"]["pinned_version"].clone(), got["app"]["pending_permissions"].clone()), (json!(2), Value::Null));
+    assert_eq!(got["app"]["capability_snapshot"], json!({"connectors": caps["connectors"], "export_mcp": true}));
+}
+
+#[tokio::test]
+async fn a_waiting_drafts_permissions_change_nothing_live_and_do_not_block_undo() {
+    let (router, _) = setup().await;
+    let owner = who("wd_owner", None, None);
+    let id = create(&router, &owner, "page", "Waiting").await;
+    let path = format!("/api/v2/artifacts/{id}");
+    let connector = |tools: Value| json!({"connectors": [{"connector": "gmail", "tools": tools}]});
+    call(&router, "PATCH", &path, &owner, Some(json!({"capabilities": connector(json!(["read"]))}))).await;
+    let (status, made) = call(&router, "PUT", &format!("{path}/app"), &owner, Some(json!({"name": "Waiting", "tier": "full"}))).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    patch_app(&router, &id, &owner, json!({"expected_version": 1, "update_mode": "mine"})).await;
+    assert_eq!(save(&router, &id, &owner, 1, None).await["published"], true);
+
+    // The draft swaps one approved tool for a stronger one.
+    call(&router, "PATCH", &path, &owner, Some(json!({"capabilities": connector(json!(["send"]))}))).await;
+    let held = save(&router, &id, &owner, 2, None).await;
+    assert_eq!((held["published"].clone(), held["can_undo"].clone()), (json!(false), json!(true)), "{held}");
+    assert_eq!(held["pending_permissions"]["added"], json!(["Use more Gmail actions"]));
+    let context = format!("/api/v2/artifact-runtime/{id}/context");
+    let (_, live) = call(&router, "GET", &context, &owner, None).await;
+    assert_eq!(live["capabilities"], connector(json!(["read"])), "{live}");
+
+    let (status, back) = patch_app(&router, &id, &owner, json!({"expected_version": 2, "version": 1})).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!((back["app"]["pinned_version"].clone(), back["app"]["capability_snapshot"].clone()), (json!(1), connector(json!(["read"]))));
+    let (_, live) = call(&router, "GET", &context, &owner, None).await;
+    assert_eq!(live["capabilities"], connector(json!(["read"])), "{live}");
 }

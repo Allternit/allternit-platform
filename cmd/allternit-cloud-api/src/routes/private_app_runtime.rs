@@ -35,6 +35,10 @@ pub(super) async fn install(
     if !input.reviewed_code || !available(&state, &id, &who.id).await? {
         return Ok(absent());
     }
+    // This grants access and moves the live version: a person's session only.
+    if !who.is_person() {
+        return Ok(artifacts::session_required().into_response());
+    }
     if secret().is_none() {
         return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
     }
@@ -96,8 +100,8 @@ pub(super) async fn install(
     sqlx::query("INSERT INTO private_app_releases(artifact_id,owner_id,version,bundle_id,grants) VALUES($1,$2,$3,$4,$5)")
         .bind(&id).bind(&who.id).bind(version).bind(&input.bundle_id).bind(json!(input.grants)).execute(&mut *tx).await?;
     let body = "Open this private app in your Allternit workspace.";
-    sqlx::query("INSERT INTO artifact_versions(artifact_id,version,body,body_format,meta,size_bytes,sha256,author_id)
-        VALUES($1,$2,$3,'private_app_bundle',$7,$4,$5,$6)")
+    sqlx::query("INSERT INTO artifact_versions(artifact_id,version,body,body_format,meta,size_bytes,sha256,author_id,author_kind)
+        VALUES($1,$2,$3,'private_app_bundle',$7,$4,$5,$6,'owner')")
         .bind(&id).bind(version).bind(body).bind(body.len() as i32).bind(hex::encode(Sha256::digest(body.as_bytes())))
         .bind(&who.id).bind(meta).execute(&mut *tx).await?;
     sqlx::query("UPDATE artifacts SET current_version=$2,app_pinned_version=$2,updated_at=now() WHERE id=$1")

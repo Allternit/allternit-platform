@@ -37,6 +37,26 @@ gizzi app export notes7 --mcp on
 - `gizzi app install <slug> [--level browser|app|full]` installs the app at that level (default `browser`). If the app needs more than you have allowed, it prints what it asks for and exits with code 2. Run it again with `--yes` to allow it. A level above what the app's owner allows is refused.
 - `gizzi app export <slug> --mcp on|off` turns the app's MCP export on or off. Only your own apps can be exported.
 
+## Updates
+
+```bash
+gizzi app updates notes7
+gizzi app publish notes7
+gizzi app undo notes7
+gizzi app domains notes7 --check
+```
+
+- `gizzi app updates <slug>` shows the update choice, the live version and any waiting version.
+- `gizzi app publish <slug>` publishes the waiting version.
+- `gizzi app undo <slug>` puts the previous version back. The undone version stays as a draft.
+- `gizzi app domains <slug> --check` checks the TXT and CNAME records of your custom domains. Custom domains are not available yet.
+
+After Gizzi saves a new version of an app, it prints a line that says whether the version is live or waiting.
+
+A version that asks for new permissions needs your approval with **Review**, then **Approve and publish**, on the web or in an app. Gizzi cannot approve it.
+
+Gizzi signs in with a token, so its saves count as bot edits, even when you typed them. `publish` and `undo` work only when the app is set to **Publish my edits and my bots' edits**, and the permissions and content format are unchanged. Otherwise the server refuses, and Gizzi prints a link to app settings so you can do it there. Gizzi cannot change the update choice, access or domains. In the terminal UI, use `/app updates`, `/app publish`, `/app undo` and `/app domains <slug> --check`.
+
 ## Who can reach an app's data
 
 ```bash
@@ -61,9 +81,7 @@ gizzi share stop shl_123
 - `gizzi share list` shows your links (`--all` adds stopped ones).
 - `gizzi share <app-slug>` makes a hosted link for an app and prints its address.
 - `gizzi share stop <id>` revokes a link. `gizzi share pause <id>` pauses it, and `--resume` turns it back on.
-- `gizzi share <app-slug> --with a@x.com,b@y.com` shares an app with those people. Add `--level view|comment|edit` to set what they can do.
-- `gizzi share <app-slug> --remove a@x.com` takes one person off the app.
-- `gizzi share <app-slug> --private` makes the app private again, so only you can open it.
+- Who can open an app changes only with you signed in, on the web or in the app. `gizzi share <app-slug>` with `--with`, `--remove` or `--private` changes nothing and prints the page where you can do it.
 - Without `--with`, `--remove` or `--private`, `gizzi share <app-slug>` makes a hosted link as before. See [Sharing an app](/guides/artifact-apps#who-can-open-an-app).
 - `gizzi share <port>` shares a local port as a live link. It prints the URL and a token (visitors send the token as the `X-Allternit-Share-Token` header), keeps running, and Ctrl-C stops and revokes the link. Add `--public` to let anyone with the link open it, with no token. It needs allternit-api running on this computer. `gizzi share list`, `stop` and `pause` cover live links too: a running live link stops serving on its next heartbeat after `stop` or `pause`.
 

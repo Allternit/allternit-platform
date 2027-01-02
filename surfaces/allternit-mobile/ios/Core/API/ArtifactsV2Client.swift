@@ -834,7 +834,7 @@ extension ArtifactsV2Client {
         return try await dataAccessCall(path: "api/v2/artifacts/\(Self.escape(id))/data-access/shared_data", method: "PUT", body: body)
     }
 
-    private func dataAccessCall(path: String, method: String = "GET", body: Data? = nil) async throws -> AppDataAccess {
+    private func dataAccessCall<T: Decodable>(path: String, method: String = "GET", body: Data? = nil) async throws -> T {
         let request: URLRequest
         do {
             request = try await self.request(path: path, method: method, body: body)
@@ -853,7 +853,166 @@ extension ArtifactsV2Client {
         guard (200...299).contains(http.statusCode) else {
             throw AppDataAccessFailure(status: http.statusCode, code: APIErrorBody.parse(data).code)
         }
-        return try JSONDecoder().decode(AppDataAccess.self, from: data)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+// MARK: - App settings (release, website and domains)
+
+/// `app` in `GET|PATCH /api/v2/artifacts/:id/app`. An older server leaves out
+/// `update_mode` and every field after it.
+struct AppRelease: Decodable, Equatable, Sendable {
+    struct LastUpdate: Decodable, Equatable, Sendable {
+        let version: Int
+        let previousVersion: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case version
+            case previousVersion = "previous_version"
+        }
+    }
+
+    /// What the waiting version may do that the approved one may not, and the reverse.
+    struct PendingPermissions: Decodable, Equatable, Sendable {
+        /// Short plain names, e.g. "Use AI".
+        let added: [String]
+        let removed: [String]
+        /// Sent back as received: the server compares it with the version's own.
+        let capabilities: JSONValue
+
+        /// Only taking permissions away needs no review.
+        var needsReview: Bool { !added.isEmpty || removed.isEmpty }
+    }
+
+    let slug: String
+    let name: String?
+    let pinnedVersion: Int?
+    let autoPublish: Bool?
+    /// ask | mine | bots
+    let updateMode: String?
+    let currentVersion: Int?
+    /// nil when the live version is the latest.
+    let pendingVersion: Int?
+    let lastUpdate: LastUpdate?
+    let canUndo: Bool?
+    /// Owner only; nil when the waiting version asks for nothing different.
+    let pendingPermissions: PendingPermissions?
+
+    enum CodingKeys: String, CodingKey {
+        case slug, name
+        case pinnedVersion = "pinned_version"
+        case autoPublish = "auto_publish"
+        case updateMode = "update_mode"
+        case currentVersion = "current_version"
+        case pendingVersion = "pending_version"
+        case lastUpdate = "last_update"
+        case canUndo = "can_undo"
+        case pendingPermissions = "pending_permissions"
+    }
+}
+
+/// `PATCH /api/v2/artifacts/:id/app`. Fields left nil are not sent.
+struct AppReleaseChange: Encodable, Sendable {
+    /// The live version this change starts from; the server answers 409 when it moved.
+    let expectedVersion: Int
+    var version: Int? = nil
+    var updateMode: String? = nil
+    /// Only for an older server, which needs it with every change.
+    var autoPublish: Bool? = nil
+    /// The permissions the owner approved for `version`.
+    var approveCapabilities: JSONValue? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case expectedVersion = "expected_version"
+        case updateMode = "update_mode"
+        case autoPublish = "auto_publish"
+        case approveCapabilities = "approve_capabilities"
+    }
+}
+
+/// `GET /api/v2/artifacts/:id/site`, owner only.
+struct AppWebsite: Decodable, Equatable, Sendable {
+    let enabled: Bool
+    let formHandle: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case formHandle = "form_handle"
+    }
+}
+
+/// `GET /api/v2/artifacts/:id/site/domains`, owner only.
+struct AppDomains: Decodable, Equatable, Sendable {
+    struct Domain: Decodable, Identifiable, Equatable, Sendable {
+        let id: String
+        let hostname: String
+        let txtName: String
+        let txtValue: String
+        /// dns | certificate | active | paused | conflict | error
+        let status: String
+
+        enum CodingKeys: String, CodingKey {
+            case id, hostname, status
+            case txtName = "txt_name"
+            case txtValue = "txt_value"
+        }
+    }
+
+    /// The CNAME value; nil while custom domains are off.
+    let target: String?
+    /// The app has a public website a domain can point at.
+    let ready: Bool
+    let domains: [Domain]
+}
+
+/// `POST /api/v2/artifacts/:id/site/domains/:key/check`. A look at DNS only;
+/// the server's own checker decides when a domain connects.
+struct AppDomainCheck: Decodable, Equatable, Sendable {
+    /// found | missing | wrong | unknown
+    let txt: String
+    /// found | missing | unknown
+    let cname: String
+}
+
+extension ArtifactsV2Client {
+    private struct AppReleaseBody: Decodable { let app: AppRelease? }
+    private struct Ignored: Decodable {}
+
+    private static func appPath(_ id: String, _ rest: String) -> String {
+        "api/v2/artifacts/\(escape(id))/\(rest)"
+    }
+
+    /// nil when the artifact is not an app.
+    func appRelease(id: String) async throws -> AppRelease? {
+        let result: AppReleaseBody = try await dataAccessCall(path: Self.appPath(id, "app"))
+        return result.app
+    }
+
+    func changeAppRelease(id: String, _ change: AppReleaseChange) async throws {
+        let _: Ignored = try await dataAccessCall(path: Self.appPath(id, "app"), method: "PATCH",
+                                                  body: try JSONEncoder().encode(change))
+    }
+
+    func appWebsite(id: String) async throws -> AppWebsite {
+        try await dataAccessCall(path: Self.appPath(id, "site"))
+    }
+
+    func appDomains(id: String) async throws -> AppDomains {
+        try await dataAccessCall(path: Self.appPath(id, "site/domains"))
+    }
+
+    func connectAppDomain(id: String, hostname: String) async throws {
+        let _: Ignored = try await dataAccessCall(path: Self.appPath(id, "site/domains"), method: "POST",
+                                                  body: try JSONEncoder().encode(["hostname": hostname]))
+    }
+
+    func checkAppDomain(id: String, domain: String) async throws -> AppDomainCheck {
+        try await dataAccessCall(path: Self.appPath(id, "site/domains/\(Self.escape(domain))/check"), method: "POST")
+    }
+
+    func removeAppDomain(id: String, domain: String) async throws {
+        let _: Ignored = try await dataAccessCall(path: Self.appPath(id, "site/domains/\(Self.escape(domain))"), method: "DELETE")
     }
 }
 

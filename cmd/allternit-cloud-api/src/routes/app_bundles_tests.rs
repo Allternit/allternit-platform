@@ -187,3 +187,26 @@ async fn private_install_does_not_disclose_other_owners_or_leave_revoked_leases(
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM private_app_leases")
         .fetch_one(&state.db).await.unwrap(), 0);
 }
+
+/// The dev token is an API token, so it owns the app but is not a person.
+#[tokio::test]
+#[serial_test::serial]
+async fn tokens_cannot_publish_or_revoke_an_apps_bundle() {
+    let _g = dev_token_on();
+    let state = setup().await;
+    sqlx::raw_sql("ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS app_slug TEXT,
+        ADD COLUMN IF NOT EXISTS app_permission_tier TEXT,
+        ADD COLUMN IF NOT EXISTS app_install_scope TEXT")
+        .execute(&state.db).await.unwrap();
+    sqlx::query("INSERT INTO artifacts(id,owner_id,kind,title,app_slug,app_permission_tier,app_install_scope)
+        VALUES ('art_mine',$1,'page','Mine','mine','app','private')")
+        .bind(DEV_USER).execute(&state.db).await.unwrap();
+    for (method, path, body) in [
+        ("POST", "bundle", json!({"bundle_id":"bnd_x","expected_version":1,"public_files":true})),
+        ("DELETE", "bundle", Value::Null),
+        ("POST", "bundle-private", json!({"bundle_id":"bnd_x","expected_version":1,"reviewed_code":true})),
+    ] {
+        let (status, got) = call(&state, method, &format!("/api/v2/artifacts/art_mine/{path}"), body).await;
+        assert_eq!((status, got["code"].as_str()), (StatusCode::FORBIDDEN, Some("session_required")), "{method} {path}: {got}");
+    }
+}

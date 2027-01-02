@@ -615,6 +615,7 @@ mod layout_tests {
 }
 
 // A grant can only select a named record in the dedicated widget namespace.
+// While a newer version waits, only the approved snapshot (below) decides.
 // App inboxes, arbitrary keys, shared records and raw object payloads are excluded.
 async fn metric_value(db: &sqlx::PgPool, app: &str, user: &str, metric: &str) -> Result<Value> {
     if crate::routes::share_links::subject_killed(db, Some(app), None).await? {
@@ -627,7 +628,7 @@ async fn metric_value(db: &sqlx::PgPool, app: &str, user: &str, metric: &str) ->
              AND s.key=$3 AND s.bytes<=4096
          WHERE a.id=$1 AND a.owner_id=$2 AND a.kind='page' AND a.runtime_version<>1
              AND a.app_permission_tier IN ('app','full') AND a.app_slug IS NOT NULL
-             AND a.capabilities->'storage'='true'::jsonb AND COALESCE(o.enabled,true)",
+             AND (a.app_pinned_version<>a.current_version OR a.capabilities->'storage'='true'::jsonb) AND COALESCE(o.enabled,true)",
     )
     .bind(app)
     .bind(user)

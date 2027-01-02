@@ -3,7 +3,7 @@
  * (Apps + MCP 2026, plan v3 lane 43). Talks to cloud-api:
  *   GET  /api/v1/apps                       shelf {yours, servers}
  *   POST /api/v1/apps/:kind/:ref/install    {granted_tier, consent?}
- *   GET|PUT /api/v2/artifacts/:id/app
+ *   GET|PUT|PATCH /api/v2/artifacts/:id/app (PATCH: publish and undo; the mode needs a signed-in person)
  *   GET /api/v2/artifacts/:id/data-access   (changes need a signed-in person, never this client)
  *   GET|POST /api/v1/share-links, DELETE /:id, POST /:id/pause
  */
@@ -214,3 +214,102 @@ export const putSharing = (id: string, s: Sharing) =>
   })
 
 export const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
+
+/** The app record, with the update fields. Older servers omit all but pinned_version and auto_publish. */
+export type AppUpdates = {
+  slug?: string
+  pinned_version?: number | null
+  auto_publish?: boolean
+  update_mode?: "ask" | "mine" | "bots"
+  current_version?: number
+  pending_version?: number | null
+  last_update?: { version: number; previous_version: number | null; by: string; automatic: boolean; at: string } | null
+  can_undo?: boolean
+  /** The pending version asks for permissions the owner has not approved. */
+  pending_permissions?: { added: string[]; removed: string[] } | null
+}
+
+const MODES = {
+  ask: "Ask me first (Every update waits for your OK.)",
+  mine: "Publish my edits (Your saves go live. Bot edits wait for your OK.)",
+  bots: "Publish my edits and my bots' edits (Bots publish without asking. You can undo each update. New permissions, access and domains still need your OK.)",
+}
+
+/** Where the owner changes the mode, and does what a terminal's device token may not. */
+export const appSettingsPage = (slug: string) => `https://ai.allternit.com/app/${slug}?settings=1`
+
+const appPath = (ref: string) => `/api/v2/artifacts/${encodeURIComponent(ref)}/app`
+
+async function loadUpdates(slug: string): Promise<{ ref: string; app: AppUpdates }> {
+  if (!validSlug(slug)) throw new Error("Choose a slug from gizzi app list.")
+  const hit = await findApp(slug)
+  if (hit.kind !== "artifact") throw new Error("Choose an account app.")
+  const { app } = await cloud<{ app: AppUpdates | null }>("GET", appPath(hit.ref))
+  if (!app) throw new Error("That artifact is not an app.")
+  // Older servers don't report the pending version: work it out from the latest one.
+  if (app.pending_version === undefined && app.current_version === undefined) {
+    const latest = await cloud<{ current_version?: number }>("GET", `/api/v2/artifacts/${encodeURIComponent(hit.ref)}`).catch(() => undefined)
+    const live = app.pinned_version
+    if (latest?.current_version && live && latest.current_version > live) app.pending_version = latest.current_version
+  }
+  return { ref: hit.ref, app }
+}
+
+export function formatUpdates(slug: string, app: AppUpdates): string {
+  const mode = app.update_mode
+    ? MODES[app.update_mode] ?? app.update_mode
+    : app.auto_publish === undefined
+      ? undefined
+      : app.auto_publish ? "Publish automatically" : MODES.ask
+  // This terminal's token counts as a bot, so the server takes these two only in "bots" mode.
+  const allowed = app.update_mode === undefined || app.update_mode === "bots"
+  const needs = app.pending_permissions?.added ?? []
+  return [
+    app.pinned_version ? `Version ${app.pinned_version} is live` : "No version is live",
+    app.pending_version
+      ? `Version ${app.pending_version} is ready. ` +
+        (allowed && !app.pending_permissions ? `Publish: gizzi app publish ${slug}` : "Publish it in app settings.")
+      : undefined,
+    needs.length ? `Needs new permissions: ${needs.join(", ")}` : undefined,
+    mode ? `When there is an update: ${mode}` : undefined,
+    app.can_undo && allowed ? `Undo: gizzi app undo ${slug}` : undefined,
+    `App settings  ${appSettingsPage(slug)}`,
+  ].filter(Boolean).join("\n")
+}
+
+export async function appUpdates(slug: string): Promise<AppUpdates> {
+  return (await loadUpdates(slug)).app
+}
+
+async function moveLive(slug: string, ref: string, app: AppUpdates, version: number): Promise<void> {
+  try {
+    await cloud("PATCH", appPath(ref), {
+      expected_version: app.pinned_version,
+      version,
+      // Older servers require this field; newer ones keep the mode without it.
+      ...(app.update_mode ? {} : { auto_publish: app.auto_publish ?? false }),
+    })
+  } catch (e) {
+    if (e instanceof AppsError && (e.code === "session_required" || e.code === "permissions_changed"))
+      throw new AppsError(e.code, e.status, `Open app settings to do this: ${appSettingsPage(slug)}`)
+    if (e instanceof AppsError && e.status === 409)
+      throw new AppsError(e.code, e.status, "The app changed. Run the command again.")
+    throw e
+  }
+}
+
+export async function publishPending(slug: string): Promise<string> {
+  const { ref, app } = await loadUpdates(slug)
+  if (!app.pending_version) return `Nothing to publish.${app.pinned_version ? ` Version ${app.pinned_version} is live.` : ""}`
+  await moveLive(slug, ref, app, app.pending_version)
+  return `Version ${app.pending_version} is live`
+}
+
+export async function undoUpdate(slug: string): Promise<string> {
+  const { ref, app } = await loadUpdates(slug)
+  if (!app.update_mode) return "This server doesn't support undo yet."
+  const previous = app.last_update?.previous_version
+  if (!previous || app.can_undo === false) return "Nothing to undo."
+  await moveLive(slug, ref, app, previous)
+  return `Back on version ${previous}`
+}

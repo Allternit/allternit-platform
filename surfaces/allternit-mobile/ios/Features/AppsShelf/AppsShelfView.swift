@@ -11,6 +11,7 @@ struct AppsShelfView: View {
     @State private var draftNotice: String? = OutboxStore.deliveryDraftNotice
     @State private var opened: OpenedApp?
     @State private var stopping: AppsShareLink?
+    @State private var settings: AppsShelfRow?
     /// Inside the MCP Apps docking page: no scroll view of its own.
     var embedded = false
     /// Search text (lowercased), the Filter's section and the View layout.
@@ -60,6 +61,7 @@ struct AppsShelfView: View {
                              onCancel: { model.consent = nil })
                 .presentationDetents([.medium])
         }
+        .sheet(item: $settings, onDismiss: { Task { await model.refresh() } }) { row in AppSettingsView(row: row) }
         .fullScreenCover(item: $opened) { app in
             AppsOpenedView(app: app) { opened = nil }
         }
@@ -138,6 +140,7 @@ struct AppsShelfView: View {
                     ForEach(rows) { row in
                         AppsShelfRowView(row: row, busy: model.busy.contains(row.id),
                                          onOpen: { open(row) },
+                                         onSettings: { settings = row },
                                          onInstall: { model.requestInstall(row) },
                                          onPin: { Task { await model.togglePin(row) } },
                                          onRemove: { Task { await model.uninstall(row) } })
@@ -207,6 +210,7 @@ private struct AppsShelfRowView: View {
     let row: AppsShelfRow
     let busy: Bool
     let onOpen: () -> Void
+    let onSettings: () -> Void
     let onInstall: () -> Void
     let onPin: () -> Void
     let onRemove: () -> Void
@@ -222,7 +226,15 @@ private struct AppsShelfRowView: View {
                 }
                 Spacer(minLength: 0)
                 if busy { ProgressView() }
-                if let url = row.setupAddress {
+                if row.ownedArtifactId != nil {
+                    Button { Haptics.light(); onSettings() } label: {
+                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(Color("TextPrimary"))
+                    .accessibilityLabel("App settings for " + row.name)
+                } else if let url = row.setupAddress {
                     Link(destination: url) {
                         Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
                     }

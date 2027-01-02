@@ -9,7 +9,7 @@ When Public website is available, the website owner can publish a standalone HTM
 
 1. Create a separate HTML artifact in Composer. Start with a single file containing the page, inline styles and scripts. Ask Composer to use the Allternit public site SDK for actions. Remote scripts and arbitrary network requests are blocked.
 2. Check the source and sharing policy before choosing link visibility. Open **Make app**, use **View only** with link access and save the app.
-3. Open **Public website**. Check the published version and preview. The preview disables scripts, navigation and submissions. A page that renders with JavaScript may look incomplete.
+3. In app settings, open **Website form**, then **Public website**. Check the published version and preview. The preview disables scripts, navigation and submissions. A page that renders with JavaScript may look incomplete.
 4. Start without a connection, choose an enabled public form you own, or enter a provisioned service handle. Review the capabilities, prerequisites and examples. Copy an example into Composer to add an action. Saving a grant alone does not add controls to the page.
 5. Review the public version and access, confirm, then open the site link in a signed-out window. Test with synthetic data before sharing. Keep the internal workspace link separate.
 
@@ -17,28 +17,30 @@ A form receives answers without granting inbox access. Managed services require 
 
 ## Update, restore or stop
 
-Edit in Composer and publish the new version from Make app. The next page load at the same address reads that release. No API or site host rebuild is needed. A page already open keeps its current content until reload. Changing the connection to a managed address can change the URL.
+Edit in Composer and publish the new version from [app settings](/guides/app-setup#app-settings). The next page load at the same address reads that release. No API or site host rebuild is needed. A page already open keeps its current content until reload. Changing the connection to a managed address can change the URL.
 
-Automatic publishing is optional. Turn it on at the latest saved release. Compatible owner saves advance it. Assistant or collaborator edits, permission changes and incompatible versions need review. Restore a known version from release history and check the same address. Restoration leaves stored records intact. Reload after a conflict before confirming again.
+The website follows the app's published version. **When there is an update** in [app settings](/guides/app-setup#when-there-is-an-update) decides which saves publish on their own. The default is **Ask me first**. Use **Undo** or restore a known version from release history, then check the same address. Restoration leaves stored records intact. Reload after a conflict before confirming again.
 
 Disable the website from its settings to stop serving the page. Separately revoke link sharing, published forms and other links if needed. A managed service that required this site stays blocked when its binding is disabled.
 
 ## Find capabilities
 
-On desktop, web and the web app on your phone, use **Make app → Public website**. On iOS and Android open **Public site capabilities** from Your apps or the Apps shelf, then follow the library link to edit on the web. In Gizzi Code use `gizzi app capabilities`, `gizzi app capabilities forms --copy` or `/app capabilities` in the terminal interface. The [developer reference](/api/apps-mcp-2026#public-site-runtime) covers the SDK.
+On desktop, web and the web app on your phone, open app settings, then **Website form → Public website**. On iOS and Android open **Public site capabilities** from Your apps or the Apps shelf, then follow the library link to edit on the web. In Gizzi Code use `gizzi app capabilities`, `gizzi app capabilities forms --copy` or `/app capabilities` in the terminal interface. The [developer reference](/api/apps-mcp-2026#public-site-runtime) covers the SDK.
 
 ## Connect a domain you own
 
-In **Make app → Public website → Domains & publishing**, check the Allternit address and published release. On iOS or Android, choose **Domains & publishing** under your app in **Your apps**. The mobile shortcut opens the owner controls in your browser. Sign in with the account that owns the app.
+Custom domains are not available yet. Your Allternit address works. The steps below describe how setup works once domains are turned on.
 
-1. Enable the public website first. If custom setup is off, the Allternit address still works.
-2. Enter a hostname such as `www.example.com`. Add the root separately if your DNS provider supports it. Keep your current website running during verification.
-3. Select **Get verification record** and add the exact TXT name and value to your DNS provider. Some providers add the domain automatically. Keep the TXT record in place. **Refresh status** reads the latest automatic check.
-4. When ownership is verified, save your current routing records before switching. Only change the web hostname displayed. Leave mail and other records alone. Use the CNAME target shown in the panel. For a root domain, use supported CNAME flattening or connect www and set a root redirect with your DNS provider. Switching a live website can interrupt access while HTTPS activates.
-5. Wait for **Connected · HTTPS active**, open the page from another browser and test public navigation before sharing. Choose **Show QR code** or copy the address.
+A custom domain needs a public website and access set to **Anyone with the link**. Otherwise you see "To use your own domain, set access to Anyone with the link."
 
-Up to five exact hostnames, including pending requests, can point to one website. All use the same published version. A domain does not grant access to private apps. To disconnect, remove the web routing record or restore your old site first, then confirm **Disconnect** and remove the proof. Disabling publication stops all addresses. Transfer of the source artifact removes the connections.
+1. In app settings, open **Custom domain**. Enter a hostname such as `www.example.com` and choose **Connect**.
+2. You see two records together, a TXT record and a CNAME record. Add both where you bought the domain, with the exact names and values shown. Names are full hostnames. Some providers add the domain part automatically. Leave mail and other records alone.
+3. If the address already shows a website, it will switch to your app. Save your current records before you change them. For a root domain, use CNAME flattening if your provider supports it, or connect `www` and redirect the root to it.
+4. Choose **Check DNS** to see whether each record is found. A check does not connect the domain by itself. Wait at least 20 seconds between checks.
+5. The status changes from **Waiting for DNS** to **Connected**. Open the address in another browser before you share it.
+
+Up to five exact hostnames, including pending ones, can point to one website. All use the same published version. A domain does not grant access to private apps. To disconnect, restore your old DNS records first, then choose **Remove** and **Remove domain**. Disabling publication stops all addresses. Transfer of the source artifact removes the connections.
 
 **Site usage** reports approximate HTML reads today in UTC across all addresses, including bots, and published HTML bytes. When a managed service is connected, owners can see saved media bytes and their enabled analysis request count. These counters are for activity monitoring and can miss reads under load. Use your billing records for charges.
 
-For a read-only summary run `gizzi app domains <slug>` or `/app domains <slug>` in the terminal UI. The output includes the owner settings link. DNS proof values appear only in owner settings.
+For a read-only summary run `gizzi app domains <slug>` or `/app domains <slug>` in the terminal UI. Add `--check` to the command to check DNS. The output includes the owner settings link. DNS proof values appear only in owner settings.

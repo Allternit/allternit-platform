@@ -22,7 +22,8 @@ An artifact app is an `artifacts` record with these additive columns.
 | `app_name`, `app_icon` | Display name and icon. |
 | `app_slug` | 16 characters from `a-z0-9`, letter first, set once, unique. The hosted address is `https://SLUG.allternitusercontent.com`. |
 | `app_pinned_version` | Active published version. |
-| `app_auto_publish` | Owner opt-in for compatible saves. Defaults to false. |
+| `app_update_mode` | `ask` (default), `mine` or `bots`. |
+| `app_auto_publish` | True whenever the mode is not `ask`. |
 | `app_capability_snapshot` | The capabilities the version declares. Compared with the install's grant. |
 | `app_permission_tier` | `browser`, `app` or `full`. |
 | `app_install_scope` | `private`, `people`, `org` or `link`. |
@@ -48,9 +49,9 @@ Capability names in `granted_capabilities` and the snapshot are `storage`, `ai`,
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/v2/artifacts/{id}/app` | The app record, or `{app: null}`. |
+| `GET /api/v2/artifacts/{id}/app` | The app record, or `{app: null}`. See [update fields](#update-modes-and-undo). |
 | `PUT /api/v2/artifacts/{id}/app` | Owner only. Body `{name, icon?, tier, install_scope?, tools?, skill_ref?, pinned_version?, export_mcp?}`. Unknown fields are refused. `422 invalid_install_scope`. |
-| `PATCH /api/v2/artifacts/{id}/app` | Owner only. Send `{version, expected_version, auto_publish}`. A stale publication, incompatible format or changed capability snapshot returns 409. No change to the slug, access list, tools or install tier. |
+| `PATCH /api/v2/artifacts/{id}/app` | Owner only. Send `{expected_version, version?, update_mode?, auto_publish?, approve_capabilities?}`. Returns the GET shape under `app`. A stale publication or incompatible format returns `409 release_conflict`. Unapproved new permissions return `409 permissions_changed`. No change to the slug, access list, tools or install tier. |
 | `GET /api/v2/public/apps/{slug}` | Public app record. `404` for private apps; `410` when killed; `install` and `install_reason` (`tier_too_high`, `org_only`); `no-store`. |
 | `GET /api/v1/apps` | Returns `yours` and `servers`. Artifacts includes all `yours` rows and installed `servers` rows. Deduplicate by kind and reference. The catalog retains uninstalled servers. A single active delivery membership uses the workspace name. Multiple matches keep the generic crew label. Opening a card uses the existing grant and launch route. |
 | `POST /api/v1/apps/{kind}/{ref}/install` | Body `{granted_tier, pinned?, consent?}`. Returns `{install, needs_consent, requested_tier?, added_capabilities?}`. `403 tier_not_allowed` above the cap. |
@@ -232,7 +233,40 @@ For artifacts, `GET /api/v1/apps` returns `published_version` and nullable `lock
 
 ## Hosted release lifecycle
 
-Migration 192 records version changes and automatic publishing settings in `hosted_app_history`. Set automatic publishing only on the latest saved version. The save transaction advances the published version when the author is the owner, the previous version was live and format and capabilities still match. Assistant and collaborator edits pause it. PUT replaces app configuration and clears automatic publishing. Restoring a version keeps stored user data. Signed-in pinned installations use the installed version through the hosted content and MCP resource readers. App publishing and the original artifact’s sharing settings are separate.
+Migrations 192 and 212 record version changes in `hosted_app_history`, with the previous version and the cause (`owner`, `auto_owner` or `auto_bot`). The published version advances on save only when the previous version was live, the new version is the next one, format and capabilities match, the body is not blank, and the author is the owner, or a bot while the mode is `bots`. Edits by other members never advance it. Otherwise the draft waits and the mode does not change. `PUT` replaces app configuration and keeps the update mode. Restoring a version keeps stored user data. Signed-in pinned installations use the installed version through the hosted content and MCP resource readers. App publishing and the original artifact’s sharing settings are separate.
+
+### Update modes and Undo
+
+`GET /api/v2/artifacts/{id}/app` adds these fields. `auto_publish` stays.
+
+| Field | Value |
+| --- | --- |
+| `update_mode` | `ask`, `mine` or `bots`. |
+| `current_version` | The latest saved version. |
+| `pending_version` | The waiting version, or null when the latest is live. |
+| `last_update` | `{version, previous_version, by, automatic, at}` or null. `by` is `owner` or `bot`. |
+| `can_undo` | Whether Undo is possible. |
+| `pending_permissions` | Owner only. Null, or `{added, removed, capabilities}` when the waiting version capabilities differ from the approved ones. `added` and `removed` are short names such as "Use AI". |
+
+In `PATCH`, `update_mode` wins over `auto_publish`. The older body `{version, expected_version, auto_publish}` still works and can never select `bots`. To undo, send `{"version": last_update.previous_version, "expected_version": live}`. The mode stays and the undone version stays as a waiting draft.
+
+A waiting version never changes what the live app or its website can do. To publish a version with new permissions, a signed-in person sends `version`, `expected_version` and `approve_capabilities` set to `pending_permissions.capabilities` exactly as received. A forward move without it returns `409 permissions_changed`: "This version asks for new permissions. Review them first."
+
+### Who made a save
+
+The server sets the author kind. A signed-in owner's save is `owner`, unless the request says `author: "assistant"`. A signed-in save by another editor is `member`. Saves marked `assistant`, and saves with a device or API token, are `bot`. The client can only lower this, never raise it. Owner saves typed through Gizzi count as bot saves.
+
+### Limits for tokens
+
+Calls without a signed-in person session (device or API token) get `403 session_required` for these:
+
+- `PATCH .../app` that changes the live version, unless the mode is `bots` and capabilities and format are unchanged.
+- `PATCH .../app` that changes `update_mode` or `auto_publish`.
+- `PUT .../app` on an artifact that is already an app. Creating an app works as before.
+- Changing visibility, organization access or shares of an artifact that is already an app.
+- Connecting or disconnecting a domain. Listing and checking stay allowed for the owner.
+
+Existing API token scripts that call `PUT .../app` or change sharing on an existing app now get 403.
 
 ## Hosted form contract
 
@@ -292,12 +326,13 @@ GET `/api/v2/public/site-capabilities` returns capabilities with id, title, desc
 The signed-in caller can pin an owned artifact app or an installed, visible app. The API returns 404 for an unavailable target and 400 for an invalid body. Removing a shortcut is idempotent. The preference is scoped to the account and cleared on uninstall. The existing install field `pinned` controls version locking independently.
 ## Custom website domains
 
-Migration 207 adds owner-only controls under `/api/v2/artifacts/{id}/site/domains`. All endpoints require the signed-in artifact owner. Use the [publishing guide](/guides/public-sites#connect-a-domain-you-own) for the DNS sequence.
+Migration 207 adds owner-only controls under `/api/v2/artifacts/{id}/site/domains`. Custom domains are not available yet. Connect and disconnect require the signed-in artifact owner. Use the [publishing guide](/guides/public-sites#connect-a-domain-you-own) for the DNS sequence.
 
 | Method | Path relative to the collection | Result |
 | --- | --- | --- |
 | GET | collection | `ready`, `host`, nullable CNAME `target`, aggregate `usage`, and `domains` with id, hostname, txt_name, txt_value, checked_at and status |
 | POST | collection | Send `{"hostname":"www.example.com"}` for a published eligible site. Creates a pending verification. Duplicate or sixth binding returns 409, invalid input 422, setup off 503. |
+| POST | `/{key}/check` | Returns `{txt, cname, status, checked_at}`. `txt` is `found`, `missing`, `wrong` or `unknown`. `cname` is `found`, `missing` or `unknown`. The result is advisory and does not change ownership or serving state. `429 check_too_soon` within 20 seconds, `404` for an unknown domain. |
 | DELETE | `/{bindingId}` | Disconnects that binding immediately and queues provider cleanup. A stale ID or wrong owner returns 404. |
 
 Pending DNS entries do not reserve the address. A single matching TXT proof allows the provisioning service to request the certificate. Status is one of `dns`, `conflict`, `certificate`, `active`, `paused` or `error`. Only an active hostname and active certificate with a current verification lease may serve content. Lease expiry, a definitive loss of proof, publication disablement, ownership transfer and kill switches prevent resolution. Temporary provider failures never renew a lease.

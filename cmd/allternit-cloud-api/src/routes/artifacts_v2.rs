@@ -43,7 +43,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
 
 use crate::artifacts::access::{
-    compute_access, visible_version, Access, AccessFacts, Caller, ShareGrant,
+    compute_access, visible_version, Access, AccessFacts, Caller, ShareGrant, Via,
 };
 use crate::artifacts::error::ArtifactError;
 use crate::artifacts::sharing::{
@@ -228,6 +228,30 @@ pub(crate) fn ts(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Micros, true)
 }
 
+/// Whether the request is a person's own interactive session. OAuth access
+/// tokens pass the same Clerk check as sessions, and agent or runtime calls can
+/// carry the person's token, so both are ruled out here.
+pub(crate) async fn person_session(headers: &HeaderMap) -> bool {
+    if crate::routes::kernel_relay::machine_marker(headers).is_some() {
+        return false;
+    }
+    // Tests stand in for a session with this header (see account_projects::member).
+    #[cfg(test)]
+    if headers.contains_key("x-test-session-user") {
+        return true;
+    }
+    crate::routes::sign_requests::interactive_signer(headers).await.is_ok()
+}
+
+/// 403 for what only a person may change about an app.
+pub(crate) fn session_required() -> ArtifactError {
+    ArtifactError::coded(
+        StatusCode::FORBIDDEN,
+        "session_required",
+        "Only you can do this, signed in to Allternit. Open the app's settings. Bots and API keys can't.",
+    )
+}
+
 pub(crate) async fn caller(state: &ApiState, headers: &HeaderMap) -> Result<Caller> {
     // D15: an app origin (<slug>.allternitusercontent.com) never acts with a
     // workspace session; it uses an app session (app_handoff) or nothing.
@@ -245,10 +269,21 @@ pub(crate) async fn caller(state: &ApiState, headers: &HeaderMap) -> Result<Call
             image_url: None,
             org_id: field("org_id"),
             org_role: field("org_role"),
+            via: match field("via").as_deref() {
+                None => Via::Session,
+                Some("device") => Via::Device,
+                Some(_) => Via::ApiToken,
+            },
         });
     }
     match auth::resolve_user_scoped(&state.db, headers, "compute").await {
-        Ok(user) => Ok(Caller::from_resolved(&user)),
+        Ok(user) => {
+            let mut who = Caller::from_resolved(&user);
+            if who.is_person() && !person_session(headers).await {
+                who.via = Via::ApiToken;
+            }
+            Ok(who)
+        }
         // A paired device's `gizzi login` token (`allternit_runtime_…`) acts
         // as the device's owner, with no org or email (the gizzi
         // `artifact_*` tools fall back to it when no API key is set). Same
@@ -258,7 +293,7 @@ pub(crate) async fn caller(state: &ApiState, headers: &HeaderMap) -> Result<Call
                 return Err(primary.into());
             };
             let device = runtime_device_for_token(&state.db, token, None).await?;
-            Ok(Caller { id: device.user_id, ..Caller::default() })
+            Ok(Caller { id: device.user_id, via: Via::Device, ..Caller::default() })
         }
     }
 }
@@ -270,6 +305,69 @@ async fn fetch_row(db: &PgPool, id: &str) -> Result<Option<ArtifactRow>> {
     .bind(id)
     .fetch_optional(db)
     .await?)
+}
+
+/// What the live app may use: the capabilities its owner approved
+/// (`app_capability_snapshot`), never what a draft asks for. `declared` is the
+/// artifact's own list, which belongs to its latest version. While a newer
+/// version waits, that list is the draft's and is ignored; when the live version
+/// is the latest it still narrows the approval. Pages that are not apps (no tier,
+/// as in `app_gate`) use what they declare.
+fn live_capabilities(declared: &Value, approved: Option<&Value>, is_app: bool, waiting: bool) -> Value {
+    if !is_app {
+        return declared.clone();
+    }
+    let on = |caps: &Value, key: &str| caps.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let connectors = |caps: &Value| caps.get("connectors").and_then(Value::as_array).cloned().unwrap_or_default();
+    let tools = |entry: &Value| entry.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
+    let none = json!({});
+    let approved = approved.unwrap_or(&none);
+    let mut out = Map::new();
+    for key in ["storage", "ai"] {
+        if on(approved, key) && (waiting || on(declared, key)) {
+            out.insert(key.to_string(), json!(true));
+        }
+    }
+    let mut kept = connectors(approved);
+    if !waiting {
+        let declared = connectors(declared);
+        kept = kept
+            .iter()
+            .flat_map(|a| declared.iter().filter(move |d| d["connector"] == a["connector"]).map(move |d| (a, d)))
+            .filter_map(|(a, d)| {
+                // An entry without tools names the whole connector.
+                let (mine, theirs) = (tools(a), tools(d));
+                if mine.is_empty() {
+                    return Some(d.clone());
+                }
+                if theirs.is_empty() {
+                    return Some(a.clone());
+                }
+                let both: Vec<Value> = mine.into_iter().filter(|t| theirs.contains(t)).collect();
+                (!both.is_empty()).then(|| json!({ "connector": a["connector"], "tools": both }))
+            })
+            .collect();
+    }
+    if !kept.is_empty() {
+        out.insert("connectors".to_string(), Value::Array(kept));
+    }
+    Value::Object(out)
+}
+
+/// The row with `capabilities` replaced by [`live_capabilities`], for the routes
+/// that run or serve the live app. Read in one statement, so the approval, the
+/// draft's list and the version pointers always belong together.
+async fn with_live_capabilities<'e>(db: impl sqlx::PgExecutor<'e>, mut row: ArtifactRow) -> Result<ArtifactRow> {
+    let (declared, approved, is_app, waiting) = sqlx::query_as::<_, (Value, Option<Value>, bool, bool)>(
+        "SELECT capabilities, app_capability_snapshot, app_permission_tier IS NOT NULL, \
+             COALESCE(app_pinned_version <> current_version, false) FROM artifacts WHERE id = $1",
+    )
+    .bind(&row.id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(ArtifactError::not_found)?;
+    row.capabilities = live_capabilities(&declared, approved.as_ref(), is_app, waiting);
+    Ok(row)
 }
 
 async fn fetch_shares(db: &PgPool, ids: &[String]) -> Result<Vec<ShareRow>> {
@@ -1219,6 +1317,7 @@ async fn append_version(
         "assistant" => "assistant".to_string(),
         _ => return Err(ArtifactError::unprocessable("invalid_author", "author must be 'user' or 'assistant'")),
     };
+    let author_kind = caller.author_kind(access, author_id == "assistant");
     if let Some(format) = request.body_format.as_deref() {
         check_body_format(format)?;
     }
@@ -1255,8 +1354,8 @@ async fn append_version(
     let next = current + 1;
     check_answer_body(&row.kind, &body_format, &request.body)?;
     sqlx::query(
-        "INSERT INTO artifact_versions (artifact_id, version, body, body_format, meta, size_bytes, sha256, author_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO artifact_versions (artifact_id, version, body, body_format, meta, size_bytes, sha256, author_id, author_kind) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(&row.id)
     .bind(next)
@@ -1266,6 +1365,7 @@ async fn append_version(
     .bind(request.body.len() as i32)
     .bind(sha256_hex(&request.body))
     .bind(&author_id)
+    .bind(author_kind)
     .execute(&mut *tx)
     .await?;
     // A dashboard's connector declaration follows its body on every save.
@@ -1279,8 +1379,11 @@ async fn append_version(
     .bind(&capabilities)
     .fetch_one(&mut *tx)
     .await?;
+    // The trigger has already decided whether this save went live.
+    let release = fetch_release(&mut *tx, &row.id).await?;
     tx.commit().await?;
-    let body = artifact_json(&state.db, &updated, access, &caller).await?;
+    let mut body = artifact_json(&state.db, &updated, access, &caller).await?;
+    body["app_release"] = release.map_or(Value::Null, |r| r.save_json(access));
     Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
@@ -1297,6 +1400,9 @@ fn public_url(id: &str) -> String {
     format!("{base}/{id}")
 }
 
+/// E7, as in `put_app`: a full app reaches the viewer's own connectors.
+const FULL_APP_LINK_REASON: &str = "This app uses full access, so it can't be opened by link.";
+
 async fn sharing_json(db: &PgPool, row: &ArtifactRow) -> Result<Value> {
     let shares = fetch_shares(db, std::slice::from_ref(&row.id)).await?;
     let user_ids: Vec<String> = shares
@@ -1306,7 +1412,12 @@ async fn sharing_json(db: &PgPool, row: &ArtifactRow) -> Result<Value> {
         .collect();
     let names = profiles(db, &user_ids).await;
     let settings = settings_for(db, row.org_id.as_deref()).await?;
-    let policy = policy(&row.subject(), settings.as_ref());
+    let mut policy = policy(&row.subject(), settings.as_ref());
+    let app = fetch_app(db, &row.id).await?;
+    if app.app_slug.is_some() && app.app_permission_tier.as_deref() == Some("full") {
+        policy.link_allowed = false;
+        policy.reason = Some(FULL_APP_LINK_REASON.to_string());
+    }
     let shares: Vec<Value> = shares
         .iter()
         .map(|s| {
@@ -1371,9 +1482,33 @@ async fn put_sharing(
     let types: Vec<String> = shares.iter().map(|s| s.principal_type.clone()).collect();
     let principals: Vec<String> = shares.iter().map(|s| s.principal_id.clone()).collect();
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE artifacts SET visibility = $2 WHERE id = $1")
+    // Locked, so it can't become an app or change tier before this commits.
+    let (is_app, tier, was) = sqlx::query_as::<_, (bool, Option<String>, String)>(
+        "SELECT app_slug IS NOT NULL, app_permission_tier, visibility FROM artifacts WHERE id = $1 FOR UPDATE",
+    )
+    .bind(&row.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ArtifactError::not_found)?;
+    if is_app && !caller.is_person() {
+        return Err(session_required());
+    }
+    let full = is_app && tier.as_deref() == Some("full");
+    if full && visibility == "link" && was != "link" {
+        return Err(ArtifactError::unprocessable("link_not_allowed", FULL_APP_LINK_REASON));
+    }
+    // An app opens and installs by its scope too, so it follows the audience.
+    // A full app is only ever for its owner or their organization (`put_app`).
+    let install_scope = match (is_app, full) {
+        (false, _) => None,
+        (true, false) => Some(visibility),
+        (true, true) if visibility == "org" && row.org_id.is_some() => Some("org"),
+        (true, true) => Some("private"),
+    };
+    sqlx::query("UPDATE artifacts SET visibility = $2, app_install_scope = COALESCE($3, app_install_scope) WHERE id = $1")
         .bind(&row.id)
         .bind(visibility)
+        .bind(install_scope)
         .execute(&mut *tx)
         .await?;
     sqlx::query(
@@ -1426,7 +1561,8 @@ async fn public_artifact(
         return Err(ArtifactError::not_found());
     }
     // Re-check the policy on every read: an org that turns external sharing
-    // (or artifacts) off closes existing links immediately.
+    // (or artifacts) off closes existing links immediately. This link can show
+    // the newest version, so what that version declares counts, approved or not.
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     if settings.as_ref().is_some_and(|s| !s.enabled)
         || !policy(&row.subject(), settings.as_ref()).link_allowed
@@ -1494,6 +1630,8 @@ async fn public_artifact(
 const MAX_APP_NAME_CHARS: usize = 80;
 const APP_SLUG_LEN: usize = 16;
 const APP_TIERS: [&str; 3] = ["browser", "app", "full"];
+/// Migration 212 checks the same list.
+const APP_UPDATE_MODES: [&str; 3] = ["ask", "mine", "bots"];
 const APP_INSTALL_SCOPES: [&str; 4] = ["private", "people", "org", "link"];
 
 #[derive(Debug, Clone, FromRow)]
@@ -1538,21 +1676,159 @@ async fn fetch_app(db: &PgPool, id: &str) -> Result<AppRow> {
         .ok_or_else(ArtifactError::not_found)
 }
 
+/// Where an app's release stands (migration 212).
+#[derive(Debug, FromRow)]
+struct ReleaseRow {
+    app_update_mode: String,
+    current_version: i32,
+    live_version: Option<i32>,
+    last_version: Option<i32>,
+    last_previous: Option<i32>,
+    last_cause: Option<String>,
+    last_at: Option<DateTime<Utc>>,
+    can_undo: bool,
+    capabilities: Value,
+    approved: Value,
+    same_permissions: bool,
+}
+
+/// Short plain names for what `wanted` has and `have` doesn't. `part` words a
+/// connector both sides have with different tools.
+fn permission_names(wanted: &Value, have: &Value, part: &str) -> Vec<String> {
+    let have = artifact_runtime::capability_set(have);
+    let mut names: Vec<String> = Vec::new();
+    for capability in artifact_runtime::capability_set(wanted) {
+        if have.contains(&capability) {
+            continue;
+        }
+        let name = match capability.strip_prefix("connector:").and_then(|c| c.split_once('/')) {
+            Some((connector, _)) => {
+                let prefix = format!("connector:{connector}/");
+                if have.contains(&format!("{prefix}*")) {
+                    continue;
+                }
+                let title = connector
+                    .split(['_', '-', ' '])
+                    .filter(|word| !word.is_empty())
+                    .map(|word| {
+                        let mut letters = word.chars();
+                        letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if have.iter().any(|h| h.starts_with(&prefix)) {
+                    format!("Use {part} {title} actions")
+                } else {
+                    format!("Use {title}")
+                }
+            }
+            None if capability == "ai" => "Use AI".to_string(),
+            None if capability == "storage" => "Save data".to_string(),
+            None => format!("Use {capability}"),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// `None` when the artifact is not an app. `can_undo` is true only when the
+/// undo PATCH would pass its own checks: the last event moved the app forward,
+/// and the version before it has the same format.
+async fn fetch_release<'e>(db: impl sqlx::PgExecutor<'e>, id: &str) -> Result<Option<ReleaseRow>> {
+    Ok(sqlx::query_as::<_, ReleaseRow>(
+        "SELECT a.app_update_mode, a.current_version, a.app_pinned_version AS live_version, \
+             h.version AS last_version, h.prev_version AS last_previous, h.cause AS last_cause, \
+             h.published_at AS last_at, a.capabilities, \
+             COALESCE(a.app_capability_snapshot, '{}'::jsonb) - 'export_mcp' AS approved, \
+             COALESCE((a.app_capability_snapshot - 'export_mcp') = a.capabilities, false) AS same_permissions, \
+             COALESCE(h.version = a.app_pinned_version AND h.prev_version < h.version \
+                 AND EXISTS (SELECT 1 FROM artifact_versions v JOIN artifact_versions prev USING (artifact_id) \
+                     WHERE v.artifact_id = a.id AND v.version = h.version AND prev.version = h.prev_version \
+                       AND v.body_format = prev.body_format AND length(trim(prev.body)) > 0), false) AS can_undo \
+         FROM artifacts a LEFT JOIN LATERAL ( \
+             SELECT version, prev_version, cause, published_at FROM hosted_app_history \
+             WHERE artifact_id = a.id AND prev_version <> version ORDER BY event_id DESC LIMIT 1) h ON true \
+         WHERE a.id = $1 AND a.app_slug IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+impl ReleaseRow {
+    fn pending(&self) -> Option<i32> {
+        (self.live_version != Some(self.current_version)).then_some(self.current_version)
+    }
+
+    /// What the waiting version asks for beyond (or short of) what the owner
+    /// approved; null when nothing waits or nothing differs. Owner only.
+    fn pending_permissions(&self, access: Access) -> Value {
+        if access != Access::Owner || self.pending().is_none() || self.same_permissions {
+            return Value::Null;
+        }
+        json!({
+            "added": permission_names(&self.capabilities, &self.approved, "more"),
+            "removed": permission_names(&self.approved, &self.capabilities, "some"),
+            "capabilities": self.capabilities,
+        })
+    }
+
+    /// Adds the update fields to the app record. People who only see the
+    /// shared version are not told about drafts or the release history.
+    fn add_to(&self, app: &mut Value, access: Access) {
+        let editor = access.sees_all_versions();
+        app["pinned_version"] = json!(self.live_version);
+        app["auto_publish"] = json!(self.app_update_mode != "ask");
+        app["update_mode"] = json!(self.app_update_mode);
+        app["current_version"] = json!(if editor { Some(self.current_version) } else { self.live_version });
+        app["pending_version"] = json!(self.pending().filter(|_| editor));
+        app["pending_permissions"] = self.pending_permissions(access);
+        app["last_update"] = match (self.last_version, self.last_previous, self.last_at) {
+            (Some(version), Some(previous), Some(at)) if editor => {
+                let cause = self.last_cause.as_deref().unwrap_or("owner");
+                json!({
+                    "version": version,
+                    "previous_version": previous,
+                    "by": if cause == "auto_bot" { "bot" } else { "owner" },
+                    "automatic": cause != "owner",
+                    "at": ts(at),
+                })
+            }
+            _ => Value::Null,
+        };
+        app["can_undo"] = json!(self.can_undo && access == Access::Owner);
+    }
+
+    /// `app_release` in the response to a save.
+    fn save_json(&self, access: Access) -> Value {
+        json!({
+            "live_version": self.live_version,
+            "pending_version": self.pending(),
+            "pending_permissions": self.pending_permissions(access),
+            "published": self.live_version == Some(self.current_version),
+            "update_mode": self.app_update_mode,
+            "can_undo": self.can_undo && access == Access::Owner,
+            "previous_version": self.last_previous,
+        })
+    }
+}
+
 async fn get_app(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     let caller = caller(&state, &headers).await?;
-    let (row, _access) = load_with_access(&state.db, &id, &caller).await?;
-    let app = fetch_app(&state.db, &row.id).await?;
-    let mut result=app.json();
-    if let Some(record)=result.as_mut() {
-        let enabled:bool=sqlx::query_scalar("SELECT app_auto_publish FROM artifacts WHERE id=$1")
-            .bind(&row.id).fetch_one(&state.db).await?;
-        record["auto_publish"]=json!(enabled);
+    let (row, access) = load_with_access(&state.db, &id, &caller).await?;
+    let mut app = fetch_app(&state.db, &row.id).await?.json();
+    if let Some(record) = app.as_mut() {
+        if let Some(release) = fetch_release(&state.db, &row.id).await? {
+            release.add_to(record, access);
+        }
     }
-    Ok(Json(json!({ "app": result })))
+    Ok(Json(json!({ "app": app })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1584,39 +1860,181 @@ fn check_app_name(name: &str) -> Result<String> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PublishVersion {
-    version: i32,
     expected_version: i32,
-    auto_publish: bool,
+    version: Option<i32>,
+    /// `ask`, `mine` or `bots`. Wins over `auto_publish`.
+    update_mode: Option<String>,
+    /// From before the modes: true is `mine` (or the mode that already
+    /// publishes), false is `ask`.
+    auto_publish: Option<bool>,
+    /// The `pending_permissions.capabilities` the owner reviewed, sent back.
+    approve_capabilities: Option<Value>,
 }
 
-// Move only the release pointer. Publishing must not widen sharing,
-// reconfigure tools, or mint a new installation/slug.
+// Move only the release pointer and the update mode. Publishing must not widen
+// sharing, reconfigure tools, or mint a new installation/slug.
 async fn publish_version(
     State(state): State<Arc<ApiState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<Json<Value>> {
-    let caller=caller(&state,&headers).await?;
-    let req:PublishVersion=parse_json(&body)?;
-    let (row,access)=load_with_access(&state.db,&id,&caller).await?;
-    require(access,Access::Owner,"Publishing a version")?;
-    let saved=sqlx::query_as::<_,AppRow>(&format!(
-        "UPDATE artifacts SET app_pinned_version=$2,app_auto_publish=$3,updated_at=now()
-         WHERE id=$1 AND owner_id=$4 AND app_slug IS NOT NULL AND app_pinned_version=$5
-         AND $2 BETWEEN 1 AND current_version AND (NOT $3 OR $2=current_version)
-         AND (app_capability_snapshot - 'export_mcp')=capabilities
-         AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_versions prev USING(artifact_id)
-           WHERE v.artifact_id=$1 AND v.version=$2 AND prev.version=$5
-           AND v.body_format=prev.body_format AND length(trim(v.body))>0)
-         RETURNING {APP_COLUMNS}"))
-        .bind(&row.id).bind(req.version).bind(req.auto_publish).bind(&caller.id).bind(req.expected_version)
-        .fetch_optional(&state.db).await?
-        .ok_or_else(||ArtifactError::coded(StatusCode::CONFLICT,"release_conflict",
-            "Check the published version, content and permissions before updating."))?;
-    let mut app=saved.json().ok_or_else(ArtifactError::not_found)?;
-    app["auto_publish"]=json!(req.auto_publish);
-    Ok(Json(json!({"app":app})))
+    let caller = caller(&state, &headers).await?;
+    let req: PublishVersion = parse_json(&body)?;
+    if req.version.is_none() && req.update_mode.is_none() && req.auto_publish.is_none() {
+        return Err(ArtifactError::bad_request("nothing to change: send version or update_mode"));
+    }
+    if req.update_mode.as_deref().is_some_and(|m| !APP_UPDATE_MODES.contains(&m)) {
+        return Err(ArtifactError::unprocessable("invalid_update_mode", "update_mode is ask, mine or bots"));
+    }
+    let (row, access) = load_with_access(&state.db, &id, &caller).await?;
+    require(access, Access::Owner, "Publishing a version")?;
+    let conflict = || {
+        ArtifactError::coded(
+            StatusCode::CONFLICT,
+            "release_conflict",
+            "Check the published version, content and permissions before updating.",
+        )
+    };
+
+    let permissions_changed = || {
+        ArtifactError::coded(
+            StatusCode::CONFLICT,
+            "permissions_changed",
+            "This version asks for new permissions. Review them first.",
+        )
+    };
+    let target = req.version.unwrap_or(req.expected_version);
+    let moves = target != req.expected_version;
+    let forward = target > req.expected_version;
+    let approving = req.approve_capabilities.is_some();
+    if approving && !caller.is_person() {
+        return Err(session_required());
+    }
+    if approving && !forward {
+        return Err(ArtifactError::bad_request("approve_capabilities goes with the newer version it is for"));
+    }
+    let settings = if approving { settings_for(&state.db, row.org_id.as_deref()).await? } else { None };
+
+    // The row stays locked from these checks to the update.
+    let mut tx = state.db.begin().await?;
+    // The approval is compared as jsonb (5 equals 5.0) and is only a check: what
+    // gets stored below is the artifact's own value.
+    let (mode, current, live, visibility, capabilities, same_permissions, reviewed) =
+        sqlx::query_as::<_, (String, i32, Option<i32>, String, Value, bool, bool)>(
+            "SELECT app_update_mode, current_version, app_pinned_version, visibility, capabilities, \
+                 COALESCE((app_capability_snapshot - 'export_mcp') = capabilities, false), \
+                 COALESCE(capabilities = $3::jsonb, false) \
+             FROM artifacts WHERE id = $1 AND owner_id = $2 AND app_slug IS NOT NULL FOR UPDATE",
+        )
+        .bind(&row.id)
+        .bind(&caller.id)
+        .bind(req.approve_capabilities.as_ref())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(conflict)?;
+    let new_mode = match (req.update_mode.as_deref(), req.auto_publish) {
+        (Some(chosen), _) => chosen,
+        (None, Some(false)) => "ask",
+        (None, Some(true)) if mode == "ask" => "mine",
+        (None, _) => mode.as_str(),
+    };
+    if !caller.is_person() && (new_mode != mode || (moves && mode != "bots")) {
+        return Err(session_required());
+    }
+    if !caller.is_person() && forward {
+        // After an undo, only a person moves the app forward again.
+        let undone: Option<bool> = sqlx::query_scalar(
+            "SELECT version < prev_version FROM hosted_app_history \
+             WHERE artifact_id = $1 AND prev_version <> version ORDER BY event_id DESC LIMIT 1",
+        )
+        .bind(&row.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if undone == Some(true) {
+            return Err(session_required());
+        }
+    }
+    if live != Some(req.expected_version) {
+        return Err(conflict());
+    }
+    // Changing only the mode publishes nothing, so it needs no release checks.
+    // A body without update_mode keeps every check it always had.
+    if moves || req.update_mode.is_none() {
+        // (same format as the live version, not blank)
+        let content = sqlx::query_as::<_, (bool, bool)>(
+            "SELECT v.body_format = live.body_format, length(trim(v.body)) > 0 \
+             FROM artifact_versions v JOIN artifact_versions live USING (artifact_id) \
+             WHERE v.artifact_id = $1 AND v.version = $2 AND live.version = $3",
+        )
+        .bind(&row.id)
+        .bind(target)
+        .bind(req.expected_version)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let same_format = content.is_some_and(|(same, _)| same);
+        if !caller.is_person() && moves && (!same_permissions || (content.is_some() && !same_format)) {
+            return Err(session_required());
+        }
+        let follows_latest = req.update_mode.is_none() && req.auto_publish == Some(true);
+        if content != Some((true, true))
+            || !(1..=current).contains(&target)
+            || (follows_latest && target != current)
+            || (!moves && !same_permissions)
+        {
+            return Err(conflict());
+        }
+        // Going back needs no approval: what was approved doesn't change.
+        if forward && ((approving && !reviewed) || (!approving && !same_permissions)) {
+            return Err(permissions_changed());
+        }
+        if approving {
+            check_capabilities(&capabilities, settings.as_ref())?;
+            if visibility == "link" && uses_ai_or_connectors(&capabilities) {
+                return Err(ArtifactError::unprocessable(
+                    "link_not_allowed",
+                    "Apps that use AI or connectors can't be opened by anyone who has the link. Change who can open it first.",
+                ));
+            }
+        }
+    }
+    let saved = sqlx::query_as::<_, AppRow>(&format!(
+        "UPDATE artifacts SET app_pinned_version = $2, app_update_mode = $3, \
+             app_auto_publish = ($3 <> 'ask'), \
+             app_capability_snapshot = CASE WHEN $6::boolean THEN capabilities \
+                 || CASE WHEN app_capability_snapshot ? 'export_mcp' \
+                    THEN jsonb_build_object('export_mcp', app_capability_snapshot->'export_mcp') \
+                    ELSE '{{}}'::jsonb END \
+                 ELSE app_capability_snapshot END, \
+             updated_at = now() \
+         WHERE id = $1 AND owner_id = $4 AND app_slug IS NOT NULL AND app_pinned_version = $5 \
+         RETURNING {APP_COLUMNS}"
+    ))
+    .bind(&row.id)
+    .bind(target)
+    .bind(new_mode)
+    .bind(&caller.id)
+    .bind(req.expected_version)
+    .bind(approving)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(conflict)?;
+    if moves && !caller.is_person() {
+        // The trigger can't tell who called. The row is locked, so the newest
+        // event is this release.
+        sqlx::query(
+            "UPDATE hosted_app_history SET cause = 'auto_bot' \
+             WHERE event_id = (SELECT max(event_id) FROM hosted_app_history WHERE artifact_id = $1)",
+        )
+        .bind(&row.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let release = fetch_release(&mut *tx, &row.id).await?.ok_or_else(ArtifactError::not_found)?;
+    tx.commit().await?;
+    let mut app = saved.json().ok_or_else(ArtifactError::not_found)?;
+    release.add_to(&mut app, access);
+    Ok(Json(json!({ "app": app })))
 }
 
 // App artwork is separate from the short icon word on an artifact.
@@ -1760,9 +2178,10 @@ async fn put_app(
             }
         }
     }
+    // Omitted keeps the live version, so an access change never publishes a draft.
     let pinned_version = match req.pinned_version {
-        None => row.shared_version.unwrap_or(row.current_version),
-        Some(v) if v >= 1 && v <= row.current_version as i64 => v as i32,
+        None => None,
+        Some(v) if v >= 1 && v <= row.current_version as i64 => Some(v as i32),
         Some(_) => {
             return Err(ArtifactError::unprocessable(
                 "invalid_pinned_version",
@@ -1771,21 +2190,26 @@ async fn put_app(
         }
     };
 
+    // The capability snapshot is the owner's approval. It is retaken only when
+    // the app is first made, or when the request names a version to put live
+    // (a different one, or the latest). Any other edit keeps what was approved.
     // The slug is minted once (COALESCE keeps an existing one). A clash on a
     // fresh 16-character name is retried; it never changes an existing slug.
     for _ in 0..3 {
         let minted = crate::routes::share_links::mint_label(APP_SLUG_LEN);
         let updated = sqlx::query_as::<_, AppRow>(&format!(
             "UPDATE artifacts SET app_name = $2, app_icon = $3, app_slug = COALESCE(app_slug, $4), \
-                 app_pinned_version = $5, app_auto_publish = false, \
-                 app_capability_snapshot = CASE \
-                     WHEN COALESCE($10::boolean, (app_capability_snapshot->>'export_mcp')::boolean) IS NULL \
-                     THEN capabilities \
-                     ELSE capabilities || jsonb_build_object('export_mcp', \
+                 app_pinned_version = COALESCE($5::int, app_pinned_version, shared_version, current_version), \
+                 app_capability_snapshot = (CASE \
+                     WHEN app_slug IS NULL OR $5::int = current_version \
+                          OR ($5::int IS NOT NULL AND $5::int IS DISTINCT FROM app_pinned_version) \
+                     THEN capabilities ELSE COALESCE(app_capability_snapshot, '{{}}'::jsonb) END) \
+                     || CASE WHEN COALESCE($10::boolean, (app_capability_snapshot->>'export_mcp')::boolean) IS NULL \
+                     THEN '{{}}'::jsonb ELSE jsonb_build_object('export_mcp', \
                           COALESCE($10::boolean, (app_capability_snapshot->>'export_mcp')::boolean)) END, \
                  app_permission_tier = $6, app_install_scope = $7, app_tools = $8, \
                  app_skill_ref = $9, updated_at = now() \
-             WHERE id = $1 RETURNING {APP_COLUMNS}"
+             WHERE id = $1 AND ($11::boolean OR app_slug IS NULL) RETURNING {APP_COLUMNS}"
         ))
         .bind(&row.id)
         .bind(&name)
@@ -1797,10 +2221,13 @@ async fn put_app(
         .bind(&tools)
         .bind(req.skill_ref.as_deref())
         .bind(req.export_mcp)
+        .bind(caller.is_person())
         .fetch_optional(&state.db)
         .await;
         match updated {
             Ok(Some(app)) => return Ok(Json(json!({ "app": app.json() }))),
+            // Without a session only an artifact that is not an app yet matches.
+            Ok(None) if !caller.is_person() => return Err(session_required()),
             Ok(None) => return Err(ArtifactError::not_found()),
             Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("23505") => continue,
             Err(e) => return Err(e.into()),
@@ -1908,6 +2335,7 @@ async fn resolve_public_app(state: &ApiState, slug: &str, headers: &HeaderMap) -
         // Open to anyone, signed out too, while link sharing is still allowed
         // for it: an org that turns external sharing off closes its link apps.
         let full = fetch_row(&state.db, &row.id).await?.ok_or_else(ArtifactError::not_found)?;
+        let full = with_live_capabilities(&state.db, full).await?;
         if !policy(&full.subject(), settings.as_ref()).link_allowed {
             return Err(ArtifactError::not_found());
         }
@@ -2010,6 +2438,7 @@ async fn public_app_content(
 ) -> Result<Response> {
     let (app, authorized_viewer) = resolve_public_app(&state, &slug, &headers).await?;
     let row = fetch_row(&state.db, &app.id).await?.ok_or_else(ArtifactError::not_found)?;
+    let row = with_live_capabilities(&state.db, row).await?;
     let settings = settings_for(&state.db, row.org_id.as_deref()).await?;
     let public = row.visibility=="link" && app.app.app_permission_tier.as_deref() == Some("browser")
         && app.app.app_install_scope.as_deref() == Some("link")
@@ -2250,6 +2679,7 @@ mod tests;
 // audience, org policy and kill switch as public_app_content on every read.
 pub(crate) async fn bundle_public(db: &PgPool, id: &str) -> Result<bool> {
     let Some(row) = fetch_row(db, id).await? else { return Ok(false) };
+    let row = with_live_capabilities(db, row).await?;
     let settings = settings_for(db, row.org_id.as_deref()).await?;
     let app = fetch_app(db, id).await?;
     Ok(row.kind == "page" && row.visibility == "link"

@@ -130,6 +130,8 @@ async fn ctx(state: &ApiState, headers: &HeaderMap, id: &str) -> Result<Ctx> {
         None => caller(state, headers).await?,
     };
     let (row, access) = load_with_access(&state.db, id, &who).await?;
+    // An app runs with what its owner approved; a waiting draft changes nothing.
+    let row = super::with_live_capabilities(&state.db, row).await?;
     // The artifact's org decides the switches, not the viewer's.
     let settings = match row.org_id.as_deref() {
         Some(org) => Some(org_settings(&state.db, org).await?),

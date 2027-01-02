@@ -237,6 +237,33 @@ object ArtifactsV2Client {
             put("name", name); put("icon", kotlinx.serialization.json.JsonNull); put("tier", tier); put("install_scope", installScope)
         })
 
+    /** `PATCH api/v2/artifacts/:id/app {expected_version, version?, update_mode?, approve_capabilities?}`; 409 `release_conflict` = it changed first, `permissions_changed` = review the new permissions. */
+    internal suspend fun patchApp(id: String, body: JsonObject): ApiResult<JsonElement> = call("PATCH", "artifacts/${LibraryNet.escape(id)}/app", body)
+
+    /** `GET api/v2/artifacts/:id/sharing` -> `{visibility, shares, policy}`, owner only (403 for everyone else). */
+    internal suspend fun sharing(id: String): ApiResult<JsonElement> = call("GET", "artifacts/${LibraryNet.escape(id)}/sharing")
+
+    /** Replaces who can open the artifact. The server removes every share that is not in [shares]. */
+    internal suspend fun setSharing(id: String, visibility: String, shares: List<JsonObject>): ApiResult<JsonElement> =
+        call("PUT", "artifacts/${LibraryNet.escape(id)}/sharing", buildJsonObject {
+            put("visibility", visibility); put("shares", kotlinx.serialization.json.JsonArray(shares))
+        })
+
+    /** `GET api/v2/artifacts/:id/site`: the app's website settings. */
+    internal suspend fun site(id: String): ApiResult<JsonElement> = call("GET", "artifacts/${LibraryNet.escape(id)}/site")
+
+    internal suspend fun domains(id: String): ApiResult<JsonElement> = call("GET", "artifacts/${LibraryNet.escape(id)}/site/domains")
+
+    internal suspend fun connectDomain(id: String, hostname: String): ApiResult<JsonElement> =
+        call("POST", "artifacts/${LibraryNet.escape(id)}/site/domains", buildJsonObject { put("hostname", hostname) })
+
+    internal suspend fun removeDomain(id: String, domainId: String): ApiResult<JsonElement> =
+        call("DELETE", "artifacts/${LibraryNet.escape(id)}/site/domains/${LibraryNet.escape(domainId)}")
+
+    /** Looks at the DNS records now. Advisory: the server's checker alone connects a domain. 429 `check_too_soon` within 20 s. */
+    internal suspend fun checkDomain(id: String, domainId: String): ApiResult<JsonElement> =
+        call("POST", "artifacts/${LibraryNet.escape(id)}/site/domains/${LibraryNet.escape(domainId)}/check")
+
     /** `GET api/v2/artifacts/:id/data-access`, owner only: what the app keeps and who can reach it. Counts and names, never a value. */
     internal suspend fun dataAccess(id: String): ApiResult<DataAccess> = dataAccessFrom(call("GET", "artifacts/${LibraryNet.escape(id)}/data-access"))
 
@@ -336,6 +363,10 @@ object ArtifactWeb {
 
     /** The link Share copies (iOS ArtifactCollabRules: `origin/?artifact=<id>`). */
     fun shareLink(id: String): String = "$ORIGIN/?artifact=${LibraryNet.escape(id)}"
+
+    /** The app's settings on the web (versions, name and icon, website form, widgets); the share page when the slug has no app page. */
+    fun appSettingsUrl(id: String, slug: String): String =
+        if (slug.matches(Regex("[a-z0-9-]+"))) "$ORIGIN/app/$slug?settings=1&setup=1" else shareLink(id)
 
     private fun theme(dark: Boolean) = if (dark) "dark" else "light"
 

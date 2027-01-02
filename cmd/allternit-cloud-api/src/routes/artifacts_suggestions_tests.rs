@@ -60,6 +60,7 @@ async fn setup() -> (Router, PgPool) {
     let state = test_state(Arc::new(MockGateway::new(None, vec![]))).await;
     for sql in [
         include_str!("../../migrations_pg/085_artifacts_v2.sql"),
+        include_str!("../../migrations_pg/161_apps_mcp_2026.sql"),
         include_str!("../../migrations_pg/086_artifact_presence.sql"),
         include_str!("../../migrations_pg/098_artifact_agent_watch.sql"),
     ] {

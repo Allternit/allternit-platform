@@ -1262,6 +1262,30 @@ async fn place_artifact(
             SpaceRef::Private => None,
             SpaceRef::Team(id) => Some(id.clone()),
         };
+        // A team space lets its members open the artifact, so putting an app on
+        // one or taking it off changes who can open it: a person's session only.
+        // Locked, so the artifact can't become an app before this commits.
+        if !super::artifacts_v2::person_session(&headers).await {
+            let refused: Option<bool> = sqlx::query_scalar(
+                "SELECT a.app_slug IS NOT NULL AND ($3 OR EXISTS (SELECT 1 FROM space_items si \
+                     WHERE si.owner_user_id = a.owner_id AND si.item_type = 'artifact' \
+                       AND si.item_id = a.id AND si.space_id IS NOT NULL)) \
+                 FROM artifacts a WHERE a.id = $1 AND a.owner_id = $2 FOR UPDATE OF a",
+            )
+            .bind(&id)
+            .bind(&who.user)
+            .bind(space.is_some())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            if refused.unwrap_or(false) {
+                return Err(fail(
+                    StatusCode::FORBIDDEN,
+                    "session_required",
+                    "Only you can change who opens an app, signed in to Allternit.",
+                ));
+            }
+        }
         let folder = match text(&map, "folder_id")? {
             Some(f) => {
                 let fid = uuid::Uuid::parse_str(f).map(|u| u.to_string()).map_err(|_| bad("bad_folder", "No such folder in that space."))?;
