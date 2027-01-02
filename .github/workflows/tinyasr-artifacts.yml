@@ -8,7 +8,11 @@ name: TinyASR artifacts
 # By hand only, from the Actions tab or:
 #   gh workflow run tinyasr-artifacts.yml                             # build and check, 14-day workflow artifact
 #   gh workflow run tinyasr-artifacts.yml --ref main -f publish=true  # also upload to our R2 bucket
+# The apps do not need an upload: without a pin they use files built from source
+# (see "TinyASR libraries" in surfaces/docs/operations/owned-downloads.mdx).
 # Uploaded files are served at https://runtime.allternit.com/tinyasr-ffi/v<crate version>/<file>.
+# Their bytes can differ from those of a build on a Mac: an iOS or Android pin is the sha256
+# in the SHA256SUMS uploaded here, never one computed from a local build.
 # Apps pin them by sha256, so a file already there is never replaced: to publish a change,
 # raise the version in services/voice/tinyasr-ffi/Cargo.toml (and Cargo.lock). If an upload
 # stops halfway, use "Re-run failed jobs" on that run: it uploads the same build again and

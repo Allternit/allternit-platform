@@ -32,15 +32,29 @@ After publishing a Desktop release on GitHub, run `scripts/mirror-desktop-releas
 
 ## TinyASR libraries
 
-The speech recognizer for iOS, Android and the browser (`services/voice/tinyasr-ffi`) is served from `https://runtime.allternit.com/tinyasr-ffi/v<version>/`: `TinyAsr.xcframework.zip`, `tinyasr-ffi-<version>.aar`, `tinyasr.wasm`, `tinyasr-relaxed.wasm`, `tinyasr.mjs` and `NOTICES.txt` (licences), each with a `.sha256`, plus `SHA256SUMS`. The AAR carries the same notices as `assets/licenses/tinyasr-ffi.txt`, a path of its own in the app. These are the libraries only; the language packs are under `voice-packs/v1/tinyasr/`.
+`scripts/build-tinyasr-artifacts.sh` builds the speech recognizer for iOS, Android and the browser from `services/voice/tinyasr-ffi` into `target/tinyasr-artifacts`. App builds work without any upload:
 
-The **TinyASR artifacts** workflow (`.github/workflows/tinyasr-artifacts.yml`) builds and uploads them. It is started by hand. By default it only builds and checks; `publish=true` also uploads, from `main` only, then checks every file's sha256 through `runtime.allternit.com`:
+| App | No sha256 pinned | sha256 pinned |
+|---|---|---|
+| iOS (`Frameworks/fetch-tinyasr.sh`) | Uses `target/tinyasr-artifacts` when it was built from the same sources, otherwise builds it | Downloads the published file and checks it |
+| Android (`feature/chat/build.gradle.kts`) | Takes the AAR from `target/tinyasr-artifacts`; `scripts/android-check.sh` builds it first when needed | Downloads the published file and checks it |
+| Web (`allternit-ai`) | TinyASR can't run in the browser | Serves the two wasm files committed in `vite-plugins/voice-engine-build/`, checked against `tinyasr-pins.ts` |
+
+For the web, build the `wasm` part, then run `scripts/install-tinyasr-web.sh <allternit-ai checkout>`. It copies the files and writes their sizes and hashes. Commit the result there.
+
+**Which file a pin belongs to.** Two machines can build different bytes from the same source. An iOS or Android pin is the sha256 of the published file, copied from the `SHA256SUMS` beside it. A web pin is the sha256 of the file committed in `allternit-ai`, which may differ from the published file of the same version. Never copy a hash from one to the other.
+
+### Published files
+
+Publishing is optional. The **TinyASR artifacts** workflow serves the files from `https://runtime.allternit.com/tinyasr-ffi/v<version>/`: `TinyAsr.xcframework.zip`, `tinyasr-ffi-<version>.aar`, `tinyasr.wasm`, `tinyasr-relaxed.wasm`, `tinyasr.mjs` and `NOTICES.txt` (licences), each with a `.sha256`, plus `SHA256SUMS`. The AAR carries the same notices as `assets/licenses/tinyasr-ffi.txt`, a path of its own in the app. These are the libraries only; the language packs are under `voice-packs/v1/tinyasr/`.
+
+The workflow (`.github/workflows/tinyasr-artifacts.yml`) is started by hand. By default it only builds and checks; `publish=true` also uploads, from `main` only, then checks every file's sha256 through `runtime.allternit.com`:
 
 ```bash
 gh workflow run tinyasr-artifacts.yml --ref main -f publish=true
 ```
 
-Apps pin these files by sha256, so a published file is never replaced: to ship a change, raise the version in `services/voice/tinyasr-ffi/Cargo.toml`. If an upload stops halfway, choose **Re-run failed jobs** on the same run. It reuses that build and skips files that are already there with the same sha256.
+Apps can pin these files by sha256, so a published file is never replaced: to ship a change, raise the version in `services/voice/tinyasr-ffi/Cargo.toml`. If an upload stops halfway, choose **Re-run failed jobs** on the same run. It reuses that build and skips files that are already there with the same sha256.
 
 ## Runtime packages
 
