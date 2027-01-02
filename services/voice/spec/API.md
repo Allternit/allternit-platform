@@ -45,7 +45,7 @@ a dangling `audio_url` and was a documented bug — see
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string | `moonshine-tiny-en` or `parakeet-tdt-0.6b-v3-int8` |
+| `id` | string | `tinyasr`, `moonshine-tiny-en` or `parakeet-tdt-0.6b-v3-int8` |
 | `name` | string | Human-readable name |
 | `language` | string | Supported language |
 | `supports_streaming` | boolean | Whether streaming is supported (true) |
@@ -69,13 +69,14 @@ a dangling `audio_url` and was a documented bug — see
 | `pct` | number? | 0..1 progress across the whole pack while `downloading` |
 | `error` | string? | Error message when `state=error` |
 | `size_bytes` | integer? | On-disk size once `ready` |
+| `download_bytes` | integer | What installing the pack downloads, including a pack it requires |
 
 ## TinyASR contract
 
-Status: agreed contract, not yet served. `contracts/speech/catalog.json`
-(`localStt.tinyasr`) carries the data; the service starts to honour this section
-when its TinyASR engine lands. Until `localSttSelections.light` is changed to
-`tinyasr`, `light` is Moonshine and the sections below describe what runs.
+Status: served by the voice service for `model=tinyasr`.
+`contracts/speech/catalog.json` (`localStt.tinyasr`) carries the data.
+`localSttSelections.light` is still Moonshine, so a request that names no model,
+or `light`, `small` or `default`, runs Moonshine and ignores `language`.
 
 **Packs.** `tinyasr-base` holds the files every language needs (TinyASR's own
 Silero VAD). `tinyasr-<id>` holds one of the 38 language packs, e.g.
@@ -136,6 +137,20 @@ Live audio never guesses.
 normal consent and budget checks. A pack that exists but is still downloading
 keeps the **503** `voice_pack_downloading` answer, with `pack: "tinyasr-<id>"`.
 
+**Recognizer choice once `light` is `tinyasr`.** The service uses the TinyASR
+pack for the language. One exception covers machines upgrading from Moonshine:
+while the English pack is missing, or if it does not load, English stays on an
+installed Moonshine and the pack downloads in the background (also at service
+start). Moonshine's files are deleted only after the English pack has loaded.
+Other languages never fall back to Moonshine. Offline, an installed Moonshine
+keeps handling English; a language with no installed pack cannot be transcribed
+until its pack has downloaded.
+
+**Detector pack.** The first `language=auto` request downloads `tinyasr-lid`.
+`auto` needs at least one installed language pack.
+
+**Decoding.** HTTP and Voice Session recognition feed a live TinyASR session.
+
 ## Endpoints
 
 ### `GET /health` / `GET /v1/health`
@@ -167,22 +182,29 @@ Model pack download states (see PackStatus). Never triggers downloads.
 
 **Response 200:** `{ "packs": [ /* PackStatus */ ] }`
 
-Packs: `small` (default, ~39 MB download: Silero VAD + Moonshine tiny EN +
+Packs (while `light` is Moonshine): `small` (default, ~39 MB download: Silero VAD + Moonshine tiny EN +
 Smart Turn v3.2, the end-of-turn model the voice
 session layer uses; fetched from its pinned Hugging Face revision unless
 `ALLTERNIT_VOICE_MODEL_BASE` points at a mirror), `tts` (~350 MB: Kokoro-82M
 v1.0 fp32, downloaded on the first TTS request) and `accurate` (~487 MB:
 Parakeet TDT 0.6B v3 int8).
+TinyASR adds `tinyasr-base`, `tinyasr-lid` and one `tinyasr-<id>` per language
+group; a language pack also installs `tinyasr-base`. These, and a replaced
+Moonshine, appear in `GET /v1/models` only once installed, downloading or failed.
+After `light` is TinyASR, `small` holds Silero VAD and Smart Turn only, and
+Moonshine is its own `moonshine` pack.
 Files are sha256-checked against hashes pinned in `src/models.rs`, downloaded
 to `<file>.part` (resumed with HTTP Range after an interruption) and only
 moved/extracted into place after the hash matches. Base URL:
-`ALLTERNIT_VOICE_MODEL_BASE` (default: the k2-fsa sherpa-onnx GitHub release
-assets). Model dir: `ALLTERNIT_VOICE_MODEL_DIR` (default
+`ALLTERNIT_VOICE_MODEL_BASE`, used alone at `<base>/<asset>`. Without it:
+`https://runtime.allternit.com/voice-packs/v1` first, then the pinned upstream
+URL. Model dir: `ALLTERNIT_VOICE_MODEL_DIR` (default
 `~/.allternit/models/voice`).
 
 ### `POST /v1/models/:pack`
 
-Start downloading `small` or `accurate` in the background (idempotent; does
+Start downloading a pack (`small`, `accurate`, `tts`, `voices` or a `tinyasr-*`
+pack) in the background (idempotent; does
 nothing if installed). For a settings screen that pre-fetches packs; normal
 requests download on first use.
 
@@ -205,7 +227,7 @@ Get a specific voice.
 
 ### `GET /v1/stt/models`
 
-List STT models.
+List STT models: `tinyasr`, `moonshine-tiny-en` and `parakeet-tdt-0.6b-v3-int8`.
 
 **Response 200:** `[ /* SttModel */ ]`
 
@@ -276,7 +298,8 @@ recogniser (`model` field or `moonshine` default) transcribes each.
 - `audio` (required): audio bytes
 - `language` (optional): language hint (echoed back). With TinyASR it selects
   the recognizer; see [TinyASR contract](#tinyasr-contract)
-- `model` (optional): `moonshine` (default, small pack) | `parakeet`
+- `model` (optional): `moonshine` (default, small pack) | `tinyasr` |
+  `parakeet`
   (accurate pack; triggers its download on first use). The ids from
   `GET /v1/stt/models` and the pack names `small`/`accurate` also work.
 - `sample_rate` (optional): only for raw PCM uploads (no WAV header);
@@ -325,7 +348,7 @@ Streaming STT over one chunked HTTP request.
 **Request:** body = raw s16le mono PCM, sent in chunks as it is captured
 (any `Content-Type`; the API gateway forces `application/json`, which is
 ignored). Query: `?sample_rate=` (default 16000, 4000–192000; resampled to
-16 kHz internally), `?model=moonshine|parakeet`.
+16 kHz internally), `?model=tinyasr|moonshine|parakeet`.
 TinyASR adds `?language=`, which must name one language (not `auto`).
 
 **Response 200:** `application/x-ndjson` events:
