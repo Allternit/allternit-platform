@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import SwiftUI
 
@@ -81,6 +82,8 @@ final class VoiceModeViewModel: ObservableObject {
     private var spokenLength = 0
     private var currentSpeakId: String?
     private var inSession: Bool { sessionClient != nil }
+    /// Ends a conversation that listens with a pack being removed in Settings.
+    private var packRemoval: AnyCancellable?
     private var startedAt: Date = Date()
     /// False once `endSession()` runs — late dictation/speech callbacks are
     /// dropped after the cover is gone.
@@ -224,12 +227,22 @@ final class VoiceModeViewModel: ObservableObject {
             }
             options.voice = SettingsStore.shared.voiceIdentifier
             let listening = SettingsStore.shared.listening
+            if LightListening.usesTinyAsr {
+                let language = RecognitionLanguage.current
+                options.language = language.tag
+                packRemoval = SpeechPacks.shared.willRemove.sink { [weak self] packId in
+                    guard let self, self.inSession, self.isActive,
+                          packId == RecognitionLanguage(self.sessionOptions.language, picked: true).packId else { return }
+                    if let onEndCall = self.onEndCall { onEndCall() } else { _ = self.endSession() }
+                }
+                try await ensureListening(in: language, listening: listening)
+            }
             if route == .openaiTTS {
-                factory = { try ByokVoiceTransport.localListening(paths: paths, listening: listening, vendor: .openai) }
+                factory = { try await ByokVoiceTransport.localListening(paths: paths, listening: listening, vendor: .openai) }
                 engineLabel = "This phone listens · OpenAI reads replies"
             } else if route == .elevenlabs {
                 // Your ElevenLabs account speaks; the device still listens.
-                factory = { try ByokVoiceTransport.elevenLabs(paths: paths, listening: listening) }
+                factory = { try await ByokVoiceTransport.elevenLabs(paths: paths, listening: listening) }
                 engineLabel = "Voice by your ElevenLabs account"
             } else {
                 if KokoroVoices.deviceSupported, !VoicePackManager.kokoro.isReady {
@@ -263,6 +276,33 @@ final class VoiceModeViewModel: ObservableObject {
         state = .listening
     }
 
+    /// Starts the language's pack download, and waits for it only when nothing
+    /// else on this phone can listen in that language. Throws instead of
+    /// listening in another one.
+    private func ensureListening(in language: RecognitionLanguage, listening: ListeningPreference) async throws {
+        let packs = SpeechPacks.shared
+        packs.fetch(language, asking: true)
+        if packs.paths(language) != nil { return }
+        if listening == .automatic, await AppleSpeech.supports(language.locale) { return }
+        if language.baseCode == "en", VoicePackManager.moonshine() != nil { return }
+        guard language.packId != nil else {
+            throw VoiceClientError.server(code: "language_unavailable", message: ListeningProblem.unavailable(language))
+        }
+        statusLine = "Downloading \(language.name) speech…"
+        defer { statusLine = nil }
+        while isActive, !Task.isCancelled {
+            if case .downloading(let progress) = packs.state(language) {
+                modelProgress = progress
+            } else if !packs.isAsking {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard packs.paths(language) != nil else {
+            throw VoiceClientError.server(code: "pack", message: ListeningProblem.notReady(language))
+        }
+    }
+
     private static func ensureMicPermission() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
         case .granted: return true
@@ -280,6 +320,7 @@ final class VoiceModeViewModel: ObservableObject {
         startTask?.cancel()
         sessionClient?.end()
         sessionClient = nil
+        packRemoval = nil
         suppressNextDictationEnd = true
         dictation?.stop()
         speaker?.stop()
@@ -368,7 +409,7 @@ final class VoiceModeViewModel: ObservableObject {
     /// change forwards the transcript as a turn.
     func pressEnded() {
         guard isActive, interactionMode == .pushToTalk else { return }
-        dictation?.stop()
+        Task { [dictation] in await dictation?.finish() }
     }
 
     // MARK: - Dictation events (wired by the view's onChange)
@@ -517,7 +558,7 @@ final class VoiceModeViewModel: ObservableObject {
     func applyControl(_ control: AgentChatEvent.VoiceControl) {
         guard isActive else { return }
         if let language = control.language?.trimmingCharacters(in: .whitespacesAndNewlines), !language.isEmpty {
-            if let known = SpeechLanguage(rawValue: language) { SettingsStore.shared.speechLanguage = known }
+            if let known = SpeechLanguage.matching(language) { SettingsStore.shared.speechLanguage = known }
             sessionOptions.language = language
             sessionClient?.updateOptions(sessionOptions)
         }

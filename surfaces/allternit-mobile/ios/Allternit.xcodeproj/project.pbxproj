@@ -1440,6 +1440,13 @@
 		4D859244313E6F93AC6C8C28 /* NewBotCharacter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF87A4DBE2FF4E35874F8472 /* NewBotCharacter.swift */; };
 		7FF5C884A8501A86FE8E6450 /* NewBotCharacterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 241F5161028B682470BDB5DD /* NewBotCharacterTests.swift */; };
 		079E74793A6C6145C10F561A /* new-bot-character.json in Resources */ = {isa = PBXBuildFile; fileRef = 653B8E6F198B5E06F1DD5E4F /* new-bot-character.json */; };
+		897B9E4D54D8D02182DA4086 /* ListeningLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8387EFE3932D3D0B978BFBB /* ListeningLanguage.swift */; };
+		86AEF8ACFBC44BC94A0E4139 /* SpeechPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 791C8B9DE6618F9865063DE8 /* SpeechPacks.swift */; };
+		E4DFCAC0FA8A73E456468366 /* TinyAsr.swift in Sources */ = {isa = PBXBuildFile; fileRef = B578B6A09AADF15C4C597BD8 /* TinyAsr.swift */; };
+		0B538F30112F9223F784CFBB /* SpeechLanguagePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9430E75BE7EDFEA9C73B8B4F /* SpeechLanguagePage.swift */; };
+		FE12661096F671B9D89C97AD /* TinyAsrListeningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF21DFC3DA91B02276043D76 /* TinyAsrListeningTests.swift */; };
+		B216B5558F8379451A216E99 /* TinyAsr.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10A2AE9F534B285AC500F302 /* TinyAsr.xcframework */; };
+		F7AD485400143397801A06F2 /* catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 938913A1D7DB962BA202F349 /* catalog.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2843,6 +2850,13 @@
 		BF87A4DBE2FF4E35874F8472 /* NewBotCharacter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewBotCharacter.swift; sourceTree = "<group>"; };
 		241F5161028B682470BDB5DD /* NewBotCharacterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewBotCharacterTests.swift; sourceTree = "<group>"; };
 		653B8E6F198B5E06F1DD5E4F /* new-bot-character.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "new-bot-character.json"; sourceTree = "<group>"; };
+		F8387EFE3932D3D0B978BFBB /* ListeningLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningLanguage.swift; sourceTree = "<group>"; };
+		791C8B9DE6618F9865063DE8 /* SpeechPacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechPacks.swift; sourceTree = "<group>"; };
+		B578B6A09AADF15C4C597BD8 /* TinyAsr.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinyAsr.swift; sourceTree = "<group>"; };
+		9430E75BE7EDFEA9C73B8B4F /* SpeechLanguagePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechLanguagePage.swift; sourceTree = "<group>"; };
+		BF21DFC3DA91B02276043D76 /* TinyAsrListeningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinyAsrListeningTests.swift; sourceTree = "<group>"; };
+		10A2AE9F534B285AC500F302 /* TinyAsr.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TinyAsr.xcframework; path = Frameworks/TinyAsr.xcframework; sourceTree = "<group>"; };
+		938913A1D7DB962BA202F349 /* catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = catalog.json; path = ../../../contracts/speech/catalog.json; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2912,6 +2926,7 @@
 				19E0767DE23B690FFA6BE33A /* Mesh.xcframework in Frameworks */,
 				5688B76740E94B1F0608B2FB /* libgit2.xcframework in Frameworks */,
 				5279FD2DE38EF9EE0BD1A4DB /* SherpaOnnxC.xcframework in Frameworks */,
+				B216B5558F8379451A216E99 /* TinyAsr.xcframework in Frameworks */,
 				11A31497C1C15C35520642A5 /* libbz2.tbd in Frameworks */,
 				18C9EB8E0CDD8146822E1E05 /* libz.tbd in Frameworks */,
 				819AC1D939BC82773FF58BE4 /* libiconv.tbd in Frameworks */,
@@ -3533,6 +3548,9 @@
 				8FAB7261305AF6B2F5601DFF /* ByokVoice.swift */,
 				03A5F3D7BDB50F7FF2388D3F /* Bz2Tar.swift */,
 				E056E8E54B52FF70C59DE250 /* KokoroSpeech.swift */,
+				B578B6A09AADF15C4C597BD8 /* TinyAsr.swift */,
+				791C8B9DE6618F9865063DE8 /* SpeechPacks.swift */,
+				F8387EFE3932D3D0B978BFBB /* ListeningLanguage.swift */,
 				27522796D66DD8598AF0E758 /* LocalVoiceBackends.swift */,
 				C426D6E835FD06E4486CFFA7 /* LocalVoiceEngine.swift */,
 				8F1773539996DD0C8EB6E726 /* SherpaOnnx.swift */,
@@ -3990,6 +4008,7 @@
 			isa = PBXGroup;
 			children = (
 				1729C036634FA4AF903FD1B1 /* login-arrival.html */,
+				938913A1D7DB962BA202F349 /* catalog.json */,
 			);
 			name = "login-arrival";
 			path = "../shared/login-arrival";
@@ -4126,6 +4145,7 @@
 				4FB9EF9B2AE369D01CF1D99F /* StatusControlIntentsTests.swift */,
 				BF2029F453F4A9EA8C874464 /* StatusSnapshotTests.swift */,
 				C7666F789DD18B9FDE684F8B /* StorePurchaseTests.swift */,
+				BF21DFC3DA91B02276043D76 /* TinyAsrListeningTests.swift */,
 				2A7F365B18052381753C55D1 /* StudioJobsClientTests.swift */,
 				A49CAC7FB45CD45FDCCC749E /* TeachClientDecodingTests.swift */,
 				4210E7722B432F17652015AA /* TeamTemplateStarterTests.swift */,
@@ -4396,6 +4416,7 @@
 				891B83907D65CB4F7A4784CA /* QuickLook.framework */,
 				08ECCB8B13DE07B27E41D3D2 /* ReplayKit.framework */,
 				6073B8B9BAD568B603F34A49 /* SherpaOnnxC.xcframework */,
+				10A2AE9F534B285AC500F302 /* TinyAsr.xcframework */,
 				F9249CA2136E2CFFE415C1E7 /* StoreKitTest.framework */,
 				8C8EB27211AA19A3CDE4C975 /* UniformTypeIdentifiers.framework */,
 				68A7DF64FF7D38E51B509122 /* VideoToolbox.framework */,
@@ -5229,6 +5250,7 @@
 				983173299444360A8FD01471 /* ProductsSettingsView.swift */,
 				3B086E44B97EF7AE47C19A73 /* ReplayManagerView.swift */,
 				637E4A2ADD3D2D61CBBA92BC /* ReplyVoiceSection.swift */,
+				9430E75BE7EDFEA9C73B8B4F /* SpeechLanguagePage.swift */,
 				84954A7AD8D9EBD5D88D85BE /* RuntimeOperationsView.swift */,
 				B7F3B173705B7F5941BDC4FE /* SafariView.swift */,
 				961BB58A20AB9B37F5FF228B /* SettingsLoadFailure.swift */,
@@ -5954,6 +5976,7 @@
 				519A6191C0F0D72C20B67636 /* aci_preview_teach_light.png in Resources */,
 				D18476B472CFBD11274FC877 /* iphone-actions.json in Resources */,
 				E264A972657C5DCE8EF5153B /* login-arrival.html in Resources */,
+				F7AD485400143397801A06F2 /* catalog.json in Resources */,
 				EC2E5A23445F91AC26F66304 /* meet-team-network.mp4 in Resources */,
 				6C1DE4AF9E06DFE2EF88FC26 /* pdf-templates.js in Resources */,
 				E965F689BBDE53F59EDB6272 /* phone-actions-catalog.json in Resources */,
@@ -6262,6 +6285,7 @@
 				6F8743F6319D6452F6E6AFE0 /* StatusControlIntentsTests.swift in Sources */,
 				6592E146795F7FFF43042148 /* StatusSnapshotTests.swift in Sources */,
 				E77941A5D18F299DB6919FFE /* StorePurchaseTests.swift in Sources */,
+				FE12661096F671B9D89C97AD /* TinyAsrListeningTests.swift in Sources */,
 				18FE2A9753D9AA213D2F70CB /* StudioJobsClientTests.swift in Sources */,
 				B042F4C6102B0322BFCE57AF /* TeachClientDecodingTests.swift in Sources */,
 				BE080042F389BE0E4E60E09E /* TeamTemplateStarterTests.swift in Sources */,
@@ -6797,6 +6821,9 @@
 				10CCA605ED9789BACC10BB1A /* KeychainHelper.swift in Sources */,
 				1D98349960F86E8CEBEBE783 /* KnowledgeReviewView.swift in Sources */,
 				C019640E35C6466E61D79072 /* KokoroSpeech.swift in Sources */,
+				E4DFCAC0FA8A73E456468366 /* TinyAsr.swift in Sources */,
+				86AEF8ACFBC44BC94A0E4139 /* SpeechPacks.swift in Sources */,
+				897B9E4D54D8D02182DA4086 /* ListeningLanguage.swift in Sources */,
 				BD69C6D7D65E0ABAB17A50BC /* LaunchArguments.swift in Sources */,
 				F9AE9C7766C4FC55919A399F /* LibrarySectionChrome.swift in Sources */,
 				E02B5A75A3258D68468F0231 /* LinkBoard.swift in Sources */,
@@ -7050,6 +7077,7 @@
 				AA58D84ADBC9375DEE9AF094 /* ReplyEvent.swift in Sources */,
 				F57D14EE6938C6EF8B7BB0C6 /* ReplyItem.swift in Sources */,
 				167CEF0EC48E7335A2A66B60 /* ReplyVoiceSection.swift in Sources */,
+				0B538F30112F9223F784CFBB /* SpeechLanguagePage.swift in Sources */,
 				A9724BBD82339F2ACF6C857D /* ReturnShortcutResultIntent.swift in Sources */,
 				8F8229EF57CFF0EC50EC4B60 /* ReviewPromptStore.swift in Sources */,
 				E8221F8322A1DBD1F52A0DEC /* Routine.swift in Sources */,

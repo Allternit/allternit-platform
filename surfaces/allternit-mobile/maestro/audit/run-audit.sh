@@ -68,6 +68,7 @@ failed=0
 if [ "$PLATFORM" = ios ]; then
   echo "==> Building Allternit for simulator..."
   cd "$IOS_DIR"
+  Frameworks/fetch-tinyasr.sh # does nothing new when the framework is current
   xcodebuild -project Allternit.xcodeproj -scheme Allternit \
     -destination 'platform=iOS Simulator,name=iPhone 16' \
     -configuration Debug build

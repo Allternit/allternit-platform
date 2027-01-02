@@ -17,6 +17,7 @@ Thanks for helping out. This document covers the basics of getting the iOS app r
    ```bash
    cp Config/Secrets.xcconfig.example Config/Secrets.xcconfig
    ```
+5. Add the frameworks git does not track (the list is in `README.md`, "TestFlight release"). `Frameworks/fetch-tinyasr.sh` builds one of them from Rust source, so it needs the iOS Rust targets.
 
 ## Running the app
 

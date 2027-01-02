@@ -331,10 +331,15 @@ struct ChiefDockView: View {
     }
 
     private func finish() {
-        let text = dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        dictation.stop()
         mic = .idle
         cancelArmed = false
+        Task {
+            await dictation.finish()
+            send(dictation.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    private func send(_ text: String) {
         guard !text.isEmpty, let name = mainBot?.botDisplayName else { return }
         sendState = "Sending to \(name)…"
         Task {
