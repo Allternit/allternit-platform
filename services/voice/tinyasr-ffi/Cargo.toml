@@ -1,0 +1,26 @@
+[package]
+name = "tinyasr-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "TinyASR for iOS, Android and the browser: C API, JNI exports and wasm exports over the vendored tinyasr crate."
+publish = false
+
+# rlib only, so ordinary workspace builds link nothing extra.
+# scripts/build-tinyasr-artifacts.sh asks for a staticlib (iOS) or a cdylib
+# (Android, wasm) with `cargo rustc --crate-type`.
+[lib]
+crate-type = ["rlib"]
+
+[features]
+# JNI exports (Android). A feature, not a target check, so any host can compile them.
+jni = ["dep:jni"]
+# Set by the artifact script: refuses a build in which a panic could not be caught.
+dist = []
+
+[dependencies]
+tinyasr = { path = "../vendor/tinyasr" }
+jni = { version = "0.21.1", optional = true }
+
+[lints]
+workspace = true

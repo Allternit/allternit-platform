@@ -4,6 +4,28 @@ This file contains notices for open-source software incorporated into this produ
 
 ---
 
+## TinyASR
+**License:** Apache-2.0
+
+**Source:** https://github.com/dkaraush/tinyasr (commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`)
+
+**Used in:** `services/voice/vendor/tinyasr/` (Rust speech recognition library; no model weights)
+
+**On-device speech recognizer. The vendored copy keeps TinyASR's `LICENSE`; local changes are listed in its `PROVENANCE.md`.**
+
+---
+
+## jni and its dependencies (TinyASR Android library)
+**License:** Apache-2.0 (jni, jni-sys, cesu8, cfg-if, log, thiserror); MIT (combine, bytes, memchr)
+
+**Source:** https://github.com/jni-rs/jni-rs
+
+**Used in:** `tinyasr-ffi-<version>.aar`, built from `services/voice/tinyasr-ffi` with the `jni` feature
+
+**Versions, copyright lines and the MIT text are in `services/voice/THIRD_PARTY_NOTICES.md`.**
+
+---
+
 ## GenOffice
 **License:** Apache-2.0
 
@@ -301,7 +323,8 @@ which carries the espeak-ng and piper-phonemize sources it builds).
 Voice models download on first use and are not part of the installer:
 Silero VAD (MIT), Moonshine (MIT), Smart Turn v3.2 (BSD-2-Clause),
 Kokoro-82M (Apache-2.0) and, optionally, Parakeet TDT 0.6B v3 by NVIDIA
-(CC-BY-4.0). Full list: `services/voice/THIRD_PARTY_NOTICES.md`.
+(CC-BY-4.0) and, for Somali, Omnilingual ASR CTC 300M v2 by Meta (Apache-2.0,
+sherpa-onnx export by k2-fsa). Full list: `services/voice/THIRD_PARTY_NOTICES.md`.
 
 **Reason Network** (reason-machines/reason-network, MIT OR Apache-2.0,
 used here under Apache-2.0, Copyright 2026 Reason Machines, Inc.): the

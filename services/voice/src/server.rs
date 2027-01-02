@@ -22,8 +22,10 @@ use tokio_stream::StreamExt as _;
 use tracing::{info, warn};
 
 use crate::audio::{decode_any, f32_to_pcm16le, resample_to_16k, StreamResampler};
-use crate::models::PackManager;
-use crate::stt::{Segment, SttEngine, SttEvent, SttModel};
+use crate::models::{PackManager, TINYASR_LID_PACK};
+use crate::stt::{
+    is_auto, Segment, SttEngine, SttError, SttEvent, SttModel, DEFAULT_LANGUAGE,
+};
 use crate::tts::{TtsEngine, VoiceDef, KOKORO_SAMPLE_RATE, VOICES};
 
 /// Voice Service State
@@ -141,6 +143,26 @@ fn engine_error(e: String) -> Response {
     }
 }
 
+/// A request that cannot be transcribed. Language errors are 422 with a stable
+/// `code` (spec/API.md, "TinyASR contract").
+fn stt_error(e: SttError) -> Response {
+    let Some(code) = e.language_code() else {
+        return engine_error(e.to_string());
+    };
+    let mut body = serde_json::json!({ "error": e.to_string(), "code": code });
+    match e {
+        SttError::LanguageUnavailable {
+            language,
+            managed_route,
+        } => {
+            body["language"] = language.into();
+            body["managed_route"] = managed_route.into();
+        }
+        _ => body["language"] = "auto".into(),
+    }
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
+}
+
 /// STT model (shape unchanged since the stub era)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SttModelInfo {
@@ -240,7 +262,7 @@ pub fn create_router(state: VoiceServiceState) -> Router {
         .route("/v1/speech/catalog", get(speech_catalog))
         // Model packs (download state)
         .route("/v1/models", get(list_packs))
-        .route("/v1/models/:pack", post(download_pack))
+        .route("/v1/models/:pack", post(download_pack).delete(remove_pack))
         // TTS endpoints
         .route("/v1/tts", post(text_to_speech))
         .route("/v1/tts/stream", post(text_to_speech_stream))
@@ -267,7 +289,7 @@ async fn health_check(State(state): State<VoiceServiceState>) -> Json<serde_json
         "timestamp": chrono::Utc::now().timestamp_millis(),
         "features": ["tts", "stt", "streaming"],
         "engine": "sherpa-onnx",
-        "stt_ready": state.stt.is_ready(SttModel::Moonshine),
+        "stt_ready": state.stt.light_ready(),
         "stt_accurate_ready": state.stt.is_ready(SttModel::Parakeet),
         "tts_ready": state.tts.is_ready(),
         "num_threads": state.stt.num_threads(),
@@ -296,7 +318,18 @@ async fn get_voice(
 
 /// List STT models
 async fn list_stt_models() -> Json<Vec<SttModelInfo>> {
-    Json(vec![
+    Json(stt_models())
+}
+
+fn stt_models() -> Vec<SttModelInfo> {
+    let languages = crate::speech::catalog().local_stt.tinyasr.language_pack.len();
+    vec![
+        SttModelInfo {
+            id: "tinyasr".to_string(),
+            name: format!("TinyASR ({languages} languages, one at a time)"),
+            language: "multi".to_string(),
+            supports_streaming: true,
+        },
         SttModelInfo {
             id: "moonshine-tiny-en".to_string(),
             name: "Moonshine Tiny (English)".to_string(),
@@ -309,10 +342,10 @@ async fn list_stt_models() -> Json<Vec<SttModelInfo>> {
             language: "multi".to_string(),
             supports_streaming: true,
         },
-    ])
+    ]
 }
 
-/// List model packs and their download state.
+/// List model packs, their download size and state.
 async fn list_packs(State(state): State<VoiceServiceState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "packs": state.packs.statuses().await }))
 }
@@ -324,25 +357,28 @@ async fn download_pack(
     State(state): State<VoiceServiceState>,
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Response {
-    if crate::models::pack(&name).is_none() {
+    let Some(status) = state.packs.begin(&name).await else {
+        return error_response(StatusCode::NOT_FOUND, format!("unknown pack: {name}"));
+    };
+    (StatusCode::ACCEPTED, Json(serde_json::json!(status))).into_response()
+}
+
+/// Delete a downloaded speech language. Returns the pack's status after it.
+async fn remove_pack(
+    State(state): State<VoiceServiceState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    if state.packs.pack(&name).is_none() {
         return error_response(StatusCode::NOT_FOUND, format!("unknown pack: {name}"));
     }
-    if !state.packs.is_installed(&name) {
-        let packs = state.packs.clone();
-        let pack_name = name.clone();
-        tokio::spawn(async move {
-            if let Err(e) = packs.ensure(&pack_name).await {
-                warn!("pack {pack_name} download failed: {e}");
-            }
-        });
+    if !state.packs.is_removable(&name) {
+        return error_response(StatusCode::BAD_REQUEST, "only speech languages can be removed");
     }
-    let status = state
-        .packs
-        .statuses()
-        .await
-        .into_iter()
-        .find(|p| p.name == name);
-    (StatusCode::ACCEPTED, Json(serde_json::json!(status))).into_response()
+    state.stt.unload(&name);
+    if let Err(e) = state.packs.remove(&name).await {
+        return error_response(StatusCode::CONFLICT, e);
+    }
+    Json(serde_json::json!(state.packs.status(&name).await)).into_response()
 }
 
 // ─── TTS ────────────────────────────────────────────────────────────────────
@@ -555,30 +591,14 @@ async fn pack_downloading_response(state: &VoiceServiceState, pack: &str) -> Opt
     if state.packs.is_installed(pack) {
         return None;
     }
-    let current = state
-        .packs
-        .statuses()
-        .await
-        .into_iter()
-        .find(|p| p.name == pack)?;
+    let current = state.packs.status(pack).await?;
     if current.state == PackStateKind::Error {
         return None;
     }
-    if current.state != PackStateKind::Downloading {
-        let packs = state.packs.clone();
-        let name = pack.to_string();
-        tokio::spawn(async move {
-            if let Err(e) = packs.ensure(&name).await {
-                warn!("pack {name} download failed: {e}");
-            }
-        });
-    }
-    let size_bytes = crate::models::pack(pack).map(|p| p.files.iter().map(|f| f.size).sum::<u64>());
-    let mb = size_bytes.map(|b| (b as f64 / 1_000_000.0).round() as u64);
-    let message = match mb {
-        Some(mb) => format!("Downloading the voice pack ({mb} MB)… try again in a moment."),
-        None => "Downloading the voice pack… try again in a moment.".to_string(),
-    };
+    state.packs.download_in_background(pack);
+    let size_bytes = current.download_bytes;
+    let mb = (size_bytes as f64 / 1_000_000.0).round() as u64;
+    let message = format!("Downloading the voice pack ({mb} MB)… try again in a moment.");
     let mut resp = (
         StatusCode::SERVICE_UNAVAILABLE,
         Json(serde_json::json!({
@@ -607,9 +627,20 @@ async fn run_stt(state: &VoiceServiceState, form: SttForm) -> Result<SttResponse
             "missing 'audio' field",
         ));
     }
-    let lang = form.language.unwrap_or_else(|| "en".to_string());
-    let model = SttModel::parse(form.model.as_deref())
-        .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
+    let lang = form
+        .language
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| DEFAULT_LANGUAGE.to_string());
+    // `None`: the language is still to be detected, among installed packs.
+    let chosen = match state.stt.select(form.model.as_deref(), &lang) {
+        Ok(model) => Some(model),
+        Err(SttError::LanguageUnknown)
+            if is_auto(&lang) && !state.packs.installed_tinyasr().is_empty() =>
+        {
+            None
+        }
+        Err(e) => return Err(stt_error(e)),
+    };
     let (samples, decoded_rate) = decode_any(&form.audio)
         .map_err(|e| error_response(StatusCode::UNSUPPORTED_MEDIA_TYPE, e.to_string()))?;
     // Raw PCM has no header: honour an explicit `sample_rate` field.
@@ -623,18 +654,29 @@ async fn run_stt(state: &VoiceServiceState, form: SttForm) -> Result<SttResponse
     // background and answer right away with a structured, retryable 503 so
     // callers (Desktop dictation) can show "Downloading the voice pack…"
     // instead of hanging on a request that blocks for the whole download.
-    if let Some(r) = pack_downloading_response(state, model.pack()).await {
+    let pack = chosen.map_or(TINYASR_LID_PACK, |model| state.stt.pack(model));
+    if let Some(r) = pack_downloading_response(state, pack).await {
         return Err(r);
     }
     let engine = state.stt.clone();
     let started = Instant::now();
-    let segments = tokio::task::spawn_blocking(move || {
+    let (model, segments) = tokio::task::spawn_blocking(move || {
         let samples = resample_to_16k(&samples, rate);
-        engine.transcribe(&samples, model)
+        let model = match chosen {
+            Some(model) => model,
+            None => engine.detect_language(&samples)?,
+        };
+        let segments = engine.transcribe(&samples, model);
+        Ok::<_, SttError>((model, segments.map_err(SttError::Engine)?))
     })
     .await
     .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(engine_error)?;
+    .map_err(stt_error)?;
+    // Say which language was detected; otherwise echo the request.
+    let lang = match model.language() {
+        Some(detected) if chosen.is_none() => detected.to_string(),
+        _ => lang,
+    };
     info!(
         "STT {}: {} bytes @ {rate} Hz -> {} segments in {:?}",
         model.id(),
@@ -679,16 +721,20 @@ async fn speech_to_text_transcribe(
 }
 
 /// Streaming STT (NDJSON). Body: raw s16le mono PCM, sent in chunks
-/// (`?sample_rate=` default 16000, `?model=` moonshine|parakeet). Out:
+/// (`?sample_rate=` default 16000, `?model=` tinyasr|moonshine|parakeet,
+/// `?language=` one language for TinyASR, default `en`). Out:
 /// `partial`, `final`, then `done` (or `error`). See spec/API.md.
 async fn speech_to_text_stream(
     State(state): State<VoiceServiceState>,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
-    let model = match SttModel::parse(params.get("model").map(String::as_str)) {
+    let language = params.get("language").map(|l| l.trim());
+    let language = language.filter(|l| !l.is_empty()).unwrap_or(DEFAULT_LANGUAGE);
+    let model = params.get("model").map(String::as_str);
+    let model = match state.stt.select(model, language) {
         Ok(m) => m,
-        Err(e) => return error_response(StatusCode::BAD_REQUEST, e),
+        Err(e) => return stt_error(e),
     };
     let rate: u32 = match params.get("sample_rate").map(|s| s.parse::<u32>()) {
         None => 16_000,
@@ -700,7 +746,7 @@ async fn speech_to_text_stream(
             )
         }
     };
-    if let Some(r) = pack_downloading_response(&state, model.pack()).await {
+    if let Some(r) = pack_downloading_response(&state, state.stt.pack(model)).await {
         return r;
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, std::convert::Infallible>>(64);
@@ -757,6 +803,10 @@ async fn speech_to_text_stream(
                         start: seg.start,
                         end: seg.end,
                     },
+                    SttEvent::Failed(error) => {
+                        send_event(&tx, &StreamEvent::Error { error })?;
+                        return Err(()); // nothing more will come
+                    }
                 };
                 send_event(&tx, &event)?;
             }
@@ -765,7 +815,7 @@ async fn speech_to_text_stream(
         while let Ok(chunk) = pcm_rx.recv() {
             let samples = resampler.push(&chunk, false);
             if emit(stream.feed(&samples)).is_err() {
-                return; // client gone
+                return; // client gone, or the recogniser stopped
             }
         }
         let tail = resampler.push(&[], true);
@@ -863,7 +913,7 @@ async fn get_stats(State(state): State<VoiceServiceState>) -> Json<serde_json::V
     Json(serde_json::json!({
         "active_sessions": sessions.len(),
         "tts_models": VOICES.len(),
-        "stt_models": 2,
+        "stt_models": stt_models().len(),
         "total_requests": *request_count,
         "timestamp": chrono::Utc::now().timestamp_millis(),
     }))

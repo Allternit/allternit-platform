@@ -563,9 +563,22 @@ export interface MiniAppRuntimeRegistration {
 
 export interface VoiceAPI {
   isAvailable(): Promise<boolean>;
-  startDictation(): Promise<{ success: boolean; error?: string }>;
+  startDictation(options?: { language?: string }): Promise<{ success: boolean; error?: string }>;
   stopDictation(): Promise<void>;
-  transcribe(wav: ArrayBuffer): Promise<{ text?: string; error?: string; status?: 'downloading' }>;
+  transcribe(
+    wav: ArrayBuffer,
+    options?: { language?: string },
+  ): Promise<{
+    text?: string;
+    error?: string;
+    status?: 'downloading';
+    pack?: string;
+    pct?: number;
+    sizeBytes?: number;
+    code?: 'language_unavailable' | 'language_unknown';
+    language?: string;
+    managedRoute?: string | null;
+  }>;
   onTranscript(handler: (event: { text: string; isFinal: boolean }) => void): () => void;
 }
 

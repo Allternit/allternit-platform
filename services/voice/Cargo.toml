@@ -18,10 +18,14 @@ chrono = { workspace = true, features = ["serde"] }
 tower-http = { workspace = true, features = ["cors"] }
 tempfile = { workspace = true }
 sherpa-onnx = "1.13"
+# TinyASR speech recognition, vendored (see its PROVENANCE.md).
+tinyasr = { path = "vendor/tinyasr" }
 sha2 = "0.10"
 # Shared verification state type (contracts/model-source)
 allternit-model-source = { path = "../model-source" }
 tar = { workspace = true }
+# TinyASR model files are single gzip streams.
+flate2 = { workspace = true }
 bzip2 = { version = "0.4", features = ["static"] }
 tokio-stream = { workspace = true }
 futures-util = { workspace = true }

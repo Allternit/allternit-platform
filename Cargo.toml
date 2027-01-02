@@ -142,6 +142,8 @@ members = [
     "services/gateway/stdio",
     "services/registry/apps-registry",
     "worktree-manager",
+    "services/voice/vendor/tinyasr",
+    "services/voice/tinyasr-ffi",
 ]
 
 [workspace.package]
@@ -401,6 +403,14 @@ protoc-bin-vendored = "3"
 # keep crates.io 0.8 and are unaffected.
 [patch.crates-io]
 portable-pty = { path = "factory/pane/vendor/portable-pty" }
+
+# TinyASR, the on-device speech recognizer, vendored at a pinned commit (see
+# services/voice/vendor/tinyasr/PROVENANCE.md). Its manifest profile does not
+# apply inside a workspace, so the one setting that matters is repeated here.
+# Speed, not size: .cargo/config.toml builds release with opt-level "z".
+[profile.release.package.tinyasr]
+opt-level = 3
+codegen-units = 1
 
 # `allternit-bot` ships as one small static binary (.github/workflows/publish-allternit-bot.yml).
 [profile.bot-dist]

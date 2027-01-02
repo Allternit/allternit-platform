@@ -56,7 +56,7 @@ const endpoint = await window.allternit.voice.getSessionEndpoint();
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string | `moonshine-tiny-en` or `parakeet-tdt-0.6b-v3-int8`. |
+| `id` | string | `tinyasr`, `moonshine-tiny-en` or `parakeet-tdt-0.6b-v3-int8`. |
 | `name` | string | Human-readable name. |
 | `language` | string | Supported language. |
 | `supports_streaming` | boolean | Whether streaming is supported. |
@@ -240,9 +240,27 @@ by Silero VAD; each segment is transcribed with the selected model.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `audio` | bytes | Yes | Audio bytes (`.wav` or raw pcm16). |
-| `language` | string | No | Language hint (echoed back). |
-| `model` | string | No | `moonshine` (default) or `parakeet` (accurate pack). |
+| `language` | string | No | With `tinyasr`, picks the recognizer (default `en`; `auto` detects among installed packs). Other models echo it back. |
+| `model` | string | No | `moonshine` (default), `tinyasr` or `parakeet` (accurate pack). |
 | `sample_rate` | integer | No | Only for raw PCM without a WAV header; default 16000. |
+
+### Language errors (`tinyasr` only)
+
+Both return `422`. Audio is never transcribed in a different language.
+
+| `code` | Meaning |
+|--------|---------|
+| `language_unavailable` | No on-device pack covers `language`. `managed_route` names a managed provider that does, or is `null`. The service does not call it. |
+| `language_unknown` | `auto` could not decide, or was sent to `/v1/stt/stream`. |
+
+Somali (`so`) runs on a person's computer only. The service lists the
+`omnilingual-300m-v2` pack in `GET /v1/models` when it can offer it. Requests for
+`so` answer `language_unavailable` until `POST /v1/models/omnilingual-300m-v2`
+has started that download (292 MB). `DELETE /v1/models/<pack>` removes a
+downloaded speech language.
+
+While a pack downloads the answer is `503` with `code: "voice_pack_downloading"`.
+`/v1/stt/stream` takes the same language in `?language=`.
 
 ### Example request
 

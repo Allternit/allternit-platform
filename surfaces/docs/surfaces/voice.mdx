@@ -147,6 +147,14 @@ Call controls (`sendCallControl` in `src/lib/gateway/call.ts`) post straight to 
 
 The quick voice bar and full-screen voice replace `components/chat/VoiceModeOverlay.tsx` and `components/ai-elements/voice-call-mode.tsx`. The orphaned `ai-elements/voice-{presence,overlay,session,toolbar,controls,selector,visualizer,provider}.tsx` were removed with the ShellApp `VoicePresence` mount. Dictation (`useComposerVoice`) keeps Desktop's IPC transcription and uses a Voice Session elsewhere instead of a loopback `/v1/stt`. The legacy `providers/voice-provider` + `services/voice` (bot voice previews/TTS on Desktop) remain for the bot voice settings panel.
 
+## TinyASR (not active)
+
+The sections below describe the listeners the apps run today: Moonshine, and
+Apple's recognizer where noted. TinyASR is approved to become the first
+on-device listener. The voice service already runs it for `model=tinyasr`; the
+web, iPhone and Android engines do not use it yet. See
+[on-device recognizers](/surfaces/speech#on-device-recognizers).
+
 ## On-device voice in the browser
 
 `src/lib/voice/local/`. The Voice Session protocol, spoken in-process:
