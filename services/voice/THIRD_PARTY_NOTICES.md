@@ -32,6 +32,14 @@ verifies every release binary.
 Rust crate dependencies (axum, tokio, reqwest, serde, sha2, tar, …) are
 MIT/Apache-2.0; see `Cargo.lock` for the full list.
 
+## TinyASR
+
+The [TinyASR](https://github.com/dkaraush/tinyasr) Rust library (commit
+`c2e03f26442ab2e4b9e14c3919a85eede2f86d84`) is vendored in `vendor/tinyasr`,
+licensed under Apache-2.0 (`vendor/tinyasr/LICENSE`). Source only, no model
+weights; `vendor/tinyasr/PROVENANCE.md` lists the local changes. The service
+does not link it yet.
+
 ## Models
 
 | Model | Pack | Upstream | Licence | Attribution required |
