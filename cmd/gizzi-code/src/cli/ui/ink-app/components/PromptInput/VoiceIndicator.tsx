@@ -1,5 +1,6 @@
 import { feature } from 'bun:bundle';
 import * as React from 'react';
+import { useVoiceState } from '../../context/voice';
 import { useSettings } from '../../hooks/useSettings';
 import { Box, Text, useAnimationFrame } from '../../ink';
 import { interpolateColor, toRGBColor } from '../Spinner/utils';
@@ -66,9 +67,11 @@ export function VoiceWarmupHint() {
 function ProcessingShimmer() {
   const settings = useSettings();
   const reducedMotion = settings.prefersReducedMotion ?? false;
+  const status = useVoiceState(s => s.voiceStatus);
+  const label = status ?? 'Voice: processing…';
   const [ref, time] = useAnimationFrame(reducedMotion ? null : 50);
   if (reducedMotion) {
-    const t0 = <Text color="warning">Voice: processing…</Text>;
+    const t0 = <Text color="warning">{label}</Text>;
 
     return t0;
   }
@@ -77,7 +80,7 @@ function ProcessingShimmer() {
   const t0 = toRGBColor(interpolateColor(PROCESSING_DIM, PROCESSING_BRIGHT, opacity));
 
   const color = t0;
-  const t1 = <Text color={color}>Voice: processing…</Text>;
+  const t1 = <Text color={color}>{label}</Text>;
 
   const t2 = <Box ref={ref}>{t1}</Box>;
 

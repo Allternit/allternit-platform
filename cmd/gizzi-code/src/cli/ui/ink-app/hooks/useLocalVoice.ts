@@ -3,10 +3,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSetVoiceState } from '../context/voice.js'
-import { transcribePcm } from '../services/localVoiceSTT.js'
+import { speechLanguage, transcribePcm } from '../services/localVoiceSTT.js'
 import { logForDebugging } from '../utils/debug.js'
 import { toError } from '../utils/errors.js'
 import { logError } from '../utils/log.js'
+import { getInitialSettings } from '../utils/settings/settings.js'
 
 type VoiceModule = typeof import('../services/voice.js')
 let voiceModule: VoiceModule | null = null
@@ -16,6 +17,7 @@ type VoiceState = 'idle' | 'recording' | 'processing'
 type UseVoiceOptions = {
   onTranscript: (text: string) => void
   onError?: (message: string) => void
+  onNotice?: (message: string) => void
   enabled: boolean
   focusMode: boolean
 }
@@ -32,6 +34,7 @@ export const FIRST_PRESS_FALLBACK_MS = 2000
 export function useLocalVoice({
   onTranscript,
   onError,
+  onNotice,
   enabled,
 }: UseVoiceOptions): UseVoiceReturn {
   const [state, setState] = useState<VoiceState>('idle')
@@ -43,11 +46,14 @@ export function useLocalVoice({
   )
   const onTranscriptRef = useRef(onTranscript)
   const onErrorRef = useRef(onError)
+  const onNoticeRef = useRef(onNotice)
+  const abortRef = useRef<AbortController | null>(null)
   const setVoiceState = useSetVoiceState()
   const sessionGenRef = useRef(0)
 
   onTranscriptRef.current = onTranscript
   onErrorRef.current = onError
+  onNoticeRef.current = onNotice
 
   function updateState(next: VoiceState): void {
     stateRef.current = next
@@ -74,6 +80,9 @@ export function useLocalVoice({
     chunksRef.current = []
     const pcm = Buffer.concat(chunks)
 
+    const abort = new AbortController()
+    abortRef.current = abort
+
     void (async () => {
       try {
         if (pcm.length < 1600) {
@@ -82,7 +91,19 @@ export function useLocalVoice({
           updateState('idle')
           return
         }
-        const text = await transcribePcm(pcm)
+        const text = await transcribePcm(
+          pcm,
+          speechLanguage(getInitialSettings().language),
+          {
+            signal: abort.signal,
+            onStatus: (message, phase) => {
+              if (sessionGenRef.current !== gen) return
+              setVoiceState(prev => ({ ...prev, voiceStatus: message }))
+              // The indicator hides notifications while busy; this one shows after.
+              if (phase === 'ready') onNoticeRef.current?.(message)
+            },
+          },
+        )
         if (sessionGenRef.current !== gen) return
         if (text) {
           onTranscriptRef.current(text)
@@ -101,9 +122,16 @@ export function useLocalVoice({
       } finally {
         if (sessionGenRef.current === gen) updateState('idle')
         setVoiceState(prev =>
-          prev.voiceInterimTranscript === '' && prev.voiceAudioLevels.length === 0
+          prev.voiceInterimTranscript === '' &&
+          prev.voiceAudioLevels.length === 0 &&
+          prev.voiceStatus === null
             ? prev
-            : { ...prev, voiceInterimTranscript: '', voiceAudioLevels: [] },
+            : {
+                ...prev,
+                voiceInterimTranscript: '',
+                voiceAudioLevels: [],
+                voiceStatus: null,
+              },
         )
       }
     })()
@@ -179,6 +207,11 @@ export function useLocalVoice({
   useEffect(() => {
     if (enabled) return
     sessionGenRef.current += 1
+    abortRef.current?.abort()
+    setVoiceState(prev =>
+      prev.voiceStatus === null ? prev : { ...prev, voiceStatus: null },
+    )
+    if (stateRef.current === 'processing') updateState('idle')
     if (stateRef.current === 'recording') {
       voiceModule?.stopRecording()
       chunksRef.current = []
@@ -189,6 +222,7 @@ export function useLocalVoice({
   useEffect(() => {
     return () => {
       sessionGenRef.current += 1
+      abortRef.current?.abort()
       if (releaseTimerRef.current) clearTimeout(releaseTimerRef.current)
       if (repeatFallbackTimerRef.current)
         clearTimeout(repeatFallbackTimerRef.current)
