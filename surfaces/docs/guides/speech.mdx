@@ -38,17 +38,14 @@ Speech does not silently substitute English or start a paid provider.
 
 ## Recognition languages
 
-Allternit's own listener on your device understands English today. A new
-on-device recognizer, TinyASR, is being added with more languages. It is not
-switched on yet, and the apps do not use it yet.
-
-When it is switched on:
+Allternit's own listener, TinyASR, turns speech into text on your device.
 
 - **Order.** Allternit's recognizer listens first. On iPhone and in Safari,
   with **Automatic**, Apple's recognizer fills in while your language downloads.
-  **Allternit on-device** waits for the download. A computer or browser that
-  already has the current English recognizer keeps using it for English until
-  the new one is ready.
+  On Android, the phone's on-device recognizer does, when it has one.
+  **Allternit on-device** waits for the download. A device that already has the
+  earlier English recognizer, Moonshine, can use it for English until the
+  English download is ready.
 - **One language at a time.** Your language setting decides, otherwise your
   device or app language. Live speech is never guessed.
 - **Downloads.** Each language group is its own download, roughly 30-40 MB,
@@ -92,8 +89,7 @@ after five minutes. Discard it or leave the composer to release the recording.
 Use `/voice on` for hold-to-talk dictation. Hold Ctrl+Space or F8, then release
 to transcribe with the configured Speech service. It defaults to this computer.
 The terminal sends the language from `/config`, otherwise your system's, and
-shows progress while a speech download finishes. The current English recognizer
-listens in English whatever the setting says.
+shows progress while a speech download finishes.
 Use `/voice tts` to play short assistant replies for this terminal session. Playback
 requires local Speech and `ffplay`. Text stays visible, including long replies
 and fenced code that playback skips. Use `/voice text` to silence replies or

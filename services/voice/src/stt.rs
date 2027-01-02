@@ -1333,9 +1333,11 @@ mod tests {
 
     #[test]
     fn stt_model_parse() {
-        assert_eq!(SttModel::parse(None).unwrap(), SttModel::Moonshine);
-        assert_eq!(SttModel::parse(Some("")).unwrap(), SttModel::Moonshine);
-        assert_eq!(SttModel::parse(Some("small")).unwrap(), SttModel::Moonshine);
+        // The default recogniser is the catalog's `light`.
+        for light in [None, Some(""), Some("small"), Some("light")] {
+            let model = SttModel::parse(light).unwrap();
+            assert_eq!((model.id(), model.language()), ("tinyasr", Some("en")));
+        }
         assert_eq!(
             SttModel::parse(Some("moonshine-tiny-en")).unwrap(),
             SttModel::Moonshine

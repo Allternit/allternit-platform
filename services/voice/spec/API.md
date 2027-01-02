@@ -73,10 +73,10 @@ a dangling `audio_url` and was a documented bug — see
 
 ## TinyASR contract
 
-Status: served by the voice service for `model=tinyasr`.
+Status: the default recognizer.
 `contracts/speech/catalog.json` (`localStt.tinyasr`) carries the data.
-`localSttSelections.light` is still Moonshine, so a request that names no model,
-or `light`, `small` or `default`, runs Moonshine and ignores `language`.
+`localSttSelections.light` is `tinyasr`, so a request that names no model, or
+`light`, `small` or `default`, runs TinyASR in the request's `language`.
 
 **Packs.** `tinyasr-base` holds the files every language needs (TinyASR's own
 Silero VAD). `tinyasr-<id>` holds one of the 38 language packs, e.g.
@@ -137,7 +137,7 @@ Live audio never guesses.
 normal consent and budget checks. A pack that exists but is still downloading
 keeps the **503** `voice_pack_downloading` answer, with `pack: "tinyasr-<id>"`.
 
-**Recognizer choice once `light` is `tinyasr`.** The service uses the TinyASR
+**Recognizer choice for `light`.** The service uses the TinyASR
 pack for the language. One exception covers machines upgrading from Moonshine:
 while the English pack is missing, or if it does not load, English stays on an
 installed Moonshine and the pack downloads in the background (also at service
@@ -168,7 +168,7 @@ pack states. Never triggers downloads.
   "timestamp": 1234567890000,
   "features": ["tts", "stt", "streaming"],
   "engine": "sherpa-onnx",
-  "stt_ready": false,           // Moonshine loaded
+  "stt_ready": false,           // the default recognizer is loaded (in English)
   "stt_accurate_ready": false,  // Parakeet loaded
   "tts_ready": false,
   "num_threads": 2,
@@ -182,17 +182,16 @@ Model pack download states (see PackStatus). Never triggers downloads.
 
 **Response 200:** `{ "packs": [ /* PackStatus */ ] }`
 
-Packs (while `light` is Moonshine): `small` (default, ~39 MB download: Silero VAD + Moonshine tiny EN +
+Packs: `small` (default, ~9 MB download: Silero VAD +
 Smart Turn v3.2, the end-of-turn model the voice
 session layer uses; fetched from its pinned Hugging Face revision unless
 `ALLTERNIT_VOICE_MODEL_BASE` points at a mirror), `tts` (~350 MB: Kokoro-82M
 v1.0 fp32, downloaded on the first TTS request) and `accurate` (~487 MB:
 Parakeet TDT 0.6B v3 int8).
 TinyASR adds `tinyasr-base`, `tinyasr-lid` and one `tinyasr-<id>` per language
-group; a language pack also installs `tinyasr-base`. These, and a replaced
-Moonshine, appear in `GET /v1/models` only once installed, downloading or failed.
-After `light` is TinyASR, `small` holds Silero VAD and Smart Turn only, and
-Moonshine is its own `moonshine` pack.
+group; a language pack also installs `tinyasr-base`. Moonshine is its own
+`moonshine` pack. These appear in `GET /v1/models` only once installed,
+downloading or failed.
 Files are sha256-checked against hashes pinned in `src/models.rs`, downloaded
 to `<file>.part` (resumed with HTTP Range after an interruption) and only
 moved/extracted into place after the hash matches. Base URL:
@@ -291,15 +290,15 @@ per sentence).
 
 Transcribe uploaded audio. Accepts WAV (PCM 8/16/24/32-bit, float32, G.711
 μ-law/A-law; any sample rate; downmixed to mono) or raw 16 kHz s16le PCM.
-Audio is resampled to 16 kHz; Silero VAD finds speech segments; the
-recogniser (`model` field or `moonshine` default) transcribes each.
+Audio is resampled to 16 kHz. TinyASR, the default, listens to it as a live
+session; for the other models Silero VAD finds speech segments and the
+recogniser transcribes each.
 
 **Request body:** `multipart/form-data` with fields:
 - `audio` (required): audio bytes
 - `language` (optional): language hint (echoed back). With TinyASR it selects
   the recognizer; see [TinyASR contract](#tinyasr-contract)
-- `model` (optional): `moonshine` (default, small pack) | `tinyasr` |
-  `parakeet`
+- `model` (optional): `tinyasr` (default) | `moonshine` | `parakeet`
   (accurate pack; triggers its download on first use). The ids from
   `GET /v1/stt/models` and the pack names `small`/`accurate` also work.
 - `sample_rate` (optional): only for raw PCM uploads (no WAV header);
@@ -329,7 +328,7 @@ not emit per-word confidence.
 **415:** Unsupported container (e.g. WebM/Opus — decode to WAV client-side).
 **503:** STT engine unavailable. While the model pack is still downloading
 (first use) the body is
-`{"error":"Downloading the voice pack (39 MB)… try again in a moment.","code":"voice_pack_downloading","pack":"small","pct":0.4,"size_bytes":…,"retry_after_secs":5}`
+`{"error":"Downloading the voice pack (34 MB)… try again in a moment.","code":"voice_pack_downloading","pack":"tinyasr-en-es-it-pt","pct":0.4,"size_bytes":…,"retry_after_secs":5}`
 with a `Retry-After` header; the download is already running, so retry.
 `/v1/stt/stream` answers the same way before the stream starts.
 

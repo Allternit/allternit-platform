@@ -996,7 +996,7 @@
       "decisions": [
         {
           "on": "2027-01-02",
-          "note": "TinyASR approved as the on-device listener on every surface, behind the light profile; Apple's recognizer and Moonshine stay as backups. The voice service runs it as model=tinyasr; light is still Moonshine until a later change."
+          "note": "TinyASR approved as the on-device listener on every surface, behind the light profile; Apple's recognizer and Moonshine stay as backups. localSttSelections.light in contracts/speech/catalog.json is tinyasr and switches every surface."
         },
         {
           "on": "2026-12-19",

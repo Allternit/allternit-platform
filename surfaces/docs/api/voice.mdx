@@ -7,9 +7,9 @@ description: 'Text-to-speech, speech-to-text, and voice session management for t
 
 The Voice API provides text-to-speech (TTS), speech-to-text (STT), voice session management, and service introspection. The Rust voice service (`services/voice`) listens on port `8001` (override with the `PORT` environment variable). Both STT and TTS are real and run on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) inside the binary:
 
-- **STT:** Silero VAD segments the audio, then Moonshine tiny (default) or Parakeet TDT 0.6B v3 (accurate) transcribes each segment. Any sample rate is accepted and resampled to 16 kHz; 8 kHz phone audio (including G.711 μ-law WAV) works.
+- **STT:** TinyASR (default, one language per request) or Parakeet TDT 0.6B v3 (accurate). Any sample rate is accepted and resampled to 16 kHz; 8 kHz phone audio (including G.711 μ-law WAV) works.
 - **TTS:** Kokoro-82M v1.0 (fp32), 28 English voices (default `af_heart`), 24 kHz output. Kokoro runs in `allternit-tts`, a separate GPL-3.0 program the service starts as a child process.
-- **Models download on first use** into `~/.allternit/models/voice/<pack>/` (sha256-verified). The `small` pack (~39 MB: VAD + Moonshine + Smart Turn) downloads on first speech-to-text use, the `tts` pack (~350 MB: Kokoro v1.0) on first text-to-speech use; the `accurate` pack (~487 MB, Parakeet, CC-BY-4.0) downloads on first accurate-STT request. Poll `GET /v1/models` for `missing | downloading | ready | error` state. Files come from `runtime.allternit.com/voice-packs/v1` with an upstream fallback; override the base with `ALLTERNIT_VOICE_MODEL_BASE` (see [Owned downloads](/operations/owned-downloads)).
+- **Models download on first use** into `~/.allternit/models/voice/<pack>/` (sha256-verified). A TinyASR language pack (~30-40 MB) downloads on first speech-to-text use in that language, the `small` pack (~9 MB: VAD + Smart Turn) on the first voice session, the `tts` pack (~350 MB: Kokoro v1.0) on first text-to-speech use; the `accurate` pack (~487 MB, Parakeet, CC-BY-4.0) downloads on first accurate-STT request. Poll `GET /v1/models` for `missing | downloading | ready | error` state. Files come from `runtime.allternit.com/voice-packs/v1` with an upstream fallback; override the base with `ALLTERNIT_VOICE_MODEL_BASE` (see [Owned downloads](/operations/owned-downloads)).
 - Inference uses `ALLTERNIT_VOICE_THREADS` threads (default **2**), CPU provider, one model at a time, so voice stays light on a 4-core laptop.
 
 Licences and attributions: `services/voice/THIRD_PARTY_NOTICES.md` (sherpa-onnx Apache-2.0; Moonshine MIT; Kokoro Apache-2.0; Silero VAD MIT; Smart Turn BSD-2-Clause; Parakeet CC-BY-4.0, attribution required; onnxruntime MIT). The voice service contains no GPL code; `allternit-tts` is GPL-3.0-or-later because it links espeak-ng (`services/voice-tts/LICENSE`).
@@ -241,7 +241,7 @@ by Silero VAD; each segment is transcribed with the selected model.
 |-------|------|----------|-------------|
 | `audio` | bytes | Yes | Audio bytes (`.wav` or raw pcm16). |
 | `language` | string | No | With `tinyasr`, picks the recognizer (default `en`; `auto` detects among installed packs). Other models echo it back. |
-| `model` | string | No | `moonshine` (default), `tinyasr` or `parakeet` (accurate pack). |
+| `model` | string | No | `tinyasr` (default), `moonshine` or `parakeet` (accurate pack). |
 | `sample_rate` | integer | No | Only for raw PCM without a WAV header; default 16000. |
 
 ### Language errors (`tinyasr` only)
@@ -292,11 +292,11 @@ returns `503` right away (with a `Retry-After: 5` header) instead of hanging:
 
 ```json
 {
-  "error": "Downloading the voice pack (39 MB)… try again in a moment.",
+  "error": "Downloading the voice pack (34 MB)… try again in a moment.",
   "code": "voice_pack_downloading",
-  "pack": "small",
+  "pack": "tinyasr-en-es-it-pt",
   "pct": 0.4,
-  "size_bytes": 39181595,
+  "size_bytes": 34138702,
   "retry_after_secs": 5
 }
 ```
@@ -311,7 +311,7 @@ POST /v1/stt/stream
 ```
 
 Streaming STT: send raw s16le mono PCM in chunks as you capture it
-(`?sample_rate=`, default 16000; `?model=moonshine|parakeet`) and read
+(`?sample_rate=`, default 16000; `?model=tinyasr|moonshine|parakeet`) and read
 `application/x-ndjson` events as speech is segmented:
 
 ```jsonl
@@ -471,7 +471,7 @@ When the session closes for any reason, the service reports the wall-clock durat
 
 ```json
 → {"type":"session.start","inputSampleRate":48000,"turn":{"mode":"smart"}}
-← {"type":"session.ready","protocol":1,"sessionId":"…","engine":"device","outputSampleRate":24000,"models":{"stt":"moonshine-tiny-en","tts":"kokoro-en-v0_19","vad":"silero-vad","turn":"smart-turn-v3.2"},"voices":["af","…"]}
+← {"type":"session.ready","protocol":1,"sessionId":"…","engine":"device","outputSampleRate":24000,"models":{"stt":"tinyasr","tts":"kokoro-en-v0_19","vad":"silero-vad","turn":"smart-turn-v3.2"},"voices":["af","…"]}
 → (binary mic frames)
 ← {"type":"speech.started","atMs":1180}
 ← {"type":"transcript.delta","segmentId":"seg-1","text":"what time","final":false}

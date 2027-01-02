@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn unsupported_local_selection_does_not_fall_back_to_english() {
-        assert_eq!(local_stt_model("light"), Some("moonshine-tiny-en"));
+        assert_eq!(local_stt_model("light"), Some("tinyasr"));
         assert_eq!(local_stt_model("not-installed"), None);
     }
 

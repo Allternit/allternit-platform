@@ -42,13 +42,14 @@ manifests remain with the engines that own them.
 
 | Profile | Recognizer |
 |---------|------------|
-| `light` | Moonshine (English) |
+| `light` | TinyASR (one language at a time) |
 | `accurate` | Parakeet TDT 0.6B v3 |
 
 The catalog also carries TinyASR (`localStt.tinyasr`): the library and model
 commits, every pack's size and sha256, the language-to-pack table, aliases and
-error codes. The voice service runs it for `model=tinyasr`; `light` does not
-point to it yet. The Swift and Kotlin outputs carry the pack tables, and
+error codes. Every surface reads `localSttSelections.light` to choose its
+listener. Moonshine (English) stays only where it is already installed, until
+the English pack is ready. The Swift and Kotlin outputs carry the pack tables, and
 `services/voice/tinyasr-ffi` builds the library for iOS, Android and the browser.
 See [recognition languages](/guides/speech#recognition-languages) and the
 [Voice service](/tools/voice#tinyasr).

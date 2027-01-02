@@ -6,9 +6,9 @@ engines: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) and
 the vendored [TinyASR](./vendor/tinyasr/PROVENANCE.md) (Apache-2.0).
 No Python, no whisper.cpp, no cloud APIs.
 
-- **STT:** Silero VAD segments the audio; an offline recogniser transcribes
-  each segment. Moonshine tiny (English) is the default (TinyASR is available
-  as `model=tinyasr`, see [TinyASR](#tinyasr)); Parakeet TDT 0.6B v3
+- **STT:** TinyASR is the default, one language per request (see
+  [TinyASR](#tinyasr)). Moonshine tiny (English) stays only on machines that
+  already have it, until the English TinyASR pack loads; Parakeet TDT 0.6B v3
   int8 (CC-BY-4.0, attribution in THIRD_PARTY_NOTICES.md) is the accurate
   option. Any sample rate is accepted (resampled to 16 kHz); 8 kHz phone
   audio incl. G.711 μ-law WAV works.
@@ -26,13 +26,15 @@ No Python, no whisper.cpp, no cloud APIs.
 
 | Pack | Contents | Download |
 |------|----------|----------|
-| `small` (default) | Silero VAD + Moonshine tiny EN (quantized) + Smart Turn v3.2 (end-of-turn model for the voice session layer) | ~39 MB |
+| `small` (default) | Silero VAD + Smart Turn v3.2 (end-of-turn model for the voice session layer) | ~9 MB |
+| `tinyasr-<id>`, `tinyasr-base` | The default recognizer; see [TinyASR](#tinyasr) | ~30-40 MB |
+| `moonshine` | Moonshine tiny EN (quantized), for `model=moonshine` | ~30 MB |
 | `tts` | Kokoro-82M v1.0 fp32 (`kokoro-multi-lang-v1_0`; downloads on first TTS use) | ~350 MB |
 | `accurate` | Parakeet TDT 0.6B v3 int8 (25 European languages) | ~487 MB |
 
 `GET /v1/models` reports per-pack state:
 `missing | downloading{pct} | ready | error`; `POST /v1/models/<pack>`
-starts a download in the background. Unpacked on disk: small ≈ 45 MB, tts ≈ 396 MB, accurate ≈ 671 MB.
+starts a download in the background. Unpacked on disk: tts ≈ 396 MB, accurate ≈ 671 MB.
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
@@ -43,9 +45,9 @@ starts a download in the background. Unpacked on disk: small ≈ 45 MB, tts ≈ 
 
 ## TinyASR
 
-`model=tinyasr` recognizes one language per request (`language`, default `en`).
-`light` is still Moonshine. Packs, language resolution, errors and the order
-used once `light` changes are in the
+`light`, the default, is TinyASR. It recognizes one language per request
+(`language`, default `en`). Packs, language resolution, errors and the upgrade
+from Moonshine are in the
 [TinyASR contract](./spec/API.md#tinyasr-contract).
 
 | Pack | Contents | Download |
@@ -59,8 +61,7 @@ Models are pinned to commit `0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239` of
 `runtime.allternit.com/voice-packs/v1/tinyasr/0b8ad96c/`.
 
 `tinyasr-ffi/` wraps the same library for iOS (xcframework), Android (AAR) and
-the browser (wasm); `scripts/build-tinyasr-artifacts.sh` builds them. The apps
-include these files, but do not listen with them while `light` is Moonshine. How
+the browser (wasm); `scripts/build-tinyasr-artifacts.sh` builds them. How
 each app gets them, and which file a pinned sha256 belongs to, is in
 `surfaces/docs/operations/owned-downloads.mdx`, "TinyASR libraries".
 

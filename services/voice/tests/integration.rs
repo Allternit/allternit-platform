@@ -718,7 +718,7 @@ async fn stt_first_use_reports_voice_pack_downloading() {
     assert!(response.headers().contains_key("retry-after"));
     let json = json_body(response).await;
     assert_eq!(json["code"], "voice_pack_downloading");
-    assert_eq!(json["pack"], "small");
+    assert_eq!(json["pack"], "tinyasr-en-es-it-pt");
     assert!(json["error"].as_str().unwrap().starts_with("Downloading the voice pack ("));
 }
 

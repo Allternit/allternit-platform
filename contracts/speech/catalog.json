@@ -20,7 +20,7 @@
     }
   ],
   "localSttSelections": {
-    "light": "moonshine-tiny-en",
+    "light": "tinyasr",
     "accurate": "parakeet-tdt-0.6b-v3-int8"
   },
   "localStt": {

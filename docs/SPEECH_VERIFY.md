@@ -2,13 +2,15 @@
 
 ## TinyASR (not yet verified)
 
-`light` is still Moonshine. Nothing below has been run on the merged branches
-from this document's side; record results here as they are checked.
+`light` is TinyASR on this branch. It merges only after the `voice_bench` gate
+passes (command and pass bar: the Verify section of the switch's pull request).
+Nothing below has been run on the merged branches; record results here as they
+are checked.
 
 - `cargo test -p voice-service` and `cargo test -p tinyasr-ffi`.
 - `voice_bench` with the `tinyasr` job against the approved bar, plus the check
-  for dropped phrases. Required before `light` changes.
-- A real `model=tinyasr` request: first download, offline reuse, `language=auto`,
+  for dropped phrases. Required before this change merges.
+- A real request that names no model: first download, offline reuse, `language=auto`,
   and a `language_unavailable` answer for `so`.
 - Upgrade path: Moonshine installed, English pack downloading, then removed.
   Offline, Moonshine must stay.
