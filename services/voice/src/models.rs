@@ -301,12 +301,6 @@ pub fn inference_lock() -> std::sync::MutexGuard<'static, ()> {
     INFERENCE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn pack(name: &str) -> Option<&'static Pack> {
-    let light = crate::speech::local_stt_model("light");
-    let mut packs = pack_table(light == Some("tinyasr")).iter();
-    packs.find(|p| p.name == name)
-}
-
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PackStateKind {

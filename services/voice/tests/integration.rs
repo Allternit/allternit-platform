@@ -170,7 +170,7 @@ async fn get_voice_roundtrip() {
 }
 
 #[tokio::test]
-async fn list_stt_models_includes_both_models() {
+async fn list_stt_models_includes_every_model() {
     let response = app()
         .oneshot(
             Request::builder()
@@ -186,7 +186,8 @@ async fn list_stt_models_includes_both_models() {
         .unwrap();
     let models: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let models = models.as_array().unwrap();
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
+    assert!(models.iter().any(|m| m["id"] == "tinyasr"));
     assert!(models.iter().any(|m| m["id"] == "moonshine-tiny-en"));
     assert!(models
         .iter()
@@ -214,6 +215,7 @@ async fn list_packs_reports_state_without_downloading() {
     for p in packs {
         assert!(p["state"].is_string());
         assert!(!p["state"].as_str().unwrap().is_empty());
+        assert!(p["download_bytes"].as_u64().unwrap() > 1_000_000, "{p}");
     }
 }
 
@@ -424,7 +426,7 @@ async fn stats_reflect_request_count() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["total_requests"], 1);
     assert_eq!(json["tts_models"], 28);
-    assert_eq!(json["stt_models"], 2);
+    assert_eq!(json["stt_models"], 3);
 }
 
 // ── Model-backed tests (require downloads; gated off in CI) ────────────────
@@ -718,4 +720,106 @@ async fn stt_first_use_reports_voice_pack_downloading() {
     assert_eq!(json["code"], "voice_pack_downloading");
     assert_eq!(json["pack"], "small");
     assert!(json["error"].as_str().unwrap().starts_with("Downloading the voice pack ("));
+}
+
+// ── TinyASR languages ───────────────────────────────────────────────────────
+
+/// Router over an empty model dir whose downloads fail at once (nothing
+/// listens on the port) and never leave the machine.
+fn offline_app() -> axum::Router {
+    let dir = tempfile::tempdir().unwrap().keep();
+    let base = Some("http://127.0.0.1:9".to_string());
+    create_router(VoiceServiceState::with_packs(Arc::new(
+        PackManager::with_options(dir, base, false),
+    )))
+}
+
+/// `POST /v1/stt` with 0.1 s of silence.
+async fn post_stt(app: axum::Router, fields: &[(&str, &str)]) -> (StatusCode, serde_json::Value) {
+    let wav = voice_service::audio::wav_from_f32(&[0.0; 1_600], 16_000);
+    let (content_type, body) = multipart_wav(&wav, fields);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/stt")
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    (response.status(), json_body(response).await)
+}
+
+#[tokio::test]
+async fn a_language_without_a_pack_is_refused_with_its_managed_route() {
+    for (language, route) in [
+        ("so", json!("azure")),
+        ("om", json!("addis")),
+        ("xx", json!(null)),
+    ] {
+        let fields = [("model", "tinyasr"), ("language", language)];
+        let (status, json) = post_stt(offline_app(), &fields).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+        assert_eq!(json["code"], "language_unavailable");
+        assert_eq!(json["language"], language);
+        assert!(json.as_object().unwrap().contains_key("managed_route"));
+        assert_eq!(json["managed_route"], route);
+        assert!(json.get("text").is_none(), "never a transcript: {json}");
+    }
+}
+
+#[tokio::test]
+async fn auto_is_unknown_without_packs_and_on_live_audio() {
+    let fields = [("model", "tinyasr"), ("language", "auto")];
+    let (status, json) = post_stt(offline_app(), &fields).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    assert_eq!(json["code"], "language_unknown");
+    assert_eq!(json["language"], "auto");
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/stt/stream?model=tinyasr&language=auto")
+        .body(Body::from(vec![0u8; 3_200]))
+        .unwrap();
+    let response = offline_app().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json_body(response).await["code"], "language_unknown");
+}
+
+#[tokio::test]
+async fn a_missing_tinyasr_pack_reports_its_name_and_size() {
+    let fields = [("model", "tinyasr"), ("language", "es-MX")];
+    let (status, json) = post_stt(offline_app(), &fields).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{json}");
+    assert_eq!(json["code"], "voice_pack_downloading");
+    assert_eq!(json["pack"], "tinyasr-en-es-it-pt");
+    // The language pack and the base pack it needs.
+    assert_eq!(json["size_bytes"], 32_201_841 + 1_936_861);
+}
+
+#[tokio::test]
+async fn tinyasr_transcribes_tts_audio() {
+    if !model_tests_enabled() {
+        eprintln!("skipping: set ALLTERNIT_VOICE_MODEL_TESTS=1");
+        return;
+    }
+    let samples = tts_pcm("The weather is nice today.").await;
+    let wav = voice_service::audio::wav_from_f32(&samples, 24_000);
+    let state = VoiceServiceState::new();
+    for pack in ["small", "tinyasr-en-es-it-pt", "tinyasr-lid"] {
+        state.packs().ensure(pack).await.unwrap();
+    }
+    for language in ["en", "auto"] {
+        let (content_type, body) =
+            multipart_wav(&wav, &[("model", "tinyasr"), ("language", language)]);
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/stt")
+            .header("content-type", content_type)
+            .body(Body::from(body))
+            .unwrap();
+        let response = create_router(state.clone()).oneshot(request).await.unwrap();
+        let json = json_body(response).await;
+        let text = json["text"].as_str().unwrap().to_lowercase();
+        assert!(text.contains("weather"), "{language}: {json}");
+        assert_eq!(json["language"], "en");
+    }
 }

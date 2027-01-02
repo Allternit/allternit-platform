@@ -18,6 +18,8 @@ chrono = { workspace = true, features = ["serde"] }
 tower-http = { workspace = true, features = ["cors"] }
 tempfile = { workspace = true }
 sherpa-onnx = "1.13"
+# TinyASR speech recognition, vendored (see its PROVENANCE.md).
+tinyasr = { path = "vendor/tinyasr" }
 sha2 = "0.10"
 # Shared verification state type (contracts/model-source)
 allternit-model-source = { path = "../model-source" }
