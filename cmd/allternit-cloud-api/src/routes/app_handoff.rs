@@ -164,6 +164,8 @@ impl Grant {
             image_url: None,
             org_id: self.org_id,
             org_role: self.org_role,
+            // An app's page acts here, not the person in the workspace.
+            ..Caller::default()
         }
     }
 }

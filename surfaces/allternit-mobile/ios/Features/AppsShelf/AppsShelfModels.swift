@@ -64,6 +64,13 @@ struct AppsShelfRow: Decodable, Sendable, Equatable, Identifiable {
         return URL(string: "https://ai.allternit.com/app/\(slug)?settings=1&setup=1")
     }
 
+    /// The artifact behind an app the person owns, for its native settings sheet.
+    var ownedArtifactId: String? {
+        guard kind == "artifact", provenance == "you", let id = artifactRef,
+              id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
     var artwork: Data? {
         let prefix = "data:image/png;base64,"
         guard kind == "artifact", let raw = icon, raw.hasPrefix(prefix), raw.utf8.count < 100_100

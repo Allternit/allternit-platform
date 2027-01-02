@@ -1,0 +1,32 @@
+[Unit]
+Description=Allternit custom domain checker
+After=network-online.target
+Wants=network-online.target
+# Idle until domains are approved and the operator creates this file.
+ConditionPathExists=/etc/allternit/site-domains.env
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/allternit/site-domains.env
+WorkingDirectory=/opt/allternit/site-domains
+ExecStart=/opt/allternit/site-domains/.venv/bin/python /opt/allternit/site-domains/reconcile.py
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

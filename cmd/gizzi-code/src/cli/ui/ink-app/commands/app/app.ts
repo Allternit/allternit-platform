@@ -10,11 +10,26 @@ export const call: LocalCommandCall = async args => {
       return { type: 'text', value: await setupStatus(words[1]) }
     } catch { return { type: 'text', value: 'Check your sign-in and choose an account app.' } }
   }
+  if (words[0] === 'updates' || words[0] === 'publish' || words[0] === 'undo') {
+    if (words.length !== 2) return { type: 'text', value: `Use /app ${words[0]} <slug>` }
+    try {
+      const apps = await import('@/cli/apps/client')
+      const value =
+        words[0] === 'publish' ? await apps.publishPending(words[1])
+        : words[0] === 'undo' ? await apps.undoUpdate(words[1])
+        : apps.formatUpdates(words[1], await apps.appUpdates(words[1]))
+      return { type: 'text', value }
+    } catch (error) {
+      return { type: 'text', value: error instanceof Error ? error.message : 'Check your sign-in and choose an app you own.' }
+    }
+  }
   if (words[0] === 'domains') {
-    if (words.length !== 2) return { type: 'text', value: 'Use /app domains <slug>' }
+    const check = words.includes('--check')
+    const rest = words.filter(word => word !== '--check')
+    if (rest.length !== 2) return { type: 'text', value: 'Use /app domains <slug> [--check]' }
     try {
       const { domainStatus } = await import('@/cli/apps/site-domains')
-      return { type: 'text', value: await domainStatus(words[1]) }
+      return { type: 'text', value: await domainStatus(rest[1], check) }
     } catch { return { type: 'text', value: 'Check your sign-in and choose an app you own.' } }
   }
   if (words[0] === 'capabilities') words.shift()

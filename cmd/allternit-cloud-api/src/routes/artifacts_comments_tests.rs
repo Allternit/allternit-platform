@@ -42,6 +42,10 @@ async fn setup() -> (Router, PgPool) {
         .execute(&state.db)
         .await
         .unwrap();
+    sqlx::raw_sql(include_str!("../../migrations_pg/161_apps_mcp_2026.sql"))
+        .execute(&state.db)
+        .await
+        .expect("161 applies");
     sqlx::raw_sql(include_str!("../../migrations_pg/086_artifact_presence.sql"))
         .execute(&state.db)
         .await

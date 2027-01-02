@@ -44,6 +44,176 @@ fn target() -> Option<String> {
     })
 }
 
+fn person(who: &Caller) -> Result<()> {
+    if who.is_person() {
+        return Ok(());
+    }
+    Err(ArtifactError::coded(
+        StatusCode::FORBIDDEN,
+        "session_required",
+        "Sign in to Allternit to change this.",
+    ))
+}
+
+// `None` means the lookup failed or the answer is not usable.
+async fn doh(name: &str, kind: &str) -> Option<Value> {
+    // The network edge: tests never leave the process.
+    if cfg!(test) {
+        return None;
+    }
+    let url = url::Url::parse_with_params(
+        "https://cloudflare-dns.com/dns-query",
+        &[("name", name), ("type", kind)],
+    )
+    .ok()?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let mut response = client
+        .get(url)
+        .header(header::ACCEPT, "application/dns-json")
+        .send()
+        .await
+        .ok()?;
+    if response.status() != StatusCode::OK {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len() + chunk.len() > 65536 {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+// Records of one type at exactly this name. NXDOMAIN (3) is a definite "none".
+fn answers(data: &Value, name: &str, kind: u64) -> Option<Vec<String>> {
+    if !matches!(data["Status"].as_u64(), Some(0 | 3)) || data["TC"].as_bool() == Some(true) {
+        return None;
+    }
+    Some(
+        data["Answer"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["type"].as_u64() == Some(kind)
+                    && r["name"]
+                        .as_str()
+                        .is_some_and(|n| n.trim_end_matches('.').eq_ignore_ascii_case(name))
+            })
+            .filter_map(|r| r["data"].as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+// Same exactness as reconcile.py verified(): one account proof and it is ours.
+fn txt_state(data: Option<&Value>, host: &str, proof: &str) -> &'static str {
+    let Some(mut values) = data.and_then(|d| answers(d, &format!("_allternit.{host}"), 16)) else {
+        return "unknown";
+    };
+    values.retain(|v| v.starts_with("\"allternit="));
+    values.sort();
+    values.dedup();
+    match values.as_slice() {
+        [] => "missing",
+        [one] if *one == format!("\"allternit={proof}\"") => "found",
+        _ => "wrong",
+    }
+}
+
+fn cname_state(data: Option<&Value>, host: &str, target: &str) -> &'static str {
+    match data.and_then(|d| answers(d, host, 5)) {
+        None => "unknown",
+        Some(values)
+            if values
+                .iter()
+                .any(|v| v.trim_end_matches('.').eq_ignore_ascii_case(target)) =>
+        {
+            "found"
+        }
+        Some(_) => "missing",
+    }
+}
+
+/// Advisory DNS look for the owner. Only `check_requested_at` is written;
+/// the reconciler alone decides phase, claim and lease.
+pub(super) async fn check(
+    State(state): State<Arc<ApiState>>,
+    Path((id, key)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let who = caller(&state, &headers).await?;
+    // Statements autocommit, and the connection goes back before any DNS call.
+    let mut db = state.db.acquire().await?;
+    owned(&mut db, &id, &who, false).await?;
+    let claimed = sqlx::query_as::<_, (String, String, Value)>(
+        "UPDATE hosted_site_domains SET check_requested_at=now()
+         WHERE artifact_id=$1 AND id::text=$2
+           AND (check_requested_at IS NULL OR check_requested_at<=now()-interval '20 seconds')
+         RETURNING hostname, proof::text, to_jsonb(check_requested_at)",
+    )
+    .bind(&id)
+    .bind(&key)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((host, proof, checked_at)) = claimed else {
+        let exists =
+            sqlx::query("SELECT 1 FROM hosted_site_domains WHERE artifact_id=$1 AND id::text=$2")
+                .bind(&id)
+                .bind(&key)
+                .fetch_optional(&mut *db)
+                .await?;
+        return Err(match exists {
+            Some(_) => ArtifactError::coded(
+                StatusCode::TOO_MANY_REQUESTS,
+                "check_too_soon",
+                "Wait a few seconds before checking again.",
+            ),
+            None => ArtifactError::not_found(),
+        });
+    };
+    drop(db);
+
+    let (mut txt, mut cname) = ("unknown", "unknown");
+    if valid(&host) {
+        let proof_name = format!("_allternit.{host}");
+        let target = target();
+        let (txt_data, cname_data) = tokio::join!(doh(&proof_name, "TXT"), async {
+            match target {
+                Some(_) => doh(&host, "CNAME").await,
+                None => None,
+            }
+        });
+        txt = txt_state(txt_data.as_ref(), &host, &proof);
+        if let Some(target) = &target {
+            cname = cname_state(cname_data.as_ref(), &host, target);
+        }
+    }
+
+    let mut tx = snapshot(&state.db).await?;
+    let (app, site) = owned(&mut tx, &id, &who, false).await?;
+    let ready = site.enabled && eligible(&mut tx, &app, &site).await?;
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT CASE WHEN phase='active' AND (valid_until<=now() OR NOT $3) THEN 'paused' ELSE phase END
+         FROM hosted_site_domains WHERE artifact_id=$1 AND id::text=$2",
+    )
+    .bind(&id)
+    .bind(&key)
+    .bind(ready)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ArtifactError::not_found)?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"txt":txt,"cname":cname,"status":status,"checked_at":checked_at}),
+    ))
+}
+
 pub(super) async fn list(
     State(state): State<Arc<ApiState>>,
     Path(id): Path<String>,
@@ -88,6 +258,7 @@ pub(super) async fn connect(
     body: Bytes,
 ) -> Result<Json<Value>> {
     let who = caller(&state, &headers).await?;
+    person(&who)?;
     let data: Connect = parse_json(&body)?;
     let hostname = data.hostname.trim().to_ascii_lowercase();
     if !valid(&hostname) {
@@ -136,6 +307,7 @@ pub(super) async fn disconnect(
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
     let who = caller(&state, &headers).await?;
+    person(&who)?;
     let mut tx = state.db.begin().await?;
     owned(&mut tx, &id, &who, true).await?;
     // The random binding ID prevents a delayed request removing a replacement.
@@ -171,6 +343,36 @@ fn exact_public_names_only() {
     ] {
         assert!(!valid(name), "{name}");
     }
+}
+
+#[test]
+fn dns_answers_are_exact() {
+    let reply = |name: &str, kind: u64, data: &str| json!({"Status":0,"Answer":[{"name":name,"type":kind,"data":data}]});
+    let txt = reply("_allternit.store.org.", 16, "\"allternit=abc\"");
+    assert_eq!(txt_state(Some(&txt), "store.org", "abc"), "found");
+    assert_eq!(txt_state(Some(&txt), "store.org", "a"), "wrong");
+    assert_eq!(txt_state(Some(&txt), "other.org", "abc"), "missing");
+    assert_eq!(
+        txt_state(Some(&json!({"Status":2})), "store.org", "abc"),
+        "unknown"
+    );
+    assert_eq!(txt_state(None, "store.org", "abc"), "unknown");
+    let cname = reply("www.store.org.", 5, "site-edge.allternitusercontent.com.");
+    let target = "site-edge.allternitusercontent.com";
+    assert_eq!(cname_state(Some(&cname), "www.store.org", target), "found");
+    assert_eq!(
+        cname_state(
+            Some(&cname),
+            "www.store.org",
+            "site-x.allternitusercontent.com"
+        ),
+        "missing"
+    );
+    assert_eq!(
+        cname_state(Some(&json!({"Status":3})), "www.store.org", target),
+        "missing"
+    );
+    assert_eq!(cname_state(None, "www.store.org", target), "unknown");
 }
 
 // Count successful HTML reads, including bots. Never queue database work

@@ -16,6 +16,8 @@ struct ArtifactAppsRow: View {
     let onOpen: (AppsShelfRow) -> Void
 
     @State private var settings: AppsShelfRow?
+    /// The app whose native settings sheet (access, updates, domain) is open.
+    @State private var publishing: AppsShelfRow?
     private static let cardWidth: CGFloat = 232
 
     var body: some View {
@@ -30,6 +32,7 @@ struct ArtifactAppsRow: View {
         }
         .task { await model.refresh() }
         .sheet(item: $settings) { row in AccountWorkspaceSettings(row: row) }
+        .sheet(item: $publishing, onDismiss: { Task { await model.refresh() } }) { row in AppSettingsView(row: row) }
     }
 
     private var shelf: some View {
@@ -48,14 +51,11 @@ struct ArtifactAppsRow: View {
                     ForEach(model.artifactShelf) { row in
                         VStack(alignment: .leading, spacing: 0) {
                             appCard(row)
-                            if row.kind == "artifact", row.provenance == "you",
-                               let id = row.artifactRef,
-                               id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
-                               let url = URL(string: "https://ai.allternit.com/publish/\(id)/domains") {
-                                Link("Domains & publishing", destination: url)
+                            if row.ownedArtifactId != nil {
+                                Button("Domains & publishing") { Haptics.light(); publishing = row }
                                     .font(.subheadline)
                                     .frame(minHeight: 44)
-                                    .accessibilityLabel("Manage domains for \(row.name)")
+                                    .accessibilityLabel("Domains and publishing for \(row.name)")
                             }
                         }
                     }

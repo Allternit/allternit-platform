@@ -24,6 +24,28 @@ class Domains(TestCase):
         with self.assertRaises(ValueError):
             r.state(data,"other.org")
 
+    @patch("reconcile.update")
+    @patch.dict("os.environ", {"SITE_SAAS_ENABLED":"1", "SITE_DATABASE_URL":"x"})
+    def test_requested_rows_first(self, update):
+        pg=MagicMock()
+        db=pg.connect.return_value.__enter__.return_value
+        db.execute.return_value.fetchall.side_effect=[[], [("asked",), ("old",)]]
+        db.execute.return_value.fetchone.side_effect=[(True,), "asked-row", "old-row"]
+        with patch.dict("sys.modules", {"psycopg":pg}):
+            r.main()
+        query=next(c.args[0] for c in db.execute.call_args_list if "LIMIT 250" in c.args[0])
+        order=query.split("ORDER BY")[1]
+        self.assertLess(order.index("check_requested_at > checked_at"), order.index("NULLS FIRST"))
+        self.assertIn("DESC", order)
+        self.assertEqual([c.args[1] for c in update.call_args_list], ["asked-row","old-row"])
+
+    @patch.dict("os.environ", {"SITE_SAAS_ENABLED":"0"})
+    def test_disabled_exits_quietly(self):
+        pg=MagicMock()
+        with patch.dict("sys.modules", {"psycopg":pg}):
+            self.assertIsNone(r.main())
+        pg.connect.assert_not_called()
+
     @patch("reconcile.provider")
     @patch("reconcile.verified",return_value=False)
     def test_removed_proof_retires_certificate(self, verify, provider):

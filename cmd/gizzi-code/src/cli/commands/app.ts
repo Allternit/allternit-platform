@@ -5,7 +5,10 @@
  *   gizzi app workspace <slug> [--activity] [--start app|chat|browser|computer] [--resume on|off]
  *   gizzi app widgets <slug> [--snapshot id | --spec file.json [--edit id --revision number]]
  *   gizzi app setup <slug>
- *   gizzi app domains <slug>
+ *   gizzi app domains <slug> [--check]
+ *   gizzi app updates <slug> [--json]
+ *   gizzi app publish <slug>
+ *   gizzi app undo <slug>
  *   gizzi app list
  *   gizzi app access <slug> [--only-me | --json]
  *   gizzi app open <slug>
@@ -22,14 +25,18 @@ import {
   LEVELS,
   appAccessPage,
   appLink,
+  appUpdates,
   cloud,
   consentLines,
   fail,
   findApp,
   formatAccess,
   formatApps,
+  formatUpdates,
+  publishPending,
   shelf,
   slugOf,
+  undoUpdate,
   validSlug,
   type DataResource,
   type Level,
@@ -81,11 +88,45 @@ const Setup = cmd({
 const Domains = cmd({
   command: "domains <slug>",
   describe: "check custom domains and open owner settings",
+  builder: (y: Argv) => slugArg(y).option("check", { type: "boolean", describe: "check each domain's DNS records now" }),
+  handler: async (args: { slug: string; check?: boolean }) => {
+    try {
+      const { domainStatus } = await import("@/cli/apps/site-domains")
+      process.stdout.write(await domainStatus(args.slug, args.check) + "\n")
+    } catch (e) { fail(e) }
+  },
+})
+
+const Updates = cmd({
+  command: "updates <slug>",
+  describe: "see the live and pending versions and how updates are published",
+  builder: (y: Argv) => slugArg(y).option("json", { type: "boolean", describe: "print JSON" }),
+  handler: async (args: { slug: string; json?: boolean }) => {
+    try {
+      const app = await appUpdates(args.slug)
+      process.stdout.write((args.json ? JSON.stringify(app, null, 2) : formatUpdates(args.slug, app)) + "\n")
+    } catch (e) { fail(e) }
+  },
+})
+
+const Publish = cmd({
+  command: "publish <slug>",
+  describe: "publish the pending version",
   builder: (y: Argv) => slugArg(y),
   handler: async (args: { slug: string }) => {
     try {
-      const { domainStatus } = await import("@/cli/apps/site-domains")
-      process.stdout.write(await domainStatus(args.slug) + "\n")
+      process.stdout.write(await publishPending(args.slug) + "\n")
+    } catch (e) { fail(e) }
+  },
+})
+
+const Undo = cmd({
+  command: "undo <slug>",
+  describe: "go back to the version before the last update",
+  builder: (y: Argv) => slugArg(y),
+  handler: async (args: { slug: string }) => {
+    try {
+      process.stdout.write(await undoUpdate(args.slug) + "\n")
     } catch (e) { fail(e) }
   },
 })
@@ -310,7 +351,7 @@ const Export = cmd({
 
 export const AppCommand = cmd({
   command: "app",
-  describe: "apps made from artifacts: list, access, setup, workspace, widgets, pin, domains, capabilities, open, install, export",
-  builder: (y: Argv) => y.command(List).command(Access).command(Catalog).command(Setup).command(Workspace).command(Widgets).command(Pin).command(Capabilities).command(Domains).command(Open).command(Install).command(Export).demandCommand(1),
+  describe: "apps made from artifacts: list, access, setup, workspace, widgets, pin, updates, publish, undo, domains, capabilities, open, install, export",
+  builder: (y: Argv) => y.command(List).command(Access).command(Catalog).command(Setup).command(Workspace).command(Widgets).command(Pin).command(Updates).command(Publish).command(Undo).command(Capabilities).command(Domains).command(Open).command(Install).command(Export).demandCommand(1),
   handler: () => {},
 })

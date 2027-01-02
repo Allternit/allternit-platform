@@ -54,6 +54,18 @@ impl Access {
     }
 }
 
+/// How the caller signed in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Via {
+    /// A person's own signed-in session.
+    Session,
+    /// An API key, OAuth client, app session or anything unknown.
+    #[default]
+    ApiToken,
+    /// A paired device's token.
+    Device,
+}
+
 /// The caller as far as access is concerned.
 #[derive(Debug, Clone, Default)]
 pub struct Caller {
@@ -64,6 +76,8 @@ pub struct Caller {
     pub image_url: Option<String>,
     pub org_id: Option<String>,
     pub org_role: Option<String>,
+    /// Defaults to a non-person: a constructor must say `Session` to get one.
+    pub via: Via,
 }
 
 impl Caller {
@@ -75,6 +89,25 @@ impl Caller {
             image_url: user.image_url.clone(),
             org_id: user.organization_id.clone(),
             org_role: user.org_role.clone(),
+            // API tokens always carry a permission list; sessions never do.
+            via: if user.token_permissions.is_none() { Via::Session } else { Via::ApiToken },
+        }
+    }
+
+    /// Whether a person is acting in their own session, not a key or device.
+    pub fn is_person(&self) -> bool {
+        self.via == Via::Session
+    }
+
+    /// `artifact_versions.author_kind` for a save by this caller. What the
+    /// client says (`assistant`) can only lower it.
+    pub fn author_kind(&self, access: Access, assistant: bool) -> &'static str {
+        if assistant || !self.is_person() {
+            "bot"
+        } else if access == Access::Owner {
+            "owner"
+        } else {
+            "member"
         }
     }
 

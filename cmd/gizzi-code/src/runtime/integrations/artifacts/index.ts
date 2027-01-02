@@ -61,6 +61,17 @@ export namespace Artifacts {
     persisted: boolean
     /** Offline update: the version this one was written on top of. */
     base_version?: number
+    /** Set when a saved version belongs to an app. Older servers never send it. */
+    app_release?: AppRelease
+  }
+
+  export interface AppRelease {
+    live_version?: number | null
+    pending_version?: number | null
+    published?: boolean
+    can_undo?: boolean
+    /** Looked up by the client, for the undo command. */
+    slug?: string
   }
 
   export class StaleVersionError extends Error {
@@ -367,7 +378,10 @@ export namespace Artifacts {
     )
     if (!res) return local
     if (res.status === 200 || res.status === 201) {
-      return isArtifact(res.json) ? fromCloud(res.json, local) : local
+      if (!isArtifact(res.json)) return local
+      const saved = fromCloud(res.json, local)
+      const release = await appRelease(input.id, res.json.app_release, abort)
+      return release ? { ...saved, app_release: release } : saved
     }
     if (res.status === 409) {
       const current = typeof res.json?.current_version === "number" ? res.json.current_version : undefined
@@ -381,6 +395,15 @@ export namespace Artifacts {
       throw new NotFoundError(input.id)
     }
     throw new RejectedError(res.status, `The artifact store refused the update: ${errorMessage(res.json, res.status)}`)
+  }
+
+  async function appRelease(id: string, raw: any, abort?: AbortSignal): Promise<AppRelease | undefined> {
+    if (!raw || typeof raw !== "object") return undefined
+    if (!raw.published || !raw.can_undo) return raw
+    // The save already succeeded: a failed lookup only drops the undo hint.
+    const res = await cloud("GET", `/api/v2/artifacts/${encodeURIComponent(id)}/app`, undefined, abort).catch(() => undefined)
+    const slug = res?.json?.app?.slug
+    return typeof slug === "string" && /^[a-z][a-z0-9]{0,15}$/.test(slug) ? { ...raw, slug } : raw
   }
 
   export const MAX_PLAN_BODY = 100_000

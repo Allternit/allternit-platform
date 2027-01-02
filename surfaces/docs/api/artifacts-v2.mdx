@@ -296,6 +296,10 @@ HTTP/1.1 409 Conflict
 
 Fetch version 4, merge your change onto it, and append again with `base_version: 4`. Viewers only see the shared version, so asking them for any other version gets `404`.
 
+### Saves to an app
+
+When the artifact is an app, the `201` response also carries `app_release`: `{live_version, pending_version, published, update_mode, can_undo, previous_version, pending_permissions}`. It is null otherwise. `pending_permissions` is null, or `{added, removed, capabilities}` for the owner when the waiting version asks for different permissions. The server decides whether a save is the owner's, a member's or a bot's. Saves with a device or API token are bot saves. See [update modes](/api/apps-mcp-2026#update-modes-and-undo).
+
 ## Sharing
 
 ```http
@@ -311,7 +315,7 @@ PUT /api/v2/artifacts/{id}/sharing
 }
 ```
 
-Both routes are owner-only. `PUT` replaces the whole share list. Rows you leave out are removed, and rows you keep only change level. Both return a `Sharing` object:
+Both routes are owner-only. For an artifact that is already an app, `PUT` with a device or API token returns `403 session_required`. `PUT` replaces the whole share list. Rows you leave out are removed, and rows you keep only change level. Both return a `Sharing` object:
 
 ```json
 {

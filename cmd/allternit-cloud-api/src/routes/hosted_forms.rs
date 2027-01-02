@@ -177,6 +177,7 @@ async fn owner(state: &ApiState, h: &HeaderMap, id: &str) -> Result<ArtifactRow>
 }
 async fn allowed(state: &ApiState, row: &ArtifactRow) -> Result<()> {
     let org = settings_for(&state.db, row.org_id.as_deref()).await?;
+    let row = with_live_capabilities(&state.db, row.clone()).await?;
     if org.as_ref().is_some_and(|s| !s.enabled)
         || !policy(&row.subject(), org.as_ref()).link_allowed
         || crate::routes::share_links::subject_killed(&state.db, Some(&row.id), None).await?

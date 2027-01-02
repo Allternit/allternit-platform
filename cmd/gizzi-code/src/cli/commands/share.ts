@@ -11,7 +11,7 @@ import type { Argv } from "yargs"
 import { cmd } from "@/cli/commands/cmd"
 import { classifyTarget } from "@/cli/apps/share-target"
 import { shareLive } from "@/cli/apps/live-share"
-import { cloud, fail, findApp, formatLinks, getSharing, putSharing, validEmail, type Sharing, listLinks, pauseLink, revokeLink, slugOf, type ShareLink } from "@/cli/apps/client"
+import { AppsError, appAccessPage, cloud, fail, findApp, formatLinks, getSharing, putSharing, validEmail, type Sharing, listLinks, pauseLink, revokeLink, slugOf, type ShareLink } from "@/cli/apps/client"
 
 const ListCmd = cmd({
   command: "list",
@@ -121,7 +121,12 @@ async function shareWithPeople(id: string, args: { with?: string; level?: string
     const vis = cur.visibility === "org" || cur.visibility === "link" ? cur.visibility : shares.length ? "people" : "private"
     next = { visibility: vis, shares }
   }
-  const out = await putSharing(id, next)
+  const out = await putSharing(id, next).catch((e: unknown) => {
+    // An app's access changes only with a person signed in, never with this terminal's token.
+    if (e instanceof AppsError && e.code === "session_required")
+      throw new Error(`Nothing changed. A terminal can't change who can open an app.\nDo it on the web, signed in as yourself: ${appAccessPage(id)}`)
+    throw e
+  })
   const done = out?.shares ? out : next
   process.stdout.write(`Visibility: ${done.visibility}\n`)
   if (!done.shares.length) process.stdout.write("Shared with: nobody\n")

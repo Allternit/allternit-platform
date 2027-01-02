@@ -157,6 +157,8 @@ impl Resource {
 
 async fn report(state: &ApiState, row: &ArtifactRow) -> Result<Value> {
     let db = &state.db;
+    // The screen shows the live app, not what a waiting draft asks for.
+    let row = &super::with_live_capabilities(db, row.clone()).await?;
     let (shared, shared_bytes, personal, personal_bytes, people) =
         sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(
             "SELECT count(*) FILTER (WHERE scope = 'shared'), \

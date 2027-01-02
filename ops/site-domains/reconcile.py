@@ -82,9 +82,10 @@ def update(db, row):
        (phase, record["id"], phase, key))
 
 def main():
-    import psycopg
+    # The timer runs every minute; a disabled checker is not a failure.
     if os.getenv("SITE_SAAS_ENABLED") != "1":
-        raise SystemExit("Provisioning is disabled")
+        return
+    import psycopg
     errors = 0
     with psycopg.connect(os.environ["SITE_DATABASE_URL"], autocommit=True) as db:
         if not db.execute("SELECT pg_try_advisory_lock(832158102)").fetchone()[0]:
@@ -99,9 +100,13 @@ def main():
                 db.execute("DELETE FROM hosted_domain_cleanup WHERE provider_id=%s", (cert,))
             except Exception:
                 errors += 1
+        # Owner requests newer than the last check skip the wait and go first.
         keys = db.execute("""SELECT id FROM hosted_site_domains WHERE checked_at IS NULL OR
+            check_requested_at > checked_at OR
             checked_at < now() - CASE WHEN phase='error' THEN interval '10 minutes' ELSE interval '2 minutes' END
-            ORDER BY checked_at NULLS FIRST LIMIT 250""").fetchall()
+            ORDER BY (check_requested_at IS NOT NULL AND
+                      (checked_at IS NULL OR check_requested_at > checked_at)) DESC,
+                     checked_at NULLS FIRST LIMIT 250""").fetchall()
         for (key,) in keys:
             try:
                 with db.transaction():

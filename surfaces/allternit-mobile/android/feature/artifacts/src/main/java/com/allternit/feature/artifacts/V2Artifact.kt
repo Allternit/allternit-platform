@@ -460,7 +460,7 @@ internal fun copyText(context: Context, label: String, text: String) {
 
 /** Blur-up: the preview sharpens 12dp to 0dp in 220 ms on API 31+, a crossfade below. */
 @Composable
-private fun ArtifactBody(a: ArtifactV2, dark: Boolean) {
+internal fun ArtifactBody(a: ArtifactV2, dark: Boolean) {
     val blurApi = android.os.Build.VERSION.SDK_INT >= 31
     val settle = remember(a.id) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(a.id) { settle.animateTo(1f, androidx.compose.animation.core.tween(220)) }
