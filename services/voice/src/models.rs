@@ -5,7 +5,7 @@
 //! first use. The base URL is configurable via `ALLTERNIT_VOICE_MODEL_BASE`
 //! (default: our mirror at runtime.allternit.com, falling back to the
 //! upstream URLs); hashes are pinned here
-//! in code (TinyASR's in `contracts/speech/catalog.json`) and verified before
+//! in code (TinyASR's and Omnilingual's in `contracts/speech/catalog.json`) and verified before
 //! a file is considered usable.
 //!
 //! Moonshine is being replaced by TinyASR as the `light` recogniser. Until the
@@ -249,6 +249,44 @@ fn tinyasr_packs() -> &'static [Pack] {
     })
 }
 
+/// Omnilingual ASR, from the speech catalog. Built once per process.
+fn omnilingual_pack() -> Pack {
+    static OMNILINGUAL: OnceLock<Pack> = OnceLock::new();
+    *OMNILINGUAL.get_or_init(|| {
+        let omni = &crate::speech::catalog().local_stt.omnilingual;
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let file = PackFile {
+            asset: leak(format!("asr-models/{}", omni.model.file)),
+            sha256: omni.model.sha256.as_str(),
+            size: omni.model.bytes,
+            upstream: Some(omni.upstream.as_str()),
+        };
+        Pack {
+            name: omni.pack.as_str(),
+            dir: omni.pack.as_str(),
+            description: "Omnilingual ASR CTC 300M v2 int8 (Meta, Apache-2.0), early: Somali",
+            files: Box::leak(Box::new([file])),
+            requires: None,
+        }
+    })
+}
+
+/// Name of the Omnilingual pack.
+pub fn omnilingual_pack_name() -> &'static str {
+    omnilingual_pack().name
+}
+
+/// Directory the Omnilingual archive extracts to (inside the pack dir).
+pub fn omnilingual_dir() -> &'static str {
+    let file = crate::speech::catalog()
+        .local_stt
+        .omnilingual
+        .model
+        .file
+        .as_str();
+    file.strip_suffix(".tar.bz2").unwrap_or(file)
+}
+
 /// The pack name for a TinyASR language pack id of the catalog.
 pub fn tinyasr_pack_name(id: &str) -> Option<&'static str> {
     tinyasr_packs()
@@ -267,7 +305,7 @@ fn pack_table(light_is_tinyasr: bool) -> &'static [Pack] {
         } else {
             small
         };
-        [small, rest, tinyasr_packs()].concat()
+        [small, rest, &[omnilingual_pack()], tinyasr_packs()].concat()
     })
 }
 
@@ -342,6 +380,9 @@ pub struct PackManager {
     custom_base: bool,
     /// Whether the `light` recogniser is TinyASR (else Moonshine).
     light_is_tinyasr: bool,
+    /// Runs on a person's own computer, not on a voice host that serves calls
+    /// and phones (`ALLTERNIT_VOICE_ENGINE_KIND=cloud`).
+    on_computer: bool,
     packs: &'static [Pack],
     client: reqwest::Client,
     statuses: Arc<RwLock<BTreeMap<String, PackStatus>>>,
@@ -356,11 +397,14 @@ impl PackManager {
     /// Manager rooted at an explicit directory (tests, bench).
     pub fn with_root(root: PathBuf) -> Self {
         let light = crate::speech::local_stt_model("light");
-        Self::with_options(
+        let mut packs = Self::with_options(
             root,
             std::env::var("ALLTERNIT_VOICE_MODEL_BASE").ok(),
             light == Some("tinyasr"),
-        )
+        );
+        let kind = std::env::var("ALLTERNIT_VOICE_ENGINE_KIND");
+        packs.on_computer = kind.as_deref() != Ok("cloud");
+        packs
     }
 
     /// Manager with an explicit download base (`None`: our mirror, then
@@ -372,6 +416,7 @@ impl PackManager {
             .filter(|b| !b.is_empty());
         Self {
             light_is_tinyasr,
+            on_computer: true,
             packs: pack_table(light_is_tinyasr),
             root,
             custom_base: custom.is_some(),
@@ -401,6 +446,18 @@ impl PackManager {
         self.light_is_tinyasr
     }
 
+    /// Whether this service offers Omnilingual's languages. Clients read it from
+    /// the pack being listed by `GET /v1/models`.
+    pub fn offers_omnilingual(&self) -> bool {
+        self.light_is_tinyasr && self.on_computer
+    }
+
+    /// Someone asked for the Omnilingual pack here (its directory is made when
+    /// the download starts). Before that nothing downloads it.
+    pub fn omnilingual_chosen(&self) -> bool {
+        self.offers_omnilingual() && self.pack_dir(omnilingual_pack_name()).is_dir()
+    }
+
     /// Bytes installing `name` downloads, including a pack it requires.
     pub fn download_bytes(&self, name: &str) -> Option<u64> {
         let own = |p: &Pack| p.files.iter().map(|f| f.size).sum::<u64>();
@@ -425,9 +482,13 @@ impl PackManager {
     /// Live status of the packs (never triggers downloads). The optional ones
     /// (TinyASR's languages, a replaced Moonshine) are listed once they are
     /// installed, downloading or failed; `GET /v1/speech/catalog` has them all.
+    /// Omnilingual is listed exactly when this service offers it.
     pub async fn statuses(&self) -> Vec<PackStatus> {
         let mut out = Vec::new();
         for p in self.packs {
+            if p.name == omnilingual_pack_name() && !self.offers_omnilingual() {
+                continue;
+            }
             let optional = p.name.starts_with(TINYASR_PREFIX) || p.name == MOONSHINE_PACK;
             let status = self.status_of(p).await;
             if !optional || status.state != PackStateKind::Missing {
@@ -551,6 +612,25 @@ impl PackManager {
                 warn!("pack {name} download failed: {e}");
             }
         });
+    }
+
+    /// The directory of an installed pack. Unlike `ensure_blocking` this never
+    /// waits for a large download: it starts (or retries) it and says so.
+    pub fn installed_or_start(&self, name: &str) -> Result<PathBuf, String> {
+        if self.is_installed(name) {
+            return Ok(self.pack_dir(name));
+        }
+        let failed = self.statuses.try_read().is_ok_and(|all| {
+            all.get(name)
+                .is_some_and(|s| s.state == PackStateKind::Error)
+        });
+        self.download_in_background(name);
+        let mb = self.download_bytes(name).unwrap_or(0) / 1_000_000;
+        Err(if failed {
+            format!("The speech download ({mb} MB) failed. Check the connection and try again.")
+        } else {
+            format!("Speech is still downloading ({mb} MB). Try again when it finishes.")
+        })
     }
 
     async fn set_status(&self, status: PackStatus) {
@@ -1370,6 +1450,45 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["notes.txt", VAD_FILE]);
+    }
+
+    #[tokio::test]
+    async fn omnilingual_is_offered_only_on_a_computer_with_tinyasr() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = omnilingual_pack_name();
+        assert_eq!(name, "omnilingual-300m-v2");
+        let listed = |m: PackManager| async move {
+            let mut all = m.statuses().await.into_iter();
+            all.find(|s| s.name == omnilingual_pack_name())
+        };
+        assert!(listed(offline(tmp.path(), false)).await.is_none());
+        let mut cloud = offline(tmp.path(), true);
+        cloud.on_computer = false;
+        assert!(listed(cloud).await.is_none());
+
+        let m = offline(tmp.path(), true);
+        let status = listed(m.clone()).await.unwrap();
+        assert_eq!(status.state, PackStateKind::Missing);
+        assert_eq!(status.download_bytes, 292_313_120);
+        let urls = candidate_urls(&m.pack(name).unwrap().files[0], None);
+        let file = format!("{}.tar.bz2", omnilingual_dir());
+        assert_eq!(urls[0], format!("{MIRROR_BASE_URL}/{file}"));
+        assert_eq!(urls[1], format!("{DEFAULT_BASE_URL}/asr-models/{file}"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_large_download_says_so_without_waiting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = offline(tmp.path(), true);
+        let name = omnilingual_pack_name();
+        assert!(!m.omnilingual_chosen());
+        assert!(m.ensure(name).await.is_err());
+        assert!(m.omnilingual_chosen());
+        let message = m.installed_or_start(name).unwrap_err();
+        assert!(message.contains("292 MB) failed"), "{message}");
+
+        fake_install(&m, name);
+        assert_eq!(m.installed_or_start(name), Ok(m.pack_dir(name)));
     }
 
     #[test]

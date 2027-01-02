@@ -8,6 +8,10 @@
 //! Its whole-recording API can drop words at the edges of a clip, so it is only
 //! ever used with silence added at both ends ([`TinyAsrDecode::Padded`]).
 //!
+//! Omnilingual ASR fills in for languages TinyASR has no pack for (Somali, on
+//! a person's own computer only). It has no live text, is cut into short pieces
+//! at pauses ([`cut_at_silence`]) and is freed when idle, for its memory.
+//!
 //! All audio here is 16 kHz mono f32; callers resample first
 //! (`audio::resample_to_16k` / `audio::StreamResampler`).
 //!
@@ -18,18 +22,21 @@
 //! inference threads at once.
 
 use sherpa_onnx::{
-    OfflineModelConfig, OfflineMoonshineModelConfig, OfflineRecognizer, OfflineRecognizerConfig,
-    OfflineTransducerModelConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
+    OfflineModelConfig, OfflineMoonshineModelConfig, OfflineOmnilingualAsrCtcModelConfig,
+    OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig, SileroVadModelConfig,
+    VadModelConfig, VoiceActivityDetector,
 };
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 use tinyasr::{Event, Word};
 use tracing::{info, warn};
 
 use crate::models::{
-    find_file, inference_lock, inference_threads, tinyasr_pack_name, PackManager, MOONSHINE_DIR,
-    MOONSHINE_PACK, PARAKEET_DIR, TINYASR_BASE_PACK, TINYASR_LID_PACK, VAD_FILE,
+    find_file, inference_lock, inference_threads, omnilingual_dir, omnilingual_pack_name,
+    tinyasr_pack_name, PackManager, MOONSHINE_DIR, MOONSHINE_PACK, PARAKEET_DIR, TINYASR_BASE_PACK,
+    TINYASR_LID_PACK, VAD_FILE,
 };
 use crate::speech::TinyAsrPack;
 
@@ -51,6 +58,9 @@ pub enum SttModel {
     Parakeet,
     /// TinyASR, in one language.
     TinyAsr(TinyAsrLanguage),
+    /// Omnilingual ASR 300M, for this language of the catalog. Chosen only by
+    /// [`SttEngine::select`], never by name.
+    Omnilingual(&'static str),
 }
 
 /// One language TinyASR recognises: the pack that has it and the model's own
@@ -175,18 +185,26 @@ impl SttModel {
         }
     }
 
+    /// Omnilingual for a language tag, if the catalog lists it there.
+    pub fn omnilingual(language: &str) -> Option<Self> {
+        let omni = &crate::speech::catalog().local_stt.omnilingual;
+        omni.resolve(language).map(SttModel::Omnilingual)
+    }
+
     pub fn id(&self) -> &'static str {
         match self {
             SttModel::Moonshine => "moonshine-tiny-en",
             SttModel::Parakeet => "parakeet-tdt-0.6b-v3-int8",
             SttModel::TinyAsr(_) => "tinyasr",
+            SttModel::Omnilingual(_) => omnilingual_pack_name(),
         }
     }
 
-    /// The language this model was chosen for (TinyASR only).
+    /// The language this model was chosen for (TinyASR and Omnilingual).
     pub fn language(&self) -> Option<&'static str> {
         match self {
             SttModel::TinyAsr(l) => Some(l.code),
+            SttModel::Omnilingual(code) => Some(code),
             SttModel::Moonshine | SttModel::Parakeet => None,
         }
     }
@@ -268,6 +286,8 @@ pub struct SttEngine {
     parakeet: Mutex<Option<Arc<OfflineRecognizer>>>,
     /// The last pack used (~100 MB loaded). Sessions keep their own reference.
     tinyasr: Mutex<Option<Arc<TinyAsr>>>,
+    /// 735 MB loaded, so it goes once idle and never stays next to TinyASR.
+    omnilingual: IdleSlot<OfflineRecognizer>,
 }
 
 impl SttEngine {
@@ -279,6 +299,7 @@ impl SttEngine {
             moonshine: Mutex::new(None),
             parakeet: Mutex::new(None),
             tinyasr: Mutex::new(None),
+            omnilingual: IdleSlot::default(),
         }
     }
 
@@ -295,6 +316,8 @@ impl SttEngine {
     /// The model for a request on this machine. Like
     /// [`SttModel::for_language`], except that English stays on an installed
     /// Moonshine until its TinyASR pack is here; that download is started.
+    /// A language only Omnilingual has is unavailable until someone asks this
+    /// service for that pack (`POST /v1/models/<pack>`).
     pub fn select(&self, model: Option<&str>, language: &str) -> Result<SttModel, SttError> {
         let chosen = self.choose(model, language)?;
         if chosen == SttModel::Moonshine {
@@ -311,7 +334,15 @@ impl SttEngine {
         if !self.packs.light_is_tinyasr() {
             return Ok(SttModel::Moonshine);
         }
-        let chosen = SttModel::for_language(Some("tinyasr"), language)?;
+        let chosen = match SttModel::for_language(Some("tinyasr"), language) {
+            Err(e @ SttError::LanguageUnavailable { .. }) => {
+                let omnilingual = SttModel::omnilingual(language);
+                return omnilingual
+                    .filter(|_| self.packs.omnilingual_chosen())
+                    .ok_or(e);
+            }
+            chosen => chosen?,
+        };
         let waiting =
             |l: TinyAsrLanguage| self.moonshine_covers(l) && !self.packs.is_installed(l.pack);
         match chosen {
@@ -342,6 +373,7 @@ impl SttEngine {
             SttModel::Moonshine => "small",
             SttModel::Parakeet => "accurate",
             SttModel::TinyAsr(l) => l.pack,
+            SttModel::Omnilingual(_) => omnilingual_pack_name(),
         }
     }
 
@@ -357,6 +389,7 @@ impl SttEngine {
                 let slot = self.tinyasr.lock();
                 slot.is_ok_and(|g| g.as_ref().is_some_and(|m| m.pack == l.pack))
             }
+            SttModel::Omnilingual(_) => self.omnilingual.is_loaded(),
         }
     }
 
@@ -390,6 +423,7 @@ impl SttEngine {
     fn recognizer(&self, model: SttModel) -> Result<Recognizer, String> {
         let language = match model {
             SttModel::Moonshine | SttModel::Parakeet => return self.sherpa(model),
+            SttModel::Omnilingual(_) => return self.omnilingual().map(Recognizer::Omnilingual),
             SttModel::TinyAsr(language) => language,
         };
         match self.tinyasr(language) {
@@ -428,8 +462,25 @@ impl SttEngine {
         Ok(Recognizer::Sherpa(rec, model))
     }
 
+    /// Omnilingual, in place of TinyASR. Never waits for the download, which
+    /// is large, and never answers with another recogniser.
+    fn omnilingual(&self) -> Result<Arc<Idle<OfflineRecognizer>>, String> {
+        let dir = self.packs.installed_or_start(omnilingual_pack_name())?;
+        // Sessions in progress keep their own reference. `try_lock`: if TinyASR
+        // is being loaded right now, someone else needs it.
+        if let Ok(mut slot) = self.tinyasr.try_lock() {
+            *slot = None;
+        }
+        self.omnilingual.get(OMNILINGUAL_IDLE, || {
+            let rec = build_omnilingual(&dir.join(omnilingual_dir()), self.threads)?;
+            info!("STT ready: omnilingual ({} threads)", self.threads);
+            Ok(rec)
+        })
+    }
+
     fn tinyasr(&self, language: TinyAsrLanguage) -> Result<Arc<TinyAsr>, String> {
         let dir = self.packs.ensure_blocking(language.pack)?;
+        self.omnilingual.clear();
         let loaded = {
             let mut slot = self
                 .tinyasr
@@ -562,17 +613,19 @@ impl SttEngine {
     pub fn live_stream(&self, model: SttModel) -> Result<Option<LiveStream>, String> {
         Ok(match self.recognizer(model)? {
             Recognizer::Live(m, lang) => Some(LiveStream::new(m, lang)),
-            Recognizer::Sherpa(..) | Recognizer::Padded(..) => None,
+            Recognizer::Sherpa(..) | Recognizer::Padded(..) | Recognizer::Omnilingual(_) => None,
         })
     }
 
-    /// Transcribe a recording as timed segments: TinyASR cuts it itself, the
-    /// others decode each VAD segment. Blocking.
+    /// Transcribe a recording as timed segments: TinyASR cuts it itself,
+    /// Omnilingual gets all of it in short pieces, the others decode each VAD
+    /// segment. Blocking.
     pub fn transcribe(&self, samples: &[f32], model: SttModel) -> Result<Vec<Segment>, String> {
         let rec = self.recognizer(model)?;
         match &rec {
             Recognizer::Live(m, lang) => return Ok(segments(m.live(lang, samples)?)),
             Recognizer::Padded(m, lang) => return Ok(segments(m.padded(lang, samples)?)),
+            Recognizer::Omnilingual(m) => return Ok(m.segments(samples)),
             Recognizer::Sherpa(..) => {}
         }
         let vad = self.new_vad()?;
@@ -626,13 +679,23 @@ enum Recognizer {
     Live(Arc<TinyAsr>, &'static str),
     /// TinyASR's whole-recording pass with silence around the audio.
     Padded(Arc<TinyAsr>, &'static str),
+    Omnilingual(Arc<Idle<OfflineRecognizer>>),
 }
 
 impl Recognizer {
+    /// Whether decoding speech in progress again and again is affordable.
+    fn has_partials(&self) -> bool {
+        !matches!(self, Recognizer::Omnilingual(_))
+    }
+
     /// One speech segment to text. Blocking.
     fn decode(&self, samples: &[f32]) -> String {
         let words = match self {
             Recognizer::Sherpa(rec, model) => return decode_with(rec, *model, samples),
+            Recognizer::Omnilingual(m) => {
+                let texts = m.segments(samples).into_iter().map(|s| s.text);
+                return texts.collect::<Vec<_>>().join(" ");
+            }
             Recognizer::Live(m, lang) => m.live(lang, samples),
             Recognizer::Padded(m, lang) => m.padded(lang, samples),
         };
@@ -949,6 +1012,180 @@ impl LiveStream {
     }
 }
 
+/// A model that is dropped once nothing has used it for a while.
+struct Idle<T> {
+    value: T,
+    used: Mutex<Instant>,
+}
+
+impl<T> Idle<T> {
+    fn touch(&self) {
+        *self.used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    fn idle_for(&self) -> Duration {
+        let used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        used.elapsed()
+    }
+}
+
+/// Holds one [`Idle`] model and frees it.
+struct IdleSlot<T>(Arc<Mutex<Option<Arc<Idle<T>>>>>);
+
+impl<T> Default for IdleSlot<T> {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+}
+
+impl<T: Send + Sync + 'static> IdleSlot<T> {
+    /// The model, loaded if needed. It is freed `after` its last use, and not
+    /// while a caller still holds it.
+    fn get(
+        &self,
+        after: Duration,
+        load: impl FnOnce() -> Result<T, String>,
+    ) -> Result<Arc<Idle<T>>, String> {
+        let mut slot = self
+            .0
+            .lock()
+            .map_err(|e| format!("STT engine lock poisoned: {e}"))?;
+        if let Some(model) = slot.as_ref() {
+            model.touch();
+            return Ok(model.clone());
+        }
+        let model = Arc::new(Idle {
+            value: load()?,
+            used: Mutex::new(Instant::now()),
+        });
+        *slot = Some(model.clone());
+        let (slot, item) = (Arc::downgrade(&self.0), Arc::downgrade(&model));
+        let watch = move || {
+            while Self::keep(&slot, &item, after) {
+                std::thread::sleep(after / 4);
+            }
+        };
+        let thread = std::thread::Builder::new().name("voice-idle".into());
+        if let Err(e) = thread.spawn(watch) {
+            warn!("idle model will stay loaded: {e}");
+        }
+        Ok(model)
+    }
+
+    /// One look at `item`: frees it when due. False once it has left the slot.
+    fn keep(
+        slot: &Weak<Mutex<Option<Arc<Idle<T>>>>>,
+        item: &Weak<Idle<T>>,
+        after: Duration,
+    ) -> bool {
+        let Some(slot) = slot.upgrade() else {
+            return false;
+        };
+        let Ok(mut slot) = slot.lock() else {
+            return false;
+        };
+        let held = slot.as_ref().filter(|m| Arc::as_ptr(m) == item.as_ptr());
+        let Some(model) = held else {
+            return false;
+        };
+        // New references come only from the slot, which is locked here.
+        if Arc::strong_count(model) > 1 || model.idle_for() < after {
+            return true;
+        }
+        *slot = None;
+        info!("freed an idle speech model");
+        false
+    }
+
+    fn is_loaded(&self) -> bool {
+        self.0.lock().is_ok_and(|slot| slot.is_some())
+    }
+
+    /// Drop the model now, unless it is being loaded. Callers that hold it
+    /// keep it until they are done.
+    fn clear(&self) {
+        if let Ok(mut slot) = self.0.try_lock() {
+            *slot = None;
+        }
+    }
+}
+
+/// Loading takes under a second, so it need not stay long.
+const OMNILINGUAL_IDLE: Duration = Duration::from_secs(120);
+/// Longest piece given to Omnilingual. Memory grows with it (979 MB at 10 s,
+/// 1057 MB at 20 s), and a long test clip lost its second half in one piece.
+const OMNILINGUAL_MAX: usize = SAMPLE_RATE as usize * 10;
+const OMNILINGUAL_MIN_SPLIT: usize = SAMPLE_RATE as usize * 5;
+/// A cut leaves at least this much, so no word ends up in a sliver.
+const OMNILINGUAL_MIN_TAIL: usize = SAMPLE_RATE as usize;
+/// Shortest input the recogniser gets. sherpa-onnx before 2.0 ends the whole
+/// process on fewer than 400 samples.
+const OMNILINGUAL_MIN: usize = SAMPLE_RATE as usize / 10;
+/// Below this peak (-60 dBFS) a piece holds no speech.
+const OMNILINGUAL_SILENCE: f32 = 0.001;
+
+impl Idle<OfflineRecognizer> {
+    /// Text of each piece of `samples` that has any. Blocking.
+    fn segments(&self, samples: &[f32]) -> Vec<Segment> {
+        let seconds = |n: usize| n as f32 / SAMPLE_RATE as f32;
+        let mut out = Vec::new();
+        let mut at = 0;
+        for piece in cut_at_silence(samples) {
+            let start = at;
+            at += piece.len();
+            let Some(input) = omnilingual_input(piece) else {
+                continue;
+            };
+            let text = decode_one(&self.value, &input);
+            self.touch();
+            if !text.is_empty() {
+                out.push(Segment {
+                    start: seconds(start),
+                    end: seconds(at),
+                    text,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// `samples` as pieces of at most `OMNILINGUAL_MAX`, in order and with nothing
+/// left out or repeated. Each cut is in the middle of the quietest 100 ms from
+/// 5 s on, so it falls in a pause when there is one.
+fn cut_at_silence(samples: &[f32]) -> Vec<&[f32]> {
+    const WIN: usize = SAMPLE_RATE as usize / 10;
+    let energy = |w: &[f32]| w.iter().map(|x| x * x).sum::<f32>();
+    let mut parts = Vec::new();
+    let mut rest = samples;
+    while rest.len() > OMNILINGUAL_MAX {
+        let to = OMNILINGUAL_MAX.min(rest.len() - OMNILINGUAL_MIN_TAIL);
+        let windows = (OMNILINGUAL_MIN_SPLIT..=to - WIN).step_by(WIN / 2);
+        let quietest = windows
+            .min_by(|&a, &b| energy(&rest[a..a + WIN]).total_cmp(&energy(&rest[b..b + WIN])));
+        let (head, tail) = rest.split_at(quietest.map_or(to, |at| at + WIN / 2));
+        parts.push(head);
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        parts.push(rest);
+    }
+    parts
+}
+
+/// What Omnilingual is given for a piece: nothing for silence, and never fewer
+/// samples than it survives.
+fn omnilingual_input(piece: &[f32]) -> Option<Cow<'_, [f32]>> {
+    let mut input = clean(piece);
+    if input.iter().all(|x| x.abs() < OMNILINGUAL_SILENCE) {
+        return None;
+    }
+    if input.len() < OMNILINGUAL_MIN {
+        input.to_mut().resize(OMNILINGUAL_MIN, 0.0);
+    }
+    Some(input)
+}
+
 /// Longest input Moonshine v2 tiny decodes reliably. Above ~9.3 s its
 /// merged decoder fails inside onnxruntime (encoder_attn broadcast error)
 /// and sherpa-onnx returns an empty result, so longer segments are split.
@@ -1052,10 +1289,11 @@ impl SegmentStream {
     }
 
     /// Interim transcript of everything fed so far (the last 15 s at most).
-    /// Blocking; `None` before 0.3 s of audio. Each call re-decodes, so pace
+    /// Blocking; `None` before 0.3 s of audio, and always for a recogniser that
+    /// gives no text before the end. Each call re-decodes, so pace
     /// calls by their cost (see `SttStream::feed` for the rule it uses).
     pub fn partial(&self) -> Option<String> {
-        if self.samples.len() < SAMPLE_RATE as usize * 3 / 10 {
+        if !self.rec.has_partials() || self.samples.len() < SAMPLE_RATE as usize * 3 / 10 {
             return None;
         }
         let from = self.samples.len().saturating_sub(PARTIAL_MAX);
@@ -1196,7 +1434,7 @@ impl VadStream {
         // by their own cost: at most ~50% of real time goes to partials
         // (matters for Parakeet; Moonshine stays at the 0.6 s floor).
         let due = PARTIAL_EVERY.max(self.partial_cost_samples * 2);
-        if self.in_speech && self.fed - self.last_partial_at >= due {
+        if self.in_speech && self.rec.has_partials() && self.fed - self.last_partial_at >= due {
             self.last_partial_at = self.fed;
             let started = std::time::Instant::now();
             let from = self
@@ -1327,9 +1565,127 @@ fn build_parakeet(dir: &Path, threads: i32) -> Result<OfflineRecognizer, String>
     OfflineRecognizer::create(&config).ok_or_else(|| "failed to create Parakeet recogniser".into())
 }
 
+fn build_omnilingual(dir: &Path, threads: i32) -> Result<OfflineRecognizer, String> {
+    let mut model_config = base_model_config(threads);
+    model_config.omnilingual = OfflineOmnilingualAsrCtcModelConfig {
+        model: Some(path_of(dir, &["model.int8.onnx"], "omnilingual model")?),
+    };
+    model_config.tokens = Some(path_of(dir, &["tokens.txt"], "omnilingual tokens.txt")?);
+    let config = OfflineRecognizerConfig {
+        model_config,
+        ..Default::default()
+    };
+    OfflineRecognizer::create(&config)
+        .ok_or_else(|| "failed to create Omnilingual recogniser".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SECOND: usize = SAMPLE_RATE as usize;
+
+    /// Loud and never repeating, so a lost, doubled or moved sample shows.
+    fn speech(len: usize) -> Vec<f32> {
+        (0..len).map(|i| 0.5 + i as f32 / 1e7).collect()
+    }
+
+    /// Cuts `samples` and checks what must hold for every input.
+    fn cut(samples: &[f32]) -> Vec<usize> {
+        let parts = cut_at_silence(samples);
+        assert_eq!(parts.concat(), samples, "samples lost, repeated or moved");
+        assert!(parts.iter().all(|p| p.len() <= OMNILINGUAL_MAX));
+        if parts.len() > 1 {
+            assert!(parts.iter().all(|p| p.len() >= OMNILINGUAL_MIN_TAIL));
+        }
+        for input in parts.iter().filter_map(|p| omnilingual_input(p)) {
+            assert!(input.len() >= OMNILINGUAL_MIN);
+        }
+        parts.iter().map(|p| p.len()).collect()
+    }
+
+    #[test]
+    fn cuts_keep_every_sample_in_order() {
+        // No silence at all for 30 s.
+        assert!(cut(&speech(30 * SECOND)).len() >= 3);
+        // Nothing, one sample, just under sherpa's limit, and short enough.
+        assert!(cut(&[]).is_empty());
+        for len in [1, 399, 400, 3 * SECOND, 10 * SECOND] {
+            assert_eq!(cut(&speech(len)), [len]);
+        }
+        // A tail of one sample, or a few ms, is never a piece of its own.
+        for extra in [1, 399, SECOND / 2, SECOND, 5 * SECOND] {
+            cut(&speech(10 * SECOND + extra));
+            cut(&speech(20 * SECOND + extra));
+        }
+    }
+
+    #[test]
+    fn cuts_fall_in_the_pause() {
+        let mut audio = speech(14 * SECOND);
+        audio[8 * SECOND..8 * SECOND + SECOND / 2].fill(0.0);
+        let parts = cut(&audio);
+        assert_eq!(parts.len(), 2);
+        assert!((8 * SECOND..8 * SECOND + SECOND / 2).contains(&parts[0]));
+    }
+
+    #[test]
+    fn silence_and_bad_samples_never_reach_omnilingual() {
+        let silence = vec![0.0; 25 * SECOND];
+        cut(&silence);
+        let parts = cut_at_silence(&silence);
+        assert!(parts.iter().all(|p| omnilingual_input(p).is_none()));
+        assert!(omnilingual_input(&[]).is_none());
+        assert!(omnilingual_input(&[f32::NAN; 50]).is_none());
+        let short = omnilingual_input(&[0.5, f32::INFINITY, 2.0]).unwrap();
+        assert_eq!(short.len(), OMNILINGUAL_MIN);
+        assert_eq!(short[..4], [0.5, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn an_idle_model_is_freed_but_not_while_in_use() {
+        let slot = IdleSlot::<u8>::default();
+        let hour = Duration::from_secs(3600);
+        let model = slot.get(hour, || Ok(7)).unwrap();
+        let again = slot.get(hour, || Err("loaded twice".into())).unwrap();
+        assert!(Arc::ptr_eq(&model, &again));
+        drop(again);
+        let (weak_slot, item) = (Arc::downgrade(&slot.0), Arc::downgrade(&model));
+        let keep = |after| IdleSlot::keep(&weak_slot, &item, after);
+        assert!(keep(Duration::ZERO), "a caller still has it");
+        drop(model);
+        assert!(keep(hour), "used just now");
+        assert!(!keep(Duration::ZERO));
+        assert!(!slot.is_loaded());
+        assert!(slot.get(hour, || Err("gone".into())).is_err());
+    }
+
+    #[tokio::test]
+    async fn somali_is_omnilingual_only_after_someone_chose_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = omnilingual_pack_name();
+        let unavailable = |r: Result<SttModel, SttError>| {
+            r.unwrap_err().language_code() == Some("language_unavailable")
+        };
+        let e = engine(tmp.path(), true);
+        assert!(unavailable(e.select(None, "so")));
+        std::fs::create_dir_all(tmp.path().join(name)).unwrap();
+        for model in [None, Some("light")] {
+            assert_eq!(e.select(model, "so-SO"), Ok(SttModel::Omnilingual("so")));
+        }
+        assert_eq!(e.pack(SttModel::Omnilingual("so")), name);
+        // Untested languages, a named model, and the old `light` stay as they were.
+        assert!(e.select(None, "om").is_err());
+        assert!(unavailable(e.select(Some("tinyasr"), "so")));
+        assert!(e.select(Some("omnilingual"), "so").is_err());
+        let old = engine(tmp.path(), false);
+        assert_eq!(old.select(None, "so"), Ok(SttModel::Moonshine));
+
+        // Not installed: an answer at once, and no other recogniser.
+        let error = e.transcribe(&speech(SECOND), SttModel::Omnilingual("so"));
+        assert!(error.unwrap_err().contains("292 MB"));
+        assert!(!e.is_ready(SttModel::Moonshine));
+    }
 
     #[test]
     fn stt_model_parse() {

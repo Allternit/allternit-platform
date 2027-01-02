@@ -576,6 +576,20 @@
         "zh-TW": "zh-Hant"
       }
     },
+    "omnilingual": {
+      "pack": "omnilingual-300m-v2",
+      "file": "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-v2-int8-2026-02-05.tar.bz2",
+      "bytes": 292313120,
+      "sha256": "951b32409aade32bd525310bb39e9666773ba3fc611a39e817f620936d76c631",
+      "upstream": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-v2-int8-2026-02-05.tar.bz2",
+      "languages": [
+        "so"
+      ],
+      "early": true,
+      "surfaces": [
+        "desktop"
+      ]
+    },
     "errors": {
       "languageUnavailable": "language_unavailable",
       "languageUnknown": "language_unknown"
@@ -605,6 +619,14 @@
       ],
       "processing": "device",
       "sttMode": "live"
+    },
+    {
+      "id": "omnilingual",
+      "roles": [
+        "stt"
+      ],
+      "processing": "device",
+      "sttMode": "segmented"
     },
     {
       "id": "moonshine",

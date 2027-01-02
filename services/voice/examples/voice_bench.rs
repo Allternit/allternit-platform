@@ -26,6 +26,13 @@
 //! TinyASR runs twice: `tinyasr` is the live session (the default) and
 //! `tinyasr-padded` the whole-recording pass with 0.5 s of silence at both ends.
 //!
+//! `--only omnilingual` is a job of its own (Somali, `transcribe()` only), not
+//! part of a full run. Its `--data` holds `model/` (the unpacked archive),
+//! `clips/**/*.wav` and `dl/dev.tsv` (FLEURS: file name in the second column,
+//! text in the third). It never downloads. Output: one
+//! `{"kind":"clip", job, key, sec, pieces, ref, hyp}` per clip, then
+//! `{"kind":"stt", job, model, n, wer, cer, rtf, peak_rss_mb, profile, threads}`.
+//!
 //! Definitions:
 //! - WER: corpus WER (total edits / total reference words) after lowercase,
 //!   hyphens and dashes -> spaces, punctuation stripped, the same for every
@@ -53,7 +60,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use voice_service::audio::{decode_wav, resample_to_16k};
-use voice_service::models::PackManager;
+use voice_service::models::{omnilingual_dir, omnilingual_pack_name, PackManager};
 use voice_service::stt::{SttEngine, SttError, SttEvent, SttModel, TinyAsrDecode};
 use voice_service::tts::TtsEngine;
 
@@ -237,8 +244,113 @@ fn run_job(job: &str, args: &Args) -> anyhow::Result<()> {
         "tinyasr-padded" => bench_stt(job, tinyasr_en()?, TinyAsrDecode::Padded, packs, args),
         "tinylid" => bench_lid(packs, args),
         "tts" => bench_tts(packs, args),
+        "omnilingual" => bench_omnilingual(args),
         other => anyhow::bail!("unknown job {other}"),
     }
+}
+
+/// Somali through the service's own recording path, over a throwaway model
+/// root that points at the unpacked model in `--data`.
+fn bench_omnilingual(args: &Args) -> anyhow::Result<()> {
+    let data = args.data.canonicalize()?;
+    let root = tempfile::tempdir()?;
+    let pack = root.path().join(omnilingual_pack_name());
+    std::fs::create_dir_all(&pack)?;
+    let model = data.join("model").join(omnilingual_dir());
+    anyhow::ensure!(model.is_dir(), "{} is missing", model.display());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&model, pack.join(omnilingual_dir()))?;
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&model, pack.join(omnilingual_dir()))?;
+    std::fs::write(
+        pack.join(format!(".{}.tar.bz2.extracted", omnilingual_dir())),
+        b"ok\n",
+    )?;
+    // Nothing answers at this base, so nothing can be downloaded.
+    let base = Some("http://127.0.0.1:9".to_string());
+    let packs = PackManager::with_options(root.path().to_path_buf(), base, true);
+    let engine = SttEngine::new(Arc::new(packs));
+    let model = engine.select(None, "so")?;
+    anyhow::ensure!(model == SttModel::Omnilingual("so"), "chose {model:?}");
+
+    let tsv = std::fs::read_to_string(data.join("dl/dev.tsv"))?;
+    let refs: BTreeMap<&str, &str> = tsv
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split('\t').skip(1);
+            Some((columns.next()?, columns.next()?))
+        })
+        .collect();
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs = vec![data.join("clips")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "wav") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files.truncate(args.limit.unwrap_or(usize::MAX));
+
+    let (mut n, mut audio, mut wall) = (0usize, 0f64, 0f64);
+    let (mut words, mut word_errors, mut chars, mut char_errors) = (0, 0, 0, 0);
+    let spell = |text: &str| -> Vec<char> { normalize(text).join(" ").chars().collect() };
+    for path in &files {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let Some(&reference) = refs.get(name.as_ref()) else {
+            continue;
+        };
+        // The last clip of a partial archive can be cut off.
+        let samples = match load_clip(path) {
+            Ok(samples) => samples,
+            Err(e) => {
+                eprintln!("  skipped {name}: {e}");
+                continue;
+            }
+        };
+        let t = Instant::now();
+        let segments = engine.transcribe(&samples, model);
+        let segments = segments.map_err(anyhow::Error::msg)?;
+        wall += t.elapsed().as_secs_f64();
+        let sec = samples.len() as f64 / 16_000.0;
+        audio += sec;
+        n += 1;
+        let hyp: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
+        let hyp = hyp.join(" ");
+        let (errors, total) = word_edits(reference, &hyp);
+        word_errors += errors;
+        words += total;
+        let spelled = spell(reference);
+        char_errors += edits(&spelled, &spell(&hyp));
+        chars += spelled.len();
+        println!(
+            "{}",
+            serde_json::json!({
+                "kind": "clip", "job": "omnilingual", "key": name, "sec": round2(sec),
+                "pieces": segments.len(), "ref": reference, "hyp": hyp,
+            })
+        );
+    }
+    anyhow::ensure!(n > 0, "no clip in {} has a reference", data.display());
+    let row = serde_json::json!({
+        "kind": "stt",
+        "job": "omnilingual",
+        "model": model.id(),
+        "n": n,
+        "wer": round2(100.0 * word_errors as f64 / words as f64),
+        "cer": round2(100.0 * char_errors as f64 / chars as f64),
+        "rtf": round3(wall / audio),
+        "peak_rss_mb": peak_rss_mb(),
+        "profile": profile(),
+        "threads": engine.num_threads(),
+    });
+    eprintln!("{row}");
+    println!("{row}");
+    Ok(())
 }
 
 fn tinyasr_en() -> anyhow::Result<SttModel> {
@@ -500,7 +612,11 @@ fn normalize(text: &str) -> Vec<String> {
 /// (word edit distance, reference word count).
 fn word_edits(reference: &str, hypothesis: &str) -> (usize, usize) {
     let r = normalize(reference);
-    let h = normalize(hypothesis);
+    (edits(&r, &normalize(hypothesis)), r.len())
+}
+
+/// Edit distance between two sequences.
+fn edits<T: PartialEq>(r: &[T], h: &[T]) -> usize {
     let mut prev: Vec<usize> = (0..=h.len()).collect();
     for i in 1..=r.len() {
         let mut cur = vec![i; h.len() + 1];
@@ -510,7 +626,7 @@ fn word_edits(reference: &str, hypothesis: &str) -> (usize, usize) {
         }
         prev = cur;
     }
-    (prev[h.len()], r.len())
+    prev[h.len()]
 }
 
 /// For every reference word, whether the hypothesis has a word in its place

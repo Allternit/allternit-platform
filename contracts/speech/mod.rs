@@ -23,6 +23,7 @@ pub struct Catalog {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct LocalStt {
     pub tinyasr: TinyAsr,
+    pub omnilingual: Omnilingual,
     pub errors: LocalSttErrors,
 }
 
@@ -52,6 +53,35 @@ pub struct TinyAsr {
     pub language_pack: BTreeMap<String, String>,
     /// Tags whose base code would pick the wrong language or script.
     pub language_aliases: BTreeMap<String, String>,
+}
+
+/// Meta's Omnilingual ASR, for languages TinyASR has no pack for. Only the
+/// `languages` listed are tested and offered; the model itself has far more.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Omnilingual {
+    /// Pack name in the voice service.
+    pub pack: String,
+    /// A `.tar.bz2`; size and hash are of the archive.
+    #[serde(flatten)]
+    pub model: ModelFile,
+    /// Pinned upstream URL, used when the mirror does not answer.
+    pub upstream: String,
+    pub languages: Vec<String>,
+    /// Shown to people with an "Early" label.
+    pub early: bool,
+    /// Where it runs. Every other surface answers `languageUnavailable`.
+    pub surfaces: Vec<String>,
+}
+
+impl Omnilingual {
+    /// The catalog's code for a language tag, by its base code.
+    pub fn resolve(&self, tag: &str) -> Option<&str> {
+        let tag = base_code(tag.trim());
+        let mut listed = self.languages.iter();
+        listed
+            .find(|code| code.eq_ignore_ascii_case(tag))
+            .map(String::as_str)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -274,6 +304,22 @@ mod tests {
         for tag in ["so", "om-ET", "ku", "auto", ""] {
             assert_eq!(got(tag), None, "{tag}");
         }
+    }
+
+    #[test]
+    fn omnilingual_offers_only_tested_languages_tinyasr_lacks() {
+        let local = &catalog().local_stt;
+        let omni = &local.omnilingual;
+        for tag in ["so", "so-SO", "SO_et"] {
+            assert_eq!(omni.resolve(tag), Some("so"), "{tag}");
+        }
+        // In the model, but untested; or not Somali at all.
+        for tag in ["om", "am", "en", "auto", "som", ""] {
+            assert_eq!(omni.resolve(tag), None, "{tag}");
+        }
+        assert!(local.tinyasr.resolve("so").is_none());
+        assert!(omni.early);
+        assert_eq!(omni.surfaces, ["desktop"]);
     }
 
     #[test]

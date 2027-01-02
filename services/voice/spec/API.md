@@ -112,6 +112,17 @@ only when the person picked it. The service resolves the value it receives:
 Kurmanji and Sorani are different languages: ask which. If nothing matches, the
 answer is `language_unavailable`, never another language.
 
+**Somali (early).** TinyASR has no pack for `so`. Once someone has asked this
+service for the `omnilingual-300m-v2` pack (see `GET /v1/models`), a default
+(`light`) request with `language: so` uses it; until then, and on phones,
+browsers and voice hosts, the answer stays `language_unavailable`. It gives no
+partials: text comes after each pause, or for a whole recording in pieces of at
+most 10 s cut at the quietest moment. While the pack downloads, or if that
+failed, requests answer 503 at once with a message to show, and the download is
+started again. The model is freed 2 minutes after its last use and TinyASR is
+unloaded while it is in use. Other languages in the model are untested and not
+offered.
+
 **Automatic (`language=auto`).** Only for a whole recording (`POST /v1/stt`).
 `tinylid` chooses among the languages of installed packs. If `other` wins, or the
 probability is below `tinylid.minProbability`, the answer is `language_unknown`.
@@ -193,6 +204,11 @@ group; a language pack also installs `tinyasr-base`. These, and a replaced
 Moonshine, appear in `GET /v1/models` only once installed, downloading or failed.
 After `light` is TinyASR, `small` holds Silero VAD and Smart Turn only, and
 Moonshine is its own `moonshine` pack.
+`omnilingual-300m-v2` (292 MB: Meta's Omnilingual ASR, Somali only, early) is
+listed, `missing` included, exactly when this service offers it: `light` is
+TinyASR and the service runs on a person's computer
+(`ALLTERNIT_VOICE_ENGINE_KIND` is not `cloud`). Clients must decide from that
+entry, not from the platform: older services never list it.
 Files are sha256-checked against hashes pinned in `src/models.rs`, downloaded
 to `<file>.part` (resumed with HTTP Range after an interruption) and only
 moved/extracted into place after the hash matches. Base URL:
@@ -203,10 +219,11 @@ URL. Model dir: `ALLTERNIT_VOICE_MODEL_DIR` (default
 
 ### `POST /v1/models/:pack`
 
-Start downloading a pack (`small`, `accurate`, `tts`, `voices` or a `tinyasr-*`
+Start downloading a pack (`small`, `accurate`, `tts`, `voices`, `omnilingual-300m-v2` or a `tinyasr-*`
 pack) in the background (idempotent; does
 nothing if installed). For a settings screen that pre-fetches packs; normal
-requests download on first use.
+requests download on first use, except for `omnilingual-300m-v2`: only this
+route starts its first download, so it must follow a person's choice.
 
 **Response 202:** the pack's `PackStatus`. **404:** unknown pack.
 

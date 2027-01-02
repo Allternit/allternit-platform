@@ -323,7 +323,8 @@ which carries the espeak-ng and piper-phonemize sources it builds).
 Voice models download on first use and are not part of the installer:
 Silero VAD (MIT), Moonshine (MIT), Smart Turn v3.2 (BSD-2-Clause),
 Kokoro-82M (Apache-2.0) and, optionally, Parakeet TDT 0.6B v3 by NVIDIA
-(CC-BY-4.0). Full list: `services/voice/THIRD_PARTY_NOTICES.md`.
+(CC-BY-4.0) and, for Somali, Omnilingual ASR CTC 300M v2 by Meta (Apache-2.0,
+sherpa-onnx export by k2-fsa). Full list: `services/voice/THIRD_PARTY_NOTICES.md`.
 
 **Reason Network** (reason-machines/reason-network, MIT OR Apache-2.0,
 used here under Apache-2.0, Copyright 2026 Reason Machines, Inc.): the

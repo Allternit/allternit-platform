@@ -92,6 +92,7 @@ crates listed as MIT:
 | Moonshine tiny EN, quantized (sherpa-onnx export `sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27`) | small | https://github.com/moonshine-ai/moonshine | MIT (English models) | No |
 | Kokoro-82M v1.0, fp32 (sherpa-onnx export `kokoro-multi-lang-v1_0`: `model.onnx`, `voices.bin`, lexicons), run by `allternit-tts` | tts | https://huggingface.co/hexgrad/Kokoro-82M | Apache-2.0 (its bundled `espeak-ng-data` is GPL-3.0-or-later) | No |
 | Smart Turn v3.2 (`smart-turn-v3.2-cpu.onnx`, rev f766f81) | small | https://huggingface.co/pipecat-ai/smart-turn-v3 | BSD-2-Clause | Notice only (keep this line) |
+| Omnilingual ASR CTC 300M v2, int8 (sherpa-onnx export by k2-fsa, `sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-v2-int8-2026-02-05`) | omnilingual-300m-v2 | https://github.com/facebookresearch/omnilingual-asr (Meta) | Apache-2.0 | No |
 | Parakeet TDT 0.6B v3, int8 (sherpa-onnx export `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`) | accurate | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3 | **CC-BY-4.0** | **Yes** |
 
 ### Parakeet attribution (CC-BY-4.0)

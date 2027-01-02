@@ -1,7 +1,8 @@
 name: Mirror voice packs
 
-# Runs scripts/mirror-voice-packs.sh --tinyasr, which puts the TinyASR files at
-# runtime.allternit.com/voice-packs/v1/tinyasr/. Started by hand, from main only.
+# Runs scripts/mirror-voice-packs.sh --tinyasr and --omnilingual, which put the
+# TinyASR files at runtime.allternit.com/voice-packs/v1/tinyasr/ and the
+# Omnilingual archive (Somali on Desktop) at voice-packs/v1/. Started by hand, from main only.
 # upload=false (the default) only lists keys and sizes and gets no secrets.
 on:
   workflow_dispatch:
@@ -32,9 +33,10 @@ jobs:
         with:
           persist-credentials: false
       - run: bash scripts/mirror-voice-packs.sh --list --tinyasr
+      - run: bash scripts/mirror-voice-packs.sh --list --omnilingual
 
   upload:
-    name: Upload TinyASR to runtime.allternit.com
+    name: Upload TinyASR and Omnilingual to runtime.allternit.com
     if: ${{ inputs.upload }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -49,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The script keeps every file it downloads (about 1.4 GB in total).
+      # The script keeps every file it downloads (about 1.7 GB in total).
       - name: Check free disk space
         run: |
           set -euo pipefail
@@ -70,12 +72,14 @@ jobs:
             exit 1
           fi
           VOICE_MIRROR_CACHE="$RUNNER_TEMP/voice-mirror" bash scripts/mirror-voice-packs.sh --tinyasr
+          VOICE_MIRROR_CACHE="$RUNNER_TEMP/voice-mirror" bash scripts/mirror-voice-packs.sh --omnilingual
 
       - name: Verify through the public host
         run: |
           set -euo pipefail
           bash scripts/mirror-voice-packs.sh --list --tinyasr | grep '^voice-packs/' > "$RUNNER_TEMP/keys"
           [ "$(wc -l < "$RUNNER_TEMP/keys")" -eq 40 ] || { echo "::error::Expected 40 TinyASR keys."; exit 1; }
+          bash scripts/mirror-voice-packs.sh --list --omnilingual | grep '^voice-packs/' >> "$RUNNER_TEMP/keys"
 
           bad=0
           while read -r key size; do

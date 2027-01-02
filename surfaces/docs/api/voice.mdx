@@ -253,6 +253,11 @@ Both return `422`. Audio is never transcribed in a different language.
 | `language_unavailable` | No on-device pack covers `language`. `managed_route` names a managed provider that does, or is `null`. The service does not call it. |
 | `language_unknown` | `auto` could not decide, or was sent to `/v1/stt/stream`. |
 
+Somali (`so`) is early and runs on a person's computer only. The service lists the
+`omnilingual-300m-v2` pack in `GET /v1/models` when it can offer it. Requests for
+`so` answer `language_unavailable` until `POST /v1/models/omnilingual-300m-v2`
+has started that download (292 MB).
+
 While a pack downloads the answer is `503` with `code: "voice_pack_downloading"`.
 `/v1/stt/stream` takes the same language in `?language=`.
 

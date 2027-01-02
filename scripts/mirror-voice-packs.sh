@@ -7,17 +7,18 @@
 # R2_ACCESS_KEY and R2_SECRET set it performs them (curl --aws-sigv4), skipping
 # objects already in the bucket with the right size.
 #
-#   scripts/mirror-voice-packs.sh [--tinyasr] [--list]
+#   scripts/mirror-voice-packs.sh [--tinyasr | --omnilingual] [--list]
 #
-#   --tinyasr  only the TinyASR files
-#   --list     print every key, its size and the total; downloads nothing
+#   --tinyasr      only the TinyASR files
+#   --omnilingual  only the Omnilingual archive
+#   --list         print every key, its size and the total; downloads nothing
 #
 #   R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com \
 #   R2_ACCESS_KEY=... R2_SECRET=... scripts/mirror-voice-packs.sh
 #
 # Keep the MANIFEST below in sync with PACKS in models.rs (name|sha256|url|size).
-# TinyASR's files are not listed here: they come from
-# contracts/speech/catalog.json (localStt.tinyasr, needs jq), go to
+# Omnilingual's archive and TinyASR's files are not listed here: they come from
+# contracts/speech/catalog.json (localStt, needs jq). TinyASR's go to
 # voice-packs/v1/tinyasr/<revision>/<file>.gz and are cached under the same
 # nested path, so its silero_vad.onnx never collides with ours.
 set -euo pipefail
@@ -27,12 +28,12 @@ PREFIX="voice-packs/v1"
 CACHE="${VOICE_MIRROR_CACHE:-${TMPDIR:-/tmp}/allternit-voice-mirror}"
 CATALOG="$(cd "$(dirname "$0")/.." && pwd)/contracts/speech/catalog.json"
 
-usage="usage: $0 [--tinyasr] [--list]"
-tinyasr_only=0
+usage="usage: $0 [--tinyasr | --omnilingual] [--list]"
+only=""
 list=0
 for arg in "$@"; do
   case "$arg" in
-    --tinyasr) tinyasr_only=1 ;;
+    --tinyasr | --omnilingual) only="${arg#--}" ;;
     --list) list=1 ;;
     -h|--help) echo "$usage"; exit 0 ;;
     *) echo "$usage" >&2; exit 2 ;;
@@ -61,10 +62,17 @@ TINYASR="$(jq -er '.localStt.tinyasr as $t
   | ($t.base + [$t.tinylid] + $t.packs)[]
   | "\($t.assetBase)/\(.file).gz|\(.sha256)|\($t.upstreamBase)/\(.file).gz|\(.bytes)"' "$CATALOG")"
 
-if [[ $tinyasr_only -eq 1 ]]; then
+# Omnilingual (Somali on Desktop) is pinned in the catalog too. It is an archive
+# like ours, so it sits flat under the prefix.
+OMNILINGUAL="$(jq -er '.localStt.omnilingual | "\(.file)|\(.sha256)|\(.upstream)|\(.bytes)"' "$CATALOG")"
+
+if [[ $only == tinyasr ]]; then
   MANIFEST="$TINYASR"
+elif [[ $only == omnilingual ]]; then
+  MANIFEST="$OMNILINGUAL"
 else
   MANIFEST="$MANIFEST
+$OMNILINGUAL
 $TINYASR"
 fi
 
