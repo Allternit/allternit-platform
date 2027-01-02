@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
 use super::ROOM_PREFIX;
-use crate::stt::SttModel;
+use crate::stt::{SttModel, DEFAULT_LANGUAGE};
 
 #[derive(Clone)]
 pub struct MeetingWorkerConfig {
@@ -15,7 +15,10 @@ pub struct MeetingWorkerConfig {
     pub livekit_api_secret: String,
     /// `MEETING_WORKER_MAX_SESSIONS`: concurrent meetings before availability says no.
     pub max_sessions: usize,
-    /// `MEETING_WORKER_STT_MODEL`: `moonshine` (default) or `parakeet`.
+    /// `MEETING_WORKER_STT_MODEL`: `light` (default), `tinyasr`, `moonshine` or
+    /// `parakeet`. TinyASR listens in the one language that
+    /// `MEETING_WORKER_LANGUAGE` names (default `en`); a language it does not
+    /// have stops the worker at start.
     pub stt_model: SttModel,
 }
 
@@ -47,8 +50,14 @@ impl MeetingWorkerConfig {
                 .and_then(|v| v.parse().ok())
                 .filter(|n| *n > 0)
                 .unwrap_or(4),
-            stt_model: SttModel::parse(get("MEETING_WORKER_STT_MODEL").as_deref())
-                .map_err(anyhow::Error::msg)?,
+            stt_model: SttModel::for_language(
+                get("MEETING_WORKER_STT_MODEL").as_deref(),
+                get("MEETING_WORKER_LANGUAGE")
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or(DEFAULT_LANGUAGE),
+            )?,
         })
     }
 }
@@ -92,6 +101,23 @@ impl MeetingJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tinyasr_listens_in_the_configured_language_or_refuses_to_start() {
+        let config = |language: &'static str| {
+            MeetingWorkerConfig::from_lookup(move |k| match k {
+                "MEETING_WORKER_STT_MODEL" => Some("tinyasr".into()),
+                "MEETING_WORKER_LANGUAGE" => Some(language.into()),
+                "MEETING_WORKER_MAX_SESSIONS" => None,
+                _ => Some("x".into()),
+            })
+        };
+        assert_eq!(config("fr-CA").unwrap().stt_model.language(), Some("fr"));
+        assert_eq!(config("").unwrap().stt_model.language(), Some("en"));
+        for language in ["so", "auto"] {
+            assert!(config(language).is_err(), "{language}");
+        }
+    }
 
     #[test]
     fn job_comes_from_the_room_and_metadata_must_agree() {

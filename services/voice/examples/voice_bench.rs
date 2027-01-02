@@ -10,16 +10,30 @@
 //! 300–3400 Hz, 8 kHz μ-law, back to 16 kHz), `pstn/*.8k.wav` (raw 8 kHz
 //! μ-law) and `refs.json` (key -> LibriSpeech test-clean reference).
 //!
+//! Run it with `--release`; a debug build is refused. Every row carries
+//! `profile`, the Cargo profile directory the program was built in.
+//!
 //! Every model runs in its own child process (`--only <job>`), so the peak
 //! RSS reported for a model is that model's alone. Output is JSONL, default
 //! `services/voice/bench/results-<host>.jsonl`:
-//! - `{"kind":"stt", model, cond, n, wer, fin_p50_ms, fin_p95_ms, rtf, peak_rss_mb, threads}`
+//! - `{"kind":"stt", job, model, cond, n, wer, stream_wer, digit_clips, fin_p50_ms, fin_p95_ms, rtf, peak_rss_mb, profile, threads}`
+//! - `{"kind":"clip", job, cond, key, ref, hyp, stream_hyp}`, every transcript scored
+//! - `{"kind":"dropped", job, cond, vs:"moonshine", batch:[{key, words}], stream:[...]}`
+//! - `{"kind":"lid", cond, n, picked_en, p50_ms, peak_rss_mb}`, the `auto` language detector
 //! - `{"kind":"tts", model, n, ttfa_p50_ms, ttfa_p95_ms, ttfa_max_ms, rtf, peak_rss_mb, child_peak_rss_mb, threads}`
 //!   (`child_peak_rss_mb` is the `allternit-tts` process, where Kokoro runs)
 //!
+//! TinyASR runs twice: `tinyasr` is the live session (the default) and
+//! `tinyasr-padded` the whole-recording pass with 0.5 s of silence at both ends.
+//!
 //! Definitions:
 //! - WER: corpus WER (total edits / total reference words) after lowercase,
-//!   hyphens -> spaces, punctuation stripped.
+//!   hyphens and dashes -> spaces, punctuation stripped, the same for every
+//!   model. `wer` scores `transcribe()`, `stream_wer` the finals of `SttStream`.
+//!   Numbers are not spelled out: a model that writes digits loses those words,
+//!   and `digit_clips` counts the clips where it did.
+//! - Dropped: 4 or more reference words in a row that are missing from the
+//!   model's text and not from Moonshine's. Needs both jobs in one run.
 //! - Finalisation latency: the utterance is streamed through `SttStream` in
 //!   100 ms chunks as fast as possible; latency is the wall time of feeding
 //!   the last chunk plus `finish()`, i.e. from the last audio sample arriving
@@ -40,7 +54,7 @@ use std::time::Instant;
 
 use voice_service::audio::{decode_wav, resample_to_16k};
 use voice_service::models::PackManager;
-use voice_service::stt::{SttEngine, SttEvent, SttModel};
+use voice_service::stt::{SttEngine, SttError, SttEvent, SttModel, TinyAsrDecode};
 use voice_service::tts::TtsEngine;
 
 const TTS_SENTENCES: &[&str] = &[
@@ -62,6 +76,18 @@ const CONDITIONS: &[(&str, &str, bool)] = &[
     ("pstn", "pstn", false),
     ("pstn8k", "pstn", true),
 ];
+
+const JOBS: &[&str] = &[
+    "moonshine",
+    "parakeet",
+    "tinyasr",
+    "tinyasr-padded",
+    "tinylid",
+    "tts",
+];
+
+/// Words in a row a model may not lose when Moonshine keeps them.
+const DROPPED_WORDS: usize = 4;
 
 struct Args {
     data: PathBuf,
@@ -111,6 +137,10 @@ fn expand_home(p: String) -> PathBuf {
 
 fn main() -> anyhow::Result<()> {
     let args = parse_args();
+    anyhow::ensure!(
+        !cfg!(debug_assertions),
+        "timings need `cargo run --release`"
+    );
     std::env::set_var("ALLTERNIT_VOICE_THREADS", args.threads.to_string());
     match args.only.as_deref() {
         Some(job) => run_job(job, &args),
@@ -122,7 +152,7 @@ fn main() -> anyhow::Result<()> {
 fn run_all(args: &Args) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
     let mut lines = Vec::new();
-    for job in ["moonshine", "parakeet", "tts"] {
+    for job in JOBS {
         eprintln!("== {job}");
         let mut cmd = std::process::Command::new(&exe);
         cmd.arg("--data")
@@ -146,6 +176,14 @@ fn run_all(args: &Args) -> anyhow::Result<()> {
             }
         }
     }
+    let rows: Vec<serde_json::Value> = lines
+        .iter()
+        .map(|l| serde_json::from_str(l))
+        .collect::<Result<_, _>>()?;
+    for row in dropped_rows(&rows) {
+        println!("{row}");
+        lines.push(row.to_string());
+    }
     let path = args.out.clone().unwrap_or_else(default_out);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -160,6 +198,16 @@ fn default_out() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("bench")
         .join(format!("results-{host}.jsonl"))
+}
+
+/// `release` for `target/release/examples/voice_bench`.
+fn profile() -> String {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let dir = exe
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name);
+    dir.map_or("unknown".into(), |d| d.to_string_lossy().into_owned())
 }
 
 fn hostname() -> String {
@@ -183,24 +231,85 @@ fn run_job(job: &str, args: &Args) -> anyhow::Result<()> {
     let _enter = rt.enter();
     let packs = Arc::new(PackManager::new());
     match job {
-        "moonshine" => bench_stt(SttModel::Moonshine, packs, args),
-        "parakeet" => bench_stt(SttModel::Parakeet, packs, args),
+        "moonshine" => bench_stt(job, SttModel::Moonshine, TinyAsrDecode::Live, packs, args),
+        "parakeet" => bench_stt(job, SttModel::Parakeet, TinyAsrDecode::Live, packs, args),
+        "tinyasr" => bench_stt(job, tinyasr_en()?, TinyAsrDecode::Live, packs, args),
+        "tinyasr-padded" => bench_stt(job, tinyasr_en()?, TinyAsrDecode::Padded, packs, args),
+        "tinylid" => bench_lid(packs, args),
         "tts" => bench_tts(packs, args),
         other => anyhow::bail!("unknown job {other}"),
     }
 }
 
-fn bench_stt(model: SttModel, packs: Arc<PackManager>, args: &Args) -> anyhow::Result<()> {
+fn tinyasr_en() -> anyhow::Result<SttModel> {
+    Ok(SttModel::for_language(Some("tinyasr"), "en")?)
+}
+
+/// 16 kHz mono samples of a clip.
+fn load_clip(path: &Path) -> anyhow::Result<Vec<f32>> {
+    let (raw, rate) = decode_wav(&std::fs::read(path)?)?;
+    Ok(resample_to_16k(&raw, rate))
+}
+
+/// The language detector on the (English) clips, among the languages of the
+/// installed TinyASR packs. Times include loading it, as a request does.
+fn bench_lid(packs: Arc<PackManager>, args: &Args) -> anyhow::Result<()> {
+    let english = PackManager::tinyasr_english_pack().expect("an English pack in the catalog");
+    packs.ensure_blocking(english).map_err(anyhow::Error::msg)?;
+    let engine = SttEngine::new(packs);
+    for &(cond, dir, raw8k) in CONDITIONS {
+        let files = list_wavs(&args.data.join(dir), raw8k, args.limit)?;
+        let (mut picked_en, mut ms) = (0usize, Vec::new());
+        for path in &files {
+            let samples = load_clip(path)?;
+            let t = Instant::now();
+            let language = match engine.detect_language(&samples) {
+                Ok(model) => model.language(),
+                Err(SttError::LanguageUnknown) => None,
+                Err(e) => return Err(e.into()),
+            };
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            if language == Some("en") {
+                picked_en += 1;
+            } else {
+                eprintln!("  {cond}/{} detected as {language:?}", utt_key(path));
+            }
+        }
+        let row = serde_json::json!({
+            "kind": "lid",
+            "cond": cond,
+            "n": files.len(),
+            "picked_en": picked_en,
+            "p50_ms": percentile(&mut ms, 50.0).round(),
+            "peak_rss_mb": peak_rss_mb(),
+            "profile": profile(),
+        });
+        eprintln!("{row}");
+        println!("{row}");
+    }
+    Ok(())
+}
+
+fn bench_stt(
+    job: &str,
+    model: SttModel,
+    decode: TinyAsrDecode,
+    packs: Arc<PackManager>,
+    args: &Args,
+) -> anyhow::Result<()> {
     let refs: BTreeMap<String, String> =
         serde_json::from_slice(&std::fs::read(args.data.join("refs.json"))?)?;
-    let engine = Arc::new(SttEngine::new(packs));
+    let engine = Arc::new(SttEngine::new(packs).with_tinyasr_decode(decode));
     let load = Instant::now();
     engine.prepare(model).map_err(anyhow::Error::msg)?;
-    eprintln!("{} loaded in {:?}", model.id(), load.elapsed());
+    // The engine may stay on Moonshine when TinyASR fails; never score that.
+    anyhow::ensure!(engine.is_ready(model), "{} did not load", model.id());
+    eprintln!("{job} loaded in {:?}", load.elapsed());
 
     for &(cond, dir, raw8k) in CONDITIONS {
         let files = list_wavs(&args.data.join(dir), raw8k, args.limit)?;
-        let (mut edits, mut ref_words) = (0usize, 0usize);
+        let (mut edits, mut stream_edits, mut ref_words) = (0usize, 0usize, 0usize);
+        let mut digit_clips = 0usize;
         let mut fin_ms = Vec::new();
         let (mut proc_secs, mut audio_secs) = (0f64, 0f64);
         for path in &files {
@@ -208,13 +317,14 @@ fn bench_stt(model: SttModel, packs: Arc<PackManager>, args: &Args) -> anyhow::R
             let Some(reference) = refs.get(&key) else {
                 continue;
             };
-            let (raw, rate) = decode_wav(&std::fs::read(path)?)?;
-            let samples = resample_to_16k(&raw, rate);
+            let samples = load_clip(path)?;
             let dur = samples.len() as f64 / 16_000.0;
 
             // Batch: RTF + the transcript scored for WER.
             let t = Instant::now();
-            let segments = engine.transcribe(&samples, model).map_err(anyhow::Error::msg)?;
+            let segments = engine
+                .transcribe(&samples, model)
+                .map_err(anyhow::Error::msg)?;
             proc_secs += t.elapsed().as_secs_f64();
             audio_secs += dur;
             let hyp = segments
@@ -230,31 +340,53 @@ fn bench_stt(model: SttModel, packs: Arc<PackManager>, args: &Args) -> anyhow::R
             let mut stream = engine.stream(model).map_err(anyhow::Error::msg)?;
             let chunks: Vec<&[f32]> = samples.chunks(1_600).collect();
             let (last, rest) = chunks.split_last().expect("non-empty audio");
+            let mut events = Vec::new();
             for c in rest {
-                let _ = stream.feed(c);
+                events.extend(stream.feed(c));
             }
             let t = Instant::now();
-            let mut events = stream.feed(last);
+            events.extend(stream.feed(last));
             events.extend(stream.finish());
             fin_ms.push(t.elapsed().as_secs_f64() * 1000.0);
-            let _finals = events
-                .iter()
-                .filter(|e| matches!(e, SttEvent::Final(_)))
-                .count();
+            let mut finals = Vec::new();
+            for event in events {
+                match event {
+                    SttEvent::Final(segment) => finals.push(segment.text),
+                    SttEvent::Partial(_) => {}
+                    SttEvent::Failed(e) => anyhow::bail!("{cond}/{key}: {e}"),
+                }
+            }
+            let stream_hyp = finals.join(" ");
+            stream_edits += word_edits(reference, &stream_hyp).0;
+            digit_clips += usize::from(hyp.contains(|c: char| c.is_ascii_digit()));
+            let clip = serde_json::json!({
+                "kind": "clip",
+                "job": job,
+                "cond": cond,
+                "key": &key,
+                "ref": reference,
+                "hyp": &hyp,
+                "stream_hyp": stream_hyp,
+            });
+            println!("{clip}");
             if e > 0 && std::env::var_os("BENCH_VERBOSE").is_some() {
                 eprintln!("  {cond}/{key} edits={e}/{n}\n    ref: {reference}\n    hyp: {hyp}");
             }
         }
         let row = serde_json::json!({
             "kind": "stt",
+            "job": job,
             "model": model.id(),
             "cond": cond,
             "n": fin_ms.len(),
             "wer": round2(100.0 * edits as f64 / ref_words.max(1) as f64),
+            "stream_wer": round2(100.0 * stream_edits as f64 / ref_words.max(1) as f64),
+            "digit_clips": digit_clips,
             "fin_p50_ms": percentile(&mut fin_ms, 50.0).round(),
             "fin_p95_ms": percentile(&mut fin_ms, 95.0).round(),
             "rtf": round3(proc_secs / audio_secs.max(1e-9)),
             "peak_rss_mb": peak_rss_mb(),
+            "profile": profile(),
             "threads": args.threads,
         });
         eprintln!("{row}");
@@ -302,6 +434,7 @@ fn bench_tts(packs: Arc<PackManager>, args: &Args) -> anyhow::Result<()> {
         "ttfa_max_ms": max.round(),
         "rtf": round3(proc_secs / audio_secs.max(1e-9)),
         "peak_rss_mb": peak_rss_mb(),
+        "profile": profile(),
         "child_peak_rss_mb": child_rss,
         "threads": args.threads,
     });
@@ -319,7 +452,11 @@ fn peak_rss_children_mb() -> Option<f64> {
             return None;
         }
         let raw = usage.ru_maxrss as f64;
-        let bytes = if cfg!(target_os = "macos") { raw } else { raw * 1024.0 };
+        let bytes = if cfg!(target_os = "macos") {
+            raw
+        } else {
+            raw * 1024.0
+        };
         Some((bytes / 1_048_576.0).round())
     }
     #[cfg(not(unix))]
@@ -351,7 +488,7 @@ fn utt_key(path: &Path) -> String {
 
 fn normalize(text: &str) -> Vec<String> {
     text.to_lowercase()
-        .replace('-', " ")
+        .replace(['-', '\u{2013}', '\u{2014}'], " ")
         .chars()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace())
         .collect::<String>()
@@ -374,6 +511,89 @@ fn word_edits(reference: &str, hypothesis: &str) -> (usize, usize) {
         prev = cur;
     }
     (prev[h.len()], r.len())
+}
+
+/// For every reference word, whether the hypothesis has a word in its place
+/// (right or wrong). `false`: the word was left out.
+fn words_present(reference: &[String], hypothesis: &[String]) -> Vec<bool> {
+    let (n, m) = (reference.len(), hypothesis.len());
+    let mut cost = vec![vec![0usize; m + 1]; n + 1];
+    for i in 0..=n {
+        for j in 0..=m {
+            cost[i][j] = if i == 0 || j == 0 {
+                i + j
+            } else {
+                let sub = cost[i - 1][j - 1] + usize::from(reference[i - 1] != hypothesis[j - 1]);
+                sub.min(cost[i - 1][j] + 1).min(cost[i][j - 1] + 1)
+            };
+        }
+    }
+    let mut present = vec![false; n];
+    let (mut i, mut j) = (n, m);
+    while i > 0 && j > 0 {
+        let sub = cost[i - 1][j - 1] + usize::from(reference[i - 1] != hypothesis[j - 1]);
+        if cost[i][j] == sub {
+            present[i - 1] = true;
+            i -= 1;
+            j -= 1;
+        } else if cost[i][j] == cost[i - 1][j] + 1 {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    present
+}
+
+/// Phrases of [`DROPPED_WORDS`] or more words that `hypothesis` left out and
+/// `baseline` did not.
+fn dropped_phrases(reference: &str, hypothesis: &str, baseline: &str) -> Vec<String> {
+    let words = normalize(reference);
+    let here = words_present(&words, &normalize(hypothesis));
+    let there = words_present(&words, &normalize(baseline));
+    let lost: Vec<usize> = (0..words.len()).filter(|&i| !here[i] && there[i]).collect();
+    lost.chunk_by(|a, b| a + 1 == *b)
+        .filter(|run| run.len() >= DROPPED_WORDS)
+        .map(|run| words[run[0]..=run[run.len() - 1]].join(" "))
+        .collect()
+}
+
+/// One `dropped` row per job and condition, compared with Moonshine.
+fn dropped_rows(rows: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let text = |row: &serde_json::Value, k: &str| row[k].as_str().unwrap_or_default().to_string();
+    let clips: Vec<_> = rows.iter().filter(|r| r["kind"] == "clip").collect();
+    let baseline: BTreeMap<(String, String), &serde_json::Value> = clips
+        .iter()
+        .filter(|r| r["job"] == "moonshine")
+        .map(|&r| ((text(r, "cond"), text(r, "key")), r))
+        .collect();
+    // (job, cond) -> phrases lost in `hyp` and in `stream_hyp`
+    let mut lost: BTreeMap<(String, String), [Vec<serde_json::Value>; 2]> = BTreeMap::new();
+    for clip in clips.iter().filter(|r| r["job"] != "moonshine") {
+        let (cond, key) = (text(clip, "cond"), text(clip, "key"));
+        let Some(moonshine) = baseline.get(&(cond.clone(), key.clone())) else {
+            continue;
+        };
+        let found = lost.entry((text(clip, "job"), cond)).or_default();
+        for (found, hyp) in found.iter_mut().zip(["hyp", "stream_hyp"]) {
+            let (here, there) = (text(clip, hyp), text(moonshine, hyp));
+            for words in dropped_phrases(&text(clip, "ref"), &here, &there) {
+                found.push(serde_json::json!({ "key": &key, "words": words }));
+            }
+        }
+    }
+    lost.into_iter()
+        .map(|((job, cond), [batch, stream])| {
+            serde_json::json!({
+                "kind": "dropped",
+                "job": job,
+                "cond": cond,
+                "vs": "moonshine",
+                "batch": batch,
+                "stream": stream,
+            })
+        })
+        .collect()
 }
 
 fn percentile(v: &mut [f64], p: f64) -> f64 {
@@ -425,5 +645,22 @@ mod tests {
         assert_eq!(word_edits("Hello, world!", "hello world"), (0, 2));
         assert_eq!(word_edits("well-known fact", "well known fact"), (0, 3));
         assert_eq!(word_edits("a b c", "a x c d"), (2, 3));
+        assert_eq!(word_edits("yes no", "Yes\u{2014}no."), (0, 2));
+    }
+
+    #[test]
+    fn a_dropped_phrase_counts_only_when_moonshine_kept_it() {
+        let reference = "one two three four five six seven eight";
+        // Moonshine gets a word wrong in the middle: it still heard the phrase.
+        let moonshine = "one two tree four five six seven eight";
+        let lost = "one seven eight";
+        let want = vec!["two three four five six".to_string()];
+        assert_eq!(dropped_phrases(reference, lost, moonshine), want);
+        assert!(dropped_phrases(reference, lost, lost).is_empty());
+        let three = "one two three seven eight";
+        assert!(dropped_phrases(reference, three, moonshine).is_empty());
+        // Wrong words are errors, not a dropped phrase.
+        let wrong = "one a b c d six seven eight";
+        assert!(dropped_phrases(reference, wrong, moonshine).is_empty());
     }
 }
