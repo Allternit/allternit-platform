@@ -30,6 +30,18 @@ Cloud computers get new app versions from this mirror: an hourly job on each Inc
 
 After publishing a Desktop release on GitHub, run `scripts/mirror-desktop-release.sh <version> --apply`. Until it runs, the installer keeps resolving to the previous mirrored version or the GitHub release.
 
+## TinyASR libraries
+
+The speech recognizer for iOS, Android and the browser (`services/voice/tinyasr-ffi`) is served from `https://runtime.allternit.com/tinyasr-ffi/v<version>/`: `TinyAsr.xcframework.zip`, `tinyasr-ffi-<version>.aar`, `tinyasr.wasm`, `tinyasr-relaxed.wasm` and `tinyasr.mjs`, each with a `.sha256`, plus `SHA256SUMS`. These are the libraries only; the language packs are under `voice-packs/v1/tinyasr/`.
+
+The **TinyASR artifacts** workflow (`.github/workflows/tinyasr-artifacts.yml`) builds and uploads them. It is started by hand. By default it only builds and checks; `publish=true` also uploads, from `main` only, then checks every file's sha256 through `runtime.allternit.com`:
+
+```bash
+gh workflow run tinyasr-artifacts.yml --ref main -f publish=true
+```
+
+Apps pin these files by sha256, so a published file is never replaced: to ship a change, raise the version in `services/voice/tinyasr-ffi/Cargo.toml`. If an upload stops halfway, choose **Re-run failed jobs** on the same run. It reuses that build and skips files that are already there with the same sha256.
+
 ## Runtime packages
 
 Desktop and cloud computers update `allternit-api`, `gizzi-code`, `allternit-factory` and the app's screens from `runtime.allternit.com` without a new app build (`surfaces/allternit-desktop/src/main/runtime-package.ts`). The app checks `stable/<platform>/latest.json` (signed, Ed25519), downloads only the files whose hash changed (`objects/<sha256>.gz`, shared by every version and platform), and switches to the new version on its next start. A cloud computer has nobody to restart it, so while a new version waits it checks Gizzi every minute and restarts itself after two checks in a row with no session running (`provisioned-runtime-apply.ts`). It checks one minute after launch and then every six hours, one check at a time. A file download that receives no bytes for 60 seconds is aborted and retried (three tries); if it still fails, the check logs `[Runtime] update check failed` and the next check starts over.

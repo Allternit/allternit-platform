@@ -6,16 +6,18 @@ name: TinyASR artifacts
 #   tinyasr-relaxed.wasm, tinyasr.mjs, each with a sha256.
 #
 # By hand only, from the Actions tab or:
-#   gh workflow run tinyasr-artifacts.yml                  # build and check, 14-day workflow artifact
-#   gh workflow run tinyasr-artifacts.yml -f publish=true  # also a public release
-# The release is tinyasr-ffi-v<version of the crate>. Apps pin its files by sha256,
-# so an existing one is never replaced: raise the version in
-# services/voice/tinyasr-ffi/Cargo.toml (and Cargo.lock) instead.
+#   gh workflow run tinyasr-artifacts.yml                             # build and check, 14-day workflow artifact
+#   gh workflow run tinyasr-artifacts.yml --ref main -f publish=true  # also upload to our R2 bucket
+# Uploaded files are served at https://runtime.allternit.com/tinyasr-ffi/v<crate version>/<file>.
+# Apps pin them by sha256, so a file already there is never replaced: to publish a change,
+# raise the version in services/voice/tinyasr-ffi/Cargo.toml (and Cargo.lock). If an upload
+# stops halfway, use "Re-run failed jobs" on that run: it uploads the same build again and
+# skips the files that are already there with the same sha256.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a GitHub release (public, permanent)
+        description: "Upload to R2, from main only (off: only build and check)"
         type: boolean
         default: false
 
@@ -39,6 +41,11 @@ jobs:
           - { part: android, runner: ubuntu-24.04, targets: 'aarch64-linux-android,x86_64-linux-android' }
           - { part: wasm, runner: ubuntu-24.04, targets: wasm32-unknown-unknown }
     steps:
+      - name: Require main to publish
+        if: inputs.publish
+        run: |
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::Publish from main, not $GITHUB_REF."; exit 1; }
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -98,37 +105,115 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  release:
-    name: Publish release
-    if: inputs.publish
+  upload:
+    name: Upload to runtime.allternit.com
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
     needs: checksums
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
+    timeout-minutes: 20
+    env:
+      R2_BUCKET: allternit-runtime
+      PUBLIC_URL: https://runtime.allternit.com
     steps:
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
         with:
           name: tinyasr-all
           path: dist
 
-      - name: Create the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      # SHA256SUMS goes last: once it is there, the version is complete.
+      - name: List the files
         run: |
+          set -euo pipefail
           aar="$(cd dist && ls tinyasr-ffi-*.aar)"
           version="${aar#tinyasr-ffi-}"
-          tag="tinyasr-ffi-v${version%.aar}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::error::$tag exists. Apps pin its files, so raise the crate version instead."
+          version="${version%.aar}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected version: $version"; exit 1; }
+          echo "PREFIX=tinyasr-ffi/v$version" >>"$GITHUB_ENV"
+
+          content_type() {
+            case "$1" in
+              *.wasm) echo application/wasm ;;
+              *.mjs) echo 'text/javascript; charset=utf-8' ;;
+              *.zip) echo application/zip ;;
+              *.sha256 | SHA256SUMS) echo 'text/plain; charset=utf-8' ;;
+              *) echo application/octet-stream ;;
+            esac
+          }
+          line() { echo "$(sha256sum "dist/$1" | cut -d' ' -f1)|$1|$(content_type "$1")"; }
+          for path in dist/*; do
+            [ "$path" = dist/SHA256SUMS ] || line "${path#dist/}"
+          done >"$RUNNER_TEMP/files"
+          line SHA256SUMS >>"$RUNNER_TEMP/files"
+          # five packages, a .sha256 for each, and SHA256SUMS
+          [ "$(wc -l <"$RUNNER_TEMP/files")" -eq 11 ] || { cat "$RUNNER_TEMP/files"; echo "::error::Expected 11 files."; exit 1; }
+
+      # Asks the bucket, not the public host, which could remember a "not found" from before the upload.
+      - name: Upload
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY: ${{ secrets.R2_ACCESS_KEY }}
+          R2_SECRET: ${{ secrets.R2_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_ENDPOINT" ] || [ -z "$R2_ACCESS_KEY" ] || [ -z "$R2_SECRET" ]; then
+            echo "::error::R2_ENDPOINT, R2_ACCESS_KEY and R2_SECRET are required to upload."
             exit 1
           fi
-          {
-            echo 'On-device speech recognition for iOS, Android and the browser. Built from services/voice/tinyasr-ffi.'
-            echo 'TinyASR is Apache-2.0: https://github.com/dkaraush/tinyasr'
-            echo '```'
-            cat dist/SHA256SUMS
-            echo '```'
-          } >notes.md
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --latest=false --title "TinyASR ${version%.aar}" --notes-file notes.md
+          # Prints the HTTP status. curl's own errors stay quiet: they name the endpoint, which is a secret.
+          r2() {
+            curl -s --aws-sigv4 aws:amz:auto:s3 --user "$R2_ACCESS_KEY:$R2_SECRET" -w '%{http_code}' "$@" || echo ' (connection failed)'
+          }
+
+          # Every file is checked before the first one is uploaded.
+          bad=0
+          : >"$RUNNER_TEMP/missing"
+          while IFS='|' read -r sha file type; do
+            status="$(r2 -o "$RUNNER_TEMP/there" "$R2_ENDPOINT/$R2_BUCKET/$PREFIX/$file")"
+            case "$status" in
+              404) echo "$sha|$file|$type" >>"$RUNNER_TEMP/missing" ;;
+              200)
+                if [ "$(sha256sum "$RUNNER_TEMP/there" | cut -d' ' -f1)" = "$sha" ]; then
+                  echo "already there, same sha256: $PREFIX/$file"
+                else
+                  echo "::error::$PREFIX/$file exists with other contents."
+                  bad=1
+                fi
+                ;;
+              *) echo "::error::Reading $PREFIX/$file from the bucket: HTTP $status."; exit 1 ;;
+            esac
+          done <"$RUNNER_TEMP/files"
+          if [ "$bad" -ne 0 ]; then
+            echo "::error::Nothing was uploaded. Published files never change: raise the version in services/voice/tinyasr-ffi/Cargo.toml (and Cargo.lock), or re-run the failed jobs of the run that started this version."
+            exit 1
+          fi
+
+          while IFS='|' read -r _ file type; do
+            # If-None-Match: R2 itself refuses to replace a file (412)
+            status="$(r2 -o "$RUNNER_TEMP/answer" -T "dist/$file" -H "Content-Type: $type" \
+              -H 'Cache-Control: public, max-age=31536000, immutable' -H 'If-None-Match: *' \
+              "$R2_ENDPOINT/$R2_BUCKET/$PREFIX/$file")"
+            [ "$status" = 200 ] || { echo "::error::Uploading $PREFIX/$file: HTTP $status. Re-run the failed jobs to continue."; exit 1; }
+            echo "uploaded $PREFIX/$file"
+          done <"$RUNNER_TEMP/missing"
+
+      - name: Verify through the public host
+        run: |
+          set -euo pipefail
+          bad=0
+          while IFS='|' read -r sha file type; do
+            url="$PUBLIC_URL/$PREFIX/$file"
+            got_type="$(curl -fsS --retry 5 --retry-all-errors -H 'Accept-Encoding: identity' \
+              -o "$RUNNER_TEMP/check" -w '%{content_type}' "$url")" || { echo "::error::$url: download failed"; bad=1; continue; }
+            got="$(sha256sum "$RUNNER_TEMP/check" | cut -d' ' -f1)"
+            if [ "$got" != "$sha" ]; then
+              echo "::error::$url: sha256 $got, expected $sha"
+              bad=1
+            elif [ "${got_type%%;*}" != "${type%%;*}" ]; then
+              echo "::error::$url: content type $got_type, expected $type"
+              bad=1
+            else
+              echo "ok $sha $url"
+            fi
+          done <"$RUNNER_TEMP/files"
+          [ "$bad" -eq 0 ]
+          { echo '### Published'; echo '```'; cut -d'|' -f2 "$RUNNER_TEMP/files" | sed "s|^|$PUBLIC_URL/$PREFIX/|"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
