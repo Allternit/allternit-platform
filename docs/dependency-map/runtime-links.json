@@ -1,5 +1,6 @@
 {
   "nodes": [
+    {"id": "external:tinyasr-models", "label": "TinyASR model files (runtime.allternit.com mirror, Hugging Face fallback)", "kind": "external", "path": "allternit/contracts/speech/catalog.json"},
     {"id": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs", "label": "mail connector bridge", "kind": "module", "path": "allternit/cmd/allternit-api/src/mail_connector_bridge.rs"},
     {"id": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs", "label": "free.rs", "kind": "module", "path": "allternit/cmd/allternit-cloud-api/src/routes/inference_keys/free.rs"},
     {"id": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx", "label": "FreeKeySetup.tsx", "kind": "module", "path": "allternit-ai/src/components/connect-kit/FreeKeySetup.tsx"},
@@ -982,6 +983,7 @@
     }
   ],
   "edges": [
+    {"source": "allternit/services/voice", "target": "external:tinyasr-models", "kind": "HTTPS download: pinned gzip speech packs, mirror first", "evidence": ["allternit/services/voice/src/models.rs", "allternit/contracts/speech/catalog.json"]},
     {
       "source": "allternit-ai/src/lib/automations",
       "target": "allternit/cmd/allternit-api/src/flow",
