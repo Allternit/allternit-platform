@@ -657,7 +657,7 @@ struct ProjectDetailView: View {
 
     private func toggleDictation() {
         if isDictating {
-            dictation.stop()
+            Task { await dictation.finish() }
             return
         }
         var base = draft

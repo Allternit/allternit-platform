@@ -4,6 +4,11 @@ import SwiftUI
 /// mic, and Cancel / Stop / Keep mine. No rewrite step, the words in the
 /// field are the user's own. White + neutral fill, graphite in dark.
 struct DictationPanel: View {
+    /// The mic is off and the last words are being recognized.
+    var isFinishing = false
+    /// Languages that can be switched to while talking, the current one first. Empty: no switch.
+    var languages: [SpeechLanguage] = []
+    var onLanguage: (SpeechLanguage) -> Void = { _ in }
     let onCancel: () -> Void
     let onStop: () -> Void
     let onKeep: () -> Void
@@ -18,10 +23,11 @@ struct DictationPanel: View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Circle().fill(Theme.statusError).frame(width: 6, height: 6)
-                Text("Listening")
+                Text(isFinishing ? "Transcribing…" : "Listening")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(Color("TextPrimary"))
                 Spacer()
+                if languages.count > 1, !isFinishing { languageMenu }
             }
             waveform
                 .frame(height: 28)
@@ -83,6 +89,34 @@ struct DictationPanel: View {
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 100 : 50))
             }
         }
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            ForEach(languages, id: \.self) { language in
+                Button { onLanguage(language) } label: {
+                    if language == languages.first {
+                        Label(language.label, systemImage: "checkmark")
+                    } else {
+                        Text(language.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(languages[0].label)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundColor(Color("TextPrimary"))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .padding(.vertical, -13) // a full-size target in a one-line row
+        .accessibilityLabel("Speech language")
+        .accessibilityValue(languages[0].label)
     }
 
     private var waveform: some View {

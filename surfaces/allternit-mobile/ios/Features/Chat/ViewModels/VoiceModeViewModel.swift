@@ -400,7 +400,7 @@ final class VoiceModeViewModel: ObservableObject {
     /// change forwards the transcript as a turn.
     func pressEnded() {
         guard isActive, interactionMode == .pushToTalk else { return }
-        dictation?.stop()
+        Task { [dictation] in await dictation?.finish() }
     }
 
     // MARK: - Dictation events (wired by the view's onChange)

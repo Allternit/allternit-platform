@@ -1443,6 +1443,7 @@
 		897B9E4D54D8D02182DA4086 /* ListeningLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8387EFE3932D3D0B978BFBB /* ListeningLanguage.swift */; };
 		86AEF8ACFBC44BC94A0E4139 /* SpeechPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 791C8B9DE6618F9865063DE8 /* SpeechPacks.swift */; };
 		E4DFCAC0FA8A73E456468366 /* TinyAsr.swift in Sources */ = {isa = PBXBuildFile; fileRef = B578B6A09AADF15C4C597BD8 /* TinyAsr.swift */; };
+		0B538F30112F9223F784CFBB /* SpeechLanguagePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9430E75BE7EDFEA9C73B8B4F /* SpeechLanguagePage.swift */; };
 		FE12661096F671B9D89C97AD /* TinyAsrListeningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF21DFC3DA91B02276043D76 /* TinyAsrListeningTests.swift */; };
 		B216B5558F8379451A216E99 /* TinyAsr.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10A2AE9F534B285AC500F302 /* TinyAsr.xcframework */; };
 		F7AD485400143397801A06F2 /* catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = 938913A1D7DB962BA202F349 /* catalog.json */; };
@@ -2852,6 +2853,7 @@
 		F8387EFE3932D3D0B978BFBB /* ListeningLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningLanguage.swift; sourceTree = "<group>"; };
 		791C8B9DE6618F9865063DE8 /* SpeechPacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechPacks.swift; sourceTree = "<group>"; };
 		B578B6A09AADF15C4C597BD8 /* TinyAsr.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinyAsr.swift; sourceTree = "<group>"; };
+		9430E75BE7EDFEA9C73B8B4F /* SpeechLanguagePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechLanguagePage.swift; sourceTree = "<group>"; };
 		BF21DFC3DA91B02276043D76 /* TinyAsrListeningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinyAsrListeningTests.swift; sourceTree = "<group>"; };
 		10A2AE9F534B285AC500F302 /* TinyAsr.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TinyAsr.xcframework; path = Frameworks/TinyAsr.xcframework; sourceTree = "<group>"; };
 		938913A1D7DB962BA202F349 /* catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = catalog.json; path = ../../../contracts/speech/catalog.json; sourceTree = SOURCE_ROOT; };
@@ -5248,6 +5250,7 @@
 				983173299444360A8FD01471 /* ProductsSettingsView.swift */,
 				3B086E44B97EF7AE47C19A73 /* ReplayManagerView.swift */,
 				637E4A2ADD3D2D61CBBA92BC /* ReplyVoiceSection.swift */,
+				9430E75BE7EDFEA9C73B8B4F /* SpeechLanguagePage.swift */,
 				84954A7AD8D9EBD5D88D85BE /* RuntimeOperationsView.swift */,
 				B7F3B173705B7F5941BDC4FE /* SafariView.swift */,
 				961BB58A20AB9B37F5FF228B /* SettingsLoadFailure.swift */,
@@ -7074,6 +7077,7 @@
 				AA58D84ADBC9375DEE9AF094 /* ReplyEvent.swift in Sources */,
 				F57D14EE6938C6EF8B7BB0C6 /* ReplyItem.swift in Sources */,
 				167CEF0EC48E7335A2A66B60 /* ReplyVoiceSection.swift in Sources */,
+				0B538F30112F9223F784CFBB /* SpeechLanguagePage.swift in Sources */,
 				A9724BBD82339F2ACF6C857D /* ReturnShortcutResultIntent.swift in Sources */,
 				8F8229EF57CFF0EC50EC4B60 /* ReviewPromptStore.swift in Sources */,
 				E8221F8322A1DBD1F52A0DEC /* Routine.swift in Sources */,
