@@ -35,6 +35,9 @@ async fn main() -> anyhow::Result<()> {
     info!("Starting Voice API Service on port {port}...");
 
     let state = VoiceServiceState::new();
+    // A machine still listening with Moonshine gets its TinyASR pack in the
+    // background. Offline this fails quietly and Moonshine stays.
+    state.stt().start_upgrade();
     if warm_on_boot(std::env::var("ALLTERNIT_VOICE_WARM").ok().as_deref()) {
         // A server that takes calls loads the default speech models now, so
         // the first call after a restart doesn't wait seconds for them (the
@@ -43,7 +46,9 @@ async fn main() -> anyhow::Result<()> {
         let (stt, tts) = (state.stt(), state.tts());
         tokio::task::spawn_blocking(move || {
             let t = std::time::Instant::now();
-            if let Err(e) = stt.prepare(voice_service::stt::SttModel::Moonshine) {
+            let light = stt.select(None, voice_service::stt::DEFAULT_LANGUAGE);
+            let loaded = light.map_err(|e| e.to_string()).and_then(|m| stt.prepare(m));
+            if let Err(e) = loaded {
                 tracing::warn!("warm-up: STT not loaded: {e}");
             }
             if let Err(e) = tts.prepare() {

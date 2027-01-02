@@ -23,6 +23,44 @@ export interface VoiceSessionEndpoint {
   token?: string;
 }
 
+/** `voice:transcribe` / `voice:start-dictation` options. Older renderers send none. */
+export interface SpeechOptions {
+  /** What the person speaks, as services/voice/spec/API.md reduces it; `auto` for recordings. */
+  language?: string;
+}
+
+export interface TranscribeResult {
+  text?: string;
+  error?: string;
+  /** The voice pack is still downloading; try again shortly. */
+  status?: 'downloading';
+  pack?: string;
+  /** 0..1, when the sidecar knows it. */
+  pct?: number;
+  sizeBytes?: number;
+  code?: 'language_unavailable' | 'language_unknown';
+  /** With `code`: the language as sent (`auto` for `language_unknown`). */
+  language?: string;
+  /** With `language_unavailable`: provider id of the managed route, if any. */
+  managedRoute?: string | null;
+}
+
+/** `localStt.tinyasr` of `GET /v1/speech/catalog`; older sidecars have none. */
+interface TinyAsrCatalog {
+  languagePack?: Record<string, string>;
+  languageAliases?: Record<string, string>;
+}
+
+/** The longest catalog alias that is the tag or a prefix of it at a subtag boundary. */
+function matchAlias(tag: string, aliases: Record<string, string> = {}): string | undefined {
+  const want = tag.toLowerCase().replace(/_/g, '-');
+  return Object.keys(aliases)
+    .filter((a) => want === a.toLowerCase() || want.startsWith(`${a.toLowerCase()}-`))
+    .sort((a, b) => b.length - a.length)[0];
+}
+
+const baseCode = (tag: string) => tag.split(/[-_]/)[0]!.toLowerCase();
+
 class VoiceManager {
   private proc: ChildProcess | null = null;
   private stopping = false;
@@ -180,18 +218,52 @@ class VoiceManager {
     return null;
   }
 
+  private async sidecarJson<T>(route: string): Promise<T | null> {
+    try {
+      const response = await fetch(`${URLS.VOICE}${route}`, { signal: AbortSignal.timeout(3000) });
+      return response.ok ? ((await response.json()) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async tinyAsrCatalog(): Promise<TinyAsrCatalog | undefined> {
+    const catalog = await this.sidecarJson<{ localStt?: { tinyasr?: TinyAsrCatalog } }>('/v1/speech/catalog');
+    return catalog?.localStt?.tinyasr;
+  }
+
+  private async packStatuses(): Promise<{ name: string; state: string; download_bytes?: number }[]> {
+    const models = await this.sidecarJson<{ packs?: { name: string; state: string; download_bytes?: number }[] }>(
+      '/v1/models',
+    );
+    return models?.packs ?? [];
+  }
+
   /**
-   * Returns whether a native on-device dictation helper is available.
-   * Currently macOS-only; non-macOS platforms return false so the renderer
-   * falls back to Web Speech.
-   *
-   * In development the Swift source is compiled on first use and cached in the
-   * app's userData directory. In packaged builds a prebuilt binary is expected
-   * under `Resources/native/dictation-helper/DictationHelper`.
+   * The language to send when the renderer names none: the app locale, reduced
+   * to an alias or the base code, so that a locale never picks a variant.
    */
+  private async localeLanguage(): Promise<string> {
+    const locale = app.getLocale() || 'en';
+    return matchAlias(locale, (await this.tinyAsrCatalog())?.languageAliases) ?? baseCode(locale);
+  }
+
+  /** Whether the sidecar has an installed TinyASR pack for `language`. */
+  private async hasTinyAsrPack(language: string): Promise<boolean> {
+    const catalog = await this.tinyAsrCatalog();
+    if (!catalog?.languagePack) return false;
+    const alias = matchAlias(language, catalog.languageAliases);
+    const code = alias ? catalog.languageAliases![alias]! : language;
+    const id = catalog.languagePack[code] ?? catalog.languagePack[baseCode(code)];
+    if (!id) return false;
+    return (await this.packStatuses()).some((p) => p.name === `tinyasr-${id}` && p.state === 'ready');
+  }
+
+  /** Transcribe on this machine only: there is no off-device fallback. */
   async transcribe(
     wav: Buffer | ArrayBuffer | Uint8Array,
-  ): Promise<{ text?: string; error?: string; status?: 'downloading' }> {
+    options?: SpeechOptions,
+  ): Promise<TranscribeResult> {
     const bytes = Buffer.isBuffer(wav)
       ? wav
       : Buffer.from(wav instanceof ArrayBuffer ? new Uint8Array(wav) : wav);
@@ -201,27 +273,15 @@ class VoiceManager {
       }
       const body = new FormData();
       body.append('audio', new Blob([new Uint8Array(bytes)], { type: 'audio/wav' }), 'utterance.wav');
-      body.append('language', 'en');
+      body.append('language', options?.language || (await this.localeLanguage()));
       const response = await fetch(`${URLS.VOICE}/v1/stt`, {
         method: 'POST',
         body,
-        // The first request downloads the small voice pack (~39 MB) into
+        // The first request may download a voice pack into
         // ~/.allternit/models/voice/, so allow well over a minute.
         signal: AbortSignal.timeout(300_000),
       });
-      if (!response.ok) {
-        const detail = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
-        // First use: the sidecar started the pack download and answered with a
-        // retryable 503. Hand its message to the UI verbatim ("Downloading the
-        // voice pack (39 MB)…") instead of a generic failure.
-        if (detail.code === 'voice_pack_downloading') {
-          return {
-            error: detail.error || 'Downloading the voice pack (39 MB)… try again in a moment.',
-            status: 'downloading',
-          };
-        }
-        return { error: `Voice sidecar HTTP ${response.status}${detail.error ? `: ${detail.error}` : ''}` };
-      }
+      if (!response.ok) return this.transcribeFailure(response);
       const json = (await response.json()) as { text?: string };
       return { text: (json.text ?? '').trim() };
     } catch (err) {
@@ -231,6 +291,51 @@ class VoiceManager {
     }
   }
 
+  private async transcribeFailure(response: Response): Promise<TranscribeResult> {
+    const detail = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      pack?: string;
+      pct?: number | null;
+      size_bytes?: number;
+      language?: string;
+      managed_route?: string | null;
+    };
+    if (detail.code === 'language_unavailable' || detail.code === 'language_unknown') {
+      return {
+        error: detail.error || 'This language is not available on this device.',
+        code: detail.code,
+        language: detail.language,
+        ...(detail.code === 'language_unavailable' ? { managedRoute: detail.managed_route ?? null } : {}),
+      };
+    }
+    // First use: the sidecar started the pack download and answered with a
+    // retryable 503. Hand its message to the UI verbatim.
+    if (detail.code === 'voice_pack_downloading') {
+      const sizeBytes =
+        detail.size_bytes ??
+        (await this.packStatuses()).find((p) => p.name === detail.pack)?.download_bytes;
+      const size = sizeBytes ? ` (${Math.round(sizeBytes / 1_000_000)} MB)` : '';
+      return {
+        error: detail.error || `Downloading the voice pack${size}… try again in a moment.`,
+        status: 'downloading',
+        pack: detail.pack,
+        pct: detail.pct ?? undefined,
+        sizeBytes,
+      };
+    }
+    return { error: `Voice sidecar HTTP ${response.status}${detail.error ? `: ${detail.error}` : ''}` };
+  }
+
+  /**
+   * Returns whether a native on-device dictation helper is available.
+   * Currently macOS-only; non-macOS platforms return false so the renderer
+   * falls back to Web Speech.
+   *
+   * In development the Swift source is compiled on first use and cached in the
+   * app's userData directory. In packaged builds a prebuilt binary is expected
+   * under `Resources/native/dictation-helper/DictationHelper`.
+   */
   isNativeDictationAvailable(): boolean {
     if (process.platform !== 'darwin') return false;
     try {
@@ -246,10 +351,18 @@ class VoiceManager {
    * and forwards finalized transcripts to the active renderer window via
    * `voice:transcript`. Falls back to Web Speech when the helper cannot be
    * staged or started.
+   *
+   * The helper (Apple's recognizer, on-device only) is the backup: it does not
+   * start once TinyASR has a pack for the language.
    */
-  async startNativeDictation(): Promise<{ success: boolean; error?: string }> {
+  async startNativeDictation(options?: SpeechOptions): Promise<{ success: boolean; error?: string }> {
     if (this.dictationProc) {
       return { success: true };
+    }
+
+    const language = options?.language || (await this.localeLanguage());
+    if (await this.hasTinyAsrPack(language)) {
+      return { success: false, error: 'tinyasr-pack-installed' };
     }
 
     const helperPath = await this.ensureDictationHelper();
@@ -257,7 +370,7 @@ class VoiceManager {
       return { success: false, error: 'native-dictation-not-available' };
     }
 
-    this.dictationProc = spawn(helperPath, [app.getLocale()], {
+    this.dictationProc = spawn(helperPath, [options?.language || app.getLocale()], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -467,10 +580,14 @@ class VoiceManager {
   registerIpcHandlers(): void {
     ipcMain.handle('voice:is-available', () => this.isHealthy());
     ipcMain.handle('voice:session-endpoint', () => this.getSessionEndpoint());
-    ipcMain.handle('voice:start-dictation', () => this.startNativeDictation());
+    ipcMain.handle('voice:start-dictation', (_event, options?: SpeechOptions) =>
+      this.startNativeDictation(options),
+    );
     ipcMain.handle('voice:stop-dictation', () => this.stopNativeDictation());
-    ipcMain.handle('voice:transcribe', (_event, wav: ArrayBuffer | Uint8Array | Buffer) =>
-      this.transcribe(wav),
+    ipcMain.handle(
+      'voice:transcribe',
+      (_event, wav: ArrayBuffer | Uint8Array | Buffer, options?: SpeechOptions) =>
+        this.transcribe(wav, options),
     );
   }
 }

@@ -70,6 +70,72 @@ a dangling `audio_url` and was a documented bug — see
 | `error` | string? | Error message when `state=error` |
 | `size_bytes` | integer? | On-disk size once `ready` |
 
+## TinyASR contract
+
+Status: agreed contract, not yet served. `contracts/speech/catalog.json`
+(`localStt.tinyasr`) carries the data; the service starts to honour this section
+when its TinyASR engine lands. Until `localSttSelections.light` is changed to
+`tinyasr`, `light` is Moonshine and the sections below describe what runs.
+
+**Packs.** `tinyasr-base` holds the files every language needs (TinyASR's own
+Silero VAD). `tinyasr-<id>` holds one of the 38 language packs, e.g.
+`tinyasr-en-es-it-pt`. TinyASR's `silero_vad.onnx` is not the same file as the
+one in `small`; keep them in their own pack directories and never at one flat
+mirror path.
+
+**Gzip manifest entry.** Built from a catalog file entry (`file`, `bytes`,
+`sha256`):
+
+| Field | Value |
+|-------|-------|
+| `asset` | `<assetBase>/<file>.gz`, e.g. `tinyasr/0b8ad96c/en-es-it-pt.tzf.gz` |
+| `sha256`, `size` | Of the gzip bytes, not the unpacked file |
+| `encoding` | `gzip` |
+| `upstream` | `<upstreamBase>/<file>.gz`, at a pinned commit |
+
+Download the mirror copy (`<mirror base>/<asset>`) first, then `upstream`. Check
+the sha256 of the gzip bytes, stream-unpack to `<file>.part`, rename to `<file>`,
+then write a marker. A pack is installed only when the marker exists.
+
+**Language.** One recognition uses one language: the person's setting, else the
+app locale. Clients reduce a locale before sending it, by alias or base code, so
+`ar-EG` from a phone's locale becomes `ar`; a variant such as `ar-EG` is sent
+only when the person picked it. The service resolves the value it receives:
+
+1. An exact recognizer code from a pack's `languages` (case, `-` and `_` ignored).
+2. The longest match in `languageAliases` (`zh-Hant-TW` matches `zh-Hant`).
+3. The base code. A base code stands for the pack's first variant (`uz` is
+   `uz-Latn`).
+
+`languagePack` then names the pack. Bare `ku` resolves to nothing, because
+Kurmanji and Sorani are different languages: ask which. If nothing matches, the
+answer is `language_unavailable`, never another language.
+
+**Automatic (`language=auto`).** Only for a whole recording (`POST /v1/stt`).
+`tinylid` chooses among the languages of installed packs. If `other` wins, or the
+probability is below `tinylid.minProbability`, the answer is `language_unknown`.
+Live audio never guesses.
+
+**Errors.** Both are **422** with a stable `code`:
+
+```json
+{
+  "error": "Somali speech is not available on this device.",
+  "code": "language_unavailable",
+  "language": "so",
+  "managed_route": "azure"
+}
+```
+
+| `code` | When | Extra fields |
+|--------|------|--------------|
+| `language_unavailable` | No pack covers the language | `language` as sent; `managed_route`, the provider id from `defaultManagedRoutes`, or `null` |
+| `language_unknown` | `auto` could not decide, or `auto` was sent with live audio | `language: "auto"` |
+
+`managed_route` is an offer, not a fallback: a client uses it only after its
+normal consent and budget checks. A pack that exists but is still downloading
+keeps the **503** `voice_pack_downloading` answer, with `pack: "tinyasr-<id>"`.
+
 ## Endpoints
 
 ### `GET /health` / `GET /v1/health`
@@ -120,7 +186,19 @@ Start downloading `small` or `accurate` in the background (idempotent; does
 nothing if installed). For a settings screen that pre-fetches packs; normal
 requests download on first use.
 
-**Response 202:** the pack's `PackStatus`. **404:** unknown pack.
+**Response 202:** the pack's `PackStatus`, already `downloading` unless it was
+ready. **404:** unknown pack.
+
+### `DELETE /v1/models/:pack`
+
+Delete a downloaded speech language (a `tinyasr-<id>` pack), or what a failed
+download left. Anything listening with it stops with an error first.
+`tinyasr-base` and `tinyasr-lid` stay until the last language is removed. A later
+request for the language downloads it again.
+
+**Response 200:** the pack's `PackStatus`. **400:** not a speech language.
+**404:** unknown pack. **409:** still downloading, or its files could not be
+removed.
 
 ### `GET /v1/voices`
 
@@ -208,7 +286,8 @@ recogniser (`model` field or `moonshine` default) transcribes each.
 
 **Request body:** `multipart/form-data` with fields:
 - `audio` (required): audio bytes
-- `language` (optional): language hint (echoed back)
+- `language` (optional): language hint (echoed back). With TinyASR it selects
+  the recognizer; see [TinyASR contract](#tinyasr-contract)
 - `model` (optional): `moonshine` (default, small pack) | `parakeet`
   (accurate pack; triggers its download on first use). The ids from
   `GET /v1/stt/models` and the pack names `small`/`accurate` also work.
@@ -259,6 +338,7 @@ Streaming STT over one chunked HTTP request.
 (any `Content-Type`; the API gateway forces `application/json`, which is
 ignored). Query: `?sample_rate=` (default 16000, 4000–192000; resampled to
 16 kHz internally), `?model=moonshine|parakeet`.
+TinyASR adds `?language=`, which must name one language (not `auto`).
 
 **Response 200:** `application/x-ndjson` events:
 
@@ -336,5 +416,6 @@ Service metrics.
 Errors use standard HTTP status codes with a `{ "error": "..." }` body:
 `400` for malformed requests (missing audio, empty text, unknown
 model/voice/format), `404` for missing resources, `415` for unsupported audio
-containers, `503` when an engine cannot be initialised (e.g. model download
+containers, `422` for a language TinyASR cannot recognize (see
+[TinyASR contract](#tinyasr-contract)), `503` when an engine cannot be initialised (e.g. model download
 failure; `GET /v1/models` then shows the pack in `error` state).

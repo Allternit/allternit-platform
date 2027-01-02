@@ -1,8 +1,11 @@
 # Allternit Native Dictation Helper
 
-Optional macOS speech-to-text helper for Allternit Desktop's call mode. When
-staged, it is invoked by `VoiceManager` in the Electron main process and
-streams transcripts back to the renderer via IPC.
+Optional macOS speech-to-text helper for Allternit Desktop. It is the backup
+recognizer: `VoiceManager` in the Electron main process starts it only while the
+voice sidecar has no installed TinyASR pack for the person's language, and
+streams its transcripts back to the renderer via IPC. It recognizes on the
+device only; if Apple has no on-device model for the language it reports an
+error and no audio leaves the machine.
 
 ## Build
 
@@ -25,13 +28,20 @@ bundle at `Contents/Resources/native/dictation-helper/DictationHelper`.
 
 ## Runtime
 
+`voice:start-dictation` takes an optional `{ language }` (else the app locale).
+When the sidecar reports a ready `tinyasr-<id>` pack for it (`GET
+/v1/speech/catalog`, `GET /v1/models`), the call answers `{ success: false,
+error: 'tinyasr-pack-installed' }` and the helper is not started: use
+`voice:transcribe` or the sidecar's Voice Session. A sidecar without TinyASR,
+or one that is not running, leaves the helper in use.
+
 `VoiceManager` checks for the binary at:
 
 - Packaged: `Contents/Resources/native/dictation-helper/DictationHelper`
 - Dev: compiled on first use and cached in `~/Library/Application Support/Allternit/dictation-helper/DictationHelper`
 
-If the binary is missing or fails to start, the renderer automatically falls
-back to the browser's Web Speech API through `useSTT()`.
+If the binary is missing or fails to start, `voice:start-dictation` returns
+`success: false`.
 
 ## Permissions
 
