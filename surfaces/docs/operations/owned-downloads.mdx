@@ -20,6 +20,12 @@ Without those variables the script downloads and verifies every file, then print
 
 `--list` prints every key, its size and the total without downloading anything, and `--tinyasr` limits a run to the TinyASR files. Those are not listed in the script: it reads the base file, the language detector and the 38 packs from `contracts/speech/catalog.json` (`localStt.tinyasr`, needs `jq`) and uploads them to `voice-packs/v1/tinyasr/<revision>/<file>.gz` with a one-year immutable `Cache-Control`. The nested path keeps TinyASR's `silero_vad.onnx` apart from the one in the `small` pack.
 
+The TinyASR files are uploaded by the **Mirror voice packs** workflow (`.github/workflows/mirror-voice-packs.yml`), which holds the R2 secrets. It is started by hand from `main`. By default it only lists the keys; `upload=true` uploads them, then checks all 40 sizes and two full hashes through `runtime.allternit.com`:
+
+```bash
+gh workflow run mirror-voice-packs.yml --ref main -f upload=true
+```
+
 ## Desktop installers
 
 `scripts/mirror-desktop-release.sh <version>` copies the published `Allternit/desktop` release `v<version>` Linux packages (the `.deb`, the `.rpm` and the AppImage) to `desktop/v<version>/`, writes `desktop/latest.json`, and deletes every other `desktop/v*`, so only the current version is kept. Mac and Windows installers, auto-update zips, blockmaps and `latest*.yml` stay on GitHub only; the website download buttons and the Homebrew cask use GitHub releases. The Linux packages are what cloud computers' updater and `install.sh` read, and keeping only those keeps the bucket small. By default it prints a plan; `--apply` uploads. Credentials come from `R2_ENDPOINT`, `R2_ACCESS_KEY` and `R2_SECRET`, and it needs an authenticated `gh`.
