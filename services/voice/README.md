@@ -2,11 +2,13 @@
 
 Local speech-to-text **and** text-to-speech sidecar for Gizzi Code and
 Allternit Desktop. One Rust binary (`services/voice`, crate `voice-service`),
-one engine: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0).
+engines: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) and
+the vendored [TinyASR](./vendor/tinyasr/PROVENANCE.md) (Apache-2.0).
 No Python, no whisper.cpp, no cloud APIs.
 
 - **STT:** Silero VAD segments the audio; an offline recogniser transcribes
-  each segment. Moonshine tiny (English) is the default; Parakeet TDT 0.6B v3
+  each segment. Moonshine tiny (English) is the default (TinyASR is available
+  as `model=tinyasr`, see [TinyASR](#tinyasr)); Parakeet TDT 0.6B v3
   int8 (CC-BY-4.0, attribution in THIRD_PARTY_NOTICES.md) is the accurate
   option. Any sample rate is accepted (resampled to 16 kHz); 8 kHz phone
   audio incl. G.711 μ-law WAV works.
@@ -15,7 +17,8 @@ No Python, no whisper.cpp, no cloud APIs.
   service starts as a child process. This binary contains no GPL code.
 - **Models download on first use** into `~/.allternit/models/voice/<pack>/`
   (sha256-verified, resumable). Nothing model-related ships in the installer.
-  Base URL override: `ALLTERNIT_VOICE_MODEL_BASE` (Phase 2: runtime.allternit.com).
+  Files come from `runtime.allternit.com/voice-packs/v1`, then the pinned
+  upstream URL; `ALLTERNIT_VOICE_MODEL_BASE` replaces both.
 - **Resource limits:** inference runs on `ALLTERNIT_VOICE_THREADS` threads
   (default **2**), CPU provider, designed for a ~5-year-old 8 GB laptop.
 
@@ -36,7 +39,30 @@ starts a download in the background. Unpacked on disk: small ≈ 45 MB, tts ≈ 
 | `PORT` | `8001` | Listen port (always `127.0.0.1`) |
 | `ALLTERNIT_VOICE_THREADS` | `2` | Inference threads per model |
 | `ALLTERNIT_VOICE_MODEL_DIR` | `~/.allternit/models/voice` | Pack directory |
-| `ALLTERNIT_VOICE_MODEL_BASE` | sherpa-onnx GitHub releases | Download base URL |
+| `ALLTERNIT_VOICE_MODEL_BASE` | our mirror, then upstream | Download base URL |
+
+## TinyASR
+
+`model=tinyasr` recognizes one language per request (`language`, default `en`).
+`light` is still Moonshine. Packs, language resolution, errors and the order
+used once `light` changes are in the
+[TinyASR contract](./spec/API.md#tinyasr-contract).
+
+| Pack | Contents | Download |
+|------|----------|----------|
+| `tinyasr-base` | TinyASR's Silero VAD (not the file in `small`) | ~2 MB |
+| `tinyasr-<id>` | One of 38 language packs | ~30-40 MB |
+| `tinyasr-lid` | Spoken-language detector for `language=auto` | ~4 MB |
+
+Models are pinned to commit `0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239` of
+`huggingface.co/TelegramMessenger/TinyASR`, mirrored under
+`runtime.allternit.com/voice-packs/v1/tinyasr/0b8ad96c/`.
+
+`tinyasr-ffi/` wraps the same library for iOS (xcframework), Android (AAR) and
+the browser (wasm); `scripts/build-tinyasr-artifacts.sh` builds them. The apps
+include these files, but do not listen with them while `light` is Moonshine. How
+each app gets them, and which file a pinned sha256 belongs to, is in
+`surfaces/docs/operations/owned-downloads.mdx`, "TinyASR libraries".
 
 ## Running
 
@@ -76,11 +102,11 @@ macOS universal, Windows and Linux).
 ```
 GET  /health                 engine + pack states
 GET  /v1/voices              real Kokoro voices
-GET  /v1/stt/models          moonshine (small) + parakeet (accurate)
+GET  /v1/stt/models          tinyasr + moonshine (small) + parakeet (accurate)
 GET  /v1/models              pack download states
 POST /v1/stt                 multipart audio (wav/pcm16 any rate) -> transcript
 POST /v1/models/:pack        start a pack download in the background
-POST /v1/stt/stream          chunked pcm16 (?sample_rate=) -> NDJSON partial/final
+POST /v1/stt/stream          chunked pcm16 (?sample_rate=&model=&language=) -> NDJSON partial/final
 POST /v1/tts                 JSON text -> audio bytes (wav | pcm16)
 POST /v1/tts/stream          JSON text -> NDJSON per-sentence audio
 ```

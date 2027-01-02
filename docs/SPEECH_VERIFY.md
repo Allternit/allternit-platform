@@ -1,5 +1,21 @@
 # Speech verification
 
+## TinyASR (not yet verified)
+
+`light` is still Moonshine. Nothing below has been run on the merged branches
+from this document's side; record results here as they are checked.
+
+- `cargo test -p voice-service` and `cargo test -p tinyasr-ffi`.
+- `voice_bench` with the `tinyasr` job against the approved bar, plus the check
+  for dropped phrases. Required before `light` changes.
+- A real `model=tinyasr` request: first download, offline reuse, `language=auto`,
+  and a `language_unavailable` answer for `so`.
+- Upgrade path: Moonshine installed, English pack downloading, then removed.
+  Offline, Moonshine must stay.
+- Mirror upload and the published mobile and browser artifacts.
+- Web, installed web app, iPhone, Android, Desktop and terminal dictation, each
+  on its own surface.
+
 ## 2026-12-12 integration review
 
 **Build required on the paired branches.** Platform depends on #3850 at `4ee1ead3ac` and the UI depends on allternit-ai #1754 at `71f21009a`. These revisions include updated guest safeguards, audio setup and call modes. They supersede the December 11 preview. The 315 passing tests below apply only to that preview.

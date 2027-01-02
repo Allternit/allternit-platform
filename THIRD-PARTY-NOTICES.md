@@ -15,6 +15,17 @@ This file contains notices for open-source software incorporated into this produ
 
 ---
 
+## jni and its dependencies (TinyASR Android library)
+**License:** Apache-2.0 (jni, jni-sys, cesu8, cfg-if, log, thiserror); MIT (combine, bytes, memchr)
+
+**Source:** https://github.com/jni-rs/jni-rs
+
+**Used in:** `tinyasr-ffi-<version>.aar`, built from `services/voice/tinyasr-ffi` with the `jni` feature
+
+**Versions, copyright lines and the MIT text are in `services/voice/THIRD_PARTY_NOTICES.md`.**
+
+---
+
 ## GenOffice
 **License:** Apache-2.0
 
