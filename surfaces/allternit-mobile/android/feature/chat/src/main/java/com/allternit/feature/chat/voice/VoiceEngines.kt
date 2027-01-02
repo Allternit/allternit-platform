@@ -39,6 +39,7 @@ import kotlin.math.sqrt
  *    voice packs (VoicePacks.kt), as iOS. "Speech to text: Automatic" listens with the phone's on-device recognizer when
  *    it has one (iOS: Apple's), otherwise Moonshine. Replies use the system voice until the Kokoro pack is on the phone;
  *    the first session fetches it on Wi-Fi in the background (iOS).
+ *  - Once the Speech catalog's `light` selection is TinyASR, listening and dictation follow [SpeechListener]'s order instead.
  */
 
 /** What voice mode listens with: the system recognizer ([Dictation]) or a vendor stream. */
@@ -50,8 +51,13 @@ interface VoiceListener {
     var onStopped: (() -> Unit)?
     /** A progress line while the engine gets ready (the on-phone engine's first pack download), else null. */
     val status: String? get() = null
+    /** True between [stop] and the last words of a recognizer that still has audio to work through. */
+    val isFinishing: Boolean get() = false
     fun start()
+    /** Ends the listen. [onStopped] follows once [transcript] is final. */
     fun stop()
+    /** Ends the listen now, with [transcript] as it stands: nothing changes it afterwards. */
+    fun cancel() = stop()
 }
 
 /** What voice mode reads replies with: the system voice ([Speaker]) or a vendor voice. */
@@ -124,6 +130,7 @@ object DeviceVoice {
 
     /** iOS ListeningPreference: "automatic" = the phone's on-device recognizer when it has one; "allternit" = Moonshine. */
     fun listener(context: Context, dictation: Dictation): VoiceListener {
+        if (TinyAsr.enabled) return SpeechListener(context, conversation = true)
         val onDevice = Build.VERSION.SDK_INT >= 31 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
         return if (VoicePrefs.listening == VoicePrefs.LISTENING_AUTOMATIC && onDevice) Dictation(context, onDevice = true) else LocalListener(context)
     }
@@ -155,6 +162,7 @@ object VoiceEngines {
         botVoice: String? = null,
     ): VoiceEngineChoice {
         var notice: String? = null
+        val phoneEar: VoiceListener = if (TinyAsr.enabled) SpeechListener(context, conversation = !pushToTalk) else dictation
         for (route in VoiceRouter.candidates(keys.route(context), pushToTalk)) {
             when (route) {
                 VoiceRoute.OpenAI, VoiceRoute.OpenAIReplies, VoiceRoute.OpenAIListening, VoiceRoute.OpenAIEleven -> {
@@ -169,7 +177,7 @@ object VoiceEngines {
                         return VoiceEngineChoice(OpenAiListener(context, k.apiKey), OwnKeySpeaker(context, "elevenlabs", replyKey, system), "OpenAI listens · ElevenLabs speaks", null)
                     }
                     if (route == VoiceRoute.OpenAIReplies) {
-                        val ear = if (DeviceVoice.linked) DeviceVoice.listener(context, dictation) else dictation
+                        val ear = if (DeviceVoice.linked) DeviceVoice.listener(context, dictation) else phoneEar
                         return VoiceEngineChoice(ear, OwnKeySpeaker(context, "openai", k, system), "Phone listens · OpenAI reads replies", null)
                     }
                     return VoiceEngineChoice(OpenAiListener(context, k.apiKey), OwnKeySpeaker(context, "openai", k, system), "OpenAI · your key", null)
@@ -178,17 +186,17 @@ object VoiceEngines {
                     val k = keys.key(context, "elevenlabs")
                     if (k == null) { notice = "Your ElevenLabs key isn't on this phone. Using voice on this phone for now."; continue }
                     // iOS: your ElevenLabs account speaks; the phone still listens.
-                    val ear = if (DeviceVoice.linked) DeviceVoice.listener(context, dictation) else dictation
+                    val ear = if (DeviceVoice.linked) DeviceVoice.listener(context, dictation) else phoneEar
                     return VoiceEngineChoice(ear, OwnKeySpeaker(context, "elevenlabs", k, system), "ElevenLabs · your key", null)
                 }
                 VoiceRoute.Device -> {
                     if (!DeviceVoice.linked) { notice = notice ?: DEVICE_FALLBACK; continue }
                     return VoiceEngineChoice(DeviceVoice.listener(context, dictation), DeviceVoice.speaker(context, system, botVoice), "On this device", notice)
                 }
-                VoiceRoute.Legacy -> return VoiceEngineChoice(dictation, system, notice?.let { "Phone voice" }, notice)
+                VoiceRoute.Legacy -> return VoiceEngineChoice(phoneEar, system, notice?.let { "Phone voice" }, notice)
             }
         }
-        return VoiceEngineChoice(dictation, system, null, notice)
+        return VoiceEngineChoice(phoneEar, system, null, notice)
     }
 }
 

@@ -253,6 +253,7 @@ internal fun BotChatSessionScreen(bot: BotRecord, explicitSessionId: String?, ho
         Column {
             if (voice) VoiceBarSlot(voiceHost, onEnd = endVoice, bot = voiceBot)
             host.composer(BotComposerSpec(
+                bot = bot,
                 sessionOpen = sessionId != null,
                 // Tab navigation must stay reachable on Threads/Tasks even before a session exists.
                 topDeck = if (sessionId != null || deck != DeckTab.Thread) deckRow else null,
@@ -694,7 +695,7 @@ internal fun BotLiveStageScreen(bot: BotRecord, host: BotsHost, store: BotModeSt
                     viewModel = vm, backend = host.backend,
                     callbacks = botCallbacks(host, vm, onPickModel = {}, onEdit = {}),
                     editing = false, onCancelEdit = {}, greeting = {},
-                    composer = { host.composer(BotComposerSpec(sessionOpen = true, onNewThread = { nav.open(BotRoute.Chat(bot.id, null, newThread = true)) }, placeholder = "Message ${bot.displayName}…", isStreaming = vm.isStreaming, onSend = vm::send, onStop = vm::stopStreaming)) },
+                    composer = { host.composer(BotComposerSpec(bot = bot, sessionOpen = true, onNewThread = { nav.open(BotRoute.Chat(bot.id, null, newThread = true)) }, placeholder = "Message ${bot.displayName}…", isStreaming = vm.isStreaming, onSend = vm::send, onStop = vm::stopStreaming)) },
                 )
                 resolveError != null -> FriendlyState(FriendlyStyle.Error, "Couldn't open the stage", resolveError ?: "", actionTitle = "Try again", onAction = { scope.launch { resolve() } }) {
                     Icon(painterResource(com.allternit.core.design.R.drawable.ph_chat_circle), null, tint = AllternitStatic.StatusError, modifier = Modifier.size(28.dp))

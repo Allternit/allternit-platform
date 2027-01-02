@@ -105,6 +105,14 @@ internal object LocalModels {
         }
     }
 
+    /** Drops Moonshine: TinyASR took over and its pack is being removed. */
+    @Synchronized
+    fun releaseRecognizer() {
+        recognizer?.release()
+        recognizer = null
+        recognizerPaths = null
+    }
+
     fun newVad(model: String): Vad = Vad(
         config = VadModelConfig(
             sileroVadModelConfig = SileroVadModelConfig(
