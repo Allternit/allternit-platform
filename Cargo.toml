@@ -143,6 +143,7 @@ members = [
     "services/registry/apps-registry",
     "worktree-manager",
     "services/voice/vendor/tinyasr",
+    "services/voice/tinyasr-ffi",
 ]
 
 [workspace.package]
